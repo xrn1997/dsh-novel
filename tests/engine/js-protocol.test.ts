@@ -5,7 +5,7 @@ import { JAVA_PROTOCOL, SANDBOX_MOUNTS, SYNC_AJAX_SENTINEL, SYNC_WORKER_RE, asyn
 import type { BridgeDeps, JavaBridge } from '../../src/engine/js-protocol.js'
 import { createSourceSession } from '../../src/engine/js-sandbox.js'
 import { JsSandboxError } from '../../src/engine/errors.js'
-import { engineContextOf } from '../../src/services/source-eval.js'
+import { engineContextOf } from '../../src/services/sources/source-eval.js'
 import type { EngineValue, EvalContext, Facet, SegmentLoc } from '../../src/engine/types.js'
 import { must } from '../support/fixture.js'
 

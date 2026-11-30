@@ -4,7 +4,7 @@
 export const SHELL_CSS = `
 /* ── 布局与宿主壳收口（与配色无关，别在改主题时弄丢）──────────────────────
    五分支共用同一条 overflow 链：.novel-root 定高 overflow:hidden、.novel-main
-   flex:1 + overflow-y:auto 自己滚（阅读器一视同仁），谁在滚由 src/client/scrollport.ts
+   flex:1 + overflow-y:auto 自己滚（阅读器一视同仁），谁在滚由 src/client/reader/scrollport.ts
    向上探测判定（现即 .novel-main）。注意本文件是模板字符串：注释里不写反引号。
    **别把放开规则加回来**：若把这两层 overflow 放开交给宿主 scrollport 承载，全局面板链上
    没有 scrollport，结果就是整条链没人滚（滚轮无效、正文裁在首屏、scroll 事件永不发生，

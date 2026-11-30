@@ -910,12 +910,12 @@ function makeHostCall(
 }
 
 /** cookie 垫片存储：按源隔离的脚本键值表。它**不是**请求层的 CookieJar——域/路径/过期匹配归
- *  `services/cookies.ts`。存储本体归 SourceSession，这里只是进程级缺省实例的后仓。 */
+ *  `services/http/cookies.ts`。存储本体归 SourceSession，这里只是进程级缺省实例的后仓。 */
 const COOKIE_JARS = new Map<string, Map<string, string>>()
 
 /** 源级状态的四张进程级表：COOKIE_JARS、SOURCE_VARS（source.put/get）、SOURCE_STRINGS（setVariable 的单串槽）、
  *  CACHE_STORES（cache 垫片）。四者必须分开——合并会让 setVariable 顺手 clear() 整表。生产组合根注入
- *  `services/source-session.ts` 的 `FileSourceSession`（矩阵 `h-source-variable-persistence`）。 */
+ *  `services/sources/source-session.ts` 的 `FileSourceSession`（矩阵 `h-source-variable-persistence`）。 */
 const SOURCE_VARS = new Map<string, Map<string, string>>()
 
 const SOURCE_STRINGS = new Map<string, string>()

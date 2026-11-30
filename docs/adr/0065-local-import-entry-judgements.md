@@ -22,4 +22,4 @@ Status: accepted
 - 声明名规则只管末级后缀（`book.epub.bak` 不在射程内），也不参与书名兜底。
 - 只加拒收，不动既有成功路径。
 
-锚点：`src/services/localbooks.ts` 的 `namedContainerMagicOf` / `assertReadableDecodedText` / `LocalBooks.import` / `hasZipMagic`；`tests/services/localbooks.test.ts`（UMD 具名头、声明名与内容不符、真 EPUB 命名成 `.txt` 三条，与 GBK 控制字符那条防回归钉）；`tests/api/dispatch-local.test.ts`；`README.md` 的「本地书格式」；矩阵行 `j-local-book`、`j-local-book-other-formats`；`ADR-0014`、`ADR-0062`。
+锚点：`src/services/local/localbooks.ts` 的 `namedContainerMagicOf` / `assertReadableDecodedText` / `LocalBooks.import` / `hasZipMagic`；`tests/services/local/localbooks.test.ts`（UMD 具名头、声明名与内容不符、真 EPUB 命名成 `.txt` 三条，与 GBK 控制字符那条防回归钉）；`tests/api/dispatch-local.test.ts`；`README.md` 的「本地书格式」；矩阵行 `j-local-book`、`j-local-book-other-formats`；`ADR-0014`、`ADR-0062`。

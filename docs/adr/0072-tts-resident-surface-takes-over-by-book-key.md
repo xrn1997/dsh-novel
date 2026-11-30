@@ -26,4 +26,4 @@ Status: accepted
 - 按「阅读器子树在场」一刀切让浮窗退场：读另一本时控制面真空。
 - 把会话做成服务端任务：听书出声在浏览器，会话生命周期没有跨进程必要。
 
-锚点：`src/client/tts/player.ts` 的 `ttsPlayer` / `startListening` / `resumeListening` / `playFromReadingPosition`；`src/client/tts/TtsBar.tsx` 的 `TtsBar`；`src/client/tts/TtsMiniBar.tsx` 的 `TtsMiniBar`；`src/client/tts/reader-presence.ts` 的 `enterReader` / `readerPresence`；`src/client/index.tsx` 的 `shell.overlay` 双条目注入；`tests/client/tts-player.test.ts`；`tests/client/tts-mini.test.tsx`；`docs/ui-spec.md` §3.6；`ADR-0022`、`ADR-0073`。
+锚点：`src/client/tts/player.ts` 的 `ttsPlayer` / `startListening` / `resumeListening` / `playFromReadingPosition`；`src/client/tts/TtsBar.tsx` 的 `TtsBar`；`src/client/tts/TtsMiniBar.tsx` 的 `TtsMiniBar`；`src/client/tts/reader-presence.ts` 的 `enterReader` / `readerPresence`；`src/client/index.tsx` 的 `shell.overlay` 双条目注入；`tests/client/tts/tts-player.test.ts`；`tests/client/tts/tts-mini.test.tsx`；`docs/ui-spec.md` §3.6；`ADR-0022`、`ADR-0073`。

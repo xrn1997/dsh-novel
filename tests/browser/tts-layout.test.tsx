@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
 import { NOVEL_CSS, NovelStyles } from '../../src/client/styles.js'
-import { ChapterBody } from '../../src/client/views/ChapterBody.js'
+import { ChapterBody } from '../../src/client/reader/views/ChapterBody.js'
 import { TtsBar } from '../../src/client/tts/TtsBar.js'
 import { TtsMiniBar } from '../../src/client/tts/TtsMiniBar.js'
 import { TtsSettingsPanel, TtsSettingsRows } from '../../src/client/tts/TtsSettings.js'
@@ -75,7 +75,7 @@ interface Read {
   /** 计算样式里的 cursor：jsdom 量不到 CSS 层级算出的指针（子元素显式 cursor 会盖过根上的继承值） */
   cursor: {
     hover: Cursors
-    /** 手动把 `data-dragging='true'` 种到 dock 根再量：属性翻转本身归 jsdom 那批（tests/client/tts-mini.test.tsx），这里量样式层对它的反应 */
+    /** 手动把 `data-dragging='true'` 种到 dock 根再量：属性翻转本身归 jsdom 那批（tests/client/tts/tts-mini.test.tsx），这里量样式层对它的反应 */
     dragging: Cursors
     /** 手动种 `data-resizing='true'` + `data-resize-edge` 逐边再量：拖边中指针滑出 8px 命中带落到中间区域时，仍须是所拖边的 resize 指针 */
     resizing: Record<MiniBarEdge, Cursors>

@@ -30,4 +30,4 @@ Status: accepted
 - 把会话挂到 `window` 全局，热替换后重新接管：在插件生命周期之外再养一个不受 `ctx.effect` 约束的持有者。
 - 在 `pagehide` 里代替卸载收口：客户端热替换时页面还在，两者不是同一件事。
 
-锚点：`src/client/index.tsx` 的 `apply`（`dsh-novel: tts playback` 清理）；`src/client/tts/player.ts` 的 `disposeTtsPlayer`；`src/client/tts/listen-session.ts` 的 `ListenSession.dispose` / `stopListening` / `runSeq`；`src/client/tts/playback-branches.ts` 的 `releaseAll`；`src/client/tts/bytes-output.ts` 的 `release`；`src/client/tts/direct-output.ts` 的 `release`；`tests/client/tts-plugin-lifecycle.test.ts`、`tests/client/tts-session.test.ts`；`ADR-0072`、`ADR-0087`。
+锚点：`src/client/index.tsx` 的 `apply`（`dsh-novel: tts playback` 清理）；`src/client/tts/player.ts` 的 `disposeTtsPlayer`；`src/client/tts/listen-session.ts` 的 `ListenSession.dispose` / `stopListening` / `runSeq`；`src/client/tts/playback-branches.ts` 的 `releaseAll`；`src/client/tts/bytes-output.ts` 的 `release`；`src/client/tts/direct-output.ts` 的 `release`；`tests/client/tts/tts-plugin-lifecycle.test.ts`、`tests/client/tts/tts-session.test.ts`；`ADR-0072`、`ADR-0087`。

@@ -497,7 +497,7 @@ export const JAVA_PROTOCOL = [
       throw new JsSandboxError('该源未提供二进制抓取能力（ctx.fetchRaw 缺失）', { ...d.loc, facet: d.facet, script: d.code })
     }
     const u = textOf(url)
-    // 选项后缀 `,{…}` 不参与文件名推断——分界式与 services/request.ts 同源（此处只剥不解释）
+    // 选项后缀 `,{…}` 不参与文件名推断——分界式与 services/http/request.ts 同源（此处只剥不解释）
     const cut = URL_OPTION_SPLIT.exec(u)
     const clean = (cut === null ? u : u.slice(0, cut.index)).trimEnd()
     // 路径段（split 恒有首段）里推扩展名；取不到段或没有扩展名都落到既有的 `.bin` 缺省

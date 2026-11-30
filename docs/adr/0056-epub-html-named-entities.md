@@ -33,6 +33,6 @@ XML 只预定义五个实体，`&nbsp;` 这类常见实体依赖 (X)HTML DTD 才
 
 - 常见 EPUB 可正常导入；未知实体仍点名拒绝；属性值（链接、图片地址）不被实体归一化悄悄改写。
 - 未闭合的 CDATA / 注释被拒时，理由说的是「没闭合」，不会被说成「实体不在表里」。
-- 回归由 `tests/services/epub-documents.test.ts` 的实体与未闭合字面量用例、`tests/fixtures/epub.ts` 的 `epub-html-entities` 与 `tests/services/reading.test.ts` 的导入用例把住。
+- 回归由 `tests/services/epub/epub-documents.test.ts` 的实体与未闭合字面量用例、`tests/fixtures/epub.ts` 的 `epub-html-entities` 与 `tests/services/reading/reading.test.ts` 的导入用例把住。
 
-锚点：`src/services/epub/xml.ts` 的 `normalizeHtmlNamedEntities` / `rewriteSegments` / `scanXml`；`tests/services/epub-documents.test.ts`；`tests/fixtures/epub.ts` 的 `epub-html-entities`；`tests/services/reading.test.ts` 的「XHTML 命名实体」用例。
+锚点：`src/services/epub/xml.ts` 的 `normalizeHtmlNamedEntities` / `rewriteSegments` / `scanXml`；`tests/services/epub/epub-documents.test.ts`；`tests/fixtures/epub.ts` 的 `epub-html-entities`；`tests/services/reading/reading.test.ts` 的「XHTML 命名实体」用例。

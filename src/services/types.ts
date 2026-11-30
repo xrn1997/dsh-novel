@@ -30,7 +30,7 @@ export interface NormalizedRules {
   ruleExploreKind: string | null; ruleExploreLastChapter: string | null
   ruleExploreWordCount: string | null
 /** 校验/探针关键词：探针的第一个关键词——固定词序列在「只搜得到自家书名」的站上是误判源（现量按 `DSH_PARSE_CENSUS` 重数）。含
- *  `http`/`::`/`++`/`--` 的值直接弃用，回落到通用词。唯一消费者 `services/probe.ts`。 */
+ *  `http`/`::`/`++`/`--` 的值直接弃用，回落到通用词。唯一消费者 `services/sources/probe.ts`。 */
   probeKeyword: string | null
   ruleBookList: string | null; ruleBookName: string | null; ruleAuthor: string | null
   ruleBookUrl: string | null; ruleCoverUrl: string | null; ruleIntro: string | null

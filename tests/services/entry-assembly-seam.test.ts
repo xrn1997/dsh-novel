@@ -23,9 +23,9 @@ function codeOf(rel: string): string {
 
 /** 装配消费面三处：它们的共同点是「手里有求值器、却只该拿到业务串或条目上下文」。 */
 const ENTRY_ASSEMBLY = [
-  'src/services/search-face.ts',
-  'src/services/explore-face.ts',
-  'src/services/probe.ts',
+  'src/services/sources/search-face.ts',
+  'src/services/sources/explore-face.ts',
+  'src/services/sources/probe.ts',
 ] as const
 
 /** 跨缝取值的形态：缝上类型本身 + 四个值投影原语 + 列表派生（它的入参就是一个 `EngineValue`）。 */
@@ -41,13 +41,13 @@ describe('条目装配面不跨缝取 EngineValue（G2 收窄边界）', () => {
     // 删掉调用也能过上一组（禁词一条不剩），所以正控与禁词是同一枚钉子的两面。
     // 搜索面取**两步口**（嗅探判要抢在列表求值之前，合体口的固定顺序不合用——见 search-face
     // 的注），发现面取合体口；两步与合体的列表求值都收在读页模块的 `evalListRule` 里。
-    expect(codeOf('src/services/search-face.ts'), 'search-face 没有走读页模块的两步口：列表求值被拆回了第二处')
+    expect(codeOf('src/services/sources/search-face.ts'), 'search-face 没有走读页模块的两步口：列表求值被拆回了第二处')
       .toMatch(/(?<![A-Za-z])fetchListPage\(/)
-    expect(codeOf('src/services/search-face.ts'), 'search-face 只抓取不求值：列表规则丢了')
+    expect(codeOf('src/services/sources/search-face.ts'), 'search-face 只抓取不求值：列表规则丢了')
       .toMatch(/(?<![A-Za-z])evalListRule\(/)
-    expect(codeOf('src/services/explore-face.ts'), 'explore-face 没有走读页模块：列表求值被拆回了第二处')
+    expect(codeOf('src/services/sources/explore-face.ts'), 'explore-face 没有走读页模块：列表求值被拆回了第二处')
       .toMatch(/(?<![A-Za-z])readListPage\(/)
-    expect(codeOf('src/services/list-page.ts'), '读页模块没有走 listContextsOf：列表求值搬丢了')
+    expect(codeOf('src/services/sources/list-page.ts'), '读页模块没有走 listContextsOf：列表求值搬丢了')
       .toMatch(/(?<![A-Za-z])listContextsOf\(/)
   })
 
@@ -55,7 +55,7 @@ describe('条目装配面不跨缝取 EngineValue（G2 收窄边界）', () => {
     // 这条正控不会因「改回某个 *FieldOf」而假绿：正则大小写敏感，`urlFieldOf` / `auxFieldOf` /
     // `kindFieldOf`（大写 F）不命中 `fieldOf(`；改道者还得摘掉 `fieldOf` 的 import，否则
     // `noUnusedLocals` 让编译先红。前缀守卫保留，挡住将来同小写后缀（如 `xfieldOf`）的标识符。
-    expect(codeOf('src/services/probe.ts')).toMatch(/(?<![A-Za-z_])fieldOf\(/)
+    expect(codeOf('src/services/sources/probe.ts')).toMatch(/(?<![A-Za-z_])fieldOf\(/)
   })
 
   it('保留面：bridge 仍 export 目录/正文管线与详情面共用的读口（G2 不越界内收）', () => {

@@ -29,4 +29,4 @@ Status: accepted
 - 顶边不是 resize 把手；键盘改尺寸只走设置弹层的三档（方向键仍负责移动）。
 - 位置（`cx` / `cy`）的裁决仍归 `ADR-0100`；本篇把「现场只有中心 + 收起态」扩展为「中心 + 收起态 + 宽高」。
 
-锚点：`src/client/tts/mini-bar-state.ts` 的 `DEFAULT_MINI_BAR_SIZE` / `MIN_MINI_BAR_SIZE` / `MAX_MINI_BAR_SIZE` / `SIZE_PRESETS` / `resolvedMiniBarSize` / `frameFromDrag` / `setMiniBarFrame` / `setMiniBarSize` / `resetMiniBarSize`；`src/client/tts/TtsMiniBar.tsx` 的 `beginResize` 与 resize 命中带；`src/client/tts/TtsSettings.tsx` 的 `TtsSettingsRows`；`tests/client/tts-mini-state.test.ts`；`tests/client/tts-mini.test.tsx`；`tests/browser/tts-layout.test.tsx`；`docs/ui-spec.md` §3.6；`ADR-0100`、`ADR-0079`。
+锚点：`src/client/tts/mini-bar-state.ts` 的 `DEFAULT_MINI_BAR_SIZE` / `MIN_MINI_BAR_SIZE` / `MAX_MINI_BAR_SIZE` / `SIZE_PRESETS` / `resolvedMiniBarSize` / `frameFromDrag` / `setMiniBarFrame` / `setMiniBarSize` / `resetMiniBarSize`；`src/client/tts/TtsMiniBar.tsx` 的 `beginResize` 与 resize 命中带；`src/client/tts/TtsSettings.tsx` 的 `TtsSettingsRows`；`tests/client/tts/tts-mini-state.test.ts`；`tests/client/tts/tts-mini.test.tsx`；`tests/browser/tts-layout.test.tsx`；`docs/ui-spec.md` §3.6；`ADR-0100`、`ADR-0079`。

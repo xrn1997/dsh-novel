@@ -27,4 +27,4 @@ Status: accepted
 - `chapterCount` 的唯一来源是本地 meta 的 `chapters` 线性序列；展示树的嵌套条目不是章序列，不参与计数。
 - 补数只在启动跑一轮，且只对缺字段的条目发生；已是数字的值永远不覆盖。
 
-锚点：`src/services/local-lifecycle.ts` 的 `importBook` / `backfillChapterCounts`；`src/services/localbooks.ts` 的 `chapterCount` / `LocalBookMeta`；`tests/services/reading.test.ts` 的「TXT 回执」与「既有条目缺 totalChapters」用例；`tests/services/localbooks.test.ts` 的导入回执用例。
+锚点：`src/services/local/local-lifecycle.ts` 的 `importBook` / `backfillChapterCounts`；`src/services/local/localbooks.ts` 的 `chapterCount` / `LocalBookMeta`；`tests/services/reading/reading.test.ts` 的「TXT 回执」与「既有条目缺 totalChapters」用例；`tests/services/local/localbooks.test.ts` 的导入回执用例。

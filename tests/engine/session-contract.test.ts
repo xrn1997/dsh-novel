@@ -11,7 +11,8 @@ describe('SourceSession 契约的 seam', () => {
   })
   it('契约 module 零 import，服务半经公共面取类型', () => {
     expect(read('src/engine/session.ts')).not.toMatch(/^import /m)
-    expect(read('src/services/fetcher.ts')).toContain("from '../engine/index.js'")
-    expect(read('src/services/source-session.ts')).toContain("from '../engine/index.js'")
+    // 服务半挪进子目录后，到引擎的公共面仍然是「往上两级」
+    expect(read('src/services/http/fetcher.ts')).toContain("from '../../engine/index.js'")
+    expect(read('src/services/sources/source-session.ts')).toContain("from '../../engine/index.js'")
   })
 })

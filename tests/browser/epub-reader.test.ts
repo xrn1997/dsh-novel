@@ -12,8 +12,8 @@ import type { Browser } from 'playwright'
 import iconv from 'iconv-lite'
 import type { BookNavigation, ChapterContent, ContentNode, ShelfEntry } from '../../src/shared/wire.js'
 import { LOCAL_SOURCE_ID, queries } from '../../src/shared/wire.js'
-import { isFlowNovelNode } from '../../src/client/reader-geometry.js'
-import { crossedIndex, spanRelativeTo } from '../../src/client/viewport-top.js'
+import { isFlowNovelNode } from '../../src/client/reader/reader-geometry.js'
+import { crossedIndex, spanRelativeTo } from '../../src/client/reader/viewport-top.js'
 import { must, pick } from '../support/fixture.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import {
@@ -113,7 +113,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
 
   /**
    * 视口顶所在的章与节点（视口顶 = .novel-main 的 rect.top）。判据与过滤符号吃产品同一份
-   * （`client/viewport-top.ts` 的 `crossedIndex`、`client/reader-geometry.ts` 的 `isFlowNovelNode`）；
+   * （`client/reader/viewport-top.ts` 的 `crossedIndex`、`client/reader/reader-geometry.ts` 的 `isFlowNovelNode`）；
    * 本门只从真 DOM 收区间与节点元数据，「先定章、再过滤、空则保留原候选」的组合按同一口径重写；
    * 只复用判据与过滤符号，不复用 `currentNodeOf` 的整条组合——组合喂产品，门就会与实现一起错。
    */
@@ -1064,7 +1064,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
   /**
    * 打开目录抽屉**不得**移动主阅读位置，也不得因此多落一笔进度。陷阱：`scrollIntoView` 会居中
    * **下一个能滚的祖先** `.novel-main`，scrollTop 216 → 0 并改写章号；落位只许滚抽屉自己
-   * （口径见 `src/client/util.ts` 的 `centerInScroller`）。
+   * （口径见 `src/client/app/util.ts` 的 `centerInScroller`）。
    * jsdom 侧只能钉 API 选择，几何与「有没有多落盘」只有真浏览器量得到。
    */
   it('打开目录抽屉不改写主阅读位置，也不产生进度落盘', async () => {

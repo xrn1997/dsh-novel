@@ -1,6 +1,6 @@
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { useCopy } from '../copy/index.js'
-import { useStore } from '../store.js'
+import { useStore } from '../app/store.js'
 import { chapterProgressOf, listenFaceOf } from './listen-readout.js'
 import { pauseListening, resumeListening, seekParagraph, ttsPlayer, ttsProgress } from './player.js'
 

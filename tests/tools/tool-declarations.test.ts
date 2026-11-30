@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildTools } from '../../src/tools/tools.js'
-import type { ReadingService } from '../../src/services/reading.js'
+import type { ReadingService } from '../../src/services/reading/reading.js'
 import { must } from '../support/fixture.js'
 
 /**

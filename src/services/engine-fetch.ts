@@ -1,6 +1,6 @@
-import { decodeBody } from './fetcher.js'
-import type { Fetcher } from './fetcher.js'
-import { assembleRequest, fetchInitOf } from './request.js'
+import { decodeBody } from './http/fetcher.js'
+import type { Fetcher } from './http/fetcher.js'
+import { assembleRequest, fetchInitOf } from './http/request.js'
 
 /** 请求头输入双形态：静态表（绝大多数源）| 惰性 provider（`@js` 动态头——每次请求前现算，
  *  头规则每请求求值一次，device-id 逐请求刷新）。 */
@@ -122,7 +122,7 @@ export function engineFetchConn(
 
 /** `java.get(url, headers)` 的引擎桥：GET + **不跟重定向**，返回脚本按响应对象读的那张数据面
  *  （url/body/contentType/charset/statusCode/headers/cookies）。与 `java.head` 的
- * `manual` 不同，这里 >=400 抛错、3xx 原样返回（钉子：`tests/services/fetcher.test.ts` 的「noFollow 姿态」）。
+ * `manual` 不同，这里 >=400 抛错、3xx 原样返回（钉子：`tests/services/http/fetcher.test.ts` 的「noFollow 姿态」）。
  * 请求语义仍走 assembleRequest + fetchInitOf，与 ajax/post/head 同一守门 fetcher。 */
 export function engineFetchGet(
   fetcher: Fetcher, headers: HeadersInput, vars?: Record<string, string | number>,

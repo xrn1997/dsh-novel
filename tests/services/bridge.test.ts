@@ -6,15 +6,15 @@ import {
   detailFieldsOf, detailReadOf, extractItems, firstUrlValue, firstValue,
   formatWordCount, hitFieldsOf, hitRuleOf, kindFieldOf, listValue, wordCountFieldOf,
 } from '../../src/services/bridge.js'
-import { EXPLORE_OF_GENERIC, HIT_FIELD_MODELS } from '../../src/services/rule-fields.js'
-import { CookieJar } from '../../src/services/cookies.js'
+import { EXPLORE_OF_GENERIC, HIT_FIELD_MODELS } from '../../src/services/sources/rule-fields.js'
+import { CookieJar } from '../../src/services/http/cookies.js'
 import { engineFetch } from '../../src/services/engine-fetch.js'
-import type { Fetcher } from '../../src/services/fetcher.js'
-import { normalizeSource } from '../../src/services/normalize.js'
-import { tocUrlOf } from '../../src/services/online-reading.js'
-import { createSourceEval, DEFAULT_JS_BUDGET_MS, engineContextOf } from '../../src/services/source-eval.js'
+import type { Fetcher } from '../../src/services/http/fetcher.js'
+import { normalizeSource } from '../../src/services/sources/normalize.js'
+import { tocUrlOf } from '../../src/services/reading/online-reading.js'
+import { createSourceEval, DEFAULT_JS_BUDGET_MS, engineContextOf } from '../../src/services/sources/source-eval.js'
 import type { NovelSource } from '../../src/services/types.js'
-import { absUrl, stripUrlOption } from '../../src/services/url.js'
+import { absUrl, stripUrlOption } from '../../src/services/http/url.js'
 import { must, pick } from '../support/fixture.js'
 
 describe('值规约', () => {

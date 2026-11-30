@@ -4,8 +4,8 @@ import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CopyProvider, enTranslate, zhTranslate } from '../../src/client/copy/index.js'
 import type { Translate } from '../../src/client/copy/index.js'
-import { NovelView } from '../../src/client/views/NovelView.js'
-import { navigate } from '../../src/client/store.js'
+import { NovelView } from '../../src/client/app/views/NovelView.js'
+import { navigate } from '../../src/client/app/store.js'
 
 /** 英文渲染：导航面。断言取 role + 组名，不按中文/英文散字找节点——
  *  同一棵树里 shelf 面板与 tab 可能同词，组名才是 tab 身份。 */

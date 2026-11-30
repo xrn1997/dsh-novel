@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { Config, DEFAULT_SEARCH_PARALLEL, resolveConfig, VOLATILE_CONSUMERS } from '../src/config.js'
-import { DEFAULT_CACHE_MAX_BYTES } from '../src/services/cache.js'
-import { DEFAULT_EXPORT_DELAY_MS } from '../src/services/export.js'
-import { DEFAULT_TIMEOUT_MS } from '../src/services/fetcher.js'
-import { DEFAULT_MAX_IMPORT_BYTES } from '../src/services/localbooks.js'
-import { DEFAULT_JS_BUDGET_MS } from '../src/services/source-eval.js'
-import { DEFAULT_TTS_CACHE_MAX_BYTES } from '../src/services/tts-cache.js'
+import { DEFAULT_CACHE_MAX_BYTES } from '../src/services/cache/cache.js'
+import { DEFAULT_EXPORT_DELAY_MS } from '../src/services/local/export.js'
+import { DEFAULT_TIMEOUT_MS } from '../src/services/http/fetcher.js'
+import { DEFAULT_MAX_IMPORT_BYTES } from '../src/services/local/localbooks.js'
+import { DEFAULT_JS_BUDGET_MS } from '../src/services/sources/source-eval.js'
+import { DEFAULT_TTS_CACHE_MAX_BYTES } from '../src/services/tts/tts-cache.js'
 import { TTS_DEFAULTS } from '../src/shared/wire.js'
 
 /** 宿主 Loader 写活值的符号口（唯一名字来源是 `src/config.ts`；测试只做「写一次、读一次」） */

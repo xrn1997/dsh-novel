@@ -4,10 +4,10 @@ import { TTS_ENGINE_TEXT_FIELDS, bodies, paramOps } from '../../shared/wire.js'
 import type {
   TtsEngineInput, TtsEnginePublic, TtsEngineTextField,
 } from '../../shared/wire.js'
-import { apiSend, describeError } from '../api.js'
+import { apiSend, describeError } from '../app/api.js'
 import { plural, useCopy } from '../copy/index.js'
 import type { CopyKey } from '../copy/index.js'
-import { Dialog } from '../views/dialog.js'
+import { Dialog } from '../ui/dialog.js'
 
 /** 文本位的标签、说明与呈现：字段集合来自 wire 的 `TTS_ENGINE_TEXT_FIELDS`（只含合成链会读的三格），
  *  这份 Record 只补「叫什么、说明什么、单行还是多行」；漏一个字段编译不过。`jsLib` 是代码、

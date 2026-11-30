@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { ReadingService } from '../src/services/reading.js'
+import { ReadingService } from '../src/services/reading/reading.js'
 import { makeTempDir, trackService } from './temp-dir.js'
 
 // 真机重探（DSH_REPROBE=1 门控——全量真打网络，几分钟量级；不进常规集）

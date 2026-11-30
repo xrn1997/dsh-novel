@@ -2,13 +2,13 @@ import { BROWSER_TTS_ENGINE_ID, TTS_DEFAULTS, TTS_RATE, TTS_VOLUME } from '../..
 import type {
   ChapterEntry, ListenState, ShelfEntry, SynthesisReceipt, SynthesisRequest,
 } from '../../shared/wire.js'
-import type { ReaderRevealTarget } from '../reader-session.js'
-import { createStore } from '../store.js'
-import type { Store } from '../store.js'
+import type { ReaderRevealTarget } from '../reader/reader-session.js'
+import { createStore } from '../app/store.js'
+import type { Store } from '../app/store.js'
 import type {
   BranchCapabilities, BranchHost, BranchMode, ListenBranches, OutputHandlers, PlaybackBranch,
 } from './output-contract.js'
-import { estimateParagraphIndex, paragraphRatio } from '../progress.js'
+import { estimateParagraphIndex, paragraphRatio } from '../reader/progress.js'
 import { readingProbeNow } from './reading-position.js'
 import type { TtsDefaults } from './tts-defaults.js'
 
@@ -187,7 +187,7 @@ export interface StartFromReadingPositionInput {
 
 // ── 平台缝（构造注入；会话代码不自建任何环境）────────────────────────────────
 
-/** 防抖件的形状（与 `client/util.ts` 的 `debounce` 一致）：生产平台直接用它，测试平台用
+/** 防抖件的形状（与 `client/app/util.ts` 的 `debounce` 一致）：生产平台直接用它，测试平台用
  *  注入的时钟自己搭一盘——落盘窗口因此不等墙钟。 */
 export type Debounced<A extends unknown[]> = ((...args: A) => void) & { flush(): void; cancel(): void }
 

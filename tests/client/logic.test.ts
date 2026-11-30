@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { anchorTop, locateChapter } from '../../src/client/progress.js'
-import { debounce } from '../../src/client/util.js'
-import { createStore } from '../../src/client/store.js'
-import { ApiClientError, apiGet, apiUpload } from '../../src/client/api.js'
-import { streamExport } from '../../src/client/download.js'
-import { coverFallbackChar, searchPct } from '../../src/client/views/bits.js'
+import { anchorTop, locateChapter } from '../../src/client/reader/progress.js'
+import { debounce } from '../../src/client/app/util.js'
+import { createStore } from '../../src/client/app/store.js'
+import { ApiClientError, apiGet, apiUpload } from '../../src/client/app/api.js'
+import { streamExport } from '../../src/client/app/download.js'
+import { coverFallbackChar, searchPct } from '../../src/client/ui/bits.js'
 import { LOCAL_SOURCE_ID } from '../../src/shared/wire.js'
 import { must, pick } from '../support/fixture.js'
 
@@ -215,12 +215,17 @@ describe('styles 的 token 口径', () => {
     expect(m[0]).toContain('align-items: center')
   })
    it('视图层源码（src/client/views/*.tsx）只引用语义 token，不留 --ds- 形态的假名', async () => {
-    const dir = fileURLToPath(new URL('../../src/client/views/', import.meta.url))
-    const files = (await fs.readdir(dir)).filter((f) => f.endsWith('.tsx'))
+    const root = fileURLToPath(new URL('../../src/client/', import.meta.url))
+    // 特性目录重排后视图分散在各特性 views/ 与 ui/：等价于旧的平铺 views/ 扫描面
+    const entries = await fs.readdir(root, { recursive: true, withFileTypes: true })
+    const files = entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.tsx'))
+      .filter((entry) => entry.parentPath.slice(root.length).split(path.sep).some((seg) => seg === 'views' || seg === 'ui'))
+      .map((entry) => path.join(entry.parentPath, entry.name))
     expect(files.length).toBeGreaterThan(0)
     // 逐全名断言：'--ds-border' 等全名不会误命中 '--dsw-alias-border-l'（含 '--dsw-' 前缀子串）
     for (const f of files) {
-      const text = await fs.readFile(path.join(dir, f), 'utf8')
+      const text = await fs.readFile(f, 'utf8')
       for (const stale of ['--ds-border', '--ds-btn-bg', '--ds-btn-hover', '--ds-input-bg', '--ds-panel']) {
         expect(text, `${f} 含 --ds- 形态的假名 ${stale}`).not.toContain(stale)
       }

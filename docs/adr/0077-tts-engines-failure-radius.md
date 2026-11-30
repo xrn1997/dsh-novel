@@ -30,4 +30,4 @@ Status: accepted
 
 降级给注册表加了一个在场状态：空表从此有两种来路（首启 = 真没有订阅；降级 = 读不出），靠 `degradedReason` 在场与否区分。管理面在降级时读到 503、显示读失败，而不是一张会误导成「订阅被清空」的空表。
 
-锚点：`src/services/tts-engines.ts` 的 `TtsEngineRegistry.degraded` / `degradedReason` / `load`；`src/services/reading.ts` 的 `ReadingService.create` 与 `requireEngines`；`src/services/errors.ts` 的 `TtsEnginesDegradedError`；`tests/api/tts-routes.test.ts`；`tests/services/tts-engines.test.ts`；`tests/services/error-taxonomy.test.ts`；`docs/architecture.md` §4「朗读引擎订阅注册表」行；`AGENTS.md` 硬约束。
+锚点：`src/services/tts/tts-engines.ts` 的 `TtsEngineRegistry.degraded` / `degradedReason` / `load`；`src/services/reading/reading.ts` 的 `ReadingService.create` 与 `requireEngines`；`src/services/http/errors.ts` 的 `TtsEnginesDegradedError`；`tests/api/tts-routes.test.ts`；`tests/services/tts/tts-engines.test.ts`；`tests/services/http/error-taxonomy.test.ts`；`docs/architecture.md` §4「朗读引擎订阅注册表」行；`AGENTS.md` 硬约束。

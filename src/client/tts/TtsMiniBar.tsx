@@ -2,11 +2,11 @@ import type {
   CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode,
 } from 'react'
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
-import { apiGet } from '../api.js'
+import { apiGet } from '../app/api.js'
 import { useCopy } from '../copy/index.js'
-import { navigate, useStore } from '../store.js'
+import { navigate, useStore } from '../app/store.js'
 import { NovelStyles } from '../styles.js'
-import { pushError } from '../transient.js'
+import { pushError } from '../app/transient.js'
 import {
   isPlayBusy, lineOf, listenFaceOf, miniSegmentLabel, segmentLabel,
 } from './listen-readout.js'
@@ -22,7 +22,7 @@ import { readerPresence } from './reader-presence.js'
 import { TtsMiniPanel } from './TtsMiniPanel.js'
 import { ttsErrorMessage } from './tts-error.js'
 import { useTtsSources } from './use-tts-sources.js'
-import { keyLayerActive } from '../views/dialog.js'
+import { keyLayerActive } from '../ui/dialog.js'
 
 /**
  * 全局听书浮窗：宿主 `shell.overlay` 常驻层上的两个**完整**形态，位置自由落位（`ADR-0100`）。

@@ -1,6 +1,6 @@
 import { existsSync, promises as fs, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { ReadingService } from '../../src/services/reading.js'
+import { ReadingService } from '../../src/services/reading/reading.js'
 import { makeTempDir, trackService } from '../temp-dir.js'
 import { must } from '../support/fixture.js'
 import { requestUrlOf } from '../support/fetch-input.js'

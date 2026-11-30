@@ -77,7 +77,7 @@ describe('mergeBooks：归并键与输入范围', () => {
   })
 
   it('未验证的新源照旧进视图（闸不是状态筛：按 status 筛会悄悄清空整轮）', () => {
-    // `importOne` 不探针，新导入的源恒 unverified（见 services/reading.ts 的 importOne），
+    // `importOne` 不探针，新导入的源恒 unverified（见 services/reading/reading.ts 的 importOne），
     // 而在探针对象上 verified 只证搜索面——按状态筛等于把几乎每一本真书丢掉还全程绿灯
     const fresh: SearchGroup = { sourceId: 'n', sourceName: '新源', status: 'unverified', hits: [hit('冰魔女的契约', { author: '狐不妖' })] }
     const r = mergeBooks(KW, [fresh])

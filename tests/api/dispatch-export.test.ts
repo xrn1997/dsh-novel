@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { ReadingService } from '../../src/services/reading.js'
+import { ReadingService } from '../../src/services/reading/reading.js'
 import type { SourcePublic } from '../../src/shared/wire.js'
 import { pick } from '../support/fixture.js'
 import { makeTempDir, trackService } from '../temp-dir.js'

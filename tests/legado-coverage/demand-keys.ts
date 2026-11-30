@@ -1,5 +1,5 @@
-import { parseObjectJson } from '../../src/services/normalize.js'
-import { exploreKindsFormOf } from '../../src/services/explore-url.js'
+import { parseObjectJson } from '../../src/services/sources/normalize.js'
+import { exploreKindsFormOf } from '../../src/services/sources/explore-url.js'
 
 /**
  * 面 D 需求读数表的键与判据：登记册「N 源带值」的复数入口（这些数是裁定的输入，分母随源增删而漂 ⇒
@@ -165,7 +165,7 @@ export const DEMAND_KEYS: Array<{ key: string; label: string; test: (raw: RawSou
     test: (r) => typeof r?.loginUi === 'string' && /^\s*(@js:|<js>)/i.test(r.loginUi),
   },
   // 发现面 exploreUrl 三档形态（矩阵 d-explore-three-forms；分母＝非空 exploreUrl）。
-  // **判据的主人不在这里**：三档由 `services/explore-url.ts` 的 `exploreKindsFormOf` 分
+  // **判据的主人不在这里**：三档由 `services/sources/explore-url.ts` 的 `exploreKindsFormOf` 分
   // （优先级写死在那边：js → JSON → 含 `::` 的文本，⇒ 三档互斥），这里只按它的返回值切档。
   // 行里的读数由矩阵行负责，本表只现算。
   {

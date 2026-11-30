@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { renderToString } from 'react-dom/server'
 import { createElement } from 'react'
-import { NovelView } from '../../src/client/views/NovelView.js'
-import { SettingsSection } from '../../src/client/views/SettingsSection.js'
-import { ImportPane } from '../../src/client/views/SettingsImportPane.js'
+import { NovelView } from '../../src/client/app/views/NovelView.js'
+import { SettingsSection } from '../../src/client/sources/views/SettingsSection.js'
+import { ImportPane } from '../../src/client/sources/views/SettingsImportPane.js'
 import { NOVEL_CSS } from '../../src/client/styles.js'
-import { routeStore } from '../../src/client/store.js'
-import type { ViewRoute } from '../../src/client/store.js'
+import { routeStore } from '../../src/client/app/store.js'
+import type { ViewRoute } from '../../src/client/app/store.js'
 
 /** 五个成员各来一条：路由表的域就是这条用例的输入面（未知名另有用例单钉兜底） */
 const ROUTES: Array<[string, ViewRoute]> = [

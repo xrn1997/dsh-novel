@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 /**
- * 探针 verdict → status 的**唯一判定**住 `services/probe.ts` 的 `applyProbeResult`：它交出
+ * 探针 verdict → status 的**唯一判定**住 `services/sources/probe.ts` 的 `applyProbeResult`：它交出
  * `ProbeOutcome`（wire 读数 + 已写回的 status），HTTP 面只写 `result`、工具面只投影 `status`。
  * 工具面若再自己推一遍 `r.ok ? 'verified' : 'broken'`，同一判据就有了两个表达——这条门禁住它。
  *

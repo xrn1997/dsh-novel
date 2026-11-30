@@ -27,4 +27,4 @@ Status: accepted
 
 多一层投影与几个公布字段；换来的是一份读数口径只住一处。播放层新增一个上屏事实要先在状态里公布，不能由表面临时推导。
 
-锚点：`src/client/tts/listen-readout.ts` 的 `listenFaceOf` / `isPlayBusy` / `ListenFace` / `ListenReadoutState`；`src/client/tts/listen-session.ts` 的 `halt` / `segmentProgress` / `voiceTable` / `segmentFailed`；表面 `src/client/tts/TtsBar.tsx` / `TtsMiniBar.tsx` / `TtsMiniPanel.tsx` / `TtsSettings.tsx`；`tests/client/tts-readout.test.ts`；`tests/client/tts-mini.test.tsx`；`tests/client/tts-session.test.ts`；`ADR-0077`、`ADR-0087`。
+锚点：`src/client/tts/listen-readout.ts` 的 `listenFaceOf` / `isPlayBusy` / `ListenFace` / `ListenReadoutState`；`src/client/tts/listen-session.ts` 的 `halt` / `segmentProgress` / `voiceTable` / `segmentFailed`；表面 `src/client/tts/TtsBar.tsx` / `TtsMiniBar.tsx` / `TtsMiniPanel.tsx` / `TtsSettings.tsx`；`tests/client/tts/tts-readout.test.ts`；`tests/client/tts/tts-mini.test.tsx`；`tests/client/tts/tts-session.test.ts`；`ADR-0077`、`ADR-0087`。

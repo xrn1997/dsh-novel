@@ -28,4 +28,4 @@ Status: accepted
 - 等社区插件兼容后再做：兼容面已经内建，等外部插件定型会把可用性押在别人的发布节奏上。
 - 跟读默认开：听书与看书会互相改位置。
 
-锚点：`src/services/tts.ts` 的 `BUILTIN_TTS_ENGINES` / `TtsService.sources`；`src/services/tts-engines.ts` 的 `TtsEngineRegistry.importJson`；`src/services/tts-request.ts` 的 `planTtsRequest`；`src/client/tts/player.ts` 的 `startListening` / `setListenTimer`；`src/client/tts/TtsMiniBar.tsx`；`src/client/shelf-view-model.ts` 的 `shelfCardMeta`；`tests/services/tts-engines.test.ts`；`tests/client/tts-mini.test.tsx`；`README.md` 的「听书」节；`ADR-0069`、`ADR-0072`、`ADR-0078`。
+锚点：`src/services/tts/tts.ts` 的 `BUILTIN_TTS_ENGINES` / `TtsService.sources`；`src/services/tts/tts-engines.ts` 的 `TtsEngineRegistry.importJson`；`src/services/tts/tts-request.ts` 的 `planTtsRequest`；`src/client/tts/player.ts` 的 `startListening` / `setListenTimer`；`src/client/tts/TtsMiniBar.tsx`；`src/client/shelf/shelf-view-model.ts` 的 `shelfCardMeta`；`tests/services/tts/tts-engines.test.ts`；`tests/client/tts/tts-mini.test.tsx`；`README.md` 的「听书」节；`ADR-0069`、`ADR-0072`、`ADR-0078`。

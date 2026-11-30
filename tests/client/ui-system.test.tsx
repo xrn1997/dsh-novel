@@ -1,19 +1,17 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import { createElement } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NOVEL_CSS } from '../../src/client/styles.js'
-import { resetPanelShelf } from '../../src/client/panel-shelf.js'
-import { CTRL_Z, ReaderView } from '../../src/client/views/ReaderView.js'
-import { ShelfView } from '../../src/client/views/ShelfView.js'
-import { SearchView } from '../../src/client/views/SearchView.js'
-import { routeStore } from '../../src/client/store.js'
+import { resetPanelShelf } from '../../src/client/shelf/panel-shelf.js'
+import { CTRL_Z, ReaderView } from '../../src/client/reader/views/ReaderView.js'
+import { ShelfView } from '../../src/client/shelf/views/ShelfView.js'
+import { SearchView } from '../../src/client/search/views/SearchView.js'
+import { routeStore } from '../../src/client/app/store.js'
 import { planarNavigation, ROUTES } from '../../src/shared/wire.js'
 import { makeCoreDeps, makeReaderDeps } from './fake-deps.js'
 import { must } from '../support/fixture.js'
-import { CLIENT_DIR, clientSources } from '../support/source-scan.js'
+import { clientSources } from '../support/source-scan.js'
 import { rect, stubLayout } from './scroll-stub.js'
 
 beforeEach(resetPanelShelf)
@@ -31,8 +29,12 @@ beforeEach(resetPanelShelf)
  */
 
 /** 本文件的源码扫描与 `theme-tokens` / `host-dom-guard` 同一份实现（`tests/support/source-scan.ts`）；
- *  视图单文件读取按同一个目录键拼路径。 */
-const viewSource = (name: string): string => readFileSync(path.join(CLIENT_DIR, 'views', name), 'utf8')
+ *  视图按文件名在整棵客户端源码里定位——目录重排后视图散在各特性目录，路径不再是稳定键。 */
+const viewSource = (name: string): string => {
+  const hit = clientSources().find((source) => source.file.split('/').pop() === name)
+  if (hit === undefined) throw new Error(`客户端源码里找不到 ${name}`)
+  return hit.text
+}
 
 /** 取出某条规则声明块内的文本：`/\.-?类名\s*\{([^}]*)\}/`（同名多条规则时取第一条） */
 function ruleBody(selector: string): string {

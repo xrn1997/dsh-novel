@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest'
 const SRC = fileURLToPath(new URL('../../src', import.meta.url))
 
 /** 允许出现 `setStatus(` 的两个文件（`src/` 相对路径、`/` 分隔）。 */
-const OWNERS = new Set(['services/probe.ts', 'services/sources.ts'])
+const OWNERS = new Set(['services/sources/probe.ts', 'services/sources/sources.ts'])
 
 function tsFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -40,7 +40,7 @@ describe('探针 verdict → status 单写者', () => {
 
   it('两个写口都还在（防空转门）', () => {
     // 写口被改名/删除时上一条会因全仓一次也不出现而假绿；这条让「门本身失效」也红。
-    expect(readFileSync(join(SRC, 'services', 'probe.ts'), 'utf8')).toContain('setStatus(')
-    expect(readFileSync(join(SRC, 'services', 'sources.ts'), 'utf8')).toContain('setStatus(')
+    expect(readFileSync(join(SRC, 'services', 'sources', 'probe.ts'), 'utf8')).toContain('setStatus(')
+    expect(readFileSync(join(SRC, 'services', 'sources', 'sources.ts'), 'utf8')).toContain('setStatus(')
   })
 })

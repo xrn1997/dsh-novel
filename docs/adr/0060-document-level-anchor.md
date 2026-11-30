@@ -32,4 +32,4 @@ Status: accepted
 - 导入面少一类假拒；`epub-degraded-anchor` 不再被用来描述「什么都没丢」的情况。
 - 阅读面零改动：`anchorId = null` 与 `settleJump` 的章顶回退是既有路径。
 
-锚点：`src/services/epub/documents.ts` 的 `scanXhtml` / `XhtmlScan.documentAnchor`；`src/services/epub/import.ts` 的 `lookupAnchor` / `bindTarget` / `bindLink`；`src/client/reader-geometry.ts` 的 `targetOffset` 与 `src/client/reader-session.ts` 的 `settleJump`；`tests/services/epub-documents.test.ts`；`tests/services/epub-import.test.ts`；`tests/fixtures/epub.ts` 的 `epub3-body-anchor`；`ADR-0064`。
+锚点：`src/services/epub/documents.ts` 的 `scanXhtml` / `XhtmlScan.documentAnchor`；`src/services/epub/import.ts` 的 `lookupAnchor` / `bindTarget` / `bindLink`；`src/client/reader/reader-geometry.ts` 的 `targetOffset` 与 `src/client/reader/reader-session.ts` 的 `settleJump`；`tests/services/epub/epub-documents.test.ts`；`tests/services/epub/epub-import.test.ts`；`tests/fixtures/epub.ts` 的 `epub3-body-anchor`；`ADR-0064`。

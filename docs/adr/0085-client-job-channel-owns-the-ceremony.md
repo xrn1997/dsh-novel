@@ -2,7 +2,7 @@
 
 Status: accepted
 
-三个观察者（聚合搜索轮次、分类轮次、任务状态镜像）此前各写一份通道机械：timer 所有权、SSE 优先加快照轮询兜底、任一时刻只一条通道、撤通道连 timer 一起、代际作废在途帧。同形的是**仪式**，不是收手：搜索面握累积器、靠轮次身份换轮并从基线重读；发现面无累积器、整帧替换、只认通道代际；任务状态镜像无推送、无身份、只镜像。决定把仪式收进一个 module，三种策略作为回调显式交出——与 Node 半 `services/job-holder.ts` 的分界同一条：只统一仪式，不统一槽政策、快照形状与业务判据。
+三个观察者（聚合搜索轮次、分类轮次、任务状态镜像）此前各写一份通道机械：timer 所有权、SSE 优先加快照轮询兜底、任一时刻只一条通道、撤通道连 timer 一起、代际作废在途帧。同形的是**仪式**，不是收手：搜索面握累积器、靠轮次身份换轮并从基线重读；发现面无累积器、整帧替换、只认通道代际；任务状态镜像无推送、无身份、只镜像。决定把仪式收进一个 module，三种策略作为回调显式交出——与 Node 半 `services/jobs/job-holder.ts` 的分界同一条：只统一仪式，不统一槽政策、快照形状与业务判据。
 
 ## 决定
 
@@ -27,4 +27,4 @@ Status: accepted
 
 调用点从「三段自有实现」变成「六回调加一层间接」；差异全在策略内容，壳不必知道任何业务字段。回退面孤立：删掉某个调用点对通道接口没有影响。
 
-锚点：`src/client/job-channel.ts` 的 `createJobChannel` / `JobChannelSpec`；消费点 `src/client/search-job.ts` 的 `rebaseline`、`src/client/explore-job.ts` 的恒真身份判据、`src/client/jobs.ts`；钉子 `tests/client/job-channel.test.ts`、`tests/client/search-job-round-identity.test.tsx`、`tests/client/explore-job.test.tsx`、`tests/client/jobs-poll.test.tsx`；`ADR-0036`、`ADR-0018`。
+锚点：`src/client/app/job-channel.ts` 的 `createJobChannel` / `JobChannelSpec`；消费点 `src/client/search/search-job.ts` 的 `rebaseline`、`src/client/search/explore-job.ts` 的恒真身份判据、`src/client/app/jobs.ts`；钉子 `tests/client/app/job-channel.test.ts`、`tests/client/search/search-job-round-identity.test.tsx`、`tests/client/search/explore-job.test.tsx`、`tests/client/app/jobs-poll.test.tsx`；`ADR-0036`、`ADR-0018`。

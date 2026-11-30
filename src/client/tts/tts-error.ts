@@ -1,5 +1,5 @@
 import type { Translate } from '../copy/index.js'
-import { describeError } from '../api.js'
+import { describeError } from '../app/api.js'
 import { TtsPlayerError } from './listen-session.js'
 
 /**

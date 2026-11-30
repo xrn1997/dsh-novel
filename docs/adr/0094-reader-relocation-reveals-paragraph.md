@@ -15,7 +15,7 @@ Status: accepted
 3. **精确段由一个 `reveal` 落位**：`ReaderSession.reveal` 收到章 + 段号后，等目标章 DOM 提交，再由 `ReaderPort.targetOffsetOfParagraph` 量块，按 `mode` 的 `locate` / `follow` 写一次 `scrollTop`；落点统一对齐到顶条下方的带顶，并按 `write` 走 `commit('jump')` 或 `commit('restore')`。
 4. **回阅读器 `write: false`**：这一跳只站定、不写消费位置；定位按钮与跟读 `write: true`。
 5. **定位与跟读共用同一条 reveal**：视图不再维护 `pendingLocateRef` / `followJumpRef` / 章节到货后的落位分支；目标章未载由 `reveal` 自己载，DOM 未提交由 `afterRender` 的 `settleReveal` 收口。
-6. **测量口只加一格**：`ReaderPort` 增可选的 `targetOffsetOfParagraph`，由 `client/reader-geometry.ts` 实现；段落命中判据从 `client/tts/reading-position.ts` 搬到 `client/reader-paragraph.ts`。
+6. **测量口只加一格**：`ReaderPort` 增可选的 `targetOffsetOfParagraph`，由 `client/reader/reader-geometry.ts` 实现；段落命中判据从 `client/tts/reading-position.ts` 搬到 `client/reader/reader-paragraph.ts`。
 7. **落位排在滚动补偿之后**：`afterRender` 先结 `settleJump`、重测锚点、结前插 / 裁章补偿，再 `settleReveal`。
 
 ## 边界
@@ -38,10 +38,10 @@ Status: accepted
 - 在视图里保留 pendingLocate / followJump 账：与 `pendingReveal` 各记一份，失败重试与「用户接管」要逐处对齐。
 - 把目标居中后的视口顶当听书位置写进 `progress`：居中会把视口顶抬到目标段之前。
 - 用 `scrollIntoView`：会连可滚祖先一起滚，越过阅读器自己的滚动容器。
-- 把段落命中判据留在 `tts/`：阅读几何与高亮都要它，放在 `client/reader-paragraph.ts` 才不让阅读器反向依赖听书模块。
+- 把段落命中判据留在 `tts/`：阅读几何与高亮都要它，放在 `client/reader/reader-paragraph.ts` 才不让阅读器反向依赖听书模块。
 
 ## 承接
 
 `ADR-0078` 的「回阅读器只站定不写」由本篇的 `write: false` 承接；消费位置的所有权另见 `ADR-0093`。
 
-锚点：`src/client/reader-session.ts` 的 `ReaderRevealTarget` / `reveal` / `settleReveal`；`src/client/reader-geometry.ts` 的 `targetOffsetOfParagraph`；`src/client/reader-paragraph.ts` 的 `paragraphSlotOf` / `listenParagraphElement`；`src/client/views/ReaderView.tsx` 的 `relocationRef` / `locateListen`；`src/client/tts/follow-controller.ts` 的 `onRelocation` / `onPlayback`；`src/client/tts/listen-session.ts` 的 `requestReaderRelocation` / `takeReaderRelocation`；`tests/client/tts-mini.test.tsx`；`tests/client/tts-bar.test.tsx`；`docs/architecture.md` 的「跟读高亮与视口跟随」行；`ADR-0078`、`ADR-0091`、`ADR-0093`、`ADR-0096`。
+锚点：`src/client/reader/reader-session.ts` 的 `ReaderRevealTarget` / `reveal` / `settleReveal`；`src/client/reader/reader-geometry.ts` 的 `targetOffsetOfParagraph`；`src/client/reader/reader-paragraph.ts` 的 `paragraphSlotOf` / `listenParagraphElement`；`src/client/reader/views/ReaderView.tsx` 的 `relocationRef` / `locateListen`；`src/client/tts/follow-controller.ts` 的 `onRelocation` / `onPlayback`；`src/client/tts/listen-session.ts` 的 `requestReaderRelocation` / `takeReaderRelocation`；`tests/client/tts/tts-mini.test.tsx`；`tests/client/tts/tts-bar.test.tsx`；`docs/architecture.md` 的「跟读高亮与视口跟随」行；`ADR-0078`、`ADR-0091`、`ADR-0093`、`ADR-0096`。

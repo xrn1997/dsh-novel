@@ -38,4 +38,4 @@ Status: superseded by 0100
 - 只放开横向的半自由补丁：位置语义同时有两个主人，迟早再打架。
 - 保持贴边不动：位置被规则吃掉，正是要修的那件事。
 
-锚点：`src/client/tts/mini-bar-state.ts` 的 `parseMiniBarState` / `deriveMiniBarSide` / `deriveMiniBarFlush` / `miniBarPopoverFlip` / `miniBarPopoverRoom` / `resolveFormSize` / `setMiniBarCenter` / `snapMiniBarToEdge` / `clampMiniBarIntoReachableArea` / `followFlushEdgesOnResize` / `miniBarLayout`；`src/client/tts/TtsMiniBar.tsx`；`src/client/styles/tts.ts` 的 `.novel-tts-mini-dock`；`tests/client/tts-mini-state.test.ts`；`tests/client/tts-mini.test.tsx`；`tests/browser/tts-layout.test.tsx`；`docs/ui-spec.md` §3.6；`ADR-0072`。
+锚点：`src/client/tts/mini-bar-state.ts` 的 `parseMiniBarState` / `deriveMiniBarSide` / `deriveMiniBarFlush` / `miniBarPopoverFlip` / `miniBarPopoverRoom` / `resolveFormSize` / `setMiniBarCenter` / `snapMiniBarToEdge` / `clampMiniBarIntoReachableArea` / `followFlushEdgesOnResize` / `miniBarLayout`；`src/client/tts/TtsMiniBar.tsx`；`src/client/styles/tts.ts` 的 `.novel-tts-mini-dock`；`tests/client/tts/tts-mini-state.test.ts`；`tests/client/tts/tts-mini.test.tsx`；`tests/browser/tts-layout.test.tsx`；`docs/ui-spec.md` §3.6；`ADR-0072`。

@@ -2,7 +2,7 @@
 
 Status: accepted
 
-段音频缓存（数据根下 `cache/tts`）有自己的目录与上限，不寄居页面缓存；两者只共用「写增量记账 / 定期实扫 / 按 mtime 最旧先删」这一份机制（`services/size-ledger.ts` 的 `SizeLedger`），容量与淘汰次序互不挤占。理由：听书按段合成、边播边预取，写入频次与体积分布都与页面缓存不同，共用上限会互相挤掉；但两套缓存对全扫、mtime 淘汰与扫描并发写的纪律又是同一套。
+段音频缓存（数据根下 `cache/tts`）有自己的目录与上限，不寄居页面缓存；两者只共用「写增量记账 / 定期实扫 / 按 mtime 最旧先删」这一份机制（`services/cache/size-ledger.ts` 的 `SizeLedger`），容量与淘汰次序互不挤占。理由：听书按段合成、边播边预取，写入频次与体积分布都与页面缓存不同，共用上限会互相挤掉；但两套缓存对全扫、mtime 淘汰与扫描并发写的纪律又是同一套。
 
 ## 决定
 
@@ -23,4 +23,4 @@ Status: accepted
 - 各抄一份容量纪律：并发与全扫边界很容易只改到一边。
 - 按条目原子删（bin + sidecar 一起）：为原子性引入目录锁，代价大于收益。
 
-锚点：`src/services/size-ledger.ts` 的 `SizeLedger` / `SizeLedger.reserve`；`src/services/tts-cache.ts` 的 `TtsAudioCache` / `DEFAULT_TTS_CACHE_MAX_BYTES`；`src/services/cache.ts` 的 `PageCache`；`tests/services/size-ledger.test.ts`；`tests/services/tts-cache.test.ts`；`tests/services/cache.test.ts`；`docs/architecture.md` 的缓存容量账两行；`ADR-0012`。
+锚点：`src/services/cache/size-ledger.ts` 的 `SizeLedger` / `SizeLedger.reserve`；`src/services/tts/tts-cache.ts` 的 `TtsAudioCache` / `DEFAULT_TTS_CACHE_MAX_BYTES`；`src/services/cache/cache.ts` 的 `PageCache`；`tests/services/cache/size-ledger.test.ts`；`tests/services/tts/tts-cache.test.ts`；`tests/services/cache/cache.test.ts`；`docs/architecture.md` 的缓存容量账两行；`ADR-0012`。

@@ -29,4 +29,4 @@ Status: accepted
 
 分支层多一层间接；「静音时机」是时序契约，必须用测试钉住（回执在途对侧不静音、落地先静音再交介质、失败径两条都闭嘴）。失败收口让失败径多一次全组暂停，换来读数与耳朵一致。
 
-锚点：`src/client/tts/output-contract.ts` 的 `PlaybackBranch` / `ListenBranches` / `BranchHost`；`src/client/tts/playback-branches.ts` 的 `BytesBranch` / `DirectBranch` / `createListenBranches`；`src/client/tts/listen-session.ts` 的 `segmentFailed`；`tests/client/tts-playback-branch.test.ts`；`tests/client/tts-session.test.ts`；`CONTEXT.md`「直出型 / 字节型」；`ADR-0081`、`ADR-0082`。
+锚点：`src/client/tts/output-contract.ts` 的 `PlaybackBranch` / `ListenBranches` / `BranchHost`；`src/client/tts/playback-branches.ts` 的 `BytesBranch` / `DirectBranch` / `createListenBranches`；`src/client/tts/listen-session.ts` 的 `segmentFailed`；`tests/client/tts/tts-playback-branch.test.ts`；`tests/client/tts/tts-session.test.ts`；`CONTEXT.md`「直出型 / 字节型」；`ADR-0081`、`ADR-0082`。

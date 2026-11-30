@@ -42,4 +42,4 @@ Status: accepted
 
 `ADR-0078` 的其余条款继续成立；因本条对「播放层在同一节拍写 progress」的翻转，`ADR-0078` 整篇由本篇取代。回阅读器的精确段落位见 `ADR-0094`。
 
-锚点：`src/client/tts/listen-session.ts` 的 `ListenPlatform.readerPresent` / `writePosition`；`src/client/tts/player.ts` 的 `readerPresent`；`src/client/tts/reader-presence.ts` 的 `readerPresence`；`src/client/reader-session.ts` 的 `commit`；`tests/client/tts-session.test.ts`；`tests/client/tts-bar.test.tsx`；`CONTEXT.md`「消费位置」；`docs/architecture.md` 的「共用消费位置」行；`ADR-0078`、`ADR-0091`、`ADR-0094`。
+锚点：`src/client/tts/listen-session.ts` 的 `ListenPlatform.readerPresent` / `writePosition`；`src/client/tts/player.ts` 的 `readerPresent`；`src/client/tts/reader-presence.ts` 的 `readerPresence`；`src/client/reader/reader-session.ts` 的 `commit`；`tests/client/tts/tts-session.test.ts`；`tests/client/tts/tts-bar.test.tsx`；`CONTEXT.md`「消费位置」；`docs/architecture.md` 的「共用消费位置」行；`ADR-0078`、`ADR-0091`、`ADR-0094`。

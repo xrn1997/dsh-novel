@@ -1,11 +1,11 @@
 import Schema from '@deepseek-ai/schemastery'
 import { hostNameOf } from './api/wire.js'
-import { DEFAULT_CACHE_MAX_BYTES } from './services/cache.js'
-import { DEFAULT_EXPORT_DELAY_MS } from './services/export.js'
-import { DEFAULT_TIMEOUT_MS } from './services/fetcher.js'
-import { DEFAULT_MAX_IMPORT_BYTES } from './services/localbooks.js'
-import { DEFAULT_JS_BUDGET_MS } from './services/source-eval.js'
-import { DEFAULT_TTS_CACHE_MAX_BYTES } from './services/tts-cache.js'
+import { DEFAULT_CACHE_MAX_BYTES } from './services/cache/cache.js'
+import { DEFAULT_EXPORT_DELAY_MS } from './services/local/export.js'
+import { DEFAULT_TIMEOUT_MS } from './services/http/fetcher.js'
+import { DEFAULT_MAX_IMPORT_BYTES } from './services/local/localbooks.js'
+import { DEFAULT_JS_BUDGET_MS } from './services/sources/source-eval.js'
+import { DEFAULT_TTS_CACHE_MAX_BYTES } from './services/tts/tts-cache.js'
 import { TTS_DEFAULTS, TTS_RATE, TTS_VOLUME } from './shared/wire.js'
 
 /**
@@ -15,7 +15,7 @@ import { TTS_DEFAULTS, TTS_RATE, TTS_VOLUME } from './shared/wire.js'
  * 缺省值一律引消费模块常量，本表只给「怎么校验」，不长出第二个字面量主人。default 的填充语义是确定的：
  * undefined / {} / 字段缺失 / 显式 null 都按 default 填（schemastery 平台语义，本仓不另造判据）。
  * `resolveConfig` 在生产路径近似幂等（cordis 装载期已用 `Config` 校验），但仍是本仓唯一被测试穿透的配置缝。
- * `CONFIG_FIELDS` 导出只为交叉校验（`tests/client/config-fields.test.ts`），生产消费面是 `Config` / `resolveConfig`。
+ * `CONFIG_FIELDS` 导出只为交叉校验（`tests/client/sources/config-fields.test.ts`），生产消费面是 `Config` / `resolveConfig`。
  */
 /** 聚合搜索并发缺省：schema 与直装回退同读这一格。 */
 export const DEFAULT_SEARCH_PARALLEL = 5
@@ -40,7 +40,7 @@ export const CONFIG_FIELDS = {
   ttsDefaultRate: decimalField(TTS_DEFAULTS.rate, TTS_RATE.min, TTS_RATE.max),
   /** 音量 [0, 1]，同样一位小数档。 */
   ttsDefaultVolume: decimalField(TTS_DEFAULTS.volume, TTS_VOLUME.min, TTS_VOLUME.max),
-  /** 段音频缓存上限。真遇到单段就超上限时，淘汰跳过刚写入的那条（`services/size-ledger.ts` 的保留集）——
+  /** 段音频缓存上限。真遇到单段就超上限时，淘汰跳过刚写入的那条（`services/cache/size-ledger.ts` 的保留集）——
    *  宁可临时超限，也不让刚发出的合成回执指向 404。 */
   ttsCacheMaxBytes: numberField(DEFAULT_TTS_CACHE_MAX_BYTES, 1024 * 1024),
   /** 进入本章末尾时提前合成的下一章段数；0 = 不预取下一章（同章自适应预取不归这个开关）。 */
@@ -165,7 +165,7 @@ export const Config = Schema.object(
 ).default({})
 
 /** 原始配置 → 合法配置的唯一缝：纯输入走 schema；Loader 已解析的 ref 输入整份跳过 schema（volatile ref 会被拒）。
- *  `searchParallel` 另有每轮重读的尺，见 `services/reading.ts` 的 `requireParallelStep`。 */
+ *  `searchParallel` 另有每轮重读的尺，见 `services/reading/reading.ts` 的 `requireParallelStep`。 */
 export function resolveConfig(raw?: NovelConfig | ConfigInput): ResolvedConfig {
   const input = raw as ConfigInput | undefined
   const names = Object.keys(CONFIG_FIELDS) as ConfigFieldName[]

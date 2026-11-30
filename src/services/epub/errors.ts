@@ -6,7 +6,7 @@
  * 让子树反向 import 服务层的异常类，等于把「本地书服务」与「EPUB 解析」互相绑死，谁都不能单独测；
  * 分层方向因此是单向的（门面 → 子树，永不反向）。
  *
- * 类目映射（本类 → `local-import` 类目 / HTTP 400）由服务层分类表接（`services/errors.ts` 的 `classify`），
+ * 类目映射（本类 → `local-import` 类目 / HTTP 400）由服务层分类表接（`services/http/errors.ts` 的 `classify`），
  * 本子树自己不碰 HTTP 口径。本类只保证**每次失败都点名出问题的条目/资源**：EPUB 导入失败
  * 十有八九是某一个条目的问题，不点名的报错让用户与日志都无从下手。
  *
@@ -59,7 +59,7 @@ export class EpubHrefError extends Error {
  * 整本拒收的**唯一出口**：`EpubImportError` 只能从这里出来（`bookError` 是它的构造面，供
  * 必须以 Promise 拒绝而非抛出的那两处用）。
  *
- * 为什么要具名函数而不是直接 `throw`：半径要数得着。名册门（`tests/services/epub-failure-radius.test.ts`）
+ * 为什么要具名函数而不是直接 `throw`：半径要数得着。名册门（`tests/services/epub/epub-failure-radius.test.ts`）
  * 按这两个符号的调用点登记整本拒的位置，改一句报错措辞不该让门红，新增一处整本拒必须过名册与 ADR；
  * 直接抛类的话，名册只能去认消息文本里最长的散文，而那个锚点比它想钉住的判据还容易漂。
  */

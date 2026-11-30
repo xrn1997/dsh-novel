@@ -4,7 +4,7 @@ import { PassThrough } from 'node:stream'
 import { fenceAllowlist, fenceDenialOf, isTrustedRequest, readJsonBody, errorStatusOf, ApiError } from '../../src/api/wire.js'
 import type { FenceDenial } from '../../src/api/wire.js'
 import type { ApiEnvelope, ApiErrorBody } from '../../src/shared/wire.js'
-import { ChapterNotFoundError, DecodeError, FetchError, RuleMissingError, SourceNotFoundError } from '../../src/services/errors.js'
+import { ChapterNotFoundError, DecodeError, FetchError, RuleMissingError, SourceNotFoundError } from '../../src/services/http/errors.js'
 import { RuleEvalError, UnsupportedRuleError } from '../../src/engine/index.js'
 
 const reqWith = (headers: Record<string, string>, remote = '127.0.0.1') =>

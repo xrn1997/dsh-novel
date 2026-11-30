@@ -27,4 +27,4 @@ Status: accepted
 
 - 导入面少一类假拒；每处撞名在「导入说明」里点得名，正文内容一字不丢。
 
-锚点：`src/services/epub/documents.ts` 的 `scanXhtml` / `XhtmlScan.duplicates` / `anchorIdOf` / `ctx.claimedAnchors`；`src/services/epub/import.ts` 的 `lookupAnchor` / `WARN_DUP_ANCHOR`；`src/services/epub/findings.ts` 的 `FINDING_RADII.elementNoted`；`tests/services/epub-documents.test.ts`；`tests/services/epub-import.test.ts`；`tests/fixtures/epub.ts` 的 `epub3-dup-anchor`。
+锚点：`src/services/epub/documents.ts` 的 `scanXhtml` / `XhtmlScan.duplicates` / `anchorIdOf` / `ctx.claimedAnchors`；`src/services/epub/import.ts` 的 `lookupAnchor` / `WARN_DUP_ANCHOR`；`src/services/epub/findings.ts` 的 `FINDING_RADII.elementNoted`；`tests/services/epub/epub-documents.test.ts`；`tests/services/epub/epub-import.test.ts`；`tests/fixtures/epub.ts` 的 `epub3-dup-anchor`。

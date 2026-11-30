@@ -1,8 +1,8 @@
 import { vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { planarNavigation } from '../../src/shared/wire.js'
-import { prodCoreDeps, prodDeps, prodReaderDeps } from '../../src/client/deps.js'
-import type { ClientCoreDeps, JobViewDeps, ReaderDeps, SettingsDeps, ShelfDeps } from '../../src/client/deps.js'
+import { prodCoreDeps, prodDeps, prodReaderDeps } from '../../src/client/app/deps.js'
+import type { ClientCoreDeps, JobViewDeps, ReaderDeps, SettingsDeps, ShelfDeps } from '../../src/client/app/deps.js'
 
 /**
  * 测试假依赖束——桩工厂唯一住址（别在用例里另造形状略异的桩：主干加成员要同步多处且漂移

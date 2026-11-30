@@ -29,4 +29,4 @@ Status: accepted
 - 只留一行 + 一键回阅读器：没有回答「在浮窗里一次看全当前段」，只是把责任推给一次点击。
 - 保留两行截断、只调字号或补第三行：仍在窄坑位里做文章，控件命中尺寸也没有余地。
 
-锚点：`src/client/tts/TtsMiniPanel.tsx` 的 `TtsMiniPanel`；`src/client/tts/TtsMiniBar.tsx` 的 `TtsMiniBar`；`src/client/tts/mini-parts.tsx` 的 `RingPlay` / `ChapterSeek` / `MiniProgressLine`；`src/client/styles/tts.ts` 的 `.novel-tts-mini-panel` / `.novel-tts-mini-body` / `.novel-tts-mini-acts` / `.novel-tts-mini-foot`；`tests/client/tts-mini.test.tsx`；`tests/browser/tts-layout.test.tsx`；`docs/ui-spec.md` §3.6；`ADR-0074`、`ADR-0080`。
+锚点：`src/client/tts/TtsMiniPanel.tsx` 的 `TtsMiniPanel`；`src/client/tts/TtsMiniBar.tsx` 的 `TtsMiniBar`；`src/client/tts/mini-parts.tsx` 的 `RingPlay` / `ChapterSeek` / `MiniProgressLine`；`src/client/styles/tts.ts` 的 `.novel-tts-mini-panel` / `.novel-tts-mini-body` / `.novel-tts-mini-acts` / `.novel-tts-mini-foot`；`tests/client/tts/tts-mini.test.tsx`；`tests/browser/tts-layout.test.tsx`；`docs/ui-spec.md` §3.6；`ADR-0074`、`ADR-0080`。

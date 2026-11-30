@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
-import { ReadingService } from '../src/services/reading.js'
-import { readJson } from '../src/services/storage.js'
+import { ReadingService } from '../src/services/reading/reading.js'
+import { readJson } from '../src/services/cache/storage.js'
 import { mergeBooks } from '../src/shared/merge-by-book.js'
 import { normalizeRelevance, partitionByRelevance } from '../src/shared/relevance.js'
 import { SEARCH_BOOKS_CAP, SEARCH_HITS_CAP_PER_SOURCE } from '../src/shared/wire.js'
@@ -105,7 +105,7 @@ describe.skipIf(process.env.DSH_SEARCH_FILTER_AUDIT !== '1')('搜索相关性分
     for (const x of nearMiss) console.log(`[relevance-audit]   ${x.o.toFixed(2)} ${x.src}｜${x.title}`)
 
     // 待判样例②：站点给量到达每源上限的源——真结果可能被截在视野外。本门量的是 `svc.search()` 交回的命中，
-    // 那道截断发生在后台任务路径（`services/search-job.ts` 的 `capHits`），所以这里读到的是**截断前**的站点给量。
+    // 那道截断发生在后台任务路径（`services/sources/search-job.ts` 的 `capHits`），所以这里读到的是**截断前**的站点给量。
     // 标签因此按「站点给量到达上限」说话而不是「撞满」：这一读本就在 `capHits` 之前，给得比上限多的站会被
     // 说成刚好到线；而只有结果页那条链路真会截——工具面与 HTTP 面拿到的是整批，那里没有「被截掉的那部分」。
     const capped = rows.filter(({ g }) => g.error === undefined && g.hits.length >= SEARCH_HITS_CAP_PER_SOURCE)

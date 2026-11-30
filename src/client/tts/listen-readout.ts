@@ -11,7 +11,7 @@
  */
 
 import type { Translate } from '../copy/index.js'
-import { formatClock } from '../util.js'
+import { formatClock } from '../app/util.js'
 import type { VoiceTable } from './output-contract.js'
 
 /** 读数吃的会话状态面：与 `TtsPlayerState` 逐一同构的子集，播放层改字段时这里当场红。 */

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import type { ToolOutputDefinition } from '@deepseek-ai/dsh-tools'
-import { ReadingService } from '../../src/services/reading.js'
-import { BookNotOnShelfError } from '../../src/services/errors.js'
+import { ReadingService } from '../../src/services/reading/reading.js'
+import { BookNotOnShelfError } from '../../src/services/http/errors.js'
 import type { ChapterEntry, MergedBook, ShelfBook } from '../../src/shared/wire.js'
 import { SEARCH_BOOKS_CAP } from '../../src/shared/wire.js'
 import { buildTools, registerTools } from '../../src/tools/tools.js'
@@ -347,7 +347,7 @@ describe('agent 工具六件套', () => {
   it('dshnovel_shelf save_progress：书不在架 → 上抛门面 BookNotOnShelfError（工具面不自造第二句文案）', async () => {
     const s = await svc()
     // 此前这条分支没有用例，且工具面自造了「dshnovel_shelf 书架里没有这本书…」；缺席语义并入
-    // 错误目录后，唯一诊断句来自 `services/errors.ts` 的类，工具面只把错误原样交还 harness。
+    // 错误目录后，唯一诊断句来自 `services/http/errors.ts` 的类，工具面只把错误原样交还 harness。
     const args = { action: 'save_progress', bookKey: 'https://s.com/book/404/', chapterIndex: 0, offsetRatio: 0 }
     await expect(run(s, 'dshnovel_shelf', args)).rejects.toThrow(BookNotOnShelfError)
     await expect(run(s, 'dshnovel_shelf', args)).rejects.toThrow(/书架里没有这本书: https:\/\/s\.com\/book\/404\//)

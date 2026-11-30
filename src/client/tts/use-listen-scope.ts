@@ -5,7 +5,7 @@
  * 按引用比快照、不能新增对象型 selector；订阅这一半带上 React 与播放层单例，纯投影那一半
  * 因此保持零依赖——策略面（`follow-controller`）只 import 纯函数，不被拖进 UI 依赖。
  */
-import { useStoreValue } from '../store.js'
+import { useStoreValue } from '../app/store.js'
 import { listenScopeOf } from './listen-scope.js'
 import type { ListenScope } from './listen-scope.js'
 import { isPlayBusy } from './listen-readout.js'

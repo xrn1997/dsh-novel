@@ -8,8 +8,8 @@ Status: superseded by 0099
 
 **`ADR-0024` 另两条由本篇承接**（那篇整篇标了取代，但里面两条纪律仍然成立，家挪到这里）：① 判「做不做」的是规则文本认不认这种写法，不是本库此刻有没有源在用——现库需求量只用来排队，不作否决；HTTP cookie jar、限速器、登录面这类**运行时机制而不是格式**的，按有没有需求方单独裁。② 偏离逐条登记：分叉的读数与理由只住矩阵行 `note`，一行一个时效锚；仓内的表（`KNOWN_BRIDGE_GAPS` 与矩阵行）缺项即红，不许 skip-if-missing。
 
-**代价**：不再有机器承诺「外部实现的每个字段/方法都有归属」。现库没有用到的形态可以不在任何分母里；要补完备性，只能基于本仓自己的表（`src/services/rule-fields.ts` / `src/engine/js-protocol.ts`）或现查宿主发布物，不能恢复冻结外部快照。被退役的宿主方法门另有一条**反向**判据——名册里点名的缺席项若其实已挂上桥面即报红；这条由默认门 `tests/legado-coverage/bridge-surface.test.ts` 守（只问本仓沙箱与名册）。矩阵的未挂行仍会随实现过期：默认门能查出名册没删，查不出矩阵 `note` 的措辞过时；接桥面时须同批改名册与那一行 `note`。
+**代价**：不再有机器承诺「外部实现的每个字段/方法都有归属」。现库没有用到的形态可以不在任何分母里；要补完备性，只能基于本仓自己的表（`src/services/sources/rule-fields.ts` / `src/engine/js-protocol.ts`）或现查宿主发布物，不能恢复冻结外部快照。被退役的宿主方法门另有一条**反向**判据——名册里点名的缺席项若其实已挂上桥面即报红；这条由默认门 `tests/legado-coverage/bridge-surface.test.ts` 守（只问本仓沙箱与名册）。矩阵的未挂行仍会随实现过期：默认门能查出名册没删，查不出矩阵 `note` 的措辞过时；接桥面时须同批改名册与那一行 `note`。
 
-**被否方案**：把快照换成另一份手工维护的格式清单——清单一消失又会静默转 skip，且仍是第二份抄本；把两门改成对 `src/services/rule-fields.ts` 的自证——只证明「已知解析面有主」，发现不了格式里还没进视野的键，容易让人误以为门还在守格式完备性。真正的发现走现库普查。
+**被否方案**：把快照换成另一份手工维护的格式清单——清单一消失又会静默转 skip，且仍是第二份抄本；把两门改成对 `src/services/sources/rule-fields.ts` 的自证——只证明「已知解析面有主」，发现不了格式里还没进视野的键，容易让人误以为门还在守格式完备性。真正的发现走现库普查。
 
-锚点：`tests/legado-coverage/{status-evidence,bridge-surface}.test.ts`；`tests/legado-coverage/{bridge-gaps,demand-keys,matrix-source}.ts`；`tests/engine/parse-census.test.ts`；`tests/legado-coverage/matrix.ts`；`src/services/rule-fields.ts`；`src/engine/js-protocol.ts`；`tests/replay/{harness,record}.ts`；`docs/development.md`「门（自动）」；`AGENTS.md`「必须过的门」。
+锚点：`tests/legado-coverage/{status-evidence,bridge-surface}.test.ts`；`tests/legado-coverage/{bridge-gaps,demand-keys,matrix-source}.ts`；`tests/engine/parse-census.test.ts`；`tests/legado-coverage/matrix.ts`；`src/services/sources/rule-fields.ts`；`src/engine/js-protocol.ts`；`tests/replay/{harness,record}.ts`；`docs/development.md`「门（自动）」；`AGENTS.md`「必须过的门」。

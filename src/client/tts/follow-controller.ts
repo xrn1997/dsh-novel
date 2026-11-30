@@ -4,7 +4,7 @@
  * 策略可在一张假表上单测。从视图搬出来：原先散在四个 ref、几段 effect 与一个拍点回调里，
  * 次序契约只活在注释；这里只保留「什么时候 reveal、用哪个 target、要不要写位置」三件事。
  */
-import type { ReaderRevealTarget } from '../reader-session.js'
+import type { ReaderRevealTarget } from '../reader/reader-session.js'
 import { listenScopeOf } from './listen-scope.js'
 
 /** 策略需要的播放现场：只认会话在、书对不对、当前章段；不读 store，也不认 TTS 类型。 */

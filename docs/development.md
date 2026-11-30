@@ -90,7 +90,7 @@ $env:DSH_INSTALL_CHECK='1'; pnpm vitest run tests/packaging-install.test.ts
 
 # 真浏览器 WebView 门（离线，需本机装 Edge 或 Chrome）：webView 渲染与 webJs 页面内执行
 # 默认集合里该用例是 skip；矩阵 b-opt-webview 的实现证据就是这一枚
-$env:DSH_WEBVIEW='1'; pnpm vitest run tests/services/webview.test.ts
+$env:DSH_WEBVIEW='1'; pnpm vitest run tests/services/http/webview.test.ts
 
 # 真浏览器门（离线，开关名 DSH_BROWSER_GATE；旧名 DSH_EPUB_BROWSER 仍认）：
 #   EPUB 图文阅读的真图片解码 / 真排版位置 / 真下载字节
@@ -105,7 +105,7 @@ $env:DSH_BROWSER_GATE='1'; pnpm vitest run tests/browser/<文件>.test.tsx
 
 # EPUB 真语料审计（离线，读本机目录）：逐本 importEpub → 按结局与痕码分桶
 # 语料目录 = $env:DSH_EPUB_CORPUS_DIR（缺省 `$DSH_HOME/novel/corpus/`）；**语料不入库**
-$env:DSH_EPUB_CORPUS='1'; pnpm vitest run tests/services/epub-corpus-audit.test.ts
+$env:DSH_EPUB_CORPUS='1'; pnpm vitest run tests/services/epub/epub-corpus-audit.test.ts
 
 # 听书真链路审计（先 `pnpm build`；联网）：把构建产物接成 `/novel-api`，走一遍合成 → 音频读口
 # 脚本强制直连（`proxyUrl: 'direct'`，输出 `PROXY: direct (forced)`）：代理环境视为未覆盖

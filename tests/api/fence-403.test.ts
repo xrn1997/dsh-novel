@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import http from 'node:http'
-import { ReadingService } from '../../src/services/reading.js'
+import { ReadingService } from '../../src/services/reading/reading.js'
 import { startServer } from './helpers.js'
 import { makeTempDir, trackService } from '../temp-dir.js'
 import { NOVEL_API_PREFIX } from '../../src/shared/wire.js'

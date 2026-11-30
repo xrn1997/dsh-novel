@@ -15,7 +15,7 @@ Status: accepted
 3. **死线连带中止服务**：适配器的守卫改成一个 `AbortController`：调用方的取消与本支死线汇成一条信号递进去。取消这条腿不依赖服务配合。
 4. **播放层两只控制器 + 下一章预取一只**：停止 / 复位 / 换参数 / 换章换整趟那一只（同章预取链挂在它上面）；跳段 / 章内滑杆只换当前段那只——没人再听的是这一段，同章预取不能连坐；下一章预取另持一只，进目标章时可整份交接（`ADR-0102`）。暂停不在其列：续播要接的正是那一发。
 5. **取消不是失败**：播放层的失败径前先看取消位——自撤落进 `segmentFailed` 会把「用户拖了一下滑杆」记成引擎连败。合成面同理：取消时抛调用方的 `reason`，不包成 `TTS_UPSTREAM`。
-6. **理由的类型纪律**：`AbortSignal.reason` 是 `any`，而拒绝理由只认 `Error`——是 Error 原样交回，不是也包成 Error；两支共用 `services/tts-cancel.ts` 的 `abortReasonOf`。
+6. **理由的类型纪律**：`AbortSignal.reason` 是 `any`，而拒绝理由只认 `Error`——是 Error 原样交回，不是也包成 Error；两支共用 `services/tts/tts-cancel.ts` 的 `abortReasonOf`。
 
 ## 边界
 
@@ -37,4 +37,4 @@ Status: accepted
 - `PlayerRun` 两枚控制器（`abort` 整趟、`segAbort` 当前段）；主播放径给 `segAbort`，同章预取给 `abort`，下一章预取给 `nextChapter.abort`（交接时接任 `run.abort`，`ADR-0102`）。
 - 抓取层的「取消优先于超时」现在是听书链的实际行为。
 
-锚点：`src/services/tts.ts` 的 `TtsService.synthesize` / `coalescedProduce` / `InFlightSynthesis` / `TtsSynthesisPlan.produce` / `fetchHttp` / `synthesizeCordis`；`src/services/tts-cancel.ts` 的 `abortReasonOf`；`src/services/tts-cordis.ts` 的 `guardSynthesis`；`src/services/reading.ts` 的 `ttsSynthesize`；`src/api/dispatch.ts` 的 `ttsSynthesize` 臂；`src/client/tts/listen-session.ts` 的 `PlayerRun.abort` / `PlayerRun.segAbort` / `cancelInFlight` / `cancelCurrentSegment` / `seekParagraph` / `receiptFor` / `NextChapterPrefetch` / `prefetchNextChapter` / `moveChapter` / `stillHereGuard`；`src/client/tts/player.ts` 的 `synthesize`；`src/client/api.ts` 的 `apiSend`；`tests/services/tts.test.ts`；`tests/services/tts-cordis.test.ts`；`tests/api/tts-routes.test.ts`；`tests/client/tts-session.test.ts`；`docs/architecture.md` §4；`ADR-0077`；`ADR-0102`。
+锚点：`src/services/tts/tts.ts` 的 `TtsService.synthesize` / `coalescedProduce` / `InFlightSynthesis` / `TtsSynthesisPlan.produce` / `fetchHttp` / `synthesizeCordis`；`src/services/tts/tts-cancel.ts` 的 `abortReasonOf`；`src/services/tts/tts-cordis.ts` 的 `guardSynthesis`；`src/services/reading/reading.ts` 的 `ttsSynthesize`；`src/api/dispatch.ts` 的 `ttsSynthesize` 臂；`src/client/tts/listen-session.ts` 的 `PlayerRun.abort` / `PlayerRun.segAbort` / `cancelInFlight` / `cancelCurrentSegment` / `seekParagraph` / `receiptFor` / `NextChapterPrefetch` / `prefetchNextChapter` / `moveChapter` / `stillHereGuard`；`src/client/tts/player.ts` 的 `synthesize`；`src/client/app/api.ts` 的 `apiSend`；`tests/services/tts/tts.test.ts`；`tests/services/tts/tts-cordis.test.ts`；`tests/api/tts-routes.test.ts`；`tests/client/tts/tts-session.test.ts`；`docs/architecture.md` §4；`ADR-0077`；`ADR-0102`。

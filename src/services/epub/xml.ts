@@ -2,7 +2,7 @@ import { load } from 'cheerio'
 import { decodeHTML, decodeHTMLAttribute, decodeHTMLStrict } from 'entities'
 import iconv from 'iconv-lite'
 import type { AnyNode, CDATA, Element, Text } from 'domhandler'
-import { encodingKnown } from '../encoding.js'
+import { encodingKnown } from '../http/encoding.js'
 import { EpubDocumentError, EpubResourceError, rejectBook } from './errors.js'
 
 /**
@@ -117,7 +117,7 @@ export function parseXml(text: string, budget: XmlBudget): Element {
   const root = roots[0]
   if (root === undefined) fail(budget, '不是可解析的 XML（没有根元素）')
   // 良构 XML 只有一个文档元素，而 xml 模式**不查良构**：多根时只取第一个就是把后面的内容静默丢掉（钉子见
-  // tests/services/epub-documents.test.ts 的多根元素那组）。本仓不按半途结果读。
+  // tests/services/epub/epub-documents.test.ts 的多根元素那组）。本仓不按半途结果读。
   if (roots.length > 1) {
     fail(budget, `有多个根元素（${roots.length} 个）：畸形 XML 不按半途结果读（只读第一个会静默丢掉后面的内容）`)
   }

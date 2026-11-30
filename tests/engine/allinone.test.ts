@@ -45,7 +45,7 @@ describe('AllInOne 整页正则（二维产物不压平）', () => {
 
   it('AllInOne 值走 js 宿主面：整段（group 0）排在每行最前——第三读侧的现状钉子', () => {
     // 行含 group 0 之后，沙箱的串化读侧会把整段一起序列化；服务面的条目取值走 rowParts 剥掉
-    // （`tests/services/toc-allinone.test.ts` 钉着那一半）。两侧不同形是有意的：整段只供字段规则
+    // （`tests/services/reading/toc-allinone.test.ts` 钉着那一半）。两侧不同形是有意的：整段只供字段规则
     // 的 `$n` 绑定。**这条只钉本仓现状**——js 面该不该剥尚无定论，改它之前先核对 `getAll`
     // 返回值形状（口径住矩阵行 a-allinone-group-zero）。
     const v = evalAllInOne({ kind: 'allinone', pattern: 'href="(/read[^"]*html)">([^<]*)', flags: '' }, tocHtml, L, 'toc')

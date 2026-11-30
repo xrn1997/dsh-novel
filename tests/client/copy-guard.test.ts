@@ -44,12 +44,12 @@ const FILE_ALLOW = new Map<string, string>([
 
 /** 逐字面量白名单：只放行具体某个非文案字形或内部错误模板。 */
 const LITERAL_ALLOW = new Map<string, Map<string, string>>([
-  ['api.ts', new Map([
+  ['app/api.ts', new Map([
     ['响应不是 JSON（HTTP ', '客户端自造网络错误模板：原文先存进 ApiClientError，经 describeError 按 reason 翻译后才上屏'],
     ['网络请求失败: ', '客户端自造网络错误模板：三处 fetch catch 收在 networkErrorOf，经 describeError 翻译后才上屏'],
     ['事件流不可用（HTTP ', '客户端自造网络错误模板：与 not-json 同一条 reason 通道，经 describeError 翻译后才上屏'],
   ])],
-  ['views/bits.tsx', new Map([
+  ['ui/bits.tsx', new Map([
     ['书', 'rendered decorative cover fallback glyph, deliberately not localized'],
   ])],
 ])

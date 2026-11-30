@@ -30,4 +30,4 @@ EPUB3 规范要求 toc nav 用 `ol`，真实书里有写成 `ul` 的；本包层
 - 导入面多一个稳定告警码；包层模块头的口径注释与本篇同批更新。
 - `parseNavDocument` 多收一个告警收集参数，导航读口与告警收集的耦合收在包层内部。
 
-锚点：`src/services/epub/package.ts` 的 `parseNavDocument` / `navListsOf` / `WARN_NAV_UNORDERED`；`tests/services/epub-package.test.ts` 与 `tests/services/epub-import.test.ts` 的 ul 用例；`tests/fixtures/epub.ts` 的 `epub3-nav-ul`、`epub3-nav-ol-nested-ul` 与 `epub3-nav-no-list`。
+锚点：`src/services/epub/package.ts` 的 `parseNavDocument` / `navListsOf` / `WARN_NAV_UNORDERED`；`tests/services/epub/epub-package.test.ts` 与 `tests/services/epub/epub-import.test.ts` 的 ul 用例；`tests/fixtures/epub.ts` 的 `epub3-nav-ul`、`epub3-nav-ol-nested-ul` 与 `epub3-nav-no-list`。

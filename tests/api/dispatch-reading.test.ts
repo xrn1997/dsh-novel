@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { ReadingService } from '../../src/services/reading.js'
+import { ReadingService } from '../../src/services/reading/reading.js'
 import { queries, ROUTES } from '../../src/shared/wire.js'
 import type {
   ApiEnvelope, BookDetail, BookNavigation, ChapterContent, ChapterEntry, SearchGroup, SearchJobSnapshot, ShelfBook, ShelfEntry, SourcePublic,
@@ -385,7 +385,7 @@ describe('reading/shelf 面', () => {
 /**
  * 搜索后台任务的传输层：提交即由 Node 半跑完并持有整轮结果，读面带游标增量。
  * 这里只验路由的形状与判据（405/400/游标语义）；持有与替换的分期逻辑在
- * tests/services/search-job.test.ts 直测持有者。
+ * tests/services/sources/search-job.test.ts 直测持有者。
  */
 describe('search/job 面（后台搜索任务的提交与快照读取）', () => {
   const post = async (body: unknown): Promise<{ status: number; json: ApiEnvelope<{ jobId: string }> }> => {
@@ -456,7 +456,7 @@ describe('search/job 面（后台搜索任务的提交与快照读取）', () =>
   })
 
   /** SSE 是「不等下一拍」的加速器：帧体就是快照查询的那一份 `{ job }`，游标同一条。
-   *  增量真的逐帧流出由 `tests/services/search-job.test.ts` 的 subscribe 钉；这里钉形状与关流。 */
+   *  增量真的逐帧流出由 `tests/services/sources/search-job.test.ts` 的 subscribe 钉；这里钉形状与关流。 */
   it('POST search/job-cancel → {cancelled}；取消不改读面形状（快照仍可整轮翻）', async () => {
     const { json } = await post({ keyword: '斗罗' })
     await settle()                                   // 假 fetch 秒回：本轮通常早已终态

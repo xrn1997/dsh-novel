@@ -1,10 +1,10 @@
 import render from 'dom-serializer'
 import { isPutOnlyRule, RuleEvalError } from '../engine/index.js'
 import type { EngineValue, Facet, RuleUsage } from '../engine/index.js'
-import { absUrl, absUrlKeepOption, stripUrlOption } from './url.js'
-import { formatIntro } from './content.js'
-import { EXPLORE_OF_GENERIC, PAIR_OF, WHOLE_SET_FIELD, wholeSetEnabled } from './rule-fields.js'
-import type { HitFieldModel } from './rule-fields.js'
+import { absUrl, absUrlKeepOption, stripUrlOption } from './http/url.js'
+import { formatIntro } from './reading/content.js'
+import { EXPLORE_OF_GENERIC, PAIR_OF, WHOLE_SET_FIELD, wholeSetEnabled } from './sources/rule-fields.js'
+import type { HitFieldModel } from './sources/rule-fields.js'
 import type { SearchHit } from '../shared/wire.js'
 import type { NormalizedRules, NovelSource } from './types.js'
 
@@ -292,7 +292,7 @@ export async function detailFieldsOf(
  */
 export function staticTocUrl(ruleTocUrl: string, bookUrl: string): string | null {
   const urlShaped = /^(https?:)?\/\//i.test(ruleTocUrl) || ruleTocUrl.startsWith('/')
-  const absoluteXPath = ruleTocUrl.startsWith('//') || ruleTocUrl.startsWith('.//')
+  const absoluteXPath = ruleTocUrl.startsWith('//') || ruleTocUrl.startsWith('./')
   if (!urlShaped || absoluteXPath || ruleTocUrl.includes('{')) return null
   // 走到这里必无插值段（`{` 判过），interpolateUrl 恒等 → 直接绝对化。
   return absUrl(ruleTocUrl, stripUrlOption(bookUrl))

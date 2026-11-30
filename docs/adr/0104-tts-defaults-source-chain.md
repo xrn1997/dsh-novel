@@ -42,4 +42,4 @@ Status: accepted
 - 两条宿主来源缺席或读失败都落下一来源，最终由 wire 地板兜底——老宿主（无同步配置、无设置面）零额外概念。
 - 接入时不做「跳过 `describe`」的特判（每格胜者由链序定，快照多读一发无害）。
 
-锚点：`src/client/tts/tts-defaults.ts` 的 `createTtsDefaults` / `READABLE`；`src/client/tts/tts-defaults-host.ts` 的 `createLiveRefSource` / `createSettingsSnapshotSource` / `TTS_DEFAULT_KEYS`；接线 `src/client/index.tsx` 的 `pushSettingsSnapshot` 与 `src/client/tts/player.ts` 的 `installTtsDefaults`；测试 `tests/client/tts-defaults.test.ts`、`tests/client/tts-defaults-host.test.ts`、`tests/client/config-page.test.tsx` 的「接入层读听书缺省」；语义归属 `docs/architecture.md` §4 的「听书缺省」行；词汇 `CONTEXT.md`「听书缺省」。
+锚点：`src/client/tts/tts-defaults.ts` 的 `createTtsDefaults` / `READABLE`；`src/client/tts/tts-defaults-host.ts` 的 `createLiveRefSource` / `createSettingsSnapshotSource` / `TTS_DEFAULT_KEYS`；接线 `src/client/index.tsx` 的 `pushSettingsSnapshot` 与 `src/client/tts/player.ts` 的 `installTtsDefaults`；测试 `tests/client/tts/tts-defaults.test.ts`、`tests/client/tts/tts-defaults-host.test.ts`、`tests/client/sources/config-page.test.tsx` 的「接入层读听书缺省」；语义归属 `docs/architecture.md` §4 的「听书缺省」行；词汇 `CONTEXT.md`「听书缺省」。

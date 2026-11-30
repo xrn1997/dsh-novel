@@ -7,7 +7,7 @@ Status: accepted
 ## 决定
 
 - **时序仍归会话**：`ReaderSession` 拥有章节窗口、落位与滚动补偿、预取与回溯补载、进度落盘的编排；`afterRender` 仍是它的一次拍点命令。会话不读 DOM、不认识事件。
-- **提交判定与 DOM 绑定归绑定 module**：`client/reader-binding.ts` 拥有（a）这一帧要不要测量——比较 `state.domRevision` 与上次量过的版本；（b）帧泵（生产 rAF、测试手动泵；同版多帧合并成一次）；（c）帧体先找/刷新滚动端口，再让会话读视口；（d）scroll / resize / 内容尺寸变化并进 `feedViewport`；（e）挂载时注册、卸载时注销阅读探针；（f）拍点后回调在同一次测量里、`afterRender` 之后跑。
+- **提交判定与 DOM 绑定归绑定 module**：`client/reader/reader-binding.ts` 拥有（a）这一帧要不要测量——比较 `state.domRevision` 与上次量过的版本；（b）帧泵（生产 rAF、测试手动泵；同版多帧合并成一次）；（c）帧体先找/刷新滚动端口，再让会话读视口；（d）scroll / resize / 内容尺寸变化并进 `feedViewport`；（e）挂载时注册、卸载时注销阅读探针；（f）拍点后回调在同一次测量里、`afterRender` 之后跑。
 - **「什么算一次需要重测的提交」由会话定义**：`state.domRevision` 在章节窗口换版与置待定位目标时各 +1；清目标不推进。待定位目标不是公开渲染态。
 - **视图的调用面是一道门**：每次渲染后调 `rendered(revision, after?)`，未挂载时只记版本、挂载那一步自己拍第一帧。
 - **只渲染已载章、单章窗口、只往前接**：往回翻页仍是明确不做（「只渲染已载章」使滚动高度恒等于已读内容高，预取判据与进度锚点才成立）。
@@ -22,12 +22,12 @@ Status: accepted
 
 ## 边界
 
-- 几何语义仍归 `client/reader-geometry.ts` 的 `ReaderPort`；绑定只负责刷新它的元素来源与端口。
-- 阅读场景仍归 `client/reader-scene.ts`；浮层至多一角仍归 `client/reader-surfaces.ts`。
-- 「视口顶落在哪一项」的判据归 `client/viewport-top.ts` 的 `crossedIndex`；顶条遮挡的读数裁决在 `ADR-0089`。
+- 几何语义仍归 `client/reader/reader-geometry.ts` 的 `ReaderPort`；绑定只负责刷新它的元素来源与端口。
+- 阅读场景仍归 `client/reader/reader-scene.ts`；浮层至多一角仍归 `client/reader/reader-surfaces.ts`。
+- 「视口顶落在哪一项」的判据归 `client/reader/viewport-top.ts` 的 `crossedIndex`；顶条遮挡的读数裁决在 `ADR-0089`。
 
 ## 代价
 
 多一层间接，且会话状态多一格 DOM 版本。绑定必须对「挂载前渲染」与「同版多帧渲染」都幂等。收益是拍点规则第一次有单一主人、可在无 jsdom 的假环境里钉住。
 
-锚点：`src/client/reader-binding.ts` 的 `ReaderBinding` / `ReaderElementSource` / `ReaderFrameScheduler` / `ReaderDomTarget` / `ReaderBindingHost` / `rendered` / `mount` / `unmount`；`src/client/reader-session.ts` 的 `ReaderSessionState.domRevision` / `afterRender` / `feedViewport` / `ReaderPort`；`src/client/views/ReaderView.tsx`；`src/client/viewport-top.ts` 的 `crossedIndex`；`tests/client/reader-binding.test.ts`、`tests/client/viewport-top.test.ts`、`tests/client/reader-session.test.ts`；`ADR-0045`、`ADR-0091`。
+锚点：`src/client/reader/reader-binding.ts` 的 `ReaderBinding` / `ReaderElementSource` / `ReaderFrameScheduler` / `ReaderDomTarget` / `ReaderBindingHost` / `rendered` / `mount` / `unmount`；`src/client/reader/reader-session.ts` 的 `ReaderSessionState.domRevision` / `afterRender` / `feedViewport` / `ReaderPort`；`src/client/reader/views/ReaderView.tsx`；`src/client/reader/viewport-top.ts` 的 `crossedIndex`；`tests/client/reader/reader-binding.test.ts`、`tests/client/reader/viewport-top.test.ts`、`tests/client/reader/reader-session.test.ts`；`ADR-0045`、`ADR-0091`。

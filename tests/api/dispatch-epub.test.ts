@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import { Readable } from 'node:stream'
 import path from 'node:path'
-import { ReadingService } from '../../src/services/reading.js'
+import { ReadingService } from '../../src/services/reading/reading.js'
 import { chapterContentToText } from '../../src/shared/chapter-text.js'
 import type {
   ApiEnvelope, BookNavigation, ChapterContent, ChapterEntry, LocalImportResponse, LocalImportWarning, ShelfEntry,

@@ -15,7 +15,7 @@
 export type SourceStatus = 'unverified' | 'verified' | 'broken'
 
 /** 书源内容形态（bookSourceType：0/-1/缺省=文本，1=音频，2=图片，3=文件）。`unknown` = 编码读不懂，不是第五种
- *  媒介：读不懂不等于文本，一律不进参与集（判定单点 `services/participation.ts` 的 `participates`），也不写 `status`
+ *  媒介：读不懂不等于文本，一律不进参与集（判定单点 `services/reading/participation.ts` 的 `participates`），也不写 `status`
  *  （探针按搜索面重判，用状态承载会被洗白）。当前只支持文本源；存量误标由注册表 load 按 raw 收敛。 */
 export type SourceContentKind = 'text' | 'image' | 'audio' | 'file' | 'unknown'
 
@@ -196,7 +196,7 @@ export interface ExploreSources {
  *  `author` 为空的条目照旧合法（类型面与落盘从不按书名合并；搜索面的归并是呈现层投影，见 `MergedBook` / `ADR-0033`）。
  *  与 `SearchHit` 同字段集而三处异名（`name`/`bookUrl`/`lastChapter`）是刻意两份语义：一张是浏览轴的一条，
  *  一张是聚合搜索的撞车命中；合成一张会让「一条命中=一本书」与「同一本在几个源上」重新长在一起。
- *  转换各管一面：浏览器半是详情浮层映射器，Node 半是 `services/explore-job.ts` 的 `booksOf`。
+ *  转换各管一面：浏览器半是详情浮层映射器，Node 半是 `services/sources/explore-job.ts` 的 `booksOf`。
  */
 export interface ExploreBook {
   name: string
@@ -296,7 +296,7 @@ export interface ShelfBook {
 }
 
 /** 书目元数据字段集（唯一主人）：9 个元数据字段的「名称 × wire 类型判别」只活在这张表 + `pickShelfMeta`。
- *  数值落盘归一化归 `services/shelf.ts` 的 `Shelf.applyPatch`（客户端 body 只交形状）。消费面：applyPatch、
+ *  数值落盘归一化归 `services/local/shelf.ts` 的 `Shelf.applyPatch`（客户端 body 只交形状）。消费面：applyPatch、
  *  `bodies.shelfAdd` / `shelfPatch`、`dispatch.shelfPut`。加书目字段 = 改这张表；bookKey / progress / addedAt
  *  与来源投影 sourceName 不属于元数据写口，不进表。
  */
@@ -344,7 +344,7 @@ export interface TtsVoice {
 
 /** 朗读引擎对外投影（`TtsEngineRegistry.list`）：绝不含 auth，只给 hasAuth 布尔位；与书源相反，`header` / `jsLib`
  *  等文本位原样外发（订阅本体内容，编辑与导出要回读——把密钥写在 header 里的订阅也会带出，本机读口）。
- *  实体 `HttpTtsEngine` 住 `services/types.ts`，两向相等由 `services/tts-engines.ts` 的编译期断言钉住。
+ *  实体 `HttpTtsEngine` 住 `services/types.ts`，两向相等由 `services/tts/tts-engines.ts` 的编译期断言钉住。
  */
 export interface TtsEnginePublic {
   id: string

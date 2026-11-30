@@ -1,6 +1,6 @@
-import { createStore } from '../store.js'
-import { clampTopInset } from '../viewport-top.js'
-import { ls } from '../util.js'
+import { createStore } from '../app/store.js'
+import { clampTopInset } from '../reader/viewport-top.js'
+import { ls } from '../app/util.js'
 
 /**
  * 浮窗现场（`ADR-0100`，展开态尺寸 `ADR-0080`）：两个形态共享同一块位置，位置是**块中心坐标**

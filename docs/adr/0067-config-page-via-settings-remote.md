@@ -24,4 +24,4 @@ Status: accepted
 - 每次打开/保存多一次远程往返；外部改配置后要重开页面才刷新。
 - 宿主拒绝只回一条理由，不再有逐字段的 schema 级提示；本页只兜类型错，取舍是「不抄第二份值域」。
 
-锚点：`src/client/config-page.tsx` 的 `registerConfigPage` / `NovelConfigCard` / `NovelConfigPageView`；`src/client/index.tsx` 的可选 `ctx.inject(['remote', 'remote.settings'], …)`；`tsdown.config.ts` 的 `PLATFORM_MODULES`；`tests/packaging-build.test.ts`；`tests/client/config-page.test.tsx`；`tests/browser/config-page-layout.test.tsx`；`ADR-0035`、`ADR-0066`。
+锚点：`src/client/sources/config-page.tsx` 的 `registerConfigPage` / `NovelConfigCard` / `NovelConfigPageView`；`src/client/index.tsx` 的可选 `ctx.inject(['remote', 'remote.settings'], …)`；`tsdown.config.ts` 的 `PLATFORM_MODULES`；`tests/packaging-build.test.ts`；`tests/client/sources/config-page.test.tsx`；`tests/browser/config-page-layout.test.tsx`；`ADR-0035`、`ADR-0066`。

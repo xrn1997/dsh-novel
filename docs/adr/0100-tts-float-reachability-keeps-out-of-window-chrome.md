@@ -36,4 +36,4 @@ Status: accepted
 - 只让右上角窗控钮那一小块：窗控带整条是窗口拖拽区，带的其余部分同样抓不到；按整条带算才与实际遮挡一致。
 - 只在落盘时校验位置、运行时不夹：全屏切换与窗口尺寸变化都会改安全顶，运行中的重夹必须同一把尺。
 
-锚点：`src/client/tts/mini-bar-state.ts` 的 `frameTopInsetOf` / `readViewport` / `axisX` / `axisY` / `axisRange` / `reachableEdges` / `clampTo` / `clampCenter` / `snapMiniBarToEdge` / `miniBarCenterOf` / `resolvedMiniBarSize` / `clampMiniBarIntoReachableArea` / `followFlushEdgesOnResize` / `popoverPlacement`；`src/client/viewport-top.ts` 的 `clampTopInset`；`tests/client/tts-mini-state.test.ts`；`tests/client/tts-mini.test.tsx`；`docs/ui-spec.md` §3.6；`ADR-0073`（被本篇取代）、`ADR-0072`、`ADR-0080`、`ADR-0089`。
+锚点：`src/client/tts/mini-bar-state.ts` 的 `frameTopInsetOf` / `readViewport` / `axisX` / `axisY` / `axisRange` / `reachableEdges` / `clampTo` / `clampCenter` / `snapMiniBarToEdge` / `miniBarCenterOf` / `resolvedMiniBarSize` / `clampMiniBarIntoReachableArea` / `followFlushEdgesOnResize` / `popoverPlacement`；`src/client/reader/viewport-top.ts` 的 `clampTopInset`；`tests/client/tts/tts-mini-state.test.ts`；`tests/client/tts/tts-mini.test.tsx`；`docs/ui-spec.md` §3.6；`ADR-0073`（被本篇取代）、`ADR-0072`、`ADR-0080`、`ADR-0089`。

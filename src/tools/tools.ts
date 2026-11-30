@@ -1,6 +1,6 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { InferValue } from '@deepseek-ai/dsh-tools'
-import type { ReadingService } from '../services/reading.js'
+import type { ReadingService } from '../services/reading/reading.js'
 import { mergePartitioned } from '../shared/merge-by-book.js'
 import { summarizeRound } from '../shared/round-summary.js'
 import { project } from './project.js'

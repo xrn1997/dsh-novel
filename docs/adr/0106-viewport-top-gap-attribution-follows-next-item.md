@@ -6,7 +6,7 @@ Status: accepted
 
 ## 背景
 
-活体遥测（2026-11-25，桌面浏览器 100% DPI）钉出缺陷链：跳章落位差几个亚像素压不到下一章块顶，读数落进章间空档；`settleJump` 自己按目标章钳 0 提交，下一帧 `locateChapter` 走「最后一条已越过」判回上一章 @1，进度落盘随即回弹。只在进度侧修补会让同一像素在另外两条数据路（听书探针 `readingPositionAt`、正文节点 `currentNodeOf`）上答上一章——「从阅读位置起播」从顶条上方已不可见的上一段起播，顶条与目录却显示下一章；这正是 `client/viewport-top.ts` 当初收口要消灭的「落盘位置动了而跟读高亮不动」。
+活体遥测（2026-11-25，桌面浏览器 100% DPI）钉出缺陷链：跳章落位差几个亚像素压不到下一章块顶，读数落进章间空档；`settleJump` 自己按目标章钳 0 提交，下一帧 `locateChapter` 走「最后一条已越过」判回上一章 @1，进度落盘随即回弹。只在进度侧修补会让同一像素在另外两条数据路（听书探针 `readingPositionAt`、正文节点 `currentNodeOf`）上答上一章——「从阅读位置起播」从顶条上方已不可见的上一段起播，顶条与目录却显示下一章；这正是 `client/reader/viewport-top.ts` 当初收口要消灭的「落盘位置动了而跟读高亮不动」。
 
 ## 决定
 
@@ -28,4 +28,4 @@ Status: accepted
 - 旧存档无需迁移：块尾正压线那一像素仍读作「上一章 @1」，缝内读数改判「下一章 @0」。恢复落位取整把内容顶推过块尾的那一帧可能多写一笔 @0，此后即为不动点。
 - 合成页夹具必须忠实（块内无无主带，缝只在块间）：稀疏假节点会被空档判据误翻进下一章，钉子会钉在假几何而不是判据上。
 
-锚点：`client/viewport-top.ts` 的 `crossedIndex` / `ItemSpan` / `spanRelativeTo`；`client/reader-geometry.ts` 的 `currentNodeOf` / `isFlowNovelNode`；`shared/content-tags.ts` 的 `PHRASING_TAGS`；`tests/client/viewport-top.test.ts` 的带缝页、覆盖项与嵌套项钉子；`tests/client/reader-geometry.test.ts` 的段内图钉子；`tests/client/reader-boundary-gap.test.ts`；`client/progress.ts` 的 `locateChapter` / `ratioWithin`；`client/reader-session.ts` 的 `handleViewportChange` / `applyTypesetRelocation` / `settleReveal`；`tests/client/reader-session.test.ts` 的段落落位钳底钉子；`docs/architecture.md` §4「章内位置 codec」「视口顶判据」两行；`docs/ui-spec.md` §3.5；`ADR-0089`、`ADR-0096`。
+锚点：`client/reader/viewport-top.ts` 的 `crossedIndex` / `ItemSpan` / `spanRelativeTo`；`client/reader/reader-geometry.ts` 的 `currentNodeOf` / `isFlowNovelNode`；`shared/content-tags.ts` 的 `PHRASING_TAGS`；`tests/client/reader/viewport-top.test.ts` 的带缝页、覆盖项与嵌套项钉子；`tests/client/reader/reader-geometry.test.ts` 的段内图钉子；`tests/client/reader/reader-boundary-gap.test.ts`；`client/reader/progress.ts` 的 `locateChapter` / `ratioWithin`；`client/reader/reader-session.ts` 的 `handleViewportChange` / `applyTypesetRelocation` / `settleReveal`；`tests/client/reader/reader-session.test.ts` 的段落落位钳底钉子；`docs/architecture.md` §4「章内位置 codec」「视口顶判据」两行；`docs/ui-spec.md` §3.5；`ADR-0089`、`ADR-0096`。

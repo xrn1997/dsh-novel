@@ -16,4 +16,4 @@ Status: accepted
 - 失败也保留旧清单：幽灵引擎可继续被选中、到合成那一步才炸；静默假值比临时少一行重。
 - 只取一次不再重取：配置页增删订阅要重挂组件才可见，与常驻层的在场方式冲突。
 
-锚点：`src/client/tts/use-tts-sources.ts`；调用面 `src/client/tts/TtsBar.tsx` / `src/client/tts/TtsMiniBar.tsx`；`tests/client/tts-mini.test.tsx`（「音色行不闪」）；`tests/client/tts-bar.test.tsx`（「引擎清单每次打开设置都重取」）；`ADR-0083`。
+锚点：`src/client/tts/use-tts-sources.ts`；调用面 `src/client/tts/TtsBar.tsx` / `src/client/tts/TtsMiniBar.tsx`；`tests/client/tts/tts-mini.test.tsx`（「音色行不闪」）；`tests/client/tts/tts-bar.test.tsx`（「引擎清单每次打开设置都重取」）；`ADR-0083`。

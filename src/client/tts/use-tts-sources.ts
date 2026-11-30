@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ROUTES } from '../../shared/wire.js'
 import type { TtsSourceInfo, TtsSourcesView } from '../../shared/wire.js'
-import { describeError } from '../api.js'
+import { describeError } from '../app/api.js'
 import { useCopy } from '../copy/index.js'
 
 /**

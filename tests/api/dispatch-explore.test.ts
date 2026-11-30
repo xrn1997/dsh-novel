@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { ReadingService } from '../../src/services/reading.js'
+import { ReadingService } from '../../src/services/reading/reading.js'
 import { PARAMS, ROUTES } from '../../src/shared/wire.js'
 import type { ExploreSnapshot, ExploreSources } from '../../src/shared/wire.js'
 import { must } from '../support/fixture.js'

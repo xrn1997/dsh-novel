@@ -27,4 +27,4 @@ Status: accepted
 
 旧书若顶层形状损坏（缺必填格）从「碰巧能读」变成具名 500；新增一个读面字段要同时写一条旧 meta 用例，换来的是旧书不会静默缺字段。
 
-锚点：`src/services/local-meta.ts` 的 `LOCAL_META_SCHEMA_VERSION` / `StoredTextMeta` / `StoredEpubMetaV2` / `decodeLocalMeta` / `LocalMetaVersionError` / `LocalMetaFormatError`；`src/services/localbooks.ts` 的 `metaOf` 与写入处；`tests/services/localbooks.test.ts`；`ADR-0014`、`ADR-0058`、`ADR-0063`、`ADR-0013`。
+锚点：`src/services/local/local-meta.ts` 的 `LOCAL_META_SCHEMA_VERSION` / `StoredTextMeta` / `StoredEpubMetaV2` / `decodeLocalMeta` / `LocalMetaVersionError` / `LocalMetaFormatError`；`src/services/local/localbooks.ts` 的 `metaOf` 与写入处；`tests/services/local/localbooks.test.ts`；`ADR-0014`、`ADR-0058`、`ADR-0063`、`ADR-0013`。

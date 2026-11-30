@@ -7,7 +7,7 @@ Status: accepted
 ## 决定
 
 - **遮挡读数只有一个来源**：`ReaderView` 的 `topInset` 现量 sticky 顶条的实际高，经会话依赖束、绑定选项与几何源注入。每次现量、不缓存——条高随排版与宿主缩放变。
-- **夹取判据唯一实现**：遮挡进判据线前统一过 `client/viewport-top.ts` 的 `clampTopInset`（非负，缺席 = 0）；消费点不许再各自 `Math.max(0, …)` 抄一遍。
+- **夹取判据唯一实现**：遮挡进判据线前统一过 `client/reader/viewport-top.ts` 的 `clampTopInset`（非负，缺席 = 0）；消费点不许再各自 `Math.max(0, …)` 抄一遍。
 - **存与取是同一条算式的两头**：读数 = 滚动位 + 遮挡（`contentTop` 喂 `locateChapter`），落位 = 目标偏移 − 遮挡（恢复、`settleJump` 与目录/内链跳转同式）。两头同值时比例不产生漂移：恢复落位后的那次重读必须不再触发第二笔进度写。
 - **导航高亮吃同一份**：`activeNavId` 的越过判据是 `off <= inset`——目标还压在遮挡带里不算滚过去。
 - **数据路保持各自载体**：锚点路、节点 rect 路、块 rect 路各算各的；本篇统一的是「视口顶」读数的遮挡口径，不是三条路的采集方式。
@@ -19,4 +19,4 @@ Status: accepted
 - 顶条改成参与布局：条高变化就是已载内容的布局位移，锚点重测、预取判据与进度锚点都要跟着重算。
 - 各消费点各夹各的：判据出现第二份抄本的那一刻，翻案要改的就不止一处。
 
-锚点：`src/client/viewport-top.ts` 的 `clampTopInset`；`src/client/reader-session.ts` 的 `topInset` / `contentTop` / `activeNavId` / `settleJump`；`src/client/views/ReaderView.tsx` 的 `topInset`；`src/client/reader-binding.ts` 与 `src/client/reader-geometry.ts` 的 `currentNodeOf`；`tests/client/viewport-top.test.ts`；`tests/client/reader-session.test.ts`；`docs/ui-spec.md` §3.5；`ADR-0084`。
+锚点：`src/client/reader/viewport-top.ts` 的 `clampTopInset`；`src/client/reader/reader-session.ts` 的 `topInset` / `contentTop` / `activeNavId` / `settleJump`；`src/client/reader/views/ReaderView.tsx` 的 `topInset`；`src/client/reader/reader-binding.ts` 与 `src/client/reader/reader-geometry.ts` 的 `currentNodeOf`；`tests/client/reader/viewport-top.test.ts`；`tests/client/reader/reader-session.test.ts`；`docs/ui-spec.md` §3.5；`ADR-0084`。

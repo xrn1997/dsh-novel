@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
-import { NovelConfigPageView, watchSavebarPin } from '../../src/client/config-page.js'
+import { NovelConfigPageView, watchSavebarPin } from '../../src/client/sources/config-page.js'
 import { zhTranslate } from '../../src/client/copy/index.js'
 import { must, pick } from '../support/fixture.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'

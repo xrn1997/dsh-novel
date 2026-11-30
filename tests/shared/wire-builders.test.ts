@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { bodies, BODY, encodeQuery, LOCAL_SOURCE_ID, PARAMS, paramOps, pickShelfMeta, planarNavigation, queries, readBodies, ROUTES, SHELF_META, ttsAudioUrl } from '../../src/shared/wire.js'
 import type { ShelfBook, ShelfMetaField } from '../../src/shared/wire.js'
-import { LOCAL_SOURCE_ID as NODE_LOCAL_SOURCE_ID } from '../../src/services/localbooks.js'
+import { LOCAL_SOURCE_ID as NODE_LOCAL_SOURCE_ID } from '../../src/services/local/localbooks.js'
 
 /**
  * **`SHELF_META` ↔ `ShelfBook` 的三向绑定**：

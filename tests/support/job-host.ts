@@ -1,4 +1,4 @@
-import type { JobHost, JobHostSpec, JobOutcome } from '../../src/services/job-holder.js'
+import type { JobHost, JobHostSpec, JobOutcome } from '../../src/services/jobs/job-holder.js'
 
 /** 宿主 `JobOutputSource.read` 的返回值：独立抄本，不 import 生产 `JobTailRead`——
  *  生产形状变了，这里要人工对齐一次，而不是跟着类型定义一起漂。 */

@@ -123,9 +123,9 @@ const HEX_ALLOWED: Record<string, string[] | '*'> = {
   'styles/shelf.ts': '*',                                           // 卡片描边与投影的 token 派生色
   'styles/overlays.ts': '*',                                        // 浮层投影的 token 派生色
   'styles/tts.ts': '*',                                             // 听书条的纸墨派生色与品牌选中态
-  'util.ts': ['#222', '#e8e8ea'],                                   // paperInk 深/浅字（正文层）
-  'prefs-ui.ts': ['#f7f3e8', '#ffffff', '#e8f0e8', '#f0e8e8', '#111315'], // 五款纸张预设（含夜间深色纸）
-  'store.ts': ['#f7f3e8'],                                          // DEFAULT_PREFS.paperColor（正文层）
+  'app/util.ts': ['#222', '#e8e8ea'],                                   // paperInk 深/浅字（正文层）
+  'reader/prefs-ui.ts': ['#f7f3e8', '#ffffff', '#e8f0e8', '#f0e8e8', '#111315'], // 五款纸张预设（含夜间深色纸）
+  'app/store.ts': ['#f7f3e8'],                                          // DEFAULT_PREFS.paperColor（正文层）
 }
 
 /** 颜色字面量的**两种形态**都算：hex，以及带字面量成分的颜色函数（`rgb()/rgba()/hsl()/hsla()/color-mix()`）。
@@ -183,7 +183,7 @@ describe('颜色字面量守卫（派生色只准住 token 层，视图内联即
   })
 
   it('白名单与正文层字色对齐：正文层字色两端成对存在（#222 深字 / #e8e8ea 浅字）', () => {
-    expect(HEX_ALLOWED['util.ts']).toEqual(['#222', '#e8e8ea'])
+    expect(HEX_ALLOWED['app/util.ts']).toEqual(['#222', '#e8e8ea'])
   })
 
   it('品牌派生色 token 在场（--novel-brand-soft/tint/line/strong 四件套）', () => {

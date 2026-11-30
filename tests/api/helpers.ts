@@ -1,6 +1,6 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import type { ReadingService } from '../../src/services/reading.js'
+import type { ReadingService } from '../../src/services/reading/reading.js'
 import { createApiHandler } from '../../src/api/dispatch.js'
 import type { ApiHandlerOptions } from '../../src/api/dispatch.js'
 import type { ApiEnvelope, ApiErrorBody } from '../../src/shared/wire.js'

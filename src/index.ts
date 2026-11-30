@@ -4,12 +4,12 @@ import { createApiHandler } from './api/dispatch.js'
 import { ApiError, writeError } from './api/wire.js'
 import { resolveConfig, type NovelConfig } from './config.js'
 import { acquireRejectionGuard } from './engine/rejection-guard.js'
-import type { JobHost } from './services/job-holder.js'
-import { log, setLogSink } from './services/log.js'
-import { readSystemProxy, redactProxyUrl, resolveProxyUrl } from './services/proxy.js'
-import { ReadingService } from './services/reading.js'
-import { novelDir } from './services/storage.js'
-import { normalizeSpeechSynthesis } from './services/tts-cordis.js'
+import type { JobHost } from './services/jobs/job-holder.js'
+import { log, setLogSink } from './services/http/log.js'
+import { readSystemProxy, redactProxyUrl, resolveProxyUrl } from './services/http/proxy.js'
+import { ReadingService } from './services/reading/reading.js'
+import { novelDir } from './services/cache/storage.js'
+import { normalizeSpeechSynthesis } from './services/tts/tts-cordis.js'
 import { NOVEL_API_PREFIX } from './shared/wire.js'
 import { registerTools } from './tools/tools.js'
 
@@ -18,7 +18,7 @@ export { Config, type NovelConfig, type ResolvedConfig } from './config.js'
 
 /** 结构镜像：webServer / tools / jobs 的 module 增强来自未安装的宿主包（完整签名以宿主发布物为准）；
  *  不能 extends Context——dsh-tools 已对 tools 做更宽增强，会冲突。`jobs` 只镜像 `start` 与 `attachController`；
- *  `start` 的 spec 形状归 `services/job-holder.ts` 的 `JobHostSpec`。kind 一律非空、带 `novel-` 前缀。
+ *  `start` 的 spec 形状归 `services/jobs/job-holder.ts` 的 `JobHostSpec`。kind 一律非空、带 `novel-` 前缀。
  */
 /** 宿主准入面的窄镜像（`ADR-0020`）：`ctx.connection.admit` 把「这次请求带着谁的凭据」翻成对端身份。
  *  两条宿主线都有这扇门；缺席只说明这套组合没挂准入面，不说明调用者可信。返回值按 `unknown` 收——

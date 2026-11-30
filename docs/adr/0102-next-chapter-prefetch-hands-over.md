@@ -34,6 +34,6 @@ Status: accepted
 
 - 播放层状态多一层「下一章预取现场」，生命周期终点并入 `cancelInFlight` / `cancelNextChapter`；`run.abort` 可以来自两处，读取消位的代码要按控制器而不是按创建点理解。
 - 跨章衔接少一次正文重取与首段重合成；代价是预取的取消与交接两条径必须各自有用例，正文一致性判据失守就会念错章。
-- 守护落在 `tests/client/tts-session.test.ts` 的跨章交接、正文不一致拒绝、预取失败退避与 0 档作废用例上。
+- 守护落在 `tests/client/tts/tts-session.test.ts` 的跨章交接、正文不一致拒绝、预取失败退避与 0 档作废用例上。
 
-锚点：`src/client/tts/listen-session.ts` 的 `NextChapterPrefetch` / `prefetchNextChapter` / `moveChapter` / `cancelNextChapter` / `syncNextAudioPreload` / `stillHereGuard`；`tests/client/tts-session.test.ts`；`ADR-0082`；`docs/architecture.md` §4。
+锚点：`src/client/tts/listen-session.ts` 的 `NextChapterPrefetch` / `prefetchNextChapter` / `moveChapter` / `cancelNextChapter` / `syncNextAudioPreload` / `stillHereGuard`；`tests/client/tts/tts-session.test.ts`；`ADR-0082`；`docs/architecture.md` §4。

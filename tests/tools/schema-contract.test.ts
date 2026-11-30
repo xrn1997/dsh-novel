@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
-import { ReadingService } from '../../src/services/reading.js'
+import { ReadingService } from '../../src/services/reading/reading.js'
 import { buildTools } from '../../src/tools/tools.js'
 import { SHELF_ITEM_EXCLUDED, SHELF_ITEM_FIELDS } from '../../src/tools/shelf-item.js'
 import type { ShelfItemField } from '../../src/tools/shelf-item.js'

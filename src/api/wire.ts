@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { EngineError } from '../engine/index.js'
-import { classify } from '../services/errors.js'
-import type { ErrorCategory } from '../services/errors.js'
+import { classify } from '../services/http/errors.js'
+import type { ErrorCategory } from '../services/http/errors.js'
 
 /** 失败信封的 error 载荷；形状住 wire 契约（`src/shared/wire.ts`），此处 re-export 保持导入路径。 */
 export type { ApiErrorBody, ApiEnvelope } from '../shared/wire.js'

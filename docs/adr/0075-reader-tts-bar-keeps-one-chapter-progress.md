@@ -26,4 +26,4 @@ Status: accepted
 - 保留只读的 `m:ss` 读数：没有导航能力，只是多一行数字。
 - 让章内段滑杆兼任段内定位：同一条控件两种刻度，读者又要先判断当前刻度。
 
-锚点：`src/client/tts/TtsBar.tsx` 的 `TtsBar`；`src/client/tts/player.ts` 的 `ttsProgress` / `seekParagraph`；`src/client/tts/mini-parts.tsx` 的 `RingPlay` / `ChapterSeek`；`src/client/styles/tts.ts` 的 `.novel-tts-chapter-seek`；`tests/client/tts-seek.test.tsx`；`tests/browser/tts-layout.test.tsx`；`docs/ui-spec.md` §3.6；`ADR-0074`。
+锚点：`src/client/tts/TtsBar.tsx` 的 `TtsBar`；`src/client/tts/player.ts` 的 `ttsProgress` / `seekParagraph`；`src/client/tts/mini-parts.tsx` 的 `RingPlay` / `ChapterSeek`；`src/client/styles/tts.ts` 的 `.novel-tts-chapter-seek`；`tests/client/tts/tts-seek.test.tsx`；`tests/browser/tts-layout.test.tsx`；`docs/ui-spec.md` §3.6；`ADR-0074`。

@@ -1,12 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Readable } from 'node:stream'
-import type { ReadingService } from '../services/reading.js'
-import { DEFAULT_EXPORT_DELAY_MS } from '../services/export.js'
-import { BookNotOnShelfError } from '../services/errors.js'
+import type { ReadingService } from '../services/reading/reading.js'
+import { DEFAULT_EXPORT_DELAY_MS } from '../services/local/export.js'
+import { BookNotOnShelfError } from '../services/http/errors.js'
 import { SVG_MEDIA_TYPE } from '../services/epub/resources.js'
-import { log } from '../services/log.js'
-import { formatByteLimit } from '../services/size.js'
-import { readValue, type ValueSource } from '../services/value-source.js'
+import { log } from '../services/http/log.js'
+import { formatByteLimit } from '../services/cache/size.js'
+import { readValue, type ValueSource } from '../services/sources/value-source.js'
 import { ApiError, fenceAllowlist, fenceDenialOf, readCappedBody, readJsonBody, writeError, writeOk } from './wire.js'
 import type { FenceDenial } from './wire.js'
 import { BODY, NOVEL_API_PREFIX, PARAMS, readBodies } from '../shared/wire.js'
@@ -198,7 +198,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   },
   // ── 书城发现面（按源列出的分类入口：清单 / 分类书单）──────────────────
   exploreKinds: ({ res, service }) => {
-    // 清单本地派生（主人 `services/explore.ts` 的 `deriveExploreSources`），零网络请求。
+    // 清单本地派生（主人 `services/sources/explore.ts` 的 `deriveExploreSources`），零网络请求。
     // 只出标题、不出入口地址：两方言地址语义不同，不外泄到跨半契约。
     writeOk(res, service.exploreSources())
   },

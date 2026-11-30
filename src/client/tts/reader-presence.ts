@@ -1,4 +1,4 @@
-import { createStore } from '../store.js'
+import { createStore } from '../app/store.js'
 
 /**
  * 阅读器子树的在场信号：全局迷你条的可见性判据（「此刻有没有阅读器子树挂着、挂的是哪本书」），

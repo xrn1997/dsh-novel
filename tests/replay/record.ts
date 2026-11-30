@@ -1,5 +1,5 @@
-import { decodeBody } from '../../src/services/fetcher.js'
-import type { FetchedPage } from '../../src/services/fetcher.js'
+import { decodeBody } from '../../src/services/http/fetcher.js'
+import type { FetchedPage } from '../../src/services/http/fetcher.js'
 
 /**
  * 采集侧「响应 → 落盘文本」的**唯一实现**：与生产**同一条解码链**

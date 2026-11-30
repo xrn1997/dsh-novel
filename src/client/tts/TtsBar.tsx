@@ -1,8 +1,8 @@
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import { useEffect, useState } from 'react'
 import { useCopy } from '../copy/index.js'
-import { useStore } from '../store.js'
-import { rangePercent } from '../util.js'
+import { useStore } from '../app/store.js'
+import { rangePercent } from '../app/util.js'
 import { TTS_RATE } from '../../shared/wire.js'
 import {
   chapterProgressOf, lineOf, listenFaceOf, rateLabel, segmentLabel, timerChoiceLabel,
@@ -20,7 +20,7 @@ import { ttsErrorMessage } from './tts-error.js'
 import { useTtsSources } from './use-tts-sources.js'
 
 /** 条上语速单击循环的档位（设置卡滑杆仍可落到 0.1 的任意档）：升幂排列；当前值不在档位上时先落到
- *  下一个更大的档，越过上限回最低档。`tests/client/tts-bar.test.tsx` 钉整张表在定义域内且升序。 */
+ *  下一个更大的档，越过上限回最低档。`tests/client/tts/tts-bar.test.tsx` 钉整张表在定义域内且升序。 */
 export const RATE_STEPS = [TTS_RATE.min, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, TTS_RATE.max] as const
 
 function cycleRate(rate: number): number {

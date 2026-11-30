@@ -1,20 +1,20 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ReactNode } from 'react'
-import { ENTRY_ID, registerConfigPage } from './config-page.js'
-import type { RemoteResult, SettingsDescribeValue } from './config-settings.js'
+import { ENTRY_ID, registerConfigPage } from './sources/config-page.js'
+import type { RemoteResult, SettingsDescribeValue } from './sources/config-settings.js'
 import {
   CopyProvider,
   createTranslate,
   zhTranslate,
   type Translate,
 } from './copy/index.js'
-import { NOVEL_GLYPH_PATH, NOVEL_GLYPH_VIEWBOX } from './novel-glyph.js'
+import { NOVEL_GLYPH_PATH, NOVEL_GLYPH_VIEWBOX } from './app/novel-glyph.js'
 import { TtsMiniBar } from './tts/TtsMiniBar.js'
 import { disposeTtsPlayer, installTtsDefaults, watchDirectVoices } from './tts/player.js'
 import { createLiveRefSource, createSettingsSnapshotSource } from './tts/tts-defaults-host.js'
 import type { SettingsSnapshotSource } from './tts/tts-defaults-host.js'
-import { NovelStatusOverlay } from './views/NovelStatusOverlay.js'
-import { NovelView } from './views/NovelView.js'
+import { NovelStatusOverlay } from './app/views/NovelStatusOverlay.js'
+import { NovelView } from './app/views/NovelView.js'
 
 /** 浏览器半的 fiber 名：cordis 用插件对象的 name 命名 fiber；带 `/client` 后缀与 Node 半的 name 区分（两半是两个 fiber）。 */
 export const name = '@xrn1997/dsh-novel/client'

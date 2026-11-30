@@ -3,10 +3,10 @@ import { ROUTES, bodies, paramOps, queries } from '../../shared/wire.js'
 import type {
   BookNavigation, ChapterContent, ShelfEntry, SynthesisReceipt,
 } from '../../shared/wire.js'
-import { apiGet, apiSend } from '../api.js'
-import { patchPanelShelfProgress } from '../panel-shelf.js'
-import { createStore } from '../store.js'
-import { debounce } from '../util.js'
+import { apiGet, apiSend } from '../app/api.js'
+import { patchPanelShelfProgress } from '../shelf/panel-shelf.js'
+import { createStore } from '../app/store.js'
+import { debounce } from '../app/util.js'
 import { BytesOutput } from './bytes-output.js'
 import type { AudioFace } from './bytes-output.js'
 import { DirectOutput } from './direct-output.js'
@@ -19,7 +19,7 @@ import type {
 } from './listen-session.js'
 import { createTtsDefaults } from './tts-defaults.js'
 import type { TtsDefaultsFace, TtsDefaultsSource } from './tts-defaults.js'
-import type { ReaderRevealTarget } from '../reader-session.js'
+import type { ReaderRevealTarget } from '../reader/reader-session.js'
 
 /**
  * 听书播放层的**生产外观**：平台真实现（api / 书架投影 / util 防抖 / 惰性全局面）+ 一个

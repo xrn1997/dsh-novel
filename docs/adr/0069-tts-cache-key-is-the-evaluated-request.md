@@ -23,4 +23,4 @@ Status: accepted
 - 只把 `rate` 归一成端点档位：解决不了音色与未来模板参数。
 - 把请求头也放进键：凭据头会随登录态变化，且引擎身份 + URL / body 已覆盖会改变音频的部分。
 
-锚点：`src/services/tts-cache.ts` 的 `ttsCacheKey`；`src/services/tts.ts` 的 `TtsService.synthesize` / `planHttp`；`src/services/tts-request.ts` 的 `planTtsRequest`；`tests/services/tts.test.ts`；`tests/services/tts-cache.test.ts`。
+锚点：`src/services/tts/tts-cache.ts` 的 `ttsCacheKey`；`src/services/tts/tts.ts` 的 `TtsService.synthesize` / `planHttp`；`src/services/tts/tts-request.ts` 的 `planTtsRequest`；`tests/services/tts/tts.test.ts`；`tests/services/tts/tts-cache.test.ts`。

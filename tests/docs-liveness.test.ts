@@ -324,7 +324,7 @@ describe('文档门 · 引用形态纪律', () => {
   })
 
   it('判据认得出行号引用、裸篇号与死小节号（正控）', () => {
-    expect(lineRefs('归属见 `client/panel-shelf.ts:9`'), '个位数的行号也要红').not.toEqual([])
+    expect(lineRefs('归属见 `client/shelf/panel-shelf.ts:9`'), '个位数的行号也要红').not.toEqual([])
     expect(bareAdrIds('见 `ADR-0032` / `0033`')).toEqual(['0033'])
     expect(bareAdrIds('见 `ADR-0032` / `ADR-0033`'), '全形不算裸篇号').toEqual([])
     expect(bareAdrIds('Status: superseded by 0048'), 'ADR-FORMAT 定义的 Status 形态不算互引').toEqual([])
