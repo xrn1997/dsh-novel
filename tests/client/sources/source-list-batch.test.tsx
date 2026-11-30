@@ -10,7 +10,7 @@ import { makeDeps } from '../fake-deps.js'
 import type { FakeSettingsDeps } from '../fake-deps.js'
 import { resetSourceListUi } from '../../../src/client/sources/source-list.js'
 import { paramOps, ROUTES } from '../../../src/shared/wire.js'
-import type { JobState, SourcePublic } from '../../../src/client/views/types.js'
+import type { JobState, SourcePublic } from '../../../src/shared/wire.js'
 import { must, pick } from '../../support/fixture.js'
 
 /**

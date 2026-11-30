@@ -3,7 +3,7 @@ import { createReaderBinding } from '../../../src/client/reader/reader-binding.j
 import type {
   ReaderBindingHost, ReaderDomTarget, ReaderElementSource, ReaderFrameScheduler, ReaderViewportHandlers,
 } from '../../../src/client/reader/reader-binding.js'
-import type { ReadingPosition } from '../../../src/client/tts/reading-position.js'
+import type { ReadingPosition } from '../../../src/client/reader/reading-probe.js'
 
 /**
  * 阅读器 DOM 绑定的判据与次序。**不起 jsdom**：元素来源、帧泵、DOM 平台缝全注入，会话用记录型

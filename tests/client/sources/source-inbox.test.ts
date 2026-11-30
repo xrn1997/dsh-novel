@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { inboxCards, inboxIds, signatureOf, signaturesOf, sourceInbox, visibleInboxCards } from '../../../src/client/sources/source-inbox.js'
 import { inboxUi, muteInboxCard, pruneInboxMuted, resetSourceInboxUi } from '../../../src/client/sources/source-inbox-ui.js'
-import type { SourcePublic } from '../../../src/client/views/types.js'
+import type { SourcePublic } from '../../../src/shared/wire.js'
 import { pick } from '../../support/fixture.js'
 
 const src = (over: Partial<SourcePublic> & { id: string }): SourcePublic => ({

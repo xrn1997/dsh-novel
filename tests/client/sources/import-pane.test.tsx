@@ -6,7 +6,7 @@ import { CopyProvider, enTranslate } from '../../../src/client/copy/index.js'
 import { ImportPane } from '../../../src/client/sources/views/SettingsImportPane.js'
 import { makeDeps } from '../fake-deps.js'
 import type { SettingsDeps } from '../../../src/client/app/deps.js'
-import type { JobState } from '../../../src/client/views/types.js'
+import type { JobState } from '../../../src/shared/wire.js'
 import { pick } from '../../support/fixture.js'
 
 /**

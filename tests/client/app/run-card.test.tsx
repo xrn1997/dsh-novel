@@ -6,7 +6,7 @@ import { RunCard } from '../../../src/client/ui/bits.js'
 import { NOVEL_CSS } from '../../../src/client/styles.js'
 import { ProbeRunCard } from '../../../src/client/sources/views/SettingsSourceList.js'
 import { ImportRunCard } from '../../../src/client/sources/views/SettingsImportPane.js'
-import type { JobState } from '../../../src/client/views/types.js'
+import type { JobState } from '../../../src/shared/wire.js'
 
 /**
  * 运行卡双胞胎抽共：ProbeRunCard（SettingsSourceList）与 ImportRunCard（SettingsImportPane）

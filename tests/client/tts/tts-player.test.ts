@@ -28,7 +28,7 @@ import type { StartListeningInput, TtsDefaults } from '../../../src/client/tts/p
 import { FakeAudio } from '../tts-fakes.js'
 import { readerRouteGet } from '../reader/reader-fakes.js'
 import { estimateParagraphIndex, paragraphRatio } from '../../../src/client/reader/progress.js'
-import { setReadingProbe } from '../../../src/client/tts/reading-position.js'
+import { setReadingProbe } from '../../../src/client/reader/reading-probe.js'
 
 /** 喂听书缺省：装一条静态来源（读时求值，测试之间由 `resetTtsPlayerForTests` 卸链归 wire）。 */
 function feedDefaults(p: Partial<TtsDefaults>): void {
@@ -985,3 +985,4 @@ describe('听书缺省卸链身份守卫', () => {
     disposeThird()
   })
 })
+

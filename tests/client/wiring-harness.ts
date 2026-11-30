@@ -4,7 +4,7 @@ import { afterEach, beforeEach, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { resetPanelShelf } from '../../src/client/shelf/panel-shelf.js'
 import { SearchView } from '../../src/client/search/views/SearchView.js'
-import type { SearchHit } from '../../src/client/views/types.js'
+import type { SearchHit } from '../../src/shared/wire.js'
 import { ROUTES } from '../../src/shared/wire.js'
 import type { SearchJobSnapshot } from '../../src/shared/wire.js'
 import { makeCoreDeps } from './fake-deps.js'
@@ -55,7 +55,7 @@ export const hit = (over: Partial<SearchHit> & { title: string }): SearchHit => 
 })
 
 /** 命中分组桩（`SearchGroup` 的最小可渲染形态）。
- *  `sourceId` 一轮内必须一源一个：服务端 `searchProgressive` 对每个源只 `emit` 一组，分组在
+ *  `sourceId` 一轮内必须一源一个：服务端 `SearchRunner.run` 对每个源只 `emit` 一组，分组在
  *  `SearchView` 里按 `key={g.sourceId}` 渲染——同一轮塞两个同 id 的桩等于造出服务端给不出的形状
  *  （React 会报 duplicate key）。多组用例显式传第二个 id。
  *  相关性视野：`inView: false` 显式造一条会落 `suspect` 的标题（折叠语义有专门用例钉）；

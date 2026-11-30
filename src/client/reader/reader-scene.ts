@@ -5,7 +5,7 @@ import type { EscOwner, ReaderSurface, SurfaceChange } from './reader-surfaces.j
 import type { ReaderSession, VisibleNode } from './reader-session.js'
 import type { ShelfAddOutcome, ShelfSeatInput } from '../shelf/shelf-action.js'
 import { createStore } from '../app/store.js'
-import type { LinkRole, ReadingTarget, SupplementTarget } from '../views/types.js'
+import type { LinkRole, ReadingTarget, SupplementTarget } from '../../shared/wire.js'
 
 /**
  * 阅读场景：阅读器里**互相咬合的那组界面状态**——哪一角浮层在场、注释面板的载荷与返回句柄、

@@ -14,7 +14,7 @@ import {
   TTS_MAX_CONSECUTIVE_FAILURES,
   jumpToChapter, resetTtsPlayerForTests, seekParagraph, startListening, ttsPlayer, ttsProgress,
 } from '../../../src/client/tts/player.js'
-import { listenParagraphElement, paragraphSlotOf } from '../../../src/client/tts/reading-position.js'
+import { listenParagraphElement, paragraphSlotOf } from '../../../src/client/reader/reader-paragraph.js'
 import { TtsBar } from '../../../src/client/tts/TtsBar.js'
 import { TtsMiniBar } from '../../../src/client/tts/TtsMiniBar.js'
 import { clampSelectOptionLabel, SELECT_OPTION_MAX_UNITS } from '../../../src/client/tts/TtsSettings.js'
@@ -647,7 +647,9 @@ describe('跟读高亮：只标记不写位置', () => {
     const p = (idx: number): HTMLElement =>
       must(container.querySelector<HTMLElement>(`[data-chapter="0"] [data-pidx="${idx}"]`), `paragraph ${idx}`)
     // 段矩形按内容坐标算，随 scrollTop 移动：落位后的读数才是真实视口几何。
-    const tops = [100, 700, 900]
+    // 第三段刻意放在视口**下界之外**（700 + 600 之后）：跟读没让位时这一跳真的会滚，
+    // 断言才区分得开「让位」与「本来就不用滚」。
+    const tops = [100, 700, 2000]
     for (const i of [0, 1, 2]) {
       vi.spyOn(p(i), 'getBoundingClientRect').mockImplementation(() =>
         rect((tops[i] ?? 0) - scrollport.scrollTop, 20))
@@ -666,13 +668,14 @@ describe('跟读高亮：只标记不写位置', () => {
     await act(async () => { seekParagraph(2) })
     expect(scrollport.scrollTop, '手动滚动后跟读让位').toBe(700)
 
-    // 定位按钮重新接上跟随，并把这颗段顶到带顶（内容坐标 900）。
+    // 定位按钮重新接上跟随，并把这颗段顶到带顶（内容坐标 2000）。
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' })) })
-    expect(scrollport.scrollTop).toBe(900)
+    expect(scrollport.scrollTop).toBe(2000)
 
-    // 回退到第 0 段：不是自然推进，按显式跳转处理——也顶到带顶（内容坐标 1200）。
-    tops[0] = 1200
+    // 回退到第 0 段：不是自然推进，按显式跳转处理——也顶到带顶（内容坐标 2600）。
+    tops[0] = 2600
     await act(async () => { seekParagraph(0) })
-    await waitFor(() => expect(scrollport.scrollTop).toBe(1200))
+    await waitFor(() => expect(scrollport.scrollTop).toBe(2600))
   })
 })
+

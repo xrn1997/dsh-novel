@@ -1,7 +1,7 @@
 import { LOCAL_SOURCE_ID } from '../../shared/wire.js'
 import { plural, zhTranslate } from '../copy/index.js'
 import type { Translate } from '../copy/index.js'
-import type { ShelfBook } from '../views/types.js'
+import type { ShelfBook } from '../../shared/wire.js'
 
 /**
  * 删除书籍的纯逻辑（书架卡片 ✕ 流程与多选「删除所选」流程）。

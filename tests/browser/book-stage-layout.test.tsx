@@ -7,7 +7,7 @@ import { NovelStyles } from '../../src/client/styles.js'
 import { TtsBar } from '../../src/client/tts/TtsBar.js'
 import { ttsPlayer } from '../../src/client/tts/player.js'
 import { BookStage } from '../../src/client/reader/views/BookStage.js'
-import type { ChapterContent } from '../../src/client/views/types.js'
+import type { ChapterContent } from '../../src/shared/wire.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { launchBrowser } from './epub-host.js'
 

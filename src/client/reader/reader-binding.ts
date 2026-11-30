@@ -3,8 +3,9 @@ import type { ReaderPort } from './reader-session.js'
 import type { ReaderViewportFeed } from './reader-session.js'
 import { findScrollport, portViewTop } from './scrollport.js'
 import { clampTopInset } from './viewport-top.js'
-import type { ReadingPosition } from '../tts/reading-position.js'
-import { readingPositionAt, setReadingProbe } from '../tts/reading-position.js'
+import type { ReadingPosition } from './reading-probe.js'
+import { setReadingProbe } from './reading-probe.js'
+import { readingPositionAt } from './reader-geometry.js'
 
 /**
  * 阅读器的 DOM 侧绑定：「渲染后拍点」从视图搬出来后的唯一主人。它拥有六件事：

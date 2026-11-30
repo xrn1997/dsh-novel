@@ -1,0 +1,1683 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as moyuStream from '../../../src/client/moyu/stream.js'
+import { MOYU_TICK_MS } from '../../../src/client/moyu/stream.js'
+import type { ListenScope } from '../../../src/client/tts/listen-scope.js'
+import * as ttsPlayerModule from '../../../src/client/tts/player.js'
+import { resetTtsPlayerForTests, ttsPlayer } from '../../../src/client/tts/player.js'
+import { DEFAULT_PREFS, prefsStore, setPref } from '../../../src/client/app/store.js'
+import { MOYU_CSS } from '../../../src/client/styles/moyu.js'
+import type { Prefs } from '../../../src/client/app/store.js'
+import { ls } from '../../../src/client/app/util.js'
+import { isMoyuRevealed, moyuRevealMemoryOf, resetMoyuRevealForTests } from '../../../src/client/moyu/reveal.js'
+import { attachMoyuHost, bindMoyuWorkspace, refreshMoyuWorkspaces, resetMoyuHostForTests } from '../../../src/client/moyu/host.js'
+import { resetMoyuDraftForTests } from '../../../src/client/moyu/draft.js'
+import { makeFakeMoyuHost } from './fake-moyu-host.js'
+import type { ReaderSceneState } from '../../../src/client/reader/reader-scene.js'
+import type { ReaderSessionState } from '../../../src/client/reader/reader-session.js'
+import { deriveMoyuEscState, EscStopSequence, MoyuStage, escLayerOf } from '../../../src/client/moyu/views/MoyuStage.js'
+import { moyuMenuPlacementOf, moyuPointMenuPlacementOf } from '../../../src/client/moyu/views/moyu-menu.js'
+import type { MoyuStageProps } from '../../../src/client/moyu/views/MoyuStage.js'
+import type { ChapterContent } from '../../../src/shared/wire.js'
+
+const chapters: ChapterContent[] = [
+  { kind: 'text', text: '第一段正文。\n第二段正文，这里是一句足够长的叙事描写内容。' },
+  { kind: 'text', text: '第二章正文。' },
+  { kind: 'text', text: '第三章正文。' },
+]
+
+function state(over: Partial<ReaderSessionState> = {}): ReaderSessionState {
+  return {
+    toc: chapters.map((_, index) => ({ name: `第${index + 1}章`, url: `u${index + 1}` })),
+    navigation: null,
+    chapters,
+    loadingIdx: null,
+    error: null,
+    domRevision: 0,
+    currentChapter: 0,
+    returnDepth: 0,
+    ...over,
+  }
+}
+
+const sceneState: ReaderSceneState = {
+  surface: null,
+  note: null,
+  askShelf: false,
+  joinBusy: false,
+  joinError: null,
+  mask: false,
+  escOwner: 'none',
+}
+
+const listen: ListenScope = { showing: false, active: false, busy: false, chapterIndex: 0, paragraphIndex: 0 }
+
+function setup(over: {
+  prefs?: Partial<Prefs>
+  readerState?: Partial<ReaderSessionState>
+  readerSceneState?: Partial<ReaderSceneState>
+  listenScope?: Partial<ListenScope>
+  overlays?: ReactNode
+  defaultDockOpen?: boolean
+} = {}) {
+  const requestJump = vi.fn()
+  const retry = vi.fn()
+  const toggle = vi.fn()
+  const exitToShelf = vi.fn()
+  const session = { requestJump }
+  const scene = { toggle, exitToShelf }
+  const onOpenExport = vi.fn()
+  const onListen = vi.fn()
+  const onClose = vi.fn()
+  const onNavigate = vi.fn()
+  const onTtsError = vi.fn()
+  const apiGet = vi.fn(() => new Promise<never>(() => undefined))
+  const props: MoyuStageProps = {
+    session,
+    sourceId: 's1',
+    bookKey: 'k1',
+    title: '测试书名',
+    state: state(over.readerState),
+    prefs: { ...DEFAULT_PREFS, readingMode: 'moyu', ...over.prefs },
+    scene,
+    sceneState: { ...sceneState, ...over.readerSceneState },
+    listen: { ...listen, ...over.listenScope },
+    importNotesCount: 0,
+    onOpenExport,
+    onListen,
+    onClose,
+    onNavigate,
+    onTtsError,
+    apiGet,
+    ...(over.overlays === undefined ? {} : { overlays: over.overlays }),
+    ...(over.defaultDockOpen === undefined ? {} : { defaultDockOpen: over.defaultDockOpen }),
+  }
+  const view = render(<MoyuStage {...props} />)
+  return { ...view, props, requestJump, retry, toggle, exitToShelf, onOpenExport, onListen, onClose, onNavigate, onTtsError }
+}
+
+beforeEach(() => {
+  resetTtsPlayerForTests()
+  resetMoyuRevealForTests()
+  setPref(DEFAULT_PREFS)
+  ls.removeItem('novel.moyu.workspace')
+  ls.removeItem('novel.moyu.dockWidth')
+  resetMoyuDraftForTests()
+})
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  resetTtsPlayerForTests()
+})
+
+describe('MoyuStage', () => {
+  it('renders the disguised workspace, keeps stats dock outside the card, and advances chapters via tail button & arrow keys', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    expect(view.container.querySelector('.novel-moyu-stage')).not.toBeNull()
+    expect(screen.getAllByText('测试书名').length).toBeGreaterThan(0)
+
+    const card = view.container.querySelector('.novel-moyu-composer-card')
+    const dock = view.container.querySelector('.novel-moyu-composer-dock')
+    expect(card).not.toBeNull()
+    expect(dock).not.toBeNull()
+    expect(card?.contains(dock ?? null)).toBe(false)
+
+    // 未挂载宿主服务时，工作区行隐藏、输入卡只读禁用但 placeholder 与发送钮结构完整
+    expect(view.container.querySelector('.novel-moyu-workspace-row')).toBeNull()
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '在工作区启动新会话' }).disabled).toBe(true)
+
+    // 轮尾「下一章」按钮真跳章；末章不再渲染它
+    fireEvent.click(screen.getByRole('button', { name: '下一章' }))
+    expect(view.requestJump).toHaveBeenCalledWith(1)
+
+    view.rerender(<MoyuStage {...view.props} state={state({ currentChapter: 1 })} />)
+    expect(view.container.querySelectorAll('[data-visited="true"]')).toHaveLength(2)
+    expect(view.container.querySelector('[data-chapter-file="2"]')?.getAttribute('data-visited')).toBe('false')
+
+    // 键盘左右方向键翻章（非输入控件、非分隔条、无菜单）
+    fireEvent.keyDown(document, { key: 'ArrowRight' })
+    expect(view.requestJump).toHaveBeenCalledWith(2)
+    fireEvent.keyDown(document, { key: 'ArrowLeft' })
+    expect(view.requestJump).toHaveBeenCalledWith(0)
+
+    view.rerender(<MoyuStage {...view.props} state={state({ currentChapter: 2 })} />)
+    expect(screen.queryByRole('button', { name: '下一章' })).toBeNull()
+  })
+
+  it('在输入框或文件坞分隔条聚焦时，左右方向键不误触翻章', () => {
+    const host = makeFakeMoyuHost()
+    const stop = attachMoyuHost(host.port)
+    refreshMoyuWorkspaces(host.port)
+    host.workspaces.setItems([{ workspaceId: 'w-1', title: '工作区一' }])
+    try {
+      const view = setup({ prefs: { moyuReveal: 'instant' }, readerState: { currentChapter: 1 }, defaultDockOpen: true })
+      const box = screen.getByRole('textbox')
+      box.focus()
+      fireEvent.keyDown(box, { key: 'ArrowRight' })
+      expect(view.requestJump).not.toHaveBeenCalled()
+
+      const sep = view.container.querySelector<HTMLElement>('[role="separator"]')
+      if (sep === null) throw new Error('missing dock separator')
+      sep.focus()
+      fireEvent.keyDown(sep, { key: 'ArrowLeft' })
+      expect(view.requestJump).not.toHaveBeenCalled()
+    } finally {
+      stop()
+      resetMoyuHostForTests()
+    }
+  })
+
+  it('输入法组字中的回车不提交；组字结束后的回车才向工作区发射', async () => {
+    const host = makeFakeMoyuHost()
+    const stop = attachMoyuHost(host.port)
+    refreshMoyuWorkspaces(host.port)
+    host.workspaces.setItems([{ workspaceId: 'w-1', title: '工作区一' }])
+    bindMoyuWorkspace('w-1')
+    try {
+      setup({ prefs: { moyuReveal: 'instant' } })
+      await waitFor(() => expect(host.connectCalls).toEqual([{ workspaceId: 'w-1', sessionId: 's-1' }]))
+      const box = screen.getByRole('textbox')
+      fireEvent.change(box, { target: { value: '帮我看下代码' } })
+      fireEvent.keyDown(box, { key: 'Enter', isComposing: true })
+      expect(host.conversation.submits).toEqual([])
+      fireEvent.keyDown(box, { key: 'Enter' })
+      await waitFor(() => expect(host.openSessionCalls).toEqual(['s-1']))
+      expect(host.conversation.submits).toEqual([
+        { sessionId: 's-1', draft: '帮我看下代码', mode: 'queue', source: 'enter' },
+      ])
+    } finally {
+      stop()
+      resetMoyuHostForTests()
+    }
+  })
+
+  it('菜单落位：贴右时改挂右缘（文件坞收起后「⋯」在窗口右缘，左缘对齐会整块长出窗口）', () => {
+    // ⋯ 贴窗口右边（坞收起）：改挂右缘，整块仍在窗口内
+    const atRight = moyuMenuPlacementOf(
+      { left: 1230, right: 1262, top: 12, bottom: 40 },
+      { width: 1280, height: 900 },
+      'below',
+    )
+    expect(atRight.right).toBe(18)
+    expect(atRight.left).toBeUndefined()
+    expect(atRight.maxWidth).toBe(360)
+    expect(1280 - (atRight.right ?? 0) - (atRight.maxWidth ?? 0)).toBeGreaterThanOrEqual(8)
+    expect(atRight.top).toBe(44)
+
+    // 左半边左侧放得下最大菜单宽：仍按左缘对齐（不无谓换边）
+    const atLeft = moyuMenuPlacementOf(
+      { left: 200, right: 232, top: 12, bottom: 40 },
+      { width: 1280, height: 900 },
+      'below',
+    )
+    expect(atLeft.left).toBe(200)
+    expect(atLeft.right).toBeUndefined()
+    expect(atLeft.maxWidth).toBe(360)
+
+    // 调用方钉死 alignEnd（头栏「⋯」）：左侧余量够也照样贴锚点右缘、向左长
+    const pinned = moyuMenuPlacementOf(
+      { left: 648, right: 676, top: 12, bottom: 40 },
+      { width: 1280, height: 900 },
+      'below',
+      'end',
+    )
+    expect(pinned.right).toBe(604)
+    expect(pinned.left).toBeUndefined()
+    expect(pinned.maxWidth).toBe(360)
+    expect(pinned.top).toBe(44)
+
+    // 钉死 alignEnd 的窄屏：不越出窗口左缘，宽度夹进可用空间
+    const pinnedNarrow = moyuMenuPlacementOf(
+      { left: 300, right: 330, top: 12, bottom: 40 },
+      { width: 360, height: 700 },
+      'below',
+      'end',
+    )
+    expect(pinnedNarrow.right).toBe(30)
+    expect(pinnedNarrow.maxWidth).toBe(322)
+
+    // 窄屏两侧都放不下：挑较宽的一侧，并把宽度夹进该侧可用空间（不再溢出）
+    const narrow = moyuMenuPlacementOf(
+      { left: 100, right: 130, top: 12, bottom: 40 },
+      { width: 360, height: 700 },
+      'above',
+    )
+    expect(narrow.left).toBe(100)
+    expect(narrow.maxWidth).toBe(252)
+    expect((narrow.left ?? 0) + (narrow.maxWidth ?? 0)).toBeLessThanOrEqual(360 - 8)
+    expect(narrow.bottom).toBe(692)
+
+    // 没有窗口可量（静态渲染）：只按锚点左缘摆，不写夹宽
+    expect(moyuMenuPlacementOf({ left: 40, right: 72, top: 0, bottom: 20 }, { width: 0, height: 0 }, 'below'))
+      .toEqual({ left: 40, top: 24 })
+
+    // 右键菜单：光标处向下展开；贴右左移、贴底翻到光标上方
+    expect(moyuPointMenuPlacementOf({ x: 100, y: 100 }, { width: 800, height: 600 }, { width: 200, height: 150 }))
+      .toEqual({ left: 100, top: 100 })
+    expect(moyuPointMenuPlacementOf({ x: 780, y: 100 }, { width: 800, height: 600 }, { width: 200, height: 150 }))
+      .toEqual({ left: 592, top: 100 })
+    expect(moyuPointMenuPlacementOf({ x: 100, y: 560 }, { width: 800, height: 600 }, { width: 200, height: 150 }))
+      .toEqual({ left: 100, top: 410 })
+    expect(moyuPointMenuPlacementOf({ x: 40, y: 30 }, { width: 0, height: 0 }, { width: 200, height: 150 }))
+      .toEqual({ left: 40, top: 30 })
+  })
+
+  it('Esc 层序表与双击停止窗口是纯函数契约', () => {
+    expect(escLayerOf({ menuOpen: true, quickOpen: true, detailOpen: true, previewOpen: true, searchOpen: true, filter: 'x' })).toBe('menu')
+    expect(escLayerOf({ menuOpen: false, quickOpen: true, detailOpen: true, previewOpen: true, searchOpen: true, filter: 'x' })).toBe('quick-open')
+    expect(escLayerOf({ menuOpen: false, quickOpen: false, detailOpen: true, previewOpen: true, searchOpen: true, filter: 'x' })).toBe('detail')
+    expect(escLayerOf({ menuOpen: false, quickOpen: false, detailOpen: false, previewOpen: true, searchOpen: true, filter: 'x' })).toBe('preview')
+    expect(escLayerOf({ menuOpen: false, quickOpen: false, detailOpen: false, previewOpen: false, searchOpen: true, filter: 'x' })).toBe('search-clear')
+    expect(escLayerOf({ menuOpen: false, quickOpen: false, detailOpen: false, previewOpen: false, searchOpen: true, filter: '' })).toBe('search-close')
+    expect(escLayerOf({ menuOpen: false, quickOpen: false, detailOpen: false, previewOpen: false, searchOpen: false, filter: '' })).toBe('exit')
+    const layer = {
+      menu: null, ctxOpen: false, quickOpen: false, detailSelected: null,
+      activeTab: 'chat' as const, dockOpen: false, activeDockTab: 'files', searchOpen: false, filter: '',
+    }
+    expect(deriveMoyuEscState({ ...layer, menu: 'more' }, false)).toMatchObject({ menuOpen: true })
+    expect(deriveMoyuEscState({ ...layer, ctxOpen: true }, false)).toMatchObject({ menuOpen: true })
+    expect(deriveMoyuEscState(layer, true), '宿主 composer 浮层也算 menu 层').toMatchObject({ menuOpen: true })
+    expect(deriveMoyuEscState({ ...layer, detailSelected: 'c1', activeTab: 'trajectory' }, false))
+      .toMatchObject({ detailOpen: true })
+    expect(deriveMoyuEscState({ ...layer, detailSelected: 'c1', activeTab: 'chat' }, false))
+      .toMatchObject({ detailOpen: false })
+    expect(deriveMoyuEscState({ ...layer, dockOpen: true, activeDockTab: 'readme' }, false))
+      .toMatchObject({ previewOpen: true })
+    expect(deriveMoyuEscState({ ...layer, searchOpen: true, filter: 'x' }, false))
+      .toMatchObject({ searchOpen: true, filter: 'x' })
+    const seq = new EscStopSequence()
+    expect(seq.press(1_000, true)).toBe(false)
+    expect(seq.press(1_240, true)).toBe(true)
+    expect(seq.press(3_000, true)).toBe(false)
+    expect(seq.press(3_100, false)).toBe(false)
+    expect(seq.press(3_120, true)).toBe(false)
+    expect(seq.press(3_200, true)).toBe(true)
+    seq.reset()
+    expect(seq.press(3_300, true)).toBe(false)
+  })
+
+  it('被会话窗口裁掉的章不再挂在正文流里，但它的投影仍供章节树「章名+正文」搜索使用', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    expect(screen.getByText('第一段正文。')).toBeTruthy()
+    view.rerender(<MoyuStage {...view.props} state={state({ currentChapter: 1, chapters: [null, chapters[1] ?? null, chapters[2] ?? null] })} />)
+    // 正文只留当前章：第 0 章那一轮已经离开流
+    expect(screen.queryByText('第一段正文。')).toBeNull()
+    // 但它的正文投影没跟着丢：按正文搜索仍能命中被裁的那一章
+    fireEvent.click(screen.getByRole('button', { name: '搜索文件' }))
+    fireEvent.click(screen.getByRole('button', { name: '搜索设置' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '章名+正文' }))
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索文件' }), { target: { value: '第一段正文' } })
+    expect(view.container.querySelector('[data-chapter-file="0"]')).not.toBeNull()
+  })
+
+  it('completes streaming with Space', () => {
+    vi.useFakeTimers()
+    setup()
+    act(() => { vi.advanceTimersByTime(MOYU_TICK_MS) })
+    fireEvent.keyDown(document, { key: ' ' })
+    expect(screen.getByText('第一段正文。')).toBeTruthy()
+    expect(screen.getByText('第二段正文，这里是一句足够长的叙事描写内容。')).toBeTruthy()
+  })
+
+  it('复用正文投影：剥掉重复章名并保留听书段号基数', () => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: { chapters: [{ kind: 'text', text: '第1章\n正文' }] },
+    })
+    const paragraphs = [...view.container.querySelectorAll<HTMLElement>('.novel-moyu-p')]
+    expect(paragraphs.map((paragraph) => paragraph.textContent)).toEqual(['正文'])
+    expect(paragraphs[0]?.dataset.pidx).toBe('1')
+  })
+
+  it('章末附件也占揭示预算，不会在段落恰好揭示完时永久消失', () => {
+    vi.useFakeTimers()
+    const rich: ChapterContent = {
+      kind: 'rich',
+      documentId: 'doc-tail-image',
+      nodes: [
+        {
+          kind: 'element', id: 'p-tail', tag: 'p', children: [{ kind: 'text', text: '正文' }],
+          rowSpan: null, colSpan: null, start: null, value: null,
+        },
+        { kind: 'image', id: 'tail-image', resourceId: 'tail.png', alt: '章末图', width: 10, height: 10 },
+      ],
+    }
+    const view = setup({ prefs: { moyuReveal: 'stream' }, readerState: { chapters: [rich] } })
+    expect(view.container.querySelector('.novel-moyu-illust-card')).toBeNull()
+    act(() => { vi.advanceTimersByTime(MOYU_TICK_MS) })
+    expect(view.container.querySelector('.novel-moyu-illust-card')).not.toBeNull()
+  })
+
+  it('章未到货时停在加载态，不推进也不误判完成', () => {
+    vi.useFakeTimers()
+    const view = setup({ readerState: { chapters: [null, null, null], loadingIdx: 0 } })
+    expect(screen.getByText('加载中…')).toBeTruthy()
+    expect(view.requestJump).not.toHaveBeenCalled()
+    act(() => { vi.advanceTimersByTime(MOYU_TICK_MS * 10) })
+    expect(view.requestJump).not.toHaveBeenCalled()
+    expect(screen.queryByText('已到本书末章')).toBeNull()
+  })
+
+  it('跟读尾端：流式新增内容自动贴底；上滚即让位，滚回底部重新接上', () => {
+    vi.useFakeTimers()
+    const view = setup({
+      readerState: { chapters: [{ kind: 'text', text: '甲'.repeat(200) }, chapters[1] ?? null, chapters[2] ?? null] },
+    })
+    const scroller = view.container.querySelector('.novel-moyu-scroll') as HTMLElement
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 2000 })
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 300 })
+    Object.defineProperty(scroller, 'scrollTop', { configurable: true, writable: true, value: 0 })
+
+    // 流式推进＝正文在长：没往回滚就自动贴底（不需要手拉），也不浮「回到底部」
+    act(() => { vi.advanceTimersByTime(MOYU_TICK_MS) })
+    expect(scroller.scrollTop).toBe(2000)
+    expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull()
+
+    // 用户往回滚：让位，后续增长不再把人拽回底部
+    scroller.scrollTop = 100
+    fireEvent.scroll(scroller)
+    expect(screen.getByRole('button', { name: '回到底部' })).toBeTruthy()
+    act(() => { vi.advanceTimersByTime(MOYU_TICK_MS) })
+    expect(scroller.scrollTop).toBe(100)
+
+    // 滚回底部：跟读重新接上，下一次增长仍贴底
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 3000 })
+    scroller.scrollTop = 2990
+    fireEvent.scroll(scroller)
+    act(() => { vi.advanceTimersByTime(MOYU_TICK_MS) })
+    expect(scroller.scrollTop).toBe(3000)
+    expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull()
+  })
+
+  it('已揭示过的章再进摸鱼台不重放：首次等揭示、重进直接满篇', () => {
+    vi.useFakeTimers()
+    const first = setup({ prefs: { moyuReveal: 'stream' } })
+    expect(first.container.textContent).not.toContain('第一段正文')
+    act(() => { vi.advanceTimersByTime(MOYU_TICK_MS * 200) })
+    expect(first.container.textContent).toContain('第一段正文')
+    first.unmount()
+
+    const second = setup({ prefs: { moyuReveal: 'stream' } })
+    expect(second.container.textContent).toContain('第一段正文')
+    // 台账按书 × 章记：同一章不会因为是新挂载而从章首再流一遍
+    expect(isMoyuRevealed(moyuRevealMemoryOf('k1'), 0)).toBe(true)
+  })
+
+  it('正文只留当前章：从第 3 章跳去第 2 章不会出现「先 3 后 2」两轮', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, readerState: { currentChapter: 2 } })
+    expect(view.container.querySelectorAll('[data-turn-index]')).toHaveLength(1)
+    expect(view.container.querySelector('[data-turn-index="2"]')).not.toBeNull()
+
+    view.rerender(<MoyuStage {...view.props} state={state({ currentChapter: 1 })} />)
+    expect(view.container.querySelectorAll('[data-turn-index]')).toHaveLength(1)
+    expect(view.container.querySelector('[data-turn-index="1"]')).not.toBeNull()
+    expect(view.container.querySelector('[data-turn-index="2"]')).toBeNull()
+  })
+
+  it('跳章落位：即时直出落到该轮开头（不贴底），「回到底部」可随时接手', () => {
+    vi.useFakeTimers()
+    const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    const scroller = view.container.querySelector('.novel-moyu-scroll') as HTMLElement
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 5000 })
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 600 })
+    Object.defineProperty(scroller, 'scrollTop', { configurable: true, writable: true, value: 0 })
+
+    const row = view.container.querySelector<HTMLButtonElement>('[data-chapter-file="1"]')
+    if (row === null) throw new Error('missing chapter file row')
+    fireEvent.click(row)
+    expect(view.requestJump).toHaveBeenCalledWith(1)
+
+    // 会话把第 2 章正文送到、当前章前移：新轮次入流，落位效应把它对齐到该轮开头
+    view.rerender(<MoyuStage {...view.props} state={state({ currentChapter: 1 })} />)
+    const turn = view.container.querySelector<HTMLElement>('[data-turn-index="1"]')
+    if (turn === null) throw new Error('missing jumped turn')
+    turn.getBoundingClientRect = () => new DOMRect(0, 500, 400, 100)
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 400, 600)
+    act(() => { vi.advanceTimersByTime(32) })
+    expect(scroller.scrollTop).toBe(500)
+    // 即时直出不跟底：离尾很远，浮出「回到底部」
+    expect(screen.getByRole('button', { name: '回到底部' })).toBeTruthy()
+  })
+
+  it('consumes Esc one layer at a time before leaving the stage', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }))
+    expect(screen.getByText('显示与阅读设置')).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByText('显示与阅读设置')).toBeNull()
+    expect(view.onClose).not.toHaveBeenCalled()
+
+    // README 预览 tab：Esc 先关预览回「文件」tab，再按才退舞台。
+    fireEvent.click(screen.getByRole('button', { name: 'README.md' }))
+    expect(view.container.querySelector('.novel-moyu-preview')).not.toBeNull()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(view.container.querySelector('.novel-moyu-preview')).toBeNull()
+    expect(view.onClose).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(view.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('文件坞收起后 Esc 不再先「关」一枚不可见的预览 tab', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    fireEvent.click(screen.getByRole('button', { name: 'README.md' }))
+    expect(view.container.querySelector('.novel-moyu-preview')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '收起侧边栏' }))
+    expect(view.container.querySelector('.novel-moyu-preview')).toBeNull()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(view.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('流式中双击 Esc 在同一键盘层仲裁里补完，第一次不卸载舞台', () => {
+    vi.useFakeTimers()
+    const view = setup({
+      prefs: { moyuReveal: 'stream' },
+      readerState: { chapters: [{ kind: 'text', text: '这是一段需要流式揭示的长正文。'.repeat(20) }] },
+    })
+    const active = (): Element | null => view.container.querySelector('.novel-moyu-disclosure-summary[data-active="true"]')
+    expect(active()).not.toBeNull()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(view.onClose).not.toHaveBeenCalled()
+    expect(active()).not.toBeNull()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(view.onClose).not.toHaveBeenCalled()
+    expect(active()).toBeNull()
+  })
+
+  it('routes menu commands to ReaderScene and shows the mapped error code chip', () => {
+    const view = setup({
+      readerState: { chapters: [null, chapters[1] ?? null, chapters[2] ?? null], error: { code: 'NetworkError', message: '上游超时' } },
+      listenScope: { showing: true, active: true, chapterIndex: 0, paragraphIndex: 0 },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }))
+    fireEvent.click(screen.getByText('显示与阅读设置'))
+    expect(view.toggle).toHaveBeenCalledWith('prefs')
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }))
+    fireEvent.click(screen.getByText('导出记录'))
+    expect(view.onOpenExport).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }))
+    fireEvent.click(screen.getByText('语音朗读（听书）'))
+    expect(view.onListen).toHaveBeenCalledTimes(1)
+
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+    expect(screen.getByText('NETWORK')).toBeTruthy()
+    expect(view.retry).not.toHaveBeenCalled()
+  })
+
+  it('失败痕迹只活在当前轮：跳走不带去好章，跳回来由会话现场重新判', () => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: {
+        chapters: [null, chapters[1] ?? null, chapters[2] ?? null],
+        error: { code: 'NetworkError', message: '上游超时' },
+      },
+    })
+    expect(screen.getByText('本轮运行失败')).toBeTruthy()
+    // 跳到已载好章：会话可能仍保留上一章的全局 error，好章不能背错
+    view.rerender(<MoyuStage {...view.props} state={state({
+      currentChapter: 1,
+      error: { code: 'NetworkError', message: '上游超时' },
+      chapters: [null, chapters[1] ?? null, chapters[2] ?? null],
+    })} />)
+    expect(screen.queryByText('本轮运行失败')).toBeNull()
+    expect(view.container.querySelector('[data-turn-index="1"] .novel-moyu-error-row')).toBeNull()
+    // 跳回第 0 章：会话仍报同一处错误（失败痕迹不跨轮归档，现场由 state.error 重放）
+    view.rerender(<MoyuStage {...view.props} state={state({
+      currentChapter: 0,
+      error: { code: 'NetworkError', message: '上游超时' },
+      chapters: [null, chapters[1] ?? null, chapters[2] ?? null],
+    })} />)
+    expect(view.container.querySelector('[data-turn-index="0"] .novel-moyu-error-row')).not.toBeNull()
+  })
+
+  it('新章加载中不把上一章错误渲染成新章失败', () => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: { chapters: [null, null, null], error: { code: 'NetworkError', message: '上一章超时' } },
+    })
+    view.rerender(<MoyuStage {...view.props} state={state({
+      currentChapter: 1,
+      chapters: [null, null, null],
+      loadingIdx: 1,
+      error: { code: 'NetworkError', message: '上一章超时' },
+    })} />)
+    // 加载中的新章不背上一章的错误：正文区没有失败行
+    expect(screen.queryByText('本轮运行失败')).toBeNull()
+    expect(view.container.querySelector('[data-turn-index="1"] .novel-moyu-error-row')).toBeNull()
+    // 跳回上一章：同一处失败现场重新出现在当前轮
+    view.rerender(<MoyuStage {...view.props} state={state({
+      currentChapter: 0,
+      chapters: [null, null, null],
+      error: { code: 'NetworkError', message: '上一章超时' },
+    })} />)
+    expect(view.container.querySelector('[data-turn-index="0"] .novel-moyu-error-row')).not.toBeNull()
+  })
+
+  it('进入摸鱼台时听书已在另一章：首次观察即同步章节，定位键也能纠正', () => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      listenScope: { showing: true, active: true, chapterIndex: 1, paragraphIndex: 0 },
+    })
+    expect(view.requestJump).toHaveBeenCalledWith(1)
+    view.requestJump.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' }))
+    expect(view.requestJump).toHaveBeenCalledWith(1)
+  })
+
+  it('听书推进时跟章；用户跳章后让位，播放继续推进也不把视口拉回', () => {
+    const four = ['第一段正文。', '第二章正文。', '第三章正文。', '第四章正文。']
+    const fourState = (over: Partial<ReturnType<typeof state>> = {}) => state({
+      toc: four.map((_, index) => ({ name: `第${index + 1}章`, url: `u${index + 1}` })),
+      chapters: four.map((text) => ({ kind: 'text', text })),
+      ...over,
+    })
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: fourState(),
+      listenScope: { showing: true, active: true, chapterIndex: 0, paragraphIndex: 0 },
+    })
+    expect(view.requestJump).not.toHaveBeenCalled()
+
+    // 自然推进 0 -> 1：跟到下一章
+    view.rerender(<MoyuStage {...view.props} listen={{ ...view.props.listen, chapterIndex: 1, paragraphIndex: 0 }} />)
+    expect(view.requestJump).toHaveBeenCalledWith(1)
+    view.requestJump.mockClear()
+
+    // 会话把当前章推到 1；用户按「下一章」去第 2 章 = reader took over
+    view.rerender(<MoyuStage {...view.props} state={fourState({ currentChapter: 1 })} listen={{ ...view.props.listen, chapterIndex: 1, paragraphIndex: 0 }} />)
+    fireEvent.click(screen.getByRole('button', { name: '下一章' }))
+    expect(view.requestJump).toHaveBeenLastCalledWith(2)
+    view.requestJump.mockClear()
+
+    // 播放继续自然推进到第 2、3 章：用户已接管，视口不再被拉回播放章
+    view.rerender(<MoyuStage {...view.props} state={fourState({ currentChapter: 2 })} listen={{ ...view.props.listen, chapterIndex: 1, paragraphIndex: 0 }} />)
+    expect(view.requestJump).not.toHaveBeenCalled()
+    view.rerender(<MoyuStage {...view.props} state={fourState({ currentChapter: 2 })} listen={{ ...view.props.listen, chapterIndex: 2, paragraphIndex: 0 }} />)
+    expect(view.requestJump).not.toHaveBeenCalled()
+    view.rerender(<MoyuStage {...view.props} state={fourState({ currentChapter: 2 })} listen={{ ...view.props.listen, chapterIndex: 3, paragraphIndex: 0 }} />)
+    expect(view.requestJump).not.toHaveBeenCalled()
+
+    // 显式定位 = 重新接上：跳到正在念的第 4 章
+    fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' }))
+    expect(view.requestJump).toHaveBeenLastCalledWith(3)
+  })
+
+  it('听书控制器收进模式行：只有控制钮与只读进度线，没有预览、读数与可拖滑杆', () => {
+    ttsPlayer.set({
+      active: true,
+      bookKey: 'k1',
+      sourceId: 's1',
+      chapterIndex: 0,
+      paragraphIndex: 1,
+      paragraphCount: 3,
+      playing: true,
+      rate: 1,
+      paragraphText: '第二段正文。',
+    })
+    // 不挂宿主发射服务：控制器仍要在（这不是 entryReady 的子面）
+    const view = setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true } })
+    // 独立播放器退场：没有 dock、没有可拖滑杆
+    expect(view.container.querySelector('.novel-moyu-queue-dock')).toBeNull()
+    expect(view.container.querySelector('.novel-tts-range')).toBeNull()
+    // 控制器在模式行里：8 枚钮 + 一条只读进度线
+    const row = view.container.querySelector('.novel-moyu-workspace-row')
+    expect(row).not.toBeNull()
+    expect(row?.querySelectorAll('.novel-moyu-listen-btn')).toHaveLength(8)
+    const line = row?.querySelector('[role="progressbar"]')
+    expect(line).not.toBeNull()
+    expect(line?.getAttribute('aria-label')).toBe('章内进度')
+    expect(line?.getAttribute('aria-valuetext')).toBe('第 2 / 3 段')
+    expect(line?.querySelector('i')?.getAttribute('style')).toContain('33.3')
+    // 当前句与段读数不常显（悬停与读屏仍从 title / aria-valuetext 拿得到）
+    expect(row?.textContent).not.toContain('第二段正文。')
+    expect(row?.textContent).not.toContain('第 2 / 3 段')
+    // 设置卡仍从控制组展开
+    fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
+    expect(view.container.querySelector('.novel-moyu-listen .novel-tts-panel')).not.toBeNull()
+  })
+
+  it('设置卡锚在控制组：控制组是定位包含块，面板不会飞到舞台右缘', () => {
+    // .novel-tts-panel 是绝对定位，包含块取最近的 positioned 祖先。控制组曾经没写 position，
+    // 面板一路落到 .novel-moyu-composer-seat（整条输入座）的右缘，宽屏上向右偏出上百像素。
+    expect(MOYU_CSS).toMatch(/\.novel-moyu-listen\s*\{[^}]*position:\s*relative/)
+    ttsPlayer.set({
+      active: true, bookKey: 'k1', sourceId: 's1',
+      chapterIndex: 0, paragraphIndex: 1, paragraphCount: 3, playing: true, rate: 1,
+    })
+    const view = setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true } })
+    fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
+    const panel = view.container.querySelector('.novel-tts-panel')
+    expect(panel?.parentElement?.classList.contains('novel-moyu-listen')).toBe(true)
+  })
+
+  it('听书时「回到底部」抬高一行，不压在控制器上', () => {
+    // jsdom 没有真实滚动尺寸：临时把滚动读数撑开，让「回到底部」真的浮出来。
+    const proto = HTMLElement.prototype
+    const scrollHeight = Object.getOwnPropertyDescriptor(proto, 'scrollHeight')
+    const clientHeight = Object.getOwnPropertyDescriptor(proto, 'clientHeight')
+    const restore = (key: 'scrollHeight' | 'clientHeight', descriptor: PropertyDescriptor | undefined): void => {
+      if (descriptor === undefined) Reflect.deleteProperty(proto, key)
+      else Object.defineProperty(proto, key, descriptor)
+    }
+    Object.defineProperty(proto, 'scrollHeight', { configurable: true, get: () => 1000 })
+    Object.defineProperty(proto, 'clientHeight', { configurable: true, get: () => 300 })
+    try {
+      const view = setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true } })
+      const slot = view.container.querySelector('.novel-moyu-to-bottom-slot')
+      expect(slot).not.toBeNull()
+      expect(slot?.classList.contains('is-listening')).toBe(true)
+      // 抬高由样式表定义；类名在、规则不在就等于没抬。
+      expect(MOYU_CSS).toMatch(/\.novel-moyu-to-bottom-slot\.is-listening\s*\{[^}]*bottom:\s*calc\(/)
+    } finally {
+      restore('scrollHeight', scrollHeight)
+      restore('clientHeight', clientHeight)
+    }
+  })
+
+  it('空章：不画进度线，控制组上方留一行中性提示', () => {
+    ttsPlayer.set({
+      active: true, bookKey: 'k1', sourceId: 's1',
+      chapterIndex: 0, paragraphIndex: 0, paragraphCount: 0, playing: false, rate: 1,
+    })
+    const view = setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true } })
+    expect(view.container.querySelector('[role="progressbar"]')).toBeNull()
+    expect(screen.getByText('本章没有可朗读的段落')).toBeTruthy()
+  })
+
+  it('连败暂停：控制组上方留一行失败提示，不静默', () => {
+    ttsPlayer.set({
+      active: true, bookKey: 'k1', sourceId: 's1',
+      chapterIndex: 0, paragraphIndex: 1, paragraphCount: 3, playing: false, rate: 1,
+      halt: { reason: 'consecutive-failures', failures: 2 },
+    })
+    setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true } })
+    expect(screen.getByText(/连续 2 段播放失败/)).toBeTruthy()
+  })
+
+  it('＋ 钮：「添加」菜单按宿主分区展示文件、指令与「引用当前章节到输入框」，不混入杂项', async () => {
+    const host = makeFakeMoyuHost()
+    const stop = attachMoyuHost(host.port)
+    refreshMoyuWorkspaces(host.port)
+    host.workspaces.setItems([{ workspaceId: 'w-1', title: '工作区一' }])
+    bindMoyuWorkspace('w-1')
+    try {
+      const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: false })
+      await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+      const addButton = screen.getByRole('button', { name: '添加文件或调用指令' })
+
+      fireEvent.click(addButton)
+      const addMenu = screen.getByRole('menu', { name: '添加' })
+      expect(within(addMenu).getByRole('menuitem', { name: '文件' })).toBeTruthy()
+      expect(within(addMenu).getByRole('menuitem', { name: /引用当前章节到输入框/ })).toBeTruthy()
+      expect(within(addMenu).queryByRole('menuitem', { name: 'README.md' })).toBeNull()
+      expect(within(addMenu).queryByRole('menuitem', { name: '跳转章节' })).toBeNull()
+      expect(within(addMenu).queryByRole('menuitem', { name: '阅读快捷指令' })).toBeNull()
+      expect([...view.container.querySelectorAll('.novel-moyu-cmd-section-title')].map((el) => el.textContent))
+        .toEqual(['添加', '小说'])
+
+      fireEvent.click(within(addMenu).getByRole('menuitem', { name: /引用当前章节到输入框/ }))
+      expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('《测试书名》第1章：')
+      expect(screen.queryByRole('menu', { name: '添加' })).toBeNull()
+    } finally {
+      stop()
+      resetMoyuHostForTests()
+      resetMoyuDraftForTests()
+    }
+  })
+
+  it('folds rich images by default and reveals the TTS controls from player state', () => {
+    ttsPlayer.set({
+      active: true,
+      bookKey: 'k1',
+      sourceId: 's1',
+      chapterIndex: 0,
+      paragraphIndex: 1,
+      paragraphCount: 3,
+      playing: true,
+      rate: 1,
+    })
+    const rich: ChapterContent = {
+      kind: 'rich',
+      documentId: 'doc',
+      nodes: [
+        { kind: 'element', id: 'p1', tag: 'p', children: [{ kind: 'text', text: '图文正文' }], rowSpan: null, colSpan: null, start: null, value: null },
+        { kind: 'image', id: 'img1', resourceId: 'asset.png', alt: '插图', width: 320, height: 180 },
+      ],
+    }
+    const view = setup({ prefs: { moyuReveal: 'instant' }, readerState: { chapters: [rich, chapters[1] ?? null, chapters[2] ?? null] }, listenScope: { showing: true, active: true } })
+    expect(view.container.querySelectorAll('.novel-moyu-listen-btn')).toHaveLength(8)
+    const card = screen.getByRole('button', { name: /asset\.png · 点击预览/ })
+    expect(view.container.querySelector('img')).toBeNull()
+    fireEvent.click(card)
+    expect(screen.getByAltText('插图')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '收起预览' }))
+    expect(view.container.querySelector('img')).toBeNull()
+  })
+
+  it('measures the nearest novel main port instead of covering host chrome', async () => {
+    const fixture = setup({ prefs: { moyuReveal: 'instant' } })
+    fixture.unmount()
+    const main = document.createElement('div')
+    main.setAttribute('data-novel-main', '')
+    main.getBoundingClientRect = () => new DOMRect(200, 40, 1080, 860)
+    document.body.appendChild(main)
+    const view = render(<MoyuStage {...fixture.props} />, { container: main })
+    await waitFor(() => expect(view.container.querySelector<HTMLElement>('.novel-moyu-stage')?.style.left).toBe('200px'))
+    expect(view.container.querySelector<HTMLElement>('.novel-moyu-stage')?.style.top).toBe('40px')
+    expect(view.container.querySelector<HTMLElement>('.novel-moyu-stage')?.style.width).toBe('1080px')
+    expect(view.container.querySelector<HTMLElement>('.novel-moyu-stage')?.style.height).toBe('860px')
+    view.unmount()
+    main.remove()
+  })
+
+  it('keeps the error code chip visible when the current chapter failed before content arrived', () => {
+    setup({ readerState: { chapters: [null, chapters[1] ?? null, chapters[2] ?? null], error: { code: 'UnsupportedRuleError', message: '目录已到，正文加载失败' } } })
+    expect(screen.getByText('PARSE')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+  })
+
+  it('traps Tab focus inside the stage', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    const buttons = [...view.container.querySelectorAll<HTMLButtonElement>('button:not([disabled])')]
+    const first = buttons[0]
+    const last = buttons.at(-1)
+    if (first === undefined || last === undefined) throw new Error('missing stage buttons')
+    last.focus()
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(document.activeElement).toBe(first)
+  })
+
+  it('keeps the long paragraph highlighted across split playback units', () => {
+    const longParagraph = '句。'.repeat(200)
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: { chapters: [{ kind: 'text', text: `${longParagraph}\n第二段` }, chapters[1] ?? null, chapters[2] ?? null] },
+      listenScope: { showing: true, active: true, chapterIndex: 0, paragraphIndex: 1 },
+    })
+    expect(view.container.querySelector('[data-pidx="0"]')?.classList.contains('is-tts-live')).toBe(true)
+  })
+
+  it('进场文件坞收起（章节列表是按需面）：点「打开右侧边栏」才展开、可再收起', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    expect(view.container.querySelector('.novel-moyu-dock')).toBeNull()
+    expect(view.container.querySelector('.novel-moyu-stage')?.classList.contains('has-dock')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '打开右侧边栏' }))
+    expect(view.container.querySelector('.novel-moyu-dock')).not.toBeNull()
+    expect(view.container.querySelector('.novel-moyu-stage')?.classList.contains('has-dock')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '收起右侧边栏' }))
+    expect(view.container.querySelector('.novel-moyu-dock')).toBeNull()
+  })
+
+  it('坞收起时从对话流读取行开文档预览：坞自动展开并挂上预览 tab', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    expect(view.container.querySelector('.novel-moyu-dock')).toBeNull()
+    // 已收口轮的过程组默认折叠：先点组头展开，才见读取行的文件链接
+    const groupHdr = view.container.querySelector<HTMLButtonElement>('.novel-moyu-group-hdr')
+    if (groupHdr === null) throw new Error('missing process group header')
+    fireEvent.click(groupHdr)
+    fireEvent.click(screen.getByRole('button', { name: /chapters\// }))
+    expect(view.container.querySelector('.novel-moyu-dock')).not.toBeNull()
+    expect(view.container.querySelector('.novel-moyu-preview')).not.toBeNull()
+  })
+
+  it('头栏「⋯」菜单在文件坞开合两态都贴钮右缘、向左展开', () => {
+    const prevWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 })
+    try {
+      setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+      const button = screen.getByRole('button', { name: '更多操作' })
+      // 坞展开：⋯ 落在正文栏右缘，距窗口右缘还隔着一整条坞——菜单仍应贴钮右缘向左长。
+      button.getBoundingClientRect = () => new DOMRect(648, 10, 28, 28)
+      fireEvent.click(button)
+      const open = screen.getByRole('menu', { name: '更多操作' })
+      expect(open.style.left).toBe('')
+      expect(open.style.right).toBe('604px')
+
+      fireEvent.mouseDown(document.body)
+      expect(screen.queryByRole('menu', { name: '更多操作' })).toBeNull()
+
+      // 坞收起：⋯ 贴到窗口右缘，落位与上面同口径（改挂右缘）。
+      fireEvent.click(screen.getByRole('button', { name: '收起右侧边栏' }))
+      button.getBoundingClientRect = () => new DOMRect(1200, 10, 28, 28)
+      fireEvent.click(button)
+      const collapsed = screen.getByRole('menu', { name: '更多操作' })
+      expect(collapsed.style.left).toBe('')
+      expect(collapsed.style.right).toBe('52px')
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: prevWidth })
+    }
+  })
+
+  it('starts visit history at the restored chapter instead of chapter zero', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, readerState: { toc: null, chapters: [null, null, null], currentChapter: 0 }, defaultDockOpen: true })
+    expect(view.container.querySelector('[data-turn-index]')).toBeNull()
+    view.rerender(<MoyuStage {...view.props} state={state({ currentChapter: 2 })} />)
+    expect(view.container.querySelectorAll('[data-turn-index]')).toHaveLength(1)
+    expect(view.container.querySelector('[data-turn-index="2"]')).not.toBeNull()
+    expect(view.container.querySelector('[data-chapter-file="0"]')?.getAttribute('data-visited')).toBe('false')
+    expect(view.container.querySelector('[data-chapter-file="2"]')?.getAttribute('data-visited')).toBe('true')
+  })
+
+  it('再点同一触发钮能收起菜单（外部点按不许抢在 click 前关掉再被开回来）', () => {
+    setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    const button = screen.getByRole('button', { name: '更多操作' })
+    fireEvent.click(button)
+    expect(screen.getByRole('menu', { name: '更多操作' })).toBeTruthy()
+
+    fireEvent.mouseDown(button)
+    fireEvent.click(button)
+    expect(screen.queryByRole('menu', { name: '更多操作' })).toBeNull()
+  })
+
+  it('renders scene overlays inside the measured stage', () => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      overlays: <div className="novel-moyu-overlay"><div role="dialog" aria-label="测试面板">panel</div></div>,
+    })
+    expect(view.container.querySelector('.novel-moyu-stage > .novel-moyu-overlay')).not.toBeNull()
+  })
+
+  it('surfaces TTS skip failures through the provided error reporter', async () => {
+    const failure = new Error('skip failed')
+    const skip = vi.spyOn(ttsPlayerModule, 'skipParagraph').mockRejectedValueOnce(failure)
+    try {
+      const view = setup({ listenScope: { showing: true, active: true } })
+      fireEvent.click(screen.getByRole('button', { name: '下一段' }))
+      await waitFor(() => expect(view.onTtsError).toHaveBeenCalledWith(failure))
+    } finally {
+      skip.mockRestore()
+    }
+  })
+
+  it('renders the host turn shell with settled process group collapsed by default', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    expect(screen.getByText('请读取 chapters/0001_chapter.ts，梳理本节上下文脉络并输出完整分析记录。')).toBeTruthy()
+    expect(view.container.querySelector('.novel-moyu-user-bubble')).not.toBeNull()
+
+    // 已收口轮的过程组默认折叠（仅见「已完成分析并已读取文件」组头），点开后才见思考/读取行
+    const groupHdr = view.container.querySelector<HTMLButtonElement>('.novel-moyu-group-hdr')
+    expect(groupHdr?.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('思考')).toBeNull()
+    if (groupHdr === null) throw new Error('missing group header')
+    fireEvent.click(groupHdr)
+    expect(groupHdr.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('思考')).toBeTruthy()
+    expect(screen.getByText('读取')).toBeTruthy()
+
+    const think = screen.getByRole('button', { name: /思考/ })
+    fireEvent.click(think)
+    expect(screen.getByText(/本章上下文：共 2 段/)).toBeTruthy()
+  })
+
+  it('uses authentic Markdown primitives in body and removes fake stage headings / interleaved tool rows', () => {
+    const longText = [
+      '夜幕低垂，城外营地一片安静。',
+      '“前面有人吗？”',
+      '“没有，只有巡夜的灯火。”',
+      '他推门进屋。',
+      '桌上留着一封信。',
+      '他伸手拆开火漆。',
+      '信纸上只有短短几行字迹，写着明晨三更在渡口汇合，切勿惊动城中守军。',
+    ].join('\n')
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: { chapters: [{ kind: 'text', text: longText }, chapters[1] ?? null, chapters[2] ?? null] },
+    })
+    expect(view.container.querySelector('.novel-moyu-assistant-body blockquote')).not.toBeNull()
+    expect(view.container.querySelectorAll('.novel-moyu-assistant-body ul li')).toHaveLength(3)
+    expect(screen.queryByText(/阶段 \d+/)).toBeNull()
+    expect(screen.queryByText('本章上下文与历史锚点')).toBeNull()
+  })
+
+  it('opens the README document preview tab with workspace metadata（README 没有可打开的章）', () => {
+    setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    fireEvent.click(screen.getByRole('button', { name: 'README.md' }))
+    expect(screen.getByText(/3 modules \(0001 ~ 0003\)/)).toBeTruthy()
+    expect(screen.getByText(/novel-core · read-stream/)).toBeTruthy()
+    // README 不是章：不给「在阅读器打开」（此前会静默跳到第 1 章）。
+    expect(screen.queryByRole('button', { name: '在阅读器打开' })).toBeNull()
+  })
+
+  it('坞条 ＋ 是打开入口：菜单 →「打开文件…」→ 快速打开过滤、Enter 开布景文件预览', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    fireEvent.click(screen.getByRole('button', { name: '打开文件' }))
+    fireEvent.click(within(screen.getByRole('menu', { name: '打开文件' })).getByRole('menuitem', { name: '打开文件…' }))
+    const dialog = screen.getByRole('dialog', { name: '打开文件' })
+    const input = within(dialog).getByRole('textbox', { name: '按文件名搜索' })
+    fireEvent.change(input, { target: { value: 'tsconfig' } })
+    expect(within(dialog).getByRole('option', { name: /tsconfig\.json/ })).toBeTruthy()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(screen.queryByRole('dialog', { name: '打开文件' })).toBeNull()
+    expect(view.container.querySelector('.novel-moyu-preview')?.textContent).toContain('"target": "ES2022"')
+    expect(screen.getByText('json')).toBeTruthy()
+  })
+
+  it('快速打开吃掉第一层 Esc：关面板但不退舞台；没有匹配项时给空态', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    fireEvent.click(screen.getByRole('button', { name: '打开文件' }))
+    fireEvent.click(within(screen.getByRole('menu', { name: '打开文件' })).getByRole('menuitem', { name: '打开文件…' }))
+    const input = screen.getByRole('textbox', { name: '按文件名搜索' })
+    fireEvent.change(input, { target: { value: '没有这一项' } })
+    expect(screen.getByText('没有匹配项')).toBeTruthy()
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: '打开文件' })).toBeNull()
+    expect(view.onClose).not.toHaveBeenCalled()
+  })
+
+  it('文件行右键菜单：跳章 / 在阅读器打开 / 以预览打开', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    const openCtx = (): void => {
+      const row = view.container.querySelector('[data-chapter-file="1"]')?.closest('.novel-moyu-tree-row')
+      if (!(row instanceof HTMLElement)) throw new Error('missing chapter row')
+      fireEvent.contextMenu(row, { clientX: 120, clientY: 160 })
+    }
+    openCtx()
+    fireEvent.click(within(screen.getByRole('menu', { name: '文件操作' })).getByRole('menuitem', { name: '打开（跳到该章）' }))
+    expect(view.requestJump).toHaveBeenCalledWith(1)
+
+    openCtx()
+    fireEvent.click(within(screen.getByRole('menu', { name: '文件操作' })).getByRole('menuitem', { name: '在阅读器打开' }))
+    expect(view.requestJump).toHaveBeenCalledTimes(2)
+    expect(view.onClose).toHaveBeenCalledTimes(1)
+
+    openCtx()
+    fireEvent.click(within(screen.getByRole('menu', { name: '文件操作' })).getByRole('menuitem', { name: '以预览打开' }))
+    expect(view.container.querySelector('.novel-moyu-preview')?.textContent).toContain('第二章正文。')
+  })
+
+  it('标签中键关闭当前预览 tab：回「文件」tab，不误伤其余标签', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    fireEvent.click(screen.getByRole('button', { name: 'README.md' }))
+    fireEvent.click(screen.getByRole('button', { name: '文件' }))
+    const row = view.container.querySelector<HTMLButtonElement>('[data-chapter-file="0"]')
+    if (row === null) throw new Error('missing chapter file row')
+    fireEvent.contextMenu(row, { clientX: 120, clientY: 160 })
+    fireEvent.click(within(screen.getByRole('menu', { name: '文件操作' })).getByRole('menuitem', { name: '以预览打开' }))
+    expect(view.container.querySelectorAll('.novel-moyu-dock-tab')).toHaveLength(3)
+
+    const activeTab = view.container.querySelector('.novel-moyu-dock-tab.is-on')
+    if (!(activeTab instanceof HTMLElement)) throw new Error('missing active tab')
+    fireEvent(activeTab, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }))
+    expect(view.container.querySelector('.novel-moyu-preview')).toBeNull()
+    expect(view.container.querySelector('.novel-moyu-files-tree')).not.toBeNull()
+    expect(view.container.querySelectorAll('.novel-moyu-dock-tab')).toHaveLength(2)
+  })
+
+  it('已打开分区列 tab、点击聚焦、关闭；文件头全部折叠隐藏章节行', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    fireEvent.click(screen.getByRole('button', { name: 'README.md' }))
+
+    // 切回「文件」tab 看已打开分区
+    fireEvent.click(screen.getByRole('button', { name: '文件' }))
+    expect(screen.getByText('已打开')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '打开 README.md' }))
+    expect(view.container.querySelector('.novel-moyu-preview')).not.toBeNull()
+
+    // 回文件 tab，用已打开分区的 × 关掉唯一预览
+    fireEvent.click(screen.getByRole('button', { name: '文件' }))
+    fireEvent.click(screen.getByRole('button', { name: '关闭 README.md' }))
+    expect(view.container.querySelector('.novel-moyu-preview')).toBeNull()
+    expect(screen.queryByText('已打开')).toBeNull()
+
+    // 全部折叠：章节行收起，按钮转为「全部展开」
+    fireEvent.click(screen.getByRole('button', { name: '全部折叠' }))
+    expect(view.container.querySelector('[data-chapter-file="0"]')).toBeNull()
+    expect(screen.getByRole('button', { name: '全部展开' })).toBeTruthy()
+  })
+
+  it('文件树行＝目录项：点章节文件真跳章、不开预览；点当前章不动', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    const next = view.container.querySelector<HTMLButtonElement>('[data-chapter-file="1"]')
+    if (next === null) throw new Error('missing chapter file row')
+    fireEvent.click(next)
+    expect(view.requestJump).toHaveBeenCalledWith(1)
+    // 文件行不再开只读预览：查看文件走 + 添加菜单与对话流读取行的 fileLink
+    expect(view.container.querySelector('.novel-moyu-preview')).toBeNull()
+    expect(view.container.querySelector('.novel-moyu-code-pre')).toBeNull()
+
+    view.requestJump.mockClear()
+    const current = view.container.querySelector<HTMLButtonElement>('[data-chapter-file="0"]')
+    if (current === null) throw new Error('missing current chapter row')
+    fireEvent.click(current)
+    expect(view.requestJump).not.toHaveBeenCalled()
+  })
+
+  it('当前章在载时从预览打开另一章：仍走统一跳章通路并关闭舞台', () => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: { chapters: [null, chapters[1] ?? null, chapters[2] ?? null], loadingIdx: 0 },
+      defaultDockOpen: true,
+    })
+    const row = view.container.querySelector<HTMLButtonElement>('[data-chapter-file="1"]')
+    if (row === null) throw new Error('missing chapter file row')
+    fireEvent.contextMenu(row, { clientX: 120, clientY: 160 })
+    fireEvent.click(within(screen.getByRole('menu', { name: '文件操作' })).getByRole('menuitem', { name: '以预览打开' }))
+    fireEvent.click(screen.getByRole('button', { name: '在阅读器打开' }))
+    expect(view.requestJump).toHaveBeenCalledWith(1)
+    expect(view.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('窄屏（文件坞是覆盖抽屉）点章跳完收起它；宽屏保持展开', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    const row = view.container.querySelector<HTMLButtonElement>('[data-chapter-file="1"]')
+    if (row === null) throw new Error('missing chapter file row')
+    expect(view.container.querySelector('.novel-moyu-dock')).not.toBeNull()
+
+    const original = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 500 })
+    try {
+      fireEvent.click(row)
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: original })
+    }
+    expect(view.requestJump).toHaveBeenCalledWith(1)
+    expect(view.container.querySelector('.novel-moyu-dock')).toBeNull()
+  })
+
+  it('章节预览从文件右键「以预览打开」打开：CodeBlock 行号 / 换行开关 / 纯文本切换 / 在阅读器打开', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    const row = view.container.querySelector<HTMLButtonElement>('[data-chapter-file="0"]')
+    if (row === null) throw new Error('missing chapter file row')
+    fireEvent.contextMenu(row, { clientX: 120, clientY: 160 })
+    fireEvent.click(within(screen.getByRole('menu', { name: '文件操作' })).getByRole('menuitem', { name: '以预览打开' }))
+    expect(screen.getByText('typescript')).toBeTruthy()
+    expect(view.container.querySelectorAll('.novel-moyu-code-pre .line')).toHaveLength(3)
+
+    fireEvent.click(screen.getByRole('button', { name: '在阅读器打开' }))
+    expect(view.requestJump).toHaveBeenCalledWith(0)
+    expect(view.onClose).toHaveBeenCalledTimes(1)
+
+    const wrapBtn = screen.getByRole('button', { name: '取消换行' })
+    expect(wrapBtn.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(wrapBtn)
+    expect(view.container.querySelector('.novel-moyu-code-pre')?.getAttribute('data-wrap')).toBe('false')
+
+    fireEvent.click(screen.getByRole('button', { name: '切换预览方式' }))
+    expect(view.container.querySelector('.novel-moyu-preview-text')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭标签页' }))
+    expect(view.container.querySelector('.novel-moyu-files-tree')).not.toBeNull()
+  })
+
+  it('未载入章的预览不假装是空章：给「尚未载入」空态', () => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      defaultDockOpen: true,
+      readerState: { chapters: [chapters[0] ?? null, null, null] },
+    })
+    const row = view.container.querySelector<HTMLButtonElement>('[data-chapter-file="1"]')
+    if (row === null) throw new Error('missing chapter file row')
+    fireEvent.contextMenu(row, { clientX: 120, clientY: 160 })
+    fireEvent.click(within(screen.getByRole('menu', { name: '文件操作' })).getByRole('menuitem', { name: '以预览打开' }))
+    expect(screen.getByText('这一章还没有载入正文；跳到该章后即可查看')).toBeTruthy()
+    expect(view.container.querySelector('.novel-moyu-code-pre')).toBeNull()
+  })
+
+  it('switches presentation style and output cadence from the more actions menu', () => {
+    setup({ prefs: { moyuReveal: 'instant' } })
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '流式揭示' }))
+    expect(prefsStore.get().moyuReveal).toBe('stream')
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '紧凑日志流' }))
+    expect(prefsStore.get().moyuStyle).toBe('compact')
+  })
+
+  it('does not reproject every chapter on each reveal tick', () => {
+    vi.useFakeTimers()
+    const project = vi.spyOn(moyuStream, 'extractMoyuTurnBlocks')
+    try {
+      setup()
+      const initialCalls = project.mock.calls.length
+      act(() => { vi.advanceTimersByTime(MOYU_TICK_MS * 3) })
+      expect(project.mock.calls.length).toBe(initialCalls)
+    } finally {
+      project.mockRestore()
+    }
+  })
+
+  it('renders host 3-band trajectory: 32px toolbar, 50px 3-lane timeline, 2-col table and inline inspector', () => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: { currentChapter: 1, chapters: [null, chapters[0] ?? null, null] },
+    })
+    fireEvent.click(screen.getByRole('tab', { name: '轨迹' }))
+
+    // 3-band: toolbar + 3-lane timeline + 2-column table（正文只留当前章＝一条轮次）
+    expect(screen.getByRole('button', { name: '时长' })).toBeTruthy()
+    expect(screen.getByText('输入')).toBeTruthy()
+    expect(screen.getByText('模型')).toBeTruthy()
+    expect(screen.getAllByText('工具').length).toBeGreaterThanOrEqual(2)
+    expect(view.container.querySelectorAll('.novel-moyu-traj-span')).toHaveLength(3)
+    expect(view.container.querySelectorAll('.novel-moyu-traj-table tbody tr')).toHaveLength(3)
+    expect(screen.getAllByText('read_file')).toHaveLength(1)
+    expect(screen.getAllByText('助手')).toHaveLength(1)
+
+    // 点选单条事件 → 右侧内联分栏检视器（含 tabs 与「在阅读器打开」）
+    const firstRow = view.container.querySelector<HTMLTableRowElement>('tr[data-event-key="t-1"]')
+    if (firstRow === null) throw new Error('missing tool row')
+    fireEvent.click(firstRow)
+    const aside = view.container.querySelector<HTMLElement>('.novel-moyu-traj-details')
+    expect(aside).not.toBeNull()
+    expect(screen.getByRole('tab', { name: '参数' })).toBeTruthy()
+    expect(screen.getByRole('tab', { name: '结果' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '在阅读器打开' }))
+    expect(view.requestJump).toHaveBeenCalledWith(1)
+    expect(view.onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('supports trajectory turn/call folding and event-level search dimming', () => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: { currentChapter: 1, chapters: [null, chapters[0] ?? null, null] },
+    })
+    fireEvent.click(screen.getByRole('tab', { name: '轨迹' }))
+
+    // 收起调用：工具行折成 summary 行
+    fireEvent.click(screen.getByRole('button', { name: '收起所有调用' }))
+    expect(screen.getAllByText(/1 个工具调用 · read_file/)).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '展开所有调用' }))
+
+    // 收起轮次：保留 user 行并出 20px 汇总行
+    fireEvent.click(screen.getByRole('button', { name: '收起所有轮次' }))
+    expect(screen.getAllByText(/1 个步骤 · 1 个工具调用/)).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: '展开所有轮次' }))
+
+    // 事件级搜索：未命中的时间线 bar 变暗
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索轨迹' }), { target: { value: '第9章' } })
+    expect(view.container.querySelectorAll('.novel-moyu-traj-table tbody tr')).toHaveLength(0)
+    expect(view.container.querySelectorAll('.novel-moyu-traj-span[data-search-match="false"]')).toHaveLength(3)
+  })
+
+  it('shows host-dimension stats pills and fake-clock message times', () => {
+    setup({ prefs: { moyuReveal: 'instant' } })
+    expect(screen.getByText(/tok\/s/)).toBeTruthy()
+    expect(screen.getByText(/缓存命中 \d+%/)).toBeTruthy()
+    expect(screen.getByText('用量 ~18 tok')).toBeTruthy()
+    expect(screen.getAllByText('09:30').length).toBeGreaterThan(0)
+  })
+
+  it('navigates back to the shelf from the breadcrumb parent segment', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    fireEvent.click(screen.getByRole('button', { name: '测试书名' }))
+    expect(view.exitToShelf).toHaveBeenCalledTimes(1)
+  })
+
+  it('exposes the dock separator with 45% default width and keyboard resize', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
+    const sep = view.container.querySelector<HTMLElement>('[role="separator"]')
+    if (sep === null) throw new Error('missing dock separator')
+    expect(sep.getAttribute('aria-valuemin')).toBe('300')
+    expect(sep.getAttribute('aria-valuenow')).toBe('576')
+    fireEvent.keyDown(sep, { key: 'ArrowLeft' })
+    expect(sep.getAttribute('aria-valuenow')).toBe('596')
+    fireEvent.keyDown(sep, { key: 'Home' })
+    expect(sep.getAttribute('aria-valuenow')).toBe('300')
+    fireEvent.keyDown(sep, { key: 'ArrowRight' })
+    expect(sep.getAttribute('aria-valuenow')).toBe('300')
+  })
+})
+
+describe('MoyuStage 工作区会话草稿', () => {
+  beforeEach(() => {
+    resetMoyuHostForTests()
+    resetMoyuDraftForTests()
+  })
+  afterEach(() => {
+    resetMoyuHostForTests()
+    resetMoyuDraftForTests()
+  })
+
+  function setupHost() {
+    const host = makeFakeMoyuHost()
+    const stop = attachMoyuHost(host.port)
+    refreshMoyuWorkspaces(host.port)
+    host.workspaces.setItems([
+      { workspaceId: 'w-1', title: '工作区一' },
+      { workspaceId: 'w-2', title: '工作区二' },
+    ])
+    return { host, stop }
+  }
+
+  it('选工作区只记住目标，进入舞台后懒建隐藏租约且不切屏', async () => {
+    const { host } = setupHost()
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    const row = view.container.querySelector('.novel-moyu-workspace-row')
+    const card = view.container.querySelector('.novel-moyu-composer-card')
+    expect(row).not.toBeNull()
+    expect(card).not.toBeNull()
+    expect(card?.contains(row ?? null)).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: '选择工作区' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '选择目标工作区「工作区一」' }))
+    await waitFor(() => expect(host.connectCalls).toEqual([{ workspaceId: 'w-1', sessionId: 's-1' }]))
+    expect(host.openSessionCalls).toEqual([])
+    expect(screen.getByRole('button', { name: '工作区一' })).toBeTruthy()
+  })
+
+  it('目标工作区从枚举面消失：隐藏租约被释放（不留无主的宿主引用）', async () => {
+    const { host } = setupHost()
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+    expect(host.sessions.releasedSessionIds).toEqual([])
+
+    act(() => { host.workspaces.setItems([{ workspaceId: 'w-2', title: '工作区二' }]) })
+    await waitFor(() => expect(host.sessions.releasedSessionIds).toContain('s-1'))
+  })
+
+  it('目标工作区消失且已有草稿：释放租约但留下「打开宿主会话」的可恢复现场', async () => {
+    const { host } = setupHost()
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(box, { target: { value: '写了一半的消息' } })
+    await waitFor(() => expect(box.value).toBe('写了一半的消息'))
+
+    act(() => { host.workspaces.setItems([{ workspaceId: 'w-2', title: '工作区二' }]) })
+    await waitFor(() => expect(host.sessions.releasedSessionIds).toContain('s-1'))
+    // 不静默丢稿：失效提示 + 宿主会话入口都在场（草稿不在本地自建的发件队列里）。
+    expect(screen.getByText(/目标工作区已失效/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '打开宿主会话' }))
+    expect(host.openSessionCalls).toEqual(['s-1'])
+  })
+
+  it('附件入口失败要说话：宿主拒绝挂载时出失败提示', async () => {
+    const { host } = setupHost()
+    bindMoyuWorkspace('w-1')
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+    host.conversation.throwOnAddAttachments = true
+    const fileInput = view.container.querySelector<HTMLInputElement>('input[type="file"]')
+    if (fileInput === null) throw new Error('missing file input')
+    fireEvent.change(fileInput, { target: { files: [new File(['a'], 'a.txt', { type: 'text/plain' })] } })
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('附件上传失败'))
+  })
+
+  it('有草稿发送：递交后精确导航到同一会话并清空输入', async () => {
+    const { host } = setupHost()
+    bindMoyuWorkspace('w-1')
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+    expect(screen.queryByRole('button', { name: '打开宿主会话' })).toBeNull()
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(box, { target: { value: '请帮我排查构建问题' } })
+    fireEvent.click(screen.getByRole('button', { name: '在工作区启动新会话' }))
+    await waitFor(() => expect(host.openSessionCalls).toEqual(['s-1']))
+    expect(host.conversation.submits).toEqual([
+      { sessionId: 's-1', draft: '请帮我排查构建问题', mode: 'queue', source: 'enter' },
+    ])
+    await waitFor(() => expect(box.value).toBe(''))
+    expect(view.requestJump).not.toHaveBeenCalled()
+  })
+
+  it('空草稿按 Enter：既不提交也不翻章', async () => {
+    const { host } = setupHost()
+    bindMoyuWorkspace('w-1')
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+    const send = screen.getByRole<HTMLButtonElement>('button', { name: '在工作区启动新会话' })
+    expect(send.disabled).toBe(true)
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
+    expect(host.conversation.submits).toEqual([])
+    expect(view.requestJump).not.toHaveBeenCalled()
+  })
+
+  it('＋ 菜单同时显示宿主命令、文件与小说专属动作', async () => {
+    const { host } = setupHost()
+    bindMoyuWorkspace('w-1')
+    host.inputTriggers.seedMenu({
+      open: false,
+      hit: null,
+      generation: 1,
+      groups: [{ source: 'command', status: 'ready', items: [{ name: 'compact', label: '压缩' }] }],
+      highlight: { source: 'command', index: 0 },
+    })
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: '添加文件或调用指令' }))
+    expect(screen.getByRole('menuitem', { name: /压缩/ })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: '文件' })).toBeTruthy()
+    expect(screen.getByRole('menuitem', { name: /引用当前章节到输入框/ })).toBeTruthy()
+  })
+
+  it('文件选择注册附件并显示 tray，附件-only 可发送', async () => {
+    const { host } = setupHost()
+    bindMoyuWorkspace('w-1')
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+    const input = view.container.querySelector<HTMLInputElement>('input[type="file"]')
+    if (input === null) throw new Error('missing file input')
+    const file = new File(['a'], 'a.txt', { type: 'text/plain' })
+    fireEvent.change(input, { target: { files: [file] } })
+    await waitFor(() => expect(screen.getByText('a.txt')).toBeTruthy())
+    const send = screen.getByRole<HTMLButtonElement>('button', { name: '在工作区启动新会话' })
+    expect(send.disabled).toBe(false)
+    fireEvent.click(send)
+    await waitFor(() => expect(host.openSessionCalls).toEqual(['s-1']))
+  })
+
+  it('粘贴与拖放文件走同一附件注册路径', async () => {
+    const { host } = setupHost()
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+    const box = screen.getByRole('textbox')
+    const pasted = new File(['p'], 'pasted.txt', { type: 'text/plain' })
+    fireEvent.paste(box, { clipboardData: { files: [pasted], types: ['Files'] } })
+    await waitFor(() => expect(screen.getByText('pasted.txt')).toBeTruthy())
+    const dropped = new File(['d'], 'dropped.txt', { type: 'text/plain' })
+    fireEvent.drop(box, { dataTransfer: { files: [dropped], types: ['Files'] } })
+    await waitFor(() => expect(screen.getByText('dropped.txt')).toBeTruthy())
+    expect(host.conversation.createdDrafts).toHaveLength(2)
+  })
+
+  it('附件上传中禁用发送', async () => {
+    const { host } = setupHost()
+    bindMoyuWorkspace('w-1')
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+    const input = view.container.querySelector<HTMLInputElement>('input[type="file"]')
+    if (input === null) throw new Error('missing file input')
+    fireEvent.change(input, { target: { files: [new File(['a'], 'a.txt', { type: 'text/plain' })] } })
+    await waitFor(() => expect(screen.getByText('a.txt')).toBeTruthy())
+    const id = host.conversation.attachmentsOf('s-1')[0]?.id
+    if (id === undefined) throw new Error('missing attachment id')
+    host.conversation.setUploadStates({ [id]: { status: 'uploading', loaded: 1, total: 2 } })
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: '在工作区启动新会话' }).disabled).toBe(true))
+  })
+
+  it('正常就绪态不显示「打开宿主会话」；仅冲突态或发送已收但导航失败时才显示恢复入口', async () => {
+    const host = makeFakeMoyuHost()
+    const stop = attachMoyuHost(host.port)
+    refreshMoyuWorkspaces(host.port)
+    host.workspaces.setItems([{ workspaceId: 'w-1', title: '工作区一' }])
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+    expect(screen.queryByRole('button', { name: '打开宿主会话' })).toBeNull()
+
+    host.failNextOpenSession = new Error('nav failed')
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'hello host' } })
+    fireEvent.click(screen.getByRole('button', { name: '在工作区启动新会话' }))
+    const recoverBtn = await screen.findByRole('button', { name: '打开宿主会话' })
+    fireEvent.click(recoverBtn)
+    expect(host.openSessionCalls).toEqual(['s-1', 's-1'])
+    stop()
+  })
+
+  it('非空宿主草稿显示冲突与打开入口，不接管', async () => {
+    const host = makeFakeMoyuHost()
+    host.reuseSessionId = 's-existing'
+    host.sessions.knownSessionIds.add('s-existing')
+    host.conversation.seedDraft('s-existing', 'host draft')
+    const stop = attachMoyuHost(host.port)
+    refreshMoyuWorkspaces(host.port)
+    host.workspaces.setItems([{ workspaceId: 'w-1', title: '工作区一' }])
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(screen.getByText('宿主新会话已有草稿或附件，请先在宿主中处理')).toBeTruthy())
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '打开宿主会话' }))
+    expect(host.openSessionCalls).toEqual(['s-existing'])
+    stop()
+  })
+
+  it('有内容时锁定工作区选择，避免跨工作区丢附件', async () => {
+    const { host } = setupHost()
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'keep me' } })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '工作区一' }).disabled).toBe(true)
+  })
+
+  it('宿主必需服务退场时释放隐藏租约并禁用输入', async () => {
+    const { host, stop } = setupHost()
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+    stop()
+    host.port.sessions = undefined
+    const stopDegraded = attachMoyuHost({ ...host.port, sessions: undefined })
+    await waitFor(() => expect(host.sessions.releasedSessionIds).toContain('s-1'))
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(true)
+    stopDegraded()
+  })
+
+  function setupLaunchHost() {
+    const host = makeFakeMoyuHost({ launchFaces: true })
+    const stop = attachMoyuHost(host.port)
+    refreshMoyuWorkspaces(host.port)
+    host.workspaces.setItems([{ workspaceId: 'w-1', title: '工作区一' }])
+    return { host, stop }
+  }
+
+  it('三枚发射 chip 现身并显示宿主缺省：模式 / 访问模式 / 模型', async () => {
+    const { host } = setupLaunchHost()
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
+    expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }).textContent).toContain('标准模式')
+    expect(screen.getByRole('button', { name: '访问模式，当前：工作区内修改' }).textContent).toContain('工作区内修改')
+    const modelBtn = screen.getByRole('button', { name: '当前模型：DeepSeek V4，推理等级 高' })
+    expect(modelBtn.textContent).toContain('DeepSeek V4')
+    expect(modelBtn.textContent).toContain('高')
+    expect(modelBtn.textContent).not.toContain('·')
+    expect(host.openSessionCalls).toEqual([])
+  })
+
+  it('选模式 / 访问模式 / 模型后发送：三项参数随发射送达，成功后回到宿主缺省', async () => {
+    const { host } = setupLaunchHost()
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /PTC 模式/ }))
+    fireEvent.click(screen.getByRole('button', { name: '访问模式，当前：工作区内修改' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /仅可查看/ }))
+    fireEvent.click(screen.getByRole('button', { name: '当前模型：DeepSeek V4，推理等级 高' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'DeepSeek V4 Flash' }))
+
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(box, { target: { value: '按新参数跑' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+
+    await waitFor(() => expect(host.conversation.submits).toEqual([
+      { sessionId: 's-1', draft: '按新参数跑', mode: 'queue', source: 'enter' },
+    ]))
+    expect(host.openSessionCalls).toEqual(['s-1'])
+    expect(host.launch.presetSelectCalls).toEqual([{ sessionId: 's-1', preset: 'ptc' }])
+    expect(host.sessions.commandCalls).toEqual([{ sessionId: 's-1', line: '/permission read-only' }])
+    expect(host.launch.modelSelectCalls).toEqual([{ sessionId: 's-1', provider: 'deepseek', model: 'v4-flash' }])
+
+    // 发射即归宿主：下一次发射从缺省起步
+    await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }).textContent).toContain('标准模式'))
+    expect(screen.getByRole('button', { name: '访问模式，当前：工作区内修改' })).toBeTruthy()
+  })
+
+  it('宿主 /model popup 成功后清除旧 chip 覆盖，发送前不再覆盖宿主选择', async () => {
+    const { host } = setupLaunchHost()
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: /^当前模型：DeepSeek V4/ })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: /^当前模型：DeepSeek V4/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'DeepSeek V4 Flash' }))
+    expect(screen.getByRole('button', { name: '当前模型：DeepSeek V4 Flash' })).toBeTruthy()
+
+    host.commandUi.seedPopup({
+      open: true,
+      command: 'model',
+      status: 'ready',
+      options: [{ id: 'host-model', label: 'Host Model' }],
+      search: '',
+      searchLabels: null,
+      searchMode: 'substring',
+      active: 0,
+      submitting: false,
+      confirming: null,
+      acknowledged: false,
+      error: null,
+    })
+    fireEvent.click(await screen.findByRole('button', { name: /Host Model/ }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '当前模型：DeepSeek V4，推理等级 高' })).toBeTruthy())
+  })
+
+  it('模型菜单带推理等级：二层下钻选「低」后 chip 显示强度，发射带 reasoningEffort', async () => {
+    const { host } = setupLaunchHost()
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: /^当前模型：DeepSeek V4/ })).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: /^当前模型：DeepSeek V4/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /推理等级/ }))
+    // 声明了缺省档的模型不再列 Default；「高」是当前生效档
+    expect(screen.getByRole('menuitemradio', { name: '高' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByRole('menuitemradio', { name: 'Default' })).toBeNull()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: '低' }))
+    const updatedBtn = screen.getByRole('button', { name: '当前模型：DeepSeek V4，推理等级 低' })
+    expect(updatedBtn.textContent).toContain('DeepSeek V4')
+    expect(updatedBtn.textContent).toContain('低')
+
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(box, { target: { value: '换个强度跑' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(host.launch.modelSelectCalls).toEqual([
+      { sessionId: 's-1', provider: 'deepseek', model: 'v4', reasoningEffort: 'low' },
+    ]))
+  })
+
+  it('危险访问模式先弹确认并要求勾选风险知悉：取消不落选择，勾选确认后才随发射送达', async () => {
+    const { host } = setupLaunchHost()
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: '访问模式，当前：工作区内修改' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /完全权限/ }))
+    expect(screen.getByRole('dialog', { name: '确认启用完全权限？' })).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '启用完全权限' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('dialog', { name: '确认启用完全权限？' })).toBeNull()
+    expect(screen.getByRole('button', { name: '访问模式，当前：工作区内修改' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '访问模式，当前：工作区内修改' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /完全权限/ }))
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '启用完全权限' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('checkbox', { name: '我已了解风险，并愿意继续' }))
+    const enableBtn = screen.getByRole<HTMLButtonElement>('button', { name: '启用完全权限' })
+    expect(enableBtn.disabled).toBe(false)
+    fireEvent.click(enableBtn)
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(box, { target: { value: '放开跑' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(host.sessions.commandCalls).toEqual([
+      { sessionId: 's-1', line: '/permission danger-full-access' },
+    ]))
+  })
+
+  it('输入框键盘仲裁转发与焦点保持、计划模式 chip 与激活命令 token 正常工作', async () => {
+    const { host } = setupLaunchHost()
+    bindMoyuWorkspace('w-1')
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+
+    // 1) 从 + 选模型指令：+ 菜单应关闭但后续弹出的宿主 popup 保持打开
+    host.inputTriggers.seedMenu({
+      open: false,
+      hit: null,
+      generation: 1,
+      groups: [{ source: 'command', status: 'ready', items: [{ name: 'model', label: '模型', section: '指令' }] }],
+      highlight: { source: 'command', index: 0 },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '添加文件或调用指令' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
+    expect(host.inputTriggers.picks).toEqual([{ source: 'command', index: 0 }])
+    expect(screen.queryByRole('menuitem', { name: '文件' })).toBeNull()
+
+    // 2) 输入框按键转发给 commandController（不抢焦点）
+    host.inputTriggers.seedMenu({
+      open: true,
+      hit: null,
+      generation: 2,
+      groups: [{ source: 'command', status: 'ready', items: [{ name: 'goal', label: '目标' }] }],
+      highlight: { source: 'command', index: 0 },
+    })
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox')
+    box.focus()
+    fireEvent.keyDown(box, { key: 'ArrowDown' })
+    fireEvent.keyDown(box, { key: 'Tab' })
+    fireEvent.keyDown(box, { key: 'Tab', shiftKey: true })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    fireEvent.keyDown(box, { key: 'Escape' })
+    expect(host.inputTriggers.arbitrateCalls.map((c) => c.key)).toEqual(['down', 'tab', 'tabBack', 'enter', 'escape'])
+    expect(document.activeElement).toBe(box)
+
+    // 3) 计划模式 chip 现身并支持点选 /plan off 退出
+    host.sessions.setPlanActive('s-1', true)
+    const planChip = await screen.findByRole('button', { name: '退出计划模式' })
+    expect(planChip.textContent).toContain('计划')
+    fireEvent.click(planChip)
+    await waitFor(() => expect(host.sessions.commandCalls).toEqual([{ sessionId: 's-1', line: '/plan off' }]))
+    expect(screen.queryByRole('button', { name: '退出计划模式' })).toBeNull()
+
+    // 4) 激活命令＝文本里的一枚 token（宿主 CommandChip 口径）：参数空着时带提示、没有 ✕
+    host.conversation.setClaim('s-1', { name: 'goal', token: '/goal ', hint: '描述目标', attachments: true }, '/goal ')
+    expect(await screen.findByText('描述目标')).toBeTruthy()
+    const commandToken = view.container.querySelector('.novel-moyu-input-token.is-command')
+    expect(commandToken?.textContent).toBe('/goal')
+    expect(screen.queryByRole('button', { name: '取消指令' })).toBeNull()
+    fireEvent.change(box, { target: { value: '/goal 修输入框' } })
+    expect(box.value).toBe('/goal 修输入框')
+    expect(screen.queryByText('描述目标')).toBeNull()
+  })
+
+  it('草稿里的 /名称 与 @路径 和命令同色（宿主纯文本引用口径）', async () => {
+    const { host } = setupHost()
+    bindMoyuWorkspace('w-1')
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    host.conversation.setLexicon(new Map([['/', ['plan']], ['@', []]]))
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox')
+    await waitFor(() => expect(box.disabled).toBe(false))
+    fireEvent.change(box, { target: { value: '看 /plan 和 @notes/a.md 这段' } })
+    await waitFor(() => expect(view.container.querySelectorAll('.novel-moyu-input-token')).toHaveLength(2))
+    const tokens = [...view.container.querySelectorAll('.novel-moyu-input-token')].map((node) => node.textContent)
+    expect(tokens).toEqual(['/plan', '@notes/a.md'])
+    // 镜面层只为着色而画：宿主读到的草稿文本仍是 textarea 里那一份（DOM 里另有 aria-hidden 的副本）
+    expect(view.container.querySelector('.novel-moyu-input-mirror')?.textContent).toBe('看 /plan 和 @notes/a.md 这段')
+  })
+
+  it('三份目录缺席＝三枚 chip 隐藏，工作区行与输入卡照常', () => {
+    const { host } = setupHost()
+    bindMoyuWorkspace('w-1')
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    expect(view.container.querySelector('.novel-moyu-workspace-row')).not.toBeNull()
+    expect(screen.getByRole('button', { name: '工作区一' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^访问模式/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^当前模型|^请选择模型/ })).toBeNull()
+    expect(host.openSessionCalls).toEqual([])
+  })
+
+  it('冷启动 apply 时端口为空：舞台挂载重取端口后，工作区行与三枚 chip 随后出现', async () => {
+    const late = makeFakeMoyuHost({ launchFaces: true })
+    late.workspaces.setItems([{ workspaceId: 'w-1', title: '工作区一' }])
+    const stop = attachMoyuHost({}, () => late.port)
+    try {
+      const view = setup({ prefs: { moyuReveal: 'instant' } })
+      await waitFor(() => expect(view.container.querySelector('.novel-moyu-workspace-row')).not.toBeNull())
+      await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
+      expect(screen.getByRole('button', { name: '访问模式，当前：工作区内修改' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: '当前模型：DeepSeek V4，推理等级 高' })).toBeTruthy()
+    } finally {
+      stop()
+    }
+  })
+})

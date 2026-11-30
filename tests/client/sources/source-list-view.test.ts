@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { deriveSourceListView } from '../../../src/client/sources/source-list-view.js'
 import type { SourceListUi } from '../../../src/client/sources/source-list.js'
-import type { SourcePublic } from '../../../src/client/views/types.js'
+import type { SourcePublic } from '../../../src/shared/wire.js'
 
 /**
  * 源列表派生 view-model 的纯函数单测。逐条钉语义，尤其「分组选项集

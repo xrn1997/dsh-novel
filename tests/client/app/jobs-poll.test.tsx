@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import type { ReactNode } from 'react'
 import { refreshJob, resetJobSurface, useJobPolling, useJobSurface } from '../../../src/client/app/jobs.js'
 import type { JobStatusDeps } from '../../../src/client/app/jobs.js'
-import type { JobState } from '../../../src/client/views/types.js'
+import type { JobState } from '../../../src/shared/wire.js'
 
 /**
  * 任务轮询驱动的接线测试：取数走注入 deps（`SettingsDeps.fetchJobStatus` 不是假 seam），

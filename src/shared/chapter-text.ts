@@ -48,6 +48,13 @@ export function chapterContentLines(content: ChapterContent): ChapterContentLine
   return flowLines(content.nodes, false)
 }
 
+/** 图片在文字面里的占位字面（`[图片：替代文字]` / `[图片]`）。判空与输出用同一个 trim：
+ *  `alt: ' 地图 '` 的输出里不留源文件的排版空白。消费方要认「这一行是图片」时用同一份格式，别抄第二次。 */
+export function imagePlaceholderOf(alt: string): string {
+  const trimmed = alt.trim()
+  return trimmed === '' ? '[图片]' : `[图片：${trimmed}]`
+}
+
 export function chapterContentToText(content: ChapterContent): string {
   // text 分支只做空白行规约：不套 contentToText/htmlToText（头注 ①）
   if (content.kind === 'text') return normalizeChapterText(content.text)
@@ -67,11 +74,16 @@ export function normalizeChapterText(raw: string): string {
   return out.join('\n')
 }
 
+/** 行内空白折单空格；边界 trim 由完整行负责，片段自身不 trim，以免吃掉节点间真实空格。 */
+export function normalizeChapterInlineWhitespace(text: string): string {
+  return text.replace(SOURCE_WS, ' ')
+}
+
 /** 行规约：行内空白折单空格、逐行 trim、丢空行，只在非 pre 行调用。跨节点的连续空白只有拼行后才看得出，故折第二次是必要的。 */
 function collapseLines(block: string): string {
   return block
     .split('\n')
-    .map((line) => line.replace(SOURCE_WS, ' ').trim())
+    .map((line) => normalizeChapterInlineWhitespace(line).trim())
     .filter((line) => line !== '')
     .join('\n')
 }
@@ -132,12 +144,8 @@ function inlineSegments(node: ContentNode, verbatim: boolean): Segment[] {
   // 分隔线在行内同样是**边界**（`a<hr/>b` 收行成 `a\nb`），空块行只收行、不发明字符
   if (node.kind === 'rule') return [{ kind: 'block', lines: [] }]
   if (node.kind === 'element' && BLOCK_TAGS.has(node.tag)) return [blockSegment(node, verbatim)]
-  if (node.kind === 'text') return [{ kind: 'soft', text: verbatim ? node.text : node.text.replace(SOURCE_WS, ' ') }]
-  if (node.kind === 'image') {
-    // 判空与输出用同一个 trim：`alt: ' 地图 '` 的输出里不留源文件的排版空白
-    const alt = node.alt.trim()
-    return [{ kind: 'soft', text: alt === '' ? '[图片]' : `[图片：${alt}]` }]
-  }
+  if (node.kind === 'text') return [{ kind: 'soft', text: verbatim ? node.text : normalizeChapterInlineWhitespace(node.text) }]
+  if (node.kind === 'image') return [{ kind: 'soft', text: imagePlaceholderOf(node.alt) }]
   if (node.kind === 'break') return [{ kind: 'soft', text: '\n' }]   // 硬断行，但仍是行内文本
   // 链接与（非块级）元素：只留文字——链接的 target 是跳转意图，不在这里展开（头注 ②）；role 同理
   const out: Segment[] = []

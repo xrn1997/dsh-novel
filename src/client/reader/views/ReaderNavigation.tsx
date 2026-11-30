@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { useCopy } from '../../copy/index.js'
 import type { Translate } from '../../copy/index.js'
 import { displayChapterTitle } from '../../app/util.js'
-import type { NavigationItem, ReadingTarget } from '../../views/types.js'
+import type { NavigationItem, ReadingTarget } from '../../../shared/wire.js'
 
 /**
  * 目录树（抽屉内容；浮层/几何/关闭都归阅读器，本组件只出条目）。

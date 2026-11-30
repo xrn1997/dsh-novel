@@ -1,7 +1,7 @@
 import { filterByGroup, filterByStatus, filterSources, groupIcon, setGroupFilter, setQuery, setStatusFilter } from './source-list.js'
 import { sourceInbox } from './source-inbox.js'
 import type { SourceListUi, StatusFilter } from './source-list.js'
-import type { SourcePublic } from '../views/types.js'
+import type { SourcePublic } from '../../shared/wire.js'
 
 /**
  * 源列表的派生 view-model：计数 / 分组图例 / 过滤管线 / 选中态派生都是纯计算，不写成组件体里的闭包。

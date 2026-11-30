@@ -5,7 +5,7 @@ import {
   ListenSession, PARAMS_RESTART_DEBOUNCE_MS, TTS_MAX_CONSECUTIVE_FAILURES,
 } from '../../../src/client/tts/listen-session.js'
 import type { Debounced, ListenPlatform, TtsDefaults } from '../../../src/client/tts/listen-session.js'
-import { setReadingProbe } from '../../../src/client/tts/reading-position.js'
+import { setReadingProbe } from '../../../src/client/reader/reading-probe.js'
 import type {
   BranchHost, BranchStartOutcome, ListenBranches, OutputHandlers, PlaybackBranch, SegmentJob,
 } from '../../../src/client/tts/output-contract.js'

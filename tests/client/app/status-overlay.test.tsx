@@ -12,7 +12,7 @@ import { apply } from '../../../src/client/index.js'
 import { fakeCtx, fakeHost } from '../fake-host.js'
 import { makeDeps } from '../fake-deps.js'
 import { NOVEL_CSS } from '../../../src/client/styles.js'
-import type { JobState, SourcePublic } from '../../../src/client/views/types.js'
+import type { JobState, SourcePublic } from '../../../src/shared/wire.js'
 
 /**
  * 常驻状态层（`shell.overlay` 位）的接线钉子。

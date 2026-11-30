@@ -12,7 +12,7 @@
 import { beforeAll, afterAll, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
-import type { SourcePublic } from '../../src/client/views/types.js'
+import type { SourcePublic } from '../../src/shared/wire.js'
 import { SourceList } from '../../src/client/sources/views/SettingsSourceList.js'
 import { NOVEL_CSS } from '../../src/client/styles.js'
 import { makeDeps } from '../client/fake-deps.js'

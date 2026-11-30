@@ -7,7 +7,7 @@ import { makeDeps } from '../fake-deps.js'
 import type { FakeSettingsDeps, DepsOverrides } from '../fake-deps.js'
 import { resetSourceListUi, UNGROUPED } from '../../../src/client/sources/source-list.js'
 import { pushError, pushOk, resetTransient, transientEntries } from '../../../src/client/app/transient.js'
-import type { SourcePublic } from '../../../src/client/views/types.js'
+import type { SourcePublic } from '../../../src/shared/wire.js'
 import { bodies, paramOps } from '../../../src/shared/wire.js'
 import { pick } from '../../support/fixture.js'
 

@@ -3,7 +3,7 @@ import { useCopy } from '../../copy/index.js'
 import { useTransient } from '../../app/transient.js'
 import { jobKindLabel } from '../../app/jobs.js'
 import { jobPct, ProgressBar } from '../../ui/bits.js'
-import type { JobState } from '../../views/types.js'
+import type { JobState } from '../../../shared/wire.js'
 
 /**
  * 全局状态条（瞬态统一层的呈现端）：错误(红,sticky) > 运行任务 > 成功(自动退场）。

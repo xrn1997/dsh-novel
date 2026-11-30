@@ -557,3 +557,5 @@ export function registerConfigPage(
     inject: () => ({ t, remote, onEffectiveValue }),
   }, NovelConfigCard)), 'dsh-novel: config page')
 }
+
+

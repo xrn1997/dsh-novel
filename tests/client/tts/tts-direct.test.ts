@@ -602,3 +602,4 @@ describe('直出型引擎：字节↔直出切换', () => {
     expect(calls.map((c) => c.text)).toEqual(['c。'])
   })
 })
+

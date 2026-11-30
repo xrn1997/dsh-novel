@@ -16,7 +16,7 @@ import type { PageCount, ParagraphHorizontalSpan } from '../reader-pagination.js
 import type { PageAnimation, PageColumns } from '../../app/store.js'
 import { chapterBodyProjection } from '../../app/util.js'
 import { ChapterBody } from './ChapterBody.js'
-import type { ChapterContent, LinkRole, ReadingTarget } from '../../views/types.js'
+import type { ChapterContent, LinkRole, ReadingTarget } from '../../../shared/wire.js'
 
 const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
@@ -34,10 +34,8 @@ export interface BookStageProps {
   columnMode?: PageColumns
   animation: PageAnimation
   initialRatio: number
-  /** 模式从滚动切到翻页时传入的初始段号：优先按真实段落横坐标落页，避开纵横高度差带来的页偏。 */
-  initialParagraph?: number | null | undefined
-  /** 消费初始段号后的清理回调（防止模式锚点残留到后续跨章）。 */
-  onConsumeInitialParagraph?: () => void
+  /** 模式从滚动切到翻页时的取口：给当前章号，返回那一章切换前采到的段号（取走即清）；null = 没有可消费的锚。 */
+  takeModeAnchor?: (chapterIndex: number) => number | null
   listenParagraph: number | null
   listenFollowing: boolean
   locateTick?: number
@@ -159,7 +157,7 @@ export function BookStage(props: BookStageProps): ReactNode {
   const {
     chapterIndex, totalChapters, chapterName, content,
     loading, tocReady = true, bookKey, fontSize, lineHeight, measure, columnMode = 'auto', animation, initialRatio,
-    initialParagraph = null, onConsumeInitialParagraph,
+    takeModeAnchor,
     listenParagraph, listenFollowing, locateTick = 0, paperDark = false, initialStageSize, keyboardBlocked,
     onNavigate, onChangeChapter, onReportRatio, onUserIntent,
     chapterRefs, bodyRef, probeParagraphRef,
@@ -191,21 +189,23 @@ export function BookStage(props: BookStageProps): ReactNode {
   const lastWheelRef = useRef<number>(0)
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
   const ratioRef = useRef<number>(initialRatio)
-  const initialParagraphRef = useRef<number | null>(initialParagraph)
-  const onConsumeInitialParagraphRef = useRef(onConsumeInitialParagraph)
-  onConsumeInitialParagraphRef.current = onConsumeInitialParagraph
+  const initialParagraphRef = useRef<number | null>(null)
+  const takeModeAnchorRef = useRef(takeModeAnchor)
+  takeModeAnchorRef.current = takeModeAnchor
   /** 当前屏的段落锚点：同章重排（字号/行距/栏宽/窗口尺寸/单双页切换）按它重新定位，避免向下取整漂移。 */
   const anchorParagraphRef = useRef<number | null>(null)
   const prevChapterForParaRef = useRef<number>(chapterIndex)
   useIsomorphicLayoutEffect(() => {
     if (prevChapterForParaRef.current !== chapterIndex) {
       prevChapterForParaRef.current = chapterIndex
-      initialParagraphRef.current = initialParagraph
+      initialParagraphRef.current = takeModeAnchorRef.current?.(chapterIndex) ?? null
       anchorParagraphRef.current = null
-    } else if (initialParagraph !== null && measuredChapterRef.current !== chapterIndex) {
-      initialParagraphRef.current = initialParagraph
+    } else if (measuredChapterRef.current !== chapterIndex) {
+      const next = takeModeAnchorRef.current?.(chapterIndex) ?? null
+      // StrictMode 双跑同一帧：第一次取走后第二次拿到 null，不能把第一次的锚清掉。
+      if (next !== null) initialParagraphRef.current = next
     }
-  }, [chapterIndex, initialParagraph])
+  }, [chapterIndex, takeModeAnchor])
   const pendingLandRef = useRef<{ chapter: number; at: 'start' | 'end' } | null>(null)
 
   const clearMotionTimer = useCallback((): void => {
@@ -334,7 +334,6 @@ export function BookStage(props: BookStageProps): ReactNode {
       pendingLandRef.current = null
       const pendingPara = initialParagraphRef.current
       initialParagraphRef.current = null
-      if (pendingPara !== null) onConsumeInitialParagraphRef.current?.()
       let targetSpread: number
       let alignedToListen = false
       if (land === 'end') {

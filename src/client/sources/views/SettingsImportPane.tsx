@@ -9,7 +9,7 @@ import { prodDeps } from '../../app/deps.js'
 import type { SettingsDeps } from '../../app/deps.js'
 import { debounce } from '../../app/util.js'
 import { ErrorBanner, jobPct, RunCard } from '../../ui/bits.js'
-import type { JobState } from '../../views/types.js'
+import type { JobState } from '../../../shared/wire.js'
 
 /**
  * 导入现场（书源管理 tab 的导入弹层内容）：拖放主入口 + 三态（空闲/运行/完成汇总）+ 粘贴小道。

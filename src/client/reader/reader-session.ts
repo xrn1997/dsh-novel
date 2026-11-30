@@ -8,7 +8,8 @@ import { debounce } from '../app/util.js'
 import { clampTopInset } from './viewport-top.js'
 import { nextLoadTarget } from './reader-load.js'
 import { createStore, prefsStore } from '../app/store.js'
-import type { BookNavigation, ChapterContent, ChapterEntry, LinkRole, NavigationItem, ReadingTarget, ShelfBook } from '../views/types.js'
+import type { ReadingMode } from '../app/store.js'
+import type { BookNavigation, ChapterContent, ChapterEntry, LinkRole, NavigationItem, ReadingTarget, ShelfBook } from '../../shared/wire.js'
 
 /**
  * 阅读会话：「目录 → 存档恢复 → 逐章加载 → 预取 → 进度落盘」的**时序唯一持有者**，经 interface 可测。
@@ -34,6 +35,9 @@ export interface ReaderSessionDeps {
   topInset?(): number
   /** 视口喂入的帧调度（缺省 = 立即执行，既有内联 deps 一字不用改）；视图注入 rAF，测试注入手动泵 */
   viewport?: ReaderViewportFeed
+  /** 模式切换瞬间读**旧模式**的精确位置（`paged` 由会话交，避免视图读已变的 prefs）：滚动 = 活 DOM，
+   *  翻页 = 页内探针。缺席 = 不采段落锚（纯文本测试 / 无 DOM 的挂载）。 */
+  paragraphAt?(paged: boolean): ReaderRevealTarget | null
 }
 
 /** 视口喂入的帧调度缝：绑定 = rAF + 重取滚动容器（`findScrollport`）；测试 = 手动泵；缺省 = 同步执行。 */
@@ -145,6 +149,8 @@ export class ReaderSession {
   /** 待定位目标：渲染落地后由 `settleJump` 定位并清零。**不是渲染态**——不进 store、不触发渲染；
    *  视图只看 `domRevision`，诊断与测试经只读 getter 回查。 */
   private pendingJumpNow: JumpTarget | null = null
+  /** 无滚动视口的跳章待办：在途加载释放后必须补拉，不能只写进度却丢掉目标章。 */
+  private pendingPagedJump: number | null = null
   /** 按听书段落位的待办：与 `pendingJumpNow`（目录/内链的章 + 节点锚点）分开，落位时先结导航、再结这条。 */
   private pendingReveal: PendingReveal | null = null
   /** 程序化 reveal 写入 scrollTop 的同拍里滚动事件可能同步到达：这一格挡住它，
@@ -206,6 +212,10 @@ export class ReaderSession {
    *  排版复位用它算落点，复位后重采。换书/退出即清。 */
   private lastVisibleBeforePrefs: VisibleNode | null = null
   private prefsUnsub: (() => void) | null = null
+  /** 模式切换前采下的精确位置（← 旧模式的活 DOM / 页内探针）。BookStage 或切回滚动的
+   *  `scrollToSavedPosition` 取走即清；Moyu 期间刻意不清（`ADR-0116` 的「前模式锚点」语义）。 */
+  private modeAnchor: ReaderRevealTarget | null = null
+  private lastReadingMode: ReadingMode = prefsStore.get().readingMode
   private readonly save: DebouncedSave
   private readonly deps: ReaderSessionDeps
   private readonly port: ReaderPort
@@ -247,14 +257,23 @@ export class ReaderSession {
     void this.load(index, 0, { prefetch: true })
   }
 
-  /** 视图在模式切换时同步：切入翻页清掉滚动落位现场；切回滚动清掉翻页期可能残留的滚动补偿，由 `scrollToSavedPosition` 接手。 */
+  /** 视图在模式切换时同步：未结算跳章在滚动与无滚动视口待办之间迁移；切回滚动的补偿由 `scrollToSavedPosition` 接手。 */
   setPaged(paged: boolean): void {
     if (this.paged === paged) return
+    const pagedTarget = this.pendingPagedJump
+    const scrollTarget = this.pendingJumpNow
     this.paged = paged
     this.pendingScrollFixes = []
     this.lastVisibleBeforePrefs = null
-    if (!paged) return
+    this.pendingPagedJump = null
+    if (!paged) {
+      if (pagedTarget !== null && !this.mounted(pagedTarget)) {
+        this.setPendingJump({ index: pagedTarget, anchorId: null, offsetWithinNode: 0 })
+      }
+      return
+    }
     this.pendingJumpNow = null
+    if (scrollTarget !== null && !this.mounted(scrollTarget.index)) this.pendingPagedJump = scrollTarget.index
     this.pendingReveal = null
     this.holdViewport = false
     this.restoring = false
@@ -296,6 +315,21 @@ export class ReaderSession {
     this.modeSwitchScrollLock = this.port.scrollTop()
   }
 
+  /** 模式切换瞬间的精确位置：切回滚动的 restore 入口取走即清（章号由 anchor 自带）。 */
+  takeModeAnchor(): ReaderRevealTarget | null {
+    const anchor = this.modeAnchor
+    this.modeAnchor = null
+    return anchor
+  }
+
+  /** 翻页舞台的取口：章号对不上就不消费，留给滚动恢复或下一次模式切换。 */
+  takeModeAnchorFor(chapterIndex: number): number | null {
+    const anchor = this.modeAnchor
+    if (anchor === null || anchor.index !== chapterIndex) return null
+    this.modeAnchor = null
+    return anchor.paragraphIndex
+  }
+
   /** 进入一本书：目录 → 存档恢复；无存档/书架拉不到 → 从头。`relocation` = 「回阅读器」的
    *  章级站定（可选）：替代存档 progress 当恢复目标，恢复路径只站定不写，精确段由随后的
    *  `reveal` 落位（`ADR-0094`）。越界章夹回目录范围。 */
@@ -303,6 +337,8 @@ export class ReaderSession {
     const gen = ++this.generation                       // 换书/重开：上一代的一切在途续作自此作废
     this.cancelPendingFrame()                           // 上一代的挂起视口帧同样作废
     this.lastVisibleBeforePrefs = null                  // 上一本的采点不带到这一本（旧快照只会量成 null 或误跳）
+    this.modeAnchor = null                              // 上一本的模式锚不带到这一本
+    this.lastReadingMode = prefsStore.get().readingMode // 开书时模式已定：第一次 prefs 变化才采锚
     // 采点订阅挂在同步头部：它只对 `setPref` 的同步栈负责，与目录是否到货无关；重开幂等（守卫只订一次）。
     this.subscribePrefs()
     this.sourceId = sourceId
@@ -319,6 +355,7 @@ export class ReaderSession {
     this.pendingScrollFixes = []
     // 待跳目标是上一本的现场：重开复用同一实例时留着它，会早退视口读数或真跳到旧目标章
     this.pendingJumpNow = null
+    this.pendingPagedJump = null
     this.pendingReveal = null
     this.holdViewport = false
     this.viewportSeen = false
@@ -413,6 +450,7 @@ export class ReaderSession {
       const next = [...this.chaptersNow]
       next[index] = content
       this.mountedSet.add(index)
+      if (this.pendingPagedJump === index) this.pendingPagedJump = null
       // 成功即清错：成功 load 必须同时清 error，否则错误条粘屏、重试看似无效
       this.failedIndex = null
       // 预取成功不清错误条：用户没翻到的那章不该改写当前画面的错误现场。
@@ -476,15 +514,17 @@ export class ReaderSession {
     }
   }
 
-  /** 在途槽释放后补拉「请求跳转时被在途挡下」的章：requestJump 置 pendingJump 再试 load 时被挡，
-   *  正向流水到尾部后 settleJump 永不满足 → 该次点击无声消失。此处补一次。 */
+  /** 在途槽释放后补拉被在途挡下的跳章：滚动路径等 `settleJump`，无滚动视口路径等目标章到货。 */
   private settlePendingLoad(): void {
     const jump = this.pendingJumpNow
-    if (jump === null) return
-    if (jump.index === this.failedIndex) return            // 刚失败过：不自动重试，等用户「重试」
-    if (!this.mounted(jump.index)) {
-      void this.load(jump.index)
+    if (jump !== null) {
+      if (jump.index === this.failedIndex) return
+      if (!this.mounted(jump.index)) void this.load(jump.index)
+      return
     }
+    const pagedIndex = this.pendingPagedJump
+    if (pagedIndex === null || pagedIndex === this.failedIndex || this.mounted(pagedIndex)) return
+    void this.load(pagedIndex)
   }
 
   /** 重试最近一次失败：章加载失败 → 重拉该章；进入/目录失败 → 重开。成功路径会清 error。 */
@@ -682,6 +722,7 @@ export class ReaderSession {
     this.modeSwitchScrollLock = null
     const hadJump = this.pendingJumpNow !== null
     this.pendingJumpNow = null
+    this.pendingPagedJump = null
     this.pendingReveal = null
     if (!hadJump || this.paged) return
     if (this.restoring) return
@@ -769,14 +810,20 @@ export class ReaderSession {
     return best?.id ?? below?.id ?? null
   }
 
-  /** 翻页模式跳章：不挂 `pendingJump` / `pendingReveal`，也没有滚动补偿；同章目标不动，
-   *  否则写 0 会把读者正在看的页在存档里改成章首。 */
+  /** 无滚动视口跳章：同章已载不动，未载目标记成待办，等当前在途释放后必须补拉。
+   * 同章已载不写 0，避免把正在看的页在存档里改成章首。 */
   private pagedJumpTo(index: number, write: boolean): void {
+    if (!this.inRange(index)) return
     this.modeSwitchScrollLock = null
     this.pendingJumpNow = null
     this.pendingReveal = null
-    if (index === this.position.chapterIndex) return
-    this.commit(write ? 'jump' : 'restore', index, 0)
+    if (this.mounted(index)) {
+      this.pendingPagedJump = null
+      if (index === this.position.chapterIndex) return
+    } else {
+      this.pendingPagedJump = index
+    }
+    if (index !== this.position.chapterIndex) this.commit(write ? 'jump' : 'restore', index, 0)
     if (!this.mounted(index)) void this.load(index)
   }
 
@@ -987,10 +1034,24 @@ export class ReaderSession {
     this.lastVisibleBeforePrefs = this.port.currentNode()
   }
 
-  /** prefs 采点订阅（`open` 挂、`dispose` 摘）：StrictMode 双挂载与同实例重开都只许订一次。 */
+  /** prefs 采点订阅（`open` 挂、`dispose` 摘）：StrictMode 双挂载与同实例重开都只许订一次。
+   *  两种采点同住一条同步通知栈：
+   *  - 排版复位：当前可见节点（旧 DOM 只在这一刻还在）；
+   *  - 模式切换：旧模式的章 + 段锚（`paragraphAt` 由视图给，paged 由会话按**切换前**的模式传）。
+   *  旧模式是 Moyu 时不重采：Moyu 没有段级探针，保留进入 Moyu 前的那一枚锚（现有语义）。 */
   private subscribePrefs(): void {
     if (this.prefsUnsub !== null) return
-    this.prefsUnsub = prefsStore.subscribe(() => { this.sampleVisibleBeforePrefsChange() })
+    this.prefsUnsub = prefsStore.subscribe(() => {
+      const nextMode = prefsStore.get().readingMode
+      if (nextMode !== this.lastReadingMode) {
+        const prevMode = this.lastReadingMode
+        this.lastReadingMode = nextMode
+        if (prevMode !== 'moyu') {
+          this.modeAnchor = this.deps.paragraphAt?.(prevMode !== 'scroll') ?? null
+        }
+      }
+      this.sampleVisibleBeforePrefsChange()
+    })
   }
 
   /** 取消挂起帧并清布局标记：上一代（换书/退出）的视口事件不再代表任何东西。 */
@@ -1011,7 +1072,9 @@ export class ReaderSession {
     this.prefsUnsub?.()                                  // 采点订阅随会话结束：此后 setPref 不读节点
     this.prefsUnsub = null
     this.lastVisibleBeforePrefs = null
+    this.modeAnchor = null
     this.inflight = null
+    this.pendingPagedJump = null
     this.pendingScrollFixes = []
     this.restoring = false
     this.save.flush()

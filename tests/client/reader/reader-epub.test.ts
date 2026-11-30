@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ReaderSession } from '../../../src/client/reader/reader-session.js'
 import type { ReaderSessionDeps } from '../../../src/client/reader/reader-session.js'
-import type { ChapterContent, ChapterEntry, NavigationItem } from '../../../src/client/views/types.js'
+import type { ChapterContent, ChapterEntry, NavigationItem } from '../../../src/shared/wire.js'
 import { fakePort } from './reader-fakes.js'
 import { tick } from '../../support/async.js'
 import { last, pick } from '../../support/fixture.js'

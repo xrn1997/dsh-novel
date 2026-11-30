@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { useCopy } from '../../copy/index.js'
 import { jobKindLabel } from '../../app/jobs.js'
 import { jobPct, RunCard } from '../../ui/bits.js'
-import type { JobState } from '../../views/types.js'
+import type { JobState } from '../../../shared/wire.js'
 
 /** 批量验证运行卡：kind 分家的「验证」侧——渲染在壳层任务槽（待办箱下方）。
  * 外壳归 bits.RunCard（与 ImportRunCard 共用同一外壳），此处只供文案与 counts。 */

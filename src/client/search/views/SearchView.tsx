@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { SEARCH_BOOKS_CAP } from '../../../shared/wire.js'
+import { firstLineOf } from '../../../shared/message.js'
 import { describeError } from '../../app/api.js'
 import { plural, useCopy } from '../../copy/index.js'
 import type { Translate } from '../../copy/index.js'
@@ -17,7 +18,7 @@ import { addShelfSeat } from '../../shelf/shelf-action.js'
 import type { ShelfAddOutcome } from '../../shelf/shelf-action.js'
 import { navigate, routeStore, useStore } from '../../app/store.js'
 import { EmptyState, ProgressBar, SearchIcon, searchPct, StatusBadge } from '../../ui/bits.js'
-import type { MergedBook, SearchHit } from '../../views/types.js'
+import type { MergedBook, SearchHit } from '../../../shared/wire.js'
 
 /** 搜索：提交一轮**后台任务** + 按游标轮询增量渲染 + 默认按书一行、逐源那一档降级成页尾折叠。
  *  两条轴都要在：整库逐源铺开翻不完，而「源好坏各自可见」是这条链路的排查轴——降级不是删除。
@@ -246,7 +247,7 @@ function renderGroups(groupViews: GroupView[], deps: RowActionDeps, landing: Sea
                   <span>{g.sourceName}</span>
                   <span className="novel-err"> · {g.error?.code}</span>
                   <div className="novel-note-sm">
-                    {g.error?.message}
+                    {g.error === undefined ? null : firstLineOf(g.error.message)}
                     {g.statusDetail === undefined ? null : t('search.statusDetail', { detail: g.statusDetail })}
                   </div>
                 </div>

@@ -9,7 +9,7 @@ import type {
   BranchCapabilities, BranchHost, BranchMode, ListenBranches, OutputHandlers, PlaybackBranch,
 } from './output-contract.js'
 import { estimateParagraphIndex, paragraphRatio } from '../reader/progress.js'
-import { readingProbeNow } from './reading-position.js'
+import { readingProbeNow } from '../reader/reading-probe.js'
 import type { TtsDefaults } from './tts-defaults.js'
 
 export type { TtsDefaults } from './tts-defaults.js'

@@ -1,5 +1,5 @@
 import { createStore } from '../app/store.js'
-import type { SourcePublic } from '../views/types.js'
+import type { SourcePublic } from '../../shared/wire.js'
 
 /** 源列表过滤：名称/地址/分组子串命中（大小写不敏感）；空 query 原样返回。大库没有过滤无法用。 */
 export function filterSources(sources: SourcePublic[], query: string): SourcePublic[] {

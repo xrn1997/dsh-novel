@@ -5,7 +5,7 @@ import { DEFAULT_PREFS, normalizeMeasure, prefsStore, setPref } from '../../../s
 import { READER_CSS } from '../../../src/client/styles/reader.js'
 import { BookStage } from '../../../src/client/reader/views/BookStage.js'
 import { PrefsPanel } from '../../../src/client/reader/views/PrefsPanel.js'
-import type { ChapterContent } from '../../../src/client/views/types.js'
+import type { ChapterContent } from '../../../src/shared/wire.js'
 
 const SAMPLE_CHAPTER: ChapterContent = {
   kind: 'text',
@@ -44,6 +44,27 @@ describe('PrefsPanel reading mode & page animation', () => {
 
     fireEvent.click(view.getByText('极速直切'))
     expect(prefsStore.get().pageAnimation).toBe('none')
+  })
+
+  it('exposes Moyu as the third mode with its own presentation controls', () => {
+    const onClose = vi.fn()
+    setPref({ readingMode: 'page' })
+    const view = render(<PrefsPanel zIndex={11} onClose={onClose} />)
+    // 摸鱼档标签带一枚上标 beta 徽章（测试阶段标记）；按钮全文含徽章字，按角色名正则匹配
+    const moyuButton = view.getByRole('button', { name: /摸鱼模式/ })
+    expect(moyuButton.querySelector('sup.novel-mode-beta')?.textContent).toBe('beta')
+    // 标签与徽章间的空格节点保证可及名不连读（英文侧 "Moyu mode beta"）
+    expect(moyuButton.textContent).toBe('摸鱼模式 beta')
+    fireEvent.click(moyuButton)
+    expect(prefsStore.get()).toMatchObject({ readingMode: 'moyu', lastNormalMode: 'page' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(view.getByText('呈现风格')).toBeTruthy()
+    expect(view.getByText('输出节奏')).toBeTruthy()
+    fireEvent.click(view.getByText('紧凑日志流'))
+    fireEvent.click(view.getByText('即时直出'))
+    expect(prefsStore.get()).toMatchObject({ moyuStyle: 'compact', moyuReveal: 'instant' })
+    const modeGroup = view.getByRole('group', { name: '阅读方式' })
+    expect(modeGroup.style.getPropertyValue('--novel-seg-index')).toBe('2')
   })
 
   it('supports Night paper swatch, collapsible custom HSL/Hex picker, and Reset Defaults', () => {
@@ -556,7 +577,12 @@ describe('BookStage interactions and animation modes', () => {
       }
       return [] as unknown as DOMRectList
     })
-    const onConsumeInitialParagraph = vi.fn()
+    let pendingModeAnchor: number | null = 1
+    const takeModeAnchor = vi.fn(() => {
+      const value = pendingModeAnchor
+      pendingModeAnchor = null
+      return value
+    })
     try {
       const common = {
         chapterIndex: 0,
@@ -569,8 +595,7 @@ describe('BookStage interactions and animation modes', () => {
         measure: 680,
         animation: 'none' as const,
         initialRatio: 0,
-        initialParagraph: 1,
-        onConsumeInitialParagraph,
+        takeModeAnchor,
         listenParagraph: null,
         listenFollowing: false,
         keyboardBlocked: false,
@@ -583,12 +608,12 @@ describe('BookStage interactions and animation modes', () => {
       }
       const view = render(<BookStage {...common} fontSize={18} />)
       await waitFor(() => expect(view.container.querySelector('.novel-book-track.is-settled')).not.toBeNull())
-      expect(onConsumeInitialParagraph).toHaveBeenCalledTimes(1)
+      expect(takeModeAnchor).toHaveBeenCalledTimes(1)
       expect(view.container.querySelector('[data-novel-page-num]')?.textContent).toContain('第 5–6')
 
       // 增大字号后第 1 段向右顺延到 3800px，依然对齐到该段所在屏而不是退回更前页
       p1Left = 3800
-      view.rerender(<BookStage {...common} fontSize={22} initialParagraph={null} />)
+      view.rerender(<BookStage {...common} fontSize={22} />)
       await waitFor(() => expect(view.container.querySelector('[data-novel-page-num]')?.textContent).toContain('第 7–8'))
     } finally {
       scrollWidth.mockRestore()
@@ -635,12 +660,12 @@ describe('BookStage interactions and animation modes', () => {
     expect(widths().shell).not.toBe(initial.shell)
   })
 
-  it('听书跟随开启时带 initialParagraph 挂载仍消费并清理 modeAnchor，避免污染后续跳章', async () => {
+  it('听书跟随开启时挂载仍只消费一次 modeAnchor，避免污染后续跳章', async () => {
     const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get')
       .mockImplementation(function (this: Element) {
         return this.classList.contains('novel-book-track') ? 5000 : 0
       })
-    const onConsumeInitialParagraph = vi.fn()
+    const takeModeAnchor = vi.fn(() => 1)
     try {
       const view = render(
         <BookStage
@@ -655,8 +680,7 @@ describe('BookStage interactions and animation modes', () => {
           measure={680}
           animation="none"
           initialRatio={0}
-          initialParagraph={1}
-          onConsumeInitialParagraph={onConsumeInitialParagraph}
+          takeModeAnchor={takeModeAnchor}
           listenParagraph={0}
           listenFollowing={true}
           keyboardBlocked={false}
@@ -669,7 +693,7 @@ describe('BookStage interactions and animation modes', () => {
         />,
       )
       await waitFor(() => expect(view.container.querySelector('.novel-book-track.is-settled')).not.toBeNull())
-      expect(onConsumeInitialParagraph).toHaveBeenCalledTimes(1)
+      expect(takeModeAnchor).toHaveBeenCalledTimes(1)
     } finally {
       scrollWidth.mockRestore()
     }

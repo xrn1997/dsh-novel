@@ -3,7 +3,8 @@ import type { CSSProperties, ReactNode } from 'react'
 import { useCopy } from '../copy/index.js'
 import { setRunCard } from '../app/run-card.js'
 import type { RunCardKind } from '../app/run-card.js'
-import type { JobState, LocalImportWarning } from '../views/types.js'
+import type { JobState, LocalImportWarning } from '../../shared/wire.js'
+import { firstLineOf } from '../../shared/message.js'
 
 /** 小组件集：状态徽标 / 错误横幅 / 空态 / 运行卡与进度段——六视图共用。颜色一律走 `--novel-*` 局部
  *  token（由 NovelStyles 的 token 层定义）：写死 hex 等于钉死一套主题观感，暗态下与宿主不一致。 */
@@ -48,7 +49,7 @@ export function ErrorBanner({ error, onRetry }: { error: ApiErrorLike; onRetry?:
           {t('common.segmentBadge', { facet: error.segment.facet, n: error.segment.segmentIndex })}
         </span>
       )}
-      <span className="novel-err">{error.code ?? 'Error'}: {error.message ?? t('common.unknownError')}</span>
+      <span className="novel-err">{error.code ?? 'Error'}: {error.message === undefined || error.message === '' ? t('common.unknownError') : firstLineOf(error.message)}</span>
       {onRetry !== undefined && (
         <button className="novel-btn sm novel-retry" onClick={onRetry}>{t('common.retry')}</button>
       )}

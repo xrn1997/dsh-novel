@@ -17,7 +17,7 @@ import { ProbeRunCard } from './ProbeRunCard.js'
 import { SourceList } from './SettingsSourceList.js'
 import { ErrorBanner, StatusBadge } from '../../ui/bits.js'
 import { Dialog } from '../../ui/dialog.js'
-import type { JobState, ProbeResult, SourcePublic } from '../../views/types.js'
+import type { JobState, ProbeResult, SourcePublic } from '../../../shared/wire.js'
 
 /**
  * 书源管理 tab 壳：**待办收件箱 + 任务槽 + 源列表 + 导入弹层**——按「用户带什么任务来」组织。

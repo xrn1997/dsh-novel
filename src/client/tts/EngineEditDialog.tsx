@@ -169,7 +169,7 @@ export function EngineEditDialog({ engine, onClose, onSaved }: {
       ) : (
         <input
           id={fieldId(id)} className="novel-input" type="text" disabled={options.disabled === true}
-          // 模态契约的入场焦点位（`views/dialog.tsx` 认这个属性）：名称是这一表单的第一格。
+          // 模态契约的入场焦点位（`ui/dialog.tsx` 认这个属性）：名称是这一表单的第一格。
           {...(options.initial === true ? { 'data-dialog-initial': '' } : {})}
           value={value} onChange={(event) => { onChange(event.target.value) }}
         />

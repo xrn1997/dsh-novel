@@ -5,7 +5,7 @@ import { SourceList } from '../../../src/client/sources/views/SettingsSourceList
 import { makeDeps } from '../fake-deps.js'
 import { resetSourceListUi } from '../../../src/client/sources/source-list.js'
 import { bodies, paramOps } from '../../../src/shared/wire.js'
-import type { SourcePublic } from '../../../src/client/views/types.js'
+import type { SourcePublic } from '../../../src/shared/wire.js'
 import { must } from '../../support/fixture.js'
 
 /** loginUi 的 text/password/button 渲染与提交（@js 生成与 webView 行仍按矩阵 b-login-ui 记 open）。 */

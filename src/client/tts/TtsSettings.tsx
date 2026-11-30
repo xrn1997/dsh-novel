@@ -28,8 +28,20 @@ export const TIMER_MINUTES = [15, 30, 60] as const
 
 export type TimerChoice = (typeof TIMER_MINUTES)[number] | 'chapter' | null
 
-/** 条上步进与设置卡 chip 共用的档位顺序：关闭 → 15 → 30 → 60 → 本章结束；条上单击沿这一圈前进一档。 */
+/** 阅读器条 / 摸鱼控制器的定时钮与设置卡 chip 共用的档位顺序：关闭 → 15 → 30 → 60 → 本章结束；
+ *  钮上单击沿这一圈前进一档。 */
 export const TIMER_SEQUENCE = [null, ...TIMER_MINUTES, 'chapter'] as const
+
+/** 语速钮单击循环的档位（设置卡滑杆仍可落到 0.1 的任意档）：升幂排列；当前值不在档位上时先落到
+ *  下一个更大的档，越过上限回最低档。与 `nextTimerChoice` 同居设置面，阅读器条 / 摸鱼控制器共用这一份。 */
+export const RATE_STEPS = [TTS_RATE.min, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, TTS_RATE.max] as const
+
+export function cycleRate(rate: number): number {
+  for (const step of RATE_STEPS) {
+    if (step > rate) return step
+  }
+  return RATE_STEPS[0]
+}
 
 /** 定时档位单击循环：关闭 → 15 → 30 → 60 → 本章结束 → 关闭。非预设分钟数先落到下一档，没有就落到本章结束。 */
 export function nextTimerChoice(choice: number | 'chapter' | null): TimerChoice {

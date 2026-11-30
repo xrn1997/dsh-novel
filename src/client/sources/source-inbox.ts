@@ -1,4 +1,4 @@
-import type { SourcePublic } from '../views/types.js'
+import type { SourcePublic } from '../../shared/wire.js'
 
 /**
  * 书源待办（source inbox）的纯派生：全库源清单 →「需要你处理的事」两集合 + 两集合 → 待办卡。

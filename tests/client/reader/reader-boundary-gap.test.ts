@@ -5,7 +5,7 @@ import type { ChapterAnchor } from '../../../src/client/reader/progress.js'
 import { DEFAULT_PREFS, setPref } from '../../../src/client/app/store.js'
 import { ReaderSession } from '../../../src/client/reader/reader-session.js'
 import type { ReaderSessionDeps } from '../../../src/client/reader/reader-session.js'
-import type { ChapterContent, ChapterEntry, ShelfBook } from '../../../src/client/views/types.js'
+import type { ChapterContent, ChapterEntry, ShelfBook } from '../../../src/shared/wire.js'
 import { fakePort } from './reader-fakes.js'
 
 /**

@@ -117,7 +117,7 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
         return
       }
       // 上面那道 `keyLayerActive()` 已挡掉有浮层的场；这里不再重复判「有没有层」与「设置开没开」。
-      // 层序判据住 `views/dialog.tsx` 的 `claimKeyLayer`。
+      // 层序判据住 `ui/dialog.tsx` 的 `claimKeyLayer`。
       if (event.key === 'Escape' && !miniBarStore.get().collapsed) {
         setMiniBarCollapsed(true)
       }

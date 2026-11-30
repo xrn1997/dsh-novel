@@ -6,7 +6,7 @@ import { describeError } from '../../app/api.js'
 import { useCopy } from '../../copy/index.js'
 import { prodDeps } from '../../app/deps.js'
 import type { RowActionDeps } from '../../app/deps.js'
-import type { SourcePublic } from '../../views/types.js'
+import type { SourcePublic } from '../../../shared/wire.js'
 
 /** 登录表单的初值：只有 text/password 行进 loginInfo；button 行不是键。 */
 function initLoginInfo(rows: NonNullable<SourcePublic['loginUi']>): Record<string, string> {

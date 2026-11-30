@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { coverTintClass, sourceTintClass } from '../../../src/client/app/util.js'
 import { filterShelfBooks, localImportLabel, localImportNote, shelfCardMeta, shelfSourceTag } from '../../../src/client/shelf/shelf-view-model.js'
-import type { LocalImportResponse, ShelfBook, ShelfEntry } from '../../../src/client/views/types.js'
+import type { LocalImportResponse, ShelfBook, ShelfEntry } from '../../../src/shared/wire.js'
 
 /** 书架 view-model 钉子：筛选口径（reading/unread/local 正交）+ 卡片元信息/百分比唯一算式
  *  + 首字色块档位派生 + 来源投影（chip 文案与色点档位）。客户端逻辑层测试口径：

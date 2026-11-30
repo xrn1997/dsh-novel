@@ -22,6 +22,26 @@ export interface FollowRevealOptions {
   bottomInset: number
 }
 
+/** 播放位置的一步：章号 + 段号。三种阅读模式都用这一对判「自然推进」。 */
+export interface FollowStep {
+  index: number
+  paragraphIndex: number
+}
+
+/**
+ * 播放推进的**唯一分类**：同一段 / 同章下一段 / 下一章开头 / 其余显式跳转。
+ * 三种阅读模式共用这一条事实，各自只决定拿它怎么动视口（`ADR-0084` / `ADR-0115`）。
+ */
+export type FollowAdvance = 'same' | 'next-paragraph' | 'next-chapter' | 'explicit'
+
+export function classifyFollow(prev: FollowStep | null, next: FollowStep): FollowAdvance {
+  if (prev === null) return 'explicit'
+  if (prev.index === next.index && prev.paragraphIndex === next.paragraphIndex) return 'same'
+  if (prev.index === next.index && next.paragraphIndex === prev.paragraphIndex + 1) return 'next-paragraph'
+  if (next.index === prev.index + 1 && next.paragraphIndex === 0) return 'next-chapter'
+  return 'explicit'
+}
+
 export interface FollowControllerDeps {
   /** 本书书键：只有现场是这本书时才跟随。 */
   bookKey: string
@@ -51,8 +71,6 @@ export function createFollowController(deps: FollowControllerDeps): FollowContro
   let placed: ReaderRevealTarget | null = null
 
   const usable = (live: FollowLive): boolean => listenScopeOf(live, deps.bookKey).showing
-  const same = (a: ReaderRevealTarget, b: ReaderRevealTarget): boolean =>
-    a.index === b.index && a.paragraphIndex === b.paragraphIndex
 
   return {
     onPlayback(live, bottomInset) {
@@ -72,11 +90,11 @@ export function createFollowController(deps: FollowControllerDeps): FollowContro
         return
       }
       const target = { index: live.chapterIndex, paragraphIndex: live.paragraphIndex }
-      if (placed !== null && same(placed, target)) return
-      // 只有「同一章里的下一段」是自然播放推进，交给跟读翻页策略；起播首拍、跨章、回退、拖动滑杆
-      // 这类跳转一律显式顶对齐——用户要知道自己跳到了哪一句。
-      const sequential = placed !== null && placed.index === target.index
-        && target.paragraphIndex === placed.paragraphIndex + 1
+      const advance = classifyFollow(placed, target)
+      if (advance === 'same') return
+      // 滚动模式只把「同一章里的下一段」当自然播放推进；跨章、回退、拖动滑杆这类跳转一律显式顶对齐——
+      // 用户要知道自己跳到了哪一句。翻页 / 摸鱼共用同一条分类，但各自把 next-chapter 当自然推进。
+      const sequential = advance === 'next-paragraph'
       placed = target
       deps.reveal(target, { mode: sequential ? 'follow' : 'locate', write: true, bottomInset })
     },

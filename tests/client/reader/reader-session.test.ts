@@ -4,7 +4,7 @@ import { ReaderSession } from '../../../src/client/reader/reader-session.js'
 import type { ReaderSessionDeps, ReaderViewportFeed, VisibleNode } from '../../../src/client/reader/reader-session.js'
 import type { ChapterAnchor } from '../../../src/client/reader/progress.js'
 import { DEFAULT_PREFS, setPref } from '../../../src/client/app/store.js'
-import type { ChapterContent, ChapterEntry, NavigationItem, ShelfBook } from '../../../src/client/views/types.js'
+import type { ChapterContent, ChapterEntry, NavigationItem, ShelfBook } from '../../../src/shared/wire.js'
 import { fakePort } from './reader-fakes.js'
 import { deferred } from '../../support/async.js'
 import { last, must, pick } from '../../support/fixture.js'
@@ -73,6 +73,8 @@ function makeSession(opts?: {
   viewport?: ReaderViewportFeed
   /** 顶条遮挡高度（缺省不传 = 0，与无顶条的挂载同口径） */
   topInset?: () => number
+  /** 模式切换瞬间的旧模式位置读口（缺省 = 没有段落锚） */
+  paragraphAt?: (paged: boolean) => { index: number; paragraphIndex: number } | null
 }): FakeHarness {
   const port = fakePort()
   const fetched: number[] = []
@@ -96,6 +98,7 @@ function makeSession(opts?: {
     // 不拿显式 undefined 冒充缺席。
     ...(opts?.viewport === undefined ? {} : { viewport: opts.viewport }),
     ...(opts?.topInset === undefined ? {} : { topInset: opts.topInset }),
+    ...(opts?.paragraphAt === undefined ? {} : { paragraphAt: opts.paragraphAt }),
   }
   return { session: new ReaderSession(deps, port, opts?.debounceMs ?? 20), port, fetched, saves, totals }
 }
@@ -683,6 +686,49 @@ describe('ReaderSession 预取与目录直达', () => {
 })
 
 describe('ReaderSession 跳章失败（位置回退 + 不自动重试）', () => {
+  it('无滚动视口在途窗口内跳章：当前加载释放后补拉最新目标，不丢章', async () => {
+    const h = makeSession()
+    await h.session.open('src', 'https://s.com/book/1')
+    h.session.setPaged(true)
+    h.fetched.length = 0
+    const inflight = h.session.load(1)
+    h.session.requestJump(2)
+    expect(h.session.state.currentChapter).toBe(2)
+    expect(h.fetched).toEqual([1])
+    await inflight
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(h.fetched).toEqual([1, 2])
+    expect(h.session.state.chapters[2]).toEqual(text(2))
+  })
+
+  it('模式切换迁移未结算跳章：摸鱼在载时退出仍补拉目标章', async () => {
+    const h = makeSession()
+    await h.session.open('src', 'https://s.com/book/1')
+    h.session.setPaged(true)
+    h.fetched.length = 0
+    const inflight = h.session.load(1)
+    h.session.requestJump(2)
+    h.session.setPaged(false)
+    expect(h.session.pendingJump).toMatchObject({ index: 2 })
+    await inflight
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(h.fetched).toEqual([1, 2])
+    expect(h.session.state.chapters[2]).toEqual(text(2))
+  })
+
+  it('模式切换迁移未结算跳章：滚动在载时进入摸鱼仍补拉目标章', async () => {
+    const h = makeSession()
+    await h.session.open('src', 'https://s.com/book/1')
+    h.fetched.length = 0
+    const inflight = h.session.load(1)
+    h.session.requestJump(2)
+    h.session.setPaged(true)
+    await inflight
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(h.fetched).toEqual([1, 2])
+    expect(h.session.state.chapters[2]).toEqual(text(2))
+  })
+
   it('失败即把位置退回视口：未渲染的章不许留在存档里', async () => {
     // `requestJump` 是「选中即落盘」，所以那一刻存档已经写成第 2 章——而第 2 章从没渲染过。
     // 回归钉子：失败即把位置退回视口，存档不留未渲染的章——否则退出后照着它恢复，预取也一直瞄着它。
@@ -1403,6 +1449,30 @@ describe('ReaderSession 排版前采点与复位', () => {
     const reads = h.port.nodeReads
     setPref({ fontSize: 24 })
     expect(h.port.nodeReads, '一次 setPref 只读一次节点（双订阅会读两次）').toBe(reads + 1)
+    h.session.dispose()
+  })
+})
+
+describe('ReaderSession 模式切换锚点', () => {
+  afterEach(() => {
+    setPref({ readingMode: DEFAULT_PREFS.readingMode })
+  })
+
+  it('prefs 同步栈里按旧模式采段锚；取走即清，章号不符不消费', async () => {
+    const paragraphAt = vi.fn((paged: boolean) => ({ index: 2, paragraphIndex: paged ? 9 : 3 }))
+    const h = makeSession({ paragraphAt })
+    await h.session.open('src', 'https://s.com/book/1')
+
+    setPref({ readingMode: 'page' })
+    expect(paragraphAt, '滚动 → 翻页：旧模式是 scroll').toHaveBeenCalledWith(false)
+    expect(h.session.takeModeAnchorFor(1), '章号对不上不消费').toBeNull()
+    expect(h.session.takeModeAnchorFor(2)).toBe(3)
+    expect(h.session.takeModeAnchor(), '取走即清').toBeNull()
+
+    h.session.setPaged(true)
+    setPref({ readingMode: 'scroll' })
+    expect(paragraphAt, '翻页 → 滚动：旧模式是 page（paged=true）').toHaveBeenLastCalledWith(true)
+    expect(h.session.takeModeAnchor()).toEqual({ index: 2, paragraphIndex: 9 })
     h.session.dispose()
   })
 })

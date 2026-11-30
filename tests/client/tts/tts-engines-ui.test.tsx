@@ -681,3 +681,5 @@ describe('配置页挂载槽', () => {
     expect(plain.queryByText('引擎管理')).toBeNull()
   })
 })
+
+

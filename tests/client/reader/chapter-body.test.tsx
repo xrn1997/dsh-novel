@@ -4,10 +4,10 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { chapterContentToText, splitParagraphs } from '../../../src/shared/chapter-text.js'
-import { readingPositionAt } from '../../../src/client/tts/reading-position.js'
+import { readingPositionAt } from '../../../src/client/reader/reader-geometry.js'
 import { ChapterBody } from '../../../src/client/reader/views/ChapterBody.js'
 import { chapterBodyProjection } from '../../../src/client/app/util.js'
-import type { ChapterContent, ContentNode, ContentTag, ReadingTarget } from '../../../src/client/views/types.js'
+import type { ChapterContent, ContentNode, ContentTag, ReadingTarget } from '../../../src/shared/wire.js'
 import { pick, must } from '../../support/fixture.js'
 
 /**
@@ -526,3 +526,4 @@ describe('源码守卫（三个组件里最容易被绕过的那条路）', () =
     expect(src, '外部 id 不进选择器（查找走 data 属性遍历）').not.toContain('querySelector')
   })
 })
+

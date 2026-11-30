@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createFollowController } from '../../../src/client/tts/follow-controller.js'
+import { classifyFollow, createFollowController } from '../../../src/client/tts/follow-controller.js'
 import type { FollowLive } from '../../../src/client/tts/follow-controller.js'
 
 /**
@@ -16,6 +16,19 @@ function make() {
   const controller = createFollowController({ bookKey: 'k1', reveal, cancel })
   return { controller, reveal, cancel }
 }
+
+describe('classifyFollow：三种阅读模式共用的推进分类', () => {
+  it('首拍 / 同一段 / 同章下一段 / 下一章开头 / 其余显式跳转', () => {
+    const at = (index: number, paragraphIndex: number) => ({ index, paragraphIndex })
+    expect(classifyFollow(null, at(0, 3)), '首拍没有上一拍，按显式落位').toBe('explicit')
+    expect(classifyFollow(at(0, 3), at(0, 3))).toBe('same')
+    expect(classifyFollow(at(0, 3), at(0, 4))).toBe('next-paragraph')
+    expect(classifyFollow(at(0, 3), at(1, 0))).toBe('next-chapter')
+    expect(classifyFollow(at(0, 3), at(1, 2)), '跨章但不在章首：显式跳转').toBe('explicit')
+    expect(classifyFollow(at(1, 0), at(0, 9)), '回退：显式跳转').toBe('explicit')
+    expect(classifyFollow(at(0, 3), at(0, 9)), '同章回退：显式跳转').toBe('explicit')
+  })
+})
 
 describe('跟读 controller：跟随 / 让位 / 重接', () => {
   it('起播第一次落位是显式顶对齐；同一段不重复落，推进后才转跟读', () => {
@@ -43,6 +56,17 @@ describe('跟读 controller：跟随 / 让位 / 重接', () => {
     controller.onPlayback(live({ active: false }), 0)
     controller.onPlayback(live({ bookKey: 'other' }), 0)
     expect(reveal).not.toHaveBeenCalled()
+  })
+
+  it('滚动模式跨章仍是显式顶对齐：next-chapter 只归翻页 / 摸鱼的跟随策略', () => {
+    const { controller, reveal } = make()
+    controller.onPlayback(live({ paragraphIndex: 9 }), 0)
+    reveal.mockClear()
+    controller.onPlayback(live({ chapterIndex: 1, paragraphIndex: 0 }), 0)
+    expect(reveal).toHaveBeenCalledWith(
+      { index: 1, paragraphIndex: 0 },
+      { mode: 'locate', write: true, bottomInset: 0 },
+    )
   })
 
   it('回阅读器的段快照只消费一次：先按它顶对齐且不写位置，下一拍才跟 live', () => {

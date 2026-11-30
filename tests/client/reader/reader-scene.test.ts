@@ -3,7 +3,7 @@ import { zhTranslate } from '../../../src/client/copy/index.js'
 import { ReaderScene } from '../../../src/client/reader/reader-scene.js'
 import type { ReaderSession, VisibleNode } from '../../../src/client/reader/reader-session.js'
 import type { ShelfAddOutcome, ShelfSeatInput } from '../../../src/client/shelf/shelf-action.js'
-import type { ReadingTarget, SupplementTarget } from '../../../src/client/views/types.js'
+import type { ReadingTarget, SupplementTarget } from '../../../src/shared/wire.js'
 
 /**
  * 阅读场景的交互律：互斥、返回句柄、Esc 归属、离开一问、入架写入。

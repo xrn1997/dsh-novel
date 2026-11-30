@@ -2,7 +2,7 @@ import { hasProgress } from '../../shared/reading-position.js'
 import { LOCAL_SOURCE_ID } from '../../shared/wire.js'
 import { plural, zhTranslate } from '../copy/index.js'
 import type { CopyKey, Translate } from '../copy/index.js'
-import type { LocalImportResponse, ShelfBook, ShelfEntry } from '../views/types.js'
+import type { LocalImportResponse, ShelfBook, ShelfEntry } from '../../shared/wire.js'
 
 /** 书架视图派生（纯函数、不持 React 状态）：筛选与卡片元信息的唯一口径。pct 是书架卡片百分比的
  * **唯一算式**，与 `jobPct` / `searchPct` 三分家——分母语义不同（已读章数 / 任务条目 / 参搜源数），

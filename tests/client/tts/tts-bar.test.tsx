@@ -9,9 +9,9 @@ import type {
 import { apiGet, apiSend } from '../../../src/client/app/api.js'
 import { panelShelf, resetPanelShelf } from '../../../src/client/shelf/panel-shelf.js'
 import { resetTtsPlayerForTests, seekParagraph, setListenRate, setListenTimer, startListening, ttsPlayer } from '../../../src/client/tts/player.js'
-import { RATE_STEPS } from '../../../src/client/tts/TtsBar.js'
-import { useDirectVoices } from '../../../src/client/tts/TtsSettings.js'
-import { readingPositionAt, readingProbeNow, setReadingProbe } from '../../../src/client/tts/reading-position.js'
+import { RATE_STEPS, useDirectVoices } from '../../../src/client/tts/TtsSettings.js'
+import { readingProbeNow, setReadingProbe } from '../../../src/client/reader/reading-probe.js'
+import { readingPositionAt } from '../../../src/client/reader/reader-geometry.js'
 import { ReaderView } from '../../../src/client/reader/views/ReaderView.js'
 import { makeReaderDeps } from '../fake-deps.js'
 import type { DepsOverrides, FakeReaderDeps } from '../fake-deps.js'
@@ -803,3 +803,4 @@ describe('翻页模式与听书联动集成', () => {
     }
   })
 })
+

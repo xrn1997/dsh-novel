@@ -1,34 +1,19 @@
-import type { CSSProperties, ReactNode, Ref } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { useEffect, useState } from 'react'
 import { useCopy } from '../copy/index.js'
 import { useStore } from '../app/store.js'
-import { rangePercent } from '../app/util.js'
-import { TTS_RATE } from '../../shared/wire.js'
-import {
-  chapterProgressOf, lineOf, listenFaceOf, rateLabel, segmentLabel, timerChoiceLabel,
-} from './listen-readout.js'
-import type { TtsPlayerState } from './player.js'
+import { lineOf, listenFaceOf, rateLabel, segmentLabel, timerChoiceLabel } from './listen-readout.js'
 import { useTimerReadout } from './use-timer-readout.js'
 import {
-  pauseListening, playFromReadingPosition, resumeListening, seekParagraph, setListenRate, setListenTimer,
-  skipChapter, skipParagraph, stopListening, ttsPlayer, ttsProgress,
+  pauseListening, playFromReadingPosition, resumeListening, setListenRate, setListenTimer,
+  skipChapter, skipParagraph, stopListening, ttsPlayer,
 } from './player.js'
 import {
-  SETTINGS_ICON, TtsSettingsNote, TtsSettingsPanel, TtsSettingsRows, nextTimerChoice,
+  SETTINGS_ICON, TtsSettingsNote, TtsSettingsPanel, TtsSettingsRows, cycleRate, nextTimerChoice,
 } from './TtsSettings.js'
 import { ttsErrorMessage } from './tts-error.js'
+import { TtsSeekRow } from './TtsSeekRow.js'
 import { useTtsSources } from './use-tts-sources.js'
-
-/** 条上语速单击循环的档位（设置卡滑杆仍可落到 0.1 的任意档）：升幂排列；当前值不在档位上时先落到
- *  下一个更大的档，越过上限回最低档。`tests/client/tts/tts-bar.test.tsx` 钉整张表在定义域内且升序。 */
-export const RATE_STEPS = [TTS_RATE.min, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, TTS_RATE.max] as const
-
-function cycleRate(rate: number): number {
-  for (const step of RATE_STEPS) {
-    if (step > rate) return step
-  }
-  return RATE_STEPS[0]
-}
 
 /**
  * 阅读器内嵌听书条：本书是正在听的会话时才由 ReaderView 挂载。条底跟纸走；设置面板复用共享件
@@ -156,33 +141,7 @@ export function TtsBar({ darkController, apiGet, pushError, onLocate, rootRef, o
       {/* 章内进度滑杆：整行宽、拖到任意段即起播（段粒度 = 听书位置的落盘粒度）。
           value 与浮窗填充同出 `chapterProgressOf` 的连续 value，这里取整到段——
           同一个读数的两种控件形态（条是段粒度滑杆、浮窗是连续填充）。空章不渲染。 */}
-      <ChapterSeekRow st={st} hasSegments={face.hasSegments} />
-    </div>
-  )
-}
-
-/** 章内段滑杆：**只让这一小块订阅段进度**——timeupdate 约每秒四发，由 TtsBar 订阅会让整条连同设置卡重渲。
- *  `chapterProgressOf` 的算式仍只住 `listen-readout.ts`，这里只取成品。 */
-function ChapterSeekRow({ st, hasSegments }: { st: TtsPlayerState; hasSegments: boolean }): ReactNode {
-  const t = useCopy()
-  const progress = useStore(ttsProgress)
-  if (!hasSegments) return null
-  const chapter = chapterProgressOf(st, progress, t)
-  // 连续 value 在末段念到段尾时会到 `count`，而滑杆 domain 是 0..count-1：不夹这一下受控值就超出 max。
-  const value = Math.min(chapter.count - 1, Math.max(0, Math.floor(chapter.value)))
-  return (
-    <div className="novel-tts-chapter-seek">
-      <input
-        className="novel-tts-range" type="range"
-        min={0} max={chapter.count - 1} step={1}
-        aria-label={t('tts.seekChapter')} value={value}
-        aria-valuetext={chapter.readout}
-        title={chapter.readout}
-        style={{
-          '--novel-range-fill': chapter.count <= 1 ? '100%' : rangePercent(value, 0, chapter.count - 1),
-        } as CSSProperties}
-        onChange={(event) => { seekParagraph(Number(event.target.value)) }}
-      />
+      <TtsSeekRow st={st} hasSegments={face.hasSegments} className="novel-tts-chapter-seek" />
     </div>
   )
 }

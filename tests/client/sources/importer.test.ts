@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { validateSourceJson } from '../../../src/client/sources/importer.js'
 import { clearSelection, filterByGroup, filterByStatus, filterSources, groupIcon, selectMany, setEditMode, setGroupFilter, setQuery, setStatusFilter, resetSourceListUi, sourceListUi, toggleSelect, UNGROUPED } from '../../../src/client/sources/source-list.js'
-import type { SourcePublic } from '../../../src/client/views/types.js'
+import type { SourcePublic } from '../../../src/shared/wire.js'
 import { pick } from '../../support/fixture.js'
 
 /** 导入预检：结构可解析即可导入（服务端 normalize 是权威）；条目缺失只提示不连坐。

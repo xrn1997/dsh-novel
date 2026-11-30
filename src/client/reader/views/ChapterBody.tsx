@@ -4,8 +4,8 @@ import { chapterContentLines, playUnitStarts, playUnitStartsByNode } from '../..
 import { PHRASING_TAGS } from '../../../shared/content-tags.js'
 import { resourceUrl } from '../../../shared/wire.js'
 import { useCopy } from '../../copy/index.js'
-import { paragraphSlotOf } from '../../tts/reading-position.js'
-import type { ChapterContent, ContentNode, ContentTag, LinkRole, ReadingTarget } from '../../views/types.js'
+import { paragraphSlotOf } from '../reader-paragraph.js'
+import type { ChapterContent, ContentNode, ContentTag, LinkRole, ReadingTarget } from '../../../shared/wire.js'
 
 /**
  * 图文正文渲染器：EPUB 白名单树的**唯一呈现实现**（文字章原样过，图文章按白名单显式映射）。

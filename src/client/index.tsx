@@ -9,6 +9,8 @@ import {
   type Translate,
 } from './copy/index.js'
 import { NOVEL_GLYPH_PATH, NOVEL_GLYPH_VIEWBOX } from './app/novel-glyph.js'
+import { attachMoyuHost, moyuHostPortOf, restoreMoyuWorkspaceBinding, watchMoyuHostServices, watchMoyuLaunchFaces } from './moyu/host.js'
+import { watchMoyuDraftLifecycle } from './moyu/draft.js'
 import { TtsMiniBar } from './tts/TtsMiniBar.js'
 import { disposeTtsPlayer, installTtsDefaults, watchDirectVoices } from './tts/player.js'
 import { createLiveRefSource, createSettingsSnapshotSource } from './tts/tts-defaults-host.js'
@@ -154,6 +156,23 @@ export function apply(ctx: Context, config?: unknown): void {
     )
     return () => { disposeStatus(); disposeMini() }
   }), 'dsh-novel: shell overlay layers')
+  // 摸鱼工作区会话草稿的服务层：宿主公开面按名可选注入，晚到/退场增量更新，缺席只降级对应格。
+  // 这一段任何抛都只降级输入面，不许把侧栏/面板注册整锅带走。
+  try {
+    restoreMoyuWorkspaceBinding()
+    const reread = (): ReturnType<typeof moyuHostPortOf> => moyuHostPortOf(ctx)
+    ctx.effect(() => {
+      const detach = attachMoyuHost(reread(), reread)
+      watchMoyuHostServices(ctx, reread)
+      return detach
+    }, 'dsh-novel: moyu host services')
+    // 三项发射目录是 `remote.*` 命名空间：宿主对子命名空间做嵌套注入门禁，只能按名可选注入
+    // （注入 fiber 是插件 fiber 的子代，随 apply 的收口一起拆除）。
+    watchMoyuLaunchFaces(ctx)
+    watchMoyuDraftLifecycle(ctx)
+  } catch (e) {
+    console.error('[dsh-novel] moyu host attach failed; workspace composer degraded', e)
+  }
   // 听书缺省来源链：来源顺序 = 优先级（live ref > 设置面快照 > wire 缺省），随插件收口卸链。
   const settingsSource = createSettingsSnapshotSource()
   const liveSource = createLiveRefSource(config)
@@ -166,3 +185,4 @@ export function apply(ctx: Context, config?: unknown): void {
 }
 
 export { NovelStatusOverlay, NovelView }
+

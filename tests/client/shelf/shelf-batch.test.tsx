@@ -10,7 +10,7 @@ import { ROUTES } from '../../../src/shared/wire.js'
 import { makeCoreDeps } from '../fake-deps.js'
 import type { FakeViewDeps } from '../fake-deps.js'
 import { pick } from '../../support/fixture.js'
-import type { ShelfEntry } from '../../../src/client/views/types.js'
+import type { ShelfEntry } from '../../../src/shared/wire.js'
 
 beforeEach(resetPanelShelf)
 

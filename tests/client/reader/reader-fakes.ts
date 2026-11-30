@@ -3,7 +3,7 @@ import type { Mock } from 'vitest'
 import { ROUTES, planarNavigation } from '../../../src/shared/wire.js'
 import type { ChapterAnchor } from '../../../src/client/reader/progress.js'
 import type { ReaderPort, VisibleNode } from '../../../src/client/reader/reader-session.js'
-import type { ChapterContent, ChapterEntry, NavigationItem } from '../../../src/client/views/types.js'
+import type { ChapterContent, ChapterEntry, NavigationItem } from '../../../src/shared/wire.js'
 
 /**
  * 阅读器测试的共用假件：会话几何端口、ResizeObserver 替身与真视图 / 播放层的 GET 路由分流。

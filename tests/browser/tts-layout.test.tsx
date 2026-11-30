@@ -72,6 +72,9 @@ interface Read {
   } | null
   scrollerScrollbarWidth: string
   scrollerScrollbarColor: string
+  /** 伪元素路的实读（`::-webkit-scrollbar` / `-thumb`）：Chromium 走这一路，标准属性必须留 auto。 */
+  scrollerThumbWidth: string
+  scrollerThumbColor: string
   /** 计算样式里的 cursor：jsdom 量不到 CSS 层级算出的指针（子元素显式 cursor 会盖过根上的继承值） */
   cursor: {
     hover: Cursors
@@ -160,6 +163,8 @@ const probe = `(() => {
     })(),
     scrollerScrollbarWidth: scrollerStyle.scrollbarWidth,
     scrollerScrollbarColor: scrollerStyle.scrollbarColor,
+    scrollerThumbWidth: getComputedStyle(scroller, '::-webkit-scrollbar').width,
+    scrollerThumbColor: getComputedStyle(scroller, '::-webkit-scrollbar-thumb').backgroundColor,
     cursor: (() => {
       const pick = (sel) => {
         const el = mini.querySelector(sel)
@@ -515,7 +520,12 @@ describe.skipIf(!ENABLED)('浏览器几何：听书条 / 迷你条 / 跟读高�
     const off = await measure(false)
     expect(r.paragraphs, '高亮进出不改布局').toEqual(off.paragraphs)
     expect(off.marker, '不在听的段没有三角').toBeNull()
-    expect(r.scrollerScrollbarWidth, '滚动容器自己是 thin 档（不靠继承）').toBe('thin')
-    expect(r.scrollerScrollbarColor, 'thumb / 轨读宿主滚动条 token 的缺省').toContain('0.18')
+    // 滚动条两条路径互斥（`styles/shell.ts`）：Chromium 认 `::-webkit-scrollbar`，标准属性必须留
+    // auto——一旦非 auto，Chromium/Safari 会把伪元素规则整块丢掉。主题义务由伪元素那一路承担：
+    // 宽走插件档 5px、thumb 读宿主滚动条 token 的缺省（不是浏览器默认灰条）。
+    expect(r.scrollerScrollbarWidth, '伪元素路在场时标准属性留 auto（互斥）').toBe('auto')
+    expect(r.scrollerScrollbarColor, '标准 scrollbar-color 同样留 auto（否则伪元素规则被丢弃）').toBe('auto')
+    expect(r.scrollerThumbWidth, '伪元素路宽 5px，不退成浏览器默认').toBe('5px')
+    expect(r.scrollerThumbColor, 'thumb 读宿主滚动条 token 的缺省').toBe('rgba(255, 255, 255, 0.06)')
   })
 })

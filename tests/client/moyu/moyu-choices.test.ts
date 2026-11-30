@@ -1,0 +1,208 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest'
+import {
+  MOYU_DANGEROUS_PERMISSIONS,
+  defaultModelRoute,
+  defaultPresetOf,
+  effortChoicesOf,
+  effortLabelOf,
+  filterModelGroups,
+  loadMoyuLaunchCatalog,
+  matchModelRoute,
+  modelRouteGroups,
+  parseModelCatalog,
+  parsePermissionCatalog,
+  parsePresetRoster,
+  permissionByValue,
+  permissionDescription,
+  permissionText,
+  presetById,
+  presetText,
+  titleCasePresetName,
+} from '../../../src/client/moyu/choices.js'
+import { zhTranslate } from '../../../src/client/copy/index.js'
+import { makeFakeMoyuHost } from './fake-moyu-host.js'
+
+const t = zhTranslate
+
+/** 发射台三目录的解析 / 缺省裁决 / 显示名解析（宿主公开面的防御式投影）。 */
+describe('摸鱼发射参数目录', () => {
+  it('预设名册：认 id、可选名称与描述、isDefault；形状不认＝null，坏行跳过', () => {
+    expect(parsePresetRoster({ presets: [{ id: 'standard', isDefault: true }, { id: 'ptc', name: 'PTC', description: '批量工具' }] }))
+      .toEqual([{ id: 'standard', isDefault: true }, { id: 'ptc', name: 'PTC', description: '批量工具', isDefault: false }])
+    expect(parsePresetRoster({ presets: [{ name: '缺 id' }, { id: '' }, 'junk', { id: 'ok' }] }))
+      .toEqual([{ id: 'ok', isDefault: false }])
+    expect(parsePresetRoster({})).toBeNull()
+    expect(parsePresetRoster(null)).toBeNull()
+  })
+
+  it('访问模式目录：options + defaultPreset；缺字段＝null', () => {
+    expect(parsePermissionCatalog({
+      options: [{ value: 'read-only', name: 'read-only' }, { value: 'x', name: 'X', description: '自定义' }, { name: '缺 value' }],
+      defaultPreset: 'read-only',
+    })).toEqual({
+      options: [{ value: 'read-only', name: 'read-only' }, { value: 'x', name: 'X', description: '自定义' }],
+      defaultPreset: 'read-only',
+    })
+    expect(parsePermissionCatalog({ options: [] })).toBeNull()
+    expect(parsePermissionCatalog({ options: [], defaultPreset: 'x' })?.options).toEqual([])
+  })
+
+  it('模型目录：按提供商分组展平路由，推理档取 defaultEffort；缺省路由可缺席', () => {
+    const parsed = parseModelCatalog({
+      default: { provider: 'p1', model: 'm1' },
+      groups: [
+        {
+          id: 'p1',
+          name: 'P1',
+          models: [
+            { id: 'm1', name: 'M1', reasoning: { defaultEffort: 'high', efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }, { name: '坏行' }] } },
+            { id: 'm2', name: 'M2' },
+          ],
+        },
+        { id: 'p2', name: 'P2', models: [{ id: 'x', name: 'X' }] },
+      ],
+    })
+    expect(parsed).toEqual({
+      default: { provider: 'p1', model: 'm1' },
+      routes: [
+        {
+          provider: 'p1',
+          providerName: 'P1',
+          model: 'm1',
+          name: 'M1',
+          defaultEffort: 'high',
+          efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }],
+        },
+        { provider: 'p1', providerName: 'P1', model: 'm2', name: 'M2', efforts: [] },
+        { provider: 'p2', providerName: 'P2', model: 'x', name: 'X', efforts: [] },
+      ],
+    })
+    expect(parseModelCatalog({ groups: [] })).toEqual({ default: null, routes: [] })
+    expect(parseModelCatalog({})).toBeNull()
+    expect(parseModelCatalog({ groups: 'junk' })).toBeNull()
+  })
+
+  it('预设显示名：内置（不发名称）走词典，自发布名称原样', () => {
+    expect(presetText({ id: 'standard', isDefault: true }, t).name).toBe('标准模式')
+    expect(presetText({ id: 'ptc', isDefault: false }, t).name).toBe('PTC 模式')
+    expect(presetText({ id: 'custom', name: '我的模式', description: '自述', isDefault: false }, t))
+      .toEqual({ name: '我的模式', description: '自述' })
+  })
+
+  it('访问模式显示名：内置走词典，自定义按宿主规则标题化', () => {
+    expect(permissionText({ value: 'read-only', name: 'read-only' }, t)).toBe('仅可查看')
+    expect(permissionText({ value: 'workspace-write', name: 'workspace-write' }, t)).toBe('工作区内修改')
+    expect(permissionText({ value: 'danger-full-access', name: 'danger-full-access' }, t)).toBe('完全权限')
+    expect(permissionText({ value: 'auto', name: 'auto' }, t)).toBe('自动审查')
+    expect(permissionText({ value: 'custom', name: 'team-review' }, t)).toBe('Team Review')
+    expect(permissionText({ value: 'custom', name: '团队审查' }, t)).toBe('团队审查')
+    expect(titleCasePresetName('a-b')).toBe('A B')
+    expect(titleCasePresetName('A B')).toBe('A B')
+  })
+
+  it('访问模式说明：auto 走词典，其余透传宿主描述；危险值清单只含内置两项', () => {
+    expect(permissionDescription({ value: 'auto', name: 'auto' }, t)).toBe('无沙箱运行；每次原生工具调用和 PTC 内层调用前由同一模型进行实验性审查。')
+    expect(permissionDescription({ value: 'custom', name: 'X', description: '宿主描述' }, t)).toBe('宿主描述')
+    expect(permissionDescription({ value: 'custom', name: 'X' }, t)).toBeUndefined()
+    expect([...MOYU_DANGEROUS_PERMISSIONS].sort()).toEqual(['auto', 'danger-full-access'])
+  })
+
+  it('缺省与查找：isDefault 优先、空表＝null；按 id/value 找行', () => {
+    const presets = parsePresetRoster({ presets: [{ id: 'a' }, { id: 'b', isDefault: true }] }) ?? []
+    const catalog = { presets, permissions: null, models: null }
+    expect(defaultPresetOf(catalog)?.id).toBe('b')
+    expect(presetById(catalog, 'a')?.id).toBe('a')
+    expect(presetById(catalog, 'gone')).toBeNull()
+    expect(defaultPresetOf({ presets: [], permissions: null, models: null })).toBeNull()
+
+    const permissions = parsePermissionCatalog({ options: [{ value: 'read-only', name: 'read-only' }], defaultPreset: 'read-only' })
+    expect(permissionByValue({ presets: null, permissions, models: null }, 'read-only')?.value).toBe('read-only')
+    expect(permissionByValue({ presets: null, permissions, models: null }, 'gone')).toBeNull()
+  })
+
+  it('模型缺省与分组：缺省不可路由＝null；分组按提供商首次出现排序', () => {
+    const models = parseModelCatalog({
+      default: { provider: 'gone', model: 'x' },
+      groups: [
+        { id: 'p2', name: 'P2', models: [{ id: 'b', name: 'B' }] },
+        { id: 'p1', name: 'P1', models: [{ id: 'a', name: 'A' }] },
+        { id: 'p2', name: 'P2', models: [{ id: 'c', name: 'C' }] },
+      ],
+    })
+    const catalog = { presets: null, permissions: null, models }
+    expect(defaultModelRoute(catalog)).toBeNull()
+    expect(modelRouteGroups(catalog).map((group) => [group.id, group.routes.map((route) => route.model)]))
+      .toEqual([['p2', ['b', 'c']], ['p1', ['a']]])
+
+    const routable = parseModelCatalog({
+      default: { provider: 'p1', model: 'a', reasoningEffort: 'low' },
+      groups: [{ id: 'p1', name: 'P1', models: [{ id: 'a', name: 'A', reasoning: { defaultEffort: 'high', efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }] } }] }],
+    })
+    expect(defaultModelRoute({ presets: null, permissions: null, models: routable })?.defaultEffort).toBe('low')
+  })
+
+  it('推理等级：缺省档与档位表按宿主口径投影，无推理元数据的模型没有这一段', () => {
+    const route = {
+      provider: 'p', providerName: 'P', model: 'm', name: 'M',
+      defaultEffort: 'high', efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }],
+    }
+    expect(effortChoicesOf(route, t)).toEqual([{ effort: 'low', label: '低' }, { effort: 'high', label: '高' }])
+    expect(effortLabelOf(route, 'low', t)).toBe('低')
+    expect(effortLabelOf(route, undefined, t)).toBe('高')
+
+    const noDefault = { provider: 'p', providerName: 'P', model: 'y', name: 'Y', efforts: [{ id: 'a', name: 'A' }] }
+    expect(effortChoicesOf(noDefault, t)).toEqual([{ effort: undefined, label: 'Default' }, { effort: 'a', label: 'A' }])
+    expect(effortLabelOf(noDefault, undefined, t)).toBe('Default')
+
+    const plain = { provider: 'p', providerName: 'P', model: 'x', name: 'X', efforts: [] }
+    expect(effortChoicesOf(plain, t)).toEqual([])
+    expect(effortLabelOf(plain, undefined, t)).toBeUndefined()
+  })
+
+  it('目录装载：面缺席/读失败/抛异常都只降级这一格，其余两面照常', async () => {
+    const bare = makeFakeMoyuHost()
+    expect(await loadMoyuLaunchCatalog(bare.port)).toEqual({ presets: null, permissions: null, models: null })
+
+    const wired = makeFakeMoyuHost({ launchFaces: true })
+    const catalog = await loadMoyuLaunchCatalog(wired.port)
+    expect(catalog.presets?.map((preset) => preset.id)).toEqual(['standard', 'ptc'])
+    expect(catalog.permissions?.defaultPreset).toBe('workspace-write')
+    expect(catalog.models?.routes).toHaveLength(2)
+
+    wired.launch.failPermissionCatalog = true
+    wired.launch.modelCatalogValue = { junk: true }
+    const partial = await loadMoyuLaunchCatalog(wired.port)
+    expect(partial.presets).toHaveLength(2)
+    expect(partial.permissions).toBeNull()
+    expect(partial.models).toBeNull()
+
+    const throwing = makeFakeMoyuHost({ launchFaces: true })
+    throwing.port.agentPresets = {
+      list: () => Promise.reject(new Error('boom')),
+      select: async () => ({ ok: true, value: undefined }),
+    }
+    expect((await loadMoyuLaunchCatalog(throwing.port)).presets).toBeNull()
+  })
+
+  it('模型分组按宿主展示序置顶账号与官方提供商，deepseek-account 本地化且支持搜索过滤', () => {
+    const models = parseModelCatalog({
+      groups: [
+        { id: 'openrouter', name: 'OpenRouter', models: [{ id: 'gpt-4o', name: 'GPT-4o' }] },
+        { id: 'deepseek-official', name: 'DeepSeek API', models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }] },
+        { id: 'deepseek-account', name: 'Raw Account', models: [{ id: 'ds-r1', name: 'DeepSeek R1' }] },
+      ],
+    })
+    const groups = modelRouteGroups({ presets: null, permissions: null, models }, t)
+    expect(groups.map((group) => [group.id, group.name])).toEqual([
+      ['deepseek-account', 'DeepSeek 账号'],
+      ['deepseek-official', 'DeepSeek API'],
+      ['openrouter', 'OpenRouter'],
+    ])
+    const r1 = groups[0]?.routes[0]
+    expect(r1 && matchModelRoute(r1, 'r1')).toBe(true)
+    expect(r1 && matchModelRoute(r1, 'dr1')).toBe(true)
+    expect(r1 && matchModelRoute(r1, 'claude')).toBe(false)
+    expect(filterModelGroups(groups, 'chat').map((group) => group.id)).toEqual(['deepseek-official'])
+  })
+})

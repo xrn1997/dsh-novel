@@ -16,7 +16,7 @@ import { useTransientFlag } from '../../app/transient.js'
 import { StatusBadge } from '../../ui/bits.js'
 import { Dialog } from '../../ui/dialog.js'
 import { SourceAuthPane } from './SourceAuthPane.js'
-import type { JobState, SourcePublic } from '../../views/types.js'
+import type { JobState, SourcePublic } from '../../../shared/wire.js'
 
 /**
  * 源列表（书源管理 tab 的资产清单）：列表头（标题 + **状态带** + 文本/状态与 AI/分组过滤 +

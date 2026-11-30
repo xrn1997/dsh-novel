@@ -249,14 +249,66 @@ describe('依赖边界：宿主语音服务的类型只借不依赖', () => {
     return out
   }
 
+  /**
+   * 值 import 的三类形态：具名 / 默认（带 `from`）、动态 `import()`、裸副作用 import（无 `from`）。
+   * **按语句看，不按行看**：先把源码里的换行与连续空白折成单空格——多行 import 否则会逃过逐行正则，
+   * 一句跨行的 `import {\n  x,\n} from 'pkg'` 会被当成 type-only 放行。
+   */
+  function valueImportOf(packageName: string): RegExp {
+    const escaped = packageName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const spec = `['"]${escaped}(?:\\/[^'"]*)?['"]`
+    // 跨语句不认账：无分号风格下换行就是语句界，`[^;]` 会从「import { … } from 'react'」
+    // 一路爬到下一条 type import 的 from 子句，把纯类型引用误判成值 import——跨度不许越过
+    // 下一个 import/export 关键字。
+    const stmt = '(?:(?!\\b(?:import|export)\\b)[^;])*?'
+    return new RegExp(
+      `\\b(?:import|export)\\s+(?!type\\b)${stmt}\\bfrom\\s*${spec}`
+      + `|\\bimport\\s*\\(\\s*${spec}`
+      + `|(?:^|[\\s;])import\\s+${spec}`,
+    )
+  }
+
+  /** 折掉换行的源码面（值 import 判据的输入；`valueImportOf` 的配套）。 */
+  function sourceOf(file: string): string {
+    return readFileSync(file, 'utf8').replace(/\s+/g, ' ')
+  }
+
   it('`dsh-xiaomi-tts` 只以 type-only import/re-export 出现，且留在 devDependencies', () => {
     // 社区服务包只借类型：运行时 import 会让构建产物依赖一个没进 dependencies 的包。
-    const valueImport = /(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^\n]*?from\s+['"]dsh-xiaomi-tts(?:\/[^'"]*)?['"]|import\s*\(\s*['"]dsh-xiaomi-tts/
-    const offenders = sourceFiles('src').filter((file) => valueImport.test(readFileSync(file, 'utf8')))
+    const valueImport = valueImportOf('dsh-xiaomi-tts')
+    const offenders = sourceFiles('src').filter((file) => valueImport.test(sourceOf(file)))
     expect(offenders, '以下源文件把 dsh-xiaomi-tts 当运行时依赖引入了').toEqual([])
     const deps = at(pkg, 'dependencies')
     expect(isRecord(deps) ? deps['dsh-xiaomi-tts'] : undefined).toBeUndefined()
     const dev = recordAt(pkg, 'devDependencies')
     expect(typeof dev['dsh-xiaomi-tts']).toBe('string')
+  })
+
+  it('宿主契约包只以 type-only import 出现，且留在 devDependencies（ADR-0109 类型只借不依赖）', () => {
+    // 工作区入口与镜像只借宿主契约类型（ISessions / IConversation / IWorkspaces / …）：
+    // 值 import 会让构建产物依赖一个没进 dependencies 的包，纯度门（tsdown）也会直接拦。
+    // devDeps 版本与编译所依的 dsh-tools 同号同理：按已声明兼容的最新宿主类型面编译。
+    const hostTypePackages = [
+      '@deepseek-ai/dsh-api-session-controller',
+      '@deepseek-ai/dsh-api-workspace-controller',
+      '@deepseek-ai/dsh-client-ui-commands',
+      '@deepseek-ai/dsh-client-ui-conversation',
+      '@deepseek-ai/dsh-client-ui-input-trigger',
+      '@deepseek-ai/dsh-client-ui-workspace',
+    ]
+    const dev = recordAt(pkg, 'devDependencies')
+    // 防再漏：宿主契约家族（dsh-api-* / dsh-client-ui-*）的每一枚 devDep 都必须在册——
+    // 上面这张手工名单漏一枚，那枚的同号断言与值 import 扫描就整枚失明。
+    const family = Object.keys(dev).filter((name) => /^@deepseek-ai\/dsh-(?:api|client)-/.test(name)).sort()
+    expect([...hostTypePackages].sort(), '宿主契约家族新增 devDep 时要同步补进 hostTypePackages').toEqual(family)
+    const dshTools = textAt(pkg, 'devDependencies', '@deepseek-ai/dsh-tools')
+    for (const name of hostTypePackages) {
+      const valueImport = valueImportOf(name)
+      const offenders = sourceFiles('src').filter((file) => valueImport.test(sourceOf(file)))
+      expect(offenders, `以下源文件把 ${name} 当运行时依赖引入了`).toEqual([])
+      expect(recordAt(pkg, 'dependencies')[name]).toBeUndefined()
+      expect(typeof dev[name]).toBe('string')
+      expect(dev[name], `${name} 应与 dsh-tools 同号（同一代宿主类型面）`).toBe(dshTools)
+    }
   })
 })

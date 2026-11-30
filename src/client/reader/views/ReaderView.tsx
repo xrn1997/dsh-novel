@@ -8,7 +8,7 @@ import { markPanelShelfLanded, readPanelShelf } from '../../shelf/panel-shelf.js
 import type { ReaderDeps } from '../../app/deps.js'
 import { applyPreset, createExportRun, draftOf, IDLE_EXPORT, matchPreset, validRangeOf } from '../../app/export-run.js'
 import type { ExportDraft, ExportRunState } from '../../app/export-run.js'
-import { navigate, prefsStore, useStore } from '../../app/store.js'
+import { navigate, prefsStore, setPref, useStore } from '../../app/store.js'
 import { ReaderScene } from '../reader-scene.js'
 import { ReaderSession } from '../reader-session.js'
 import type { ReaderRevealTarget } from '../reader-session.js'
@@ -17,9 +17,10 @@ import { nextChapterIndex } from '../reader-load.js'
 import { addShelfSeat } from '../../shelf/shelf-action.js'
 import { pauseListening, resumeListening, startFromReadingPosition, takeReaderRelocation, ttsPlayer } from '../../tts/player.js'
 import { enterReader } from '../../tts/reader-presence.js'
-import { createFollowController } from '../../tts/follow-controller.js'
+import { classifyFollow, createFollowController } from '../../tts/follow-controller.js'
 import type { FollowController } from '../../tts/follow-controller.js'
-import { setReadingProbe, readingPositionAt } from '../../tts/reading-position.js'
+import { setReadingProbe } from '../reading-probe.js'
+import { readingPositionAt } from '../reader-geometry.js'
 import { portViewTop } from '../scrollport.js'
 import { clampTopInset } from '../viewport-top.js'
 import { useListenScope } from '../../tts/use-listen-scope.js'
@@ -31,12 +32,13 @@ import { BookStage } from './BookStage.js'
 import { ChapterBody } from './ChapterBody.js'
 import { ExportPanel } from '../../app/views/ExportPanel.js'
 import { ImportNotesPanel } from '../../app/views/ImportNotesPanel.js'
+import { MoyuOverlayLayer, MoyuStage } from '../../moyu/views/MoyuStage.js'
 import { PrefsPanel } from './PrefsPanel.js'
 import { useListenFromSelection } from './listen-from-selection.js'
 import { claimKeyLayer, Dialog } from '../../ui/dialog.js'
 import { filterNavigationItems, ReaderNavigation } from './ReaderNavigation.js'
 import { ReaderNotes } from './ReaderNotes.js'
-import type { BookNavigation, ChapterContent, LinkRole, LocalImportWarning, ReadingTarget } from '../../views/types.js'
+import type { BookNavigation, ChapterContent, LinkRole, LocalImportWarning, ReadingTarget } from '../../../shared/wire.js'
 
 // 以下三件是**兼容既有 import 路径**的再导出（实现住在各自面板文件；tests/client 仍从本模块取件，别当死代码清掉）
 export { ExportPanel } from '../../app/views/ExportPanel.js'
@@ -92,15 +94,17 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
 }): ReactNode {
   const t = useCopy()
   const prefs = useStore(prefsStore)
+  const isScrollView = prefs.readingMode === 'scroll'
   const isPaged = prefs.readingMode === 'page'
-  /** 回调里读模式但保持回调身份稳定：`takeOverReading` 进 binding 的依赖，身份一变就会重建
-   *  binding → 会话 → 重开书；模式切换只能走 ref。 */
-  const isPagedRef = useRef(isPaged)
-  isPagedRef.current = isPaged
+  const isMoyu = prefs.readingMode === 'moyu'
+  const sessionPaged = !isScrollView
+  /** 回调里读滚动模式但保持回调身份稳定：模式切换只能走 ref。 */
+  const isScrollViewRef = useRef(isScrollView)
+  isScrollViewRef.current = isScrollView
   /** 排版三量的指纹：模式切换也会让 effect 重跑，但模式切换不归 `applyTypesetRelocation`。 */
   const typesetKey = `${prefs.fontSize}:${prefs.lineHeight}:${prefs.measure}`
   const typesetKeyRef = useRef(typesetKey)
-  const prevIsPagedForTypesetRef = useRef(isPaged)
+  const prevSessionPagedForTypesetRef = useRef(sessionPaged)
   /** 听书范围按原语窄订阅一次算完（`tts/use-listen-scope`）：整店订阅会让每段推进都重渲顶层。
    *  `showing` = 本书就是正在听的会话——听书条挂载条件，也是「从阅读位置起播」的闸门。 */
   const listen = useListenScope(bookKey)
@@ -127,18 +131,14 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
   /** 选区「从本段听」浮钮收起句柄：翻页模式靠 transform 切页不触发 scroll，翻页/跳章时一起收起。 */
   const listenFromClearRef = useRef<(() => void) | null>(null)
   /** 上一帧是否翻页模式：从翻页切回滚动时，绑定首帧喂视口前先把页内比例摆成滚动位。 */
-  const wasPagedRef = useRef(isPaged)
-  /** 模式切换瞬间的段落锚点（同步在 prefs 通知里采自切走前的活 DOM）：滚动 ⇄ 翻页来回切不依赖粗比例互换。 */
-  const prevReadingModeRef = useRef(prefs.readingMode)
-  const modeAnchorRef = useRef<{ chapterIndex: number; paragraphIndex: number } | null>(null)
+  const wasPagedRef = useRef(sessionPaged)
   /** 用户把视口带走：跟随即让位，挂起的自动定位与在途落位一并作废。
    *  翻页模式的让位由 `pagedFollowYielded` 自己管；`follow.onUserIntent` 会走
-   *  `session.cancelJump()` 按滚动锚点重记位置，那里没有翻页视口可读。 */
+   *  `session.cancelJump()` 按滚动锚点重记位置，那里没有翻页视口可读——所以它只在滚动模式调。 */
   const takeOverReading = useCallback((): void => {
-    modeAnchorRef.current = null
     setPagedFollowYielded(true)
     listenFromClearRef.current?.()
-    if (!isPagedRef.current) followControllerRef.current?.onUserIntent()
+    if (isScrollViewRef.current) followControllerRef.current?.onUserIntent()
   }, [])
   /** 顶条（sticky）：它的高度就是滚动视口顶的固定遮挡，阅读位置一律按「条下方第一行」算。 */
   const barRef = useRef<HTMLDivElement | null>(null)
@@ -155,6 +155,20 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
     // 正文上的滚轮 / 触摸 / 滚动键 / 滚动条拖动 = 读者接管视口；程序跟随的 scrollTop 不经过这里
     onUserIntent: takeOverReading,
   }), [topInset, takeOverReading])
+
+  /** 会话在模式切换的同步 prefs 栈里回调：`paged` 是**切换前**的模式，DOM / 探针仍是旧那一套。 */
+  const currentChapterRef = useRef(0)
+  const paragraphAt = useCallback((paged: boolean): ReaderRevealTarget | null => {
+    if (paged) {
+      const probe = pagedProbeParagraphRef.current
+      return probe === null ? null : { index: currentChapterRef.current, paragraphIndex: probe() }
+    }
+    const pos = readingPositionAt(
+      chapterRefs.current,
+      portViewTop(binding.scrollport()) + clampTopInset(topInset()),
+    )
+    return pos === null ? null : { index: pos.chapterIndex, paragraphIndex: pos.paragraphIndex }
+  }, [binding, topInset])
 
   /** 会话依赖束：网络 + 帧调度（rAF 双帧 = 等布局落定再测量；视口喂入与端口重取经 `viewport`
    *  注入）。目录走 navigation 读面，正文一律 ChapterContent。`t` 只进构造：错误快照的语言
@@ -179,8 +193,10 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
     topInset,
     // 视口喂入的帧调度缝由绑定给（合帧/布局标记合并/帧取消仍归会话；rAF 与端口刷新住绑定）
     viewport: binding.viewport,
+    // 模式切换的精确位置在同步 prefs 栈里采：paged 由会话按切换前的模式传入
+    paragraphAt,
     // bookKey 必须留在这格：两枚闭包捕的就是它，摘掉会让进度一路写给第一本书的地址。
-  }, binding.port, deps.saveDebounceMs, t), [binding, deps, bookKey, t, topInset])
+  }, binding.port, deps.saveDebounceMs, t), [binding, deps, bookKey, t, topInset, paragraphAt])
 
   /** 跟读策略：落位与撤销都接到当前会话；视图只保留 refs 与呈现。 */
   const follow = useMemo(() => createFollowController({
@@ -196,6 +212,8 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
   // 第三参 = getServerSnapshot：renderToString（smoke/SSR）必需，缺了直接抛
   const st = useSyncExternalStore(session.subscribe, () => session.state, () => session.state)
   const { toc, navigation, chapters, loadingIdx, error, currentChapter, returnDepth } = st
+  // 模式切换的 prefs 回调可能在 React 重渲染前发生：章号走 ref，段号由探针 / 活 DOM 当场量。
+  currentChapterRef.current = currentChapter
 
   /** 听书起播的唯一入口：位置由调用方给，引擎/音色/语速/音量一律不传（回退链归播放层）。
    *  位置来源恒为 `position`：`archive` 档是会话侧留给显式续听的入口（`ADR-0078`），视图不透传。 */
@@ -232,7 +250,7 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
     setPagedFollowYielded(false)
     setPagedLocateTick((n) => n + 1)
     const live = ttsPlayer.get()
-    if (isPaged) {
+    if (sessionPaged) {
       if (live.active && live.bookKey === bookKey && live.chapterIndex !== currentChapter) {
         session.requestJump(live.chapterIndex)
       }
@@ -244,7 +262,7 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
       chapterIndex: live.chapterIndex,
       paragraphIndex: live.paragraphIndex,
     }, followBottomInset())
-  }, [isPaged, bookKey, currentChapter, session, follow, followBottomInset])
+  }, [sessionPaged, bookKey, currentChapter, session, follow, followBottomInset])
   /** 听书会话开始 / 结束 / 换书：跟随回到默认开启；会话不在时清掉残留的重定位待办。 */
   useEffect(() => {
     setPagedFollowYielded(false)
@@ -315,6 +333,16 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('keydown', onKey); layer.release() }
   }, [dismissSurface, sceneState.escOwner])
+  useEffect(() => {
+    const onModeKey = (event: KeyboardEvent): void => {
+      if (!event.altKey || (event.key !== 'm' && event.key !== 'M')) return
+      event.preventDefault()
+      event.stopPropagation()
+      setPref({ readingMode: prefs.readingMode === 'moyu' ? prefs.lastNormalMode : 'moyu' })
+    }
+    document.addEventListener('keydown', onModeKey)
+    return () => { document.removeEventListener('keydown', onModeKey) }
+  }, [prefs.readingMode, prefs.lastNormalMode])
   /** 目录高亮取一次读数（一次 DOM 测量，不在滚动路径上）：只在抽屉开着时调；**章块逐章到货**时
    *  由拍点后回调调——必须排在绑定测量与 `settleJump` 落位之后，否则量到落位前的几何。 */
   const recomputeNavActive = useCallback((): void => {
@@ -344,6 +372,9 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
     setExpDraft(draftOf(expTotal))
     scene.toggle('export')
   }
+  const closeMoyu = useCallback((): void => {
+    setPref({ readingMode: prefs.lastNormalMode })
+  }, [prefs.lastNormalMode])
 
   /** 持久导入说明：**只有本地书有这份东西**，按书取一次。取不到就不出入口（不拿未知当「有」），
    *  但**不静默**：入口不出现是降级，失败仍上报。 */
@@ -363,37 +394,16 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
   }, [deps, sourceId, bookKey])
   const hasImportNotes = importNotes !== null && importNotes.length > 0
 
-  // 模式切换同步采点：必须在 React 卸载旧模式 DOM 前（prefsStore 同步通知栈里）取到当下段号。
-  useEffect(() => prefsStore.subscribe(() => {
-    const nextMode = prefsStore.get().readingMode
-    if (nextMode === prevReadingModeRef.current) return
-    const prevMode = prevReadingModeRef.current
-    prevReadingModeRef.current = nextMode
-    if (nextMode === 'page' && prevMode === 'scroll') {
-      const pos = readingPositionAt(
-        chapterRefs.current,
-        portViewTop(binding.scrollport()) + clampTopInset(topInset()),
-      )
-      modeAnchorRef.current = pos === null ? null : { chapterIndex: pos.chapterIndex, paragraphIndex: pos.paragraphIndex }
-    } else if (nextMode === 'scroll' && prevMode === 'page') {
-      modeAnchorRef.current = {
-        chapterIndex: session.currentPosition.chapterIndex,
-        paragraphIndex: pagedProbeParagraphRef.current?.() ?? 0,
-      }
-    }
-  }), [binding, session, topInset])
-
   // 模式开关先于开会话：翻页模式没有滚动视口，会话里的恢复/跳章/预取必须走无 pendingJump 的路径。
   // effect 声明次序即执行次序（这个在下面 open 之前），首帧也不会让 open 走错模式。
   useEffect(() => {
-    session.setPaged(isPaged)
-  }, [session, isPaged])
+    session.setPaged(sessionPaged)
+  }, [session, sessionPaged])
 
   // 进入：开会话；卸载：关会话。「回阅读器」的一次性重定位在这里**按书键**取走（消费即摘）：
   // 章号先按不写进度的恢复路径站定，精确段由随后的 `session.reveal` 落位（write:false）。
   useEffect(() => {
     chapterRefs.current = []
-    modeAnchorRef.current = null
     const held = relocationRef.current
     const target = held !== null && held.sourceId === sourceId && held.bookKey === bookKey
       ? held.target
@@ -408,43 +418,48 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
   /** DOM 侧接线：滚动模式下由 binding 接管监听、探针与帧拍点；翻页模式下由 BookStage 接管进度与
    *  当前页段号探针（被「听书 / 从阅读位置起播」消费时同时恢复自动跟翻）。 */
   useEffect(() => {
-    if (isPaged) {
+    if (!isScrollView) {
       wasPagedRef.current = true
-      setReadingProbe(() => {
-        setPagedFollowYielded(false)
-        setPagedLocateTick((n) => n + 1)
-        return {
-          chapterIndex: session.currentPosition.chapterIndex,
-          paragraphIndex: pagedProbeParagraphRef.current?.() ?? 0,
-        }
-      })
-      return () => { setReadingProbe(null) }
+      if (isPaged) {
+        setReadingProbe(() => {
+          setPagedFollowYielded(false)
+          setPagedLocateTick((n) => n + 1)
+          return {
+            chapterIndex: session.currentPosition.chapterIndex,
+            paragraphIndex: pagedProbeParagraphRef.current?.() ?? 0,
+          }
+        })
+        return () => { setReadingProbe(null) }
+      }
+      setReadingProbe(null)
+      return
     }
     // 切回滚动：滚动 DOM 刚提交，先由 binding.mount 刷新真实滚动容器再落位到保存/锚点位置；
     // 否则首帧 portEl 仍为 null，会把滚动位写到 window 上、.novel-main 留在 0 导致章号倒退。
     const shouldRestore = wasPagedRef.current
     wasPagedRef.current = false
-    const anchor = shouldRestore ? modeAnchorRef.current : null
-    modeAnchorRef.current = null
+    const anchor = shouldRestore ? session.takeModeAnchor() : null
+    const scrollAnchor = anchor === null ? null : { chapterIndex: anchor.index, paragraphIndex: anchor.paragraphIndex }
     binding.mount(
       session,
-      shouldRestore ? { beforeFeed: () => { session.scrollToSavedPosition(anchor) } } : undefined,
+      shouldRestore ? { beforeFeed: () => { session.scrollToSavedPosition(scrollAnchor) } } : undefined,
     )
     return () => { binding.unmount() }
-  }, [binding, session, isPaged])
+  }, [binding, session, isScrollView, isPaged])
 
-  /** 翻页模式预取下一章：本章正文到位后静默拉取下一章，末页翻章无等待。 */
+  /** 翻页与摸鱼模式预取下一章：本章正文到位后静默拉取下一章，翻章无等待。 */
   const currentChapterContent = chapters[currentChapter] ?? null
   useEffect(() => {
-    if (!isPaged || toc === null || currentChapterContent === null) return
+    if (!sessionPaged || toc === null || currentChapterContent === null) return
     if (currentChapter + 1 < toc.length) {
       session.prefetchChapter(currentChapter + 1)
     }
-  }, [isPaged, toc, currentChapter, currentChapterContent, session])
+  }, [sessionPaged, toc, currentChapter, currentChapterContent, session])
 
   /** 翻页模式听书进度同步：
-   *  - 用户在听书条上主动拖滑杆、点上一段/上一章/下一章（非自然 +1 推进）时自动恢复跟随并校准；
-   *  - 跟随态下若听书章号与当前章不同（含已预取的下一章），立即切章并由 BookStage 对齐高亮段落。 */
+   *  - 用户在听书条上主动拖滑杆、点上一段/上一章/下一章（非自然推进）时自动恢复跟随并校准；
+   *  - 跟随态下若听书章号与当前章不同（含已预取的下一章），立即切章并由 BookStage 对齐高亮段落。
+   *  推进分类只认 `classifyFollow`（三种阅读模式共用），本视图只决定翻不翻页。 */
   useEffect(() => {
     if (!isPaged || !listen.showing) {
       lastPagedListenRef.current = null
@@ -452,13 +467,11 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
     }
     const prev = lastPagedListenRef.current
     lastPagedListenRef.current = { chapterIndex: listen.chapterIndex, paragraphIndex: listen.paragraphIndex }
-    const unchanged = prev !== null && prev.chapterIndex === listen.chapterIndex
-      && prev.paragraphIndex === listen.paragraphIndex
-    const naturalNextPara = prev !== null && prev.chapterIndex === listen.chapterIndex
-      && listen.paragraphIndex === prev.paragraphIndex + 1
-    const naturalNextChap = prev !== null && listen.chapterIndex === prev.chapterIndex + 1
-      && listen.paragraphIndex === 0
-    const explicitTtsSeek = prev !== null && !unchanged && !naturalNextPara && !naturalNextChap
+    const advance = classifyFollow(
+      prev === null ? null : { index: prev.chapterIndex, paragraphIndex: prev.paragraphIndex },
+      { index: listen.chapterIndex, paragraphIndex: listen.paragraphIndex },
+    )
+    const explicitTtsSeek = prev !== null && advance === 'explicit'
     const shouldFollow = !pagedFollowYielded || explicitTtsSeek
     if (explicitTtsSeek) {
       setPagedFollowYielded(false)
@@ -474,7 +487,7 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
   /** 播放推进时自动跟随。滚动模式由 follow-controller 驱动 session.reveal；翻页模式由上方跨章 effect +
    *  BookStage 页内同步接管，避免在会话里留下挂起的纵向 pendingReveal。 */
   useEffect(() => {
-    if (isPaged) return
+    if (!isScrollView) return
     const live = ttsPlayer.get()
     follow.onPlayback({
       active: live.active,
@@ -482,7 +495,7 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
       chapterIndex: live.chapterIndex,
       paragraphIndex: live.paragraphIndex,
     }, followBottomInset())
-  }, [isPaged, follow, listen.showing, listen.chapterIndex, listen.paragraphIndex, followBottomInset])
+  }, [isScrollView, follow, listen.showing, listen.chapterIndex, listen.paragraphIndex, followBottomInset])
 
   /** 拍点后回调：目录高亮重算（章块到货后 DOM 才可测）；精确落位归会话的 `afterRender`，视图不另记账。 */
   const afterBeat = (): void => {
@@ -491,22 +504,22 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
   /** 每次渲染后的**唯一一道门**（无条件调用）：这一帧要不要测量由绑定按会话的 DOM 版本裁，
    *  「只改了 currentChapter」这类渲染自然不拍，新加影响布局的来源也不用回来改视图。 */
   useEffect(() => {
-    if (isPaged) return
+    if (!isScrollView) return
     binding.rendered(st.domRevision, afterBeat)
   })
 
   /** 字号/行距/栏宽变化 → 排版复位：触发归视图（提交后的 effect 知道新排版落定），采点、复位算式
    *  与 miss/重采分支归会话的 `applyTypesetRelocation`。effect 只依赖三个排版量、不写 prefs。 */
   useEffect(() => {
-    const wasPaged = prevIsPagedForTypesetRef.current
-    prevIsPagedForTypesetRef.current = isPaged
-    // 模式切换不是排版变化：翻页期间与刚切回滚动的那一拍只同步指纹、不走滚动复位；
+    const wasPaged = prevSessionPagedForTypesetRef.current
+    prevSessionPagedForTypesetRef.current = sessionPaged
+    // 模式切换不是排版变化：非滚动期间与刚切回滚动的那一拍只同步指纹、不走滚动复位；
     // 切回滚动的位置由 `scrollToSavedPosition` 负责，避免两套落位互相拉扯。
-    if (isPaged || wasPaged) { typesetKeyRef.current = typesetKey; return }
+    if (sessionPaged || wasPaged) { typesetKeyRef.current = typesetKey; return }
     if (typesetKeyRef.current === typesetKey) return
     typesetKeyRef.current = typesetKey
     session.applyTypesetRelocation()
-  }, [isPaged, typesetKey, session])
+  }, [sessionPaged, typesetKey, session])
 
   const onPagedChangeChapter = useCallback((nextChapter: number): void => {
     session.requestJump(nextChapter)
@@ -516,9 +529,9 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
     session.reportPosition(currentChapter, ratio)
   }, [session, currentChapter])
 
-  const onConsumeModeAnchor = useCallback((): void => {
-    modeAnchorRef.current = null
-  }, [])
+  /** 翻页舞台的取口：章号对不上就不消费，留给滚动恢复 / 下一次模式切换。 */
+  const takeModeAnchorFor = useCallback((chapterIndex: number): number | null =>
+    session.takeModeAnchorFor(chapterIndex), [session])
 
   const shownError = error ?? exportState.error
   /** 纸与墨：条底、控件、进度槽、跟读高亮都由这几个值槽派生（规则住样式层，行内只给值）。
@@ -529,6 +542,58 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
     '--novel-paper-ink': paperInk(prefs.paperColor),
     '--novel-live-ink': paperLiveInk(prefs.paperColor),
   } as CSSProperties), [prefs.paperColor])
+  const exportPanel = sceneState.surface === 'export' ? (
+    <ExportPanel
+      draft={expDraft}
+      activePreset={matchPreset(expDraft, currentChapter, expTotal)}
+      valid={validRangeOf(expDraft, expTotal)}
+      total={expTotal}
+      running={exportState.running}
+      kb={exportState.kb}
+      totalChapters={exportState.total}
+      onFrom={(v) => setExpDraft((d) => ({ ...d, from: v }))}
+      onTo={(v) => setExpDraft((d) => ({ ...d, to: v }))}
+      onPreset={(kind) => setExpDraft(applyPreset(kind, currentChapter, expTotal))}
+      onConfirm={() => {
+        const v = validRangeOf(expDraft, expTotal)
+        if (!v.ok) return
+        exportRun.start({ from: v.from, to: v.to, total: expTotal })
+      }}
+      onClose={closeCurrent}
+      onCancel={() => exportRun.cancel()}
+      darkController={prefs.darkController}
+      hostThemed={isMoyu}
+      zIndex={CTRL_Z.panel}
+    />
+  ) : null
+  const prefsPanel = sceneState.surface === 'prefs'
+    ? <PrefsPanel zIndex={CTRL_Z.panel} onClose={closeCurrent} hostThemed={isMoyu} />
+    : null
+  const importNotesPanel = sceneState.surface === 'importNotes' && hasImportNotes
+    ? <ImportNotesPanel warnings={importNotes} onClose={closeCurrent} darkController={prefs.darkController} hostThemed={isMoyu} />
+    : null
+  const supplementPanel = sceneState.surface === 'supplement' && sceneState.note !== null
+    ? (
+      <ReaderNotes
+        bookKey={bookKey}
+        target={sceneState.note.target}
+        requestSeq={sceneState.note.seq}
+        deps={deps}
+        onNavigate={(target, role) => { takeOverReading(); scene.panelLink(target, role) }}
+        onClose={closeSurface}
+        darkController={prefs.darkController}
+      />
+    )
+    : null
+  const moyuOverlays = isMoyu ? (
+    <>
+      {sceneState.mask && <div data-novel-ctrl-mask className="novel-moyu-overlay-mask" onClick={closeCurrent} />}
+      {exportPanel !== null && <MoyuOverlayLayer onClose={closeCurrent}>{exportPanel}</MoyuOverlayLayer>}
+      {prefsPanel !== null && <MoyuOverlayLayer onClose={closeCurrent}>{prefsPanel}</MoyuOverlayLayer>}
+      {importNotesPanel !== null && <MoyuOverlayLayer onClose={closeCurrent}>{importNotesPanel}</MoyuOverlayLayer>}
+      {supplementPanel !== null && <MoyuOverlayLayer onClose={closeSurface}>{supplementPanel}</MoyuOverlayLayer>}
+    </>
+  ) : null
   return (
     <div
       data-novel-view="reader"
@@ -539,8 +604,29 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
       ].filter(Boolean).join(' ')}
       style={paper}
     >
+      {isMoyu && (
+        <MoyuStage
+          session={session}
+          sourceId={sourceId}
+          bookKey={bookKey}
+          title={title}
+          state={st}
+          prefs={prefs}
+          scene={scene}
+          sceneState={sceneState}
+          listen={listen}
+          importNotesCount={importNotes?.length ?? 0}
+          onOpenExport={openExport}
+          onListen={onListenPill}
+          onClose={closeMoyu}
+          onNavigate={onBodyNavigate}
+          onTtsError={(cause) => deps.pushError(ttsErrorMessage(t, cause))}
+          apiGet={deps.apiGet}
+          overlays={moyuOverlays}
+        />
+      )}
       {/* 偏好/导出面板遮罩：挂 reader 根容器盖满阅读区；遮罩在不在场读阅读场景的 `mask` 投影。 */}
-      {sceneState.mask && (
+      {!isMoyu && sceneState.mask && (
         <div data-novel-ctrl-mask onClick={closeCurrent}
           style={{ position: 'absolute', inset: 0, zIndex: CTRL_Z.mask }} />
       )}
@@ -605,30 +691,7 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
               : <><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M8 2.5v8m0 0L5 7.5M8 10.5l3-3M3 13h10" /></svg>{t('reader.download')}</>}
           </button>
           {/* 导出面板与 Aa／目录／注释／导入说明永不同场：互斥判据在 `reader-surfaces`，这里只摆当场面 */}
-          {sceneState.surface === 'export' && (
-            <ExportPanel
-              draft={expDraft}
-              activePreset={matchPreset(expDraft, currentChapter, expTotal)}
-              // 章数是活的：每次调用现给，草稿里不存副本——目录迟到时预设与校验一起自愈
-              valid={validRangeOf(expDraft, expTotal)}
-              total={expTotal}
-              running={exportState.running}
-              kb={exportState.kb}
-              totalChapters={exportState.total}
-              onFrom={(v) => setExpDraft((d) => ({ ...d, from: v }))}
-              onTo={(v) => setExpDraft((d) => ({ ...d, to: v }))}
-              onPreset={(kind) => setExpDraft(applyPreset(kind, currentChapter, expTotal))}
-              onConfirm={() => {
-                const v = validRangeOf(expDraft, expTotal)
-                if (!v.ok) return                                    // 校验单点：倒置/越界不发废包
-                exportRun.start({ from: v.from, to: v.to, total: expTotal })
-              }}
-              onClose={closeCurrent}
-              onCancel={() => exportRun.cancel()}
-              darkController={prefs.darkController}
-              zIndex={CTRL_Z.panel}
-            />
-          )}
+          {!isMoyu && exportPanel}
           {/* 互斥与「再点同一颗就收场」判据在 `reader-surfaces`；工具栏在遮罩之上，各面自己的钮负责收场。 */}
           <button type="button" className="novel-rdr-ctl novel-rdr-ctl-aa" aria-expanded={sceneState.surface === 'prefs'} aria-label={t('reader.settings')}
             onClick={() => { scene.toggle('prefs') }} title={t('reader.settings')}>Aa</button>
@@ -652,7 +715,7 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
             </svg>
             {t('tts.listen')}
           </button>
-          {sceneState.surface === 'prefs' && <PrefsPanel zIndex={CTRL_Z.panel} onClose={closeCurrent} />}
+          {!isMoyu && prefsPanel}
         </div>
         {/* 章进度：跨章才动；章内百分比刻意不做——那是每帧量，会让整棵阅读器每帧重渲染。 */}
         <i className="novel-rdr-trail" aria-hidden="true"
@@ -701,8 +764,7 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
             columnMode={prefs.pageColumns}
             animation={prefs.pageAnimation}
             initialRatio={session.currentPosition.chapterIndex === currentChapter ? session.currentPosition.offsetRatio : 0}
-            initialParagraph={modeAnchorRef.current?.chapterIndex === currentChapter ? modeAnchorRef.current.paragraphIndex : null}
-            onConsumeInitialParagraph={onConsumeModeAnchor}
+            takeModeAnchor={takeModeAnchorFor}
             listenParagraph={listen.chapterIndex === currentChapter ? listen.paragraphIndex : null}
             listenFollowing={listen.showing && !pagedFollowYielded}
             locateTick={pagedLocateTick}
@@ -716,7 +778,7 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
             bodyRef={bodyRef}
             probeParagraphRef={pagedProbeParagraphRef}
           />
-        ) : (
+        ) : isMoyu ? null : (
           /* 正文层：字号/行距/栏宽由 prefs 行内固定——永不接宿主 token；字色走 --novel-paper-ink */
           <div
             ref={bodyRef}
@@ -752,7 +814,7 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
           </div>
         )}
         {/* 抽屉：0 宽 sticky 槽 + absolute 本体（锚视口、不切走正文宽度）。 */}
-        {sceneState.surface === 'toc' && (
+        {!isMoyu && sceneState.surface === 'toc' && (
           <div className={prefs.darkController ? 'novel-drawer-slot novel-dark' : 'novel-drawer-slot'}>
             <div ref={drawerRef} className="novel-drawer" role="dialog" aria-label={t('reader.contents')}>
               <div className="novel-drawer-top">
@@ -838,24 +900,12 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
           </div>
         )}
         {/* 导入说明面板（本地书持久告警）：与注释面板同几何、同 z、互斥——只读，不写任何进度 */}
-        {sceneState.surface === 'importNotes' && hasImportNotes && (
-          <ImportNotesPanel warnings={importNotes} onClose={closeCurrent} darkController={prefs.darkController} />
-        )}
+        {!isMoyu && importNotesPanel}
         {/* 注释面板（脚注/附录）：面板是浮层，主阅读位置不受它影响；内链打开的关闭即回引用处 */}
-        {sceneState.surface === 'supplement' && sceneState.note !== null && (
-          <ReaderNotes
-            bookKey={bookKey}
-            target={sceneState.note.target}
-            requestSeq={sceneState.note.seq}
-            deps={deps}
-            onNavigate={(target, role) => { takeOverReading(); scene.panelLink(target, role) }}
-            onClose={closeSurface}
-            darkController={prefs.darkController}
-          />
-        )}
+        {!isMoyu && supplementPanel}
       </div>
       {/* 「从本段听」浮钮：选区归属由阅读器一处判定；按下时不撤选区（撤了按钮来不及响应就失去上下文）。 */}
-      {listenFrom.at !== null && (
+      {!isMoyu && listenFrom.at !== null && (
         <button
           type="button"
           className="novel-tts-from-here"
@@ -871,7 +921,7 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
         </button>
       )}
       {/* 听书条：**只在本会话是这本书时挂载**——它也是「从阅读位置起播」的闸门。 */}
-      {listen.showing && (
+      {!isMoyu && listen.showing && (
         <TtsBar darkController={prefs.darkController} apiGet={deps.apiGet} pushError={deps.pushError}
           onLocate={locateListen} rootRef={ttsBarRef} onPanelOpenChange={setTtsSettingsOpen} />
       )}

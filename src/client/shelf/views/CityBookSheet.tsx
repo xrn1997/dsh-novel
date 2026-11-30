@@ -12,6 +12,7 @@ import { markPanelShelfLanded } from '../panel-shelf.js'
 import { addShelfSeat } from '../shelf-action.js'
 import { navigate } from '../../app/store.js'
 import { Dialog } from '../../ui/dialog.js'
+import { firstLineOf } from '../../../shared/message.js'
 
 /**
  * 书籍详情浮层：一本**已经点名的源上的书**的落点——读这本、加入书架、跨源找这本。
@@ -215,7 +216,7 @@ function GroupRow({ group, keyword, deps }: {
           <span className="novel-city-fail-more">{t('city.cross.expandReason')}</span>
         </summary>
         <div className="novel-city-fail-msgs">
-          <span>{group.error.message}</span>
+          <span>{firstLineOf(group.error.message)}</span>
           {group.statusDetail === undefined ? null : <span>{group.statusDetail}</span>}
         </div>
       </details>

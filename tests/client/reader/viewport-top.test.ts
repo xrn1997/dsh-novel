@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { locateChapter } from '../../../src/client/reader/progress.js'
 import { currentNodeOf } from '../../../src/client/reader/reader-geometry.js'
-import { readingPositionAt } from '../../../src/client/tts/reading-position.js'
+import { readingPositionAt } from '../../../src/client/reader/reader-geometry.js'
 import { clampTopInset, crossedIndex } from '../../../src/client/reader/viewport-top.js'
 import type { ChapterAnchor } from '../../../src/client/reader/progress.js'
 

@@ -32,6 +32,7 @@ const FILE_ALLOW = new Map<string, string>([
   ['styles/tokens.ts', 'CSS 模板串里的中文全是注释，模板本身不上屏'],
   ['styles/shell.ts', 'CSS 模板串里的中文全是注释，模板本身不上屏'],
   ['styles/controls.ts', 'CSS 模板串里的中文全是注释，模板本身不上屏'],
+  ['styles/moyu.ts', 'CSS 模板串里的中文全是注释，模板本身不上屏'],
   ['styles/sources.ts', 'CSS 模板串里的中文全是注释，模板本身不上屏'],
   ['styles/search.ts', 'CSS 模板串里的中文全是注释，模板本身不上屏'],
   ['styles/reader.ts', 'CSS 模板串里的中文全是注释，模板本身不上屏'],
@@ -150,7 +151,7 @@ describe('客户端源码不许留裸中文文案', () => {
     for (const [file, reason] of FILE_ALLOW) {
       expect(reason.trim(), `文件级白名单缺理由：${file}`).not.toBe('')
       expect(existsSync(join(CLIENT, file)), `文件级白名单指向不存在的文件：${file}`).toBe(true)
-      expect(file.startsWith('views/'), `视图文件不许整份豁免，只能逐字面量放行：${file}`).toBe(false)
+      expect(/(^|\/)views\//.test(file), `视图文件不许整份豁免，只能逐字面量放行：${file}`).toBe(false)
       expect(consumedFiles.has(file), `文件级白名单没有挡住任何中文，条目已陈旧：${file}`).toBe(true)
     }
     for (const [file, entries] of LITERAL_ALLOW) {
@@ -185,3 +186,4 @@ describe('探测器自测（守卫本身也会坏）', () => {
     expect(findCjkHits(source, 'fixture.ts')).toEqual([])
   })
 })
+

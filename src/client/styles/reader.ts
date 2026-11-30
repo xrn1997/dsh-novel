@@ -348,6 +348,12 @@ export const READER_CSS = `
 .novel-rdr-seg button:hover:not(:disabled) { color: var(--novel-text); }
 .novel-rdr-seg button.on { color: var(--novel-text); font-weight: 600; }
 .novel-rdr-seg button:disabled { opacity: .45; cursor: not-allowed; }
+/* 档位标签的成熟度徽章（摸鱼档的 beta 标记）：上标小字，颜色走 token，不进 Tab 圈 */
+.novel-mode-beta {
+  vertical-align: super;
+  font-size: .58em; font-weight: 600; letter-spacing: .02em;
+  color: var(--novel-text-3);
+}
 /* 翻页动效二级胶囊 */
 .novel-reveal-down { animation: novel-reveal-down var(--novel-dur-mid) var(--novel-ease-out); }
 .novel-rdr-pills { display: flex; flex-wrap: wrap; gap: 6px; }

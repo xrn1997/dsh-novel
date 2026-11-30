@@ -8,7 +8,7 @@ import type { ClientCoreDeps } from '../../app/deps.js'
 import { findNovelNode, centerInScroller } from '../../app/util.js'
 import { ChapterBody } from './ChapterBody.js'
 import { ErrorBanner } from '../../ui/bits.js'
-import type { ChapterContent, LinkRole, ReadingTarget, SupplementTarget } from '../../views/types.js'
+import type { ChapterContent, LinkRole, ReadingTarget, SupplementTarget } from '../../../shared/wire.js'
 
 /**
  * 补充文档面板（脚注 / 附录）：只读 `localDocument`，只认 supplement 目标。面板自带浮层几何与

@@ -3,6 +3,17 @@ import { chapterTitleOrFallback, playUnitStarts, splitParagraphs } from '../../s
 import type { ChapterContent } from '../../shared/wire.js'
 import type { Translate } from '../copy/index.js'
 
+/** 复制到剪贴板：返回这次写入是否真的成功（Clipboard API 缺席或被拒 → false，由调用方如实提示）。 */
+export function copyText(text: string): Promise<boolean> {
+  const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
+  if (clipboard === undefined) return Promise.resolve(false)
+  try {
+    return clipboard.writeText(text).then(() => true, () => false)
+  } catch {
+    return Promise.resolve(false)
+  }
+}
+
 /** 盯服务端在跑作业时的回落轮询节奏（搜索面与发现面共用）：600ms 是「边抓边出」观感与
  *  不刷屏 `/novel-api` 的同一档取舍；测试可经 `JobWatchDeps.jobPollMs` 换档。 */
 export const JOB_POLL_MS = 600
@@ -93,13 +104,17 @@ export function debounce<A extends unknown[]>(
 const memory = new Map<string, string>()
 /** lib.dom 把 localStorage 声明成必然存在，无 DOM 宿主里它缺席——这是防线，不是冗余判空。 */
 const hostWindow: { localStorage?: Storage } = globalThis
-export const ls: Pick<Storage, 'getItem' | 'setItem'> = {
+export const ls: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = {
   getItem: (k) => {
     try { return hostWindow.localStorage?.getItem(k) ?? memory.get(k) ?? null } catch { return memory.get(k) ?? null }
   },
   setItem: (k, v) => {
     memory.set(k, v)
     try { hostWindow.localStorage?.setItem(k, v) } catch { /* 无 DOM：内存兜底 */ }
+  },
+  removeItem: (k) => {
+    memory.delete(k)
+    try { hostWindow.localStorage?.removeItem(k) } catch { /* 无 DOM：内存兜底 */ }
   },
 }
 

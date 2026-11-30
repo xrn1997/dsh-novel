@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { zhTranslate } from '../../../src/client/copy/index.js'
 import { CopyProvider, enTranslate } from '../../../src/client/copy/index.js'
 import { filterNavigationItems, ReaderNavigation } from '../../../src/client/reader/views/ReaderNavigation.js'
-import type { NavigationItem } from '../../../src/client/views/types.js'
+import type { NavigationItem } from '../../../src/shared/wire.js'
 import { pick } from '../../support/fixture.js'
 
 /**

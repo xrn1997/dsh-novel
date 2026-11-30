@@ -1,4 +1,5 @@
 import type { ChapterAnchor } from './progress.js'
+import type { ReadingPosition } from './reading-probe.js'
 import type { ReaderPort, VisibleNode } from './reader-session.js'
 import { listenParagraphElement } from './reader-paragraph.js'
 import {
@@ -211,4 +212,39 @@ export function currentNodeOf(
   const at = crossedIndex(nodes, (cand) => cand)
   const hit = at === -1 ? undefined : nodes[at]
   return hit === undefined ? null : { index: chapterIndex, nodeId: hit.nodeId, offsetWithinNode: -hit.start }
+}
+
+/**
+ * DOM 几何 → 阅读位置：章块按 `chapterRefs` 顺序排（洞 = 该章还没渲染），当前章按 `crossedIndex`
+ * 的覆盖项规则判（含块间空档归下一项，`ADR-0106`）；章内取同样的判据在**所有带 `data-pidx`
+ * 的起行块**上，视口还在首块之上就落首块。
+ * 洞的两种形态（`null` 与**缺席下标**）都按「该章还没渲染」跳过——对 `undefined` 调
+ * `getBoundingClientRect` 会抛，抛点又被播放层当「量不到」吞掉，位置就静默退回比例估算。
+ * 从元素上量而不是从会话状态读：`currentChapter` 是跨章读数，给不出段级位置（`data-pidx` 口径归 `ChapterBody`）。
+ */
+export function readingPositionAt(
+  blocks: readonly (Element | null)[], viewTop: number,
+): ReadingPosition | null {
+  // 章与段吃同一条判据（`client/reader/viewport-top.ts` 的 `crossedIndex`，含空档归下一项）：
+  // 本函数只负责把块矩形换成区间喂进去。缝里读数因此与进度侧同口径——不许在此另立归章例外。
+  const chapterIndex = crossedIndex(blocks, (block) => {
+    const rect = block.getBoundingClientRect()
+    return spanRelativeTo(rect.top, rect.bottom, viewTop)
+  })
+  if (chapterIndex === -1) return null
+  const block = blocks[chapterIndex]
+  if (block === null || block === undefined) return null   // crossedIndex 越过洞后落到的必是元素
+
+  // `data-pidx` 只认整数：坏值混进候选会让起段号比较整体失准，宁可当这块没有落点。
+  const marked: Array<{ pid: number; start: number; end: number }> = []
+  for (const p of block.querySelectorAll('[data-pidx]')) {
+    const raw = p.getAttribute('data-pidx')
+    const value = raw === null ? Number.NaN : Number(raw)
+    if (!Number.isInteger(value)) continue
+    const rect = p.getBoundingClientRect()
+    marked.push({ pid: value, ...spanRelativeTo(rect.top, rect.bottom, viewTop) })
+  }
+  const at = crossedIndex(marked, (item) => item)
+  const paragraphIndex = at === -1 ? 0 : (marked[at]?.pid ?? 0)
+  return { chapterIndex, paragraphIndex }
 }
