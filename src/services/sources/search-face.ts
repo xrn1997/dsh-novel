@@ -3,15 +3,12 @@ import { interpolateUrl } from '../../engine/index.js'
 import { RegexDeadlineError } from '../../engine/errors.js'
 import { guardedTest } from '../../engine/regex-guard.js'
 import type { ItemContext, SubRuleEval } from '../bridge.js'
-import { classify } from '../http/errors.js'
-import type { ErrorCategory } from '../http/errors.js'
 import { log } from '../http/log.js'
 import { isNativeSource } from './normalize.js'
 import { absUrlKeepOption, canonUrl } from '../http/request.js'
 import { resolveSearchTemplate } from './search-template.js'
 import { evalListRule, fetchListPage } from './list-page.js'
 import type { SourceRequest } from './source-request.js'
-import type { ProbeErrorCode } from '../../shared/wire.js'
 import type { NovelSource } from '../types.js'
 
 /**
@@ -20,7 +17,7 @@ import type { NovelSource } from '../types.js'
  * （probe.probeSource）是消费它的两个 adapter：前者展开字段，后者做关键词重试。
  *
  * 请求组装归 request.assembleRequest，抓取+解码归 source-request.SourceRequest.fetchText；本模块只持有搜索面特有的
- * 编排：模板解析 → 计划 → 条目求值。错误策略归调用方：抓取/解码/沙箱错误**上抛**（调用方用 searchErrorCodeOf 归类）；
+ * 编排：模板解析 → 计划 → 条目求值。错误策略归调用方：抓取/解码/沙箱错误**上抛**（调用方用 `failure.ts` 的 `searchErrorCodeOf` 归类）；
  * 规则缺失是**结果**（ok:false），因为两个 adapter 都把它当正常分支。
  */
 
@@ -68,7 +65,8 @@ export async function fetchSearchPage(
     return { ok: false, code: 'RuleMissing', message: `搜索规则缺失或形态不支持：缺 ${missing.join('、')}` }
   }
   // 模板里的 js 脚本出站也走源级外观：拿基础 fetcher 会让脚本请求绕过限速（见 source-request 的头条裁决）
-  const template = await resolveSearchTemplate(source, searchUrl, keyword, 1, request.fetcherFor(source), jsTimeoutMs)
+  const template = await resolveSearchTemplate(source, searchUrl, keyword, 1,
+    (s, opts) => request.evalFor(s, opts), jsTimeoutMs)
   const vars = { key: keyword, page: 1 }
   // 读页与发现面同一份（`list-page.ts`）：本面只多两件——JS 形态模板与详情嗅探（嗅探判要抢在列表
   // 求值之前，故这里只取抓取半段，列表规则求值挪到嗅探判之后）
@@ -127,27 +125,4 @@ function patternOf(raw: string | null, sourceName: string): RegExp | null {
     log.warn(`源「${sourceName}」的 bookUrlPattern 不是合法正则，已忽略详情页嗅探：${raw}`)
     return null
   }
-}
-
-/** 探针错误码投影：类目 → ProbeErrorCode 的表在此一处。引擎三类与抓取两类用类名；缺规则用 'RuleMissing'；其余 → 'Error' 兜底（出现即分类漏了）。 */
-const PROBE_CODE_OF: Record<ErrorCategory, string> = {
-  'rule-eval': '',                    // e.name（UnsupportedRuleError/RuleEvalError/JsSandboxError）
-  'rule-missing': 'RuleMissing',
-  fetch: '',                          // e.name（FetchError/DecodeError）
-  'not-found': 'Error',               // 搜索面不会抛缺席错——出现即意外，兜底如实
-  'bad-request': 'Error',             // 值域错是写口的事（搜索面只读）——出现即意外，兜底如实
-  'local-import': 'Error',            // 以下类目只属于本地书面/任务面/听书面，搜索面不见——兜底如实
-  'local-too-large': 'Error',
-  unavailable: 'Error',
-  'job-running': 'Error',
-  'tts-engine-missing': 'Error',
-  'tts-engine-unavailable': 'Error',
-  'tts-upstream': 'Error',
-  'tts-bad-response': 'Error',
-  other: 'Error',
-}
-
-export function searchErrorCodeOf(e: unknown): ProbeErrorCode {
-  const code = PROBE_CODE_OF[classify(e)]
-  return (code === '' ? (e instanceof Error ? e.name : 'Error') : code) as ProbeErrorCode
 }

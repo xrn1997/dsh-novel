@@ -12,7 +12,7 @@ import type { JobHost, JobOutcome } from '../jobs/job-holder.js'
  * 过程行尾缓冲挂在登记给宿主的那根线上（`HostTie`）。宿主任务面板装不下整轮结果——结果与明细仍只在这里。
  */
 
-/** 运行器契约：门面把 `searchProgressive` 包进来——持有者不认识门面。返回值一律 `unknown`：整轮结果经 `emit` 收。 */
+/** 运行器契约：门面把 `SearchRunner.run` 包进来——持有者不认识门面。返回值一律 `unknown`：整轮结果经 `emit` 收。 */
 export type SearchJobRun = (
   emit: (group: SearchGroup) => void,
   /** 协作式取消：运行器每取一个条目查一次；在途请求不撤回（已经打出去就不浪费第二次机会） */

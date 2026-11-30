@@ -7,7 +7,6 @@ import { LOCAL_SOURCE_ID, planarNavigation, resourceUrl } from '../../shared/wir
 import type {
   BookNavigation, ChapterContent, ChapterEntry, LocalImportWarning, ShelfBook,
 } from '../../shared/wire.js'
-import { chapterContentToText } from '../../shared/chapter-text.js'
 import { importEpub } from '../epub/import.js'
 import type { EpubImportData } from '../epub/import.js'
 import { warningListOf } from '../epub/findings.js'
@@ -278,11 +277,6 @@ export class LocalBooks {
       throw new LocalArtifactNotFoundError(`本地书没有第 ${index} 章（共 ${meta.chapters.length} 章）`)
     }
     return this.readDocument(bookKey, meta, chapter.documentId)
-  }
-
-  /** 章节正文（**文字面**）：图文面的文字投影——唯一实现是 shared/chapter-text 的 chapterContentToText，不写第二份。 */
-  async getChapter(bookKey: string, index: number): Promise<string> {
-    return chapterContentToText(await this.getChapterContent(bookKey, index))
   }
 
   /** 补充文档（脚注/附录）：按文档 ID 读规范化 JSON——正文流之外的东西不计章号 */

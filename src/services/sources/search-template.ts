@@ -1,9 +1,11 @@
 import { RuleEvalError } from '../../engine/index.js'
 import { isPlaceholderExpr, scanTemplateSegments } from '../../engine/index.js'
 import type { JsOutcome } from '../../engine/js-sandbox.js'
-import type { Fetcher } from '../http/fetcher.js'
-import { createSourceEval, DEFAULT_JS_BUDGET_MS } from './source-eval.js'
+import type { SourceEval } from './source-eval.js'
 import type { NovelSource } from '../types.js'
+
+/** 源求值工厂：生产是 `SourceRequest.evalFor`（fetcher 与活预算的配对），测试可给同形的假工厂。 */
+export type ScriptEvalFactory = (source: NovelSource, opts?: { jsTimeoutMs?: number }) => SourceEval
 
 /**
  * searchUrl 的 JS 形态解析（`@js:` / `<js>` 开头，沙箱求值出 URL 模板）。
@@ -18,7 +20,7 @@ import type { NovelSource } from '../types.js'
  *  占位判定是「标识符 **且** 在 vars 里或带 `||` 兜底」（`template.isPlaceholderExpr`）——
  *  jsLib 定义的全局（`{{host}}`）也走 JS 求值（每段 `{{…}}` 无例外地过沙箱）。 */
 export async function preEvaluateUrlJs(
-  source: NovelSource, template: string, key: string, page: number, fetcher: Fetcher, jsTimeoutMs?: number,
+  source: NovelSource, template: string, key: string, page: number, evalFor: ScriptEvalFactory, jsTimeoutMs?: number,
 ): Promise<string> {
   if (!template.includes('{{') || !template.includes('}}')) return template
   const vars = { key, page }
@@ -38,7 +40,7 @@ export async function preEvaluateUrlJs(
   let out = ''
   for (const part of parts) {
     if (part.kind === 'text') { out += part.text; continue }
-    const outcome = await scriptOf(source, part.expr, key, page, fetcher, `{{${part.expr}}}`.slice(0, 200), jsTimeoutMs)
+    const outcome = await scriptOf(source, part.expr, key, page, evalFor, `{{${part.expr}}}`.slice(0, 200), jsTimeoutMs)
     const v = outcome.value
     out += v.kind === 'value' ? v.text : v.kind === 'list' ? v.items.join('\n') : ''
   }
@@ -48,10 +50,10 @@ export async function preEvaluateUrlJs(
 /** searchUrl 统一解析入口：URL 模板里的 js 块先求值，再预求值 {{...}} JS 表达式
  *  （两步都可能产出 `url,{json}` 选项串——交由 assembleRequest 的 parseUrlOption 统一收口）。 */
 export async function resolveSearchTemplate(
-  source: NovelSource, template: string, key: string, page: number, fetcher: Fetcher, jsTimeoutMs?: number,
+  source: NovelSource, template: string, key: string, page: number, evalFor: ScriptEvalFactory, jsTimeoutMs?: number,
 ): Promise<string> {
-  const base = await resolveJsSearchTemplate(source, template, key, page, fetcher, jsTimeoutMs)
-  return preEvaluateUrlJs(source, base, key, page, fetcher, jsTimeoutMs)
+  const base = await resolveJsSearchTemplate(source, template, key, page, evalFor, jsTimeoutMs)
+  return preEvaluateUrlJs(source, base, key, page, evalFor, jsTimeoutMs)
 }
 
 /** URL 模板里的 js 块形态：`<js>…</js>` 闭区间可出现在**任意位置**；`@js:` 与**串首裸 `js:`**
@@ -69,7 +71,7 @@ const URL_JS_BLOCK_RE = /<js>([\s\S]*?)<\/js>|(?:@|^\s*)js:([\s\S]*)/gi
  *  0 命中。顺序也有讲究：js 块先于 `{{...}}` 预求值，故 js 代码里的 `{{…}}` 不预先插值，
  *  留在 js **产物**上再被 preEvaluateUrlJs 处理。 */
 export async function resolveJsSearchTemplate(
-  source: NovelSource, template: string, key: string, page: number, fetcher: Fetcher, jsTimeoutMs?: number,
+  source: NovelSource, template: string, key: string, page: number, evalFor: ScriptEvalFactory, jsTimeoutMs?: number,
 ): Promise<string> {
   const blocks = [...template.matchAll(URL_JS_BLOCK_RE)]
   if (blocks.length === 0) return template
@@ -79,7 +81,7 @@ export async function resolveJsSearchTemplate(
     const at = m.index
     result = spliceLiteral(result, template.slice(start, at))
     const code = nonEmpty(m[2]) ?? nonEmpty(m[1]) ?? ''
-    const outcome = await scriptOf(source, code, key, page, fetcher, m[0].slice(0, 200), jsTimeoutMs, result)
+    const outcome = await scriptOf(source, code, key, page, evalFor, m[0].slice(0, 200), jsTimeoutMs, result)
     const v = outcome.value
     result = v.kind === 'value' ? v.text : v.kind === 'list' ? v.items.join('\n') : ''
     start = at + m[0].length
@@ -109,13 +111,13 @@ function nonEmpty(v: string | undefined): string | undefined {
 // ── runScript 入参构造的单点（两处都必须走这一份，不要各拼一份 host/ctx）────────
 
 function scriptOf(
-  source: NovelSource, code: string, key: string, page: number, fetcher: Fetcher, segmentRaw: string,
+  source: NovelSource, code: string, key: string, page: number, evalFor: ScriptEvalFactory, segmentRaw: string,
   jsTimeoutMs?: number, result = '',
 ): Promise<JsOutcome> {
   // 重叠字段（baseUrl/source/vars/fetch/jsLib/jsTimeoutMs）走 source-eval 的上下文单点——
   // runScript 面独有的字段（code/key/page/header/result/loc/facet/scriptForm）在此补齐。
-  // 预算无条件交（构造器必填）：调用方没给就落服务缺省
-  return createSourceEval(fetcher, source, { jsTimeoutMs: jsTimeoutMs ?? DEFAULT_JS_BUDGET_MS })
+  // 预算按次覆盖：调用方没给就交给 evalFor 读活配置（不落静态缺省）
+  return evalFor(source, jsTimeoutMs === undefined ? undefined : { jsTimeoutMs })
     .runScript(code, {
       baseUrl: source.baseUrl,
       vars: { key, page: String(page) },

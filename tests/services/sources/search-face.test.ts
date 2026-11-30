@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createFetcher, fetchTextPage } from '../../../src/services/http/fetcher.js'
-import { fetchSearchPage, searchErrorCodeOf } from '../../../src/services/sources/search-face.js'
+import { fetchSearchPage } from '../../../src/services/sources/search-face.js'
+import { searchErrorCodeOf } from '../../../src/services/sources/failure.js'
 import { normalizeSource } from '../../../src/services/sources/normalize.js'
 import { DecodeError, FetchError } from '../../../src/services/http/errors.js'
 import { setLogSink } from '../../../src/services/http/log.js'

@@ -399,6 +399,9 @@ describe('包结构的拒绝', () => {
     await withBook('epub-spine-duplicate-path', (book) => {
       expect(book.spine).toEqual(['OEBPS/ch1.xhtml'])
       expect(pick(book.findings.filter((f) => f.code === 'epub-item-pruned'), 0).resource).toBe('OEBPS/ch1.xhtml')
+      // 包层一次交出 by-path 视图：同一路径只认先声明的 id，编排层不再重建第二份索引。
+      expect(book.manifestByPath.get('OEBPS/ch1.xhtml')?.id).toBe('ch1')
+      expect(book.archiveNames.has('OEBPS/ch1.xhtml')).toBe(true)
     })
   })
 

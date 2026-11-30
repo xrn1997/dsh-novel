@@ -1,7 +1,7 @@
 import { listContextsOf } from '../bridge.js'
 import type { ItemContext, SubRuleEval } from '../bridge.js'
 import { buildSearchRequest } from '../http/request.js'
-import { createSourceEval, DEFAULT_JS_BUDGET_MS } from './source-eval.js'
+
 import type { SourceEval } from './source-eval.js'
 import type { SourceRequest } from './source-request.js'
 import type { NovelSource } from '../types.js'
@@ -54,8 +54,8 @@ export async function fetchListPage(
   source: NovelSource, request: SourceRequest, page: ListPageRequest,
 ): Promise<ListPageFetch> {
   // 脚本出站也走源级外观：拿基础 fetcher 会让模板里的 @js 请求绕过限速（见 source-request 的头条裁决）
-  const evalr = createSourceEval(request.fetcherFor(source), source,
-    { jsTimeoutMs: page.jsTimeoutMs ?? DEFAULT_JS_BUDGET_MS })
+  const evalr = request.evalFor(source,
+    page.jsTimeoutMs === undefined ? undefined : { jsTimeoutMs: page.jsTimeoutMs })
   const plan = buildSearchRequest(page.template, page.vars, source.baseUrl,
     { trimFirstPage: page.trimFirstPage })
   const { text, landedUrl } = await request.fetchText(source, plan, {

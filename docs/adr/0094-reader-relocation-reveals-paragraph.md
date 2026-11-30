@@ -15,7 +15,7 @@ Status: accepted
 3. **精确段由一个 `reveal` 落位**：`ReaderSession.reveal` 收到章 + 段号后，等目标章 DOM 提交，再由 `ReaderPort.targetOffsetOfParagraph` 量块，按 `mode` 的 `locate` / `follow` 写一次 `scrollTop`；落点统一对齐到顶条下方的带顶，并按 `write` 走 `commit('jump')` 或 `commit('restore')`。
 4. **回阅读器 `write: false`**：这一跳只站定、不写消费位置；定位按钮与跟读 `write: true`。
 5. **定位与跟读共用同一条 reveal**：视图不再维护 `pendingLocateRef` / `followJumpRef` / 章节到货后的落位分支；目标章未载由 `reveal` 自己载，DOM 未提交由 `afterRender` 的 `settleReveal` 收口。
-6. **测量口只加一格**：`ReaderPort` 增可选的 `targetOffsetOfParagraph`，由 `client/reader/reader-geometry.ts` 实现；段落命中判据从 `client/tts/reading-position.ts` 搬到 `client/reader/reader-paragraph.ts`。
+6. **测量口只加一格**：`ReaderPort` 增可选的 `targetOffsetOfParagraph`，由 `client/reader/reader-geometry.ts` 实现；段落命中判据从听书侧的再导出搬到 `client/reader/reader-paragraph.ts`。
 7. **落位排在滚动补偿之后**：`afterRender` 先结 `settleJump`、重测锚点、结前插 / 裁章补偿，再 `settleReveal`。
 
 ## 边界

@@ -148,13 +148,25 @@ describe('probeSource（search 面）', () => {
     expect(r.ok).toBe(false)
     expect(r.error?.code).toBe('RuleMissing')
   })
-  it('首条书名为空 → RuleEvalError（首条书名为空）', async () => {
+  it('首条书名为空 → 不算一条命中，换词重试；全部词都没有书目才 broken，且报错点名装配段', async () => {
     const f = createFetcher({ fetchImpl: async () => new Response(SEARCH_HTML) })
     const r = await probeSource(src({ ruleBookName: '@css:.nope@text' }), fakeSourceRequest(f))
     expect(r.ok).toBe(false)
     expect(r.error?.code).toBe('RuleEvalError')
-    expect(r.error?.message).toMatch(/首条书名/)
-    expect(r.itemCount).toBe(2)
+    // 诊断主语：行在而装配全被拒点名 ruleBookName 一族，不许把锅甩给 ruleBookList
+    expect(r.error?.message).toMatch(/有条目行但一行都装配不成书/)
+    expect(r.error?.message).toContain('ruleBookName')
+    expect(r.error?.message).not.toContain('ruleBookList')
+    expect(r.itemCount).toBe(0)
+  })
+  it('首条书名读不出、第二条能装配 → 与搜索面同口径：按第二条判 verified', async () => {
+    const html = '<html><body><div class="b"><a href="/book/0/"></a></div>' +
+      '<div class="b"><a href="/book/1/">凡人修仙传</a><span>忘语</span></div></body></html>'
+    const f = createFetcher({ fetchImpl: async () => new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } }) })
+    const r = await probeSource(src(), fakeSourceRequest(f))
+    expect(r.ok).toBe(true)
+    expect(r.firstTitle).toBe('凡人修仙传')
+    expect(r.itemCount).toBe(1)
   })
   it('声明的 charset 解不出 → DecodeError', async () => {
     const f = createFetcher({ fetchImpl: async () => new Response(SEARCH_HTML, { headers: { 'content-type': 'text/html; charset=x-nope' } }) })

@@ -89,6 +89,10 @@ export interface EpubPackage {
   readonly title: string | null
   readonly author: string | null
   readonly manifest: ReadonlyMap<string, EpubManifestItem>
+  /** 路径 → manifest 项（同一路径被两个 id 声明时只认**先声明**的那一条）：编排层与页级查询共用这一份。 */
+  readonly manifestByPath: ReadonlyMap<string, EpubManifestItem>
+  /** 归档里实际存在的条目名：manifest 写得出路径不等于归档里真有那份文件。 */
+  readonly archiveNames: ReadonlySet<string>
   readonly spine: readonly string[]
   readonly spineItems: readonly EpubSpineItem[]
   /** 声明形态决定读不出的主序列文档（见 `assertSupported`）：编排层把它们落成空页 */
@@ -143,11 +147,16 @@ export async function readEpubPackage(archive: EpubArchive, limits: Partial<Epub
   }
 
   const { items: navigation, source: navigationSource } = await readNavigation(archive, names, opf, xmlBytes, domLimits, findings)
+  // 路径索引只建一次：同一路径被两个 id 声明时先声明者胜（与 parseSpine 的 seenPaths 同一条判据）。
+  const manifestByPath = new Map<string, EpubManifestItem>()
+  for (const item of opf.manifest.values()) if (!manifestByPath.has(item.path)) manifestByPath.set(item.path, item)
 
   return {
     title: opf.title,
     author: opf.author,
     manifest: opf.manifest,
+    manifestByPath,
+    archiveNames: names,
     spine: opf.spine,
     spineItems: opf.spineItems,
     unreadableSpineDocs: opf.unreadableSpineDocs,
@@ -332,6 +341,17 @@ function parseManifest(root: Element, opfPath: string): Map<string, EpubManifest
   return out
 }
 
+
+/** 一份 manifest 项能否作为可读 XHTML：路径缺席与媒体类型不是 XHTML 是两种拒绝理由，
+ *  parseSpine（声明级剪除）与 import.enqueue（引用级剪除）共用这一条判据。 */
+export type XhtmlRejection = 'missing-from-archive' | 'not-xhtml'
+
+export function xhtmlRejectionOf(item: EpubManifestItem, names: ReadonlySet<string>): XhtmlRejection | null {
+  if (!names.has(item.path)) return 'missing-from-archive'
+  if (item.mediaType !== XHTML_MEDIA_TYPE) return 'not-xhtml'
+  return null
+}
+
 /**
  * 阅读序列里读不出的那一条声明：剪掉这一条并留痕，不牵动整本书。一条 `itemref` 坏掉（缺 idref、指不到 manifest、
  * 指到归档里没有的文件、同一资源出现两次）说的是「这一条声明」，不是「这本书没有阅读顺序」——只有**全部**被剪光
@@ -363,10 +383,17 @@ function parseSpine(
       prune(item.path, `OPF spine 里 ${previous} 与 ${idref} 指向同一路径，后出现的一条被剪：${item.path}`)
       continue
     }
-    // manifest 写得出路径不等于归档里真有那份文档：这一条进不了阅读序列，但别的章照读
-    if (!names.has(item.path)) { prune(item.path, `OPF spine 指向归档里不存在的文档，这一条被剪：${item.path}（idref ${idref}）`); continue }
-    // 不是 XHTML 的那一条当不成阅读单元（媒体类型是包声明层面的事实，与上面的存在性校验同一层、同一口径）
-    if (item.mediaType !== XHTML_MEDIA_TYPE) { prune(item.path, `OPF spine 的这一条不是可读的 XHTML 文档（media-type=${item.mediaType}），这一条被剪：${item.path}`); continue }
+    // 「manifest 写得出路径」不等于「归档里真有」或「是 XHTML」：拒绝理由由 xhtmlRejectionOf 一次判，
+    // 后果仍按声明级半径剪这一条（别的章照读）。
+    const rejection = xhtmlRejectionOf(item, names)
+    if (rejection === 'missing-from-archive') {
+      prune(item.path, `OPF spine 指向归档里不存在的文档，这一条被剪：${item.path}（idref ${idref}）`)
+      continue
+    }
+    if (rejection === 'not-xhtml') {
+      prune(item.path, `OPF spine 的这一条不是可读的 XHTML 文档（media-type=${item.mediaType}），这一条被剪：${item.path}`)
+      continue
+    }
     seenIdrefs.add(idref)
     seenPaths.set(item.path, idref)
     const linear = attrOf(itemref, 'linear') ?? 'yes'

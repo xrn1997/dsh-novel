@@ -15,6 +15,11 @@ import { IMAGE_SAMPLES, makeEpubFixture } from '../../fixtures/epub.js'
 import { makeTempDir } from '../../temp-dir.js'
 import { must, pick } from '../../support/fixture.js'
 
+/** 文字面读：`LocalBooks` 不再单开文字出口，测试按读取面 + 唯一投影自己拼。 */
+async function textOf(lb: LocalBooks, bookKey: string, index: number): Promise<string> {
+  return chapterContentToText(await lb.getChapterContent(bookKey, index))
+}
+
 /** 落盘顶层元数据在测试侧的读面：形状主人是 `localbooks.ts` 的 `LocalEpubMeta`（未导出），
  *  这里只声明断言真正碰到的那几格，多一个字段都不放开。 */
 interface PublishedEpubMeta {
@@ -105,8 +110,8 @@ describe('LocalBooks', () => {
     expect(files.filter((f) => f.endsWith('.json'))).toHaveLength(1)
     const toc = await lb.getToc(r.bookKey)
     expect(toc.map((c) => c.name)).toEqual(['正文', '第1章 起', '第2章 续'])
-    expect(await lb.getChapter(r.bookKey, 1)).toBe('内容一')
-    expect(await lb.getChapter(r.bookKey, 2)).toBe('内容二')
+    expect(await textOf(lb, r.bookKey, 1)).toBe('内容一')
+    expect(await textOf(lb, r.bookKey, 2)).toBe('内容二')
   })
 
   it('文件名兜底标题剥末级扩展名（TXT 与 EPUB 同一条收口）', async () => {
@@ -126,12 +131,12 @@ describe('LocalBooks', () => {
     const r = await lb.import(Buffer.from(TXT, 'utf8'), '缓存.txt')
     const id = r.bookKey.slice('local:'.length)
     const metaFile = path.join(dir, 'local', `${id}.json`)
-    expect(await lb.getChapter(r.bookKey, 1)).toBe('内容一')
+    expect(await textOf(lb, r.bookKey, 1)).toBe('内容一')
     // 外部把元数据弄坏：若第二次章节读取仍解析 meta，会抛 CorruptJsonError；缓存命中则照常切片
     await fs.writeFile(metaFile, '{broken', 'utf8')
-    expect(await lb.getChapter(r.bookKey, 2)).toBe('内容二')
+    expect(await textOf(lb, r.bookKey, 2)).toBe('内容二')
     await lb.remove(r.bookKey)
-    await expect(lb.getChapter(r.bookKey, 1)).rejects.toBeInstanceOf(LocalArtifactNotFoundError)
+    await expect(textOf(lb, r.bookKey, 1)).rejects.toBeInstanceOf(LocalArtifactNotFoundError)
   })
 
   it('超限 → LocalFileTooLargeError；空文件 → LocalImportError；都不落盘（HTTP 码归分类表，错误体不携带）', async () => {
@@ -153,7 +158,7 @@ describe('LocalBooks', () => {
     const { lb } = await mk()
     const keys: string[] = []
     for (let i = 0; i < 4; i++) keys.push((await lb.import(Buffer.from(`第1章 A${i}\nA${i}`, 'utf8'), `b${i}.txt`)).bookKey)
-    expect(await lb.getChapter(pick(keys, 0), 0)).toBe('A0')
+    expect(await textOf(lb, pick(keys, 0), 0)).toBe('A0')
   })
 
   it('remove 删两文件；非法 bookKey → false', async () => {
@@ -168,16 +173,16 @@ describe('LocalBooks', () => {
   it('chapter 越界/未知 bookKey → 明确报错（宁炸不猜）', async () => {
     const { lb } = await mk()
     const r = await lb.import(Buffer.from(TXT, 'utf8'), 'x.txt')
-    await expect(lb.getChapter(r.bookKey, 99)).rejects.toThrow()
-    await expect(lb.getChapter('local:123e4567-e89b-12d3-a456-426614174000', 0)).rejects.toThrow('不存在')
+    await expect(textOf(lb, r.bookKey, 99)).rejects.toThrow()
+    await expect(textOf(lb, 'local:123e4567-e89b-12d3-a456-426614174000', 0)).rejects.toThrow('不存在')
   })
 
-  it('零内容章（两个相邻标题行）→ getChapter 返回空串，不产生负长度切片', async () => {
+  it('零内容章（两个相邻标题行）→ 文字面读返回空串，不产生负长度切片', async () => {
     const { lb } = await mk()
     const r = await lb.import(Buffer.from('第1章 一\n第2章 二\n内容', 'utf8'), 'adj.txt')
     expect(r.chapterCount).toBe(2)
-    expect(await lb.getChapter(r.bookKey, 0)).toBe('')   // 相邻标题行 → 退化 span（start>end）→ 必须为 ''
-    expect(await lb.getChapter(r.bookKey, 1)).toBe('内容')
+    expect(await textOf(lb, r.bookKey, 0)).toBe('')   // 相邻标题行 → 退化 span（start>end）→ 必须为 ''
+    expect(await textOf(lb, r.bookKey, 1)).toBe('内容')
   })
 
   it('maxImportBytes 是活值：每次导入按当前上限判（低值拒绝、调高后放行）', async () => {
@@ -220,7 +225,7 @@ describe('格式判定与 TXT 存量', () => {
   it('CRLF TXT 的文字面经同一行规约（\\r 与连续空行不留在正文里）', async () => {
     const { lb } = await mk()
     const r = await lb.import(Buffer.from('第1章 起\r\n  内容一  \r\n\r\n\r\n内容二\r\n', 'utf8'), 'crlf.txt')
-    expect(await lb.getChapter(r.bookKey, 0)).toBe('内容一\n\n内容二')
+    expect(await textOf(lb, r.bookKey, 0)).toBe('内容一\n\n内容二')
   })
 
   it('存量 TXT（无 schemaVersion 的既有元数据）重启后仍可读目录/正文/导航', async () => {
@@ -234,7 +239,7 @@ describe('格式判定与 TXT 存量', () => {
     const again = await LocalBooks.create(dir)                          // 重启：新实例读同一份落盘
     expect((await again.getToc(`local:${id}`)).map((c) => c.name)).toEqual(['第1章 起', '第2章 续'])
     expect(await again.getChapterContent(`local:${id}`, 1)).toEqual({ kind: 'text', text: '内容二' })
-    expect(await again.getChapter(`local:${id}`, 1)).toBe('内容二')
+    expect(await textOf(again, `local:${id}`, 1)).toBe('内容二')
     expect(await again.getNavigation(`local:${id}`)).toEqual({
       chapters: [
         { name: '第1章 起', url: `local:${id}#0` },
@@ -280,7 +285,7 @@ describe('格式判定与 TXT 存量', () => {
     const { lb } = await mk()
     const r = await lb.import(iconv.encode('第1章 夜\n挑灯看剑', 'gbk'), 'gbk书.TXT')
     expect(r).toMatchObject({ format: 'txt', encoding: 'gbk', title: 'gbk书' })
-    expect(await lb.getChapter(r.bookKey, 0)).toBe('挑灯看剑')
+    expect(await textOf(lb, r.bookKey, 0)).toBe('挑灯看剑')
   })
 
   it('UTF-16 文本照常按 TXT 导入（含 BOM 的非 ASCII 字节集不是 ZIP 魔数）', async () => {
@@ -288,7 +293,7 @@ describe('格式判定与 TXT 存量', () => {
     const buf = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('第1章 夜\n挑灯看剑', 'utf16le')])
     const r = await lb.import(buf, 'utf16书.TXT')
     expect(r).toMatchObject({ format: 'txt', encoding: 'utf-16le', title: 'utf16书' })
-    expect(await lb.getChapter(r.bookKey, 0)).toBe('挑灯看剑')
+    expect(await textOf(lb, r.bookKey, 0)).toBe('挑灯看剑')
   })
 
   it('导入中断（EPUB 解析失败）：本次 UUID 的临时/已发布物与元数据全清，既有书照读', async () => {
@@ -298,7 +303,7 @@ describe('格式判定与 TXT 存量', () => {
     // 才谈得上「清理」；坏根文件/坏图片那类失败发生在写盘之前，证不了清理
     await expect(lb.import(makeEpubFixture('epub3-broken-cover'), '坏.epub')).rejects.toThrow()
     expect((await fs.readdir(path.join(dir, 'local'))).sort()).toEqual([`${idOf(ok.bookKey)}.json`, `${idOf(ok.bookKey)}.txt`])
-    expect(await lb.getChapter(ok.bookKey, 1)).toBe('内容二')
+    expect(await textOf(lb, ok.bookKey, 1)).toBe('内容二')
   })
 
   it('提交标记（顶层元数据）写失败：刚发布出去的目录与原子写残留一并回收，既有书照读', async () => {
@@ -319,7 +324,7 @@ describe('格式判定与 TXT 存量', () => {
     // 目录已 rename 出去、元数据的临时文件已落盘（rename 失败时它就停在那儿）：两者都归本次 UUID，
     // 必须一起消失——只剩既有那本的两件文件即证「回收是整棵的」而不是只删元数据
     expect((await fs.readdir(path.join(dir, 'local'))).sort()).toEqual([`${idOf(keep.bookKey)}.json`, `${idOf(keep.bookKey)}.txt`])
-    expect(await lb.getChapter(keep.bookKey, 1)).toBe('内容二')
+    expect(await textOf(lb, keep.bookKey, 1)).toBe('内容二')
   })
 
   it('删除：EPUB 是整棵目录 + 元数据（含损坏备份），TXT 是两件文件——都不留残骸', async () => {
@@ -390,7 +395,7 @@ describe('EPUB 发布、重启读取与资源读口', () => {
     if (content.kind !== 'rich') throw new Error('第 0 章应是图文树')
     expect(content.documentId).toBe('d0')
     expect(chapterContentToText(content)).toContain('下一行')
-    expect(await again.getChapter(r.bookKey, 0)).toBe(chapterContentToText(content))
+    expect(await textOf(again, r.bookKey, 0)).toBe(chapterContentToText(content))
 
     const nav = await again.getNavigation(r.bookKey)
     expect(nav.chapters.map((c) => c.name)).toEqual(['第一章', '第二章'])          // 线性序列 = 进度/导出口径

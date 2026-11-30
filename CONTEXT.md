@@ -57,6 +57,9 @@ _唯一实现_: `shared/relevance.ts` 的 `relevanceOf` / `partitionByRelevance`
 一轮聚合搜索里「同一本（规范化书名 + 规范化作者）在若干家源上」的呈现轴：一本一行、逐源在下面可展开、可一次把这一本的各家逐条加架。它是**派生投影**，不是存储身份——架位凭 `bookKey`，进度不跨源搬。单位律三条身份：**条**＝一本书在一个源的那一行；**本**＝归并后的那一本；**家**＝去重后的源。
 _唯一实现_: `shared/merge-by-book.ts` 的 `mergePartitioned`（形状 `MergedBook` / `MergedSource` 与上限 `SEARCH_BOOKS_CAP` 在 `shared/wire.ts`）；`mergeBooks` 只是 convenience。 _Avoid_: 跨源合并器（书城没有跨源轴）、同书去重、作品（不用它指存储实体）。
 
+**搜索编排（search run）**:
+一轮聚合搜索的参与集收窄、UI / AI 的空集约定、分批与完成序增量、停止与取消：统一归 `SearchRunner`，门面只交源清单、单源求值 `searchOne` 与并行步。UI 面空 `sourceIds` = 未限定；AI 面缺省 = 全部 AI 候选、显式空 = 零请求。 _唯一实现_: `services/reading/search-run.ts` 的 `SearchRunner`（`plan` / `run` / `searchForAi`）。 _Avoid_: 在门面里再写批循环、在后台任务里复制收窄约定。
+
 **搜索结果页派生（search view-model）**:
 「一轮命中现场 → 轮级计数（条／本／家）、两条呈现轴的行身份与逐源回读」的唯一住址：判据在此，视图只接线与渲染。 _唯一实现_: `shared/round-summary.ts` 的 `summarizeRound`；`client/search/search-view-model.ts` 的 `deriveRound`（返回 `parts` / `summary` / `merged` 与 `groupViews` / `bookViews`）。 _Avoid_: 搜索结果状态（住 `client/search/search-job.ts`）、加架账（落架账住 `client/shelf/panel-shelf.ts` 的 `panelShelf`）。
 
@@ -121,7 +124,7 @@ _唯一实现_: `engine/js-utils.ts` 的 `textOf`（`String(v)` 的兜底口径�
 _唯一实现_: `engine/regex-guard.ts` 的 `deadlineFor`（超时抛 `RegexDeadlineError`；why 见 `ADR-0050`）。 _Avoid_: 超时（`jsTimeoutMs` 是脚本预算）、正则黑名单。
 
 **值投影（value projection）**:
-服务层把链尾 `EngineValue` 收成业务串的三种口径：单值文本位、URL 位、多值位。条目装配面只经读口消费投影——探针的 `fieldOf`、搜索面与发现面的 `listContextsOf`——不跨缝拿 `EngineValue`。
+服务层把链尾 `EngineValue` 收成业务串的三种口径：单值文本位、URL 位、多值位。条目装配面只经读口消费投影——条目装配统一走 `hitsOfContexts`（探针 / 搜索 / 发现三面同一份）、上下文清单经 `listContextsOf`——不跨缝拿 `EngineValue`。
 _唯一实现_: `services/bridge.ts` 的 `firstValue` / `firstUrlValue` / `listValue`（字段侧同名分家：`fieldOf`/`urlFieldOf` 不吞错，`auxFieldOf`/`auxUrlFieldOf` 读不出留空）。 _Avoid_: 取值规约（那是引擎层的空态裁决）。
 
 **条目装配（一条命中）**:
@@ -165,7 +168,7 @@ _唯一实现_: `engine/parse.ts` 的 `isPutOnlyRule`。
 _读写实现_: `engine/variables.ts` 的 `evalPut`/`evalGetVar`。 _Avoid_: 变量池、缓存（`cache` 是另一套按源表）。
 
 **源求值（source eval）**:
-一条书源上的**一次**脚本 / 规则求值：能力位（fetch 族 / 浏览器 / cookie / device / 源实体字段）、动态头求值、非递归与回退、脚本可见的 `book` 镜像都从这一处装配；调用方只交规则与上下文（`chapter` 原样透传）。逐面 `book` 字段集由调用方给的 shelf 上下文塑形，不在这里统一成全集。 _唯一实现_: `services/sources/source-eval.ts` 的 `createSourceEval` / `engineContextOf` / `resolveHeaders` / `bookMirrorOf`。 _Avoid_: 规则引擎、求值上下文。
+一条书源上的**一次**脚本 / 规则求值：能力位（fetch 族 / 浏览器 / cookie / device / 源实体字段）、动态头求值、非递归与回退、脚本可见的 `book` 镜像都从这一处装配；调用方只交规则与上下文（`chapter` 原样透传）。逐面 `book` 字段集由调用方给的 shelf 上下文塑形，不在这里统一成全集。**书源 fetcher 与活预算的配对只经 `SourceRequest.evalFor`**：调用方不自己选 fetcher、不自己拼预算。 _唯一实现_: 配对 `services/sources/source-request.ts` 的 `SourceRequest.evalFor`；能力面 `services/sources/source-eval.ts` 的 `createSourceEval` / `engineContextOf` / `resolveHeaders` / `bookMirrorOf`。 _Avoid_: 规则引擎、求值上下文、各面自拼 `createSourceEval(fetcherFor(...))`。
 
 **脚本可见面（script surface）**:
 `EvalContext` 的每个字段在脚本里能看到什么、以什么 init 键与全局名出现，收在一张 `Record<keyof EvalContext, …>` 清单里；宿主能力与求值层内部字段显式标 `excluded`。BOOTSTRAP 的简单全局由清单生成，book/chapter/source 的自定义物化仍留在沙箱。 _唯一实现_: `engine/script-surface.ts` 的 `SCRIPT_FIELDS` / `scriptInitOf` / `scriptGlobals`（消费点 `engine/js-sandbox.ts`）。 _Avoid_: 能力清单、白名单。
@@ -173,8 +176,12 @@ _读写实现_: `engine/variables.ts` 的 `evalPut`/`evalGetVar`。 _Avoid_: 变
 **动态请求头（headerRule）**:
 legado `header` 字段的 `@js:`/`<js>` 规则形态的内部名（与静态 JSON 形态互斥同源）。求值失败 → warn 后回退静态头，不吞请求也不炸整链。 _唯一实现_: `services/sources/normalize.ts` 的 `jsHeaderCodeOf`；`services/sources/source-eval.ts` 的 `resolveHeaders`。 _Avoid_: header 规则、动态 header。
 
+
+**失败回执（failure receipt）**:
+搜索 / 发现 / 探针失败时跨面携带的 `{code, message}`：message 保留完整段级定位，数据层不截；显示层需要一行时用 `shared/message.ts` 的 `firstLineOf`。_唯一实现_: `services/sources/failure.ts` 的 `searchErrorCodeOf` / `failureMessageOf` / `failureReceiptOf`。 _Avoid_: 各面自己拼 `{code, message}`、在数据层截首行。
+
 **探针（probe）**:
-对一个书源真发一次搜索请求，得出可用性实测结论。关键词序列第一位是源自带的校验词，其后才是通用词。 _唯一实现_: `services/sources/probe.ts`（校验词来自 `rules.probeKeyword`）。 _Avoid_: 自测、健康检查。
+对一个书源真发一次搜索请求，得出可用性实测结论。关键词序列第一位是源自带的校验词，其后才是通用词。list 形态的条目判据与搜索面同一份（`bridge.hitsOfContexts`）：空书名行不算命中，换下一个校验词；全部词都装不出书目才判 broken，`itemCount` 是装成书目的条数而不是列表行数。 _唯一实现_: `services/sources/probe.ts` 的 `probeSource`（校验词来自 `rules.probeKeyword`；info 形态交 `detailFieldsOf`）。 _Avoid_: 自测、健康检查、在探针里自己读首条标题。
 
 ### 身份与状态
 
@@ -284,10 +291,58 @@ _唯一实现_: `shared/wire.ts` 的 `ShelfProgress`；`client/reader/reader-ses
 
 **阅读位置（reading position）**:
 阅读器此刻看得见的位置：会话内存里的章 + 章内比例，以及从 DOM 几何量出的探针读数（章 + 段号）。它是**实时读数，不是落盘游标**：滚动 / 导航 / 存档恢复只修正它，提交时按 cause 决定写不写消费位置；听书起播从它换算起播段，换算不写盘。精确段落落位也读它，但走 `ReaderSession.reveal` 的段号 target，落点统一对齐到顶条下方的带顶（`ADR-0096`）。
-_唯一实现_: `client/reader/reader-session.ts` 的 `position` / `commit` / `reveal` / `settleReveal`；`client/tts/reading-position.ts` 的 `ReadingProbe` / `readingPositionAt` / `setReadingProbe`；`client/reader/progress.ts` 的 `estimateParagraphIndex`；`client/reader/reader-paragraph.ts` 的 `paragraphSlotOf` / `listenParagraphElement`。 _Avoid_: 消费位置、视口位置、听书段号。
+_唯一实现_: `client/reader/reader-session.ts` 的 `position` / `commit` / `reveal` / `settleReveal`；`client/reader/reading-probe.ts` 的 `ReadingProbe` / `setReadingProbe` / `readingProbeNow`；`client/reader/reader-geometry.ts` 的 `readingPositionAt`；`client/reader/progress.ts` 的 `estimateParagraphIndex`；`client/reader/reader-paragraph.ts` 的 `paragraphSlotOf` / `listenParagraphElement`。 _Avoid_: 消费位置、视口位置、听书段号。
+
+**模式切换锚点（mode anchor）**:
+阅读模式切换瞬间从旧模式采下的章 + 段位置：旧模式是滚动读活 DOM，是翻页读页内探针，是摸鱼则不重采（保留进入摸鱼前的锚）。会话在唯一 prefs 同步栈里采；`BookStage` 或切回滚动取走即清，章号不符不消费。
+_唯一实现_: `client/reader/reader-session.ts` 的 `subscribePrefs` / `paragraphAt` / `takeModeAnchor` / `takeModeAnchorFor`；视图读口 `client/reader/views/ReaderView.tsx` 的 `paragraphAt` / `takeModeAnchorFor`。 _Avoid_: 初始段号 prop、视图再订一次 prefs、把锚放进渲染 state。
 
 **翻页阅读（paged reading）**:
 阅读器的整章多栏切页模式：窄屏单页、宽屏双页，点击 / 键盘 / 滚轮 / 触摸翻页，跨章落位与按页位写进度（`ADR-0101`）。正文一次进多栏轨道、不复制 DOM；章内锚点不精确落位。 _唯一实现_: `client/reader/reader-pagination.ts` 的 `computeSpreadLayout` / `computePageCount` / `spreadForRatio` / `ratioForSpread` / `classifyClickZone` / `firstParagraphInSpread`；舞台 `client/reader/views/BookStage.tsx`；会话 `client/reader/reader-session.ts` 的 `setPaged` / `reportPosition` / `prefetchChapter` / `scrollToSavedPosition`；视图 `client/reader/views/ReaderView.tsx` 的 `isPaged` / `takeOverReading`。 _Avoid_: 分页器、PDF / 固定版式阅读（不接）。
+
+**摸鱼模式（moyu mode）**:
+阅读器的第三种正式阅读方式：用宿主色「对话流 / 轨迹 + 文件侧栏」舞台呈现正文，视觉模式与底层会话推进方式分开。`scroll` 挂滚动绑定；`page` 与 `moyu` 都让 `ReaderSession.setPaged(true)`，但只有 `page` 挂 `BookStage`。摸鱼舞台内部的流式揭示与滚动不改消费位置，切章一律走 `requestJump` 落盘——翻章入口是**文件树行**（文件坞是伪装目录：点章节文件＝跳到该章，窄屏跳完收起坞）、轮尾「下一章」按钮、`ArrowLeft` / `ArrowRight` 快捷键与 `+` 菜单显式打开的章节跳转/阅读指令；`+` 添加菜单与对话流读取行的 fileLink 开的是只读文档预览 tab、不切章。正文只用宿主原生 Markdown 原语（段落、对话引用块 `<blockquote>`、连续短句列表 `<ul>`、分隔线 `<hr>` 与首句加粗 `<strong>`）做确定性分组，绝不增改原书文字。输入框本身是「工作区会话草稿」，进入摸鱼后提前绑定目标工作区的空白宿主会话，文字、附件、命令与引用都走宿主输入管线，发送成功后精确打开同一会话并交接给宿主（见「工作区会话草稿」）。`lastNormalMode` 记录进入前的常规方式，`Alt+M` 与最底层 `Esc` 往返。舞台只覆盖插件主内容区，不绘制或修改宿主左栏；阅读浮层仍归 `ReaderScene`，由 `ReaderView` 唯一渲染。
+_唯一实现_: `client/app/store.ts` 的 `ReadingMode` / `Prefs.lastNormalMode` / `moyuStyle` / `moyuReveal`；`client/moyu/stream.ts` 的 `formatMoyuBodyNodes` / `chapterFileName`；`client/moyu/views/MoyuStage.tsx` 的 `submitComposer` / `turns`；`client/reader/views/ReaderView.tsx` 的 `isScrollView` / `isPaged` / `isMoyu` / `sessionPaged`。 _Avoid_: 独立于阅读方式的伪装开关、第二套进度通道、宿主左侧栏仿制品、伪造字词。
+
+**摸鱼揭示台账（moyu reveal memory）**:
+按书 × 章记「这一章揭示过没有、上次多少秒」的模块级台账：揭示只在该书该章的第一次呈现时发生——`Alt+M` 进出摸鱼台、回看已读章都直接满篇，不再从章首重流。台账不存正文、不存读到哪，也不落盘（插件重载即清空）。
+_唯一实现_: `client/moyu/reveal.ts` 的 `moyuRevealMemoryOf` / `isMoyuRevealed` / `markMoyuRevealed` / `moyuRevealSecondsOf`；`client/moyu/views/MoyuStage.tsx` 的 `completeReveal`。 _Avoid_: 把揭示进度存进偏好、把台账当阅读进度、用组件状态记「哪章读过」。
+
+**文档预览 tab（moyu document preview tab）**:
+摸鱼文件坞的文档面：README.md、章节文件与根目录布景文件（`.gitignore` / `CHANGELOG.md` / `package.json` / `tsconfig.json`）各开一枚预览 tab，chip 照宿主标签条的 chip 形制（超长渐隐、每枚自带 ×、相邻槽发丝线）；README 与 `CHANGELOG.md` 走真 Markdown 渲染，章节文件与布景 JSON / 纯文本走带行号的代码视图（含粘性语言工具栏与语言标记、复制与自动换行开关，也可切回纯文本）。头栏按宿主预览帧形态提供 `PathLabel`、预览方式切换、换行、在阅读器打开（只有章节 tab 有这一格：打开该章并离开摸鱼台；README / 布景文件没有可打开的章）与切换文件树按钮。关闭语义：预览 tab 的 ×＝关该 tab（激活回「文件」tab），「文件」tab 的 ×＝收起文件坞，坞条「＋」＝打开菜单（「打开文件…」快速打开 / README / 当前章文件），预览 tab 右键＝关闭 / 关闭其他 / 复制路径、中键＝关该 tab；「已打开」分区列全部预览 tab。对话流读取行的 fileLink、快速打开与右键菜单的「以预览打开」都落到同一套 tab；文件树行的主点击是跳章（`ADR-0110`）。
+_唯一实现_: `client/moyu/views/moyu-preview.tsx` 的 `MoyuPreviewPane` / `MoyuMarkdownView` / `PathLabel`；`client/moyu/markdown.ts` 的 `parseMoyuMarkdown` / `moyuReadmeMarkdown`；`client/moyu/project-files.ts` 的 `MOYU_PROJECT_FILES` / `moyuProjectFileContent` / `moyuProjectFileOf`；`client/moyu/views/MoyuStage.tsx` 的 `PreviewTab` / `openPreviewTab` / `closePreviewTab` / `previewTabIdOf` / `moyuPointMenuPlacementOf`。 _Avoid_: 居中模态 README 卡回流、预览即切章、第二套 chip 宽度标度、布景文件当书内容。
+
+**摸鱼快速打开（moyu quick open）**:
+文件坞 `＋` 菜单的第一项：贴坞宽落在标签条下方的过滤面板，名单是 README、根目录布景文件与全部章节；输入同时匹配伪文件名与目录里的章名，↑↓ 选择、Enter 开预览 tab、Esc 收起。面板本身不做读取，打开动作与右键「以预览打开」共用同一套预览 tab。
+_唯一实现_: `client/moyu/views/MoyuStage.tsx` 的 `QuickEntry` / `quickEntries` / `openQuickEntry`。 _Avoid_: 第二套文件索引、劫持 `/` 或 `@` 的输入建议。
+
+**布景文件（moyu project files）**:
+伪装工作区根目录里不是书内容的静态文件（`.gitignore` / `CHANGELOG.md` / `package.json` / `tsconfig.json`），只为让文件树与预览像一个真工程；内容全部是静态假数据，可走同一套预览 tab。它们不是章节、不参与阅读进度与搜索正文。
+_唯一实现_: `client/moyu/project-files.ts` 的 `MOYU_PROJECT_FILES` / `moyuProjectFileContent` / `moyuProjectFileOf`。 _Avoid_: 把布景文件接进章节索引、读写工作区、把假文件当书内容。
+
+**轨迹台账（moyu trajectory ledger）**:
+摸鱼「轨迹」视图的宿主三段式事件分析面：工具栏（时长比例开关 + ⊞/⊟ 轮次 / 调用折叠 + 右置搜索框）→ 三泳道时间线（输入 / 模型 / 工具三道，支持点击跳行、拖选时间范围高亮与搜索高亮）→ 满幅双列事件表（`event` 列 + `content` 列，轮分隔与左上角 `第 N 轮` 徽章，蓝/紫/琥珀三色事件标签，等宽工具 `read_file` 预览）+ 右侧内联分栏检视器（`概述 / 预览 / 原始内容` 或 `概述 / 参数 / 结果 / 计时`，含「在阅读器打开」）。指标由真阅读数据映射（字数→~tok、段数与字数→结果摘要、揭示耗时→时长与时间线宽度）。
+_唯一实现_: `client/moyu/views/moyu-trajectory.tsx` 的 `MoyuTrajectory`；`client/moyu/metrics.ts`。 _Avoid_: 废弃的粘性轮次头、表内四列数字指标栏、独立模态弹窗检视器。
+
+**摸鱼假时钟（moyu fake clock）**:
+摸鱼台上一切**假数据**时刻读数的唯一来源：首轮落在当天 09:30、每轮＝上轮时刻＋真实阅读间隔、跨日才带日期——绝不用系统真钟直出时刻（防「凌晨摸鱼」从时间戳泄底）。轮尾尾注是消息时刻（提示 + 揭示耗时），用户行时刻常显；系统时钟只在取锚日时读一次。
+_唯一实现_: `client/moyu/clock.ts` 的 `MoyuClock` / `MOYU_CLOCK_ANCHOR_MINUTES` / `formatMessageClock`。 _Avoid_: 屏幕上出现墙钟直出的时刻、第二条假时间线。
+
+**摸鱼统计读数（moyu stats readings）**:
+统计坞与轨迹指标的折算口径（估算、带波浪号、随阅读量走、不随墙钟走）：tok＝中文字数×~0.65、缓存命中按章序 45%→75% 小步增长、吞吐＝tok÷本章揭示真实耗时、错误码按真实错误原因映射成五档芯片；换算只住一处，表面只取成品。
+_唯一实现_: `client/moyu/metrics.ts` 的 `tokOf` / `cacheHitPercentOf` / `tokensPerSecondOf` / `errorCodeOf`。 _Avoid_: 各表面自己折算、把估算摆成精确读数。
+
+**工作区会话草稿（workspace session draft）**:
+摸鱼输入卡上方的工作区选择行（`.novel-moyu-workspace-row`）与隐藏宿主会话租约的组合：工作区选项由宿主 `workspaces.list` 投影，选择持久化到 localStorage；点选工作区只记录目标、不切屏。进入摸鱼后经 `uiWorkspace.connectWorkspace` 创建/复用空白会话并由 `sessions.retain` 取得独立引用，文字、附件、phase、claim 与引用 occurrence 都以 `conversation.input` 为唯一主人；附件经 `conversation.createDrafts` 注册，上传、序列化、提交与失败保留归宿主。用户提交且宿主清空草稿后才 `uiWorkspace.openSession` 精确导航到同一会话；离开摸鱼保留租约，插件收口、服务退场或工作区失效时释放。目标空白会话已有非空草稿或附件时拒绝接管；有内容时禁止跨工作区切换。`+` 合并宿主 command source、文件行与小说专属动作，`/`、`@` 与 popup 复用宿主控制器。三枚**会话参数** chip（模式＝Agent 预设、访问模式＝宿主权限预设、模型＝提供商路由＋推理等级）的目录来自宿主 `remote.agentPresets` / `remote.permissionPresets` / `remote.session.modelCatalog`，显式选择在首条消息前应用，缺省沿用宿主缺省（`ADR-0112`）。
+_唯一实现_: `client/moyu/draft.ts` 的 `MoyuDraftSnapshot` / `bindMoyuDraft` / `setMoyuDraftText` / `addMoyuDraftFiles` / `submitMoyuDraft` / `watchMoyuDraftLifecycle`；宿主窄口与枚举住 `client/moyu/host.ts` 的 `MoyuHostPort` / `moyuWorkspaceStore` / `bindMoyuWorkspace` / `refreshMoyuWorkspaces`；坐标适配住 `client/moyu/input.ts` 的 `clipboardEditBetween` / `clipboardSpanToDetect`；草稿 token 的区间与切段住 `client/moyu/tokens.ts` 的 `moyuDraftTokens` / `moyuDraftSegments`；三份目录的读取、形状解析与显示名解析住 `client/moyu/choices.ts` 的 `loadMoyuLaunchCatalog` / `presetText` / `permissionText` / `defaultModelRoute`；命令与模型呈现在 `client/moyu/views/moyu-command-menu.tsx` 的 `MoyuCommandMenu` 与 `client/moyu/views/moyu-model-select.tsx` 的 `MoyuModelSelect`；视图接线在 `client/moyu/views/MoyuStage.tsx` 的 `selectWorkspace` / `submitComposer`。 _Avoid_: 在输入框里用 Enter 假翻章、第二套附件上传或命令目录、未选工作区静默丢草稿、把会话参数当阅读偏好持久化、发送时重新建会话导致附件与命令上下文丢失。
+
+**摸鱼输入镜面层（moyu input mirror）**:
+摸鱼输入卡里与 textarea 同字体、同内边距、同换行规则的 `aria-hidden` 文字层：草稿里 token 的颜色由它画，textarea 自己的字透明、只留光标与选区；输入法组合期间整层撤下、退回普通 textarea，组合串才不会看不见。它不改正文——宿主读到的草稿仍是 textarea 那一份。
+_唯一实现_: `client/moyu/views/MoyuStage.tsx` 的 `draftSegments` 渲染与 `client/styles/moyu.ts` 的 `.novel-moyu-input-mirror`。 _Avoid_: 把镜面层当第二份草稿状态、在镜面层上接受指针或选择、用 contenteditable 换掉 textarea。
+
+**摸鱼热词表（moyu lexicon）**:
+宿主输入触发器按会话聚合的 `/` 与 `@` 名单：草稿里裸 `@名称`、`/名称` 要不要按引用着色只认这份名单；带分隔符或扩展名的 `@路径` 不查名单，语法即可认。名单缺席时只剩路径那一路，与宿主拿空表的结果相同。
+_唯一实现_: `client/moyu/draft.ts` 的 `MoyuDraftSnapshot.lexicon`（经 `MoyuHostPort.inputTriggers` 的 `sessionOf` 读宿主公开的会话侧控制器）+ `client/moyu/tokens.ts` 的 `scanMoyuPlainTokens`。 _Avoid_: 插件自己维护命令/技能名单、把热词表缓存成第二份草稿状态。
 
 **页位比例（page-position ratio）**:
 翻页模式写进 `progress.offsetRatio` 的章内进度：当前屏在整章多栏轨道中的位置比例；与滚动模式共用同一个字段，但口径是页位而非文本比例，切模式时只做近似换算。 _唯一实现_: `client/reader/reader-pagination.ts` 的 `ratioForSpread` / `spreadForRatio`；`client/reader/views/ReaderView.tsx` 的 `onPagedReportRatio`。 _Avoid_: 阅读位置、文本进度；共用 `offsetRatio` 时要先说清是哪一种口径。
@@ -380,8 +435,12 @@ _唯一实现_: `client/tts/listen-readout.ts` 的 `listenFaceOf` / `isPlayBusy`
 _唯一实现_: `client/reader/views/ChapterBody.tsx` 的 `listenParagraph`（命中判据 `client/reader/reader-paragraph.ts` 的 `paragraphSlotOf` / `listenParagraphElement`）。 _Avoid_: 把高亮当位置写入口、让高亮负责滚动。
 
 **跟读跟随（listen-along follow）**:
-阅读器里听本书时，播放推进到新段 / 新章会把视口带到当前段：起播首拍、跨章、回退、拖动滑杆这类显式跳转一律把目标顶对齐到带顶；同一章的自然推进只在目标成为当前可见的最后一段、且落在带的下半部时翻页。读者手动滚动或点目录 / 内链 / 返回原处后让位，按听书条的「定位到正在念的段」重新接上并顶对齐（`ADR-0096`）。
-_唯一实现_: `client/tts/follow-controller.ts` 的 `createFollowController` / `onPlayback` / `onLocate` / `onUserIntent` / `onRelocation`；视图接线 `client/reader/views/ReaderView.tsx` 的 `takeOverReading` / `locateListen` / `followBottomInset`；落位 `client/reader/reader-session.ts` 的 `reveal` / `settleReveal`；用户意图装线 `client/reader/reader-binding.ts`；接管时撤销在途落位 `client/reader/reader-session.ts` 的 `cancelJump`。 _Avoid_: 无让位的自动跟随、逐段无条件滚动 / 居中、新增「跟随」开关、把跟随写进高亮。
+阅读器里听本书时，播放推进到新段 / 新章会把视口带到当前段：起播首拍、跨章、回退、拖动滑杆这类显式跳转一律把目标顶对齐到带顶；同一章的自然推进只在目标成为当前可见的最后一段、且落在带的下半部时翻页。读者手动滚动、点目录 / 内链 / 返回原处、翻页或摸鱼跳章后让位；摸鱼在「定位到正在念的段」或「从阅读位置起播」时重新接上（`ADR-0096` / `ADR-0115`）。
+_唯一实现_: `client/tts/follow-controller.ts` 的 `createFollowController` / `onPlayback` / `onLocate` / `onUserIntent` / `onRelocation`；推进分类 `client/tts/follow-controller.ts` 的 `classifyFollow`；视图接线 `client/reader/views/ReaderView.tsx` 的 `takeOverReading` / `locateListen` / `followBottomInset` 与 `client/moyu/views/MoyuStage.tsx` 的 `locateLiveParagraph`；落位 `client/reader/reader-session.ts` 的 `reveal` / `settleReveal`；用户意图装线 `client/reader/reader-binding.ts`；接管时撤销在途落位 `client/reader/reader-session.ts` 的 `cancelJump`。 _Avoid_: 无让位的自动跟随、逐段无条件滚动 / 居中、新增「跟随」开关、把跟随写进高亮。
+
+**推进分类（follow advance）**:
+一次播放推进相对上一拍的关系：同一段 / 同章下一段 / 下一章开头 / 其余显式跳转。三种阅读模式共用这一条事实；滚动只把同章下一段当自然推进，翻页与摸鱼把下一章开头也算自然推进，各自只决定 actuation。
+_唯一实现_: `client/tts/follow-controller.ts` 的 `classifyFollow` / `FollowAdvance`。 _Avoid_: 各视图各写 lastXxx 判定、把分类与视口动作混在一起。
 
 **听书迷你条（listening mini bar）**:
 宿主 `shell.overlay` 常驻层上的两个完整听书浮窗形态：缺省是身份胶囊（进度环 + 书名 + 段号 + 章内进度细线），展开是能读整段的边栏。位置与尺寸自由：现场记块中心与展开态宽高，松手时离可达区边够近的边才贴齐（可达区 = 视口减窗控带，见「窗控带与安全顶」），尺寸呈现时夹取不回写（`ADR-0100` / `ADR-0080`）。落位样式与 `side` / `flush` 由 `miniBarLayout` 一次给全；没有半隐或抽屉形态。在场判据 = 会话在 ∧ 阅读器在场书键集合里没有会话本书。
@@ -467,3 +526,4 @@ _唯一实现_: `services/http/log.ts` 的 `log` / `setLogSink`。 _Avoid_: 逐�
 **任务过程行（job progress tail）**:
 宿主 job 输出面的**偏移可读**缓冲：有界、只装过程行，每个读者各持字节游标；整轮结果与业务明细归各持有者的快照读面。
 _唯一实现_: `services/jobs/job-tail.ts` 的 `JobTail`（缓冲、上限与 `readFrom`）；`services/jobs/job-holder.ts` 的 `HostTie`（接成宿主 `JobSpec.output` 的拉源）。 _Avoid_: 把整轮结果塞进 job_output、把过程行当业务快照、hooks 上的 readOutput 输出面。
+

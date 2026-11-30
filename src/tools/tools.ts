@@ -158,7 +158,7 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
     execute: async (args: { keyword: string; sourceIds?: string[] }, exec) => {
       const { eligible, groups: round } = await service.searchForAi(args.keyword, {
         ...(args.sourceIds === undefined ? {} : { sourceIds: args.sourceIds }),
-        // 取消贯通到抓取层（webView 导航没有取消面）；停止语义归 ReadingService.searchProgressive。
+        // 取消贯通到抓取层（webView 导航没有取消面）；停止语义归聚合搜索的 SearchRunner.run（ADR-0122）。
         signal: exec.signal,
       })
       // 与界面同一份轮级汇总与归并（`shared/round-summary.ts` 单点分区、`shared/merge-by-book.ts`

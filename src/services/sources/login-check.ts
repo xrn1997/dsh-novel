@@ -2,7 +2,7 @@ import { responseOf } from '../../engine/host-object.js'
 import { cookiesOf } from '../engine-fetch.js'
 import { decodeBody } from '../http/fetcher.js'
 import type { FetchedPage, Fetcher } from '../http/fetcher.js'
-import { createSourceEval, DEFAULT_JS_BUDGET_MS } from './source-eval.js'
+import { createSourceEval } from './source-eval.js'
 import type { NovelSource } from '../types.js'
 
 type FetchInit = Parameters<Fetcher['fetchPage']>[1]
@@ -27,15 +27,14 @@ export async function applyLoginCheck(
   fetcher: Fetcher,
   source: NovelSource,
   page: FetchedPage,
-  init?: FetchInit,
-  opts?: { jsTimeoutMs?: number },
+  init: FetchInit | undefined,
+  jsTimeoutMs: number,
 ): Promise<FetchedPage> {
   const code = loginCheckOf(source)
   if (code === '') return page
   // 与读面同一个声明优先级：URL 选项 charset 可能只在这里（响应头没 charset）
   const body = decodeBody(page, init?.declaredCharset)
-  const outcome = await createSourceEval(fetcher, source,
-    { jsTimeoutMs: opts?.jsTimeoutMs ?? DEFAULT_JS_BUDGET_MS }).runScript(code, {
+  const outcome = await createSourceEval(fetcher, source, { jsTimeoutMs }).runScript(code, {
     baseUrl: page.finalUrl,
     facet: 'rule',
     resultHost: responseOf({
@@ -95,7 +94,7 @@ export async function applyLoginCheck(
       return fetcher.fetchPage(resolveRetryUrl(p.url, page.finalUrl), next)
     }
   }
-  if (/^https?:\/\//i.test(text) || text.startsWith('/') || text.startsWith('../') || text.startsWith('../../')) {
+  if (/^https?:\/\//i.test(text) || text.startsWith('/') || text.startsWith('./') || text.startsWith('../')) {
     return fetcher.fetchPage(resolveRetryUrl(text, page.finalUrl), init)
   }
   return page

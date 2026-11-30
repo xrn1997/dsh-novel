@@ -237,7 +237,7 @@ export function isXPathForm(rule: string): boolean {
   const raw = rule.trim()
   if (/^@?xpath:/i.test(raw)) return true
   if (raw.includes('{{') || raw.includes('{$')) return false
-  return raw.startsWith('//') || raw.startsWith('./') || raw.startsWith('/')
+  return raw.startsWith('//') || raw.startsWith('.//') || raw.startsWith('/')
 }
 
 export interface VarExpr {

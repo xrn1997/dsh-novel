@@ -30,10 +30,19 @@ const fakeFetcher = (seen: string[]): Fetcher => ({
   },
 })
 
+/** 测试预算：生产由源请求缝交活配置值。 */
+const JS_BUDGET_MS = 1000
+function apply(
+  fetcher: Fetcher, source: NovelSource, page: FetchedPage,
+  init?: Parameters<typeof applyLoginCheck>[3],
+): ReturnType<typeof applyLoginCheck> {
+  return applyLoginCheck(fetcher, source, page, init, JS_BUDGET_MS)
+}
+
 describe('loginCheckJs', () => {
   it('binds result as a ResponseHost and keeps the page when the script returns it', async () => {
     const seen: string[] = []
-    const out = await applyLoginCheck(
+    const out = await apply(
       fakeFetcher(seen), source('if (result.code() !== 200) throw new Error("bad"); result;'), page(),
     )
     expect(out.raw.toString()).toBe('BODY')
@@ -41,7 +50,7 @@ describe('loginCheckJs', () => {
   })
 
   it('result.cookies() exposes Set-Cookie pairs from the page', async () => {
-    const out = await applyLoginCheck(
+    const out = await apply(
       fakeFetcher([]),
       source('if (result.cookies().get("sid") !== "abc") throw new Error("missing cookie"); result;'),
       page({ setCookie: ['sid=abc; Path=/', 'theme=dark; Path=/'] }),
@@ -51,7 +60,7 @@ describe('loginCheckJs', () => {
 
   it('refetches once when the script returns a URL string', async () => {
     const seen: string[] = []
-    const out = await applyLoginCheck(
+    const out = await apply(
       fakeFetcher(seen), source('return "https://b.test/y"'), page(),
     )
     expect(seen).toEqual(['https://b.test/y'])
@@ -61,13 +70,13 @@ describe('loginCheckJs', () => {
 
   it('resolves a relative retry URL against the landed page', async () => {
     const seen: string[] = []
-    const out = await applyLoginCheck(fakeFetcher(seen), source('return "/login"'), page())
+    const out = await apply(fakeFetcher(seen), source('return "/login"'), page())
     expect(seen).toEqual(['https://a.test/login'])
     expect(out.finalUrl).toBe('https://a.test/login')
   })
 
   it('header-only replacement keeps the original bytes and charset', async () => {
-    const out = await applyLoginCheck(
+    const out = await apply(
       fakeFetcher([]),
       source('return { __host: "response", __data: Object.assign({}, result.__data, { headers: { "x-new": "1" } }) }'),
       page({ charset: 'gbk' }),
@@ -86,7 +95,7 @@ describe('loginCheckJs', () => {
         return page({ raw: Buffer.from('REFETCHED'), finalUrl: url })
       },
     }
-    const out = await applyLoginCheck(
+    const out = await apply(
       fetcher,
       source('return { url: "/login", method: "POST", headers: { "X-A": "1" }, body: "b" }'),
       page(),
@@ -98,7 +107,7 @@ describe('loginCheckJs', () => {
 
   it('decodes the original page with the URL option charset (no Content-Type charset)', async () => {
     const raw = Buffer.from([0xd6, 0xd0, 0xce, 0xc4])   // GBK「中文」
-    const out = await applyLoginCheck(
+    const out = await apply(
       fakeFetcher([]),
       source('if (result.body() !== "中文") throw new Error("bad decode"); result;'),
       page({ raw, charset: undefined, contentType: 'text/html' }),
@@ -109,7 +118,7 @@ describe('loginCheckJs', () => {
 
   it('marks a replacement as UTF-8 so a declared GBK charset cannot mojibake it', async () => {
     const seen: string[] = []
-    const out = await applyLoginCheck(
+    const out = await apply(
       fakeFetcher(seen),
       source('return new Packages.io.legado.app.help.http.StrResponse(result.url(), "替换正文")'),
       page({ charset: 'gbk' }),
@@ -122,14 +131,14 @@ describe('loginCheckJs', () => {
 
   it('keeps the page when the script returns nothing', async () => {
     const seen: string[] = []
-    const out = await applyLoginCheck(fakeFetcher(seen), source('if (result.body() === "BODY") { var x = 1 }'), page())
+    const out = await apply(fakeFetcher(seen), source('if (result.body() === "BODY") { var x = 1 }'), page())
     expect(out.raw.toString()).toBe('BODY')
     expect(seen).toEqual([])
   })
 
   it('accepts a Packages StrResponse as the replacement response', async () => {
     const seen: string[] = []
-    const out = await applyLoginCheck(
+    const out = await apply(
       fakeFetcher(seen),
       source('return new Packages.io.legado.app.help.http.StrResponse(result.url(), "DECRYPTED")'),
       page(),

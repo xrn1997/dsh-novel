@@ -1217,7 +1217,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   }
 
   // 听书读数全走 listen-readout 的成品：摸鱼台只留控制钮、语速 / 定时读数与只读进度线，
-  // 段读数与段滑杆不在这一面。
+  // 段读数与段滑杆不在这一面（ADR-0125）。
   const listenFace = listenFaceOf(tts)
   const listenTimer = useTimerReadout(tts, t)
   const listenSources = useTtsSources(listenPanelOpen, apiGet, (message: string) => onTtsError(new Error(message)))

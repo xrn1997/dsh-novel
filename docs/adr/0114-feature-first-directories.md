@@ -16,7 +16,7 @@ Status: accepted
 
 - 只搬文件与路径锚点：不改行为、不改公开面（`src/index.ts`、`src/client/index.tsx`、`shared/wire.ts` 路径不变），不改打包产物形状（`lib/` 仍是那两个入口）。
 - 文档与注释里点名的路径同批改（`docs/adr/**`、`CONTEXT.md`、`docs/architecture.md`、`docs/ui-spec.md`、代码注释），由 `tests/docs-liveness.test.ts` 把住。
-- 巨型文件的拆分（`views/MoyuStage` 拆舞台 / 输入卡 / 文件坞、`styles/moyu` 拆分段）是**另一件事**：那动的是行为边界，搬家不夹带它；拆分另开篇目。
+- 巨型文件的拆分（`views/MoyuStage` 拆舞台 / 输入卡 / 文件坞、`styles/moyu` 拆分段）是**另一件事**：那动的是行为边界，搬家不夹带它；拆分另开篇目（`ADR-0124` 是第一步）。
 
 ## 被否方案
 

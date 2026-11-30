@@ -8,6 +8,7 @@ import { parseConcurrentRate, RateLimiter } from '../http/rate-limit.js'
 import { assembleRequest, fetchInitOf } from '../http/request.js'
 import type { RequestPlan } from '../http/request.js'
 import { createSourceEval } from './source-eval.js'
+import type { SourceEval } from './source-eval.js'
 import type { NovelSource } from '../types.js'
 import type { WebViewCookie, WebViewOptions, WebViewPage, WebViewRuntime } from '../http/webview.js'
 
@@ -45,6 +46,9 @@ export interface ReadFetchOptions {
 }
 export interface SourceRequest {
   fetcherFor(source: NovelSource): ScriptEvalSurface
+  /** 书源求值面：源级 fetcher 与活预算的**唯一配对**。调用方只交源；`jsTimeoutMs` 仅按次覆盖，
+   *  缺席即读当前配置。新面不该自己拼 `createSourceEval(request.fetcherFor(source), …)`。 */
+  evalFor(source: NovelSource, opts?: { jsTimeoutMs?: number }): SourceEval
   fetchText(source: NovelSource, plan: RequestPlan, opts?: ReadFetchOptions): Promise<{ text: string; landedUrl: string }>
   fetchPage(source: NovelSource, plan: RequestPlan, opts?: ReadFetchOptions): Promise<Page>
 }
@@ -161,7 +165,7 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
         if (loginCheckOf(source) === '') return raw.fetchPage(url, init)
         // loginCheck 的需求方正是 Cloudflare 403/503 拦截页：先放行最终错误页给它看正文；脚本没替换时这里补回守门错误。
         const page = await raw.fetchPage(url, { ...init, allowError: true })
-        const checked = await applyLoginCheck(raw, source, page, init, { jsTimeoutMs: deps.jsTimeoutMs() })
+        const checked = await applyLoginCheck(raw, source, page, init, deps.jsTimeoutMs())
         if (checked === page && page.status >= 400 && init?.manual !== true) {
           throw new FetchError(`请求失败 ${page.status}: ${url}`, { url, status: page.status })
         }
@@ -206,10 +210,16 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
     }
   }
 
+  /** 一次源求值的配对：脚本面 fetcher + 当前 js 预算。调用方不可以自己选 fetcher 或漏交预算。 */
+  const evalFor = (source: NovelSource, opts?: { jsTimeoutMs?: number }): SourceEval =>
+    createSourceEval(fetcherFor(source), source, {
+      jsTimeoutMs: opts?.jsTimeoutMs ?? deps.jsTimeoutMs(),
+    })
+
   /** 一次出站的前置：动态头求值 + 计划 → init。头规则脚本自己的出站也走本缝（限速/loginCheck）。 */
   const initFor = async (source: NovelSource, plan: RequestPlan, opts?: ReadFetchOptions) => {
     // 动态头每请求求值一次；头规则脚本里的 java.ajax 同样过本缝的限速与 loginCheck。不递归：resolveHeaders 给它打的是静态头。
-    const dynamic = await createSourceEval(fetcherFor(source), source, { jsTimeoutMs: deps.jsTimeoutMs() }).headers()
+    const dynamic = await evalFor(source).headers()
     return {
       ...fetchInitOf(plan, dynamic),
       ...(opts?.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
@@ -223,6 +233,7 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
 
   return {
     fetcherFor,
+    evalFor,
     async fetchText(source, plan, opts) {
       // 文本面复用「抓取 + 解码」的单点 `fetchTextPage`，本缝不再抄第二遍组合
       return fetchTextPage(readFetcherFor(source), plan.url, await initFor(source, plan, opts), charsetOf(plan))

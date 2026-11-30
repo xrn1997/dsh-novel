@@ -51,11 +51,14 @@ describe('条目装配面不跨缝取 EngineValue（G2 收窄边界）', () => {
       .toMatch(/(?<![A-Za-z])listContextsOf\(/)
   })
 
-  it('正控：探针的书名读取走 fieldOf 读口（用途定档在门内）', () => {
-    // 这条正控不会因「改回某个 *FieldOf」而假绿：正则大小写敏感，`urlFieldOf` / `auxFieldOf` /
-    // `kindFieldOf`（大写 F）不命中 `fieldOf(`；改道者还得摘掉 `fieldOf` 的 import，否则
-    // `noUnusedLocals` 让编译先红。前缀守卫保留，挡住将来同小写后缀（如 `xfieldOf`）的标识符。
-    expect(codeOf('src/services/sources/probe.ts')).toMatch(/(?<![A-Za-z_])fieldOf\(/)
+  it('正控：探针的条目读取走 hitsOfContexts（与搜索 / 发现同一份装配）', () => {
+    // 探针只回答「这一轮有没有装成一条书目」。自己读首条标题会让空书名 verdict 与搜索面分叉：
+    // 搜索面判「不是书」，探针判「坏源」并写回源状态。
+    const code = codeOf('src/services/sources/probe.ts')
+    expect(code, 'probe 没有走条目装配读口：空书名判据会与搜索面分叉')
+      .toMatch(/(?<![A-Za-z_])hitsOfContexts\(/)
+    expect(code, 'probe 又自己读字段了：改走 hitsOfContexts')
+      .not.toMatch(/(?<![A-Za-z_])fieldOf\(/)
   })
 
   it('保留面：bridge 仍 export 目录/正文管线与详情面共用的读口（G2 不越界内收）', () => {

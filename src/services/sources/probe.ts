@@ -1,7 +1,8 @@
 import type { ProbeErrorCode, ProbeResult } from '../../shared/wire.js'
 export type { ProbeResult, ProbeErrorCode } from '../../shared/wire.js'
-import { detailFieldsOf, fieldOf } from '../bridge.js'
-import { fetchSearchPage, searchErrorCodeOf } from './search-face.js'
+import { detailFieldsOf, hitsOfContexts } from '../bridge.js'
+import { fetchSearchPage } from './search-face.js'
+import { failureReceiptOf } from './failure.js'
 import type { SearchFaceOptions } from './search-face.js'
 import type { SourceRequest } from './source-request.js'
 import type { SourceRegistry } from './sources.js'
@@ -13,7 +14,8 @@ const PROBE_KEYS = ['书', '小说', '的'] as const
 
 /**
  * search 面探针：真发一次搜索请求（关键词按 PROBE_KEYS 逐词重试），
- * ruleBookList ≥1 条目且首条 ruleBookName 非空 → ok；引擎/抓取错误按类归 code
+ * ruleBookList ≥1 条目行且至少一条装配成书 → ok（空书名行按「非命中」换词，与搜索面同判据）；
+ * 引擎/抓取错误按类归 code
  * 如实透出（message 用 e.message——引擎错误已含段级定位）；不吞错。
  * 只有「请求成功但 0 命中」换词重试——网络/规则异常立即返回，不多打请求。
  *
@@ -35,6 +37,7 @@ export async function probeSource(
     // （存量 sources.json 缺键与 null 同路。）
     const own = source.rules.probeKeyword ?? null
     const keys = own === null || own.trim() === '' ? [...PROBE_KEYS] : [own, ...PROBE_KEYS]
+    let rowsSeen = false
     for (const key of keys) {
       // 换词重试之间查一次：取消了就不再多打一个关键词（每次重试都是一次真实站点请求）
       opts?.signal?.throwIfAborted()
@@ -48,34 +51,33 @@ export async function probeSource(
           { onEmptyInit: 'no-book' })
         const title = fields === null ? null : fields.title
         if (title === null || title.trim() === '') {
-          return fail('RuleEvalError', `详情页书名为空（段 ruleDetailName: ${source.rules.ruleDetailName}）`, 1)
+          return fail('RuleEvalError', `详情页书名为空（段 ruleDetailName: ${source.rules.ruleDetailName}）`, 0)
         }
         return { ok: true, itemCount: 1, firstTitle: title, probedAt: Date.now() }
       }
       // empty-list 回落来的 info 与 0 条目同义：那个词可能被站点停用了，换下一词再打
       if (page.shape === 'info' || page.contexts.length === 0) continue
-      const nameRule = source.rules.ruleBookName
-      if (nameRule === null) return fail('RuleMissing', '源未声明 ruleBookName', 0)   // 搜索面已拦；此处为类型收窄
-      // usage='value'：与搜索面取书名同口径（`reading.ts` 对同一 ruleBookName、同一 item
-      // 用 'value'）。规则以属性终端收尾（`@onclick`/`@_src`）时两种用途结果不同——
-      // 探针漏传该参数会把搜索面读得出书名的源判成「首条书名为空」的坏源。用途定档收在
-      // `bridge.fieldOf` 门内，探针只交规则与本条上下文，不自己接住求值产物。
-      const firstCtx = page.contexts[0]
-      // 取不到首条与上面「0 条」同路：换下一个关键词，不拿空上下文去求值
-      if (firstCtx === undefined) continue
-      const first = await fieldOf(page.subEval, nameRule, firstCtx, 'search')
-      if (first === null || first.trim() === '') {
-        return fail('RuleEvalError', `首条书名为空（段 ruleBookName: ${nameRule}）`, page.contexts.length)
-      }
-      return { ok: true, itemCount: page.contexts.length, firstTitle: first, probedAt: Date.now() }
+      rowsSeen = true
+      // 书名规则缺失是搜索面的 RuleMissing（此处为类型收窄）；条目装配一律交 `hitsOfContexts`——
+      // 空书名、坏字段、规则来源档与搜索面同一份判据，探针不再自己读首条标题。
+      if (source.rules.ruleBookName === null) return fail('RuleMissing', '源未声明 ruleBookName', 0)
+      const hits = await hitsOfContexts(source, 'search', page.subEval, page.contexts, page.landedUrl)
+      // 有行但一行都装配不成书：与 0 条同路，换下一个关键词；全部词都没有书目才 broken。
+      if (hits.length === 0) continue
+      const first = hits[0]
+      if (first === undefined) continue
+      return { ok: true, itemCount: hits.length, firstTitle: first.title, probedAt: Date.now() }
     }
-    return fail('RuleEvalError',
-      `搜索列表 0 命中（关键词${keys.map((k) => `「${k}」`).join('')}均无结果；段 ruleBookList: ${source.rules.ruleBookList}）`, 0)
+    // 诊断主语必须指对段：行在而装配全被拒 ≠ 列表取不到行——前者是条目字段（ruleBookName 一族），
+    // 后者才是 ruleBookList（宁炸不猜：失败回执要能回查到出事的那段）。
+    return fail('RuleEvalError', rowsSeen
+      ? `搜索列表有条目行但一行都装配不成书（关键词${keys.map((k) => `「${k}」`).join('')}均未装配出书目；段 ruleBookName: ${source.rules.ruleBookName}）`
+      : `搜索列表 0 命中（关键词${keys.map((k) => `「${k}」`).join('')}均无结果；段 ruleBookList: ${source.rules.ruleBookList}）`, 0)
   } catch (e) {
     // 取消优先于归类：中止时抓取层抛的是 signal.reason（或包装过的 AbortError），
     // 不先查 signal 会把它当成一次站点失败返回。
     opts?.signal?.throwIfAborted()
-    return { ok: false, itemCount: 0, firstTitle: null, error: { code: searchErrorCodeOf(e), message: messageOf(e) }, probedAt: Date.now() }
+    return { ok: false, itemCount: 0, firstTitle: null, error: failureReceiptOf(e), probedAt: Date.now() }
   }
 }
 
@@ -100,8 +102,4 @@ export async function applyProbeResult(
   const status = r.ok ? 'verified' : 'broken'
   await registry.edit((tx) => tx.setStatus(id, status, r.error?.message, r.probedAt))
   return { result: r, status }
-}
-
-function messageOf(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
 }

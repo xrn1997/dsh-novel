@@ -95,6 +95,9 @@ async function makeRig(opts: {
       webview: { fetch: async () => { throw new Error('no webview') } },
       cookieJar: new CookieJar(),
     }),
+    evalFor: (s, o) => createSourceEval(request.fetcherFor(s), s, {
+      jsTimeoutMs: o?.jsTimeoutMs ?? opts.jsTimeoutMs ?? 1000,
+    }),
     fetchText: async (_s, plan) => {
       // 先取页再门控：页内容代表「请求到达站点那一刻」的响应，不随后来的门控/换规则漂移
       const text = htmlOf(plan.url) ?? ''
@@ -112,7 +115,7 @@ async function makeRig(opts: {
   const buildOnline = (): OnlineReading => new OnlineReading({
     sourceOf: (id) => (id === source.id ? source : undefined),
     shelf, cache, request,
-    sourceEvalFor: (s) => createSourceEval(request.fetcherFor(s), s, { jsTimeoutMs: opts.jsTimeoutMs ?? 1000 }),
+    sourceEvalFor: (s) => request.evalFor(s),
     tocMaxPages: opts.tocMaxPages ?? 10,
     contentMaxPages: opts.contentMaxPages ?? 10,
   })

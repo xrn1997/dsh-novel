@@ -292,7 +292,7 @@ export async function detailFieldsOf(
  */
 export function staticTocUrl(ruleTocUrl: string, bookUrl: string): string | null {
   const urlShaped = /^(https?:)?\/\//i.test(ruleTocUrl) || ruleTocUrl.startsWith('/')
-  const absoluteXPath = ruleTocUrl.startsWith('//') || ruleTocUrl.startsWith('./')
+  const absoluteXPath = ruleTocUrl.startsWith('//') || ruleTocUrl.startsWith('.//')
   if (!urlShaped || absoluteXPath || ruleTocUrl.includes('{')) return null
   // 走到这里必无插值段（`{` 判过），interpolateUrl 恒等 → 直接绝对化。
   return absUrl(ruleTocUrl, stripUrlOption(bookUrl))

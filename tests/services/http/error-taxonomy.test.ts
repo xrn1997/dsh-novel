@@ -8,7 +8,7 @@ import { EpubImportError } from '../../../src/services/epub/errors.js'
 import { JobRunningError } from '../../../src/services/local/import-job.js'
 import type { JobState } from '../../../src/shared/wire.js'
 import { errorStatusOf } from '../../../src/api/wire.js'
-import { searchErrorCodeOf } from '../../../src/services/sources/search-face.js'
+import { searchErrorCodeOf } from '../../../src/services/sources/failure.js'
 
 /**
  * 错误分类学表测试（扩四类目）：

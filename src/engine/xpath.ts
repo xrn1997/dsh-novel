@@ -106,7 +106,7 @@ function parseXPath(path: string): Step[] {
   // 起始形态：// 或 .// → 上下文内后代起步；/ → 子步起步；裸元素名等 → 子步起步
   let rest: string
   let firstAxis: Axis
-  if (p.startsWith('./') || p.startsWith('//')) { rest = p.replace(/^\.?\/\//, ''); firstAxis = 'descendant' }
+  if (p.startsWith('.//') || p.startsWith('//')) { rest = p.replace(/^\.?\/\//, ''); firstAxis = 'descendant' }
   else if (p.startsWith('/')) { rest = p.slice(1); firstAxis = 'child' }
   else { rest = p; firstAxis = 'child' }
   if (rest === '') throw new UnsupportedRuleError('XPath 路径为空', { facet: 'rule', segmentIndex: -1, segmentRaw: path })
@@ -278,7 +278,7 @@ function parsePredicate(content: string): Predicate {
       facet: 'rule', segmentIndex: -1, segmentRaw: content,
     })
   }
-  if (c.startsWith('./') || c.startsWith('./') || (/^[A-Za-z_@*]/.test(c) && c.includes('/'))) {
+  if (c.startsWith('.//') || c.startsWith('./') || (/^[A-Za-z_@*]/.test(c) && c.includes('/'))) {
     return { kind: 'pathExists', steps: parseXPath(c.startsWith('./') ? c.slice(1) : c) }
   }
 

@@ -488,3 +488,4 @@ function staticImportsOf(source: string): { specifier: string; typeOnly: boolean
     typeOnly: d.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword,
   }))
 }
+

@@ -10,8 +10,8 @@ import {
 import { FindingLog, WARN_ITEM_PRUNED, type FindingEntry } from './findings.js'
 import { EpubDocumentError, EpubHrefError, EpubResourceError, rejectBook } from './errors.js'
 import {
-  epubBaseName, readEpubPackage, resolveEpubHref, XHTML_MEDIA_TYPE,
-  type EpubHref, type EpubManifestItem, type EpubNavItem,
+  epubBaseName, readEpubPackage, resolveEpubHref, xhtmlRejectionOf, XHTML_MEDIA_TYPE,
+  type EpubHref, type EpubNavItem,
 } from './package.js'
 import { soleRasterHref, SVG_MEDIA_TYPE, validateImage } from './resources.js'
 import { decodeEpubXml, parseXml, xmlBudget, type XmlBudget, type XmlLimits } from './xml.js'
@@ -178,12 +178,9 @@ async function orchestrate(archive: EpubArchive, outputDir: string, limits: Part
   const readXhtml = async (docPath: string, docBudget: XmlBudget): Promise<Element> =>
     parseXml(decodeEpubXml(await archive.read(docPath, budget.xmlBytes), docBudget), docBudget)
 
-  // 同一路径被两个 id 声明时，路径索引只认**先声明**的那一条：spine 的接纳按 idref 各自判
-  // （`package.ts` 的 `parseSpine`），后写覆盖会让同一份文件在读面换一种媒体类型——判据的第二份抄本。
-  const manifestByPath = new Map<string, EpubManifestItem>()
-  for (const item of pkg.manifest.values()) if (!manifestByPath.has(item.path)) manifestByPath.set(item.path, item)
-  // manifest 写得出路径不等于归档里真有这份文件：缺条目要在包层半径内先剪，不能拖到 archive.read 才变成整本拒
-  const archiveNames = new Set(archive.entries.map((entry) => entry.name))
+  // 路径索引与归档名册由包层一次给出：同一路径两个 id 时先声明者胜（package.ts 的 parseSpine 同一条判据）。
+  const manifestByPath = pkg.manifestByPath
+  const archiveNames = pkg.archiveNames
 
   // ── 第一遍：文档集合、锚点映射、链接与图片清点 ──────────────────────────────
   const docs = new Map<string, ScannedDocument>()
@@ -242,9 +239,8 @@ async function orchestrate(archive: EpubArchive, outputDir: string, limits: Part
   const enqueue = async (docPath: string, index: number | null): Promise<boolean> => {
     if (docs.has(docPath)) return true
     const item = manifestByPath.get(docPath)
-    if (item === undefined || item.mediaType !== XHTML_MEDIA_TYPE) return false
-    // manifest 在、归档里没有：这是「这一条引用指不到文档」，由引用方剪那一条，不升成整本拒。
-    if (!archiveNames.has(docPath)) return false
+    // 缺失与媒体类型不是 XHTML 用包层同一条判据；这是「这一条引用指不到可读文档」，由引用方剪那一条。
+    if (item === undefined || xhtmlRejectionOf(item, archiveNames) !== null) return false
     await collect(docPath, index)
     return true
   }

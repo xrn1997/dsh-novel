@@ -1,7 +1,7 @@
 import { fetchKindPage } from './explore-face.js'
 import type { KindCache } from './explore-cache.js'
 import { exploreParticipates } from '../reading/participation.js'
-import { searchErrorCodeOf } from './search-face.js'
+import { failureReceiptOf } from './failure.js'
 import type { SourceRequest } from './source-request.js'
 import { searchGroupBaseOf } from '../../shared/wire.js'
 import type { ExploreSources, SearchGroup } from '../../shared/wire.js'
@@ -68,6 +68,6 @@ export async function fetchExploreGroup(
     cfg.cache?.put(key, group, now())
     return group
   } catch (e) {
-    return { ...base, error: { code: searchErrorCodeOf(e), message: e instanceof Error ? e.message : String(e) } }
+    return { ...base, error: failureReceiptOf(e) }
   }
 }

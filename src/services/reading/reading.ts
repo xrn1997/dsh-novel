@@ -28,14 +28,16 @@ import type { LocalResource } from '../local/localbooks.js'
 import { LocalLifecycle } from '../local/local-lifecycle.js'
 import type { NormalizeIssue } from '../sources/normalize.js'
 import { OnlineReading } from './online-reading.js'
-import { exploreParticipates, participates, aiParticipates } from './participation.js'
+import { exploreParticipates } from './participation.js'
+import { SearchRunner } from './search-run.js'
 import { CorruptJsonError, writeFileAtomic } from '../cache/storage.js'
 import { applyProbeResult, probeSource } from '../sources/probe.js'
 import type { ProbeOutcome, ProbeResult } from '../sources/probe.js'
-import { fetchSearchPage, searchErrorCodeOf } from '../sources/search-face.js'
+import { fetchSearchPage } from '../sources/search-face.js'
+import { failureReceiptOf } from '../sources/failure.js'
 import type { SearchFaceResult } from '../sources/search-face.js'
 import { Shelf } from '../local/shelf.js'
-import { createSourceEval } from '../sources/source-eval.js'
+
 import { createSourceRequest, fetchSourceText } from '../sources/source-request.js'
 import type { SourceRequest } from '../sources/source-request.js'
 import { loginUiOf, SourceRegistry } from '../sources/sources.js'
@@ -61,19 +63,33 @@ import type {
   BatchRemoved, CancelReceipt, JobStarted, LoginActionReceipt,
 } from '../../shared/wire.js'
 
-export interface ReadingServiceOptions {
-  dir: string                       // novel 根目录（测试注入 mkdtemp）
+/** 生产入口与直装入口共用的调参袋：可选键缺席 = 取装配缺省；可选键显式 undefined 不落回（`exactOptionalPropertyTypes`）。 */
+export interface ReadingTuning {
   /** 活配置读数面（production 由组合根给）：缺省走 `resolveConfig(undefined)`，直装缝不另造缺省表。 */
   config?: ResolvedConfig
-  fetchImpl?: typeof globalThis.fetch
   tocMaxPages?: number              // 默认 200
   contentMaxPages?: number          // 默认 50
-  /** 出站代理（Node 的 fetch 不读系统代理）；null/缺省 = 直连。getter 形态供配置页热改，读值时机归 fetcher。 */
-  proxyUrl?: ValueSource<string | null>
   /** 宿主 `ctx.jobs` 窄面：任务身份与生命周期交它（见 job-holder.ts 的 JobHost），缺省不登记 */
   jobHost?: JobHost
+}
+
+export interface ReadingServiceOptions extends ReadingTuning {
+  dir: string                       // novel 根目录（测试注入 mkdtemp）
+  fetchImpl?: typeof globalThis.fetch
+  /** 出站代理（Node 的 fetch 不读系统代理）；null/缺省 = 直连。getter 形态供配置页热改，读值时机归 fetcher。 */
+  proxyUrl?: ValueSource<string | null>
   /** 听书面的外部读数：cordis `speechSynthesis` 的活 getter（每次用到时重查——服务可能动态卸装）。缺省 = 恒缺席。 */
   tts?: { speechSynthesis?: () => NormalizedSpeechSynthesis | undefined }
+}
+
+/** 可选的调参键按需建键：显式 `undefined` 与「没有这个键」在装配面上是两件事。 */
+function tuningOf(opts: ReadingTuning): ReadingTuning {
+  return {
+    ...(opts.config === undefined ? {} : { config: opts.config }),
+    ...(opts.jobHost === undefined ? {} : { jobHost: opts.jobHost }),
+    ...(opts.tocMaxPages === undefined ? {} : { tocMaxPages: opts.tocMaxPages }),
+    ...(opts.contentMaxPages === undefined ? {} : { contentMaxPages: opts.contentMaxPages }),
+  }
 }
 
 /** 订阅文本的大小上限（5 MiB）：订阅是「应当很小」的读口，超大响应按失败处理而不是吃满内存。 */
@@ -148,6 +164,39 @@ function requireParallelStep(n: number): number {
   return n
 }
 
+/** 直装入口的部件袋：调参键与生产入口共用 `ReadingTuning`，只额外收已建好的部件。 */
+export interface ReadingServiceParts extends ReadingTuning {
+  registry: SourceRegistry
+  shelf: Shelf
+  cache: PageCache
+  fetcher: Fetcher
+  local?: LocalBooks
+  /** 真浏览器 WebView 的出站代理值源（与 fetcher 同口径） */
+  proxyUrl?: ValueSource<string | null>
+  /** HTTP/浏览器共享 cookie jar（必填；fetcher 带 jar 时必须是同一实例） */
+  cookieJar: CookieJar
+  /** 听书面部件（`create` 构造；测试可直装）。缺席或 null = 听书相关动词落 503 Unavailable（直装缝的
+   *  缺席）；注册表损坏的降级由 `create` 处理，不落到这里（缺席 ≠ 降级）。 */
+  tts?: TtsParts | null
+}
+
+/** 总装后的私有部件袋：构造参数不再靠位置记身份，加部件只改这一张表。 */
+export interface ReadingServiceInternals {
+  live: ResolvedConfig
+  registry: SourceRegistry
+  shelf: Shelf
+  fetcher: Fetcher
+  sourceRequest: SourceRequest
+  content: BookContent
+  jobs: SourceJobs
+  searchJobs: SearchJobs
+  exploreJobs: ExploreJobs
+  exploreCache: KindCache
+  localBooks: LocalLifecycle
+  webview: WebViewRuntime
+  tts: TtsParts | null
+}
+
 /**
  * 阅读链路门面：HTTP API / agent 工具 / UI 三个面的**唯一**业务入口。
  * 规则求值全部经引擎；抓取全部经守门 fetcher；缓存/书架/注册表在其上编排。
@@ -178,35 +227,28 @@ export class ReadingService {
   /** 听书面部件（合成服务 + 引擎注册表）：`from()` 直装缝可缺席（缺席 = 全部听书动词 503）；`create()` 恒给。
    *  缺席 ≠ 降级，两条半径各有各的闸（见 `from` 的 `tts` 参数）。 */
   private readonly tts: TtsParts | null
+  /** 聚合搜索的编排缝（参与集 / 收窄 / 批循环）；`searchOne` 仍归门面，runner 只调用。 */
+  private readonly searchRunner: SearchRunner
 
-  private constructor(
-    live: ResolvedConfig,
-    registry: SourceRegistry,
-    shelf: Shelf,
-    fetcher: Fetcher,
-    sourceRequest: SourceRequest,
-    content: BookContent,
-    jobs: SourceJobs,
-    searchJobs: SearchJobs,
-    exploreJobs: ExploreJobs,
-    exploreCache: KindCache,
-    localBooks: LocalLifecycle,
-    webview: WebViewRuntime,
-    tts: TtsParts | null,
-  ) {
-    this.live = live
-    this.registry = registry
-    this.shelf = shelf
-    this.fetcher = fetcher
-    this.sourceRequest = sourceRequest
-    this.content = content
-    this.jobs = jobs
-    this.searchJobs = searchJobs
-    this.exploreJobs = exploreJobs
-    this.exploreCache = exploreCache
-    this.localBooks = localBooks
-    this.webview = webview
-    this.tts = tts
+  private constructor(parts: ReadingServiceInternals) {
+    this.live = parts.live
+    this.registry = parts.registry
+    this.shelf = parts.shelf
+    this.fetcher = parts.fetcher
+    this.sourceRequest = parts.sourceRequest
+    this.content = parts.content
+    this.jobs = parts.jobs
+    this.searchJobs = parts.searchJobs
+    this.exploreJobs = parts.exploreJobs
+    this.exploreCache = parts.exploreCache
+    this.localBooks = parts.localBooks
+    this.webview = parts.webview
+    this.tts = parts.tts
+    this.searchRunner = new SearchRunner({
+      sources: () => this.registry.list(),
+      searchOne: (s, keyword, signal) => this.searchOne(s, keyword, signal),
+      parallelStep: () => requireParallelStep(this.live.searchParallel),
+    })
   }
 
   /** 本地书导入上限（传输层流式计数与本地书 domain 上限同一读数口——每次读活配置当前值） */
@@ -259,12 +301,8 @@ export class ReadingService {
       shelf: await Shelf.load(opts.dir),
       cache: new PageCache(opts.dir, () => live.cacheMaxBytes),
       local: await LocalBooks.create(opts.dir, { maxImportBytes: () => live.localImportMaxBytes }),
-      config: live,
+      ...tuningOf({ ...opts, config: live }),
       tts,
-      // 可选项按需建键：显式 `undefined` 与「没有这个键」在装配面上是两件事（后者才落回缺省）
-      ...(opts.jobHost === undefined ? {} : { jobHost: opts.jobHost }),
-      ...(opts.tocMaxPages === undefined ? {} : { tocMaxPages: opts.tocMaxPages }),
-      ...(opts.contentMaxPages === undefined ? {} : { contentMaxPages: opts.contentMaxPages }),
       ...(opts.proxyUrl === undefined ? {} : { proxyUrl: opts.proxyUrl }),
     })
     await service.localBooks.backfillChapterCounts()
@@ -279,26 +317,7 @@ export class ReadingService {
    * 配置只有 `config` 一条：给了就每次用时读当前值，没给就按 `resolveConfig(undefined)` 的缺省。
    */
   // eslint-disable-next-line @typescript-eslint/require-await -- 装配全程同步；async 是契约：构造失败必须以 rejection 交付，不能同步抛。
-  static async from(parts: {
-    registry: SourceRegistry
-    shelf: Shelf
-    cache: PageCache
-    fetcher: Fetcher
-    local?: LocalBooks
-    /** 宿主 `ctx.jobs` 的窄面（见 job-holder.ts 的 JobHost）；缺省即不登记，任务语义不变 */
-    jobHost?: JobHost
-    /** 活配置读数面（production 由组合根给）：缺省走 `resolveConfig(undefined)` */
-    config?: ResolvedConfig
-    tocMaxPages?: number
-    contentMaxPages?: number
-    /** 真浏览器 WebView 的出站代理值源（与 fetcher 同口径） */
-    proxyUrl?: ValueSource<string | null>
-    /** HTTP/浏览器共享 cookie jar（必填；fetcher 带 jar 时必须是同一实例） */
-    cookieJar: CookieJar
-    /** 听书面部件（`create` 构造；测试可直装）。缺席或 null = 听书相关动词落 503 Unavailable（直装缝的
-     *  缺席）；注册表损坏的降级由 `create` 处理，不落到这里（缺席 ≠ 降级）。 */
-    tts?: TtsParts | null
-  }): Promise<ReadingService> {
+  static async from(parts: ReadingServiceParts): Promise<ReadingService> {
     const live = parts.config ?? resolveConfig(undefined)
     // 装配期先过一遍：组合根直装的非法值要在启动时就炸，不留到第一次搜索才挂起
     requireParallelStep(live.searchParallel)
@@ -319,26 +338,30 @@ export class ReadingService {
       shelf: parts.shelf,
       cache: parts.cache,
       request: sourceRequest,
-      sourceEvalFor: (s) => createSourceEval(sourceRequest.fetcherFor(s), s, { jsTimeoutMs: live.jsTimeoutMs }),
+      sourceEvalFor: (s) => sourceRequest.evalFor(s),
       tocMaxPages: parts.tocMaxPages ?? 200,
       contentMaxPages: parts.contentMaxPages ?? 50,
     })
     const content = new BookContent({ local: parts.local ?? null, online })
-    return new ReadingService(
+    return new ReadingService({
       live,
-      parts.registry, parts.shelf, parts.fetcher, sourceRequest, content,
-      new SourceJobs({
+      registry: parts.registry,
+      shelf: parts.shelf,
+      fetcher: parts.fetcher,
+      sourceRequest,
+      content,
+      jobs: new SourceJobs({
         registry: parts.registry,
         probe: (s) => probeSource(s, sourceRequest, { timeoutMs: live.searchTimeoutMs, jsTimeoutMs: live.jsTimeoutMs }),
         ...(parts.jobHost === undefined ? {} : { host: parts.jobHost }),
       }),
-      new SearchJobs(parts.jobHost === undefined ? {} : { host: parts.jobHost }),
-      new ExploreJobs(parts.jobHost === undefined ? {} : { host: parts.jobHost }),
-      new KindCache(),
-      new LocalLifecycle({ copies: parts.local ?? null, shelf: parts.shelf }),
+      searchJobs: new SearchJobs(parts.jobHost === undefined ? {} : { host: parts.jobHost }),
+      exploreJobs: new ExploreJobs(parts.jobHost === undefined ? {} : { host: parts.jobHost }),
+      exploreCache: new KindCache(),
+      localBooks: new LocalLifecycle({ copies: parts.local ?? null, shelf: parts.shelf }),
       webview,
-      parts.tts ?? null,
-    )
+      tts: parts.tts ?? null,
+    })
   }
 
   // ── 导入与探针 ───────────────────────────────────────────────────────
@@ -493,7 +516,7 @@ export class ReadingService {
     if (loginUrl === null) throw new LoginScriptAbsentError(`源「${s.name}」未声明 loginUrl`)
     if (/^https?:\/\//i.test(loginUrl)) throw new LoginScriptAbsentError(`源「${s.name}」的登录地址是 URL，不是 JS 登录脚本`)
     // 与按钮动作共用同一条前缀剥离：`<js>…</js>` 不能再套一个 `@js:`（会变成语法错）
-    const v = await createSourceEval(this.sourceRequest.fetcherFor(s), s, { jsTimeoutMs: this.live.jsTimeoutMs })
+    const v = await this.sourceRequest.evalFor(s)
       .evaluate('@js:' + stripLoginPrefix(loginUrl), { baseUrl: s.baseUrl })
     // 宽松 `k=v;` 串的解析规则跨半只有一份（`shared/cookies.ts`），登录脚本与手工粘贴走同一语法。
     const cookies = parseCookieString(firstValue(v, 'rule') ?? '')
@@ -523,7 +546,7 @@ export class ReadingService {
     const loginUrl = s.rules.loginUrl
     const loginJs = loginUrl === null || /^https?:\/\//i.test(loginUrl) ? '' : stripLoginPrefix(loginUrl)
     const code = loginJs === '' ? action : `${loginJs}\n${action}`
-    await createSourceEval(this.sourceRequest.fetcherFor(s), s, { jsTimeoutMs: this.live.jsTimeoutMs })
+    await this.sourceRequest.evalFor(s)
       .runScript(code, {
         baseUrl: s.baseUrl,
         facet: 'rule',
@@ -776,84 +799,38 @@ export class ReadingService {
 
   // ── 搜索 ─────────────────────────────────────────────────────────────
 
-  /** 聚合搜索的**唯一实现**。`onGroup` 是增量出口：单源求值完成即按完成序交付，返回值仍按参搜源序。
-   *  sourceIds 缺省**或空数组**都视为「未限定」= 搜全部启用源（零分组空结果会冒充成功）。 */
-  private async searchProgressive(keyword: string, opts?: {
-    sourceIds?: string[]
-    onGroup?: (group: SearchGroup, index: number) => void
-    /** 协作式停止：置位后**不再开新的源**（在途的不撤回）。搜索做成后台任务时的取消出口。 */
-    shouldStop?: () => boolean
-    /** 调用方取消：与 shouldStop 同义但更强——在途请求也随之中止（工具面的 exec.signal）。 */
-    signal?: AbortSignal
-  }): Promise<SearchGroup[]> {
-    const want = opts?.sourceIds
-    const signal = opts?.signal
-    signal?.throwIfAborted()      // 已取消的调用一条源都不问
-    const sources = this.registry.list().filter((s) =>
-      participates(s) && (want === undefined || want.length === 0 || want.includes(s.id)))
-    // new Array 是**稀疏**的：按完成序回填，中途停止会留洞——类型照实写，收尾 filter 才是洞的唯一出口
-    const groups = new Array<SearchGroup | undefined>(sources.length)
-    const step = requireParallelStep(this.live.searchParallel)
-    for (let i = 0; i < sources.length; i += step) {
-      if (opts?.shouldStop?.() === true || signal?.aborted === true) break
-      const batch = sources.slice(i, i + step)
-      await Promise.all(batch.map(async (s, j) => {
-        if (opts?.shouldStop?.() === true || signal?.aborted === true) return   // 收手：该源不发了，结果里也就没有它
-        const index = i + j
-        const group = await this.searchOne(s, keyword, signal)
-        groups[index] = group
-        opts?.onGroup?.(group, index)
-      }))
-    }
-    // 取消（signal）与「用户停 UI 搜索」（shouldStop）不同：后者保留已搜到的命中，前者在工具面必须**抛**。
-    signal?.throwIfAborted()
-    return groups.filter((g): g is SearchGroup => g !== undefined)
-  }
-
-  /** 一次性收齐全部命中：`searchProgressive` 的薄壳。**批循环只此一处**——
-   *  搜索后台化的正确动作是给上面那份加消费方，不是再写第二个循环。 */
+  /** 一次性收齐全部命中：编排（参与集 / 空 sourceIds 约定 / 批循环）归 `SearchRunner`。 */
   search(keyword: string, opts?: { sourceIds?: string[]; signal?: AbortSignal }): Promise<SearchGroup[]> {
-    return this.searchProgressive(keyword, opts)
+    return this.searchRunner.run(keyword, opts)
   }
 
-  /** AI 工具面的聚合搜索：只问 `aiParticipates` 的源（已启用 ∧ 文本 ∧ 用户标记 AI 搜索），`sourceIds` 只
-   *  在这个集合内**收窄**。空集合（显式 `[]` 也算）不发请求、也不交给 `searchProgressive`——后者把空
-   *  sourceIds 读作「未限定」（UI 面约定），落回全量会把「用户没选 AI 源」改写成「搜了所有源」
-   *  （`ADR-0097` 决定 3）。`eligible` 是本轮候选源数；轮级读数由调用方从 groups 汇总。 */
-  async searchForAi(
+  /** AI 工具面的聚合搜索：只问 `aiParticipates` 的源；空 `sourceIds` = 零请求（`ADR-0097` 决定 3）。 */
+  searchForAi(
     keyword: string, opts?: { sourceIds?: string[]; signal?: AbortSignal },
   ): Promise<{ eligible: number; groups: SearchGroup[] }> {
-    opts?.signal?.throwIfAborted()
-    const plan = this.registry.list().filter((s) => aiParticipates(s)).map((s) => s.id)
-    const want = opts?.sourceIds
-    // 空数组不折「没点名」：want 传了就是一次收窄请求，收窄到空就是零请求（eligible 0）
-    const ids = want === undefined ? plan : plan.filter((id) => want.includes(id))
-    if (ids.length === 0) return { eligible: 0, groups: [] }
-    const groups = await this.searchProgressive(keyword, {
-      sourceIds: ids,
-      ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
-    })
-    return { eligible: ids.length, groups }
+    return this.searchRunner.searchForAi(keyword, opts)
   }
 
-  /** 搜索参与计划：**参与者 id 清单**这条投影的唯一主人——客户端分批/进度按此走。
-   *  谓词不在本文件：「谁参搜」的判据单点是 `services/reading/participation.ts` 的 `participates`。 */
+  /** 搜索参与计划：参与者 id 清单的投影归 `SearchRunner.plan`。 */
   searchPlan(): SearchPlan {
-    return { sourceIds: this.registry.list().filter((s) => participates(s)).map((s) => s.id) }
+    return this.searchRunner.plan()
   }
 
-  /** 提交一轮**后台**搜索：参与集判定与 `total` 同源；运行体是**同一份** `searchProgressive`，只是换个消费方。
-   *  结果由 `SearchJobs` 持有，切界面 / 切 tab 都不影响它跑完。 */
+  /** 提交一轮**后台**搜索：参与集判定与 `total` 同源；运行体是 `SearchRunner.run` 的同一份循环。 */
   startSearchJob(keyword: string, opts?: { sourceIds?: string[] }): JobStarted {
     const want = opts?.sourceIds
-    const plan = this.searchPlan().sourceIds                 // 参与集单主人：启停 invariant 不在此抄第二份
+    const plan = this.searchRunner.plan().sourceIds
     const ids = want === undefined || want.length === 0 ? plan : plan.filter((id) => want.includes(id))
+    // 点名了源却一个都不在参与集：与一次性 `search` 同口径（零请求、total 0）。算出来的空数组不能喂回
+    // runner 的「空即未限定」约定，否则后台任务会去搜全部参与源，而任务读数写着 0。
     return this.searchJobs.start(keyword, ids.length,
-      (emit, shouldStop) => this.searchProgressive(keyword, {
-        sourceIds: ids,
-        onGroup: (g): void => { emit(g) },
-        shouldStop,
-      }))
+      want !== undefined && want.length > 0 && ids.length === 0
+        ? () => Promise.resolve()
+        : (emit, shouldStop) => this.searchRunner.run(keyword, {
+          sourceIds: ids,
+          onGroup: (g): void => { emit(g) },
+          shouldStop,
+        }))
   }
 
   /** 停止本轮搜索：只停「还要去搜的源」，已搜出的命中留在读面；在途的最多 `searchParallel` 条不撤回，回来照旧计入。
@@ -947,7 +924,7 @@ export class ReadingService {
     } catch (e) {
       // 取消不是「这一源搜失败了」：不写进结果集——把被掐掉的一轮当成完整事实，比报错更坏
       if (signal?.aborted === true) throw signal.reason ?? e
-      return { ...base, error: { code: searchErrorCodeOf(e), message: errorMessageOf(e) } }
+      return { ...base, error: failureReceiptOf(e) }
     }
   }
 
@@ -972,7 +949,7 @@ export class ReadingService {
     // `book` 变量：详情面规则常见 `book.bookUrl`/`book.origin` 引用，且跨规则可见——给这次 getDetail
     // 一张共享 vars 表，init 的 `@put` 写进去，随后的字段规则与 tocUrl 模板才读得到（不跨门面共享）。
     const shelfBook = this.shelf.get(url)
-    const subEval = createSourceEval(this.sourceRequest.fetcherFor(s), s, { jsTimeoutMs: this.live.jsTimeoutMs })
+    const subEval = this.sourceRequest.evalFor(s)
       .subEval({
         vars: {},
         book: { bookUrl: url, origin: s.baseUrl, ...(shelfBook === undefined ? {} : { shelfBook }) },
@@ -1108,10 +1085,4 @@ function createFetcherWith(
     ...(cookieJar === undefined ? {} : { cookieJar }),
     ...runtime,
   })
-}
-
-function errorMessageOf(e: unknown): string {
-  if (!(e instanceof Error)) return String(e)
-  const nl = e.message.indexOf('\n')
-  return nl < 0 ? e.message : e.message.slice(0, nl)
 }

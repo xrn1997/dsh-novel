@@ -1513,6 +1513,20 @@ describe('后台搜索任务：增量出口只此一处（不许出现第二个�
     expect((await svc.search('斗罗')).map((g) => g.sourceName).sort())
       .toEqual(snap.added.map((g) => g.sourceName).sort())
   })
+
+  it('点名了不在参与集里的源：零请求、total 0，不落回「空即全部」', async () => {
+    let hits = 0
+    const { svc } = await makeService((u) => {
+      if (u.includes('/search')) hits += 1
+      return u.includes('/search') ? SEARCH_HTML('斗罗') : null
+    })
+    svc.startSearchJob('斗罗', { sourceIds: ['no-such-source'] })
+    await settleSearchJob(svc)
+    const snap = must(svc.searchJobSnapshot(0), '搜索轮次快照')
+    expect(snap.total, '参与集交集为空的轮次也不许去搜全部').toBe(0)
+    expect(snap.added).toEqual([])
+    expect(hits, '零请求：与一次性 search 同口径').toBe(0)
+  })
 })
 
 describe('听书订阅导入（URL 支）：失败原话不回显订阅地址', () => {
