@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { CorruptJsonError, PERSIST_WINDOW_MS, backupPathOf, isAtomicTemp, novelDir, readJson, tempPathOf, writeFileAtomic, writeJsonAtomic, createDebouncedWriter } from '../../../src/services/cache/storage.js'
 import { log } from '../../../src/services/http/log.js'
@@ -20,7 +21,7 @@ describe('novelDir', () => {
     expect(novelDir({ DSH_HOME: 'D:/dh' })).toBe(path.join('D:/dh', 'novel'))
   })
   it('DSH_HOME 缺省取 ~/.dsh/novel', () => {
-    expect(novelDir({})).toMatch(/[\\/]novel$/)
+    expect(novelDir({})).toBe(path.join(os.homedir(), '.dsh', 'novel'))
   })
 })
 

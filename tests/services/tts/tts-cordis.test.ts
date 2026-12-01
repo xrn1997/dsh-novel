@@ -289,11 +289,12 @@ describe('normalizeSpeechSynthesis：host-api 契约 → 插件归一形状', ()
 
   it('已取消的调用一个字节都不发：服务一次都不被碰（与出站请求同一条纪律）', async () => {
     const mock = mockSpeechService()
+    const reason = new Error('出发前就废了')
     const caller = new AbortController()
-    caller.abort(new Error('出发前就废了'))
+    caller.abort(reason)
 
     await expect(normalizeSpeechSynthesis(mock.service)
-      .synthesize({ text: '不会发生的合成' }, { signal: caller.signal })).rejects.toBeTruthy()
+      .synthesize({ text: '不会发生的合成' }, { signal: caller.signal })).rejects.toBe(reason)
     expect(mock.requests, '取消了还发等于说谎').toHaveLength(0)
   })
 

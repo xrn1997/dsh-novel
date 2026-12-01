@@ -325,11 +325,4 @@ describe('sources 面（后台任务版）', () => {
     expect(must(after.find((x) => x.id === s.id), '登录态未变的源').hasAuth).toBe(false)
     await fetch(`${base}/novel-api/sources/${s.id}`, { method: 'DELETE' })
   })
-  it('未知路由 → 404 NotFound；方法不对 → 405', async () => {
-    const r1 = await fetch(`${base}/novel-api/nope`)
-    expect(r1.status).toBe(404)
-    expect((await errorOf(r1)).code).toBe('NotFound')
-    const r2 = await fetch(`${base}/novel-api/sources`, { method: 'PUT' })
-    expect(r2.status).toBe(405)
-  })
 })

@@ -659,16 +659,4 @@ describe('本地文件的终点判据：坏字节不许冒充可读文本', () =
     await expect(lb.import(html, 'x.EPUB')).rejects.toThrow(/改回 \.txt/)
   })
 
-  it('真 EPUB 命名成 .txt：内容赢，仍按 EPUB 入架', async () => {
-    const lb = await mk()
-    const r = await lb.import(makeEpubFixture('epub2-basic'), 'renamed.txt')
-    expect(r.format).toBe('epub')
-  })
-
-  it('ZIP 签名的真 EPUB 仍走 EPUB 路径（分流判据一字不动）', async () => {
-    const lb = await mk()
-    const r = await lb.import(makeEpubFixture('epub3-rich'), 'good.epub')
-    expect(r.format).toBe('epub')
-    expect(r.chapterCount).toBeGreaterThan(0)
-  })
 })

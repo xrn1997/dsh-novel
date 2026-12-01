@@ -37,7 +37,6 @@ import { fetchSearchPage } from '../sources/search-face.js'
 import { failureReceiptOf } from '../sources/failure.js'
 import type { SearchFaceResult } from '../sources/search-face.js'
 import { Shelf } from '../local/shelf.js'
-
 import { createSourceRequest, fetchSourceText } from '../sources/source-request.js'
 import type { SourceRequest } from '../sources/source-request.js'
 import { loginUiOf, SourceRegistry } from '../sources/sources.js'
@@ -180,8 +179,9 @@ export interface ReadingServiceParts extends ReadingTuning {
   tts?: TtsParts | null
 }
 
-/** 总装后的私有部件袋：构造参数不再靠位置记身份，加部件只改这一张表。 */
-export interface ReadingServiceInternals {
+/** 总装后的私有部件袋：构造参数不再靠位置记身份，加部件只改这一张表。不导出：
+ *  唯一用点是本类的私有构造，外部三面拿不到；装配形状由 `create` / `from` 两个出口带走。 */
+interface ReadingServiceInternals {
   live: ResolvedConfig
   registry: SourceRegistry
   shelf: Shelf

@@ -22,9 +22,6 @@ export type ImportFile = { name: string; text: string }
 /** 类住在错误分类学单点（errors.ts）；re-export 保持既有 import 路径可用 */
 export { JobRunningError }
 
-/** 去重键归 intake（入库规则唯一实现）；re-export 保持 import 路径可用 */
-export { dedupKey } from './intake.js'
-
 const ISSUE_CAP = 200
 
 /** JSON.parse 的产物按数组读：`Array.isArray` 只收窄成 `any[]`，这里换成 `unknown[]` 的类型谓词，边界判形只做一次。 */

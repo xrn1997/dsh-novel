@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import { PERSIST_EVERY, SourceRegistry } from '../../../src/services/sources/sources.js'
 import type { ProbeResult } from '../../../src/services/sources/probe.js'
-import { JobRunningError, SourceJobs, dedupKey } from '../../../src/services/local/import-job.js'
+import { JobRunningError, SourceJobs } from '../../../src/services/local/import-job.js'
 import type { JobState } from '../../../src/services/local/import-job.js'
 import { DEFAULT_JOB_OUTPUT_BYTES } from '../../../src/services/jobs/job-tail.js'
 import { makeTempDir } from '../../temp-dir.js'
@@ -146,11 +146,6 @@ describe('导入流水线 + 去重', () => {
     const issue = pick(j.issues, 0)
     expect(issue).toMatchObject({ kind: 'failed', name: 'NoUrl' })
     expect(issue.detail).toContain('bookSourceUrl')
-  })
-  it('dedupKey：trim + 去尾部斜杠，不改大小写', () => {
-    expect(dedupKey(' https://a.com/ ')).toBe('https://a.com')
-    expect(dedupKey('https://A.com')).toBe('https://A.com')       // 大小写不动
-    expect(dedupKey('https://a.com//')).toBe('https://a.com')
   })
 })
 

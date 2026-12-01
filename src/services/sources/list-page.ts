@@ -1,7 +1,6 @@
 import { listContextsOf } from '../bridge.js'
 import type { ItemContext, SubRuleEval } from '../bridge.js'
 import { buildSearchRequest } from '../http/request.js'
-
 import type { SourceEval } from './source-eval.js'
 import type { SourceRequest } from './source-request.js'
 import type { NovelSource } from '../types.js'

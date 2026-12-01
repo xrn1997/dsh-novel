@@ -36,8 +36,9 @@ export function failureMessageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
-/** 一次失败的回执形状：`SearchGroup.error` / `ProbeResult.error` 共用。 */
-export interface FailureReceipt {
+/** 一次失败的回执形状：`SearchGroup.error` / `ProbeResult.error` 共用。不导出：
+ *  `failureReceiptOf` 是唯一的投影出口，消费方拿返回值就够，形状由它带着走。 */
+interface FailureReceipt {
   code: ProbeErrorCode
   message: string
 }

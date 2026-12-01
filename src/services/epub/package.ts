@@ -341,14 +341,20 @@ function parseManifest(root: Element, opfPath: string): Map<string, EpubManifest
   return out
 }
 
-
 /** 一份 manifest 项能否作为可读 XHTML：路径缺席与媒体类型不是 XHTML 是两种拒绝理由，
  *  parseSpine（声明级剪除）与 import.enqueue（引用级剪除）共用这一条判据。 */
 export type XhtmlRejection = 'missing-from-archive' | 'not-xhtml'
 
+/** 媒体类型这一问的**窄判据**：只看类型，不看归档名册。`xhtmlRejectionOf` 是合判，两种拒绝理由按
+ *  「路径缺席 → 类型不符」排先后，一次回答「收不收」；需要把两种理由**分开点名**的调用点（绑定期
+ *  的引用告警要按自己的分支次序说一句）用这个窄判据——别在调用点重抄 `mediaType` 比较式。 */
+export function isXhtmlMediaType(item: EpubManifestItem): boolean {
+  return item.mediaType === XHTML_MEDIA_TYPE
+}
+
 export function xhtmlRejectionOf(item: EpubManifestItem, names: ReadonlySet<string>): XhtmlRejection | null {
   if (!names.has(item.path)) return 'missing-from-archive'
-  if (item.mediaType !== XHTML_MEDIA_TYPE) return 'not-xhtml'
+  if (!isXhtmlMediaType(item)) return 'not-xhtml'
   return null
 }
 

@@ -59,9 +59,11 @@ describe('RateLimiter', () => {
     expect(sleeps).toEqual([100, 100])
   })
 
-  it('does nothing when rule is null', async () => {
-    const limiter = new RateLimiter(null)
+  it('rule 为 null 时一次都不等：不睡、不排队', async () => {
+    const sleeps: number[] = []
+    const limiter = new RateLimiter(null, { now: () => 0, sleep: async (ms) => { sleeps.push(ms) } })
     await limiter.acquire()
     await limiter.acquire()
+    expect(sleeps).toEqual([])
   })
 })

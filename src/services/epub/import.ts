@@ -10,7 +10,7 @@ import {
 import { FindingLog, WARN_ITEM_PRUNED, type FindingEntry } from './findings.js'
 import { EpubDocumentError, EpubHrefError, EpubResourceError, rejectBook } from './errors.js'
 import {
-  epubBaseName, readEpubPackage, resolveEpubHref, xhtmlRejectionOf, XHTML_MEDIA_TYPE,
+  epubBaseName, isXhtmlMediaType, readEpubPackage, resolveEpubHref, xhtmlRejectionOf,
   type EpubHref, type EpubNavItem,
 } from './package.js'
 import { soleRasterHref, SVG_MEDIA_TYPE, validateImage } from './resources.js'
@@ -263,7 +263,8 @@ async function orchestrate(archive: EpubArchive, outputDir: string, limits: Part
       const cls = classifyHref(link, doc.path)
       if (cls.kind !== 'internal') continue
       const target = manifestByPath.get(cls.href.path)
-      if (target === undefined || target.mediaType !== XHTML_MEDIA_TYPE) continue   // 绑定期再按语境拒绝/降级
+      // 与 enqueue 同一条判据（ADR-0120）：这里只为少排一次活队列，后果仍按引用级半径在绑定期给
+      if (target === undefined || xhtmlRejectionOf(target, archiveNames) !== null) continue
       await enqueue(cls.href.path, null)
     }
   }
@@ -438,11 +439,14 @@ async function orchestrate(archive: EpubArchive, outputDir: string, limits: Part
     if (!docs.has(cls.href.path)) {
       // 书内链接落不到阅读面：取消这一条的可点击性，文字一个字不丢——主语是「这一条引用」（半径表 itemPruned）
       const item = manifestByPath.get(cls.href.path)
+      // 三种来路各说一句（互斥）：不在 manifest 里；在 manifest 且是可读 XHTML → 只剩「归档里没有这一条」
+      // （可读 XHTML 早被 enqueue 收下）；其余 → 类型不符。类型这一问走包层的窄判据（`ADR-0120` 的
+      // 唯一抄本在 `package.ts` 的 `isXhtmlMediaType`），不在这里重抄 `mediaType` 比较式。
       const why = item === undefined
         ? '不在 manifest 里'
-        : item.mediaType !== XHTML_MEDIA_TYPE
-          ? `不是可读的 XHTML 文档（media-type=${item.mediaType}）`
-          : '在 manifest 里、归档里没有这一条'
+        : isXhtmlMediaType(item)
+          ? '在 manifest 里、归档里没有这一条'
+          : `不是可读的 XHTML 文档（media-type=${item.mediaType}）`
       warnings.add('itemPruned', WARN_ITEM_PRUNED, cls.href.path,
         `${from}：正文链接指向的文档${why}，这一处已取消可点击性（文字照留）`)
       return null

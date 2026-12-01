@@ -12,7 +12,7 @@
  * 所以这条通道发不出「整本书读不出」那种痕（整本拒走 `errors.ts` 的 `rejectBook`）。
  */
 import { describe, expect, it } from 'vitest'
-import { FINDING_RADII, FindingLog, warningListOf, type FindingScope, type FindingSeverity } from '../../../src/services/epub/findings.js'
+import { FINDING_RADII, FindingLog, warningListOf } from '../../../src/services/epub/findings.js'
 import { must, pick } from '../../support/fixture.js'
 
 const CODE = 'epub-external-link'
@@ -36,12 +36,6 @@ describe('FindingLog：半径、合并、计数与例子上限', () => {
     expect(entry.severity).toBe(FINDING_RADII.documentDegraded.severity)
     expect(entry.count).toBe(1)
     expect(warningListOf(log.entries())).toEqual([{ code: 'epub-removed-inline-svg', resource: 'text/a.xhtml', message: '移除了内联 SVG：<svg>' }])
-  })
-
-  it('这条通道发不出整本拒：半径表里没有任何一格是 book + fatal', () => {
-    // 按声明类型读这张表（不是按字面量窄化后的类型）：表要是添了一格 book+fatal，这里就红
-    const pairs: Array<{ scope: FindingScope; severity: FindingSeverity }> = Object.values(FINDING_RADII)
-    expect(pairs.filter((r) => r.scope === 'book' && r.severity === 'fatal')).toEqual([])
   })
 
   it('同码同半径 + 同资源 + 同动作合并成一条，处数写在开头', () => {

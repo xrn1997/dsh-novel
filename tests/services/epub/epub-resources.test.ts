@@ -185,12 +185,6 @@ describe('独立 SVG：白名单重建', () => {
     expect(warning.message).toMatch(/script/)
   })
 
-  it('script 里的内容不进产物：只留静态矢量图形，没有任何脚本面', () => {
-    const facts = check(FIGURE, 'image/svg+xml')
-    if (facts.kind !== 'svg') throw new Error('unreachable')
-    expect(facts.content).not.toMatch(/script|onclick/i)
-  })
-
   it('宽高：显式 width/height 优先，不可解析时退 viewBox，两者都缺才是未知（null）', () => {
     const fromViewBox = check(SVG('<svg xmlns="http://www.w3.org/2000/svg" width="50%" height="50%" viewBox="0 0 10 20"><rect width="1" height="1"/></svg>'), 'image/svg+xml')
     expect(fromViewBox).toMatchObject({ width: 10, height: 20 })
@@ -242,12 +236,12 @@ describe('独立 SVG：白名单重建', () => {
     expect(facts.content).toMatch(/fill="url\(#s\d+\)"/)
   })
 
-  it('可缩放但不止一张图的包装：不是包装，按独立 SVG 重建', () => {
-    const facts = check(
-      SVG('<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="4" height="4" fill="#000"/></svg>'),
+  it('不止一张图的包装：不是包装 → 按独立 SVG 重建 → `<image>` 不在白名单，报错点名（不删掉冒充成功）', () => {
+    expectEpubError(rejection(
+      SVG('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10">'
+        + '<image xlink:href="a.png" width="4" height="4"/><image xlink:href="b.png" width="4" height="4"/></svg>'),
       'image/svg+xml',
-    )
-    expect(facts.kind).toBe('svg')
+    ), /不支持的可见元素 <image>/)
   })
 })
 

@@ -3,6 +3,7 @@ import { must } from '../../support/fixture.js'
 import { assembleRequest, buildSearchRequest, fetchInitOf, parseUrlOption, stripUrlOption, absUrlKeepOption } from '../../../src/services/http/request.js'
 import { preEvaluateUrlJs, resolveJsSearchTemplate } from '../../../src/services/sources/search-template.js'
 import type { Fetcher } from '../../../src/services/http/fetcher.js'
+import { JsSandboxError } from '../../../src/engine/errors.js'
 import { createSourceEval } from '../../../src/services/sources/source-eval.js'
 import type { ScriptEvalFactory } from '../../../src/services/sources/search-template.js'
 import type { NovelSource } from '../../../src/services/types.js'
@@ -258,7 +259,7 @@ describe('resolveJsSearchTemplate', () => {
     await expect(resolveJsSearchTemplate(mkSource(), '@js:""', 'x', 1, evalFor)).rejects.toThrow(/求值结果为空/)
   })
   it('脚本运行期抛错 → JsSandboxError 上抛（不吞错）', async () => {
-    await expect(resolveJsSearchTemplate(mkSource(), '@js:null.x', 'x', 1, evalFor)).rejects.toThrow()
+    await expect(resolveJsSearchTemplate(mkSource(), '@js:null.x', 'x', 1, evalFor)).rejects.toBeInstanceOf(JsSandboxError)
   })
   // `<js>…</js>` 闭区间可出现在**任意位置**，`@js:` 吃到串尾；块间的字面文本按 `@result` 拼接。
   // 回归钉子：块可出现在**任意位置**，不是只在整串前缀（内嵌形态必须支持）。

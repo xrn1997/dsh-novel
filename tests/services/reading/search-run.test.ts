@@ -94,13 +94,13 @@ describe('SearchRunner（聚合搜索编排缝）', () => {
     } })
     const ctrl = new AbortController()
     ctrl.abort('先取消')
-    await expect(runner.run('书', { signal: ctrl.signal })).rejects.toBeDefined()
+    await expect(runner.run('书', { signal: ctrl.signal })).rejects.toBe('先取消')
     expect(calls).toEqual([])
 
     const ctrl2 = new AbortController()
     const p = runner.run('书', { signal: ctrl2.signal })
     ctrl2.abort('中途取消')
-    await expect(p).rejects.toBeDefined()
+    await expect(p).rejects.toBe('中途取消')
     expect(calls).toEqual(['a'])
   })
 
@@ -114,7 +114,7 @@ describe('SearchRunner（聚合搜索编排缝）', () => {
     const ctrl = new AbortController()
     const p = runner.run('书', { signal: ctrl.signal })
     ctrl.abort('中途取消')
-    await expect(p).rejects.toBeDefined()
+    await expect(p).rejects.toBe('中途取消')
     expect(calls).toEqual(['a'])
   })
 

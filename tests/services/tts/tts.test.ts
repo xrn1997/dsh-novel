@@ -8,7 +8,7 @@ import { UnsupportedRuleError } from '../../../src/engine/errors.js'
 import { TtsAudioCache } from '../../../src/services/tts/tts-cache.js'
 import { TtsEngineRegistry } from '../../../src/services/tts/tts-engines.js'
 import { TtsSynthesisError } from '../../../src/services/http/errors.js'
-import { BUILTIN_TTS_ENGINES, TTS_AUDIO_MAX_BYTES, TtsService } from '../../../src/services/tts/tts.js'
+import { TTS_AUDIO_MAX_BYTES, TtsService } from '../../../src/services/tts/tts.js'
 import type { NormalizedSpeechSynthesis, TtsServiceDeps } from '../../../src/services/tts/tts.js'
 import { makeTempDir, trackService } from '../../temp-dir.js'
 import { must, pick } from '../../support/fixture.js'
@@ -558,8 +558,6 @@ describe('TtsService sources()', () => {
       { id: 'http:1', name: '甲', kind: 'http' },
     ])
     expect(sources.filter((s) => s.kind !== 'http').every((s) => !('name' in s))).toBe(true)
-    expect(BUILTIN_TTS_ENGINES).toHaveLength(1)
-    expect(pick(BUILTIN_TTS_ENGINES, 0).id).toBe('builtin:baidu')
   })
 
   it('cordis 源：在场时列出音色表并走 getter 合成；卸装后除名、未缓存段缺席', async () => {

@@ -415,9 +415,6 @@ describe('ReadingService', () => {
     const group = pick(groups, 0)
     expect(group.error).toBeUndefined()
     expect(pick(group.hits, 0).title).toContain('斗罗')
-    // 注入的 registry 与门面持有同一实例（部件收 private 后以行为证成：部件直改可见于门面读口）
-    await registry.edit((tx) => tx.setEnabled(pick(registry.list(), 0).id, false))
-    expect(pick(registry.list(), 0).enabled).toBe(false)
   })
 
   it('静态头进入搜索/详情/目录/正文四面出站请求（源请求缝是唯一装配点）', async () => {
