@@ -35,9 +35,9 @@ export interface ReaderSessionDeps {
   topInset?(): number
   /** 视口喂入的帧调度（缺省 = 立即执行，既有内联 deps 一字不用改）；视图注入 rAF，测试注入手动泵 */
   viewport?: ReaderViewportFeed
-  /** 模式切换瞬间读**旧模式**的精确位置（`paged` 由会话交，避免视图读已变的 prefs）：滚动 = 活 DOM，
-   *  翻页 = 页内探针。缺席 = 不采段落锚（纯文本测试 / 无 DOM 的挂载）。 */
-  paragraphAt?(paged: boolean): ReaderRevealTarget | null
+  /** 模式切换瞬间读**旧模式**的精确位置：三种阅读方式都经阅读位置探针回答（`setReadingProbe`），
+   *  视图不按模式分支。缺席 = 不采段落锚（纯文本测试 / 无 DOM 的挂载）。 */
+  paragraphAt?(): ReaderRevealTarget | null
 }
 
 /** 视口喂入的帧调度缝：绑定 = rAF + 重取滚动容器（`findScrollport`）；测试 = 手动泵；缺省 = 同步执行。 */
@@ -1037,18 +1037,15 @@ export class ReaderSession {
   /** prefs 采点订阅（`open` 挂、`dispose` 摘）：StrictMode 双挂载与同实例重开都只许订一次。
    *  两种采点同住一条同步通知栈：
    *  - 排版复位：当前可见节点（旧 DOM 只在这一刻还在）；
-   *  - 模式切换：旧模式的章 + 段锚（`paragraphAt` 由视图给，paged 由会话按**切换前**的模式传）。
-   *  旧模式是 Moyu 时不重采：Moyu 没有段级探针，保留进入 Moyu 前的那一枚锚（现有语义）。 */
+   *  - 模式切换：旧模式的章 + 段锚（`paragraphAt` 读阅读位置探针——`setPref` 的同步栈里
+   *    探针与 DOM 都还属旧模式，三种阅读方式同一句话，不分模式）。 */
   private subscribePrefs(): void {
     if (this.prefsUnsub !== null) return
     this.prefsUnsub = prefsStore.subscribe(() => {
       const nextMode = prefsStore.get().readingMode
       if (nextMode !== this.lastReadingMode) {
-        const prevMode = this.lastReadingMode
         this.lastReadingMode = nextMode
-        if (prevMode !== 'moyu') {
-          this.modeAnchor = this.deps.paragraphAt?.(prevMode !== 'scroll') ?? null
-        }
+        this.modeAnchor = this.deps.paragraphAt?.() ?? null
       }
       this.sampleVisibleBeforePrefsChange()
     })

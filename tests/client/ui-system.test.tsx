@@ -29,11 +29,15 @@ beforeEach(resetPanelShelf)
  */
 
 /** 本文件的源码扫描与 `theme-tokens` / `host-dom-guard` 同一份实现（`tests/support/source-scan.ts`）；
- *  视图按文件名在整棵客户端源码里定位——目录重排后视图散在各特性目录，路径不再是稳定键。 */
+ *  视图按文件名在整棵客户端源码里定位——目录重排后视图散在各特性目录，路径不再是稳定键。
+ *  同名文件必须恰好命中一条、且只能落在 `views/` 或 `ui/` 下：命中多条时静默取第一条会扫错
+ *  那一份文本，守卫对着别人的代码发绿。 */
+const VIEW_OR_UI = /(^|\/)(views|ui)\//
+
 const viewSource = (name: string): string => {
-  const hit = clientSources().find((source) => source.file.split('/').pop() === name)
-  if (hit === undefined) throw new Error(`客户端源码里找不到 ${name}`)
-  return hit.text
+  const hits = clientSources().filter((source) => source.file.split('/').pop() === name && VIEW_OR_UI.test(source.file))
+  if (hits.length !== 1) throw new Error(`客户端源码里按文件名 ${name} 命中 ${hits.length} 条（须恰好一条，且位于 views/ 或 ui/ 下）`)
+  return must(hits[0], `按文件名 ${name} 命中的客户端源码`).text
 }
 
 /** 取出某条规则声明块内的文本：`/\.-?类名\s*\{([^}]*)\}/`（同名多条规则时取第一条） */

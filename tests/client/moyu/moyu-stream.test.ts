@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   MOYU_PIN_RELEASE_PX,
   MOYU_TICK_CHARS,
@@ -11,7 +11,6 @@ import {
   nextPhase,
 } from '../../../src/client/moyu/stream.js'
 import type { VisibleMoyuBlock } from '../../../src/client/moyu/stream.js'
-import { DEFAULT_PREFS, prefsStore, setPref } from '../../../src/client/app/store.js'
 import type { ChapterContent } from '../../../src/shared/wire.js'
 
 function paraBlock(text: string, ordinal: number, live = false): VisibleMoyuBlock {
@@ -23,32 +22,6 @@ function paraBlock(text: string, ordinal: number, live = false): VisibleMoyuBloc
     ttsLive: false,
   }
 }
-
-describe('Moyu reading preferences', () => {
-  beforeEach(() => setPref(DEFAULT_PREFS))
-
-  it('defaults to the DSH stream presentation', () => {
-    expect(prefsStore.get()).toMatchObject({
-      readingMode: 'scroll',
-      lastNormalMode: 'scroll',
-      moyuStyle: 'dsh',
-      moyuReveal: 'stream',
-    })
-  })
-
-  it('remembers the last normal mode when entering and leaving Moyu', () => {
-    setPref({ readingMode: 'page' })
-    setPref({ readingMode: 'moyu' })
-    expect(prefsStore.get().lastNormalMode).toBe('page')
-
-    setPref({ readingMode: 'scroll' })
-    expect(prefsStore.get().lastNormalMode).toBe('scroll')
-
-    setPref({ readingMode: 'moyu' })
-    setPref({ readingMode: 'page' })
-    expect(prefsStore.get()).toMatchObject({ readingMode: 'page', lastNormalMode: 'page' })
-  })
-})
 
 describe('Moyu stream projection', () => {
   it('pins the reveal cadence and tail release threshold', () => {

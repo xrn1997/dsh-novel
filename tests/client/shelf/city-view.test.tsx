@@ -652,6 +652,22 @@ describe('CityBookSheet（书籍详情浮层：本源两动作 + 跨源那一次
     expect(screen.getByText(/这一家没有按这个书名搜到/)).toBeTruthy()
   })
 
+  it('失败原文多行时只上首行（ADR-0121）：statusDetail 的第二行不许上屏', async () => {
+    openSheet(<CityBookSheet book={aBook} {...own} deps={depsWithGroups([
+      {
+        ...group('s3', '坏源', []),
+        status: 'broken',
+        error: { code: 'Timeout', message: '超时' },
+        statusDetail: '第一行：连接超时\n第二行：内部细节',
+      },
+    ])} onClose={noop} />)
+    fireEvent.click(screen.getByRole('button', { name: /在其他源找这本/ }))
+    await waitFor(() => expect(document.querySelector('.novel-city-fail-msgs')).not.toBeNull(), { timeout: 2500 })
+    const failBox = must(document.querySelector('.novel-city-fail-msgs'), '失败原因盒')
+    expect(failBox.textContent).toContain('第一行：连接超时')
+    expect(failBox.textContent).not.toContain('第二行：内部细节')
+  })
+
   it('某一家答了、零条命中：那一行如实说「这一家没有按这个书名搜到」，空集合不折成「没响应」', async () => {
     openSheet(<CityBookSheet book={aBook} {...own} deps={depsWithGroups([group('s2', '顶点', [])])} onClose={noop} />)
     fireEvent.click(screen.getByRole('button', { name: /在其他源找这本/ }))

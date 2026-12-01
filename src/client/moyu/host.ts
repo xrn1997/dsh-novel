@@ -10,19 +10,21 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { ISessions, SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { IWorkspaces } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {
-  ComposerAttachment,
-  DraftAttachmentId,
+  ConversationController,
   DraftFileUploads,
-  DraftInitializationOptions,
-  DraftInitializationResult,
   InputState,
-  TokenSpan,
+  SessionInput,
+  SessionInputResolver,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { ArbitrateKey, ArbitrateOutcome, InputTriggerCrumb, MenuState } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
-import type { PopupState } from '@deepseek-ai/dsh-client-ui-commands/client'
+import type {
+  InputTriggerController,
+  InputTriggerCrumb,
+  MenuState,
+} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+import type { PopupSelectController, PopupState } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { UiWorkspace } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { createStore } from '../app/store.js'
 import type { Store } from '../app/store.js'
@@ -31,72 +33,61 @@ import { ls } from '../app/util.js'
 /** 会话身份：宿主 `connectWorkspace` 的返回值即精确 Session id。 */
 export type MoyuSessionId = Awaited<ReturnType<UiWorkspace['connectWorkspace']>>
 
-export interface MoyuSessionInput {
-  readonly state: {
-    getSnapshot(): InputState
-    subscribe(listener: () => void): () => void
-  }
-  setDraft(text: string): void
-  addAttachments(ids: readonly DraftAttachmentId[]): boolean
-  removeAttachment(id: DraftAttachmentId): boolean
-  submit(mode?: 'queue' | 'steer', source?: 'click' | 'enter'): void
-}
-
-export interface MoyuSessionInputResolver {
-  for(actx: Context): MoyuSessionInput
-  requestDraftInitialization(binding: SessionBinding, options: DraftInitializationOptions): DraftInitializationResult
-}
-
-export interface MoyuConversationPort {
-  readonly input: MoyuSessionInputResolver
-  createDrafts(sessionId: MoyuSessionId, files: readonly File[], uploadImages: boolean): readonly ComposerAttachment[]
-  readonly fileUploads: {
-    getSnapshot(): DraftFileUploads
-    subscribe(listener: () => void): () => void
-  }
-  retryFileUpload(sessionId: MoyuSessionId, id: DraftAttachmentId): void
-  releaseDraftAttachment(id: DraftAttachmentId): void
-}
-
+/** 宿主快照源（`getSnapshot` + `subscribe`）：本地只读这两个动词，宿主 store 的其余面不借。 */
 export interface MoyuSnapshotSource<T> {
   getSnapshot(): T
   subscribe(listener: () => void): () => void
 }
 
-export interface MoyuInputTriggerHit {
-  trigger: '/' | '@'
-  query: string
-  quoted: boolean
-  position: 'leading' | 'inline'
-  span: TokenSpan
+/* 窄口策略：**成组动作签名**直接借宿主导出接口（`Pick`，宿主改形时编译期跟手）；
+ *  **快照 store 槽**保留本地窄形态——宿主那几个 `SnapshotStore<T>` 来自
+ *  `@deepseek-ai/dsh-client-store`（本仓 devDeps 不经手，`tsc skipLibCheck` 下会静默退化成 any），
+ *  直接 Pick 等于把整格类型丢掉。动作签名的可赋值性由下面 `_Covered` 断言把住（`ADR-0109`）。 */
+
+/** 会话输入面：动作借宿主 `SessionInput`，state 槽读 `InputState`。 */
+export type MoyuSessionInput = Pick<
+  SessionInput,
+  'setDraft' | 'addAttachments' | 'removeAttachment' | 'submit'
+> & {
+  readonly state: MoyuSnapshotSource<InputState>
 }
 
-export interface MoyuInputTriggerController {
+/** 按会话取输入面的解析器：`requestDraftInitialization` 借宿主签名，`for` 收窄到本地窄面。 */
+export type MoyuSessionInputResolver = Pick<SessionInputResolver, 'requestDraftInitialization'> & {
+  for(actx: Context): MoyuSessionInput
+}
+
+/** 会话草稿与附件注册面：注册动作借宿主 `ConversationController`，上传状态槽读 `DraftFileUploads`。 */
+export type MoyuConversationPort = Pick<
+  ConversationController,
+  'createDrafts' | 'retryFileUpload' | 'releaseDraftAttachment'
+> & {
+  readonly input: MoyuSessionInputResolver
+  readonly fileUploads: MoyuSnapshotSource<DraftFileUploads>
+}
+
+/** 输入触发器控制器：选择/裁决动作借宿主签名，三份快照 store 读本地窄形态。 */
+export type MoyuInputTriggerController = Pick<
+  InputTriggerController,
+  'toggleSource' | 'pick' | 'pickCrumb' | 'hover' | 'dismiss' | 'arbitrate'
+> & {
   readonly menu: MoyuSnapshotSource<MenuState>
   readonly headers: MoyuSnapshotSource<ReadonlyMap<string, readonly InputTriggerCrumb[]>>
   /** 热词表（`/` 与 `@` 认得的名字）：草稿里纯文本 token 的着色依据。
    *  这是宿主的冻结面（会话侧输入触发器的快照 store），不是草稿输入机的私有字段。 */
   readonly lexicon: MoyuSnapshotSource<ReadonlyMap<'/' | '@', readonly string[]>>
-  toggleSource(source: string, hit: MoyuInputTriggerHit): void
-  pick(source: string, index: number, action?: 'pick' | 'drill'): void
-  pickCrumb(source: string, index: number): void
-  hover(source: string, index: number): void
-  dismiss(): void
-  arbitrate(key: ArbitrateKey, composing: boolean): ArbitrateOutcome
+  /** 空格仲裁口：**故意留在本地窄面外**、保持可选——peer 区间覆盖的旧代宿主未必有这颗方法
+   *  （`ctx.get` 之外没有能力面核对），调用点用 `?.()` 探测；缺席只是不替宿主仲裁空格，
+   *  不许把它写成必选后让每次空格 keydown 抛一次 TypeError。 */
   onSpace?(): boolean
 }
 
-export interface MoyuPopupController {
+/** 命令 popup 控制器：选择与风险确认动作借宿主签名，状态槽读 `PopupState`。 */
+export type MoyuPopupController = Pick<
+  PopupSelectController,
+  'setSearch' | 'move' | 'highlight' | 'select' | 'acknowledge' | 'cancelConfirmation' | 'confirm' | 'retry' | 'dismiss'
+> & {
   readonly state: MoyuSnapshotSource<PopupState>
-  setSearch(search: string): void
-  move(direction: 1 | -1): void
-  highlight(index: number): void
-  select(index: number): Promise<void>
-  acknowledge(acknowledged: boolean): void
-  cancelConfirmation(): void
-  confirm(): Promise<void>
-  retry(): void
-  dismiss(options?: { focusComposer?: boolean }): void
 }
 
 export interface MoyuInputTriggersPort {
@@ -106,6 +97,23 @@ export interface MoyuInputTriggersPort {
 export interface MoyuCommandUiPort {
   popupFor(actx: Context): MoyuPopupController
 }
+
+type Assert<T extends true> = T
+/** 编译期闸：宿主公开面必须仍能整体交给我方窄口（动作签名被改坏时这里先红；
+ *  快照 store 槽的 `any` 退化不在这四条的射程内——那由本地 `MoyuSnapshotSource` 的读法负责）。 */
+type _SessionInputCovered = Assert<
+  Pick<SessionInput, 'state' | 'setDraft' | 'addAttachments' | 'removeAttachment' | 'submit'> extends MoyuSessionInput ? true : false
+>
+type _ConversationCovered = Assert<
+  Pick<ConversationController, 'input' | 'createDrafts' | 'fileUploads' | 'retryFileUpload' | 'releaseDraftAttachment'> extends MoyuConversationPort ? true : false
+>
+type _InputTriggerCovered = Assert<
+  Pick<InputTriggerController, 'menu' | 'headers' | 'lexicon' | 'toggleSource' | 'pick' | 'pickCrumb' | 'hover' | 'dismiss' | 'arbitrate' | 'onSpace'> extends MoyuInputTriggerController ? true : false
+>
+type _PopupCovered = Assert<
+  Pick<PopupSelectController, 'state' | 'setSearch' | 'move' | 'highlight' | 'select' | 'acknowledge' | 'cancelConfirmation' | 'confirm' | 'retry' | 'dismiss'> extends MoyuPopupController ? true : false
+>
+export type { _SessionInputCovered, _ConversationCovered, _InputTriggerCovered, _PopupCovered }
 
 /** 宿主公开服务面的可注入窄口；每格都可缺席（旧代宿主 / 受限 Peer）。 */
 export interface MoyuHostPort {
@@ -168,6 +176,9 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
   }
 }
 
+/** 读失败已留痕的服务名：失败半径是这一格，但要让人在控制台看见，且不刷屏（每格只报一次）。 */
+const readFailuresReported = new Set<string>()
+
 /** 从插件 fiber 的 ctx 读出窄口：全部走 `ctx.get` 可选读法，服务缺席留 undefined。
  *  三项发射目录（`remote.*` 命名空间）不在这里读：宿主对命名空间做**嵌套注入门禁**，
  *  `ctx.get('remote')` 后再取子命名空间会抛 "without inject"——它们走 `watchMoyuLaunchFaces`。 */
@@ -176,8 +187,16 @@ export function moyuHostPortOf(ctx: Context): MoyuHostPort {
   const read = (name: string): unknown => {
     try {
       return c.get(name)
-    } catch {
-      // cordis 对缺席服务的读法各代不一：拿不到就当缺席，不炸面板（降级留痕＝对应能力隐藏）。
+    } catch (cause) {
+      // 缺席（拿回 undefined）是正常降级；读失败是另一回事，至少留一次痕、点名服务，说明后果只有这一格：
+      // 返回 undefined 仍让整个 client fiber 活着（把「一格降级」升级成「入口消失」才是真事故）。
+      if (!readFailuresReported.has(name)) {
+        readFailuresReported.add(name)
+        console.error(
+          `[dsh-novel] moyu host service "${name}" read failed; degrading only this capability (the client fiber stays up)`,
+          cause,
+        )
+      }
       return undefined
     }
   }
@@ -192,14 +211,34 @@ export function moyuHostPortOf(ctx: Context): MoyuHostPort {
   }
 }
 
-/** 顶层宿主服务也按名可选注入：晚到并入、退场摘除，不依赖舞台挂载时的一次性快照。 */
+/** 隐藏会话租约的必需宿主面：任一面退场，租约都失去维护者（`ADR-0112` 决定 1 的释放点）。
+ *  与 `watchMoyuHostServices` 的注入名同源；`inputTriggers` / `commandUi` / 发射目录缺席只降级对应能力。 */
+export const MOYU_LEASE_HOST_SERVICES = ['sessions', 'workspaces', 'conversation', 'uiWorkspace'] as const
+export type MoyuLeaseHostService = (typeof MOYU_LEASE_HOST_SERVICES)[number]
+
+/** 租约必需面是否都在场（名单唯一主人是 `MOYU_LEASE_HOST_SERVICES`）：舞台的「可建立草稿」门、
+ *  释放触发与绑定入口共用这一条，别再在各处手写字段清单——漏掉 `conversation` 时重绑会覆盖
+ *  刚建立的恢复现场。 */
+export function moyuLeaseFacesReady(port: MoyuHostPort): boolean {
+  return MOYU_LEASE_HOST_SERVICES.every((name) => port[name] !== undefined)
+}
+
+/** 编译期闸：租约必需面必须是窄口上的格子（拼错服务名或改端口字段当场红）。 */
+type _LeaseFacesCovered = Assert<MoyuLeaseHostService extends keyof MoyuHostPort ? true : false>
+export type { _LeaseFacesCovered }
+
+/** 顶层宿主服务也按名可选注入：晚到并入、退场摘除，不依赖舞台挂载时的一次性快照。
+ *  必需面退场的后果（租约失去维护者）由 `draft.ts` 的生命周期订阅端口 store 判定——端口一变即重判
+ *  `moyuLeaseFacesReady`，这里不另发广播。 */
 export function watchMoyuHostServices(ctx: Context, reread: () => MoyuHostPort): void {
   const faces = ['sessions', 'workspaces', 'conversation', 'inputTriggers', 'commandUi', 'uiWorkspace', 'pluginNavigation'] as const
   for (const name of faces) {
     ctx.inject([name], () => {
       const next = reread()
       patchMoyuHostPort({ [name]: next[name] })
-      return () => patchMoyuHostPort({ [name]: undefined })
+      return () => {
+        patchMoyuHostPort({ [name]: undefined })
+      }
     })
   }
 }
@@ -404,18 +443,24 @@ export interface MoyuLaunchChoices {
 /* ── 宿主导航入口 ──────────────────────────────────────────────────────────── */
 
 /** 「浏览更多插件」＝宿主公开导航面 `pluginNavigation.openList()`（只到 Plugins 面板 installed 列表；
- *  Discover tab 无公开动词）。服务缺席＝该行隐藏。 */
+ *  Discover tab 无公开动词）。服务缺席＝该行隐藏。导航面抛错同样按「该行不可用」处理——
+ *  异常冒到 React 事件会把面板带走，代价远大于一次没打开。 */
 export function openPluginList(port: MoyuHostPort): boolean {
   const face = port.pluginNavigation
   if (face === undefined) return false
-  face.openList()
-  return true
+  try {
+    face.openList()
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** 测试收口：清空活口与 store（宿主拆 fiber 时由 attach 句柄收口，这里给用例一个干净起点）。 */
 export function resetMoyuHostForTests(): void {
   workspacesWatching?.()
   workspacesWatching = null
+  readFailuresReported.clear()
   moyuHostStore.set({ port: null, reread: null })
   moyuWorkspaceStore.set({ available: false, options: [], boundId: null })
 }

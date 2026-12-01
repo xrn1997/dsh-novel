@@ -597,7 +597,7 @@ export const TTS_CSS = `
 }
 .novel-tts-edit-group-toggle:hover { color: var(--novel-text); }
 .novel-tts-edit-group-toggle:focus-visible {
-  outline: 2px solid var(--novel-brand); outline-offset: 2px; border-radius: var(--novel-r-sm);
+  outline: 2px solid var(--novel-ring); outline-offset: 2px; border-radius: var(--novel-r-sm);
 }
 .novel-tts-edit-chevron {
   width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor;

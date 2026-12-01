@@ -5,11 +5,9 @@ import type { PopupState } from '@deepseek-ai/dsh-client-ui-commands/client'
 import { useCopy } from '../../copy/index.js'
 import type { MoyuInputTriggerController, MoyuPopupController, MoyuSnapshotSource } from '../host.js'
 import { filterMoyuPopupOptions } from '../input.js'
-import type { MoyuMenuAnchor } from './moyu-menu.js'
 
 export interface MoyuCommandMenuProps {
   open: boolean
-  anchor?: MoyuMenuAnchor | null
   triggerRef?: RefObject<HTMLElement | null>
   controller: MoyuInputTriggerController | null
   popup: MoyuPopupController | null

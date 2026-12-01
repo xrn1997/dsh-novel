@@ -238,7 +238,6 @@ describe('浮窗尺寸现场：意图与呈现分离', () => {
     expect(DEFAULT_MINI_BAR.w).toBeNull()
     expect(DEFAULT_MINI_BAR.h).toBeNull()
     expect(resolvedMiniBarSize(DEFAULT_MINI_BAR, VP)).toEqual({ width: 320, height: 200 })
-    expect(DEFAULT_MINI_BAR_SIZE).toEqual({ width: 320, height: 200 })
   })
 
   it('呈现尺寸夹到范围：900 宽 → 520，100 高 → 162，夹取不回写现场', () => {

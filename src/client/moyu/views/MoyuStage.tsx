@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import type { CSSProperties, MutableRefObject, ReactNode } from 'react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useCopy } from '../../copy/index.js'
 import type { Translate } from '../../copy/index.js'
@@ -17,7 +17,27 @@ import {
 } from '../stream.js'
 import type { MoyuFormattedParagraph, MoyuTurnBlock, VisibleMoyuBlock } from '../stream.js'
 import { MoyuClock } from '../clock.js'
-import { cacheHitPercentOf, errorCodeOf, tokOf, tokensPerSecondOf } from '../metrics.js'
+import type { ReadingPosition } from '../../reader/reading-probe.js'
+import {
+  cacheHitPercentOf, contextMeterOf, errorCodeOf, estimateRevealSecondsOf, stepsCountOf, tokOf, tokensPerSecondOf,
+} from '../metrics.js'
+import {
+  MOYU_COMPOSER_MAX_HEIGHT,
+  MOYU_DOCK_DEFAULT_RATIO,
+  MOYU_DOCK_WIDTH_MIN,
+  MOYU_DOCK_WIDTH_STEP,
+  MOYU_QUICK_DOCK_INSET,
+  MOYU_QUICK_MAX_WIDTH,
+  MOYU_QUICK_MIN_WIDTH,
+  MOYU_QUICK_TOP_OFFSET,
+  MOYU_STAGE_FALLBACK_WIDTH,
+  clampMoyuDockWidth,
+  isNarrowMoyuStageOf,
+  moyuReadingPositionAt,
+  moyuDefaultDockWidthOf,
+  moyuDockWidthBoundsOf,
+  narrowBasisWidthOf,
+} from '../geometry.js'
 import {
   MOYU_DANGEROUS_PERMISSIONS,
   defaultModelRoute,
@@ -40,6 +60,7 @@ import type {
 import {
   bindMoyuWorkspace,
   moyuHostStore,
+  moyuLeaseFacesReady,
   moyuWorkspaceStore,
   openPluginList,
   refreshMoyuHostPort,
@@ -52,8 +73,6 @@ import {
   exitMoyuPlanMode,
   moyuDraftStore,
   openMoyuDraftSession,
-  releaseMoyuDraft,
-  releaseMoyuDraftForRecovery,
   removeMoyuDraftAttachment,
   retryMoyuDraftAttachment,
   setMoyuDraftText,
@@ -109,6 +128,14 @@ const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : us
 
 export type MoyuMenuKey = 'add' | 'more' | 'views' | 'context' | 'workspace' | 'preset' | 'permission' | 'model' | 'dockAdd' | 'filesMore' | null
 
+/** 跟读让位的窄口：状态机住 `tts/follow-controller`，三种阅读方式共用同一枚；
+ *  `yielded` = 已让位（播放推进不许再把舞台拉回正在念的章），另两枚是视图唯一要调的动词。 */
+export interface MoyuFollowPort {
+  readonly yielded: boolean
+  readonly takeOver: () => void
+  readonly resume: () => void
+}
+
 export interface MoyuStageProps {
   /** 舞台只调跳章这一个会话动词；整个 ReaderSession 的声明会把可调用面放大成「什么都能做」。 */
   session: Pick<ReaderSession, 'requestJump'>
@@ -132,6 +159,12 @@ export interface MoyuStageProps {
   overlays?: ReactNode
   /** 文件坞初值（测试缝）：缺省恒收起，不看屏宽——章节列表类导航面在三种阅读方式里都是按需面。 */
   defaultDockOpen?: boolean
+  /** 阅读位置量法的出口（与翻页模式的 `BookStage.probeParagraphRef` 同一形态）：舞台把
+   *  「此刻在哪一章哪一段」写进来，阅读器在同一个探针槽里注册——三种阅读方式都由阅读器回答
+   *  「你在哪」，播放层不按模式分支。 */
+  probePositionRef?: MutableRefObject<(() => ReadingPosition | null) | null>
+  /** 跟读让位状态的窄口（见 `MoyuFollowPort`）：舞台不自己存「用户接管过没有」。 */
+  follow: MoyuFollowPort
 }
 
 export interface MoyuStageRect {
@@ -995,12 +1028,6 @@ function visibleBlocksOf(blocks: readonly MoyuTurnBlock[], lengths: readonly (nu
   return out
 }
 
-function anchorRectOf(element: HTMLElement | null): { left: number; right: number; top: number; bottom: number } | null {
-  if (element === null) return null
-  const rect = element.getBoundingClientRect()
-  return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
-}
-
 /** 千/万缩写（带 ~ 的估算读数；「万」档按万进位、k/M 档按百万进位，档位跟着单位符号走）。 */
 function formatTok(value: number, t: Translate): string {
   const scaled = (candidate: number): string =>
@@ -1048,14 +1075,12 @@ interface QuickEntry {
   iconClass: string
 }
 
-/** 坞宽（宿主 AppFrame RIGHTBAR_DEFAULT_RATIO = 0.45，min 300，留正文最小 400）。 */
-const DOCK_WIDTH_MIN = 300
-const DOCK_WIDTH_STEP = 20
+/** 坞宽偏好键：像素读数，上下界与缺省比例归 `geometry.ts`（宿主 AppFrame 口径）。 */
 const DOCK_WIDTH_KEY = 'novel.moyu.dockWidth'
 
 function readSavedDockWidth(): number | null {
   const stored = Number(ls.getItem(DOCK_WIDTH_KEY))
-  return Number.isFinite(stored) && stored >= DOCK_WIDTH_MIN ? stored : null
+  return Number.isFinite(stored) && stored >= MOYU_DOCK_WIDTH_MIN ? stored : null
 }
 
 interface MoyuNotice {
@@ -1067,6 +1092,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   const {
     session, bookKey, title, state, prefs, scene, sceneState, listen,
     importNotesCount, onOpenExport, onListen, onClose, onNavigate, onTtsError, apiGet, overlays, defaultDockOpen,
+    probePositionRef, follow,
   } = props
   const t = useCopy()
   const tts = useStore(ttsPlayer)
@@ -1132,6 +1158,8 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   const mirrorRef = useRef<HTMLDivElement | null>(null)
   const [ctxMenu, setCtxMenu] = useState<MoyuCtxMenu | null>(null)
   const [quickOpen, setQuickOpen] = useState(false)
+  /** 快速打开面板的实测盒（只在打开时于 layout effect 里量；揭示 tick 不强制布局）。 */
+  const [quickBox, setQuickBox] = useState<{ left: number; top: number; width: number } | null>(null)
   const [quickQuery, setQuickQuery] = useState('')
   const [quickActive, setQuickActive] = useState(0)
   const [openEditorsOpen, setOpenEditorsOpen] = useState(true)
@@ -1146,6 +1174,8 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   const [dockOpen, setDockOpen] = useState(() => defaultDockOpen ?? false)
   const [dockFullscreen, setDockFullscreen] = useState(false)
   const [savedDockWidth, setSavedDockWidth] = useState<number | null>(readSavedDockWidth)
+  /** 拖拽中的预览宽（拖拽期只改它，落盘发生在 pointerup / 键盘提交）。 */
+  const [dragDockWidth, setDragDockWidth] = useState<number | null>(null)
   const [chaptersOpen, setChaptersOpen] = useState(true)
   const [activeTab, setActiveTab] = useState<'chat' | 'trajectory'>('chat')
   const [trajQuery, setTrajQuery] = useState('')
@@ -1191,12 +1221,21 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   /** 揭示台账（`ADR-0113`）：按书 × 章记「揭示过没有、上次多少秒」，活在组件之外，
    *  这样 Alt+M 进出或回看已读章都不会把整章重流一遍。 */
   const revealMemory = useMemo(() => moyuRevealMemoryOf(bookKey), [bookKey])
-  /** 坞宽拖拽现场（D9）。 */
+  /** 揭示记账的护栏：只对「本次流起点就是当前章」的揭示记账。切章那一次渲染里 `revealed`
+   *  还是上一章的值，不认这个 ref 就会把新章记成「已揭示」（`ADR-0113`）。 */
+  const streamingChapterRef = useRef<number | null>(null)
+  /** 坞宽拖拽现场（D9）：起手点 + 起手宽 + 最新预览宽（松手落盘用）。 */
   const dockDragRef = useRef<{ x: number; width: number } | null>(null)
+  const dragDockWidthRef = useRef<number | null>(null)
   const pendingScrollTurnRef = useRef<number | null>(null)
-  /** 摸鱼台的听书跟章现场：上一拍位置 + 用户是否已经接管（与翻页模式的 `pagedFollowYielded` 同口径）。 */
+  /** 窄口镜像：让位状态归 `follow-controller`，effect 里读这里的最新值——不让位变化本身触发
+   *  跟随 effect 重跑（resume 那一下若重跑，会先按旧播放章跳一次）。 */
+  const followRef = useRef(follow)
+  followRef.current = follow
+  /** 窄口上的两个动词：身份稳定（阅读器 memo 出来的就是控制器方法），回调用它们而不是 `follow.xxx`。 */
+  const { takeOver: takeOverFollow, resume: resumeFollow } = follow
+  /** 摸鱼台的听书跟章现场：上一拍位置。 */
   const lastMoyuListenRef = useRef<{ chapterIndex: number; paragraphIndex: number } | null>(null)
-  const moyuFollowYieldedRef = useRef(false)
   const escStopRef = useRef(new EscStopSequence())
   const hasComposerOverlayRef = useRef<() => boolean>(() => false)
   const dismissComposerOverlaysRef = useRef<() => void>(() => undefined)
@@ -1215,6 +1254,10 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     activeDockTab,
     searchOpen, filter, streaming, sceneState,
   }
+  /** 实测舞台宽（宿主主内容区）：窄屏判据与坞宽界都读它，不再看视口宽——
+   *  宿主侧栏展开时舞台比视口窄，按视口切窄屏会让坞宽与正文最小 400 的账对不上。 */
+  const stageWidth = stageRect?.width ?? MOYU_STAGE_FALLBACK_WIDTH
+  const narrowStage = isNarrowMoyuStageOf(narrowBasisWidthOf(stageRect?.width ?? null))
 
   // 听书读数全走 listen-readout 的成品：摸鱼台只留控制钮、语速 / 定时读数与只读进度线，
   // 段读数与段滑杆不在这一面（ADR-0125）。
@@ -1233,24 +1276,6 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     if (hostPort === null) return
     return refreshMoyuWorkspaces(hostPort)
   }, [hostPort])
-  useEffect(() => {
-    if (hostPort === null || hostPort.sessions === undefined || hostPort.conversation === undefined || hostPort.uiWorkspace === undefined) {
-      releaseMoyuDraft()
-    }
-  }, [hostPort])
-  useEffect(() => {
-    // 工作区失效＝租约的目标没了：枚举面权威快照里已无该 id 时 `refreshMoyuWorkspaces` 会把选择收敛为
-    // null，这里释放隐藏租约（`ADR-0112` 决定 1）。枚举面「问不到」（available=false 但选择还在）
-    // 不算失效：能力回来时选择照旧。工作区服务整体退场同样释放——目标已不可知。
-    // 有草稿时不能只留文本：输入面随之禁用、工作区钮又被内容锁住，用户无处可去。
-    // 改为留下会话身份＋提示，由「打开宿主会话」把现场交还宿主。
-    if (hostPort === null) return
-    if (hostPort.workspaces !== undefined && !(workspace.available && workspace.boundId === null)) return
-    const snapshot = moyuDraftStore.get()
-    const hasContent = snapshot.draft.trim() !== '' || snapshot.attachmentIds.length > 0 || snapshot.claim !== undefined
-    if (hasContent) releaseMoyuDraftForRecovery(t('reader.moyu.workspace.invalidated'))
-    else releaseMoyuDraft()
-  }, [hostPort, workspace.available, workspace.boundId, t])
 
   // 发射台三项宿主新会话参数（模式 / 访问模式 / 模型）：目录随端口读一次，选择只服务下一次发射。
   const [launchCatalog, setLaunchCatalog] = useState<MoyuLaunchCatalog>({ presets: null, permissions: null, models: null })
@@ -1294,14 +1319,27 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
       return
     }
     el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 336)}px`
+    el.style.height = `${Math.min(el.scrollHeight, MOYU_COMPOSER_MAX_HEIGHT)}px`
   }, [draft])
 
-  /** 快速打开收起：被 Esc / 点外面 / 打开条目收起时都把焦点还给 ＋ 钮。 */
+  /** 快速打开收起 / 选中后的还焦：还给它下面那一层的坞 tab（文件坞收起时退到文件树）——
+   *  面板一卸载焦点就落 body，aria-modal 的 Tab 圈从此可以被 Tab 绕过。 */
+  const focusDockTabOrTree = useCallback((): void => {
+    window.requestAnimationFrame(() => {
+      const activeTab = dockRef.current?.querySelector<HTMLElement>('.novel-moyu-dock-tab.is-on .novel-moyu-dock-tab-main') ?? null
+      if (activeTab !== null) {
+        activeTab.focus()
+        return
+      }
+      treeRef.current?.focus()
+    })
+  }, [])
+
+  /** 快速打开收起：被 Esc / 打开条目收起时把焦点交还坞 tab（不悬在 body）。 */
   const closeQuickOpen = useCallback((): void => {
     setQuickOpen(false)
-    addTabBtnRef.current?.focus()
-  }, [])
+    focusDockTabOrTree()
+  }, [focusDockTabOrTree])
 
   const completeReveal = useCallback(() => {
     setRevealed(totalChars)
@@ -1373,11 +1411,15 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
 
   useIsomorphicLayoutEffect(() => {
     streamStartRef.current = Date.now()
+    // 切章置空：本 commit 的 `revealed` 还是上一章的读数，记账 effect 据此拒绝记账。
+    if (streamingChapterRef.current !== currentChapter) streamingChapterRef.current = null
     // 已揭示过的章（进出摸鱼台、回看已读章）直接满篇：揭示只在该章第一次呈现时发生。
     if (isMoyuRevealed(revealMemory, currentChapter) || prefs.moyuReveal === 'instant') {
       setElapsed(moyuRevealSecondsOf(revealMemory, currentChapter) ?? 0)
       setRevealed(totalChars)
       setStreaming(false)
+      // 直接满篇也是「本章已揭示」（即时直出档尤其如此）：把记账护栏指向本章。
+      if (totalChars > 0) streamingChapterRef.current = currentChapter
       return
     }
     setElapsed(0)
@@ -1387,15 +1429,20 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
 
   useEffect(() => {
     if (!streaming) return
+    // 流起点章号：只有这一章的揭示读数可以记账；切章时上面的 layout effect 会把它置空。
+    streamingChapterRef.current = currentChapter
+    // 「流完了」由本 effect 自己判：它与一排字数的这一次流一一对应（章 / 字数一变就重建），
+    // 进度从 0 走到 `totalChars` 就收流。**不许**另起一枚 effect 拿 `revealed` 与 `totalChars` 比——
+    // 切章那一帧的 `revealed` 还是上一章的读数，比一次就会把新章判成「已流完」：正文停在 0 字，
+    // 记账 effect 又因 `revealed < totalChars` 早退，跳去更短的章就是一片空白（离开再回来才恢复）。
+    let shown = 0
     const timer = window.setInterval(() => {
-      setRevealed((value) => Math.min(totalChars, value + MOYU_TICK_CHARS))
+      shown = Math.min(totalChars, shown + MOYU_TICK_CHARS)
+      setRevealed(shown)
+      if (shown >= totalChars) setStreaming(false)
     }, MOYU_TICK_MS)
     return () => window.clearInterval(timer)
-  }, [streaming, totalChars])
-
-  useEffect(() => {
-    if (streaming && revealed >= totalChars) setStreaming(false)
-  }, [streaming, revealed, totalChars])
+  }, [streaming, totalChars, currentChapter])
 
   useEffect(() => {
     if (!streaming) return
@@ -1410,17 +1457,42 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     if (revealed < totalChars) return
     // 空章（正文还没到 / 本来就没有）不记：否则正文晚到时会被当成「已揭示」，再也流不出来。
     if (totalChars === 0) return
+    // 护栏：本 commit 的章号必须就是这次流的起点章；切章那一次渲染里的 `revealed` 还是旧章读数，
+    // 直接记账会把新章记成已揭示（跳去更短章时最容易发生）。
+    if (streamingChapterRef.current !== currentChapter) return
     if (isMoyuRevealed(revealMemory, currentChapter)) return
     // 揭示完成即把真实耗时记进台账（轨迹指标 / tps / 轮尾消息时刻共用这一份读数）。
     const seconds = Math.max(1, Math.round((Date.now() - streamStartRef.current) / 1000))
     markMoyuRevealed(revealMemory, currentChapter, seconds)
+    streamingChapterRef.current = null
     setElapsed((value) => value > 0 ? value : seconds)
   }, [streaming, revealed, totalChars, currentChapter, revealMemory])
+
+  /** 阅读位置量法：舞台滚动区的视口顶落在哪一段。判据归 `moyuReadingPositionAt`（与阅读器滚动模式
+   *  同一条），这里只把「舞台的载体」换进去；**探针槽由阅读器统一注册**，舞台不做第二个注册点——
+   *  「此刻在哪」在三种阅读方式下是同一个回答，播放层不认模式。 */
+  const measureReadingPosition = useCallback((): ReadingPosition | null => {
+    const scroller = conversationRef.current
+    if (scroller === null) return null
+    return moyuReadingPositionAt(
+      [...scroller.querySelectorAll<HTMLElement>('[data-pidx]')],
+      scroller.getBoundingClientRect().top,
+      currentChapter,
+    )
+  }, [currentChapter])
+
+  useIsomorphicLayoutEffect(() => {
+    if (probePositionRef === undefined) return
+    probePositionRef.current = measureReadingPosition
+    return () => {
+      if (probePositionRef.current === measureReadingPosition) probePositionRef.current = null
+    }
+  }, [probePositionRef, measureReadingPosition])
 
   useEffect(() => {
     if (!listen.showing) {
       lastMoyuListenRef.current = null
-      moyuFollowYieldedRef.current = false
+      followRef.current.resume()
       return
     }
     const next = { chapterIndex: listen.chapterIndex, paragraphIndex: listen.paragraphIndex }
@@ -1428,16 +1500,16 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     lastMoyuListenRef.current = next
     if (prev === null) {
       // 新会话首拍：跟随回到默认开（与滚动 / 翻页的 onSessionChange 同口径）。
-      moyuFollowYieldedRef.current = false
+      followRef.current.resume()
     } else {
       const advance = classifyFollow(
         { index: prev.chapterIndex, paragraphIndex: prev.paragraphIndex },
         { index: next.chapterIndex, paragraphIndex: next.paragraphIndex },
       )
       // 显式 seek / 跳段 / 跳章是「重新接上」：清掉让位；自然推进不清。
-      if (advance === 'explicit') moyuFollowYieldedRef.current = false
+      if (advance === 'explicit') followRef.current.resume()
     }
-    if (moyuFollowYieldedRef.current) return
+    if (followRef.current.yielded) return
     if (listen.chapterIndex !== currentChapter) {
       pendingScrollTurnRef.current = listen.chapterIndex
       session.requestJump(listen.chapterIndex)
@@ -1468,12 +1540,12 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   const jump = useCallback((index: number, allowCurrent = false, userIntent = true): boolean => {
     if (toc === null || index < 0 || index >= toc.length || (!allowCurrent && index === currentChapter)) return false
     // 用户主动跳章 = reader took over：后续播放推进不再把视口拉回正在念的章，直到「定位」或重新起播。
-    if (userIntent) moyuFollowYieldedRef.current = true
+    if (userIntent) takeOverFollow()
     pendingScrollTurnRef.current = index
     session.requestJump(index)
     setActiveTab('chat')
     return true
-  }, [toc, currentChapter, session])
+  }, [toc, currentChapter, session, takeOverFollow])
 
   /** 键盘左右方向键翻章（非输入控件 / 非分隔条 / 无菜单 / 无阅读浮层时才响应）。 */
   useEffect(() => {
@@ -1500,8 +1572,8 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
    *  只读的「查看文件」通道留在 `+` 添加菜单与对话流读取行的 fileLink。 */
   const jumpFromTree = useCallback((index: number): void => {
     if (!jump(index)) return
-    if (typeof window !== 'undefined' && window.innerWidth < 768) setDockOpen(false)
-  }, [jump])
+    if (narrowStage) setDockOpen(false)
+  }, [jump, narrowStage])
 
   /** 开（或聚焦）一枚文档预览 tab（D1+D2）：文件行 / M12 fileLink / 「＋」与快速打开都走这一个入口。 */
   const openPreviewTab = useCallback((target: PreviewTarget): void => {
@@ -1651,7 +1723,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   /** 「定位到正在念的段」：滚到跟读高亮的那段（摸鱼台里正文即对话流）。
    *  这是显式的「重新接上」：清掉让位，再按播放章跳；jump 的第三参 false 避免把它记成用户接管。 */
   const locateLiveParagraph = (): void => {
-    moyuFollowYieldedRef.current = false
+    resumeFollow()
     if (listen.showing && listen.chapterIndex !== currentChapter) {
       pendingScrollTurnRef.current = listen.chapterIndex
       jump(listen.chapterIndex, true, false)
@@ -1669,16 +1741,18 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     setToast(cause instanceof Error ? cause.message : String(cause))
   }
 
-  /** 工作区枚举面、打开面与会话面都在场时才可建立会话草稿。 */
+  /** 租约必需面（工作区 / 会话 / 草稿 / 打开面）与工作区枚举面都在场时才可建立会话草稿。
+   *  门与释放触发共用 `moyuLeaseFacesReady`：少判一面，重绑就会把刚留下的恢复现场覆盖成新会话。 */
   const entryReady = hostPort !== null
-    && hostPort.uiWorkspace !== undefined
-    && hostPort.sessions !== undefined
+    && moyuLeaseFacesReady(hostPort)
     && workspace.available
   const boundWorkspace = entryReady
     ? workspace.options.find((option) => option.workspaceId === workspace.boundId) ?? null
     : null
   const composerReady = entryReady && draftSnapshot.status === 'ready'
   const hasDraftContent = draft.trim() !== '' || draftSnapshot.attachmentIds.length > 0 || draftSnapshot.claim !== undefined
+  /** 工作区选择锁：本地有内容，或现场已交还宿主（accepted）/ 冲突待处置——换工作区会把它留在旧会话上。 */
+  const draftLocked = hasDraftContent || draftSnapshot.status === 'accepted' || draftSnapshot.status === 'conflict'
   const uploadsPending = draftSnapshot.attachments.some((attachment) => {
     const upload = draftSnapshot.uploads[attachment.id]
     return upload?.status === 'uploading' || upload?.status === 'error'
@@ -1717,9 +1791,9 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     popupController?.dismiss({ focusComposer: true })
   }
 
-  /** 选工作区只记录目标；有内容时先发送或清空，避免跨工作区迁移附件。 */
+  /** 选工作区只记录目标；有内容或待交还现场时先处置，避免跨工作区迁移附件或丢掉恢复入口。 */
   const selectWorkspace = (option: MoyuWorkspaceOption): void => {
-    if (hasDraftContent) {
+    if (draftLocked) {
       setToast(t('reader.moyu.draft.busy'))
       return
     }
@@ -1794,24 +1868,23 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
       })
   }
 
-  const phase = nextPhase(revealed, totalChars, toc !== null && currentChapter === toc.length - 1)
+  // 末章判定带 totalChars > 0：空章的末章不报「全书完」，否则与「本章没有可显示内容」同屏。
+  const phase = nextPhase(revealed, totalChars, toc !== null && currentChapter === toc.length - 1 && totalChars > 0)
   const turnsCount = turns.length
-  const stepsCount = turnsCount * 3
-  /* ③b/c 统计读数：tok＝字数×~0.65、缓存％按章序 45%→75%、tps＝tok÷揭示真实耗时——
-     全部从真阅读数据折算（详见 `metrics.ts`），不读墙钟。 */
+  /* ③b/c 统计读数：轮/步折算、tok 折算、缓存命中、吞吐、上下文三格与百分比、揭示秒兜底
+     全部住 `metrics.ts`（视图只组装上屏读数）；数值随真阅读数据走，不读墙钟。 */
+  const stepsCount = stepsCountOf(turnsCount)
   const revealSeconds = moyuRevealSecondsOf(revealMemory, currentChapter) ?? Math.max(1, elapsed)
   const usageTok = tokOf(totalChars)
   const tps = tokensPerSecondOf(usageTok, revealSeconds)
   const cacheHit = cacheHitPercentOf(currentChapter, Math.max(1, toc?.length ?? 1))
-  const chapterChars = turnProjections.map((projection) => projection.total)
-  const contextUsed = chapterChars[currentChapter] ?? 0
-  const contextHistory = [...visited].reduce((sum, index) => index === currentChapter ? sum : sum + (chapterChars[index] ?? 0), 0)
-  const contextToc = (toc?.length ?? 0) * 20
-  const contextBody = tokOf(contextUsed)
-  const contextHistoryTok = tokOf(contextHistory)
-  const contextTotalTok = tokOf(chapterChars.reduce((sum, value) => sum + value, 0)) + contextToc
-  const contextUsedTok = contextBody + contextHistoryTok + contextToc
-  const pct = contextTotalTok === 0 ? 0 : Math.min(100, Math.round((contextUsedTok / contextTotalTok) * 100))
+  const contextMeter = contextMeterOf({
+    chapterChars: turnProjections.map((projection) => projection.total),
+    currentChapter,
+    visited,
+    tocLength: toc?.length ?? 0,
+  })
+  const pct = contextMeter.percent
 
   /** 文件清单记忆化：70ms 揭示 tick 不带着千章名重算。 */
   const chapterFiles = useMemo(() => {
@@ -1968,6 +2041,8 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     openPreviewTab(entry.target)
     setQuickQuery('')
     setQuickActive(0)
+    // 面板随选中卸载：焦点交给刚激活的预览 tab（不落 body）。
+    focusDockTabOrTree()
   }
 
   useEffect(() => {
@@ -2105,7 +2180,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     const file = moyuChapterPath(turnIndex, tocName)
     const projection = turnProjections[turnIndex] ?? EMPTY_PROJECTION
     const chars = projection.total
-    const seconds = isCurrent ? Math.max(1, elapsed) : moyuRevealSecondsOf(revealMemory, turnIndex) ?? Math.max(1, Math.round(chars / 86))
+    const seconds = isCurrent ? Math.max(1, elapsed) : moyuRevealSecondsOf(revealMemory, turnIndex) ?? estimateRevealSecondsOf(chars)
     const paragraphStarts = projection.blocks.flatMap((block) => block.kind === 'paragraph' ? [block.paragraphIndex] : [])
     const liveOrdinal = listen.showing && listen.chapterIndex === turnIndex
       ? paragraphSlotOf(paragraphStarts, listen.paragraphIndex)
@@ -2421,7 +2496,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
       const file = moyuChapterPath(chapterIndex, tocName)
       const name = tocName === '' ? t('reader.chapterFallback', { n: chapterIndex + 1 }) : tocName
       const chars = projection.total
-      const seconds = moyuRevealSecondsOf(revealMemory, chapterIndex) ?? Math.max(1, Math.round(chars / 86))
+      const seconds = moyuRevealSecondsOf(revealMemory, chapterIndex) ?? estimateRevealSecondsOf(chars)
       const duration = durationParts(seconds, t).map((part) => part.text).join('')
       const tokInput = t('reader.moyu.unit.tokApprox', { value: tokOf(chars) })
       const revealedChars = chapterIndex === currentChapter && streaming ? revealed : chars
@@ -2484,16 +2559,9 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   const activePreview = previewTabs.find((tab) => tab.id === activeDockTab) ?? null
   const matchCount = filteredChapters.length + filteredRootRows.length
 
-  /** 快速打开面板贴坞宽与标签条下缘：坞在窄屏是整栏覆盖，位置同样成立；面板最宽 560 并居中。 */
-  const quickRect = dockRef.current?.getBoundingClientRect() ?? null
-  const quickWidth = quickRect === null ? 0 : Math.max(240, Math.min(560, Math.round(quickRect.width - 16)))
-  const quickStyle: CSSProperties | undefined = quickRect === null || quickRect.width <= 0
-    ? undefined
-    : {
-      left: Math.round(quickRect.left + (quickRect.width - quickWidth) / 2),
-      top: Math.round(quickRect.top + 44),
-      width: quickWidth,
-    }
+  /** 快速打开面板的盒由 layout effect 写回（见下方 `quickBox` 那段）：渲染期直接读
+   *  `getBoundingClientRect()` 会在揭示期每 70ms 强制一次布局。 */
+  const quickStyle: CSSProperties | undefined = quickBox ?? undefined
 
   /** 当前预览 tab 的面板：README / 章节 / 布景文件各走一份内容来源。 */
   const activePreviewNode: ReactNode = (() => {
@@ -2573,22 +2641,53 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     )
   }
 
-  /** 坞宽上限与默认（宿主 0.45 比例、min 300、留正文列 >= 400）。 */
-  const stageWidth = stageRect?.width ?? 1280
-  const dockWidthMax = Math.max(DOCK_WIDTH_MIN + DOCK_WIDTH_STEP, Math.round(stageWidth * 0.7))
-  const defaultDockWidth = Math.min(
-    Math.max(DOCK_WIDTH_MIN, Math.round(stageWidth * 0.45)),
-    Math.max(DOCK_WIDTH_MIN, stageWidth - 400),
-  )
-  const dockWidth = savedDockWidth === null
-    ? defaultDockWidth
-    : Math.min(dockWidthMax, Math.max(DOCK_WIDTH_MIN, savedDockWidth))
+  /** 坞宽界与缺省读数住 `geometry.ts`（宿主 0.45 / 上限 70% / min 300 / 正文最小 400）：
+   *  拖拽期只更新预览 state，`pointerup` 或键盘提交时才落一次盘。 */
+  const dockBounds = moyuDockWidthBoundsOf(stageWidth)
+  const dockWidth = dragDockWidth ?? (savedDockWidth === null
+    ? moyuDefaultDockWidthOf(stageWidth)
+    : clampMoyuDockWidth(savedDockWidth, stageWidth))
 
   const commitDockWidth = (width: number): void => {
-    const next = Math.min(dockWidthMax, Math.max(DOCK_WIDTH_MIN, Math.round(width)))
+    const next = clampMoyuDockWidth(width, stageWidth)
     setSavedDockWidth(next)
+    setDragDockWidth(null)
+    dragDockWidthRef.current = null
     ls.setItem(DOCK_WIDTH_KEY, String(next))
   }
+
+  /** 快速打开贴坞宽与标签条下缘：打开时量一次，窗口 resize 与坞尺寸变化（ResizeObserver）重摆。 */
+  useIsomorphicLayoutEffect(() => {
+    if (!quickOpen) {
+      setQuickBox(null)
+      return
+    }
+    const measure = (): void => {
+      const rect = dockRef.current?.getBoundingClientRect() ?? null
+      if (rect === null || rect.width <= 0) {
+        setQuickBox(null)
+        return
+      }
+      const width = Math.max(
+        MOYU_QUICK_MIN_WIDTH,
+        Math.min(MOYU_QUICK_MAX_WIDTH, Math.round(rect.width - MOYU_QUICK_DOCK_INSET)),
+      )
+      setQuickBox({
+        left: Math.round(rect.left + (rect.width - width) / 2),
+        top: Math.round(rect.top + MOYU_QUICK_TOP_OFFSET),
+        width,
+      })
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    const dock = dockRef.current
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    if (observer !== null && dock !== null) observer.observe(dock)
+    return () => {
+      window.removeEventListener('resize', measure)
+      observer?.disconnect()
+    }
+  }, [quickOpen])
 
   const flowItems = turns.map((chapterIndex, idx) => renderTurn(chapterIndex, idx === turns.length - 1))
 
@@ -2630,7 +2729,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                   className={`novel-moyu-select novel-moyu-workspace-btn${boundWorkspace !== null ? ' is-bound' : ''}`}
                   aria-haspopup="menu"
                   aria-expanded={menu === 'workspace'}
-                  disabled={hasDraftContent || launching}
+                  disabled={draftLocked || launching}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => setMenu((value) => value === 'workspace' ? null : 'workspace')}
                 >
@@ -2666,7 +2765,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                       <TtsSettingsRows sources={listenSources} surface="bar" />
                       <div className="novel-tts-group">
                         <div className="novel-tts-actions">
-                          <button type="button" className="novel-chip" onClick={() => { moyuFollowYieldedRef.current = false; void playFromReadingPosition().catch(reportTtsError) }}>{t('tts.fromReading')}</button>
+                          <button type="button" className="novel-chip" onClick={() => { resumeFollow(); void playFromReadingPosition().catch(reportTtsError) }}>{t('tts.fromReading')}</button>
                           <button type="button" className="novel-chip" onClick={() => { void skipChapter(-1).catch(reportTtsError) }}>{t('tts.prevChapter')}</button>
                           <button type="button" className="novel-chip" onClick={() => { void skipChapter(1).catch(reportTtsError) }}>{t('tts.nextChapter')}</button>
                         </div>
@@ -2708,6 +2807,17 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
           <div className="novel-moyu-composer-anchor">
             <div
               className="novel-moyu-composer-card"
+              onDragOver={(event) => {
+                // 整卡接收拖入（附件轨、卡留白、textarea 都算同一张卡）：不 preventDefault
+                // 浏览器不会把 drop 派发到这里。
+                if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+              }}
+              onDrop={(event) => {
+                const files = [...event.dataTransfer.files]
+                if (files.length === 0) return
+                event.preventDefault()
+                addDraftFiles(files)
+              }}
               onMouseDown={(event) => {
                 const target = event.target
                 if (target instanceof Element && target.closest('button, a, input, textarea, [role="button"]') !== null) return
@@ -2734,7 +2844,9 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                                 className="novel-moyu-att-thumb is-failed"
                                 aria-label={t('reader.moyu.attachment.retryAria', { name: imageName })}
                                 title={t('reader.moyu.attachment.failed')}
-                                onClick={() => retryMoyuDraftAttachment(attachment.id)}
+                                onClick={() => {
+                                  if (!retryMoyuDraftAttachment(attachment.id)) setToast(t('reader.moyu.draft.retryUnavailable'))
+                                }}
                               >
                                 <img src={attachment.previewUrl} alt="" />
                                 <span className="novel-moyu-att-fail-badge" aria-hidden="true"><RefreshIcon /></span>
@@ -2780,7 +2892,9 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                               type="button"
                               className="novel-moyu-att-file-body is-retry"
                               aria-label={t('reader.moyu.attachment.retryAria', { name: fileName })}
-                              onClick={() => retryMoyuDraftAttachment(attachment.id)}
+                              onClick={() => {
+                                if (!retryMoyuDraftAttachment(attachment.id)) setToast(t('reader.moyu.draft.retryUnavailable'))
+                              }}
                             >
                               <span className="novel-moyu-att-name">{fileName}</span>
                               <span className="novel-moyu-att-meta is-failed">{`${meta} · ${t('reader.moyu.attachment.retry')}`}</span>
@@ -2854,12 +2968,6 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                     }}
                     onPaste={(event) => {
                       const files = [...event.clipboardData.files]
-                      if (files.length === 0) return
-                      event.preventDefault()
-                      addDraftFiles(files)
-                    }}
-                    onDrop={(event) => {
-                      const files = [...event.dataTransfer.files]
                       if (files.length === 0) return
                       event.preventDefault()
                       addDraftFiles(files)
@@ -2976,7 +3084,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                       ? t('reader.moyu.draft.conflict')
                       : firstLineOf(draftSnapshot.message ?? t('reader.moyu.draft.retained'))}
                   </span>
-                  <button type="button" className="novel-moyu-draft-open-host" onClick={() => openMoyuDraftSession()}>
+                  <button type="button" className="novel-moyu-draft-open-host" onClick={() => openMoyuDraftSession(t)}>
                     {t('reader.moyu.draft.openHost')}
                   </button>
                 </div>
@@ -3168,14 +3276,13 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
       ref={setStageNode}
       className={[
         'novel-moyu-stage',
-        prefs.moyuStyle === 'compact' ? 'is-compact' : '',
         dockOpen ? 'has-dock is-dock-open' : '',
         dockFullscreen ? 'is-dock-fullscreen' : '',
       ].filter(Boolean).join(' ')}
       data-novel-moyu
       role="dialog"
       aria-modal="true"
-      aria-label={t('reader.moyu.chatTab')}
+      aria-label={`${title} · ${t('prefs.readingMode.moyu')}`}
       style={{
         ...(stageRect === null ? {} : {
           left: stageRect.left,
@@ -3183,7 +3290,10 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
           width: stageRect.width,
           height: stageRect.height,
         }),
-        '--novel-moyu-dock-w': stageRect === null && savedDockWidth === null ? '45%' : `${dockWidth}px`,
+        // 舞台尚未量到（首帧）且没有记忆宽度时用比例兜底，等实测后换成钳过的像素值。
+        '--novel-moyu-dock-w': stageRect === null && savedDockWidth === null
+          ? `${MOYU_DOCK_DEFAULT_RATIO * 100}%`
+          : `${dockWidth}px`,
       } as CSSProperties}
     >
       <div className="novel-moyu-shell">
@@ -3330,15 +3440,16 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                 role="separator"
                 aria-orientation="vertical"
                 aria-label={t('reader.moyu.dockResize')}
-                aria-valuemin={DOCK_WIDTH_MIN}
-                aria-valuemax={dockWidthMax}
+                aria-valuemin={dockBounds.min}
+                aria-valuemax={dockBounds.max}
                 aria-valuenow={dockWidth}
                 tabIndex={0}
                 onKeyDown={(event) => {
-                  const next = event.key === 'ArrowLeft' ? dockWidth + DOCK_WIDTH_STEP
-                    : event.key === 'ArrowRight' ? dockWidth - DOCK_WIDTH_STEP
-                      : event.key === 'Home' ? DOCK_WIDTH_MIN
-                        : event.key === 'End' ? dockWidthMax
+                  // 键盘一次性提交：每一步是一次明确落盘（拖拽才是「松手才落」）。
+                  const next = event.key === 'ArrowLeft' ? dockWidth + MOYU_DOCK_WIDTH_STEP
+                    : event.key === 'ArrowRight' ? dockWidth - MOYU_DOCK_WIDTH_STEP
+                      : event.key === 'Home' ? dockBounds.min
+                        : event.key === 'End' ? dockBounds.max
                           : undefined
                   if (next === undefined) return
                   event.preventDefault()
@@ -3349,14 +3460,27 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                   event.preventDefault()
                   event.currentTarget.setPointerCapture(event.pointerId)
                   dockDragRef.current = { x: event.clientX, width: dockWidth }
+                  dragDockWidthRef.current = null
                 }}
                 onPointerMove={(event) => {
                   const origin = dockDragRef.current
                   if (origin === null) return
-                  commitDockWidth(origin.width + origin.x - event.clientX)
+                  // 拖拽期只改预览 state：每 pointermove 落一次 localStorage 会把主线程写盘当帧泵。
+                  const next = clampMoyuDockWidth(origin.width + origin.x - event.clientX, stageWidth)
+                  dragDockWidthRef.current = next
+                  setDragDockWidth(next)
                 }}
-                onPointerUp={(event) => { event.currentTarget.releasePointerCapture(event.pointerId) }}
-                onLostPointerCapture={() => { dockDragRef.current = null }}
+                onPointerUp={(event) => {
+                  const next = dragDockWidthRef.current
+                  dragDockWidthRef.current = null
+                  if (next !== null) commitDockWidth(next)
+                  event.currentTarget.releasePointerCapture(event.pointerId)
+                }}
+                onLostPointerCapture={() => {
+                  dockDragRef.current = null
+                  dragDockWidthRef.current = null
+                  setDragDockWidth(null)
+                }}
               />
             )}
             <div className="novel-moyu-dock-strip">
@@ -3367,12 +3491,14 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                 data-strip-scroll={stripScrollSides || undefined}
                 onScroll={updateStripScroll}
               >
-                <div
-                  role="tab"
-                  aria-selected={activeDockTab === 'files'}
-                  className={`novel-moyu-dock-tab${activeDockTab === 'files' ? ' is-on' : ''}`}
-                >
-                  <button type="button" className="novel-moyu-dock-tab-main" onClick={() => setActiveDockTab('files')}>
+                <div className={`novel-moyu-dock-tab${activeDockTab === 'files' ? ' is-on' : ''}`}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeDockTab === 'files'}
+                    className="novel-moyu-dock-tab-main"
+                    onClick={() => setActiveDockTab('files')}
+                  >
                     <span className="novel-moyu-dock-tab-icon is-folder" aria-hidden="true"><FolderSheetIcon /></span>
                     <span className="novel-moyu-dock-tab-title">{t('reader.moyu.files')}</span>
                   </button>
@@ -3389,8 +3515,6 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                   <Fragment key={tab.id}>
                     <div className="novel-moyu-dock-slot" aria-hidden="true" />
                     <div
-                      role="tab"
-                      aria-selected={activeDockTab === tab.id}
                       className={`novel-moyu-dock-tab${activeDockTab === tab.id ? ' is-on' : ''}`}
                       title={previewTabPathOf(tab)}
                       onAuxClick={(event) => {
@@ -3403,14 +3527,20 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                         setCtxMenu({ x: event.clientX, y: event.clientY, target: { kind: 'tab', id: tab.id } })
                       }}
                     >
-                      <button type="button" className="novel-moyu-dock-tab-main" onClick={() => setActiveDockTab(tab.id)}>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeDockTab === tab.id}
+                        className="novel-moyu-dock-tab-main"
+                        onClick={() => setActiveDockTab(tab.id)}
+                      >
                         {tabIconOf(tab, 'novel-moyu-dock-tab-icon')}
                         <span className="novel-moyu-dock-tab-title">{previewTabNameOf(tab)}</span>
                       </button>
                       <button
                         type="button"
                         className="novel-moyu-dock-tab-close"
-                        aria-label={t('reader.moyu.tabClose')}
+                        aria-label={t('reader.moyu.openEditors.close', { name: previewTabNameOf(tab) })}
                         onClick={() => closePreviewTab(tab.id)}
                       >
                         <CloseFillIcon />
@@ -3441,11 +3571,9 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                     className="novel-moyu-icon-btn"
                     aria-label={dockFullscreen ? t('reader.moyu.exitFullscreen') : t('reader.moyu.fullscreen')}
                     onClick={() => {
-                      if (typeof window !== 'undefined' && window.innerWidth < 768) {
-                        setDockOpen(false)
-                      } else {
-                        setDockFullscreen((value) => !value)
-                      }
+                      // 窄屏坞本来就是整栏覆盖：全屏开关无意义，点它＝收起抽屉。
+                      if (narrowStage) setDockOpen(false)
+                      else setDockFullscreen((value) => !value)
                     }}
                   >
                     <FullscreenIcon exit={dockFullscreen} />
@@ -3669,7 +3797,6 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
 
       <MoyuMenu
         open={menu === 'more'}
-        anchor={anchorRectOf(moreBtnRef.current)}
         trigger={moreBtnRef.current}
         align="end"
         ariaLabel={t('reader.moyu.more')}
@@ -3735,7 +3862,6 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
 
       <MoyuMenu
         open={menu === 'views'}
-        anchor={anchorRectOf(viewsBtnRef.current)}
         trigger={viewsBtnRef.current}
         ariaLabel={t('reader.moyu.moreViews')}
         onClose={() => setMenu(null)}
@@ -3763,7 +3889,6 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
 
       <MoyuMenu
         open={menu === 'workspace'}
-        anchor={anchorRectOf(workspaceBtnRef.current)}
         trigger={workspaceBtnRef.current}
         placement="above"
         ariaLabel={t('reader.moyu.workspace.menuAria')}
@@ -3786,7 +3911,6 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
 
       <MoyuMenu
         open={menu === 'preset'}
-        anchor={anchorRectOf(presetBtnRef.current)}
         trigger={presetBtnRef.current}
         placement="above"
         ariaLabel={t('reader.moyu.launch.presetMenuAria')}
@@ -3816,7 +3940,6 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
 
       <MoyuMenu
         open={menu === 'permission'}
-        anchor={anchorRectOf(permissionBtnRef.current)}
         trigger={permissionBtnRef.current}
         placement="above"
         ariaLabel={t('reader.moyu.launch.permissionMenuAria')}
@@ -3848,7 +3971,6 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
 
       <MoyuMenu
         open={menu === 'context'}
-        anchor={anchorRectOf(contextBtnRef.current)}
         trigger={contextBtnRef.current}
         placement="above"
         role="dialog"
@@ -3859,29 +3981,29 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
           <div className="novel-moyu-context-head">
             <span className="novel-moyu-context-title">{t('reader.moyu.context.aria', { percent: `${pct}%` })}</span>
             <span className="novel-moyu-context-total">
-              {t('reader.moyu.context.usedTotal', { used: formatTok(contextUsedTok, t), total: formatTok(contextTotalTok, t) })}
+              {t('reader.moyu.context.usedTotal', { used: formatTok(contextMeter.used, t), total: formatTok(contextMeter.total, t) })}
             </span>
           </div>
           <div className="novel-moyu-context-bar">
-            <span className="novel-moyu-context-seg" style={{ width: `${Math.round((contextBody / Math.max(1, contextUsedTok)) * 100)}%`, background: 'var(--novel-business)' }} />
-            <span className="novel-moyu-context-seg" style={{ width: `${Math.round((contextToc / Math.max(1, contextUsedTok)) * 100)}%`, background: 'var(--novel-text-3)' }} />
-            <span className="novel-moyu-context-seg" style={{ width: `${Math.round((contextHistoryTok / Math.max(1, contextUsedTok)) * 100)}%`, background: 'var(--novel-caption)' }} />
+            <span className="novel-moyu-context-seg" style={{ width: `${Math.round((contextMeter.body / Math.max(1, contextMeter.used)) * 100)}%`, background: 'var(--novel-business)' }} />
+            <span className="novel-moyu-context-seg" style={{ width: `${Math.round((contextMeter.toc / Math.max(1, contextMeter.used)) * 100)}%`, background: 'var(--novel-text-3)' }} />
+            <span className="novel-moyu-context-seg" style={{ width: `${Math.round((contextMeter.history / Math.max(1, contextMeter.used)) * 100)}%`, background: 'var(--novel-caption)' }} />
           </div>
           <ul className="novel-moyu-context-legend">
             <li>
               <span className="novel-moyu-context-swatch" style={{ background: 'var(--novel-business)' }} />
               <span className="novel-moyu-context-legend-label">{t('reader.moyu.context.legend.body')}</span>
-              <span className="novel-moyu-context-legend-value">{t('reader.moyu.unit.tokApprox', { value: formatTok(contextBody, t) })}</span>
+              <span className="novel-moyu-context-legend-value">{t('reader.moyu.unit.tokApprox', { value: formatTok(contextMeter.body, t) })}</span>
             </li>
             <li>
               <span className="novel-moyu-context-swatch" style={{ background: 'var(--novel-text-3)' }} />
               <span className="novel-moyu-context-legend-label">{t('reader.moyu.context.legend.toc')}</span>
-              <span className="novel-moyu-context-legend-value">{t('reader.moyu.unit.tokApprox', { value: formatTok(contextToc, t) })}</span>
+              <span className="novel-moyu-context-legend-value">{t('reader.moyu.unit.tokApprox', { value: formatTok(contextMeter.toc, t) })}</span>
             </li>
             <li>
               <span className="novel-moyu-context-swatch" style={{ background: 'var(--novel-caption)' }} />
               <span className="novel-moyu-context-legend-label">{t('reader.moyu.context.legend.history')}</span>
-              <span className="novel-moyu-context-legend-value">{t('reader.moyu.unit.tokApprox', { value: formatTok(contextHistoryTok, t) })}</span>
+              <span className="novel-moyu-context-legend-value">{t('reader.moyu.unit.tokApprox', { value: formatTok(contextMeter.history, t) })}</span>
             </li>
           </ul>
         </div>
@@ -3889,7 +4011,6 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
 
       <MoyuMenu
         open={searchSettingsOpen}
-        anchor={anchorRectOf(searchSettingsBtnRef.current)}
         trigger={searchSettingsBtnRef.current}
         ariaLabel={t('reader.moyu.search.settings')}
         onClose={() => setSearchSettingsOpen(false)}
@@ -3919,7 +4040,6 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
 
       <MoyuMenu
         open={menu === 'dockAdd'}
-        anchor={anchorRectOf(addTabBtnRef.current)}
         trigger={addTabBtnRef.current}
         ariaLabel={t('reader.moyu.openFile')}
         onClose={() => setMenu(null)}
@@ -3943,7 +4063,6 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
 
       <MoyuMenu
         open={menu === 'filesMore'}
-        anchor={anchorRectOf(filesMoreBtnRef.current)}
         trigger={filesMoreBtnRef.current}
         ariaLabel={t('reader.moyu.files.more')}
         onClose={() => setMenu(null)}
@@ -3958,7 +4077,6 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
 
       <MoyuMenu
         open={ctxMenu !== null}
-        anchor={null}
         point={ctxMenu === null ? undefined : { x: ctxMenu.x, y: ctxMenu.y }}
         ariaLabel={ctxMenu?.target.kind === 'tab' ? t('reader.moyu.ctx.tabAria') : t('reader.moyu.files.more')}
         onClose={() => setCtxMenu(null)}

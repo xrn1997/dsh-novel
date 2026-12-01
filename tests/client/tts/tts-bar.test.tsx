@@ -756,6 +756,62 @@ describe('阅读探针', () => {
     expect(readingPositionAt(sparse, 0)).toEqual({ chapterIndex: 2, paragraphIndex: 4 })
     holder.remove()
   })
+
+  it('摸鱼模式与另两种模式共用同一个阅读位置探针：章＝当前章，段＝舞台滚动区视口顶所在段', async () => {
+    const { setPref } = await import('../../../src/client/app/store.js')
+    chapterNames = ['第一章', '第二章']
+    chapterTexts = [['第一段。', '第二段。', '第三段。'], ['第二章正文。']]
+    setPref({ readingMode: 'moyu', moyuReveal: 'instant' })
+    const deps = readerDeps()
+    const { container, unmount } = renderReader(deps)
+    try {
+      await waitFor(() => expect(container.querySelectorAll('.novel-moyu-column [data-pidx]').length).toBe(3))
+      // 舞台滚动区视口顶钉在第 2 段：第 1 段整条离线、第 2 段跨线（判据见 `viewport-top.ts`）
+      const scroller = must(container.querySelector<HTMLElement>('.novel-moyu-scroll'), 'moyu scroll')
+      vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(rect(0, 700))
+      const ps = [...container.querySelectorAll<HTMLElement>('.novel-moyu-column [data-pidx]')]
+      vi.spyOn(must(ps[0], 'p0'), 'getBoundingClientRect').mockReturnValue(rect(-60, 20))
+      vi.spyOn(must(ps[1], 'p1'), 'getBoundingClientRect').mockReturnValue(rect(-20, 40))
+      // jsdom 未桩的元素是零矩形，会假冒「压线」：第 3 段必须显式放到线下方
+      vi.spyOn(must(ps[2], 'p2'), 'getBoundingClientRect').mockReturnValue(rect(80, 20))
+
+      const probe = readingProbeNow()
+      expect(probe, '摸鱼模式必须和滚动 / 翻页一样交出阅读位置（否则「起播」只能退回播放层旧章）').not.toBeNull()
+      expect(must(probe, 'probe')()).toEqual({ chapterIndex: 0, paragraphIndex: 1 })
+    } finally {
+      unmount()
+      setPref({ readingMode: 'scroll', moyuReveal: 'stream' })
+    }
+  })
+
+  it('摸鱼的「从阅读位置起播」读同一枚探针：从舞台可见段起播，不从正在播放的旧段续上', async () => {
+    const { setPref } = await import('../../../src/client/app/store.js')
+    singleChapter()
+    setPref({ readingMode: 'moyu', moyuReveal: 'instant' })
+    await act(async () => {
+      await startListening({ sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 0, paragraphIndex: 0 })
+    })
+    const deps = readerDeps()
+    const { container, unmount } = renderReader(deps)
+    try {
+      await waitFor(() => expect(container.querySelectorAll('.novel-moyu-column [data-pidx]').length).toBe(3))
+      const scroller = must(container.querySelector<HTMLElement>('.novel-moyu-scroll'), 'moyu scroll')
+      vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(rect(0, 700))
+      const ps = [...container.querySelectorAll<HTMLElement>('.novel-moyu-column [data-pidx]')]
+      vi.spyOn(must(ps[0], 'p0'), 'getBoundingClientRect').mockReturnValue(rect(-60, 20))
+      vi.spyOn(must(ps[1], 'p1'), 'getBoundingClientRect').mockReturnValue(rect(-20, 20))
+      vi.spyOn(must(ps[2], 'p2'), 'getBoundingClientRect').mockReturnValue(rect(0, 40))
+
+      fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
+      fireEvent.click(screen.getByRole('button', { name: '从阅读位置起播' }))
+      // 起播落点跟探针走：视口顶在第 3 段 → 从第 3 段起，而不是正在念的第 1 段。
+      await waitFor(() => expect(ttsPlayer.get().paragraphIndex).toBe(2))
+      expect(ttsPlayer.get()).toMatchObject({ chapterIndex: 0, paragraphIndex: 2 })
+    } finally {
+      unmount()
+      setPref({ readingMode: 'scroll', moyuReveal: 'stream' })
+    }
+  })
 })
 
 describe('翻页模式与听书联动集成', () => {

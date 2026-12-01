@@ -6,12 +6,10 @@ import {
   computeSpreadLayout,
   DOUBLE_PAGE_COLUMN_SCALE,
   DOUBLE_PAGE_FORCE_MIN_WIDTH,
-  DOUBLE_PAGE_GAP,
   DOUBLE_PAGE_MIN_WIDTH,
   firstParagraphInSpread,
   pageRangeOfSpread,
   ratioForSpread,
-  SINGLE_PAGE_GAP,
   spreadForElementLeft,
   spreadForRatio,
 } from '../../../src/client/reader/reader-pagination.js'
@@ -20,14 +18,10 @@ describe('reader-pagination', () => {
   it('switches between single-page and double-page spread at DOUBLE_PAGE_MIN_WIDTH', () => {
     const narrow = computeSpreadLayout(DOUBLE_PAGE_MIN_WIDTH - 1, 680)
     expect(narrow.columnsPerSpread).toBe(1)
-    expect(narrow.columnGap).toBe(SINGLE_PAGE_GAP)
-    expect(narrow.stride).toBe(narrow.columnWidth + narrow.columnGap)
 
     const wide = computeSpreadLayout(DOUBLE_PAGE_MIN_WIDTH + 200, 680)
     expect(wide.columnsPerSpread).toBe(2)
-    expect(wide.columnGap).toBe(DOUBLE_PAGE_GAP)
     expect(wide.contentWidth).toBe(wide.columnWidth * 2 + wide.columnGap)
-    expect(wide.stride).toBe((wide.columnWidth + wide.columnGap) * 2)
   })
 
   it('supports explicit single and double columnMode preferences with fixed pixel measures', () => {

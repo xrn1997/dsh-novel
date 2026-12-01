@@ -1186,4 +1186,37 @@ describe('SearchView 离开界面：停看不停工（结果由服务端持有�
     await waitFor(() => expect(screen.getByText(/后台搜索任务已不可读/)).toBeTruthy())
     expect(screen.queryByText('没有结果')).toBeNull()
   })
+
+  it('失败原文多行时只上首行（ADR-0121）：statusDetail 的第二行不许上屏', async () => {
+    const frames: Array<(data: string) => void> = []
+    const deps = coreDeps({
+      apiSend: vi.fn<ApiSendStub>(async () => ({ jobId: 'j1' })),
+      apiGet: vi.fn(async (path: string) => path === ROUTES.shelf.path ? [] : ({ job: null })),
+      apiEventStream: vi.fn(async (_p: string, onFrame: (d: string) => void) => {
+        frames.push(onFrame)
+        return new Promise<void>(() => {})
+      }),
+    })
+    mountSearch(deps)
+    fireEvent.change(screen.getByPlaceholderText('书名 / 作者'), { target: { value: '斗罗' } })
+    fireEvent.submit(screen.getByRole('form'))
+    await waitFor(() => expect(frames).toHaveLength(1))
+    pick(frames, 0)(JSON.stringify({
+      job: snap({
+        phase: 'running', done: 2, total: 2, next: 2,
+        added: [
+          hitGroup('斗罗好源命中'),
+          {
+            sourceId: 's9', sourceName: '坏源', status: 'broken', hits: [],
+            error: { code: 'Timeout', message: '超时' },
+            statusDetail: '第一行：连接超时\n第二行：内部细节',
+          },
+        ],
+      }),
+    }))
+    const axis = await waitFor(() => openPerSourceAxis())
+    await waitFor(() => expect(within(axis).getByText('斗罗好源命中')).toBeTruthy())
+    expect(axis.textContent).toContain('第一行：连接超时')
+    expect(axis.textContent).not.toContain('第二行：内部细节')
+  })
 })

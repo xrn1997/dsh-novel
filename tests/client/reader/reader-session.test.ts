@@ -74,7 +74,7 @@ function makeSession(opts?: {
   /** 顶条遮挡高度（缺省不传 = 0，与无顶条的挂载同口径） */
   topInset?: () => number
   /** 模式切换瞬间的旧模式位置读口（缺省 = 没有段落锚） */
-  paragraphAt?: (paged: boolean) => { index: number; paragraphIndex: number } | null
+  paragraphAt?: () => { index: number; paragraphIndex: number } | null
 }): FakeHarness {
   const port = fakePort()
   const fetched: number[] = []
@@ -1458,21 +1458,30 @@ describe('ReaderSession 模式切换锚点', () => {
     setPref({ readingMode: DEFAULT_PREFS.readingMode })
   })
 
-  it('prefs 同步栈里按旧模式采段锚；取走即清，章号不符不消费', async () => {
-    const paragraphAt = vi.fn((paged: boolean) => ({ index: 2, paragraphIndex: paged ? 9 : 3 }))
+  it('prefs 同步栈里采段锚（不分模式）；取走即清，章号不符不消费', async () => {
+    let paragraph = 3
+    const paragraphAt = vi.fn(() => ({ index: 2, paragraphIndex: paragraph }))
     const h = makeSession({ paragraphAt })
     await h.session.open('src', 'https://s.com/book/1')
 
     setPref({ readingMode: 'page' })
-    expect(paragraphAt, '滚动 → 翻页：旧模式是 scroll').toHaveBeenCalledWith(false)
+    expect(paragraphAt, '切模式就读一次探针').toHaveBeenCalledTimes(1)
     expect(h.session.takeModeAnchorFor(1), '章号对不上不消费').toBeNull()
     expect(h.session.takeModeAnchorFor(2)).toBe(3)
     expect(h.session.takeModeAnchor(), '取走即清').toBeNull()
 
+    // 翻页 → 滚动、摸鱼 → 滚动：同一句话（探针），不再按旧模式分支；摸鱼也不再保留进它之前的旧锚。
     h.session.setPaged(true)
+    paragraph = 9
     setPref({ readingMode: 'scroll' })
-    expect(paragraphAt, '翻页 → 滚动：旧模式是 page（paged=true）').toHaveBeenLastCalledWith(true)
+    expect(paragraphAt).toHaveBeenCalledTimes(2)
     expect(h.session.takeModeAnchor()).toEqual({ index: 2, paragraphIndex: 9 })
+
+    setPref({ readingMode: 'moyu' })
+    paragraph = 5
+    setPref({ readingMode: 'scroll' })
+    expect(paragraphAt).toHaveBeenCalledTimes(4)
+    expect(h.session.takeModeAnchor(), '从摸鱼切出也采段，不吃旧锚').toEqual({ index: 2, paragraphIndex: 5 })
     h.session.dispose()
   })
 })

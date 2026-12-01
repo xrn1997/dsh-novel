@@ -43,6 +43,13 @@ const FILE_ALLOW = new Map<string, string>([
   ['styles/tts.ts', 'CSS 模板串里的中文全是注释，模板本身不上屏'],
 ])
 
+/** 「视图文件不许整份豁免」的判据：`views/` 目录下的视图只能逐字面量放行——整份豁免会把后来
+ *  新增的界面文案一起藏掉。抽成具名纯函数是为了让它能被负控自测（合成条目判红、真实白名单判绿）：
+ *  目录形状一变，内联正则空转时这层守卫不会报错，只会静默失效。 */
+function rejectsWholeFileExemptionOfViews(file: string): boolean {
+  return /(^|\/)views\//.test(file)
+}
+
 /** 逐字面量白名单：只放行具体某个非文案字形或内部错误模板。 */
 const LITERAL_ALLOW = new Map<string, Map<string, string>>([
   ['app/api.ts', new Map([
@@ -151,7 +158,7 @@ describe('客户端源码不许留裸中文文案', () => {
     for (const [file, reason] of FILE_ALLOW) {
       expect(reason.trim(), `文件级白名单缺理由：${file}`).not.toBe('')
       expect(existsSync(join(CLIENT, file)), `文件级白名单指向不存在的文件：${file}`).toBe(true)
-      expect(/(^|\/)views\//.test(file), `视图文件不许整份豁免，只能逐字面量放行：${file}`).toBe(false)
+      expect(rejectsWholeFileExemptionOfViews(file), `视图文件不许整份豁免，只能逐字面量放行：${file}`).toBe(false)
       expect(consumedFiles.has(file), `文件级白名单没有挡住任何中文，条目已陈旧：${file}`).toBe(true)
     }
     for (const [file, entries] of LITERAL_ALLOW) {
@@ -187,3 +194,13 @@ describe('探测器自测（守卫本身也会坏）', () => {
   })
 })
 
+describe('白名单判据自测（负控：守卫本身不许空转）', () => {
+  it('假设的视图条目必须判红，真实白名单条目必须判绿', () => {
+    // 负控：目录形状若再变（视图搬出 `views/`），这条红得比「全仓零命中」早
+    expect(rejectsWholeFileExemptionOfViews('reader/views/X.tsx'), '视图目录下的整份豁免必须判红').toBe(true)
+    expect(rejectsWholeFileExemptionOfViews('views/X.tsx'), '顶层 views/ 同样判红').toBe(true)
+    for (const file of FILE_ALLOW.keys()) {
+      expect(rejectsWholeFileExemptionOfViews(file), `真实白名单条目必须判绿：${file}`).toBe(false)
+    }
+  })
+})

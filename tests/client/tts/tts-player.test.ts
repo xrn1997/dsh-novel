@@ -855,6 +855,17 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
     expect(ttsPlayer.get()).toMatchObject({ active: true, chapterIndex: 1, paragraphIndex: 0 })
   })
 
+  it('起播链：探针缺席时显式 fallbackChapter 仍优先于播放层记着的那一章', async () => {
+    await start({ chapterIndex: 0, paragraphIndex: 0 })
+    shelfReads = [shelfEntry({ progress: { chapterIndex: 0, offsetRatio: 0.5, updatedAt: 1 } })]
+    setReadingProbe(null)
+    // 调用方给的「当前章」必须压过播放层记着的 0：同书会话在播但探针量不到时（正文未落版），
+    // 拿播放层那一章当兜底就会把「从阅读位置起播」送回旧章。
+    await startFromReadingPosition({ sourceId: 's1', bookKey: 'b1', title: '书一', fallbackChapter: 1 })
+    await microtasks()
+    expect(ttsPlayer.get()).toMatchObject({ active: true, chapterIndex: 1, paragraphIndex: 0 })
+  })
+
   it('playFromReadingPosition：没进架的书按当前章起播，不演「按了没反应」', async () => {
     await start({ paragraphIndex: 0 })
     shelfReads = []

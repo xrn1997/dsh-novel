@@ -11,6 +11,7 @@ import type {
   SessionInput,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { MoyuCommandUiPort, MoyuHostPort, MoyuInputTriggerController, MoyuInputTriggersPort, MoyuPopupController, MoyuSessionId } from '../../../src/client/moyu/host.js'
+import { clipboardSpanToDetect } from '../../../src/client/moyu/input.js'
 
 /**
  * 宿主公开服务面的假体（`tests/client/fake-host.ts` 先例）。
@@ -47,6 +48,12 @@ export interface FakeCommandRecord {
   line: string
 }
 
+/** 宿主 `slash/input-insert-text` 的请求体（detect 坐标 + revision 守卫）。 */
+export interface FakeInsertTextRequest {
+  readonly text: string
+  readonly span: { readonly start: number; readonly end: number; readonly draftRev: number }
+}
+
 export class FakeSessions implements ISessions {
   readonly openSessionIds = new Set<string>()
   readonly knownSessionIds = new Set<string>()
@@ -69,9 +76,8 @@ export class FakeSessions implements ISessions {
   /** retain 收到的选项（钉 `source` 与「重绑/释放可取消」的 signal）。 */
   readonly retainOptions: Array<{ sessionId: string; source: string; hasSignal: boolean }> = []
   private readonly readyResolvers: Array<() => void> = []
-  onInsertText: ((sessionId: string, text: string) => void) | null = null
-  /** 「删掉领头命令 chip」的宿主等价动作（`bail` 收到的删除 span 盖住整枚 chip 时调用）。 */
-  onCommandChipDelete: ((sessionId: string) => boolean) | null = null
+  /** `slash/input-insert-text` 的落地钩子：宿主编辑器的 revision-guarded 差量替换。 */
+  onInsertText: ((sessionId: string, request: FakeInsertTextRequest) => boolean) | null = null
   private readonly scopeCache = new Map<string, AgentContext>()
   private readonly projectionData = new Map<string, { plan?: unknown; modelSelection?: unknown; permissions?: unknown }>()
   private readonly projectionListeners = new Map<string, Set<() => void>>()
@@ -132,14 +138,11 @@ export class FakeSessions implements ISessions {
         const payload = typeof first === 'string' ? second : third
         this.bailCalls.push({ subject, event, payload })
         if (event !== 'slash/input-insert-text') return false
-        const request = payload as { text?: unknown; span?: { start?: number; end?: number } } | undefined
+        const request = payload as { text?: unknown; span?: { start?: unknown; end?: unknown; draftRev?: unknown } } | undefined
         if (request === undefined || typeof request.text !== 'string') return false
-        if (request.text === '' && request.span?.start === 0 && request.span.end === 1) {
-          // 只有「真有活 claim 覆盖这枚 chip」才按删 chip 处理；否则下面是普通编辑。
-          if (this.onCommandChipDelete?.(sessionId) === true) return true
-        }
-        this.onInsertText?.(sessionId, request.text)
-        return true
+        const span = request.span
+        if (span === undefined || typeof span.start !== 'number' || typeof span.end !== 'number' || typeof span.draftRev !== 'number') return false
+        return this.onInsertText?.(sessionId, { text: request.text, span: { start: span.start, end: span.end, draftRev: span.draftRev } }) === true
       },
     } as unknown as AgentContext
     this.scopeCache.set(sessionId, scopeObj)
@@ -196,7 +199,8 @@ export class FakeSessions implements ISessions {
           this.failNextCommand = null
           return { ok: false, error: failure }
         }
-        if (line === '/plan off') this.setPlanActive(sessionId, false)
+        // `matched=false` 是「宿主不认这条指令」：成功但不命中，指令效果（如 /plan off）不生效。
+        if (this.commandMatched && line === '/plan off') this.setPlanActive(sessionId, false)
         return { ok: true, value: { matched: this.commandMatched } }
       },
     }
@@ -271,8 +275,14 @@ export class FakeConversation {
   retainDraftOnSubmit = false
   holdSubmit = false
   throwOnAddAttachments = false
-  /** 宿主提交面的形态：普通消息；或 `/` 命令被 adjudicate 成 handled（action 消费 token / popup 保留草稿）。 */
+  /** 宿主提交面的形态。
+   *  - `message`：普通消息 → `sending`；**带活 claim 时**走真宿主的 claimed 提交：`submitting`
+   *    （begin-submit 执行命令，不是消息下沉），settle 成功清稿回 `plain`，失败回 `claimed`；
+   *  - `action-command` / `popup-command`：`/` 开头先 `adjudicating`，下一拍回 `plain`
+   *    （action 消费 token、popup 保留草稿），不是消息接收。 */
   submitAs: 'message' | 'action-command' | 'popup-command' = 'message'
+  /** claimed 命令的 settle 失败（宿主回 `claimed` 并自己发 notice，草稿与 claim 保留）。 */
+  claimedCommandFails = false
   private settleHeld: (() => void) | null = null
 
   private notifyInput(sessionId: string): void {
@@ -303,9 +313,61 @@ export class FakeConversation {
     return this.drafts.get(sessionId) ?? ''
   }
 
-  insertText(sessionId: string, text: string): void {
-    this.drafts.set(sessionId, (this.drafts.get(sessionId) ?? '') + text)
+  /** detect 坐标 → 剪贴板坐标：扫剪贴板边界、拿生产侧 `clipboardSpanToDetect` 倒推——坐标口径
+   *  只有一份，假体不再自建 chip 表与逆映射（两边会悄悄漂移）。chip 内部 / 越界边界生产侧返回
+   *  null，这里同样跳过。 */
+  private detectToClipboard(sessionId: string, span: { start: number; end: number }): { start: number; end: number } | null {
+    const draft = this.drafts.get(sessionId) ?? ''
+    const occurrences = this.occurrences.get(sessionId) ?? []
+    const command = this.claims.get(sessionId)?.token.trimEnd() ?? ''
+    const fromDetect = (position: number): number | null => {
+      for (let boundary = 0; boundary <= draft.length; boundary += 1) {
+        const mapped = clipboardSpanToDetect({ start: boundary, end: boundary }, draft, occurrences, command)
+        if (mapped !== null && mapped.start === position) return boundary
+      }
+      return null
+    }
+    const start = fromDetect(span.start)
+    const end = fromDetect(span.end)
+    return start === null || end === null ? null : { start, end }
+  }
+
+  /** 宿主 `shell.insertText` 的假体：revision-guarded 的**差量替换**（不是尾部追加）。
+   *  特例保留：`[0,1)` 的删除在真有活 claim 覆盖 chip 时按「删掉整枚命令 chip」处理——
+   *  宿主里退格删到 chip 就是整枚消失，而不是「编辑非法」。 */
+  applyInputText(sessionId: string, request: FakeInsertTextRequest): boolean {
+    if (request.span.draftRev !== this.draftRevision) return false
+    if (request.text === '' && request.span.start === 0 && request.span.end === 1 && this.dropCommandChip(sessionId)) return true
+    const mapped = this.detectToClipboard(sessionId, request.span)
+    if (mapped === null) return false
+    this.replaceClipboardSpan(sessionId, mapped, request.text)
+    return true
+  }
+
+  private replaceClipboardSpan(sessionId: string, span: { start: number; end: number }, text: string): void {
+    const draft = this.drafts.get(sessionId) ?? ''
+    const removed = span.end - span.start
+    this.drafts.set(sessionId, draft.slice(0, span.start) + text + draft.slice(span.end))
+    // chip 是原子节点：整枚被覆盖的引用 chip 随之删除，其余 occurrence 的偏移按差量平移。
+    const occurrences = this.occurrences.get(sessionId) ?? []
+    const kept = occurrences.flatMap((occurrence) => {
+      const start = occurrence.offset
+      const end = start + occurrence.length
+      if (end <= span.start) return [occurrence]
+      if (start >= span.end) return [{ ...occurrence, offset: occurrence.offset + text.length - removed }]
+      // 真宿主不会用一次文本替换切进原子 chip；重叠即丢这枚引用，宁可少一条 occurrence。
+      return []
+    })
+    if (kept.length > 0) this.occurrences.set(sessionId, kept)
+    else this.occurrences.delete(sessionId)
+    // 领头命令 chip 被整枚覆盖 → claim 随 chip 节点消失而释放。
+    const command = this.claims.get(sessionId)?.token.trimEnd() ?? ''
+    if (command !== '' && span.start === 0 && span.end >= command.length) {
+      this.claims.delete(sessionId)
+      if (this.inputPhase === 'claimed') this.inputPhase = 'plain'
+    }
     this.draftRevision += 1
+    this.notifyInput(sessionId)
   }
 
   /** 宿主编辑器「删掉领头命令 chip」的等价动作：命令整枚消失、claim 随之释放（宿主口径：
@@ -451,6 +513,28 @@ export class FakeConversation {
         },
         submit: (mode = 'queue', source?: 'click' | 'enter') => {
           this.submits.push({ sessionId, draft: this.drafts.get(sessionId) ?? '', mode, source })
+          // 真宿主：带活 claim 的提交 → `submitting`（begin-submit → 命令执行，不是消息下沉）。
+          // settle 成功发 commit-draft 清稿清 claim 回 `plain`；失败回 `claimed` 并留宿主 notice。
+          if (this.claims.get(sessionId) !== undefined && this.submitAs === 'message') {
+            this.inputPhase = 'submitting'
+            publish()
+            const settleClaimed = (): void => {
+              if (this.claimedCommandFails) {
+                this.inputPhase = 'claimed'
+                publish()
+                return
+              }
+              this.drafts.set(sessionId, '')
+              this.claims.delete(sessionId)
+              this.attachmentIds.set(sessionId, [])
+              this.draftRevision += 1
+              this.inputPhase = 'plain'
+              publish()
+            }
+            if (this.holdSubmit) this.settleHeld = settleClaimed
+            else queueMicrotask(settleClaimed)
+            return
+          }
           if (this.submitAs !== 'message') {
             // 宿主对 `/` 开头的提交先 adjudicating，下一拍回 plain（不发 commit-draft）：
             // action 命令消费掉 token，popup 命令把草稿留在输入框。
@@ -708,8 +792,7 @@ export interface FakeMoyuHost {
 export function makeFakeMoyuHost(options: { launchFaces?: boolean } = {}): FakeMoyuHost {
   const sessions = new FakeSessions()
   const conversation = new FakeConversation()
-  sessions.onInsertText = (sessionId, text) => conversation.insertText(sessionId, text)
-  sessions.onCommandChipDelete = (sessionId) => conversation.dropCommandChip(sessionId)
+  sessions.onInsertText = (sessionId, request) => conversation.applyInputText(sessionId, request)
   const workspaces = new FakeWorkspaces()
   const launch: FakeLaunchFaces = {
     presetRoster: {

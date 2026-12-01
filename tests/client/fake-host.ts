@@ -177,10 +177,13 @@ export function fakeRemoteSettings(options: FakeRemoteSettingsOptions = {}): Fak
 }
 
 export function fakeCtx(h: FakeHost): unknown {
+  /** 服务表与宿主跟踪器同形：`ctx.get(name)` 是生产代码唯一合法的可选读法（缺席回 undefined）。
+   *  假宿主不实现 `get` 时，`moyuHostPortOf` 的「读失败留痕」会为每一格刷一条错误——
+   *  那是假体形状与真契约不同形，不该让生产代码把日志关掉来迁就。 */
+  const faces: Record<string, unknown> = { slots: h.slots, layout: h.layout, remote: h.remote }
   const ctx = {
-    slots: h.slots,
-    layout: h.layout,
-    remote: h.remote,
+    ...faces,
+    get(name: string): unknown { return faces[name] },
     effect(fn: () => unknown, label?: string): unknown {
       h.effects.push(String(label))
       return fn()

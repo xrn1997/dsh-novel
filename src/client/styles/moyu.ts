@@ -1,21 +1,38 @@
 /** 摸鱼舞台的样式块：按宿主会话界面的真几何拼一遍「对话流 / 轨迹 + 输入座 + 文件坞」。
  *
- *  量值取自宿主的真样式表：会话头 76px（10px 顶排 + 30px 标题行 + 标签行余量）、
- *  正文列 `clamp(680px, 64%, 880px)`、输入卡 `列宽 + 32px` 与 28px 圆角、
- *  进程行 33px、披露行 24px、文件坞默认 45%（min 300，标签条 38px + 文件头 38px）。
- *  像素写成本地几何变量，色值只读 `--novel-*` 语义层——宿主换主题 / 换品牌色时整台舞台
- *  跟着走，不需要第二套色表。
+ *  量值取自宿主的真样式表（会话头、正文列、输入卡、进程行 / 披露行、文件坞与标签条的
+ *  具体像素口径见 `moyu/geometry.ts` 与本文对应块的注）。像素写成本地几何变量，色值只读
+ *  `--novel-*` 语义层——宿主换主题 / 换品牌色时整台舞台跟着走，不需要第二套色表。
+ *  视图也要读的那批像素（断点、坞宽、正文列、输入卡高度上限、会话头 / 标签条高、
+ *  快速打开偏移、菜单最大宽）只住 `moyu/geometry.ts`，这里用模板插值取。
  *
  *  作用域纪律：舞台只盖插件主内容区（`.novel-moyu-stage` 由 `MoyuStage` 量
  *  `[data-novel-main]` 后写 left/top/width/height），不查询也不改宿主左栏；窄屏文件坞
- *  收成覆盖抽屉，但舞台本体的盒模型不变。 */
+ *  收成覆盖抽屉，但舞台本体的盒模型不变。
+ *
+ *  窄屏判据是**舞台内容宽**的容器查询（`.novel-moyu-shell` 上 `container-type: inline-size`），
+ *  不再是视口媒体查询：宿主侧栏展开时舞台比视口窄，按视口宽切窄屏会让坞宽与正文 400 的账
+ *  对不上。容器挂在 shell 而不是舞台根：舞台根下的菜单 / 气泡 / 快速打开都是 fixed 视口坐标，
+ *  根上做布局包含会把它们改成相对舞台定位（`layout containment` 的副作用），整块错位。 */
+import {
+  MOYU_COMPOSER_MAX_HEIGHT,
+  MOYU_COMPOSER_OVERHANG,
+  MOYU_COLUMN_WIDTH_CSS,
+  MOYU_DOCK_DEFAULT_RATIO,
+  MOYU_DOCK_STRIP_HEIGHT,
+  MOYU_MENU_MAX_WIDTH,
+  MOYU_MENU_VIEWPORT_GUTTER,
+  MOYU_NARROW_MAX_WIDTH,
+  MOYU_SESSION_HEADER_HEIGHT,
+} from '../moyu/geometry.js'
+
 export const MOYU_CSS = `
 /* ═══ 舞台骨架 ═══════════════════════════════════════════════════════════ */
 .novel-moyu-stage {
-  --novel-moyu-topbar-h: 76px;
-  --novel-moyu-dock-w: 480px;
+  --novel-moyu-topbar-h: ${MOYU_SESSION_HEADER_HEIGHT}px;
+  --novel-moyu-dock-w: ${MOYU_DOCK_DEFAULT_RATIO * 100}%;
   --novel-moyu-clearance: 16px;
-  --novel-moyu-column-w: clamp(680px, 64%, 880px);
+  --novel-moyu-column-w: ${MOYU_COLUMN_WIDTH_CSS};
   --novel-moyu-tab-hit: 10px;
   --novel-moyu-side: calc(var(--novel-moyu-clearance) + var(--novel-moyu-clearance));
   position: fixed;
@@ -45,7 +62,14 @@ export const MOYU_CSS = `
 }
 .novel-moyu-stage svg { fill: none; stroke: currentColor; stroke-width: 1; stroke-linecap: round; stroke-linejoin: round; }
 .novel-moyu-stage svg.novel-moyu-svg-fill { fill: currentColor; stroke: none; }
-.novel-moyu-shell { display: flex; flex: 1; min-height: 0; }
+.novel-moyu-shell {
+  /* 窄屏判据的容器：内容宽＝舞台内容宽（视图读同一格实测值）。舞台根不做容器——根下的
+     fixed 菜单 / 气泡 / 快速打开按视口坐标定位，布局包含会把它们改成相对舞台。 */
+  container-type: inline-size;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
 .novel-moyu-main {
   position: relative;
   display: flex;
@@ -217,7 +241,7 @@ export const MOYU_CSS = `
 
 /* ═══ 会话体：滚动列 / 轨迹分栏 + 吸底输入座 ═══════════════════════════ */
 .novel-moyu-body {
-  --novel-moyu-column-w: clamp(680px, 64%, 880px);
+  --novel-moyu-column-w: ${MOYU_COLUMN_WIDTH_CSS};
   position: relative;
   display: flex;
   flex: 1;
@@ -801,7 +825,7 @@ export const MOYU_CSS = `
   flex-wrap: wrap;
   gap: 2px;
   width: 100%;
-  max-width: calc(var(--novel-moyu-column-w) + 32px);
+  max-width: calc(var(--novel-moyu-column-w) + ${MOYU_COMPOSER_OVERHANG}px);
   min-height: 28px;
   margin-bottom: 6px;
   /* 右缘内收一个输入卡圆角半径（28px）减进度线自身内衬（4px）：控制器右缘落在圆角切线内，
@@ -811,7 +835,7 @@ export const MOYU_CSS = `
 .novel-moyu-composer-anchor {
   position: relative;
   width: 100%;
-  max-width: calc(var(--novel-moyu-column-w) + 32px);
+  max-width: calc(var(--novel-moyu-column-w) + ${MOYU_COMPOSER_OVERHANG}px);
 }
 .novel-moyu-composer-card {
   position: relative;
@@ -833,7 +857,7 @@ export const MOYU_CSS = `
 @media (pointer: coarse) {
   .novel-moyu-composer-card { font-size: max(16px, var(--dsh-content-font-size, 14px)); }
 }
-.novel-moyu-composer-scroll { max-height: 336px; margin-right: 4px; overflow-y: auto; }
+.novel-moyu-composer-scroll { max-height: ${MOYU_COMPOSER_MAX_HEIGHT}px; margin-right: 4px; overflow-y: auto; }
 .novel-moyu-composer-scroll::-webkit-scrollbar-track { margin-top: 8px; }
 .novel-moyu-composer-grow { position: relative; }
 .novel-moyu-input {
@@ -1939,7 +1963,7 @@ button.novel-moyu-att-thumb { cursor: pointer; }
   flex: none;
   gap: 4px;
   align-items: center;
-  height: 38px;
+  height: ${MOYU_DOCK_STRIP_HEIGHT}px;
   padding: 10px 6px 0 10px;
 }
 .novel-moyu-dock-strip-tabs {
@@ -2072,7 +2096,7 @@ button.novel-moyu-att-thumb { cursor: pointer; }
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  height: 38px;
+  height: ${MOYU_DOCK_STRIP_HEIGHT}px;
   padding: 0 6px 0 16px;
   border-bottom: 0.5px solid var(--novel-border-mid);
   color: var(--novel-text-2);
@@ -2313,7 +2337,7 @@ button.novel-moyu-att-thumb { cursor: pointer; }
   flex-direction: column;
   gap: 0;
   min-width: min(144px, calc(100vw - 24px));
-  max-width: min(360px, calc(100vw - 24px));
+  max-width: min(${MOYU_MENU_MAX_WIDTH}px, calc(100vw - ${MOYU_MENU_VIEWPORT_GUTTER}px));
   /* 长目录（模型 / 预设）在菜单面内滚动，菜单不出窗口。 */
   max-height: min(60vh, 480px);
   overflow-y: auto;
@@ -2646,7 +2670,7 @@ button.novel-moyu-cmd-crumb:hover { background: var(--novel-hover); color: var(-
   justify-content: space-between;
   gap: 4px;
   box-sizing: border-box;
-  height: 38px;
+  height: ${MOYU_DOCK_STRIP_HEIGHT}px;
   padding: 0 6px 0 16px;
   border-bottom: 0.5px solid var(--novel-border-mid);
 }
@@ -2961,8 +2985,10 @@ button.novel-moyu-cmd-crumb:hover { background: var(--novel-hover); color: var(-
 .novel-prefs-host .novel-notes-title { color: var(--novel-text); font-size: var(--novel-fs-md); font-weight: 600; }
 .novel-prefs-host .novel-notes-body { padding: 12px 16px; }
 
-/* ═══ 窄屏（width < 768px）：坞整栏全屏覆盖；藏外边界拖手 ═══ */
-@media (width < 768px) {
+/* ═══ 窄屏（舞台内容宽 < ${MOYU_NARROW_MAX_WIDTH}px）：坞整栏全屏覆盖；藏外边界拖手 ═══
+   容器查询与视图的 isNarrowMoyuStageOf 用同一条范围判据（width < N，不是 max-width: N-0.02）：
+   容器查询支持范围语法，别用 0.02px 兜底——那会留一条 (N−0.02, N) 的带子，CSS 判宽、JS 判窄。 */
+@container (width < ${MOYU_NARROW_MAX_WIDTH}px) {
   .novel-moyu-tabs-row { padding-left: 0; }
   .novel-moyu-flow-wrap { padding: 16px 16px 16px; }
   .novel-moyu-composer-root { padding: 0 8px 4px; }
@@ -3085,7 +3111,7 @@ button.novel-moyu-cmd-crumb:hover { background: var(--novel-hover); color: var(-
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  max-width: calc(var(--novel-moyu-column-w) + 32px);
+  max-width: calc(var(--novel-moyu-column-w) + ${MOYU_COMPOSER_OVERHANG}px);
   margin: 0 0 6px;
   padding: 4px 8px;
   border-radius: var(--novel-r-md);

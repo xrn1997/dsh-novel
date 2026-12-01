@@ -54,10 +54,19 @@ export interface FollowControllerDeps {
 export interface FollowController {
   /** 播放推进 / 首拍：起播第一次与回阅读器把视口顶对齐到当前段；之后的推进只在翻页时顶对齐。 */
   onPlayback(live: FollowLive, bottomInset: number): void
-  /** 读者按了「定位到正在念的段」：重新接上跟随，并顶对齐当前段。 */
+  /** 读者按了「定位到正在念的段」：重新接上跟随，并顶对齐当前段（滚动模式的落位动作；另两种模式
+   *  自己用 `resume()` 接回、再按自己的载体落位）。 */
   onLocate(live: FollowLive, bottomInset: number): void
-  /** 读者手动滚动 / 目录 / 内链导航：让位，撤销在途落位。 */
-  onUserIntent(): void
+  /** 读者把视口带走（手动滚动 / 目录 / 内链 / 翻页 / 摸鱼跳章）：让位，撤销在途落位。
+   *  三种阅读方式都只调这一枚——让位是同一个判据，落位动作才各按载体。
+   *  这三枚按**函数值**声明（不是方法）：视图会把它们交给 `useSyncExternalStore` / 塞进
+   *  子组件的窄口，方法值一离开对象就有 `this` 归属问题。 */
+  readonly takeOver: () => void
+  /** 定位 / 重新起播 / 新会话：重新接上跟随。落位动作归各模式自己的载体。 */
+  readonly resume: () => void
+  /** 已让位（= 播放推进不再带视口）。视图订阅它决定渲染与 effect 门。 */
+  readonly getSnapshot: () => boolean
+  readonly subscribe: (listener: () => void) => () => void
   /** 「回阅读器」的一次性 target：等下一次 playback 拍消费（不写 progress）。 */
   onRelocation(target: ReaderRevealTarget): void
   /** 听书会话开始 / 结束 / 换书：跟随回到默认开；会话不在时丢掉过期 relocation。 */
@@ -66,6 +75,13 @@ export interface FollowController {
 
 export function createFollowController(deps: FollowControllerDeps): FollowController {
   let following = true
+  /** 让位状态一变就通知订阅者（React 侧 `useSyncExternalStore` 读它决定渲染与 effect 门）。 */
+  const listeners = new Set<() => void>()
+  const setFollowing = (next: boolean): void => {
+    if (following === next) return
+    following = next
+    for (const listener of [...listeners]) listener()
+  }
   let relocation: ReaderRevealTarget | null = null
   /** 最近一次落位过的段：同一段不重复落；`null` = 下一次落位算起播/定位的显式顶对齐。 */
   let placed: ReaderRevealTarget | null = null
@@ -101,28 +117,43 @@ export function createFollowController(deps: FollowControllerDeps): FollowContro
 
     onLocate(live, bottomInset) {
       if (!usable(live)) return
-      following = true
+      setFollowing(true)
       relocation = null
       const target = { index: live.chapterIndex, paragraphIndex: live.paragraphIndex }
       placed = target
       deps.reveal(target, { mode: 'locate', write: true, bottomInset })
     },
 
-    onUserIntent() {
-      following = false
+    takeOver() {
+      setFollowing(false)
       relocation = null
       placed = null
       deps.cancel()
     },
 
+    resume() {
+      setFollowing(true)
+      relocation = null
+      placed = null
+    },
+
+    getSnapshot() {
+      return !following
+    },
+
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+
     onRelocation(target) {
       relocation = target
-      following = true
+      setFollowing(true)
       placed = null
     },
 
     onSessionChange(active) {
-      following = true
+      setFollowing(true)
       placed = null
       if (!active) relocation = null
     },

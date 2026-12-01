@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import {
   attachMoyuHost,
   bindMoyuWorkspace,
+  moyuHostPortOf,
   moyuHostStore,
   moyuWorkspaceStore,
   openPluginList,
@@ -12,8 +13,17 @@ import {
   refreshMoyuWorkspaces,
   resetMoyuHostForTests,
   restoreMoyuWorkspaceBinding,
+  watchMoyuHostServices,
   watchMoyuLaunchFaces,
 } from '../../../src/client/moyu/host.js'
+import {
+  bindMoyuDraft,
+  moyuDraftStore,
+  resetMoyuDraftForTests,
+  setMoyuDraftText,
+  watchMoyuDraftLifecycle,
+} from '../../../src/client/moyu/draft.js'
+import { zhTranslate } from '../../../src/client/copy/index.js'
 import { ls } from '../../../src/client/app/util.js'
 import { makeFakeMoyuHost } from './fake-moyu-host.js'
 
@@ -160,6 +170,72 @@ describe('摸鱼宿主服务窄口', () => {
     expect(moyuHostStore.get().port?.agentPresets).toBe(presetFace)
     expect(moyuHostStore.get().port?.sessions).toBe(late.sessions)
     stop()
+  })
+
+  it('读服务抛错与缺席分开：留一次带服务名的 console.error，仍只降级这一格', () => {
+    const workspacesFace = { list: { getSnapshot: () => ({ phase: 'ready', items: [] }) } }
+    const seen: string[] = []
+    const error = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { seen.push(args.map(String).join(' ')) })
+    try {
+      const ctx = {
+        get: (name: string): unknown => {
+          if (name === 'sessions') throw new Error('inject denied')
+          if (name === 'workspaces') return workspacesFace
+          return undefined
+        },
+      } as unknown as Context
+      const port = moyuHostPortOf(ctx)
+      expect(port.sessions).toBeUndefined()
+      expect(port.workspaces).toBe(workspacesFace)
+      expect(seen).toHaveLength(1)
+      expect(seen[0]).toContain('"sessions"')
+      // 同一格第二次读失败不刷屏：每格一次。
+      moyuHostPortOf(ctx)
+      expect(seen).toHaveLength(1)
+    } finally {
+      error.mockRestore()
+    }
+  })
+
+  it('浏览更多插件：宿主导航面抛错返回 false，不把异常冒到 React 事件', () => {
+    const host = makeFakeMoyuHost()
+    host.port.pluginNavigation = { openList: () => { throw new Error('navigation failed') } }
+    expect(openPluginList(host.port)).toBe(false)
+  })
+
+  it('必需宿主面退场：模块级租约收口带内容走 recovery（真 cordis 跟踪器）', async () => {
+    resetMoyuDraftForTests()
+    const host = makeFakeMoyuHost()
+    await bindMoyuDraft(host.port, 'w-1')
+    expect(setMoyuDraftText('keep me')).toBe(true)
+    const root = new Context()
+    const removeConversation = root.reflect.provide('conversation', { placeholder: true })
+    // 生产在 apply 时先挂端口快照（`client/index.tsx`）：服务退场的后果由生命周期订阅端口 store 判定，
+    // 没有端口就没人重判 `moyuLeaseFacesReady`。
+    const stopHost = attachMoyuHost(host.port)
+    const fiber = await root.plugin({
+      name: 'moyu-lease-probe',
+      apply(ctx) {
+        watchMoyuDraftLifecycle(ctx)
+        watchMoyuHostServices(ctx, () => host.port)
+      },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await removeConversation()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(host.sessions.releasedSessionIds).toContain('s-1')
+    expect(moyuDraftStore.get()).toMatchObject({
+      status: 'accepted',
+      sessionId: 's-1',
+      draft: 'keep me',
+      message: zhTranslate('reader.moyu.services.gone'),
+    })
+    // 现场与「打开宿主会话」入口都还在：这是租约释放后的可恢复态，不是空白终端。
+    expect(moyuDraftStore.get().sessionId).toBe('s-1')
+    expect(moyuDraftStore.get().message).toBe(zhTranslate('reader.moyu.services.gone'))
+    await fiber.dispose()
+    stopHost()
+    resetMoyuDraftForTests()
   })
 
   it('发射目录注入对缺席命名空间静默跳过：宽松 tracker 提前回调也不抛、不误并入', () => {

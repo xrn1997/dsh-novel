@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
+import { MOYU_MENU_MARGIN, MOYU_MENU_MAX_WIDTH } from '../geometry.js'
 
 const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
-const MOYU_MENU_MAX_WIDTH = 360
-const MOYU_MENU_MARGIN = 8
 
 export interface MoyuMenuAnchor {
   left: number
@@ -18,6 +17,18 @@ export interface MoyuMenuBox {
   maxWidth?: number
   top?: number
   bottom?: number
+}
+
+/** 元素 → 菜单锚盒：`MoyuMenu` 内部在触发钮上就地把锚盒换算出来，调用点只传钮、不自己量。 */
+function moyuMenuAnchorOf(element: HTMLElement | null | undefined): MoyuMenuAnchor | null {
+  if (element === null || element === undefined) return null
+  const rect = element.getBoundingClientRect()
+  return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+}
+
+/** 视口读数：只在客户端 effect 里调（SSR 时调用方先判 `typeof window`）。 */
+function viewportOf(): { width: number; height: number } {
+  return { width: window.innerWidth, height: window.innerHeight }
 }
 
 export function moyuMenuPlacementOf(
@@ -52,9 +63,8 @@ export function moyuPointMenuPlacementOf(
   return { left: Math.round(left), top: Math.round(top) }
 }
 
-export function MoyuMenu({ open, anchor, point, trigger, placement = 'below', align = 'auto', role = 'menu', ariaLabel, onClose, onKeyDown, children }: {
+export function MoyuMenu({ open, point, trigger, placement = 'below', align = 'auto', role = 'menu', ariaLabel, onClose, onKeyDown, children }: {
   open: boolean
-  anchor: MoyuMenuAnchor | null
   point?: { x: number; y: number } | undefined
   /** 打开它的触发钮：外部点按要跳过它，否则 mousedown 先关、紧跟的 click 又按开关逻辑开回来。 */
   trigger?: HTMLElement | null | undefined
@@ -73,6 +83,7 @@ export function MoyuMenu({ open, anchor, point, trigger, placement = 'below', al
   const triggerRef = useRef(trigger)
   triggerRef.current = trigger
   const [pointBox, setPointBox] = useState<MoyuMenuBox | null>(null)
+  const [anchorBox, setAnchorBox] = useState<MoyuMenuBox | null>(null)
   const pointX = point?.x
   const pointY = point?.y
 
@@ -93,29 +104,48 @@ export function MoyuMenu({ open, anchor, point, trigger, placement = 'below', al
     }
   }, [open])
 
+  /**
+   * 菜单落位：打开时量一次，窗口 resize 与任何滚动容器滚动后重摆——锚点钮会随宿主侧栏开合、
+   * 坞宽拖拽与窗口缩放移动，只渲染期算一次会让菜单留在旧位置。落位一律就地复量触发钮
+   * （渲染期量会强制布局，reveal tick 每 70ms 一次）。
+   */
   useIsomorphicLayoutEffect(() => {
-    if (!open || pointX === undefined || pointY === undefined) {
+    if (!open) {
+      setAnchorBox(null)
       setPointBox(null)
       return
     }
-    const surface = surfaceRef.current
-    if (surface === null) return
-    setPointBox(moyuPointMenuPlacementOf(
-      { x: pointX, y: pointY },
-      { width: window.innerWidth, height: window.innerHeight },
-      { width: surface.offsetWidth, height: surface.offsetHeight },
-    ))
-  }, [open, pointX, pointY])
+    const recompute = (): void => {
+      const viewport = viewportOf()
+      if (pointX !== undefined && pointY !== undefined) {
+        const surface = surfaceRef.current
+        if (surface === null) return
+        setPointBox(moyuPointMenuPlacementOf(
+          { x: pointX, y: pointY },
+          viewport,
+          { width: surface.offsetWidth, height: surface.offsetHeight },
+        ))
+        return
+      }
+      const base = moyuMenuAnchorOf(triggerRef.current)
+      if (base === null) return
+      setAnchorBox(moyuMenuPlacementOf(base, viewport, placement, align))
+    }
+    recompute()
+    window.addEventListener('resize', recompute)
+    // 捕获阶段收音：滚动容器（文件树 / 对话流 / 预览）不向 window 冒泡，但捕获阶段过 window。
+    window.addEventListener('scroll', recompute, true)
+    return () => {
+      window.removeEventListener('resize', recompute)
+      window.removeEventListener('scroll', recompute, true)
+    }
+  }, [open, pointX, pointY, placement, align])
 
-  if (!open || (anchor === null && point === undefined)) return null
+  // 锚盒只在 layout effect 里量触发钮；渲染期不量（reveal tick 每 70ms 一次，渲染期量会强制布局）。
+  if (!open || (point === undefined && trigger === undefined)) return null
   const style = point !== undefined
     ? (pointBox ?? { left: point.x, top: point.y })
-    : anchor === null
-      ? {}
-      : moyuMenuPlacementOf(anchor, {
-        width: typeof window === 'undefined' ? 0 : window.innerWidth,
-        height: typeof window === 'undefined' ? 0 : window.innerHeight,
-      }, placement, align)
+    : (anchorBox ?? {})
   return (
     <div
       ref={surfaceRef}

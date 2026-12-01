@@ -217,7 +217,7 @@ function GroupRow({ group, keyword, deps }: {
         </summary>
         <div className="novel-city-fail-msgs">
           <span>{firstLineOf(group.error.message)}</span>
-          {group.statusDetail === undefined ? null : <span>{group.statusDetail}</span>}
+          {group.statusDetail === undefined ? null : <span>{firstLineOf(group.statusDetail)}</span>}
         </div>
       </details>
     )

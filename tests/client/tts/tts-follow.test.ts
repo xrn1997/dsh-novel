@@ -86,7 +86,7 @@ describe('跟读 controller：跟随 / 让位 / 重接', () => {
 
   it('读者接管即让位并撤销在途落位；定位按钮重新接上并顶对齐', () => {
     const { controller, reveal, cancel } = make()
-    controller.onUserIntent()
+    controller.takeOver()
     expect(cancel).toHaveBeenCalledTimes(1)
     controller.onPlayback(live({ paragraphIndex: 4 }), 0)
     expect(reveal).not.toHaveBeenCalled()
@@ -127,5 +127,48 @@ describe('跟读 controller：跟随 / 让位 / 重接', () => {
       { index: 0, paragraphIndex: 1 },
       { mode: 'locate', write: true, bottomInset: 0 },
     )
+  })
+
+})
+
+describe('跟读 controller：让位状态机是三种阅读方式共用的一个（视图只订阅它）', () => {
+  it('takeOver / resume 翻转 yielded，并只在翻转时通知订阅者', () => {
+    const { controller } = make()
+    const seen: boolean[] = []
+    const off = controller.subscribe(() => { seen.push(controller.getSnapshot()) })
+    expect(controller.getSnapshot(), '默认跟随（未让位）').toBe(false)
+
+    controller.takeOver()
+    expect(controller.getSnapshot()).toBe(true)
+    controller.takeOver()
+    expect(seen, '重复接管不再通知').toEqual([true])
+
+    controller.resume()
+    expect(controller.getSnapshot()).toBe(false)
+    controller.resume()
+    expect(seen).toEqual([true, false])
+
+    off()
+    controller.takeOver()
+    expect(seen, '退订后不再收到').toEqual([true, false])
+  })
+
+  it('resume 只接回状态、不落位：落位动作归各模式自己的载体', () => {
+    const { controller, reveal } = make()
+    controller.takeOver()
+    reveal.mockClear()
+    controller.resume()
+    expect(reveal, 'resume 不替视图落位').not.toHaveBeenCalled()
+    expect(controller.getSnapshot()).toBe(false)
+  })
+
+  it('会话换书 / 换场也把让位清掉（新会话默认跟随）', () => {
+    const { controller } = make()
+    controller.takeOver()
+    controller.onSessionChange(true)
+    expect(controller.getSnapshot()).toBe(false)
+    controller.takeOver()
+    controller.onRelocation({ index: 0, paragraphIndex: 2 })
+    expect(controller.getSnapshot(), '回阅读器的重定位同样接回跟随').toBe(false)
   })
 })

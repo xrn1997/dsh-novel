@@ -68,6 +68,9 @@
   var registered = [];
   window.__novelPlugin.apply({
     effect: function (fn) { return fn(); },
+    // 服务表读口与真 cordis 同形：本壳不提供任何可选宿主服务，`get` 一律回 undefined
+    // （缺席是正常降级；缺了这个方法会让生产代码的「读失败留痕」把每一格都报成错误）。
+    get: function (_name) { return undefined; },
     // 可选能力注入：本壳不提供 remote.settings ⇒ 回调一次都不执行（浏览器半因此不挂插件页配置表单，
     // 与没有设置面的宿主同形）。槽位注入仍是「立即求值」，与上面 slots.inject 一致。
     inject: function (_names, _fn) { return function () {}; },

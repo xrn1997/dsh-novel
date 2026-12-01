@@ -48,8 +48,6 @@ function popupWith(state: PopupState) {
   return { popup: popup as unknown as MoyuPopupController, source, raw: popup }
 }
 
-const anchor = { left: 10, right: 20, top: 30, bottom: 40 }
-
 afterEach(cleanup)
 
 describe('MoyuCommandMenu', () => {
@@ -61,7 +59,7 @@ describe('MoyuCommandMenu', () => {
       groups: [{ source: 'command', status: 'ready', items: [{ name: 'compact', label: '压缩' }] }],
       highlight: { source: 'command', index: 0 },
     })
-    render(<MoyuCommandMenu open anchor={anchor} controller={controller} popup={null} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
+    render(<MoyuCommandMenu open controller={controller} popup={null} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
     fireEvent.click(screen.getByRole('menuitem', { name: /压缩/ }))
     expect(raw.pick).toHaveBeenCalledWith('command', 0)
   })
@@ -74,7 +72,7 @@ describe('MoyuCommandMenu', () => {
       groups: [{ source: 'command', status: 'ready', items: [{ name: 'compact', label: '压缩' }] }],
       highlight: { source: 'command', index: 0 },
     })
-    render(<MoyuCommandMenu open anchor={anchor} controller={controller} popup={null} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
+    render(<MoyuCommandMenu open controller={controller} popup={null} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
     const item = screen.getByRole('menuitem', { name: /压缩/ })
     expect(item.classList.contains('is-active')).toBe(true)
     fireEvent.mouseEnter(item)
@@ -89,7 +87,7 @@ describe('MoyuCommandMenu', () => {
       groups: [{ source: 'command', status: 'pending', items: [] }],
       highlight: null,
     })
-    render(<MoyuCommandMenu open anchor={anchor} controller={controller} popup={null} onClose={() => undefined} onPickFiles={() => undefined} novel={<button type="button" role="menuitem">小说动作</button>} />)
+    render(<MoyuCommandMenu open controller={controller} popup={null} onClose={() => undefined} onPickFiles={() => undefined} novel={<button type="button" role="menuitem">小说动作</button>} />)
     expect(screen.getByText('正在加载…')).toBeTruthy()
     const file = screen.getByRole('menuitem', { name: '文件' })
     const novel = screen.getByRole('menuitem', { name: '小说动作' })
@@ -99,7 +97,7 @@ describe('MoyuCommandMenu', () => {
   it('opens the plugin file picker without registering a duplicate file command', () => {
     const onPickFiles = vi.fn()
     const { controller, raw } = controllerWith({ open: false, hit: null, generation: 0, groups: [], highlight: null })
-    render(<MoyuCommandMenu open anchor={anchor} controller={controller} popup={null} onClose={() => undefined} onPickFiles={onPickFiles} novel={null} />)
+    render(<MoyuCommandMenu open controller={controller} popup={null} onClose={() => undefined} onPickFiles={onPickFiles} novel={null} />)
     fireEvent.click(screen.getByRole('menuitem', { name: '文件' }))
     expect(onPickFiles).toHaveBeenCalledOnce()
     expect(raw.pick).not.toHaveBeenCalled()
@@ -108,7 +106,7 @@ describe('MoyuCommandMenu', () => {
   it('routes keyboard arbitration and Escape to the host and close callback', () => {
     const onClose = vi.fn()
     const { controller, raw } = controllerWith({ open: true, hit: null, generation: 1, groups: [], highlight: null })
-    render(<MoyuCommandMenu open anchor={anchor} controller={controller} popup={null} onClose={onClose} onPickFiles={() => undefined} novel={null} />)
+    render(<MoyuCommandMenu open controller={controller} popup={null} onClose={onClose} onPickFiles={() => undefined} novel={null} />)
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'ArrowDown' })
     expect(raw.arbitrate).toHaveBeenCalledWith('down', false)
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Tab', shiftKey: true })
@@ -135,7 +133,6 @@ describe('MoyuCommandMenu', () => {
     const { container, rerender } = render(
       <MoyuCommandMenu
         open
-        anchor={anchor}
         controller={controller}
         popup={null}
         onClose={() => undefined}
@@ -156,7 +153,6 @@ describe('MoyuCommandMenu', () => {
     rerender(
       <MoyuCommandMenu
         open={false}
-        anchor={anchor}
         controller={controller}
         popup={null}
         onClose={() => undefined}
@@ -185,7 +181,7 @@ describe('MoyuCommandMenu', () => {
       }],
       highlight: { source: 'mention', index: 1 },
     }, headers)
-    render(<MoyuCommandMenu open anchor={anchor} controller={controller} popup={null} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
+    render(<MoyuCommandMenu open controller={controller} popup={null} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
     expect(screen.getAllByRole('menuitem', { name: /文件/ })).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: 'src' }))
     expect(raw.pickCrumb).toHaveBeenCalledWith('mention', 0)
@@ -211,7 +207,7 @@ describe('MoyuCommandMenu', () => {
       acknowledged: false,
       error: null,
     })
-    const { container, rerender } = render(<MoyuCommandMenu open anchor={anchor} controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
+    const { container, rerender } = render(<MoyuCommandMenu open controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
     expect(screen.getByText('A group').className).toBe('novel-moyu-menu-group')
     expect(screen.getByText('B group').className).toBe('novel-moyu-menu-group')
     expect(container.querySelectorAll('.novel-moyu-popup-check')).toHaveLength(1)
@@ -221,7 +217,7 @@ describe('MoyuCommandMenu', () => {
     expect(raw.select).toHaveBeenCalledWith(1)
 
     source.set({ ...source.getSnapshot(), searchLabels: null })
-    rerender(<MoyuCommandMenu open anchor={anchor} controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
+    rerender(<MoyuCommandMenu open controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
     expect(screen.queryByRole('searchbox')).toBeNull()
   })
 
@@ -244,7 +240,7 @@ describe('MoyuCommandMenu', () => {
       source.set({ ...source.getSnapshot(), open: false })
     })
     const onPopupSettled = vi.fn()
-    render(<MoyuCommandMenu open anchor={anchor} controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} onPopupSettled={onPopupSettled} />)
+    render(<MoyuCommandMenu open controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} onPopupSettled={onPopupSettled} />)
     fireEvent.click(screen.getByRole('button', { name: /Alpha/ }))
     await waitFor(() => expect(onPopupSettled).toHaveBeenCalledWith('model'))
   })
@@ -254,7 +250,7 @@ describe('MoyuCommandMenu', () => {
       open: true, command: 'model', status: 'failed', options: [], search: '', searchLabels: null,
       searchMode: 'substring', active: 0, submitting: false, confirming: null, acknowledged: false, error: 'catalog failed',
     })
-    render(<MoyuCommandMenu open anchor={anchor} controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
+    render(<MoyuCommandMenu open controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
     expect(screen.getByText('catalog failed')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '重试' }))
     expect(raw.retry).toHaveBeenCalledOnce()
@@ -278,7 +274,7 @@ describe('MoyuCommandMenu', () => {
       acknowledged: false,
       error: null,
     })
-    render(<MoyuCommandMenu open anchor={anchor} controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
+    render(<MoyuCommandMenu open controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
     expect(raw.confirm).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('checkbox', { name: 'I understand' }))

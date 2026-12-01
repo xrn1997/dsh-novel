@@ -1252,7 +1252,11 @@ export class ListenSession {
       ...(target !== null
         ? { chapterIndex: target.chapterIndex, paragraphIndex: target.paragraphIndex }
         : {
-            ...(activeSame ? { fallbackChapter: st.chapterIndex } : (p.fallbackChapter === undefined ? {} : { fallbackChapter: p.fallbackChapter })),
+            // 「当前章」是**阅读器的**当前章（调用方给），不是播放层记着的那一章：探针量不到时
+            // （正文未落版、舞台在轨迹页），拿播放层那一章当兜底会把「从阅读位置起播」送回旧章。
+            ...(p.fallbackChapter !== undefined
+              ? { fallbackChapter: p.fallbackChapter }
+              : (activeSame ? { fallbackChapter: st.chapterIndex } : {})),
             fallbackToShelfParagraph: true,
           }),
     }

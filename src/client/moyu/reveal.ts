@@ -14,18 +14,33 @@ export interface MoyuRevealMemory {
   readonly seconds: Map<number, number>
 }
 
+/** 台账上限：按访问顺序保留最近 N 本（`Map` 的插入序就是 LRU 序，命中即移到队尾）。
+ *  摸鱼一次只读一本，回看已读章也总在同一本；上限只防「逐本切换读完整个书城」把台账撑成
+ *  永不释放的全局缓存——淘汰的只是已揭示记录，重进那一本再流一遍即可，不是数据丢失。 */
+const MAX_MOYU_REVEAL_BOOKS = 16
+
 const memories = new Map<string, MoyuRevealMemory>()
 
 /**
- * 取一本书的揭示台账（没有就建）。
+ * 取一本书的揭示台账（没有就建）。命中即刷新访问顺序；超上限时淘汰最久未访问的一本。
  * @param bookKey - 书身份；空串（尚未知道是哪本）各调用点拿到的是同一份空键台账。
  * @returns 这本书的台账（可变，由本模块的写入函数维护）。
  */
 export function moyuRevealMemoryOf(bookKey: string): MoyuRevealMemory {
   const existing = memories.get(bookKey)
-  if (existing !== undefined) return existing
+  if (existing !== undefined) {
+    // Map 迭代序＝插入序：删了再插即把这本书移到「最近访问」端。
+    memories.delete(bookKey)
+    memories.set(bookKey, existing)
+    return existing
+  }
   const created: MoyuRevealMemory = { chapters: new Set(), seconds: new Map() }
   memories.set(bookKey, created)
+  while (memories.size > MAX_MOYU_REVEAL_BOOKS) {
+    const oldest = memories.keys().next()
+    if (oldest.done === true) break
+    memories.delete(oldest.value)
+  }
   return created
 }
 

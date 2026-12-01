@@ -248,7 +248,7 @@ function renderGroups(groupViews: GroupView[], deps: RowActionDeps, landing: Sea
                   <span className="novel-err"> · {g.error?.code}</span>
                   <div className="novel-note-sm">
                     {g.error === undefined ? null : firstLineOf(g.error.message)}
-                    {g.statusDetail === undefined ? null : t('search.statusDetail', { detail: g.statusDetail })}
+                    {g.statusDetail === undefined ? null : t('search.statusDetail', { detail: firstLineOf(g.statusDetail) })}
                   </div>
                 </div>
               )

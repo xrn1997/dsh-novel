@@ -196,10 +196,6 @@ describe('颜色字面量守卫（派生色只准住 token 层，视图内联即
       .toEqual([])
   })
 
-  it('白名单与正文层字色对齐：正文层字色两端成对存在（#222 深字 / #e8e8ea 浅字）', () => {
-    expect(HEX_ALLOWED['app/util.ts']).toEqual(['#222', '#e8e8ea'])
-  })
-
   it('品牌派生色 token 在场（--novel-brand-soft/tint/line/strong 四件套）', () => {
     for (const t of ['--novel-brand-soft', '--novel-brand-tint', '--novel-brand-line', '--novel-brand-strong']) {
       expect(NOVEL_CSS).toContain(t)

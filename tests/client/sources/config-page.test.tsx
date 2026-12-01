@@ -81,8 +81,8 @@ describe('插件页配置页', { timeout: SLOW_PAGE }, () => {
     expect(h.registrations.some((r) => r.name === 'sidebar.panellist')).toBe(true)
   })
 
-  it('有设置面：注册 bundle.config，key 是包名，十二个字段 + dataDir 说明', async () => {
-    const { reg } = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 5, proxyUrl: '' } }))
+  it('有设置面：注册在包名 key 上；十二个字段、五分区各有题、单位在框内不单独占行', async () => {
+    const { reg, view } = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 5, proxyUrl: '' } }))
     expect(reg.options.key).toBe('@xrn1997/dsh-novel')
     expect(screen.getByText(/dataDir/)).toBeTruthy()
     for (const label of [
@@ -92,6 +92,17 @@ describe('插件页配置页', { timeout: SLOW_PAGE }, () => {
     ]) {
       expect(screen.getByLabelText(label), label).toBeTruthy()
     }
+    // 分区：字段按区归类，不等权排成一条纵列
+    for (const title of ['搜索', '阅读与导出', '存储上限', '网络', '听书']) {
+      expect(screen.getByText(title), title).toBeTruthy()
+    }
+    // 单位落在框内（框外单位会多占一格宽）
+    expect(unit(view.container, 'searchTimeoutMs')).toBe('毫秒')
+    expect(unit(view.container, 'searchParallel')).toBe('个源')
+    expect(unit(view.container, 'jsTimeoutMs')).toBe('毫秒')
+    expect(unit(view.container, 'exportDelayMs')).toBe('毫秒')
+    expect(unit(view.container, 'cacheMaxBytes')).toBe('字节')
+    expect(unit(view.container, 'localImportMaxBytes')).toBe('字节')
   })
 
   it('读的是本插件的条目：describe 被调用，写入带同一个条目 id', async () => {
@@ -105,35 +116,12 @@ describe('插件页配置页', { timeout: SLOW_PAGE }, () => {
     expect(settings.mutateCalls[0]?.ns).toBe('dsh-novel')
   })
 
-  it('五个分区各自有题：字段按区归类，不等权排成一条纵列', async () => {
-    await mountConfigPage()
-    for (const title of ['搜索', '阅读与导出', '存储上限', '网络', '听书']) {
-      expect(screen.getByText(title), title).toBeTruthy()
-    }
-  })
-
-  it('单位落在框内，不单独占一行', async () => {
-    const { view } = await mountConfigPage()
-    expect(unit(view.container, 'searchTimeoutMs')).toBe('毫秒')
-    expect(unit(view.container, 'searchParallel')).toBe('个源')
-    expect(unit(view.container, 'jsTimeoutMs')).toBe('毫秒')
-    expect(unit(view.container, 'exportDelayMs')).toBe('毫秒')
-    expect(unit(view.container, 'cacheMaxBytes')).toBe('字节')
-    expect(unit(view.container, 'localImportMaxBytes')).toBe('字节')
-  })
-
-  it('裸字节数配人话回读：209715200 读得出 200 MB', async () => {
+  it('裸字节数 / 毫秒都配人话回读：209715200 → 200 MB，15000 → 15 秒，300 → 300 毫秒', async () => {
     const { view } = await mountConfigPage(fakeRemoteSettings({
-      value: { cacheMaxBytes: 209715200, localImportMaxBytes: 73400320 },
+      value: { cacheMaxBytes: 209715200, localImportMaxBytes: 73400320, searchTimeoutMs: 15000, exportDelayMs: 300 },
     }))
     expect(readback(view.container, 'cacheMaxBytes')).toBe('200 MB')
     expect(readback(view.container, 'localImportMaxBytes')).toBe('70 MB')
-  })
-
-  it('毫秒配人话回读：15000 读得出 15 秒，300 读得出 300 毫秒', async () => {
-    const { view } = await mountConfigPage(fakeRemoteSettings({
-      value: { searchTimeoutMs: 15000, exportDelayMs: 300 },
-    }))
     expect(readback(view.container, 'searchTimeoutMs')).toBe('15 秒')
     expect(readback(view.container, 'exportDelayMs')).toBe('300 毫秒')
   })
@@ -303,8 +291,8 @@ describe('插件页配置页', { timeout: SLOW_PAGE }, () => {
 })
 
 describe('配置页的非法值呈现', { timeout: SLOW_PAGE }, () => {
-  it('非法字段就地报原文、标 aria-invalid，且不因非法而丢草稿', async () => {
-    const { settings } = await mountConfigPage(fakeRemoteSettings({
+  it('非法字段就地报原文、标 aria-invalid；没有换算可给时回读位留空而不是编一个数', async () => {
+    const { view, settings } = await mountConfigPage(fakeRemoteSettings({
       value: { cacheMaxBytes: 209715200, proxyUrl: 'http://127.0.0.1:7897' },
     }))
     const numeric = screen.getByLabelText('磁盘缓存上限')
@@ -313,20 +301,16 @@ describe('配置页的非法值呈现', { timeout: SLOW_PAGE }, () => {
     expect(screen.getByText('请填数字')).toBeTruthy()
     expect((numeric as HTMLInputElement).value).toBe('abc')
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存' }).disabled).toBe(true)
+    // 没有换算可给就不编数：回读位留空
+    expect(readback(view.container, 'cacheMaxBytes')).toBeNull()
 
     const proxy = screen.getByLabelText('出站代理')
     fireEvent.change(proxy, { target: { value: 'not a url!' } })
     expect(proxy.getAttribute('aria-invalid')).toBe('true')
     expect(screen.getByText(/代理地址不合法/)).toBeTruthy()
     expect(settings.mutateCalls).toHaveLength(0)
-  })
-
-  it('非法值没有换算可给：回读位留空而不是编一个数', async () => {
-    const { view } = await mountConfigPage(fakeRemoteSettings({ value: { cacheMaxBytes: 209715200 } }))
-    fireEvent.change(screen.getByLabelText('磁盘缓存上限'), { target: { value: 'abc' } })
-    expect(readback(view.container, 'cacheMaxBytes')).toBeNull()
     // `Number('1e3')` 认得出 1000，但这一页的数字语法只认十进制整数；回读不能比判据更宽。
-    fireEvent.change(screen.getByLabelText('磁盘缓存上限'), { target: { value: '1e3' } })
+    fireEvent.change(numeric, { target: { value: '1e3' } })
     expect(readback(view.container, 'cacheMaxBytes')).toBeNull()
   })
 })
@@ -384,18 +368,15 @@ describe('配置页的小数位（语速 / 音量）', { timeout: SLOW_PAGE }, (
 })
 
 describe('英文渲染：配置页', { timeout: SLOW_PAGE }, () => {
-  it('英文：标题、字段、分区与代理说明', async () => {
-    await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 5 } }), enTranslate)
+  it('英文：标题 / 字段 / 分区 / 代理说明，量词随框内数值变单数（中文同字）', async () => {
+    const en = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 1, cacheMaxBytes: 1 } }), enTranslate)
     expect(screen.getByLabelText('Search timeout')).toBeTruthy()
     expect(screen.getByText('Search')).toBeTruthy()
     // 说明的主语必须是代理：原文把站点写成被填对象，会教用户往代理框里填站点 URL。
     expect(screen.getByText(/enter the proxy here explicitly/)).toBeTruthy()
-  })
-
-  it('英文：量词随框内数值变单数，中文同字', async () => {
-    const en = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 1, cacheMaxBytes: 1 } }), enTranslate)
     expect(unit(en.view.container, 'searchParallel')).toBe('source')
     expect(unit(en.view.container, 'cacheMaxBytes')).toBe('byte')
+    // 中文同字：量词不随数值变形
     cleanup()
     const zh = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 1, cacheMaxBytes: 1 } }))
     expect(unit(zh.view.container, 'searchParallel')).toBe('个源')

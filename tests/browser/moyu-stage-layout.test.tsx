@@ -73,6 +73,7 @@ function markup(
           title="几何样本书"
           state={state}
           prefs={{ ...DEFAULT_PREFS, readingMode: 'moyu', moyuReveal: 'instant' }}
+          follow={{ yielded: false, takeOver: () => {}, resume: () => {} }}
           scene={scene}
           sceneState={sceneState}
           listen={{ showing: listening, active: listening, busy: false, chapterIndex: 0, paragraphIndex: 1 }}
@@ -274,6 +275,66 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
     expect(read.column.width).toBeGreaterThan(0)
   })
 
+  it('窄屏判据读舞台宽（容器查询）：视口 1280 但主内容区只有 480，坞仍收成覆盖抽屉', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+    const page = await context.newPage()
+    // 视口宽 1280 是「宽屏」，但宿主主内容区被左右挤到 480：判据必须跟舞台宽走。
+    await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(1280, 900, 800, 0, true)}</body></html>`)
+    const stage = await page.$('.novel-moyu-stage')
+    if (stage === null) throw new Error('missing Moyu stage')
+    const measured = await page.evaluate(measureMoyuStageRect, stage)
+    if (measured === null) throw new Error('missing novel main rect')
+    if (Math.round(measured.width) !== 480) throw new Error(`主内容区应为 480，实测 ${measured.width}`)
+    await page.evaluate(({ element, rect }) => {
+      Object.assign(element.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` })
+    }, { element: stage, rect: measured })
+    const read = await page.evaluate<Read>(`(${PROBE})()`)
+    await context.close()
+
+    expect(read.stage.width).toBe(480)
+    if (read.dock === null) throw new Error('missing narrow dock')
+    // 整栏覆盖舞台，不挤正文列（容器查询与视口宽脱钩）
+    expect(Math.round(read.dock.left)).toBe(800)
+    expect(Math.round(read.dock.right)).toBe(1280)
+    expect(read.dock.width).toBe(480)
+    expect(read.main.width).toBe(480)
+  })
+
+  it('窄屏断点边界读容器宽：767 走覆盖抽屉、768 走内联坞', async () => {
+    // 断点判据是「舞台内容宽 < 768」，CSS 容器查询写的是同一条范围判据（width < 768px）。
+    // 边界两侧各量一次：窄侧坞整栏覆盖、正文列不被挤；宽侧坞内联、正文列让位。
+    for (const [width, overlay] of [[767, true], [768, false]] as const) {
+      const context = await browser.newContext({ viewport: { width, height: 700 } })
+      const page = await context.newPage()
+      await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(width, 700, 0, 0, true)}</body></html>`)
+      const stage = await page.$('.novel-moyu-stage')
+      if (stage === null) throw new Error('missing Moyu stage')
+      const measured = await page.evaluate(measureMoyuStageRect, stage)
+      if (measured === null) throw new Error('missing novel main rect')
+      if (Math.round(measured.width) !== width) throw new Error(`主内容区应为 ${width}，实测 ${measured.width}`)
+      await page.evaluate(({ element, rect }) => {
+        Object.assign(element.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` })
+      }, { element: stage, rect: measured })
+      const read = await page.evaluate<Read>(`(${PROBE})()`)
+      await context.close()
+
+      if (read.dock === null) throw new Error(`missing dock at ${width}`)
+      expect(read.stage.width, `舞台宽 ${width}`).toBe(width)
+      expect(Math.round(read.dock.right), `坞右缘 ${width}`).toBe(width)
+      if (overlay) {
+        // 窄侧：坞铺满舞台，正文列不被挤窄。
+        expect(Math.round(read.dock.left), '窄侧坞左缘').toBe(0)
+        expect(read.dock.width, '窄侧坞宽').toBe(width)
+        expect(read.main.width, '窄侧正文列不被挤').toBe(width)
+      } else {
+        // 宽侧：坞内联占位、正文列让出坞宽，不是覆盖层。
+        expect(read.dock.left, '宽侧坞不铺满').toBeGreaterThan(0)
+        expect(read.dock.width, '宽侧坞按 45% 缺省宽').toBeLessThan(width)
+        expect(read.main.width, '宽侧正文列让位').toBeLessThan(width)
+      }
+    }
+  })
+
   it('听书控制器收进模式行右侧：8 枚钮一行、底缘 2px 只读进度线，播放器面板退场', async () => {
     // SSR 不跑 effect：预设 / 访问模式 / 模型的目录到不了，这枚门只能种工作区 chip。
     // 两个实测宽度不受缺 chip 影响：1280 的列宽容得下「工作区 + 预设 + 控制器」仍是一行，
@@ -341,8 +402,8 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
       if (read.row === null || read.controls === null || read.line === null || read.card === null) {
         throw new Error('missing inline listen controls')
       }
-      // 桌面上 chip 与控制组同处一行；控制组右缘内收一个输入卡圆角半径的量，
-      // 进度线右端正好落在圆角切线内，不会从圆角上方突出去
+      // 桌面上 chip 与控制组同处一行；进度线右端落在输入卡圆角切线上（控制器右缘再让出
+      // 进度线自身的内衬 4px），线不会从圆角上方突出去（`ADR-0125` 决定 1）
       expect(read.row.height).toBe(28)
       expect(read.rowScrollW).toBeLessThanOrEqual((read.rowClientW ?? 0) + 1)
       expect(Math.round(read.card.right - read.controls.right)).toBe(24)
