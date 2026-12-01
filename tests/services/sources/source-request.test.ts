@@ -191,16 +191,35 @@ describe('SourceRequest', () => {
     expect(jar.headerFor('https://s.com/x')).toBe('')
   })
 
-  it('webview 带非 GET 方法点名抛错（不静默当 GET）', async () => {
+  it('webview 支持 POST 透传与仅允许 GET/POST（HEAD 点名抛错）', async () => {
+    let seenOpts: { method?: string; body?: string } | undefined
     const sr = createSourceRequest({
       fetcher: createFetcher({ fetchImpl: async () => html('h') }),
-      webview: { fetch: async () => ({ html: 'w', finalUrl: 'https://s.com/w', status: 200, headers: {}, cookies: [] }) },
+      webview: {
+        fetch: async (_url, opts) => {
+          seenOpts = {
+            ...(opts?.method === undefined ? {} : { method: opts.method }),
+            ...(opts?.body === undefined ? {} : { body: opts.body }),
+          }
+          return { html: 'post-ok', finalUrl: 'https://s.com/w', status: 200, headers: {}, cookies: [] }
+        },
+      },
       cookieJar: new CookieJar(),
       jsTimeoutMs: () => 1000,
     })
     const s = src()
-    const plan = { ...assembleRequest('https://s.com/w', {}, s.baseUrl), webView: true, method: 'POST' as const }
-    await expect(sr.fetchText(s, plan)).rejects.toThrow(/webView 只支持 GET/)
+    const postPlan = {
+      ...assembleRequest('https://s.com/w,{"method":"POST","body":"q=1"}', {}, s.baseUrl),
+      webView: true,
+    }
+    await expect(sr.fetchText(s, postPlan)).resolves.toMatchObject({ text: 'post-ok' })
+    expect(seenOpts).toEqual({ method: 'POST', body: 'q=1' })
+
+    const headPlan = {
+      ...assembleRequest('https://s.com/w,{"method":"HEAD"}', {}, s.baseUrl),
+      webView: true,
+    }
+    await expect(sr.fetchText(s, headPlan)).rejects.toThrow(/webView 只支持 GET\/POST/)
   })
 
   it('引擎面 @webjs / java.webView 也过同一条源级限速', async () => {

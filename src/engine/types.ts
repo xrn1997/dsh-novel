@@ -32,6 +32,8 @@ export interface EvalContext {
    *  执行的形态，漏掉时脚本拿到 undefined、静默不映射。 */
   sourceComment?: string
   sourceName?: string
+  /** 源实体字段 `loginUrl`（部分源脚本通过 `eval(String(source.loginUrl))` 复用登录脚本定义的函数）。 */
+  sourceLoginUrl?: string
   vars?: Record<string, string>
   /** 变量链的 **source 层**（跨门面调用、按源隔离；由沙箱从 `SourceSession` 接线）。读序
    *  chapter→book→ruleData→source，每级空串继续下找。chapter/book 两层要持久化宿主，未接 → 矩阵
@@ -79,8 +81,8 @@ export interface EvalContext {
   evalWebJs?: (code: string, baseUrl?: string) => Promise<string>
   /** 宿主设备 ID（androidId 的稳定替代；数据根 device-id 文件生成一次） */
   deviceId?: string
-  /** `java.webView(url)`：真浏览器取渲染后 HTML（同步桥，worker SAB） */
-  webView?: (url: string) => Promise<string>
+  /** `java.webView(url)` / `java.webView(html, url, js)`：真浏览器渲染与脚本执行（同步桥，worker SAB） */
+  webView?: (url: string, opts?: { html?: string; webJs?: string }) => Promise<string>
   /** 源级状态会话（源变量/cookie 垫片/cache）；服务层可注入落盘实现。 */
   session?: SourceSession
   /** HTTP cookie jar 的脚本读口（`Packages…CookieManager` / `CookieStore`）——与请求自动回带同一张表。 */

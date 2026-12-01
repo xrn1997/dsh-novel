@@ -9,6 +9,7 @@ import { absUrl, splitUrlOption } from './url.js'
 export interface RequestOption {
   method?: string
   body?: string
+  jsonBody?: boolean
   charset?: string
   headers?: Record<string, string>
   /** 非 2xx 的额外重试次数（URL 选项的 `retry` 键；连接层异常不重） */
@@ -63,7 +64,12 @@ function parseOptionJson(text: string): RequestOption | undefined {
   }
   const option: RequestOption = {}
   if (typeof obj.method === 'string') option.method = obj.method
-  if (typeof obj.body === 'string') option.body = obj.body
+  if (typeof obj.body === 'string') {
+    option.body = obj.body
+  } else if (obj.body !== null && typeof obj.body === 'object') {
+    option.body = JSON.stringify(obj.body)
+    option.jsonBody = true
+  }
   if (typeof obj.charset === 'string') option.charset = obj.charset.toLowerCase()
   if (typeof obj.retry === 'number' || typeof obj.retry === 'string') option.retry = obj.retry
   if (obj.webView === true) option.webView = true
@@ -106,6 +112,22 @@ function decodePercentRun(run: string): string | null {
   } catch { return null }
 }
 
+function isJsonBodyText(option: RequestOption, headers: Record<string, string>): boolean {
+  if (option.jsonBody === true) return true
+  if (Object.entries(headers).some(([k, v]) => k.toLowerCase() === 'content-type' && /application\/json/i.test(v))) {
+    return true
+  }
+  return option.body !== undefined && /^\s*[[{]/.test(option.body) && option.charset === undefined
+}
+
+function interpolateJsonBody(template: string, vars: Record<string, string | number>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (match, name: string) => {
+    if (!Object.prototype.hasOwnProperty.call(vars, name)) return match
+    const val = vars[name]
+    return val === undefined ? match : JSON.stringify(String(val)).slice(1, -1)
+  })
+}
+
 /**
  * 选项语义的唯一主人：模板 + 变量 + baseUrl（null = 不做绝对化，@js ajax 用）→ 请求计划。method 判定 / body 插值 / POST 表单
  * 默认 urlencoded / headers / charset 全部只在这里解释一遍。相对 URL 按 baseUrl 解析。trimFirstPage：Native 分页语义——模板以
@@ -116,9 +138,12 @@ export function assembleRequest(
   opts?: { trimFirstPage?: boolean },
 ): RequestPlan {
   const { urlPart, option } = parseUrlOption(template)
-  const effective = opts?.trimFirstPage === true && vars.page === 1 && urlPart.endsWith('/{{page}}')
-    ? urlPart.slice(0, -'/{{page}}'.length)
-    : urlPart
+  // 书源作者常把长 URL 写成多行排版（如 `/s.php?\naction=search&...`），仅剥模板字面自身换行；
+  // 多值拼接结果的换行仍由 `url.ts` 的 `absUrl` 拒绝（不把两条路径粘成假 URL）。
+  const cleanUrlPart = urlPart.replace(/[\r\n]+/g, '')
+  const effective = opts?.trimFirstPage === true && vars.page === 1 && cleanUrlPart.endsWith('/{{page}}')
+    ? cleanUrlPart.slice(0, -'/{{page}}'.length)
+    : cleanUrlPart
   const interpolated = interpolateUrl(effective, vars)
   // 页码角列表 `<a,b,c>`：在 key/js 求值之后、选项切分之前替换，只对 URL 段生效（矩阵行 `b-page-angle-list`）。
   const withPageList = expandPageAngleList(interpolated, typeof vars.page === 'number' ? vars.page : null)
@@ -132,15 +157,21 @@ export function assembleRequest(
   }
   // HEAD 是「只看响应头」的方法，**不发 body**：免得把表单体连同 urlencoded 头一起发出去，把元数据探测变成真的写请求。
   if (option?.body !== undefined && method !== 'HEAD') {
-    const raw = interpolateUrl(option.body, vars)
-    plan.body = option.charset === undefined ? raw : encodeFormCharset(raw, option.charset)
+    if (isJsonBodyText(option, plan.headers)) {
+      plan.body = interpolateJsonBody(option.body, vars)
+    } else {
+      const raw = interpolateUrl(option.body, vars)
+      plan.body = option.charset === undefined ? raw : encodeFormCharset(raw, option.charset)
+    }
   }
   if (option?.charset !== undefined) plan.charset = option.charset
   const retry = typeof option?.retry === 'number' ? option.retry : Number(option?.retry ?? 0)
   if (Number.isFinite(retry) && retry > 0) plan.retry = Math.floor(retry)
-  // POST 表单体默认 urlencoded：不补的话 Node fetch 发 text/plain，PHP 等表单端点 $_POST 解析不到字段。
+  // POST 体默认 Content-Type：对象型 JSON 体补 application/json，字符串表单体补 urlencoded。
   if (plan.body !== undefined && !Object.keys(plan.headers).some((k) => k.toLowerCase() === 'content-type')) {
-    plan.headers['Content-Type'] = 'application/x-www-form-urlencoded'
+    plan.headers['Content-Type'] = option?.jsonBody === true
+      ? 'application/json; charset=utf-8'
+      : 'application/x-www-form-urlencoded'
   }
   return plan
 }

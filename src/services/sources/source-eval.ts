@@ -135,10 +135,10 @@ export function engineContextOf(
   fetchGet: ReturnType<typeof engineFetchGet>
   fetchConn: ReturnType<typeof engineFetchConn>
   evalWebJs: (code: string, baseUrl?: string) => Promise<string>
-  webView: (url: string) => Promise<string>
+  webView: (url: string, opts?: { html?: string; webJs?: string }) => Promise<string>
   deviceId?: string
   session?: SourceSession
-  httpCookies?: {
+  httpCookies: {
     headerFor(url: string): string
     setCookie(url: string, raw: string): void
     removeSessionCookies(): void
@@ -147,9 +147,10 @@ export function engineContextOf(
   loginHeader?: string
   /** java.getWebViewUA 用（口径见 src/engine/types.ts 的 EvalContext.userAgent） */
   userAgent?: () => string
-  /** 脚本可见的源实体字段（见 src/engine/types.ts 的 EvalContext.sourceComment / sourceName） */
+  /** 脚本可见的源实体字段（见 src/engine/types.ts 的 EvalContext.sourceComment / sourceName / sourceLoginUrl） */
   sourceName: string
   sourceComment: string
+  sourceLoginUrl: string
   jsLib?: string
   book?: Record<string, unknown>; chapter?: Record<string, unknown>; jsTimeoutMs?: number
   regexRow?: string[]
@@ -182,6 +183,7 @@ export function engineContextOf(
     // 脚本可见的源实体字段：**按 raw 现读**，只投影脚本真读到的（现量见矩阵行 `h-source-entity-fields`）。
     sourceName: source.name,
     sourceComment: rawStringField(source.raw, 'bookSourceComment'),
+    sourceLoginUrl: rawStringField(source.raw, 'loginUrl'),
     ...(source.rules.jsLib === null ? {} : { jsLib: source.rules.jsLib }),
     ...(opts.book === undefined ? {} : { book: opts.book }),
     ...(opts.chapter === undefined ? {} : { chapter: opts.chapter }),
@@ -202,24 +204,29 @@ export function engineContextOf(
       if (fetcher.webview === undefined) throw new Error('该源未提供 WebView 能力（fetcher.webview 缺失）')
       return fetcher.webview.fetch(baseUrl ?? source.baseUrl, { webJs: code }).then((p) => p.html)
     },
-    webView: (url: string) => {
+    webView: (url: string, wvOpts?: { html?: string; webJs?: string }) => {
       if (fetcher.webview === undefined) throw new Error('该源未提供 WebView 能力（fetcher.webview 缺失）')
-      return fetcher.webview.fetch(url).then((p) => p.html)
+      return fetcher.webview.fetch(url, wvOpts).then((p) => p.html)
     },
     ...(fetcher.deviceId === undefined ? {} : { deviceId: fetcher.deviceId }),
     ...(fetcher.sourceSession === undefined ? {} : { session: fetcher.sourceSession }),
-    ...(cookieJar === undefined ? {} : {
-      httpCookies: {
-        headerFor: (url: string) => cookieJar.headerFor(url),
-        // CookieManager/CookieStore.setCookie 收的是 **cookie 串**（`a=1; b=2`），不是 Set-Cookie 头；整串塞给 absorb 会把第二个键当属性丢掉。
-        setCookie: (url: string, raw: string) => {
-          const pairs = raw.split(';').map((s) => s.trim()).filter((s) => s !== '')
-            .filter((s) => !/^(?:path|domain|expires|max-age|secure|httponly|samesite)\s*=/i.test(s))
-          if (pairs.length > 0) cookieJar.absorb(url, pairs)
-        },
-        removeSessionCookies: () => cookieJar.removeSessionCookies(),
+    httpCookies: {
+      headerFor: (url: string) => {
+        if (cookieJar === undefined) throw new Error('cookie jar 未接线：该源未提供 HTTP cookie jar')
+        return cookieJar.headerFor(url)
       },
-    }),
+      // CookieManager/CookieStore.setCookie 收的是 **cookie 串**（`a=1; b=2`），不是 Set-Cookie 头；整串塞给 absorb 会把第二个键当属性丢掉。
+      setCookie: (url: string, raw: string) => {
+        if (cookieJar === undefined) throw new Error('cookie jar 未接线：该源未提供 HTTP cookie jar')
+        const pairs = raw.split(';').map((s) => s.trim()).filter((s) => s !== '')
+          .filter((s) => !/^(?:path|domain|expires|max-age|secure|httponly|samesite)\s*=/i.test(s))
+        if (pairs.length > 0) cookieJar.absorb(url, pairs)
+      },
+      removeSessionCookies: () => {
+        if (cookieJar === undefined) throw new Error('cookie jar 未接线：该源未提供 HTTP cookie jar')
+        cookieJar.removeSessionCookies()
+      },
+    },
   }
 }
 

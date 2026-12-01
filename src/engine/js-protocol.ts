@@ -5,6 +5,8 @@
 import crypto from 'node:crypto'
 import type { EngineValue, EvalContext, Facet, SegmentLoc } from './types.js'
 import { JsSandboxError } from './errors.js'
+import { defaultChineseConverter } from './chinese-convert.js'
+import { SymmetricCryptoEngine } from './crypto.js'
 import { responseOf } from './host-object.js'
 import type { ResponseHost } from './host-object.js'
 import { URL_OPTION_SPLIT } from './template.js'
@@ -53,6 +55,8 @@ export interface BridgeDeps {
   evaluateRef: EvaluateRef | undefined
   /** setContent 覆盖基内容（null = 未覆盖 → 用 result） */
   contentBase: string | null
+  /** loginCheckJs 注入的响应对象（java.getStrResponse 无参/null 时可免二次请求直接复用） */
+  resultHost?: ResponseHost
 }
 
 /** 沙箱侧挂载点 */
@@ -67,7 +71,7 @@ type HostFn = (...args: never[]) => unknown
 
 /** 异步行在沙箱侧的同步桥壳形态（`asyncBridgeSource` 按它生成源码）：`body` 数据面是 body 串；`response`
  *  需 `materialize` 包成响应方法壳；`raw` 数据面即脚本要的形状；`connect` 额外包 `raw()/url()` 同值的壳。 */
-export type BridgeShape = 'body' | 'response' | 'raw' | 'connect'
+export type BridgeShape = 'body' | 'response' | 'responseList' | 'raw' | 'connect'
 
 export interface AsyncBridgeSpec {
   shim: BridgeShape
@@ -196,6 +200,58 @@ export const JAVA_PROTOCOL = [
     routeProbe: 'java.connect("https://m.example.com")',
     routePattern: String.raw`java\s*\.\s*connect\s*\(`,
   }),
+  // java.ajaxAll(urlList[, skipRateLimit]) → 并发抓取 URL 列表并返回 StrResponse[]（供晋江等源多请求合并）
+  method('ajaxAll', { obj: 'java' }, (d) => async (urlList: unknown): Promise<ResponseHost[]> => {
+    const fetchFn = d.ctx.fetch
+    if (!fetchFn) {
+      throw new JsSandboxError('该源未提供网络能力（ctx.fetch 缺失）', { ...d.loc, facet: d.facet, script: d.code })
+    }
+    const urls = Array.isArray(urlList) ? urlList : urlList === null || urlList === undefined ? [] : [urlList]
+    return Promise.all(urls.map(async (u) => {
+      const urlStr = textOf(u)
+      const r = await fetchFn(urlStr)
+      return responseOf({ url: r.finalUrl ?? urlStr, statusCode: 200, headers: {}, cookies: {}, body: r.body })
+    }))
+  }, 'async', {
+    shim: 'responseList',
+    mountAs: 'ajaxAll',
+    routeProbe: 'java.ajaxAll(["https://m.example.com"])',
+    routePattern: String.raw`java\s*\.\s*ajaxAll\s*\(`,
+  }),
+  // java.getStrResponse([url/js, ...])：带 http(s) URL 时重发请求拿响应对象；缺参或 null 时若 resultHost 状态正常直接复用
+  method('getStrResponse', { obj: 'java' }, (d) => async (urlOrJs?: unknown): Promise<ResponseHost> => {
+    if (typeof urlOrJs === 'string' && /^https?:\/\//i.test(urlOrJs.trim())) {
+      const u = urlOrJs.trim()
+      if (d.ctx.fetchGet) return responseOf({ ...(await d.ctx.fetchGet(u)) })
+      if (d.ctx.fetch) {
+        const r = await d.ctx.fetch(u)
+        return responseOf({ url: r.finalUrl ?? u, statusCode: 200, headers: {}, cookies: {}, body: r.body })
+      }
+      throw new JsSandboxError('该源未提供网络能力（ctx.fetchGet/ctx.fetch 缺失）', { ...d.loc, facet: d.facet, script: d.code })
+    }
+    if (d.resultHost !== undefined && d.resultHost.statusCode < 400) return d.resultHost
+    const fallbackUrl = d.ctx.baseUrl
+    if (fallbackUrl !== undefined && /^https?:\/\//i.test(fallbackUrl)) {
+      if (d.ctx.fetchGet) return responseOf({ ...(await d.ctx.fetchGet(fallbackUrl)) })
+      if (d.ctx.fetch) {
+        const r = await d.ctx.fetch(fallbackUrl)
+        return responseOf({ url: r.finalUrl ?? fallbackUrl, statusCode: 200, headers: {}, cookies: {}, body: r.body })
+      }
+    }
+    return responseOf({
+      url: fallbackUrl ?? '',
+      statusCode: 200,
+      headers: {},
+      cookies: {},
+      body: d.contentBase ?? d.result,
+    })
+  }, 'async', {
+    shim: 'response',
+    mountAs: 'getStrResponse',
+    routeProbe: 'java.getStrResponse("https://m.example.com")',
+    routePattern: String.raw`java\s*\.\s*getStrResponse\s*\(`,
+  }),
+  method('initUrl', { obj: 'java' }, (d) => (): string => d.ctx.baseUrl ?? ''),
   // java.post：脚本以 POST 发请求、拿响应对象（`res.body()` / `res.cookies()`）。宿主侧返回数据面，
   // `.body()` 那层壳在 BOOTSTRAP 里包（跨 worker 只走 JSON）。headers 叠到源级头之上（同名后者覆盖）。
   method('post', { obj: 'java' }, (d) => async (
@@ -273,22 +329,70 @@ export const JAVA_PROTOCOL = [
     }
     return d.ctx.userAgent()
   }),
-  // java.webView(url)：真浏览器取渲染后 HTML（本仓不模拟 WebView 内核，直接用真浏览器）
-  method('webView', { obj: 'java' }, (d) => async (url: unknown): Promise<string> => {
+  // java.webView(url) / java.webView(html, url, js[, cacheFirst])：真浏览器渲染与脚本执行
+  method('webView', { obj: 'java' }, (d) => async (...args: unknown[]): Promise<string> => {
     const fn = d.ctx.webView
     if (!fn) {
       throw new JsSandboxError('java.webView 需要真浏览器 WebView（ctx.webView 未接线）', { ...d.loc, facet: d.facet, script: d.code })
     }
-    if (url === null || url === undefined) {
-      throw new JsSandboxError('java.webView 参数为空（脚本传进 null/undefined）', { ...d.loc, facet: d.facet, script: d.code })
+    if (args.length <= 1) {
+      const url = args[0]
+      if (url === null || url === undefined) {
+        throw new JsSandboxError('java.webView 参数为空（脚本传进 null/undefined）', { ...d.loc, facet: d.facet, script: d.code })
+      }
+      return fn(textOf(url))
     }
-    return fn(textOf(url))
+    const htmlArg = args[0]
+    const urlArg = args[1]
+    const jsArg = args[2]
+    const html = htmlArg === null || htmlArg === undefined ? '' : textOf(htmlArg)
+    const url = urlArg === null || urlArg === undefined ? '' : textOf(urlArg)
+    const webJs = jsArg === null || jsArg === undefined ? '' : textOf(jsArg)
+    if (html === '' && url === '') {
+      throw new JsSandboxError('java.webView 参数为空（html 与 url 均为空）', { ...d.loc, facet: d.facet, script: d.code })
+    }
+    return fn(url, {
+      ...(html === '' ? {} : { html }),
+      ...(webJs === '' ? {} : { webJs }),
+    })
   }, 'async', {
     shim: 'raw',
     mountAs: 'webView',
     routeProbe: 'java.webView("https://m.example.com")',
     // 别名 webViewGetSource 由挂载清单登记（表里没有这个脚本拼写），其写法随本行路由
     routePattern: String.raw`java\s*\.\s*(?:webView|webViewGetSource)\s*\(`,
+  }),
+  // java.importScript(url)：在线脚本加载（仅支持 http(s)，走 worker SAB 同步桥，32 条 LRU 缓存；拒绝本地路径）
+  method('importScript', { obj: 'java' }, (d) => async (url: unknown): Promise<string> => {
+    if (url === null || url === undefined) {
+      throw new JsSandboxError('java.importScript 参数为空', { ...d.loc, facet: d.facet, script: d.code })
+    }
+    const u = textOf(url).trim()
+    if (!/^https?:\/\//i.test(u)) {
+      throw new JsSandboxError(`java.importScript 仅支持 http(s) 地址：${u}`, { ...d.loc, facet: d.facet, script: d.code })
+    }
+    const hit = importScriptCache.get(u)
+    if (hit !== undefined) {
+      importScriptCache.delete(u)
+      importScriptCache.set(u, hit)
+      return hit
+    }
+    const fetchFn = d.ctx.fetch
+    if (!fetchFn) {
+      throw new JsSandboxError('该源未提供网络能力（ctx.fetch 缺失）', { ...d.loc, facet: d.facet, script: d.code })
+    }
+    const { body } = await fetchFn(u)
+    if (importScriptCache.size >= IMPORT_SCRIPT_CACHE_MAX) {
+      const oldest = importScriptCache.keys().next().value
+      if (oldest !== undefined) importScriptCache.delete(oldest)
+    }
+    importScriptCache.set(u, body)
+    return body
+  }, 'async', {
+    shim: 'body',
+    mountAs: 'importScript',
+    routeProbe: 'java.importScript("https://m.example.com/lib.js")',
+    routePattern: String.raw`importScript\s*\(`,
   }),
   // java.head(url, headers[, timeout])：HEAD 请求、**不跟重定向**——脚本要的正是跳转目标自身的响应头，
   // 跟了就拿不到 Location。数据面 = { url, statusCode, headers }。
@@ -376,8 +480,15 @@ export const JAVA_PROTOCOL = [
   method('base64Encode', { obj: 'java' }, () => (s: string): string => base64Encode(textOf(s))),
   method('base64EncodeBytes', { obj: 'java' }, () => (bytes: number[]): string => base64EncodeBytes(bytes)),
   method('base64Decode', { obj: 'java' }, () => (s: string): string => base64Decode(textOf(s))),
+  method('base64Decoder', { obj: 'java' }, () => (s: string): string => base64Decode(textOf(s))),
   method('md5Encode', { obj: 'java' }, () => (s: string): string => md5Hex(textOf(s))),
   method('md5Encode16', { obj: 'java' }, () => (s: string): string => md5Hex16(textOf(s))),
+  method('md5Bytes', { obj: 'java' }, () => (s: unknown): number[] => {
+    const input = Array.isArray(s)
+      ? Uint8Array.from(s.map((n) => (Number(n) || 0) & 0xff))
+      : Buffer.from(textOf(s), 'utf8')
+    return Array.from(crypto.createHash('md5').update(input).digest())
+  }),
   // ── 摘要 / HMAC 族（实参都是 data 在前）────────────────────────────────
   method('digestHex', { obj: 'java' }, () => (data: string, algorithm: string): string =>
     digestHex(textOf(data), textOf(algorithm))),
@@ -390,20 +501,52 @@ export const JAVA_PROTOCOL = [
     hMacBase64(textOf(data), textOf(algorithm), textOf(key))),
   // 章节标题中文数字规整（输入脚本有用它把「第五百章」写成「第500章」的形态）
   method('toNumChapter', { obj: 'java' }, () => (s: string): string => toNumChapter(textOf(s))),
+  // 繁简转换（opencc-js t↔cn，按需惰性初始化词典）
+  method('t2s', { obj: 'java' }, () => (s: unknown): string =>
+    s === null || s === undefined ? '' : defaultChineseConverter.t2s(textOf(s))),
+  method('s2t', { obj: 'java' }, () => (s: unknown): string =>
+    s === null || s === undefined ? '' : defaultChineseConverter.s2t(textOf(s))),
   method('encodeURI', { obj: 'java' }, () => (s: string): string => uriEncode(textOf(s))),
   method('hexDecodeToString', { obj: 'java' }, () => (hex: string): string => hexDecodeToString(textOf(hex))),
   method('hexEncodeToString', { obj: 'java' }, () => (utf8: string): string => hexEncodeToString(textOf(utf8))),
-  // ── AES 解密桥（输入脚本的正文解密形态 `java.aesBase64DecodeToString(data, key, transformation, iv)`
-  //    ——key/iv 为 utf8 串，PKCS5Padding ≡ PKCS7，Node crypto 原生支持）──
+  // ── 对称加解密桥（AES/DES/DESede，支持 string 与 byte[] 密钥/IV）──────
   method('aesBase64DecodeToString', { obj: 'java' }, (d) =>
-    (data: string, key: string, transformation?: string, iv?: string): string =>
-      aesDecryptB64(textOf(data), textOf(key), textOf(transformation ?? 'AES/CBC/PKCS5Padding'), textOf(iv ?? ''), d)),
-  // `createSymmetricCrypto(...).decrypt(data)` 的宿主口：返回**字节**（number[]），脚本常再接
-  // `java.bytesToStr(decrypted)`。
+    (data: unknown, key: unknown, transformation?: unknown, iv?: unknown): string =>
+      runCrypto(d, transformation, key, iv, (eng) => eng.decryptStr(data))),
   method('aesDecryptToBytes', { obj: 'java' }, (d) =>
-    (data: string, key: string, transformation?: string, iv?: string): number[] =>
-      Array.from(aesDecryptB64Buffer(textOf(data), textOf(key), textOf(transformation ?? 'AES/CBC/PKCS5Padding'), textOf(iv ?? ''), d))),
-  // ── cookie 垫片（挂 cookie.getCookie/setCookie/removeCookie）─────────
+    (data: unknown, key: unknown, transformation?: unknown, iv?: unknown): number[] =>
+      runCrypto(d, transformation, key, iv, (eng) => Array.from(eng.decrypt(data)))),
+  method('aesDecryptBase64ToBytes', { obj: 'java' }, (d) =>
+    (data: unknown, key: unknown, transformation?: unknown, iv?: unknown): number[] =>
+      runCrypto(d, transformation, key, iv, (eng) => Array.from(eng.decryptBase64(textOf(data))))),
+  method('aesDecryptHexToBytes', { obj: 'java' }, (d) =>
+    (data: unknown, key: unknown, transformation?: unknown, iv?: unknown): number[] =>
+      runCrypto(d, transformation, key, iv, (eng) => Array.from(eng.decryptHex(textOf(data))))),
+  method('aesEncryptToBytes', { obj: 'java' }, (d) =>
+    (data: unknown, key: unknown, transformation?: unknown, iv?: unknown, charset?: unknown): number[] =>
+      runCrypto(d, transformation, key, iv, (eng) => Array.from(eng.encrypt(
+        data,
+        charset === undefined || charset === null ? undefined : textOf(charset),
+      )))),
+  method('aesEncryptBase64', { obj: 'java' }, (d) =>
+    (data: unknown, key: unknown, transformation?: unknown, iv?: unknown, charset?: unknown): string =>
+      runCrypto(d, transformation, key, iv, (eng) => eng.encryptBase64(
+        data,
+        charset === undefined || charset === null ? undefined : textOf(charset),
+      ))),
+  method('aesEncryptHex', { obj: 'java' }, (d) =>
+    (data: unknown, key: unknown, transformation?: unknown, iv?: unknown): string =>
+      runCrypto(d, transformation, key, iv, (eng) => eng.encryptHex(data))),
+  method('aesEncryptStr', { obj: 'java' }, (d) =>
+    (data: unknown, key: unknown, transformation?: unknown, iv?: unknown): string =>
+      runCrypto(d, transformation, key, iv, (eng) => eng.encryptStr(data))),
+  method('tripleDESEncodeBase64Str', { obj: 'java' }, (d) =>
+    (data: unknown, key: unknown, mode?: unknown, padding?: unknown, iv?: unknown): string => {
+      const m = mode === undefined || mode === null || textOf(mode) === '' ? 'CBC' : textOf(mode)
+      const p = padding === undefined || padding === null || textOf(padding) === '' ? 'PKCS5Padding' : textOf(padding)
+      return runCrypto(d, `DESede/${m}/${p}`, key, iv, (eng) => eng.encryptBase64(data))
+    }),
+  // ── cookie 垫片（挂 cookie.getCookie/setCookie/removeCookie/replaceCookie/getKey）─────────
   method('cookieGet', { obj: 'cookie', as: 'getCookie' }, (d) => (name: string): string | null =>
     jar(d).get(textOf(name)) ?? null),
   method('cookieSet', { obj: 'cookie', as: 'setCookie' }, (d) => (name: string, value: string): void => {
@@ -412,11 +555,22 @@ export const JAVA_PROTOCOL = [
   method('cookieRemove', { obj: 'cookie', as: 'removeCookie' }, (d) => (name: string): void => {
     jar(d).delete(textOf(name))
   }),
-  // cookie.replaceCookie(url, cookieString)：契约是「把新 cookie 串并进该 url 已有表」；本仓垫片按源键值表
-  // （无域分区），实现为新串逐对覆盖——url 不进判据。
   method('cookieReplace', { obj: 'cookie', as: 'replaceCookie' }, (d) => (_url: string, raw: string): void => {
     const j = jar(d)
     for (const [k, v] of Object.entries(parseCookieString(textOf(raw)))) j.set(k, v)
+  }),
+  method('cookieKey', { obj: 'cookie', as: 'getKey' }, (d) => (url: string, key: string): string => {
+    const k = textOf(key)
+    const fromShim = jar(d).get(k)
+    if (fromShim !== undefined && fromShim !== '') return fromShim
+    let header: string
+    try {
+      header = d.ctx.httpCookies?.headerFor(textOf(url)) ?? ''
+    } catch {
+      header = ''
+    }
+    if (header === '') return ''
+    return parseCookieString(header)[k] ?? ''
   }),
   // java.getCookie(tag[, key])：契约是按 url-tag 读整张 cookie 表；本仓 jar 按**源**隔离（name→value），
   // tag 不进判据——无 key 时取整表拼串（近似，矩阵 `h-java-getcookie` 记差）。
@@ -522,6 +676,9 @@ export const JAVA_PROTOCOL = [
   }),
 ] as const
 
+const IMPORT_SCRIPT_CACHE_MAX = 32
+const importScriptCache = new Map<string, string>()
+
 /** 临时文件暂存表的条数与单文件上限算式住 `stores.ts` 的 `createFileStore`。 */
 const fileStore = createFileStore({ entries: 64, bytes: 64 * 1024 * 1024 })
 
@@ -536,38 +693,26 @@ function storeFile(path: string, bytes: Uint8Array): void {
   }
 }
 
-/** AES 解密（base64 密文 → utf8 明文）：transformation 形如 `AES/CBC/PKCS5Padding`；
- *  模式不识别 / 密钥或 IV 长度不合法 → 宁炸（不返回假明文） */
-function aesDecryptB64(data: string, key: string, transformation: string, iv: string, d: BridgeDeps): string {
-  return aesDecryptB64Buffer(data, key, transformation, iv, d).toString('utf8')
-}
-
-/** 同上但返回**原始字节**（`createSymmetricCrypto(...).decrypt` 与 `aesDecryptToBytes` 的口） */
-function aesDecryptB64Buffer(data: string, key: string, transformation: string, iv: string, d: BridgeDeps): Buffer {
-  const parts = transformation.toUpperCase().split('/')
-  const cipher = parts[0] ?? 'AES'
-  const mode = (parts[1] ?? 'CBC').toLowerCase()
-  const fail = (msg: string): never => {
-    throw new JsSandboxError(msg, { ...d.loc, facet: d.facet, script: d.code })
-  }
-  if (cipher !== 'AES' || (mode !== 'cbc' && mode !== 'ecb')) {
-    return fail(`AES 变换不支持：${transformation}（v1 仅 AES/CBC|ECB + PKCS5/7Padding）`)
-  }
-  const keyBuf = Buffer.from(key, 'utf8')
-  if (![16, 24, 32].includes(keyBuf.length)) {
-    return fail(`AES 密钥长度不合法（${keyBuf.length} 字节，需 16/24/32）`)
-  }
-  const ivBuf = mode === 'ecb' ? null : Buffer.from(iv, 'utf8')
-  if (ivBuf !== null && ivBuf.length !== 16) {
-    return fail(`AES CBC 的 IV 长度不合法（${ivBuf.length} 字节，需 16）`)
-  }
+function runCrypto<T>(
+  d: BridgeDeps,
+  transformation: unknown,
+  key: unknown,
+  iv: unknown,
+  fn: (engine: SymmetricCryptoEngine) => T,
+): T {
   try {
-    const algo = `aes-${keyBuf.length * 8}-${mode}`
-    const decipher = crypto.createDecipheriv(algo, keyBuf, ivBuf)
-    decipher.setAutoPadding(true)
-    return Buffer.concat([decipher.update(Buffer.from(data, 'base64')), decipher.final()])
+    const engine = new SymmetricCryptoEngine(
+      textOf(transformation ?? 'AES/CBC/PKCS5Padding'),
+      key,
+      iv,
+    )
+    return fn(engine)
   } catch (e) {
-    return fail(`AES 解密失败：${e instanceof Error ? e.message : textOf(e)}`)
+    throw new JsSandboxError(e instanceof Error ? e.message : textOf(e), {
+      ...d.loc,
+      facet: d.facet,
+      script: d.code,
+    })
   }
 }
 
@@ -629,10 +774,12 @@ export function asyncBridgeSource(): string {
       // ajax / downloadFile：worker 直出数据面（响应 body 串 / 暂存路径串）。
       case 'body':
         return [`${head}\n    const r = ${call}\n    try { return JSON.parse(r) } catch (e) { throw new Error(msg(e)) }\n${tail}`]
-      // post / head（及经双参 `java.get` 到达的 getHttp）：宿主给 `__host:'response'` 描述符，
-      // materialize 统一包成方法壳。
+      // post / head / getStrResponse：宿主给 `__host:'response'` 描述符，materialize 统一包成方法壳。
       case 'response':
         return [`${head}\n    let r\n    try { r = JSON.parse(${call}) } catch (e) { throw new Error(msg(e)) }\n    return materialize(r)\n${tail}`]
+      // ajaxAll：宿主给 `__host:'response'` 描述符数组，逐项 materialize 成响应对象数组。
+      case 'responseList':
+        return [`${head}\n    let r\n    try { r = JSON.parse(${call}) } catch (e) { throw new Error(msg(e)) }\n    return Array.isArray(r) ? r.map(materialize) : []\n${tail}`]
       // webView / urlConn：数据面本身就是脚本要的形状，不包壳。
       case 'raw':
         return [`${head}\n    let r\n    try { r = JSON.parse(${call}) } catch (e) { throw new Error(msg(e)) }\n    return r\n${tail}`]

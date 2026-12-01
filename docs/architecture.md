@@ -92,11 +92,13 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 工具声明（一工具一声明、一 action 一行） | `tools/tools.ts` 的 `buildTools`（`shelfRows` / `sourceRows` 派生 enum 与描述）+ `tools/render.ts` 的纯 render | 业务判据、缺键投影、书架字段集 |
 | 工具面搜索回执的三条派生（未答话源逐家点名 / 超上限说明 / AI 候选为 0 的配置指引） | `tools/search-value.ts` 的 `failedSources` / `truncationNotice` + `tools/render.ts` 的 `renderSearch` | 轮级计数与分区（`shared/round-summary.ts`）、按书归并、相关性判据、AI 候选数（`services/reading/reading.ts`）、披露三件套的组装（`dshnovel_search` execute） |
 | 加架动作（路径 + body + 成败形状） | `src/client/shelf/shelf-action.ts` 的 `addShelfSeat`（`ShelfSeatInput` / `ShelfAddOutcome`；路径与 body 由 `paramOps.shelfPut.path` + `bodies.shelfAdd` 给） | 回执位置与措辞（各视图；阅读器的成败泳道归 `client/reader/reader-scene.ts`，`ADR-0045`）、加架排队（`client/search/search-landing.ts`）、落架账（`client/shelf/panel-shelf.ts`）、架位真相与字段集 |
-| 规则求值三段：整条规则模式 / 段识别与切分次序 / 空态裁决 | `engine/mode.ts` 的 `isJsonRule`（入口 `engine/evaluate.ts`）；`engine/parse.ts` 的 `classifySegment`；`engine/select.ts` 的 `reducePicked` | 组合符语义（`engine/combine.ts`）、服务层的值收口 |
+| 规则编译、OOP 求值分发与三段识别（整条规则模式 / 段识别与切分次序 / 空态裁决） | `engine/compiler.ts` 的 `RuleCompiler`；`engine/evaluator.ts` 的 `RuleEvaluator` / `EvaluationSession` / `SegmentRegistry`（兼容门面 `engine/evaluate.ts`）；`engine/mode.ts` 的 `isJsonRule`；`engine/parse.ts` 的 `classifySegment`；`engine/select.ts` 的 `reducePicked` | 组合符语义（`engine/combine.ts`）、服务层的值收口 |
+| JSONPath 子集与过滤器编译求值 | `engine/jsonpath.ts` 的 `JsonPathEngine` / `JsonPathParser` / `FilterParser` / `JsonPathEvaluator` | 正则死线实现（`engine/regex-guard.ts`）、服务层值收口 |
+| 对称加解密、繁简转换与沙箱脚本预编译 / Rhino 重写 | `engine/crypto.ts` 的 `SymmetricCryptoEngine`；`engine/chinese-convert.ts` 的 `ChineseConverter` / `defaultChineseConverter`；`engine/js-compiler.ts` 的 `ScriptCompiler` / `rewriteRhinoParamShadowLet`；执行通道 `engine/js-sandbox.ts` 的 `SandboxExecutor` | 密钥存储策略、协议表挂载（`engine/js-protocol.ts`）、包阴影面（`engine/host-surface-pkg.ts`） |
 | 规则文法（构词 + 解析 + 区域） | `engine/grammar.ts` | 求值 |
 | 判定用的子树文本（含脚本/样式文本、不含注释） | `engine/dom.ts` 的 `rawTextOf`（消费点：`select.ts` 的 `textOf` / `extract` 与 `xpath.ts` 的谓词文本） | 正文产出文本（`nodeText`）、直系文本（`directText`） |
 | 组合符形状与驱动长度 | `engine/combine.ts`（读 `usage`） | 链衔接 |
-| 子规则求值用途（`java.getString*` / 模板 `{{…}}` / `@put` 的 value/list 判据） | `engine/sub-rule.ts` 的 `subRuleOf`（`SubRule`；取值终端判据 `engine/select.ts` 的 `isValueTerminal`）；入口 `engine/evaluate.ts` 的 `evaluateRef` / `interpolateTemplate` / `engine/js-protocol.ts` 的 `evalRule` | 主链用途（`classifyDefault` / `ParsedRule.usage`）、组合符语义 |
+| 子规则求值用途（`java.getString*` / 模板 `{{…}}` / `@put` 的 value/list 判据） | `engine/sub-rule.ts` 的 `subRuleOf`（`SubRule`；取值终端判据 `engine/select.ts` 的 `isValueTerminal`）；入口 `engine/evaluator.ts` 的 `EvaluationSession` / `interpolateTemplate` / `engine/js-protocol.ts` 的 `evalRule` | 主链用途（`classifyDefault` / `ParsedRule.usage`）、组合符语义 |
 | 行模板的判定与绑定 | `engine/regex-row.ts`（同一份文法的两面） | 模板字面段 |
 | 用户正则的死线求值 | `engine/regex-guard.ts` 的 `deadlineFor` 与五条 `vm.Script`（`ADR-0050`） | 规则语法解析、超时落成哪条带定位的错误（各调用点转 `RuleEvalError`，见 `engine/errors.ts` 的 `RegexDeadlineError` 归属）、js 沙箱那条预算（`config.ts` 的 `jsTimeoutMs`） |
 | `EngineValue → 单串` | `engine/js-utils.ts` 的 `engineValueToString` | 业务字段语义 |

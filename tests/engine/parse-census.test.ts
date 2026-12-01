@@ -131,6 +131,8 @@ const KNOWN_RULE_SHAPES: Record<string, string> = {
     '语法级不可解析、本仓解析期拒的段：`{baseUrl}` / `java.refreshBookUrl()` / `category_tag.*.*` 解析直抛；`href\\n书名h4` 可解析但零命中——双侧盲区非欠账；矩阵 `a-reject-double-blind`',
   '无法识别的段类型（default 段白名单之外）（规则片段: "<"':
     '`<<js>` 双尖括号笔误：同样解析期直抛——矩阵 `a-reject-double-blind`',
+  '无法识别的段类型（default 段白名单之外）（规则片段: "text："':
+    '`.author.1@text：` 尾部误写中文全角冒号：语法不可解析，解析期直抛——矩阵 `a-reject-double-blind`',
 }
 
 /** 本仓 `java` 挂载面：**问沙箱本体**，探针单点在 `tests/java-surface.ts`；为什么只能问沙箱本体

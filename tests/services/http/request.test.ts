@@ -353,3 +353,60 @@ describe('搜索 URL 的页码角列表接线（`<a,b,c>` 走 assembleRequest）
     expect(p.url).toBe('https://e.example/page/2/?s=k')
   })
 })
+
+describe('assembleRequest 剥离 URL 模板换行与多行 {{…}} 模板', () => {
+  it('URL 模板内部 \\r\\n 剥离（免费h小说形态），absUrlKeepOption 多值换行仍拒绝', () => {
+    const p = buildSearchRequest('/s.php?\naction=search&q={{key}}', { key: '凡人', page: 1 }, 'https://e.example')
+    expect(p.url).toBe('https://e.example/s.php?action=search&q=%E5%87%A1%E4%BA%BA')
+    expect(absUrlKeepOption('/a\n/b', 'https://e.example')).toBeNull()
+  })
+
+  it('宽松选项 JSON：无引号键名、单引号嵌套双引号与换行、对象型 body 含 {{key}} 占位', () => {
+    const unquoted = buildSearchRequest('/p,{"method": "post", body: "a=1",}', { key: 'x' }, 'https://e.example')
+    expect(unquoted.method).toBe('POST')
+    expect(unquoted.body).toBe('a=1')
+    expect(unquoted.headers['Content-Type']).toBe('application/x-www-form-urlencoded')
+
+    const nestedSingle = parseUrlOption(
+      `/s,{'method': 'POST',\n'body': '{"keyword":"{{key}}"}','headers':'{User-Agent: "UA"}'}`,
+    )
+    expect(nestedSingle.option?.method).toBe('POST')
+    expect(nestedSingle.option?.body).toBe('{"keyword":"{{key}}"}')
+    expect(nestedSingle.option?.headers).toEqual({ 'User-Agent': 'UA' })
+
+    const objBody = buildSearchRequest(
+      '/v1/search,{"method":"POST","body":{"keyword":{{key}},"page_index":{{page}},"page_size":20}}',
+      { key: 'test', page: 2 },
+      'https://e.example',
+    )
+    expect(objBody.method).toBe('POST')
+    expect(objBody.body).toBe('{"keyword":"test","page_index":"2","page_size":20}')
+    expect(objBody.headers['Content-Type']).toBe('application/json; charset=utf-8')
+
+    // JSON body 内的中文与引号不走百分号编码，保持合法 JSON 字面串
+    const cnJsonObj = buildSearchRequest(
+      '/api/book/bookSearch,{"method":"POST","body":{"searchTerms":"{{key}}","pageSize":"20","pageNum":"{{page}}"}}',
+      { key: '书', page: 1 },
+      'https://e.example',
+    )
+    expect(cnJsonObj.body).toBe('{"searchTerms":"书","pageSize":"20","pageNum":"1"}')
+
+    const cnJsonStr = buildSearchRequest(
+      '/api/search,{"method":"POST","body":"{\\"keyword\\":\\"{{key}}\\"}"}',
+      { key: '凡"人', page: 1 },
+      'https://e.example',
+    )
+    expect(cnJsonStr.body).toBe('{"keyword":"凡\\"人"}')
+    expect(JSON.parse(cnJsonStr.body ?? '')).toEqual({ keyword: '凡"人' })
+
+    const formBody = buildSearchRequest(
+      '/s,{"method":"POST","body":"s={{key}}"}',
+      { key: '书' },
+      'https://e.example',
+    )
+    expect(formBody.body).toBe('s=%E4%B9%A6')
+
+    // 真正非法语法仍拒绝
+    expect(parseUrlOption('/plus/search.php?q={{key}},\n{"body": "id"="search-form"}').option).toBeUndefined()
+  })
+})

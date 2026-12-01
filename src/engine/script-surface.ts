@@ -44,6 +44,7 @@ export const SCRIPT_FIELDS: Readonly<Record<keyof EvalContext, ScriptFieldSpec>>
   },
   sourceComment: { init: 'visible', key: 'sourceComment', value: (c) => c.sourceComment ?? '' },
   sourceName: { init: 'visible', key: 'sourceName', value: (c) => c.sourceName ?? '' },
+  sourceLoginUrl: { init: 'visible', key: 'sourceLoginUrl', value: (c) => c.sourceLoginUrl ?? '' },
   vars: {
     init: 'excluded',
     why: '求值层内部：@get/@put 的本次调用表，脚本经 g.__d__.vars 不可见',

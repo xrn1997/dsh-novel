@@ -119,15 +119,17 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
       fetchPage: async (url, init) => {
         const merged = { ...init, headers: { ...(init?.headers ?? {}) } }
         if (merged.webView === true || merged.webJs !== undefined) {
-          // 浏览器抓取是页面导航（GET）；带 POST/HEAD 的计划若静默当 GET 发，等于改脚本意图
+          // 浏览器抓取支持 GET 与 POST；拒绝 HEAD（只看响应头无页面可渲染）
           const webviewMethod = merged.method?.toUpperCase()
-          if (webviewMethod !== undefined && webviewMethod !== 'GET') {
-            throw new Error(`webView 只支持 GET，收到 ${merged.method}：${url}`)
+          if (webviewMethod !== undefined && webviewMethod !== 'GET' && webviewMethod !== 'POST') {
+            throw new Error(`webView 只支持 GET/POST，收到 ${merged.method}：${url}`)
           }
           const { headers, userAgent } = splitUserAgent(merged.headers)
           const page = await webview.fetch(url, {
             headers,
             cookies: browserCookiesOf(deps.cookieJar),
+            ...(webviewMethod === 'POST' ? { method: 'POST' as const } : {}),
+            ...(webviewMethod === 'POST' && merged.body !== undefined ? { body: merged.body } : {}),
             ...(userAgent === undefined ? {} : { userAgent }),
             ...(merged.timeoutMs === undefined ? {} : { timeoutMs: merged.timeoutMs }),
             ...(merged.webJs === undefined ? {} : { webJs: merged.webJs }),

@@ -569,10 +569,16 @@ describe('宿主垫片（@js 脚本会调的缺失 API）', () => {
     expect(v.value).toEqual({ kind: 'value', text: '你好章节' })
     const v2 = await run(`return java.aesBase64DecodeToString("${b64}","${key}","AES/CBC/PKCS5Padding","${key}")`)
     expect(v2.value).toEqual({ kind: 'value', text: '你好章节' })
-    // 密文/密钥不对 → 如实报 AES 解密失败（宁炸，不返回假明文）；encryptStr v1 不支持
+    // 密文/密钥不对 → 如实报 AES 解密失败（宁炸，不返回假明文）；encryptStr 与 decryptStr 互逆
     const err = await run('return java.aesBase64DecodeToString("AAAA","0123456789abcdef","AES/CBC/PKCS5Padding","0123456789abcdef")').then(() => null, (e: unknown) => e)
     expect((err as Error).message).toMatch(/AES 解密失败/)
-    const err2 = await run(`return java.createSymmetricCrypto("AES/CBC/PKCS5Padding","${key}","${key}").encryptStr("x")`).then(() => null, (e: unknown) => e)
+    const encRoundTrip = await run(
+      `var c = java.createSymmetricCrypto("AES/CBC/PKCS5Padding","${key}","${key}");`
+      + `var eb = c.encryptBase64("明文x");`
+      + `return c.decryptStr(eb)`,
+    )
+    expect(encRoundTrip.value).toEqual({ kind: 'value', text: '明文x' })
+    const err2 = await run(`return java.createSymmetricCrypto("RC4/ECB/NoPadding","${key}").encryptBase64("x")`).then(() => null, (e: unknown) => e)
     expect((err2 as Error).message).toMatch(/不支持/)
     // 脚本喂非串的 transformation / iv：桥的收口把它们串化后落到上面那两条具名判错，
     // 而不是 Node crypto 里的 TypeError 冒充脚本自己的错（改这两格前的形状正是后者）
@@ -1173,5 +1179,190 @@ describe('元素桥的表格作用域片段', () => {
     const v = await run('result.select("td").eq(1).text()',
       hostOf({ result: '<tr><td>甲</td><td>乙</td></tr>', resultKind: 'nodes' }))
     expect(v.value).toEqual({ kind: 'value', text: '乙' })
+  })
+})
+
+describe('高命中宿主桥与 Rhino 兼容增强', () => {
+  it('Rhino 形参遮蔽 let/const 重声明可正常执行（书旗/长佩形态）', async () => {
+    const v = await run(
+      'var r = fn("https://a.test"); return r + "|" + keepBlockScope()',
+      hostOf(),
+      ctxOf({
+        jsLib: `
+          function fn(sourceUrl) {
+            let sourceUrl = sourceUrl || "https://fallback";
+            return sourceUrl + "/ok";
+          }
+          function keepBlockScope() {
+            const k = "v1";
+            return k;
+          }
+        `,
+      }),
+    )
+    expect(v.value).toEqual({ kind: 'value', text: 'https://a.test/ok|v1' })
+  })
+
+  it('wrapJsonResult：JSON 对象 result 同时支持字段访问、JSON.parse 幂等与 String 方法', async () => {
+    const v = await run(
+      'var cleaned = result.replace(/<!--gg-->/g, "");'
+      + 'var parsed = JSON.parse(result);'
+      + 'return result.bookName + "|" + parsed.author + "|" + JSON.parse(cleaned).bookName',
+      hostOf({ result: '{"bookName":"雪中","author":"烽火"}', resultKind: 'page' }),
+    )
+    expect(v.value).toEqual({ kind: 'value', text: '雪中|烽火|雪中' })
+  })
+
+  it('JavaImporter 无参构造 + importPackage / importClass 实例方法', async () => {
+    const v = await run(
+      'var ji = new JavaImporter();'
+      + 'ji.importPackage(Packages.cn.hutool.crypto.digest);'
+      + 'with (ji) { return DigestUtil.md5Hex("abc") }',
+    )
+    expect(v.value).toEqual({ kind: 'value', text: '900150983cd24fb0d6963f7d28e17f72' })
+  })
+
+  it('Packages DigestUtil / hutool Base64 / TextUtils / HashMap / ArrayList', async () => {
+    const v = await run(`
+      var D = Packages.cn.hutool.crypto.digest.DigestUtil;
+      var B = Packages.cn.hutool.core.codec.Base64;
+      var T = Packages.android.text.TextUtils;
+      var m = new Packages.java.util.HashMap();
+      m.put("k", D.md5Hex16("abc"));
+      var arr = new Packages.java.util.ArrayList();
+      arr.add(B.encode("hi"));
+      return [D.md5("abc").length, D.sha256Hex("abc").slice(0, 8), B.decodeStr(arr.get(0)), T.isEmpty(""), T.isEmpty("x"), m.get("k")].join("|")
+    `)
+    expect(v.value).toEqual({ kind: 'value', text: '16|ba7816bf|hi|true|false|3cd24fb0d6963f7d' })
+  })
+
+  it('java.webView 三参重载 (html, url, js) 正确透传 html 与 url', async () => {
+    const calls: Array<{ url: string; opts?: { html?: string; webJs?: string } }> = []
+    const ctx = ctxOf({
+      webView: async (url, opts) => {
+        calls.push({ url, ...(opts === undefined ? {} : { opts }) })
+        return `rendered:${url}:${opts?.html ?? ''}:${opts?.webJs ?? ''}`
+      },
+    })
+    const v1 = await run('return java.webView(null, "https://x.test/p", "")', hostOf(), ctx)
+    expect(v1.value).toEqual({ kind: 'value', text: 'rendered:https://x.test/p::' })
+    const v2 = await run('return java.webView("<p>hi</p>", "https://x.test/h", "document.title")', hostOf(), ctx)
+    expect(v2.value).toEqual({ kind: 'value', text: 'rendered:https://x.test/h:<p>hi</p>:document.title' })
+    expect(calls).toHaveLength(2)
+  })
+
+  it('java.base64Decoder 与 java.md5Bytes', async () => {
+    const v = await run('return java.base64Decoder("5L2g5aW9") + "|" + java.md5Bytes("abc").length')
+    expect(v.value).toEqual({ kind: 'value', text: '你好|16' })
+  })
+
+  it('java.importScript：仅允许 http(s)、支持 LRU 缓存且拒绝本地路径', async () => {
+    let fetches = 0
+    const ctx = ctxOf({
+      fetch: async (url) => {
+        fetches++
+        return { body: `/* ${url} */ window_val = "from-remote"` }
+      },
+    })
+    const v = await run(
+      'eval(java.importScript("https://cdn.example.com/lib.js"));'
+      + 'eval(java.importScript("https://cdn.example.com/lib.js"));'
+      + 'return window_val',
+      hostOf(),
+      ctx,
+    )
+    expect(v.value).toEqual({ kind: 'value', text: 'from-remote' })
+    expect(fetches).toBe(1)
+    await expect(run('return java.importScript("/etc/passwd")', hostOf(), ctx))
+      .rejects.toThrow(/仅支持 http\(s\)/)
+  })
+
+  it('cookie.getKey：优先读源垫片，缺失时回退 HTTP jar', async () => {
+    const ctx = ctxOf({
+      httpCookies: {
+        headerFor: () => 'x5_uname=fromJar; sid=s1',
+        setCookie: () => {},
+        removeSessionCookies: () => {},
+      },
+    })
+    const fromJar = await run('return cookie.getKey("https://td.example.com", "x5_uname")', hostOf(), ctx)
+    expect(fromJar.value).toEqual({ kind: 'value', text: 'fromJar' })
+    await run('cookie.setCookie("x5_uname", "fromShim"); return "ok"', hostOf(), ctx)
+    const fromShim = await run('return cookie.getKey("https://td.example.com", "x5_uname")', hostOf(), ctx)
+    expect(fromShim.value).toEqual({ kind: 'value', text: 'fromShim' })
+  })
+
+  it('source.loginUrl 与 source.getLoginHeaderMap()', async () => {
+    const ctx = ctxOf({
+      sourceLoginUrl: 'https://login.example.com',
+      loginHeader: JSON.stringify({ Authorization: 'Bearer tok', 'X-User': 'u1' }),
+    })
+    const v = await run(
+      'var h = source.getLoginHeaderMap(); return source.loginUrl + "|" + h.get("Authorization") + "|" + h.get("X-User")',
+      hostOf(),
+      ctx,
+    )
+    expect(v.value).toEqual({ kind: 'value', text: 'https://login.example.com|Bearer tok|u1' })
+  })
+
+  it('Packages.java.lang.String（串构造与 getBytes）及 android.util.Base64.encodeToString', async () => {
+    const v = await run(`
+      var ji = new JavaImporter();
+      ji.importPackage(Packages.java.lang, Packages.android.util);
+      with (ji) {
+        var b = String("你好").getBytes("UTF-8");
+        var std = Base64.encodeToString(b, 2);
+        var urlNoPad = Base64.encodeToString([251, 255, 191], 8 | 1);
+        return std + "|" + urlNoPad + "|" + new Packages.java.lang.String(b, "UTF-8").trim()
+      }
+    `)
+    expect(v.value).toEqual({ kind: 'value', text: '5L2g5aW9|-_-_|你好' })
+  })
+
+  it('java.tripleDESEncodeBase64Str 与 createSymmetricCrypto DESede 解密闭环', async () => {
+    const v = await run(
+      'var k = "123456789012345678901234"; var iv = "12345678";'
+      + 'var c = java.tripleDESEncodeBase64Str("阅文测试", k, "CBC", "PKCS5Padding", iv);'
+      + 'return java.createSymmetricCrypto("DESede/CBC/PKCS5Padding", k, iv).decryptStr(c)',
+    )
+    expect(v.value).toEqual({ kind: 'value', text: '阅文测试' })
+  })
+
+  it('java.ajaxAll / java.getStrResponse / java.initUrl 并发与响应桥', async () => {
+    const fetched: string[] = []
+    const ctx = ctxOf({
+      baseUrl: 'https://api.example.com/init',
+      fetch: async (url) => {
+        fetched.push(url)
+        return { body: `B:${url}`, finalUrl: url }
+      },
+      fetchGet: async (url) => {
+        fetched.push(`get:${url}`)
+        return { url, body: `G:${url}`, statusCode: 200, headers: {}, cookies: {} }
+      },
+    })
+    const vAll = await run(
+      'var res = java.ajaxAll(["https://a.test/1", "https://a.test/2"]);'
+      + 'return res.length + "|" + res[0].body() + "|" + res[1].url()',
+      hostOf(),
+      ctx,
+    )
+    expect(vAll.value).toEqual({ kind: 'value', text: '2|B:https://a.test/1|https://a.test/2' })
+
+    const rHost = { __host: 'response' as const, url: 'https://api.example.com/init', statusCode: 200, headers: {}, cookies: {}, body: 'EXISTING' }
+    const vReuse = await run(
+      'return java.getStrResponse(null, null).body() + "|" + java.initUrl()',
+      hostOf({ resultHost: rHost }),
+      ctx,
+    )
+    expect(vReuse.value).toEqual({ kind: 'value', text: 'EXISTING|https://api.example.com/init' })
+
+    const vRefetch = await run(
+      'return java.getStrResponse(java.initUrl()).body()',
+      hostOf(),
+      ctx,
+    )
+    expect(vRefetch.value).toEqual({ kind: 'value', text: 'G:https://api.example.com/init' })
+    expect(fetched).toContain('get:https://api.example.com/init')
   })
 })

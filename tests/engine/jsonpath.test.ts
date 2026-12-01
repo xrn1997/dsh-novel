@@ -46,9 +46,36 @@ describe('JSONPath 子集', () => {
     expect(evalJsonPath('$.title', { title: null }, L, 'search').kind).toBe('miss')
   })
 
-  it('过滤器与脚本表达式 → UnsupportedRuleError', () => {
-    expect(() => evalJsonPath('$.chapters[?(@.length>1)]', data, L, 'toc')).toThrow(UnsupportedRuleError)
+  it('脚本表达式 → UnsupportedRuleError', () => {
     expect(() => evalJsonPath('$.chapters[(@.length-1)]', data, L, 'toc')).toThrow(UnsupportedRuleError)
+  })
+
+  it('过滤器 [?(…)]：存在性 / 比较 / 正则 / 布尔组合与嵌套下降', () => {
+    const books = {
+      data: {
+        list: [
+          { novelName: '诡秘之主', volume: false, score: 9.8, tag: '玄幻' },
+          { novelName: '', volume: true, score: 6.0, tag: '都市' },
+          { title: '无名书', volume: false, score: 8.5, tag: '科幻-硬核' },
+        ],
+        nested: { deep: [{ novelName: '深层书目', ok: true }] },
+      },
+    }
+    expect(evalJsonPath('$.data.list[?(@.novelName)].novelName', books, L, 'search'))
+      .toEqual({ kind: 'value', text: '诡秘之主' })
+    expect(evalJsonPath('$.data.list[?(@.novelName)]', books, L, 'search'))
+      .toEqual({ kind: 'list', items: [JSON.stringify({ novelName: '诡秘之主', volume: false, score: 9.8, tag: '玄幻' })] })
+    expect(evalJsonPath('$.data.list[?(@.volume==false && @.score>=8.5)].tag', books, L, 'search'))
+      .toEqual({ kind: 'list', items: ['玄幻', '科幻-硬核'] })
+    expect(evalJsonPath('$.data.list[?(@.tag =~ /^科幻/ || !@.volume)].novelName', books, L, 'search'))
+      .toEqual({ kind: 'value', text: '诡秘之主' })
+    expect(evalJsonPath('$..[?(@.novelName)].novelName', books, L, 'search'))
+      .toEqual({ kind: 'list', items: ['诡秘之主', '深层书目'] })
+    expect(evalJsonPath("$['data']['list'][0]['novelName']", books, L, 'search'))
+      .toEqual({ kind: 'value', text: '诡秘之主' })
+    expect(evalJsonPath('$.data.nested..*', { data: { nested: { a: 1, b: [2, 3] } } }, L, 'search'))
+      .toEqual({ kind: 'list', items: ['1', '[2,3]', '2', '3'] })
+    expect(() => evalJsonPath('$.items[?(@.tag =~ /(a+)+$/)]', { items: [{ tag: 'a'.repeat(32) + '!' }] }, L, 'search')).toThrow()
   })
 
   it('@ / & 特殊符号 → UnsupportedRuleError', () => {

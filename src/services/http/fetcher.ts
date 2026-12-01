@@ -66,9 +66,12 @@ export interface FetchInit {
 }
 
 export interface Fetcher {
-  /** 真浏览器能力（源级外观/组合根可挂；引擎 `@webjs:` 从它取 evalWebJs） */
+  /** 真浏览器能力（源级外观/组合根可挂；引擎 `@webjs:` / `java.webView` 从它取） */
   webview?: {
-    fetch(url: string, opts?: { webJs?: string }): Promise<{ html: string }>
+    fetch(
+      url: string,
+      opts?: { webJs?: string; html?: string; method?: 'GET' | 'POST'; body?: string },
+    ): Promise<{ html: string }>
   }
   /** 宿主设备 ID（androidId 的稳定替代；数据根 device-id 生成一次） */
   deviceId?: string

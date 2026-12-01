@@ -92,6 +92,8 @@ function splitTop(s: string): TopPart[] {
   const parts: TopPart[] = []
   let start = 0
   let pending: CombToken | null = null
+  let depth = 0
+  let quote = ''
   let i = 0
   while (i < s.length) {
     const jsEnd = jsRegionEnd(s, i)
@@ -102,15 +104,39 @@ function splitTop(s: string): TopPart[] {
     if (putEnd !== null) { i = putEnd; continue }
     const brace = braceRegion(s, i)
     if (brace !== null) { i = brace.end; continue }
-    const tok = COMBINATOR_TOKENS.find(t => s.startsWith(t, i))
-    if (tok) {
-      parts.push({ text: s.slice(start, i), comb: pending })
-      pending = tok
-      i += tok.length
-      start = i
-    } else {
+    const ch = s.charAt(i)
+    if (quote !== '') {
+      if (ch === '\\' && i + 1 < s.length) { i += 2; continue }
+      if (ch === quote) quote = ''
       i++
+      continue
     }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch
+      i++
+      continue
+    }
+    if (ch === '[' || ch === '(') {
+      depth++
+      i++
+      continue
+    }
+    if (ch === ']' || ch === ')') {
+      if (depth > 0) depth--
+      i++
+      continue
+    }
+    if (depth === 0) {
+      const tok = COMBINATOR_TOKENS.find(t => s.startsWith(t, i))
+      if (tok) {
+        parts.push({ text: s.slice(start, i), comb: pending })
+        pending = tok
+        i += tok.length
+        start = i
+        continue
+      }
+    }
+    i++
   }
   parts.push({ text: s.slice(start), comb: pending })
   return parts
@@ -193,10 +219,11 @@ function splitElements(s: string, template = false): string[] {
     if (s[i] === '@') {
       // 模板态：`@` 是字面字符（插值先于一切切分；`@get:` 等插值点在字面段内部由 splitLiteral 认）
       if (template) { cur += s.charAt(i); i++; continue }
+      if (depth > 0 || quote !== '') { cur += s.charAt(i); i++; continue }
       if (s[i + 1] === '@') { cur += '@'; i += 2; continue }
       // 吃掉两个 @：只进一位会让第二个 @ 变成段界，于是 `@@css:.x`（「`@@<rule>` 强制按 Default 处理」形态）
       // 被切成 ['@', 'css:.x'] 两段，第一段认不出就抛错——链首形态必炸。
-      if (xpathPending && !(i > 0 && depth === 0 && quote === '' && s[i - 1] !== '/')) {
+      if (xpathPending && !(i > 0 && s[i - 1] !== '/')) {
         cur += s.charAt(i) // 谓词 @class / 属性步 /@href：字面保留
         i++
         continue
@@ -234,14 +261,27 @@ function parseBranch(text: string, ctx: ParseCtx): Branch | null {
   ctx.template = hasMark && TEMPLATE_MARK.test(marked)
   const els = splitElements(text, ctx.template)
   if (els.length === 0) return null
+  // `@put` 是不产出新值的副作用段，其前一个非 `@put` 段才是真正的取值链尾（如 `name@put:{nid:nid}`）。
+  // `lastValueIdx` 再跳过尾随 `js:` / `<js>` 后处理段，供 `@onclick@js:...` 等「脚本前属性终端」识别。
+  let lastNonPutIdx = -1
+  let lastValueIdx = -1
+  for (let idx = 0; idx < els.length; idx++) {
+    const rawEl = els[idx]?.trim() ?? ''
+    const normalizedEl = rawEl.startsWith('@') ? rawEl.slice(1) : rawEl
+    if (!/^put:/i.test(normalizedEl)) {
+      lastNonPutIdx = idx
+      if (!/^(?:js:|<js>)/i.test(normalizedEl)) lastValueIdx = idx
+    }
+  }
   const segments: Segment[] = []
   const raws: string[] = []
   for (const [i, el] of els.entries()) {
-    const isLast = i === els.length - 1
+    const isLast = i === lastNonPutIdx
+    const isBeforeJs = i === lastValueIdx && !isLast
 
     // 链尾没有「(jsCode) 表达式形态」这一切法——`/` 开头整条就是 XPath（`/text()` 原样进求值），切分遇到
     // `(` 是整体跳过平衡组而不是切分点；切成 `/text`+`()` 后脚本编译会炸。
-    const seg = classifySegment(el, ctx, isLast)
+    const seg = classifySegment(el, ctx, isLast, isBeforeJs)
     segments.push(seg)
     raws.push(el)
     ctx.counter++
@@ -262,7 +302,7 @@ function splitExclude(el: string): { base: string; exclude: number[] | undefined
   return { base, exclude: indexText.split(':').map(Number) }
 }
 
-function classifySegment(el: string, ctx: ParseCtx, isLast: boolean): Segment {
+function classifySegment(el: string, ctx: ParseCtx, isLast: boolean, isBeforeJs = false): Segment {
   /** 段内前后空白修剪（`<js>…</js>\n$.[*]` 的段间换行不 trim 会让 `.` 开头判定全失效）；raws 仍记原文 */
   let raw = el.trim()
   if (raw.startsWith('@')) raw = raw.slice(1) // @@ 显式声明形态：剥一个 @
@@ -294,9 +334,16 @@ function classifySegment(el: string, ctx: ParseCtx, isLast: boolean): Segment {
   }
   // 模板字面段（URL 模板 / {{…}} 插值 / {$.path} 内嵌）——识别判据单点在 engine/literal.ts
   if (isLiteralForm(raw)) return { kind: 'literal', raw }
+  // 隐式 JSONPath 段（如 `.[?(@.bookName)]`、`list[*]`、`data.list[?(@.ok)]`），避免被误判为隐式 CSS
+  if (isImplicitJsonPath(raw)) return { kind: 'jsonpath', path: normalizeJsonPath(raw) }
   // 其余段：先切 ! 排除，再走 default 识别（含隐式 CSS 回落、属性终端）
   const { base, exclude } = splitExclude(raw)
-  return classifyDefault(base, exclude, el, ctx, isLast)
+  return classifyDefault(base, exclude, el, ctx, isLast, isBeforeJs)
+}
+
+function isImplicitJsonPath(raw: string): boolean {
+  if (raw.startsWith('.[')) return true
+  return /\[\*\]|\[\?\(/.test(raw)
 }
 
 const HTML_TAGS = new Set([
@@ -413,7 +460,9 @@ function splitBracketSuffix(
   return { base, index: parseBracketEntry(only) }
 }
 
-function classifyDefault(raw: string, exclude: number[] | undefined, el: string, ctx: ParseCtx, isLast: boolean): Segment {
+function classifyDefault(
+  raw: string, exclude: number[] | undefined, el: string, ctx: ParseCtx, isLast: boolean, isBeforeJs = false,
+): Segment {
   // 方括号索引（`[a:b]`/`[!0]` 形态）优先于点号后缀：`li[-1:0]` → css `li` + range
   const bracket = splitBracketSuffix(raw)
   const target = bracket === null ? raw : bracket.base
@@ -439,9 +488,13 @@ function classifyDefault(raw: string, exclude: number[] | undefined, el: string,
     return effExclude === undefined ? { kind: 'default', mode, arg, index } : { kind: 'default', mode, arg, index, exclude: effExclude }
   }
 
-  // 属性终端：**取值用途 + 链尾**的未知提取指令 = HTML 属性名（空值丢弃、去重在求值层）。若落进隐式
-  // CSS 按标签选择器求值会恒零命中——搜索能搜到但书目 URL 全空。列表用途链尾未知词仍是选择器。
-  if (ctx.usage === 'value' && isLast && isAttrName(name)) {
+  // 属性终端：**取值用途 + (链尾 | 紧邻尾随 js 段且非 HTML 标签)** 的未知提取指令 = HTML 属性名 / JSON 键名
+  // （如 `bookUrl: "@onclick@js:..."`、`bookId@js:...`）；已知 HTML 标签（如 `a@js:result.attr(...)`）仍交 CSS。
+  if (
+    ctx.usage === 'value'
+    && isAttrName(name)
+    && (isLast || (isBeforeJs && !HTML_TAGS.has(name.toLowerCase())))
+  ) {
     if (effExclude !== undefined && index !== null) {
       throw new UnsupportedRuleError('位置索引与 ! 排除语法不并存（两语法互斥）', { facet: ctx.facet, segmentIndex: ctx.counter, segmentRaw: el })
     }

@@ -5,6 +5,9 @@
  */
 export { evaluate, evaluateWithTrace } from './evaluate.js'
 export type { TraceStep, TraceResult } from './evaluate.js'
+export { RuleCompiler, defaultRuleCompiler } from './compiler.js'
+export { RuleEvaluator, defaultRuleEvaluator, EvaluationSession, SegmentRegistry } from './evaluator.js'
+export type { SegmentEvaluator } from './evaluator.js'
 export { isPutOnlyRule } from './parse.js'
 export { interpolateUrl, isPlaceholderExpr, expandPageAngleList, scanTemplateSegments, URL_OPTION_SPLIT } from './template.js'
 export type { TemplateSegment } from './template.js'

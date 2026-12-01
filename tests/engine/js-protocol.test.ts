@@ -84,6 +84,7 @@ describe('JavaBridge 协议表（表驱动登记）', () => {
       { name: 'cookieSet', key: 'setCookie' },
       { name: 'cookieRemove', key: 'removeCookie' },
       { name: 'cookieReplace', key: 'replaceCookie' },
+      { name: 'cookieKey', key: 'getKey' },
     ])
     expect(SANDBOX_MOUNTS.source).toEqual([
       { name: 'sourceGetVariable', key: 'getVariable' },

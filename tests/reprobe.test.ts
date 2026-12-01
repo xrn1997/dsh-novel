@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { ReadingService } from '../src/services/reading/reading.js'
+import { resolveProxyUrl } from '../src/services/http/proxy.js'
 import { makeTempDir, trackService } from './temp-dir.js'
 
 // 真机重探（DSH_REPROBE=1 门控——全量真打网络，几分钟量级；不进常规集）
@@ -19,7 +20,11 @@ describe.skipIf(process.env.DSH_REPROBE !== '1')('真机重探（全量 probe �
     const sj = path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'novel', 'sources.json')
     const sources = JSON.parse(await fs.readFile(sj, 'utf8')) as Array<{ raw: unknown }>
     const dir = await makeTempDir('novel-reprobe-')
-    const svc = trackService(await ReadingService.create({ dir }))
+    const proxyUrl = resolveProxyUrl({ env: process.env, systemProxy: null })
+    const svc = trackService(await ReadingService.create({
+      dir,
+      ...(proxyUrl === null ? {} : { proxyUrl }),
+    }))
     let verified = 0
     const reasons = new Map<string, number>()
     /** 引擎类失败逐条点名：桶计数看不出是谁，而只有这几类是本仓可归因的 */

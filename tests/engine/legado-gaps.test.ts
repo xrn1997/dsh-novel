@@ -292,9 +292,33 @@ describe('E-4. Packages.* 沙箱面（爱腐文密钥图解密链的载体）', 
     const e2 = await run('new Packages.android.webkit.WebView()').catch((x: unknown) => x)
     expect((e2 as Error).message).toMatch(/未知 Packages 包路径：android\.webkit\.WebView/)
   })
-  it('不支持的变换/仅解密 → 如实报错', async () => {
-    const e1 = await run('Packages.javax.crypto.Cipher.getInstance("DES/ECB/PKCS5Padding")').catch((x: unknown) => x)
+  it('不支持的变换 → 如实报错', async () => {
+    const e1 = await run('Packages.javax.crypto.Cipher.getInstance("RC4/ECB/NoPadding")').catch((x: unknown) => x)
     expect((e1 as Error).message).toMatch(/不支持的加密变换/)
+  })
+  it('Cipher.ENCRYPT_MODE / DECRYPT_MODE：AES 与 DES 加解密闭环', async () => {
+    const aesKey = Array.from(Buffer.from('0123456789abcdef', 'utf8'))
+    const desKey = Array.from(Buffer.from('12345678', 'utf8'))
+    const r = await run(`
+      var C = Packages.javax.crypto.Cipher;
+      var S = Packages.javax.crypto.spec.SecretKeySpec;
+      var I = Packages.javax.crypto.spec.IvParameterSpec;
+      var aesEnc = C.getInstance("AES/CBC/PKCS5Padding");
+      aesEnc.init(C.ENCRYPT_MODE, new S(${JSON.stringify(aesKey)}, "AES"), new I(${JSON.stringify(aesKey)}));
+      var enc1 = aesEnc.doFinal(java.strToBytes("你好AES"));
+      var aesDec = C.getInstance("AES/CBC/PKCS5Padding");
+      aesDec.init(C.DECRYPT_MODE, new S(${JSON.stringify(aesKey)}, "AES"), new I(${JSON.stringify(aesKey)}));
+      var dec1 = java.bytesToStr(aesDec.doFinal(enc1));
+
+      var desEnc = C.getInstance("DES/ECB/PKCS5Padding");
+      desEnc.init(C.ENCRYPT_MODE, new S(${JSON.stringify(desKey)}, "DES"));
+      var enc2 = desEnc.doFinal(java.strToBytes("hiDES"));
+      var desDec = C.getInstance("DES/ECB/PKCS5Padding");
+      desDec.init(C.DECRYPT_MODE, new S(${JSON.stringify(desKey)}, "DES"));
+      var dec2 = java.bytesToStr(desDec.doFinal(enc2));
+      dec1 + "|" + dec2
+    `)
+    expect(String((r.value as { text?: string }).text)).toBe('你好AES|hiDES')
   })
   it('HmacSHA256：与 Node crypto 同值', async () => {
     const expectMac = Array.from(crypto.createHmac('sha256', Buffer.from([1, 2, 3])).update(Buffer.from([4, 5])).digest())

@@ -1,4 +1,4 @@
-import { splitVarExpr } from './grammar.js'
+import { braceRegion, splitVarExpr } from './grammar.js'
 
 /** URL 与 `,{json}` 选项的分界：逗号后紧跟花括号即选项起点，故 URL 自身含逗号时不受影响；逗号两侧允许
  *  空白。**单点**：`services/http/request.ts` 与 `js-protocol.ts` 的 downloadFile 去后缀共用此式（放引擎侧是
@@ -13,16 +13,31 @@ export type TemplateSegment =
   | { kind: 'expr'; expr: string; raw: string }
 
 export function scanTemplateSegments(template: string): TemplateSegment[] {
-  const re = /\{\{([^{}]*)\}\}/g
   const segments: TemplateSegment[] = []
-  let last = 0
-  let m: RegExpExecArray | null
-  while ((m = re.exec(template)) !== null) {
-    if (m.index > last) segments.push({ kind: 'text', text: template.slice(last, m.index) })
-    segments.push({ kind: 'expr', expr: template.slice(m.index + 2, m.index + m[0].length - 2), raw: m[0] })
-    last = m.index + m[0].length
+  let textStart = 0
+  let i = 0
+  while (i < template.length) {
+    if (template.startsWith('{{', i)) {
+      const region = braceRegion(template, i)
+      if (region !== null) {
+        if (i > textStart) {
+          segments.push({ kind: 'text', text: template.slice(textStart, i) })
+        }
+        segments.push({
+          kind: 'expr',
+          expr: template.slice(i + 2, region.contentEnd),
+          raw: template.slice(i, region.end),
+        })
+        i = region.end
+        textStart = i
+        continue
+      }
+    }
+    i++
   }
-  if (last < template.length) segments.push({ kind: 'text', text: template.slice(last) })
+  if (textStart < template.length) {
+    segments.push({ kind: 'text', text: template.slice(textStart) })
+  }
   return segments
 }
 

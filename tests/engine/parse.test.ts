@@ -453,4 +453,14 @@ describe('parseRule JSON mode hint', () => {
     ])
   })
 
+  it('value 用途下紧接尾随 js 段的非 HTML 标签属性/键名按 attr 解析，HTML 标签仍按 CSS 解析', () => {
+    const on = parseRule("@onclick@js:result.match(/\\('(.*?)', '', ''\\)/)[1]", 'search', 'value')
+    expect(seg(on, 0)).toEqual({ kind: 'default', mode: 'attr', arg: 'onclick', index: null })
+
+    const bid = parseRule('bookId@js:"/b/" + result', 'search', 'value')
+    expect(seg(bid, 0)).toEqual({ kind: 'default', mode: 'attr', arg: 'bookId', index: null })
+
+    const tag = parseRule('a@js:result.attr("href")', 'search', 'value')
+    expect(seg(tag, 0)).toEqual({ kind: 'css', selector: 'a' })
+  })
 })
