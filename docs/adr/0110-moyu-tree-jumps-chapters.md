@@ -33,4 +33,4 @@ Status: accepted
 - 章节预览的入口收窄到 `+` 添加菜单与对话流读取行，不再从目录行进入。
 - 窄屏多一条「跳章顺手收抽屉」的分支。
 
-锚点：`src/client/moyu/views/MoyuStage.tsx` 的 `jump` / `jumpFromTree` / `openPreviewTab` 与文件树行；`src/client/reader/reader-session.ts` 的 `pagedJumpTo`；`tests/client/moyu/moyu-stage.test.tsx`；`docs/ui-spec.md` §3.5；`ADR-0107`（本篇取代）。
+锚点：`src/client/moyu/views/MoyuStage.tsx` 的 `jump` / `jumpFromTree` / `openPreviewTab` 与文件树行；`src/client/reader/reader-session.ts` 的 `pagedJumpTo`；`tests/client/moyu/moyu-stage.test.tsx`；`docs/ui-spec.md` §3.5；`ADR-0107` 决定 3（本篇取代）。

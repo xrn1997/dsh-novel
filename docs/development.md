@@ -51,7 +51,7 @@ lint 与 tsc 的分工：`tsc` 管类型形状与可赋值性，**`any` 归 ESLi
 
 > **跑门取退出码，别看管道说了什么**：`pnpm test | tail` 之后退出码是管道工具的，红会被吃掉。先把输出灌进文件、再单独打印退出码，汇报里把**退出码连同计数**一起抄；**跑门与提交必须是两条命令**。
 
-**文档门是两件套**：`tests/docs-liveness.test.ts` 扫手写文档与代码注释，钉住点名的 `src/`、`tests/`、`docs/`、`locale/` 路径真实存在、已废称呼不再出现、`§N` 与中文小节名指路活着、相对链接与锚点指得到东西、ADR 编号 / 标题 / `Status` / `锚点：` / 索引齐全、README 截图与徽章 / 实测名单投影、职责边界各只有一份、根 `AGENTS.md` 预算；`tests/context-terms.test.ts` 查 `CONTEXT.md` 点名的符号在生产代码里现查得到。路径若有意保留历史名走 `ALLOWED` 白名单，加一条要写清为什么；死名没有豁免。
+**文档门是两件套**：`tests/docs-liveness.test.ts` 扫手写文档、代码注释与 `scripts/` 的审计脚本（`.mjs` 同扫），钉住点名的 `src/`、`tests/`、`docs/`、`locale/` 路径与反引号里省掉 `src/client/` / `src/services/` 前缀的特性目录路径（如 `tts/…`）真实存在、已废称呼不再出现、`§N` 与中文小节名指路活着、相对链接与锚点指得到东西、ADR 编号 / 标题 / `Status` / 局部取代行（每条被收窄的决定一行） / `锚点：` / 索引齐全（索引标了「已由 NNNN 收窄/取代」的，旧篇必须有指向新篇的 `Superseded-by:`）、README 截图与徽章 / 实测名单投影、职责边界各只有一份、根 `AGENTS.md` 预算；`tests/context-terms.test.ts` 查 `CONTEXT.md` 点名的符号在生产代码里现查得到。路径若有意保留历史名走 `ALLOWED` 白名单，加一条要写清为什么；死名没有豁免。
 
 **CI 的分工**：GitHub Actions（`.github/workflows/ci.yml`）在 push / PR 上跑 `pnpm gates`；发版由 `.github/workflows/release.yml` 承接，tag push 与手动干跑的分工见「发版流程」第 4 步。真链路门（下面的 `DSH_*` 系列）不进 CI：它们需要真实站点、真浏览器、本机宿主或本机数据，仍按本机命令手动跑。
 

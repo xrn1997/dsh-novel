@@ -301,7 +301,7 @@ _唯一实现_: `client/reader/reader-session.ts` 的 `subscribePrefs` / `paragr
 阅读器的整章多栏切页模式：窄屏单页、宽屏双页，点击 / 键盘 / 滚轮 / 触摸翻页，跨章落位与按页位写进度（`ADR-0101`）。正文一次进多栏轨道、不复制 DOM；章内锚点不精确落位。 _唯一实现_: `client/reader/reader-pagination.ts` 的 `computeSpreadLayout` / `computePageCount` / `spreadForRatio` / `ratioForSpread` / `classifyClickZone` / `firstParagraphInSpread`；舞台 `client/reader/views/BookStage.tsx`；会话 `client/reader/reader-session.ts` 的 `setPaged` / `reportPosition` / `prefetchChapter` / `scrollToSavedPosition`；视图 `client/reader/views/ReaderView.tsx` 的 `isPaged` / `takeOverReading`。 _Avoid_: 分页器、PDF / 固定版式阅读（不接）。
 
 **摸鱼模式（moyu mode）**:
-阅读器的第三种正式阅读方式：用宿主色「对话流 / 轨迹 + 文件侧栏」舞台呈现正文，视觉模式与底层会话推进方式分开。`scroll` 挂滚动绑定；`page` 与 `moyu` 都让 `ReaderSession.setPaged(true)`，但只有 `page` 挂 `BookStage`。摸鱼舞台内部的流式揭示与滚动不改消费位置，切章一律走 `requestJump` 落盘——翻章入口是**文件树行**（文件坞是伪装目录：点章节文件＝跳到该章，窄屏跳完收起坞）、轮尾「下一章」按钮、`ArrowLeft` / `ArrowRight` 快捷键与 `+` 菜单显式打开的章节跳转/阅读指令；`+` 添加菜单与对话流读取行的 fileLink 开的是只读文档预览 tab、不切章。正文只用宿主原生 Markdown 原语（段落、对话引用块 `<blockquote>`、连续短句列表 `<ul>`、分隔线 `<hr>` 与首句加粗 `<strong>`）做确定性分组，绝不增改原书文字。输入框本身是「工作区会话草稿」，进入摸鱼后提前绑定目标工作区的空白宿主会话，文字、附件、命令与引用都走宿主输入管线，发送成功后精确打开同一会话并交接给宿主（见「工作区会话草稿」）。`lastNormalMode` 记录进入前的常规方式，`Alt+M` 与最底层 `Esc` 往返。舞台只覆盖插件主内容区，不绘制或修改宿主左栏；阅读浮层仍归 `ReaderScene`，由 `ReaderView` 唯一渲染。
+阅读器的第三种正式阅读方式：用宿主色「对话流 / 轨迹 + 文件侧栏」舞台呈现正文，视觉模式与底层会话推进方式分开。`scroll` 挂滚动绑定；`page` 与 `moyu` 都让 `ReaderSession.setPaged(true)`，但只有 `page` 挂 `BookStage`。摸鱼舞台内部的流式揭示与滚动不改消费位置，切章一律走 `requestJump` 落盘；正文只用宿主原生 Markdown 原语做确定性分组，绝不增改原书文字。输入框本身是「工作区会话草稿」，文字、附件、命令与引用都走宿主输入管线，发送成功后精确打开同一会话并交接给宿主（见「工作区会话草稿」）。`lastNormalMode` 记录进入前的常规方式，`Alt+M` 与最底层 `Esc` 往返。舞台只覆盖插件主内容区，不绘制或修改宿主左栏；阅读浮层仍归 `ReaderScene`，由 `ReaderView` 唯一渲染。现行界面（舞台形态、翻章入口与文件坞交互）见 `docs/ui-spec.md` §3.5。
 _唯一实现_: `client/app/store.ts` 的 `ReadingMode` / `Prefs.lastNormalMode` / `moyuStyle` / `moyuReveal`；`client/moyu/stream.ts` 的 `formatMoyuBodyNodes` / `chapterFileName`；`client/moyu/views/MoyuStage.tsx` 的 `submitComposer` / `turns`；`client/reader/views/ReaderView.tsx` 的 `isScrollView` / `isPaged` / `isMoyu` / `sessionPaged`。 _Avoid_: 独立于阅读方式的伪装开关、第二套进度通道、宿主左侧栏仿制品、伪造字词。
 
 **摸鱼揭示台账（moyu reveal memory）**:
@@ -309,11 +309,11 @@ _唯一实现_: `client/app/store.ts` 的 `ReadingMode` / `Prefs.lastNormalMode`
 _唯一实现_: `client/moyu/reveal.ts` 的 `moyuRevealMemoryOf` / `isMoyuRevealed` / `markMoyuRevealed` / `moyuRevealSecondsOf`；`client/moyu/views/MoyuStage.tsx` 的 `completeReveal`。 _Avoid_: 把揭示进度存进偏好、把台账当阅读进度、用组件状态记「哪章读过」。
 
 **文档预览 tab（moyu document preview tab）**:
-摸鱼文件坞的文档面：README.md、章节文件与根目录布景文件（`.gitignore` / `CHANGELOG.md` / `package.json` / `tsconfig.json`）各开一枚预览 tab，chip 照宿主标签条的 chip 形制（超长渐隐、每枚自带 ×、相邻槽发丝线）；README 与 `CHANGELOG.md` 走真 Markdown 渲染，章节文件与布景 JSON / 纯文本走带行号的代码视图（含粘性语言工具栏与语言标记、复制与自动换行开关，也可切回纯文本）。头栏按宿主预览帧形态提供 `PathLabel`、预览方式切换、换行、在阅读器打开（只有章节 tab 有这一格：打开该章并离开摸鱼台；README / 布景文件没有可打开的章）与切换文件树按钮。关闭语义：预览 tab 的 ×＝关该 tab（激活回「文件」tab），「文件」tab 的 ×＝收起文件坞，坞条「＋」＝打开菜单（「打开文件…」快速打开 / README / 当前章文件），预览 tab 右键＝关闭 / 关闭其他 / 复制路径、中键＝关该 tab；「已打开」分区列全部预览 tab。对话流读取行的 fileLink、快速打开与右键菜单的「以预览打开」都落到同一套 tab；文件树行的主点击是跳章（`ADR-0110`）。
+摸鱼文件坞的文档面：README、章节文件与根目录布景文件（`.gitignore` / `CHANGELOG.md` / `package.json` / `tsconfig.json`）各开一枚只读预览 tab；Markdown 走真渲染，章节文件与布景 JSON / 纯文本走只读代码视图。预览 tab 只是文档视图：开它不切章、不写进度，章节 tab 的「在阅读器打开」才跳章；对话流读取行的 fileLink、快速打开与右键「以预览打开」都落到同一套 tab（`ADR-0110`）。现行界面（chip 形制、头栏控件与关闭语义）见 `docs/ui-spec.md` §3.5。
 _唯一实现_: `client/moyu/views/moyu-preview.tsx` 的 `MoyuPreviewPane` / `MoyuMarkdownView` / `PathLabel`；`client/moyu/markdown.ts` 的 `parseMoyuMarkdown` / `moyuReadmeMarkdown`；`client/moyu/project-files.ts` 的 `MOYU_PROJECT_FILES` / `moyuProjectFileContent` / `moyuProjectFileOf`；`client/moyu/views/MoyuStage.tsx` 的 `PreviewTab` / `openPreviewTab` / `closePreviewTab` / `previewTabIdOf` / `moyuPointMenuPlacementOf`。 _Avoid_: 居中模态 README 卡回流、预览即切章、第二套 chip 宽度标度、布景文件当书内容。
 
 **摸鱼快速打开（moyu quick open）**:
-文件坞 `＋` 菜单的第一项：贴坞宽落在标签条下方的过滤面板，名单是 README、根目录布景文件与全部章节；输入同时匹配伪文件名与目录里的章名，↑↓ 选择、Enter 开预览 tab、Esc 收起。面板本身不做读取，打开动作与右键「以预览打开」共用同一套预览 tab。
+文件坞 `＋` 菜单的第一项：名单是 README、根目录布景文件与全部章节，输入同时匹配伪文件名与目录里的章名；面板本身不做读取，打开动作与右键「以预览打开」共用同一套预览 tab。现行界面（落位、过滤与键位）见 `docs/ui-spec.md` §3.5。
 _唯一实现_: `client/moyu/views/MoyuStage.tsx` 的 `QuickEntry` / `quickEntries` / `openQuickEntry`。 _Avoid_: 第二套文件索引、劫持 `/` 或 `@` 的输入建议。
 
 **布景文件（moyu project files）**:
@@ -321,19 +321,19 @@ _唯一实现_: `client/moyu/views/MoyuStage.tsx` 的 `QuickEntry` / `quickEntri
 _唯一实现_: `client/moyu/project-files.ts` 的 `MOYU_PROJECT_FILES` / `moyuProjectFileContent` / `moyuProjectFileOf`。 _Avoid_: 把布景文件接进章节索引、读写工作区、把假文件当书内容。
 
 **轨迹台账（moyu trajectory ledger）**:
-摸鱼「轨迹」视图的宿主三段式事件分析面：工具栏（时长比例开关 + ⊞/⊟ 轮次 / 调用折叠 + 右置搜索框）→ 三泳道时间线（输入 / 模型 / 工具三道，支持点击跳行、拖选时间范围高亮与搜索高亮）→ 满幅双列事件表（`event` 列 + `content` 列，轮分隔与左上角 `第 N 轮` 徽章，蓝/紫/琥珀三色事件标签，等宽工具 `read_file` 预览）+ 右侧内联分栏检视器（`概述 / 预览 / 原始内容` 或 `概述 / 参数 / 结果 / 计时`，含「在阅读器打开」）。指标由真阅读数据映射（字数→~tok、段数与字数→结果摘要、揭示耗时→时长与时间线宽度）。
+摸鱼「轨迹」视图的宿主三段式事件分析面：工具栏 → 输入 / 模型 / 工具三泳道时间线 → 满幅双列事件表，事件详情可在阅读器打开；指标由真阅读数据映射（字数→~tok、段数与字数→结果摘要、揭示耗时→时长与时间线宽度），只读呈现，不改阅读状态。现行界面（控件、分区与几何）见 `docs/ui-spec.md` §3.5。
 _唯一实现_: `client/moyu/views/moyu-trajectory.tsx` 的 `MoyuTrajectory`；`client/moyu/metrics.ts`。 _Avoid_: 废弃的粘性轮次头、表内四列数字指标栏、独立模态弹窗检视器。
 
 **摸鱼假时钟（moyu fake clock）**:
-摸鱼台上一切**假数据**时刻读数的唯一来源：首轮落在当天 09:30、每轮＝上轮时刻＋真实阅读间隔、跨日才带日期——绝不用系统真钟直出时刻（防「凌晨摸鱼」从时间戳泄底）。轮尾尾注是消息时刻（提示 + 揭示耗时），用户行时刻常显；系统时钟只在取锚日时读一次。
+摸鱼台上一切**假数据**时刻读数的唯一来源：首轮落在当天 09:30、每轮＝上轮时刻＋真实阅读间隔、跨日才带日期——绝不用系统真钟直出时刻（防「凌晨摸鱼」从时间戳泄底）；系统时钟只在取锚日时读一次。哪些表面展示这份读数、展示在哪见 `docs/ui-spec.md` §3.5。
 _唯一实现_: `client/moyu/clock.ts` 的 `MoyuClock` / `MOYU_CLOCK_ANCHOR_MINUTES` / `formatMessageClock`。 _Avoid_: 屏幕上出现墙钟直出的时刻、第二条假时间线。
 
 **摸鱼统计读数（moyu stats readings）**:
 统计坞与轨迹指标的折算口径（估算、带波浪号、随阅读量走、不随墙钟走）：tok＝中文字数×~0.65、缓存命中按章序 45%→75% 小步增长、吞吐＝tok÷本章揭示真实耗时、错误码按真实错误原因映射成五档芯片；换算只住一处，表面只取成品。
-_唯一实现_: `client/moyu/metrics.ts` 的 `tokOf` / `cacheHitPercentOf` / `tokensPerSecondOf` / `errorCodeOf`。 _Avoid_: 各表面自己折算、把估算摆成精确读数。
+_唯一实现_: `client/moyu/metrics.ts` 的 `tokOf` / `cacheHitPercentOf` / `tokensPerSecondOf` / `errorCodeOf` / `stepsCountOf` / `estimateRevealSecondsOf` / `contextMeterOf`。 _Avoid_: 各表面自己折算、把估算摆成精确读数。
 
 **工作区会话草稿（workspace session draft）**:
-摸鱼输入卡上方的工作区选择行（`.novel-moyu-workspace-row`）与隐藏宿主会话租约的组合：工作区选项由宿主 `workspaces.list` 投影，选择持久化到 localStorage；点选工作区只记录目标、不切屏。进入摸鱼后经 `uiWorkspace.connectWorkspace` 创建/复用空白会话并由 `sessions.retain` 取得独立引用，文字、附件、phase、claim 与引用 occurrence 都以 `conversation.input` 为唯一主人；附件经 `conversation.createDrafts` 注册，上传、序列化、提交与失败保留归宿主。用户提交且宿主清空草稿后才 `uiWorkspace.openSession` 精确导航到同一会话；离开摸鱼保留租约，插件收口、服务退场或工作区失效时释放。目标空白会话已有非空草稿或附件时拒绝接管；有内容时禁止跨工作区切换。`+` 合并宿主 command source、文件行与小说专属动作，`/`、`@` 与 popup 复用宿主控制器。三枚**会话参数** chip（模式＝Agent 预设、访问模式＝宿主权限预设、模型＝提供商路由＋推理等级）的目录来自宿主 `remote.agentPresets` / `remote.permissionPresets` / `remote.session.modelCatalog`，显式选择在首条消息前应用，缺省沿用宿主缺省（`ADR-0112`）。
+摸鱼输入卡提前绑定目标工作区空白宿主会话的那份隐藏租约：工作区选项由宿主 `workspaces.list` 投影，选择持久化到 localStorage；点选工作区只记录目标、不切屏。进入摸鱼后经 `uiWorkspace.connectWorkspace` 创建/复用空白会话并由 `sessions.retain` 取得独立引用，文字、附件、phase、claim 与引用 occurrence 都以 `conversation.input` 为唯一主人；附件经 `conversation.createDrafts` 注册，上传、序列化、提交与失败保留归宿主。用户提交且宿主清空草稿后才 `uiWorkspace.openSession` 精确导航到同一会话；离开摸鱼保留租约，插件收口、服务退场或工作区失效时释放。目标空白会话已有非空草稿或附件时拒绝接管；有内容或待交还现场（accepted / conflict）时禁止跨工作区切换。三枚**会话参数** chip（模式＝Agent 预设、访问模式＝宿主权限预设、模型＝提供商路由＋推理等级）的目录来自宿主 `remote.agentPresets` / `remote.permissionPresets` / `remote.session.modelCatalog`，显式选择在首条消息前应用，缺省沿用宿主缺省（`ADR-0112`）。现行界面（工作区行与各控件的落位、`/` `@` 与 popup 的接线）见 `docs/ui-spec.md` §3.5。
 _唯一实现_: `client/moyu/draft.ts` 的 `MoyuDraftSnapshot` / `bindMoyuDraft` / `setMoyuDraftText` / `addMoyuDraftFiles` / `submitMoyuDraft` / `watchMoyuDraftLifecycle`；宿主窄口与枚举住 `client/moyu/host.ts` 的 `MoyuHostPort` / `moyuWorkspaceStore` / `bindMoyuWorkspace` / `refreshMoyuWorkspaces`；坐标适配住 `client/moyu/input.ts` 的 `clipboardEditBetween` / `clipboardSpanToDetect`；草稿 token 的区间与切段住 `client/moyu/tokens.ts` 的 `moyuDraftTokens` / `moyuDraftSegments`；三份目录的读取、形状解析与显示名解析住 `client/moyu/choices.ts` 的 `loadMoyuLaunchCatalog` / `presetText` / `permissionText` / `defaultModelRoute`；命令与模型呈现在 `client/moyu/views/moyu-command-menu.tsx` 的 `MoyuCommandMenu` 与 `client/moyu/views/moyu-model-select.tsx` 的 `MoyuModelSelect`；视图接线在 `client/moyu/views/MoyuStage.tsx` 的 `selectWorkspace` / `submitComposer`。 _Avoid_: 在输入框里用 Enter 假翻章、第二套附件上传或命令目录、未选工作区静默丢草稿、把会话参数当阅读偏好持久化、发送时重新建会话导致附件与命令上下文丢失。
 
 **摸鱼输入镜面层（moyu input mirror）**:
@@ -436,7 +436,7 @@ _唯一实现_: `client/reader/views/ChapterBody.tsx` 的 `listenParagraph`（�
 
 **跟读跟随（listen-along follow）**:
 阅读器里听本书时，播放推进到新段 / 新章会把视口带到当前段：起播首拍、跨章、回退、拖动滑杆这类显式跳转一律把目标顶对齐到带顶；同一章的自然推进只在目标成为当前可见的最后一段、且落在带的下半部时翻页。读者手动滚动、点目录 / 内链 / 返回原处、翻页或摸鱼跳章后让位；摸鱼在「定位到正在念的段」或「从阅读位置起播」时重新接上（`ADR-0096` / `ADR-0115`）。
-_唯一实现_: `client/tts/follow-controller.ts` 的 `createFollowController` / `onPlayback` / `onLocate` / `onUserIntent` / `onRelocation`；推进分类 `client/tts/follow-controller.ts` 的 `classifyFollow`；视图接线 `client/reader/views/ReaderView.tsx` 的 `takeOverReading` / `locateListen` / `followBottomInset` 与 `client/moyu/views/MoyuStage.tsx` 的 `locateLiveParagraph`；落位 `client/reader/reader-session.ts` 的 `reveal` / `settleReveal`；用户意图装线 `client/reader/reader-binding.ts`；接管时撤销在途落位 `client/reader/reader-session.ts` 的 `cancelJump`。 _Avoid_: 无让位的自动跟随、逐段无条件滚动 / 居中、新增「跟随」开关、把跟随写进高亮。
+_唯一实现_: 跟随策略与**让位状态机** `client/tts/follow-controller.ts` 的 `createFollowController` / `onPlayback` / `onLocate` / `takeOver` / `resume` / `getSnapshot` / `onRelocation`；推进分类同名模块的 `classifyFollow`；视图接线 `client/reader/views/ReaderView.tsx` 的 `takeOverReading` / `locateListen` / `followYielded` / `followBottomInset` 与 `client/moyu/views/MoyuStage.tsx` 的 `follow` / `locateLiveParagraph`；落位 `client/reader/reader-session.ts` 的 `reveal` / `settleReveal`；用户意图装线 `client/reader/reader-binding.ts`；接管时撤销在途落位 `client/reader/reader-session.ts` 的 `cancelJump`。 _Avoid_: 无让位的自动跟随、逐段无条件滚动 / 居中、新增「跟随」开关、把跟随写进高亮。
 
 **推进分类（follow advance）**:
 一次播放推进相对上一拍的关系：同一段 / 同章下一段 / 下一章开头 / 其余显式跳转。三种阅读模式共用这一条事实；滚动只把同章下一段当自然推进，翻页与摸鱼把下一章开头也算自然推进，各自只决定 actuation。

@@ -198,7 +198,7 @@ async function readAudio(url) {
 }
 
 /** 音频读口的类型判据比产品契约**更宽一格**：服务端把缺 Content-Type 的响应按
- *  `application/octet-stream` 回（`src/services/tts-request.ts` 的 assertAudioContentType——
+ *  `application/octet-stream` 回（`src/services/tts/tts-request.ts` 的 assertAudioContentType——
  *  缺席不是「声明不符」，读成中性二进制类型），那是合法音频产物，不能当不可用。
  *  于是判据是「audio/* 或 application/octet-stream」，字节非零另判。 */
 function isAudioContentType(contentType) {

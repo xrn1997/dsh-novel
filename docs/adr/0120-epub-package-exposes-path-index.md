@@ -2,7 +2,7 @@
 
 Status: accepted
 
-`readEpubPackage` 交出 manifest map，却把归档名册与路径索引留在自己手里；`import.ts` 于是重建一份 path→item 索引、又写一遍「先声明者胜」，`enqueue` 还把与 `parseSpine` 相同的三段谓词再查一遍。决定：包层一次交出 by-path 视图与归档名册，「可读 XHTML」的判据只留一份。
+`readEpubPackage` 只交出 manifest map，归档名册留在包层私有；`import.ts` 于是自建一份 path→item 索引、又自己扫一遍归档条目名，`enqueue` 还把与 `parseSpine` 相同的三段谓词再查一遍。决定：包层一次交出 by-path 视图与归档名册，「可读 XHTML」的判据只留一份。
 
 ## 决定
 

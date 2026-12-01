@@ -54,7 +54,7 @@
 
 ## 4. 生命周期
 
-- **ADR**：编号只追加、不复用；每篇紧跟标题写 `Status: accepted` 或 `Status: superseded by NNNN`；每篇在 `docs/adr/README.md` 恰好出现一次；正文只写当前真相，日期留在 git；整篇翻案新写一篇并标旧篇，事实漂移就地改。
+- **ADR**：编号只追加、不复用；每篇紧跟标题写 `Status: accepted` 或 `Status: superseded by NNNN`；只翻其中一条（其余仍现行）时写新篇承载反转，旧篇保持 `Status: accepted` 并在其后紧接 `Superseded-by: ADR-NNNN（决定X …）` 行（每条被收窄的决定一行，可连续多行），索引对应行标注「决定X 已由 NNNN 收窄/取代」（形态定义以 `docs/adr/ADR-FORMAT.md` 为准）；每篇在 `docs/adr/README.md` 恰好出现一次；正文只写当前真相，日期留在 git；整篇翻案新写一篇并标旧篇，事实漂移就地改。
 - **当前事实源**（`AGENTS.md`、`README.md`、`CONTEXT.md`、`docs/architecture.md`、`docs/ui-spec.md`、`docs/development.md`）：语义、界面、词汇、操作或常驻规则变化时同批更新；不写历史。像素、断点、文案键的唯一定义在 `src/client/` 与 `tests/client/`。
 - **AGENTS.md**：门清单、硬约束或先读表变化时同批更新；它是入口不是手册，预算由文档门核。
 - **README**：用户可见事实变化时更新；兼容性事实的单源与投影规则只住根 `AGENTS.md`。

@@ -1,6 +1,7 @@
 /**
  * **文档门（两件套之一）**：文档与代码注释里点名的仓内路径必须真实存在，已废的文档称呼不再出现，
- * 指路的 `§N` 必须点名一个还活着的家，ADR 的编号、索引、状态与锚点各只有一份形态。
+ * 指路的 `§N` 必须点名一个还活着的家，ADR 的编号、索引、状态（含局部取代行）与锚点各只有一份形态。
+ * 语料见 `tests/doc-corpus.ts`（手写文档、`src/` 与 `tests/` 的注释，以及 `scripts/` 的审计脚本）。
  *
  * 为什么用它：本仓的不变量是「一条事实只住一个家」，而文档里到处是指向那个家的路径与小节号。
  * 模块改名、符号搬家、路由判据换文件时，代码与测试会跟着红，**文档不会**——它只会留下一个
@@ -43,6 +44,37 @@ const ALLOWED: Record<string, string> = {
 /** 判据自身的负控夹具：这些文件在内存里搭合成依赖图，写的不是仓内路径。 */
 const SYNTHETIC = new Set([join(ROOT, 'tests', 'layering.test.ts')])
 
+/** 裸相对路径的候选解析位：仓根、`src/`、`tests/`，以及省掉 `src/client/` / `src/services/` 前缀的特性目录。 */
+function barePathCandidates(p: string): string[] {
+  return [p, `src/${p}`, `tests/${p}`, `src/client/${p}`, `src/services/${p}`]
+}
+
+/** 裸相对路径的首段算不算本仓目录：外部包的路径不进判据。 */
+function inRepoBarePath(p: string): boolean {
+  const first = must(p.split('/')[0], '路径首段')
+  return barePathCandidates(first).some((candidate) => exists(candidate))
+}
+
+/** 「手写文档里反引号点名的裸路径必须存在」判据本体：正控与负控共用这一份。 */
+function danglingBarePaths(entries: ReadonlyArray<{ file: string; lines: string[] }>): string[] {
+  const broken: string[] = []
+  for (const { file, lines } of entries) {
+    for (const [i, line] of lines.entries()) {
+      for (const m of line.matchAll(BACKTICK_REL)) {
+        const p = must(m[1], '反引号路径')
+        if (/^(?:\.{0,2}\/|https?:)/.test(p) || p.includes('*') || p.includes('<')) continue
+        // 带前缀的路径已由上一枚判据管；这里只收裸相对路径。
+        if (/^(?:src|tests|docs|locale|node_modules)\//.test(p)) continue
+        if (p in ALLOWED || `src/${p}` in ALLOWED) continue
+        if (!inRepoBarePath(p)) continue
+        if (barePathCandidates(p).some((candidate) => exists(candidate))) continue
+        broken.push(`${rel(file)}:${i + 1} → ${p}`)
+      }
+    }
+  }
+  return broken
+}
+
 /** 已废的称呼：批次号、已改名的开发手册、以及它们的「复核候选」编号——都没有可查的坐标了。 */
 const DEAD_NAMES: ReadonlyArray<readonly [RegExp, string]> = [
   [/docs\/developing\.md/, '开发手册统一为 docs/development.md'],
@@ -72,6 +104,103 @@ function lineRefs(line: string): string[] {
 function bareAdrIds(line: string): string[] {
   if (!/\bADR-\d{4}\b/.test(line)) return []
   return [...line.matchAll(/(?<![\dA-Za-z.-])00\d{2}(?![-\d.])/g)].map((match) => match[0])
+}
+
+/** ADR `Status` 的两种整篇状态（`ADR-FORMAT.md`「结构」）。 */
+const ADR_STATUS = /^Status: (accepted|superseded by \d{4})$/
+/** 局部取代行：紧接 `Status: accepted`，括号里点名被收窄的那一条决定；一条决定一行。 */
+const ADR_SUPERSEDED_BY = /^Superseded-by: ADR-(\d{4})（.+）$/
+
+/** 头部连续的局部取代行（可多行）：目标篇号与形态问题（正控与负控共用这一份）。 */
+function adrSupersededOf(lines: string[]): { targets: string[]; problems: string[] } {
+  const targets: string[] = []
+  const problems: string[] = []
+  let cursor = 3
+  for (; cursor < lines.length; cursor += 1) {
+    const line = (lines[cursor] ?? '').trim()
+    if (!line.startsWith('Superseded-by:')) break
+    const hit = ADR_SUPERSEDED_BY.exec(line)
+    if (hit === null) {
+      problems.push('局部取代行形态须为 `Superseded-by: ADR-NNNN（决定X …）`')
+      continue
+    }
+    targets.push(must(hit[1], 'Superseded-by 篇号'))
+  }
+  // 「紧接 Status」不只看第一枚：多一个空行、行被挪到导语之后，都算不合规的局部取代行。
+  if (lines.slice(cursor).some((line) => /^Superseded-by:/.test(line.trim()))) {
+    problems.push('局部取代行必须紧接 `Status` 行连续排列')
+  }
+  return { targets, problems }
+}
+
+/** ADR 头部判据（正控与负控共用这一份）：标题 / `Status` / 可选的局部取代行。 */
+function adrHeaderProblems(lines: string[], ownId: string, numbers: ReadonlySet<string>): string[] {
+  const problems: string[] = []
+  if (!/^# .+/.test(lines[0] ?? '')) problems.push('缺标题')
+  const status = ADR_STATUS.exec(lines[2] ?? '')
+  if (status === null) problems.push('缺 Status 或状态不合规')
+  const first = (lines[3] ?? '').trim()
+  if (first !== '' && !first.startsWith('Superseded-by:')) problems.push('`Status` 后一行既不是空行也不是合规的局部取代行')
+  const markers = adrSupersededOf(lines)
+  problems.push(...markers.problems)
+  for (const target of markers.targets) {
+    if (status !== null && status[1] !== 'accepted') problems.push('局部取代要求 `Status: accepted`')
+    if (target === ownId) problems.push('局部取代不许指向自己')
+    else if (!numbers.has(target)) problems.push(`局部取代指向不存在的 ADR-${target}`)
+  }
+  return problems
+}
+
+/** 索引行的局部取代标注：「（决定X 已由 NNNN 收窄/取代）」。一行可标多枚（每条被收窄的决定一枚）。 */
+const INDEX_NARROWED = /已由\s*`?(\d{4})`?\s*(?:收窄|取代)/g
+
+function narrowedTargetsOf(desc: string): string[] {
+  return [...desc.matchAll(INDEX_NARROWED)].map((match) => must(match[1], '局部取代篇号'))
+}
+
+/** 索引标注与 ADR 头部的对账（正控与负控共用这一份）。 */
+function narrowedProblems(
+  rows: ReadonlyArray<{ oldId: string; desc: string }>,
+  headerOf: (id: string) => string[],
+  numbers: ReadonlySet<string>,
+): string[] {
+  const bad: string[] = []
+  for (const { oldId, desc } of rows) {
+    for (const newId of narrowedTargetsOf(desc)) {
+      if (!numbers.has(newId)) { bad.push(`索引 ${oldId} 标了「已由 ${newId} 收窄/取代」，但没有 ADR-${newId} 这一篇`); continue }
+      if (!numbers.has(oldId)) { bad.push(`索引 ${oldId} 不对应任何 ADR 文件`); continue }
+      const { targets } = adrSupersededOf(headerOf(oldId))
+      if (!targets.includes(newId)) {
+        bad.push(`索引 ${oldId} 标了「已由 ${newId} 收窄/取代」，本篇头部却没有指向 ADR-${newId} 的 \`Superseded-by:\``)
+      }
+    }
+  }
+  return bad
+}
+
+/** 头部声明了局部取代的篇，索引对应行必须有指向同一篇的标注（`ADR-FORMAT.md`「索引旧行标…」）。
+ *  与 `narrowedProblems` 互为反向：那条查「索引标了 → 头部必须有」，这条查「头部声明了 → 索引必须标」。 */
+function missingIndexNarrowing(
+  files: ReadonlyArray<string>,
+  rows: ReadonlyArray<{ oldId: string; desc: string }>,
+  headerOf: (id: string) => string[],
+): string[] {
+  const descById = new Map(rows.map(({ oldId, desc }) => [oldId, desc]))
+  const bad: string[] = []
+  for (const name of files) {
+    const id = name.slice(0, 4)
+    const { targets } = adrSupersededOf(headerOf(id))
+    if (targets.length === 0) continue
+    const desc = descById.get(id)
+    if (desc === undefined) { bad.push(`ADR-${id} 头部声明了局部取代，索引里没有这一篇`); continue }
+    const annotated = narrowedTargetsOf(desc)
+    for (const target of targets) {
+      if (!annotated.includes(target)) {
+        bad.push(`ADR-${id} 头部声明 \`Superseded-by: ADR-${target}\`，索引行没有对应的「已由 ${target} 收窄/取代」标注`)
+      }
+    }
+  }
+  return bad
 }
 
 /** `§N` 在给定小节集合里找不到即 offender。 */
@@ -218,24 +347,19 @@ describe('文档门 · 指名的仓内路径必须存在', () => {
   })
 
   it('手写文档里反引号点名的裸路径也指得到东西', () => {
-    const broken: string[] = []
-    for (const { file, lines } of docCorpus) {
-      for (const [i, line] of lines.entries()) {
-        for (const m of line.matchAll(BACKTICK_REL)) {
-          const p = must(m[1], '反引号路径')
-          if (/^(?:\.{0,2}\/|https?:)/.test(p) || p.includes('*') || p.includes('<')) continue
-          // 带前缀的路径已由上一枚判据管；这里只收裸相对路径。
-          if (/^(?:src|tests|docs|locale|node_modules)\//.test(p)) continue
-          if (p in ALLOWED || `src/${p}` in ALLOWED) continue
-          // 首段既不在仓根也不在 src/ 下 ⇒ 这是外部包的路径，不是本仓的。
-          const first = must(p.split('/')[0], '路径首段')
-          if (!exists(first) && !exists(`src/${first}`) && !exists(`tests/${first}`)) continue
-          if (exists(p) || exists(`src/${p}`) || exists(`tests/${p}`)) continue
-          broken.push(`${rel(file)}:${i + 1} → ${p}`)
-        }
-      }
-    }
+    const broken = danglingBarePaths(docCorpus)
     expect(broken, `悬空路径：\n${broken.join('\n')}`).toEqual([])
+  })
+
+  it('裸路径判据认得出省掉特性目录前缀的死引用（负控）', () => {
+    // 判据的路径字符集不含中文，负控夹具用 ASCII 名；形态与「`tts/某模块.ts`」相同。
+    const synthetic = [{
+      file: join(ROOT, 'docs', 'synthetic.md'),
+      lines: ['见 `tts/ghost-module.ts`', '见 `tts/listen-session.ts`'],
+    }]
+    expect(danglingBarePaths(synthetic), '不存在的特性目录路径必须判红，存在的不能被误伤').toEqual([
+      'docs/synthetic.md:1 → tts/ghost-module.ts',
+    ])
   })
 
   it('白名单里没有已经不再出现的僵尸条目', () => {
@@ -455,14 +579,71 @@ describe('文档门 · 文档分层与 ADR 形状', () => {
     expect(listed.filter((id) => !files.includes(id)), '索引指向不存在的 ADR').toEqual([])
   })
 
-  it('每个 ADR 第一行是标题、紧跟标题有 Status 行', () => {
+  it('每个 ADR 第一行是标题、紧跟标题有 Status 行，局部取代行紧接其后', () => {
+    const files = adrFiles()
+    const numbers = new Set(files.map((name) => name.slice(0, 4)))
     const bad: string[] = []
-    for (const name of adrFiles()) {
-      const lines = read(`docs/adr/${name}`).split(/\r?\n/)
-      if (!/^# .+/.test(lines[0] ?? '')) bad.push(`${name}: 缺标题`)
-      if (!/^Status: (accepted|superseded by \d{4})$/.test(lines[2] ?? '')) bad.push(`${name}: 缺 Status 或状态不合规`)
+    for (const name of files) {
+      const problems = adrHeaderProblems(read(`docs/adr/${name}`).split(/\r?\n/), name.slice(0, 4), numbers)
+      if (problems.length > 0) bad.push(`${name}: ${problems.join('；')}`)
     }
     expect(bad, bad.join('\n')).toEqual([])
+  })
+
+  it('索引标了「已由 NNNN 收窄/取代」的，旧篇必须有指向新篇的 Superseded-by', () => {
+    const files = adrFiles()
+    const numbers = new Set(files.map((name) => name.slice(0, 4)))
+    const headerOf = (id: string): string[] => {
+      const name = files.find((file) => file.startsWith(id))
+      return name === undefined ? [] : read(`docs/adr/${name}`).split(/\r?\n/)
+    }
+    const rows = [...read('docs/adr/README.md').matchAll(/^\| `(\d{4})` \| (.+) \|$/gm)]
+      .map((match) => ({ oldId: must(match[1], '索引篇号'), desc: must(match[2], '索引说明') }))
+    const bad = narrowedProblems(rows, headerOf, numbers)
+    expect(bad, bad.join('\n')).toEqual([])
+    const unmarked = missingIndexNarrowing(files, rows, headerOf)
+    expect(unmarked, unmarked.join('\n')).toEqual([])
+  })
+
+  it('判据认得出局部取代的坏形态（负控）', () => {
+    const numbers = new Set(['0001', '0109'])
+    const ok = ['# 决策式标题', '', 'Status: accepted', 'Superseded-by: ADR-0109（决定④ 收窄）', '', '导语']
+    expect(adrHeaderProblems(ok, '0001', numbers), '合规的局部取代行不该红').toEqual([])
+    expect(adrHeaderProblems(['# 标题', '', 'Status: accepted', '', '导语'], '0001', numbers), '没有局部取代行不算问题').toEqual([])
+    expect(adrHeaderProblems(['# 标题', '', 'Status: accepted', 'Superseded-by: ADR-9999（决定④ 收窄）'], '0001', numbers), '指向不存在的篇必须红').not.toEqual([])
+    expect(adrHeaderProblems(['# 标题', '', 'Status: accepted', 'Superseded-by: ADR-0109 缺括号'], '0001', numbers), '缺括号的局部取代行必须红').not.toEqual([])
+    expect(adrHeaderProblems(['# 标题', '', 'Status: accepted', 'Superseded-by: ADR-0001（决定④ 收窄）'], '0001', numbers), '指向自己必须红').not.toEqual([])
+    expect(adrHeaderProblems(['# 标题', '', 'Status: accepted', '', 'Superseded-by: ADR-0109（决定④ 收窄）'], '0001', numbers), '局部取代行与 Status 之间多一个空行必须红').not.toEqual([])
+    expect(adrHeaderProblems(['# 标题', '', 'Status: accepted', '导语', 'Superseded-by: ADR-0109（决定④ 收窄）'], '0001', numbers), '局部取代行被挪到导语之后必须红').not.toEqual([])
+    const noMarker = ['# 标题', '', 'Status: accepted', '']
+    expect(narrowedProblems([{ oldId: '0001', desc: '（决定④ 已由 `0109` 收窄）' }], () => noMarker, numbers), '索引标了但旧篇没有 Superseded-by 必须红').not.toEqual([])
+    expect(narrowedProblems([{ oldId: '0001', desc: '（决定④ 已由 `0109` 收窄）' }], () => ok, numbers), '对得上的不该红').toEqual([])
+    expect(narrowedProblems([{ oldId: '0001', desc: '（决定④ 已由 `0999` 收窄）' }], () => ok, numbers), '新篇不在册必须红').not.toEqual([])
+    expect(narrowedProblems([{ oldId: '0001', desc: '（「不做跟读」已由 `0109` 取代）' }], () => ok, numbers), '「已由 NNNN 取代」也要对账').toEqual([])
+    const headerOf = (): string[] => ok
+    expect(missingIndexNarrowing(['0001-host.md'], [{ oldId: '0001', desc: '（没有标注）' }], headerOf), '头部声明了局部取代但索引没标必须红').not.toEqual([])
+    expect(missingIndexNarrowing(['0001-host.md'], [{ oldId: '0001', desc: '（决定④ 已由 `0109` 收窄）' }], headerOf), '对得上的不该红').toEqual([])
+    expect(missingIndexNarrowing(['0001-host.md'], [{ oldId: '0001', desc: '（决定④ 已由 `0999` 收窄）' }], headerOf), '索引标注指向别篇必须红').not.toEqual([])
+    expect(missingIndexNarrowing(['0001-host.md'], [], headerOf), '索引整行缺席必须红').not.toEqual([])
+    const multiNumbers = new Set(['0001', '0109', '0110'])
+    const multi = [
+      '# 标题', '', 'Status: accepted',
+      'Superseded-by: ADR-0109（决定④ 收窄）',
+      'Superseded-by: ADR-0110（决定⑤ 取代）',
+      '', '导语',
+    ]
+    expect(adrHeaderProblems(multi, '0001', multiNumbers), '两条局部取代连续排列不该红').toEqual([])
+    expect(adrHeaderProblems([
+      '# 标题', '', 'Status: accepted',
+      'Superseded-by: ADR-0109（决定④ 收窄）',
+      '', 'Superseded-by: ADR-0110（决定⑤ 取代）',
+    ], '0001', multiNumbers), '第二枚被空行隔开必须红').not.toEqual([])
+    const multiHeaderOf = (): string[] => multi
+    const multiIndex = '（决定④ 已由 `0109` 收窄；决定⑤ 已由 `0110` 取代）'
+    expect(narrowedProblems([{ oldId: '0001', desc: multiIndex }], multiHeaderOf, multiNumbers), '索引与头部两枚都对得上不该红').toEqual([])
+    expect(narrowedProblems([{ oldId: '0001', desc: '（决定⑤ 已由 `0110` 收窄）' }], () => ok, multiNumbers), '索引标了头部没声明的第二枚必须红').not.toEqual([])
+    expect(missingIndexNarrowing(['0001-host.md'], [{ oldId: '0001', desc: multiIndex }], multiHeaderOf), '索引两枚都标了不该红').toEqual([])
+    expect(missingIndexNarrowing(['0001-host.md'], [{ oldId: '0001', desc: '（决定④ 已由 `0109` 收窄）' }], multiHeaderOf), '头部声明两枚、索引只标一枚必须红').not.toEqual([])
   })
 
   it('每个 ADR 都以锚点段收尾（允许折行）', () => {

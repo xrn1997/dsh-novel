@@ -19,13 +19,14 @@ function walk(dir: string, out: string[] = []): string[] {
     if (entry === 'node_modules' || entry === 'lib' || entry === '.git' || entry === '.qoder') continue
     const p = join(dir, entry)
     if (statSync(p).isDirectory()) walk(p, out)
-    else if (/\.(md|ts|tsx|css)$/.test(entry)) out.push(p)
+    else if (/\.(md|ts|tsx|css|mjs)$/.test(entry)) out.push(p)
   }
   return out
 }
 
 /**
- * 被测的是手写的那几份 + 代码注释；生成的 `.qoder/repowiki` 不在内。
+ * 被测的是手写的那几份 + 代码注释（`scripts/` 的审计脚本同扫；`.mjs` 里的注释也算一族的代码注释）；
+ * 生成的 `.qoder/repowiki` 不在内。
  * 自排除只针对 `docs-liveness.test.ts`：它的正文引用着被禁的称呼与历史文件名，扫自己必然自红。
  */
 const targets = [
@@ -37,6 +38,7 @@ const targets = [
   ...walk(join(ROOT, 'docs')),
   ...walk(join(ROOT, 'src')),
   ...walk(join(ROOT, 'tests')),
+  ...walk(join(ROOT, 'scripts')),
 ].filter((f) => f !== join(ROOT, 'tests', 'docs-liveness.test.ts'))
 
 export interface CorpusFile {

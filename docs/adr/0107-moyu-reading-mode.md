@@ -1,6 +1,8 @@
 # 摸鱼模式收编为第三种阅读方式，复用按章推进会话而不新增进度通道
 
-Status: superseded by 0110
+Status: accepted
+Superseded-by: ADR-0110（决定 3 的「文件树行只开文档预览 tab、不切章」反转为「点章节文件即跳章」）
+Superseded-by: ADR-0124（决定 5 的「摸鱼层经 `claimKeyLayer` 认领 Esc 层序」改为「舞台本体经 `useDialogContract` 只认领一层，层内菜单 / 搜索 / 弹层各自挂局部 `keydown`」）
 
 阅读器已经形成滚动与翻页两条正式阅读路径；摸鱼呈现若另做独立开关，会把模式切换、快捷键、章节进度和浮层层序再复制一套。决定：把摸鱼收编为 `ReadingMode` 第三档，视觉模式与底层会话推进方式分开，并让新舞台复用现有阅读会话与阅读场景。
 
@@ -34,4 +36,4 @@ Status: superseded by 0110
 - 新增长期偏好字段与一套客户端文案 / 样式；旧偏好读取时按缺省值收敛。
 - 守护落在纯函数、舞台组件、ReaderView 接线、文案 / token 守卫与文档门；真实固定舞台几何另由浏览器门验证。
 
-锚点：`src/client/app/store.ts` 的 `ReadingMode` / `Prefs` / `setPref`；`src/client/moyu/stream.ts`；`src/client/moyu/views/MoyuStage.tsx`；`src/client/reader/views/ReaderView.tsx` 的 `isScrollView` / `isPaged` / `isMoyu` / `sessionPaged`；`src/client/reader/reader-session.ts` 的 `setPaged` / `requestJump`；`src/client/reader/reader-scene.ts` 的 `ReaderScene`；`src/client/ui/dialog.tsx` 的 `claimKeyLayer`；`tests/client/moyu/moyu-stream.test.ts`；`tests/client/moyu/moyu-stage.test.tsx`；`tests/client/reader/wiring-reader.test.tsx`；`tests/browser/moyu-stage-layout.test.tsx`；`docs/ui-spec.md` §3.5。
+锚点：`src/client/app/store.ts` 的 `ReadingMode` / `Prefs` / `setPref`；`src/client/moyu/stream.ts`；`src/client/moyu/views/MoyuStage.tsx`；`src/client/reader/views/ReaderView.tsx` 的 `isScrollView` / `isPaged` / `isMoyu` / `sessionPaged`；`src/client/reader/reader-session.ts` 的 `setPaged` / `requestJump`；`src/client/reader/reader-scene.ts` 的 `ReaderScene`；`src/client/ui/dialog.tsx` 的 `useDialogContract` / `claimKeyLayer`；`tests/client/moyu/moyu-stream.test.ts`；`tests/client/moyu/moyu-stage.test.tsx`；`tests/client/reader/wiring-reader.test.tsx`；`tests/browser/moyu-stage-layout.test.tsx`；`docs/ui-spec.md` §3.5。

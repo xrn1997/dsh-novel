@@ -2,7 +2,7 @@
 
 Status: accepted
 
-`tts/reading-position.ts` 同时装探针槽、DOM→位置几何与 reader 段判据的再导出；`reader-binding` / `ReaderView` 为了几何反向 import 听书，`MoyuStage` 也经它拿段判据。ADR-0094 只搬走了判据，几何与槽仍留在听书侧。决定：探针槽与几何都归 reader，tts 只 import 读口。
+ADR-0094 只把段判据搬进 reader，探针槽与 DOM→位置几何仍留在听书侧：`reader-binding` / `ReaderView` 为了几何反向 import 听书，`MoyuStage` 也经听书侧的再导出拿段判据。决定：探针槽与几何都归 reader，tts 只 import 读口。
 
 ## 决定
 
@@ -19,7 +19,7 @@ Status: accepted
 
 ## 被否方案
 
-- **保留 `tts/reading-position.ts` 作再导出**：阅读器继续反向依赖听书，测试镜像也继续错位。
+- **保留听书侧那个再导出模块**：阅读器继续反向依赖听书，测试镜像也继续错位。
 - **把探针槽留在 tts，只搬几何**：reader 为了注册仍 import 听书；依赖方向只修一半。
 - **把 `readingPositionAt` 放进 `viewport-top.ts`**：`viewport-top` 是纯判据，DOM 块矩形与 `data-pidx` 的读取属于几何实现。
 

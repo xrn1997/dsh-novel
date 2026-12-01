@@ -16,6 +16,7 @@ Status: accepted
 - 参与集谓词仍只住 `services/reading/participation.ts`；runner 只消费，不复制「启用 ∧ 文本」或 AI 标记判据。
 - 单源错误回执仍归门面的 `searchOne`（`failure.ts`）；runner 不翻译错误。
 - 后台任务身份、槽位与保留期仍归 `SearchJobs`；runner 只提供运行体。
+- GET 一次性 `search()` 对「点名源 ∩ 参与集 = ∅」只回空列表，不区分「没搜」与「没命中」；零请求 + `total: 0` 的语义只在后台任务入口（`startSearchJob` 的交集闸）——client 走后台任务快照，一次性 GET 的空列表没有本仓消费者。
 
 ## 被否方案
 
