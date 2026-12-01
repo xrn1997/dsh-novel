@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RouteTarget, WriteMethod } from '../../../src/shared/wire.js'
 import { BROWSER_TTS_ENGINE_ID, ROUTES } from '../../../src/shared/wire.js'
 import type * as ApiModule from '../../../src/client/app/api.js'
-import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from '../tts-fakes.js'
+import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from './tts-fakes.js'
 import { fakeCtx, fakeHost, fiberCleanupOf } from '../fake-host.js'
 
 /**

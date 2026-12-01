@@ -33,7 +33,7 @@ import { makeCoreDeps, makeReaderDeps } from '../fake-deps.js'
 import type { FakeReaderDeps } from '../fake-deps.js'
 import { FakeResizeObserver, fakePort, readerRouteGet, readerRouteGetMock } from '../reader/reader-fakes.js'
 import { fakeCtx, fakeHost } from '../fake-host.js'
-import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from '../tts-fakes.js'
+import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from './tts-fakes.js'
 import { must } from '../../support/fixture.js'
 
 /**

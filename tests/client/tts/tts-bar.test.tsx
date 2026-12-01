@@ -17,7 +17,7 @@ import { makeReaderDeps } from '../fake-deps.js'
 import type { DepsOverrides, FakeReaderDeps } from '../fake-deps.js'
 import { readerRouteGet, readerRouteGetMock } from '../reader/reader-fakes.js'
 import { must } from '../../support/fixture.js'
-import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from '../tts-fakes.js'
+import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from './tts-fakes.js'
 
 /**
  * 阅读器听书集成的行为网：真播放层（模块级 store/动作）+ 真 ReaderView/ChapterBody，

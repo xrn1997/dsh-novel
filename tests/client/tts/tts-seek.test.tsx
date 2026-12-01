@@ -24,7 +24,7 @@ import { makeReaderDeps } from '../fake-deps.js'
 import type { FakeReaderDeps } from '../fake-deps.js'
 import { readerRouteGet, readerRouteGetMock } from '../reader/reader-fakes.js'
 import { must, pick } from '../../support/fixture.js'
-import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from '../tts-fakes.js'
+import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from './tts-fakes.js'
 
 /**
  * 听书进度面（seek / 段进度 / 跟读高亮 / 起播章）的行为网：真播放层 + 真 ReaderView/ChapterBody，

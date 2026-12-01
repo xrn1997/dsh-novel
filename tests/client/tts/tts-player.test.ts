@@ -25,7 +25,7 @@ import {
   ttsPlayer,
 } from '../../../src/client/tts/player.js'
 import type { StartListeningInput, TtsDefaults } from '../../../src/client/tts/player.js'
-import { FakeAudio } from '../tts-fakes.js'
+import { FakeAudio } from './tts-fakes.js'
 import { readerRouteGet } from '../reader/reader-fakes.js'
 import { estimateParagraphIndex, paragraphRatio } from '../../../src/client/reader/progress.js'
 import { setReadingProbe } from '../../../src/client/reader/reading-probe.js'

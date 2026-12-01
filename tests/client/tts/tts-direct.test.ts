@@ -21,7 +21,7 @@ import {
   ttsPlayer,
 } from '../../../src/client/tts/player.js'
 import type { StartListeningInput } from '../../../src/client/tts/player.js'
-import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from '../tts-fakes.js'
+import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from './tts-fakes.js'
 import { readerRouteGet } from '../reader/reader-fakes.js'
 
 /**
