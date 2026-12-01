@@ -10,5 +10,5 @@ export { interpolateUrl, isPlaceholderExpr, expandPageAngleList, scanTemplateSeg
 export type { TemplateSegment } from './template.js'
 export { isEngineError } from './errors.js'
 export { EngineError, UnsupportedRuleError, RuleEvalError, JsSandboxError } from './errors.js'
-export type { EngineValue, EvalContext, Facet, RuleUsage } from './types.js'
+export type { EngineValue, EvalContext, Facet, LiveNode, RuleUsage } from './types.js'
 export type { SourceSession } from './session.js'

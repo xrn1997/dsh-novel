@@ -33,6 +33,10 @@ const srcOf = (ctx: EvalContext): string => {
 export const SCRIPT_FIELDS: Readonly<Record<keyof EvalContext, ScriptFieldSpec>> = {
   html: { init: 'visible', key: 'src', global: 'src', value: srcOf },
   json: { init: 'visible', key: 'src', value: srcOf },
+  live: {
+    init: 'excluded',
+    why: '求值层内部：条目在原文档里的定位，经 host.resultLive 交给元素桥，脚本只通过 result.parent() 等节点导航间接受益',
+  },
   baseUrl: { init: 'visible', key: 'baseUrl', global: 'baseUrl', value: (c) => c.baseUrl ?? '' },
   source: {
     init: 'visible', key: 'source', global: 'source', materialize: true,

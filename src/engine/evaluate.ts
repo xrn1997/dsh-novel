@@ -554,6 +554,11 @@ function jsHostOf(prev: EngineValue | null, rt: Runtime): JsHost {
     resultCtx: rt.usage,
     baseUrl: rt.ctx.baseUrl ?? '',
     source: rt.ctx.source ?? '',
+    // 条目根节点（prev 为空）且上下文带原文档定位 → 以**活节点**绑定 result，节点导航才能在脚本里用。
+    // 有上游时 result 是链上产物（片段/集合），父与兄弟已不在数据里（矩阵 `h-jsoup-live-node-navigation`）。
+    ...(prev === null && rt.ctx.live !== undefined
+      ? { resultLive: { docHtml: rt.ctx.live.docHtml, path: rt.ctx.live.path, html: rt.pageText() } }
+      : {}),
   }
 }
 

@@ -1,5 +1,5 @@
 import { evaluate } from '../../engine/index.js'
-import type { EngineValue, Facet, SourceSession } from '../../engine/index.js'
+import type { EngineValue, Facet, LiveNode, SourceSession } from '../../engine/index.js'
 import type { SegmentLoc } from '../../engine/types.js'
 // runScript 深引（服务半唯一入口）：header 规则求值走沙箱完成值语义；引擎 barrel 刻意不收 runScript——服务半跑脚本一律经本文件的 SourceEval。
 import { runScript } from '../../engine/js-sandbox.js'
@@ -111,6 +111,8 @@ export function engineContextOf(
     baseUrl: string; html?: string; json?: unknown; vars?: Record<string, string>
     /** AllInOne 行的 `$n` 绑定用（只有「按整页正则列出的条目」链路带；见 engine/types.ts 的 EvalContext.regexRow） */
     regexRow?: string[]
+    /** 活节点定位（条目在原文档里的位置）：条目根的子规则求值带，脚本的节点导航靠它回原文档找 */
+    live?: LiveNode
     /** `book` 变量（脚本可见的书籍身份——目录/正文面常见 `book.bookUrl`） */
     book?: Record<string, unknown>
     /** `chapter` 变量（章节身份：title/index/url） */
@@ -124,7 +126,7 @@ export function engineContextOf(
     loginHeader?: string
   },
 ): {
-  html?: string; json?: unknown; baseUrl: string; source: string
+  html?: string; json?: unknown; baseUrl: string; source: string; live?: LiveNode
   vars?: Record<string, string>
   fetch: ReturnType<typeof engineFetch>
   fetchRaw: ReturnType<typeof engineFetchRaw>
@@ -160,6 +162,7 @@ export function engineContextOf(
     ...(opts.html === undefined ? {} : { html: opts.html }),
     ...(opts.json === undefined ? {} : { json: opts.json }),
     ...(opts.regexRow === undefined ? {} : { regexRow: opts.regexRow }),
+    ...(opts.live === undefined ? {} : { live: opts.live }),
     baseUrl: opts.baseUrl,
     source: source.baseUrl,
     ...(opts.vars === undefined ? {} : { vars: opts.vars }),
@@ -267,13 +270,14 @@ export function createSourceEval(
   const defaultBudget = opts.jsTimeoutMs
   /** 引擎上下文单点：`book` 从调用方的 SourceEvalBookContext 塑形，其余原样透传。 */
   const ctxOf = (o: {
-    baseUrl: string; html?: string; json?: unknown; regexRow?: string[]
+    baseUrl: string; html?: string; json?: unknown; regexRow?: string[]; live?: LiveNode
     vars?: Record<string, string>; book?: SourceEvalBookContext; chapter?: Record<string, unknown>
   }) => engineContextOf(fetcher, source, {
     baseUrl: o.baseUrl,
     ...(o.html === undefined ? {} : { html: o.html }),
     ...(o.json === undefined ? {} : { json: o.json }),
     ...(o.regexRow === undefined ? {} : { regexRow: o.regexRow }),
+    ...(o.live === undefined ? {} : { live: o.live }),
     ...(o.vars === undefined ? {} : { vars: o.vars }),
     ...(o.book === undefined ? {} : { book: bookMirrorOf(o.book) }),
     ...(o.chapter === undefined ? {} : { chapter: o.chapter }),
@@ -286,6 +290,7 @@ export function createSourceEval(
         ...(ctx.html === undefined ? {} : { html: ctx.html }),
         ...(ctx.json === undefined ? {} : { json: ctx.json }),
         ...(ctx.regexRow === undefined ? {} : { regexRow: ctx.regexRow }),
+        ...(ctx.live === undefined ? {} : { live: ctx.live }),
         ...(o?.vars === undefined ? {} : { vars: o.vars }),
         ...(o?.book === undefined ? {} : { book: o.book }),
         ...(o?.chapter === undefined ? {} : { chapter: o.chapter }),

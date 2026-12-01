@@ -16,8 +16,15 @@ export type EngineValue =
   | { kind: 'matches'; rows: string[][] }
 export interface SegmentLoc { segmentIndex: number; segmentRaw: string }
 
+/** 活节点位置：条目（列表规则命中的节点）在**原文档**里的定位——`docHtml` 是那一页的原文，
+ *  `path` 是从 Document 的 children 起逐层取的下标。条目求值时会变成脱离文档的片段，父与兄弟
+ *  只能靠它回到原文档里找（矩阵 `h-jsoup-live-node-navigation`）。 */
+export interface LiveNode { docHtml: string; path: number[] }
+
 export interface EvalContext {
   html?: string
+  /** 当前 `html` 片段是活节点时的原文档定位（缺省 = 普通片段，没有节点导航能力）。 */
+  live?: LiveNode
   json?: unknown
   baseUrl?: string
   source?: string

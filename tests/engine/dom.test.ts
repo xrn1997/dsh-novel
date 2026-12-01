@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as cheerio from 'cheerio'
-import { rawTextOf } from '../../src/engine/dom.js'
+import { loadHtml, rawTextOf } from '../../src/engine/dom.js'
 import { must } from '../support/fixture.js'
 
 describe('rawTextOf（判定用的子树文本口径）', () => {
@@ -17,5 +17,30 @@ describe('rawTextOf（判定用的子树文本口径）', () => {
     expect(rawTextOf(doc)).toBe($.root().text())
     const textNode = must($('#r').contents().get(0), '首个文本节点')
     expect(rawTextOf(textNode)).toBe('甲')
+  })
+})
+
+describe('loadHtml 的表格作用域片段', () => {
+  // 与 content-facet 那组同一条判据的 DOM 层读口：解析结果不能留下 table/tbody 包装（伪节点会改变
+  // `tbody@tr` 这类规则的含义），但 tr/td 必须真的在树里。
+  it('裸 <tr> 片段：td 在树里、无 table/tbody 伪节点、兄弟序保留', () => {
+    const $ = loadHtml('<tr><td>甲</td><td>乙</td></tr><tr><td>丙</td></tr>')
+    expect($('td').length).toBe(3)
+    expect($('tr').length).toBe(2)
+    expect($('table').length).toBe(0)
+    expect($('tbody').length).toBe(0)
+    expect($('tr + tr td').length).toBe(1)
+  })
+
+  it('裸 <td> / <col> 片段按各自的表格上下文解析', () => {
+    expect(loadHtml('<td>甲</td>')('td').length).toBe(1)
+    expect(loadHtml('<col span="2">')('col').length).toBe(1)
+  })
+
+  it('整页与 <table> 片段原样：tbody 仍由解析器补齐', () => {
+    const $ = loadHtml('<html><body><table><tr><td>甲</td></tr></table></body></html>')
+    expect($('table').length).toBe(1)
+    expect($('tbody').length).toBe(1)
+    expect($('td').length).toBe(1)
   })
 })

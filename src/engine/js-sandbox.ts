@@ -25,6 +25,9 @@ export interface JsHost {
   resultHost?: import('./host-object.js').ResponseHost
   /** 以宿主 Map 绑定 result（登录按钮动作读 result.get(...)；与 resultHost 互斥） */
   resultMap?: Record<string, string>
+  /** 以**活节点**绑定 result（条目在原文档里的定位）：脚本可做 parent()/children()/elementSiblingIndex()
+   *  等节点导航（矩阵 `h-jsoup-live-node-navigation`）。三档绑定与 resultHost/resultMap 互斥。 */
+  resultLive?: { docHtml: string; path: number[]; html: string }
   /** 上一段结果所在的路径：list → 元素集合（forEach/length/下标），value → 仍是字符串对象 */
   resultCtx?: 'list' | 'value'
   baseUrl: string
@@ -419,7 +422,9 @@ ${asyncMountSource()}
     ? materialize(d.resultHost)
     : d.resultMap !== null && d.resultMap !== undefined
       ? materialize({ __host: 'map', entries: d.resultMap })
-      : d.resultJson
+      : d.resultLive !== null && d.resultLive !== undefined
+    ? g.__mkElemLive__(d.resultLive)
+    : d.resultJson
     // JSON 页/条目：result 按解析后的对象绑定（字段访问形态）
     ? (function () { try { return JSON.parse(d.resultJson) } catch (e) { return d.result } })()
     : (d.resultKind === 'nodes' && d.resultCtx === 'list')
@@ -430,7 +435,8 @@ ${asyncMountSource()}
         : d.result
   // 函数体形态（代码里有顶层 return/await）的 result 首参取的是 __d__.result 原始串；loginCheckJs
   // 的 result 是响应对象，两种形态必须同值——故把原始串换回物化后的 host（脚本形态本来就看 g.result）。
-  if ((d.resultHost !== null && d.resultHost !== undefined) || (d.resultMap !== null && d.resultMap !== undefined)) d.result = g.result
+  if ((d.resultHost !== null && d.resultHost !== undefined) || (d.resultMap !== null && d.resultMap !== undefined)
+    || (d.resultLive !== null && d.resultLive !== undefined)) d.result = g.result
   // book/chapter 是服务层按面注入的**镜像**，这里补齐脚本要调的方法面（setType/getVariable 等）：
   // type 落回镜像自身字段（本次调用内可读，落库不在本层职责）；variable 用镜像自带的局部表，
   // 不与源级变量表混用——book 级与 source 级是两个存储，合并会把用户级开关串味。本仓没有 Book 级
@@ -518,6 +524,7 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
     result: pageRaw, resultKind: host.resultKind ?? '', resultJson,
     resultHost: host.resultHost ?? null,
     resultMap: host.resultMap ?? null,
+    resultLive: host.resultLive ?? null,
     resultCtx: host.resultCtx ?? 'value',
     key: host.key ?? '', page: host.page ?? 1, header: host.header ?? '{}',
     syncAjax,

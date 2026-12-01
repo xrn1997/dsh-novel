@@ -1167,3 +1167,11 @@ describe('worker RPC 死线派生', () => {
     expect(src).toMatch(/rpcDeadlineMs/)   // 经 workerData 传入
   })
 })
+
+describe('元素桥的表格作用域片段', () => {
+  it('result 是裸 <tr> 片段时 select("td") 仍能选中（条目片段不再整片丢）', async () => {
+    const v = await run('result.select("td").eq(1).text()',
+      hostOf({ result: '<tr><td>甲</td><td>乙</td></tr>', resultKind: 'nodes' }))
+    expect(v.value).toEqual({ kind: 'value', text: '乙' })
+  })
+})

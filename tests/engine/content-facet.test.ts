@@ -4,6 +4,7 @@ import { splitLiteral, isLiteralForm } from '../../src/engine/literal.js'
 import { parseRule } from '../../src/engine/parse.js'
 import { applyReplaces } from '../../src/engine/replace.js'
 import { UnsupportedRuleError } from '../../src/engine/errors.js'
+import { loadHtml, nodePathOf } from '../../src/engine/dom.js'
 import { pick } from '../support/fixture.js'
 
 // 正文链路分类的引擎钉子：
@@ -388,5 +389,62 @@ describe('runtime JSON mode', () => {
       json: { data: [] },
     }, 'search')
     expect(v).toEqual({ kind: 'value', text: 'X' })
+  })
+})
+
+describe('表格作用域的条目片段（裸 <tr> / <td> / <tbody>）', () => {
+  // 条目在求值时是脱离文档的 outerHTML 片段。表格作用域标签（tr/td/th/…）在 body 上下文里会被解析器
+  // 直接丢掉（parse5 的 foster 行为），于是 `td@text` 这类字段规则恒空命中——发现面整页 0 本、搜索面
+  // 作者列静默为空。判据：片段按它天然所在的表格上下文解析，且包装节点不进入选择集。
+  const ROW = '<tr><td><a href="/b/1">甲</a></td><td>乙</td><td>丙</td></tr>'
+
+  it('裸 <tr> 条目片段里的 td 可被选中（不再是空命中）', async () => {
+    const v = await evaluate('td@text', { html: ROW }, 'search')
+    expect(v).toEqual({ kind: 'list', items: ['甲', '乙', '丙'] })
+  })
+
+  it('裸 <td> 条目片段同样按表格作用域解析', async () => {
+    const v = await evaluate('tag.a@text', { html: '<td><a href="/b/1">甲</a></td>' }, 'search')
+    expect(v).toEqual({ kind: 'value', text: '甲' })
+  })
+
+  it('裸 <tbody> 条目片段里的 tr 可被选中', async () => {
+    const v = await evaluate('tr@tag.td@text', { html: '<tbody><tr><td>甲</td></tr></tbody>' }, 'toc')
+    expect(v).toEqual({ kind: 'value', text: '甲' })
+  })
+
+  it('包装节点不进选择集：tbody / table 不会在裸 <tr> 片段上出伪命中', async () => {
+    expect((await evaluate('tbody@tag.tr@text', { html: ROW }, 'search')).kind).toBe('miss')
+    expect((await evaluate('table@text', { html: ROW }, 'search')).kind).toBe('miss')
+  })
+
+  it('真表格页面的结构不受影响（table 仍是 table，td 照常选）', async () => {
+    const page = '<table class="mytable"><tbody><tr><td>甲</td></tr></tbody></table>'
+    expect(await evaluate('class.mytable@tag.tbody@tag.tr@tag.td@text', { html: page }, 'search'))
+      .toEqual({ kind: 'value', text: '甲' })
+  })
+})
+
+describe('活节点上下文（条目在原文档里的位置）', () => {
+  // 条目在求值时是脱离文档的片段，父与兄弟只能回原文档找：`live` = 那一页原文 + 节点路径。
+  const doc = '<html><body><div class="row"><div class="cov"><img src="/c/1.jpg"></div>'
+    + '<div class="info"><a href="/b/1">书名</a></div></div></body></html>'
+  const listHtml = '<div class="info"><a href="/b/1">书名</a></div>'
+
+  it('parent() / elementSiblingIndex() / children() 能回原文档取到兄弟封面', async () => {
+    const $ = loadHtml(doc)
+    const node = $('div.info').get(0)
+    if (node === undefined) throw new Error('夹具应有 .info')
+    const rule = '@js:(function(){var p=result.parent();var i=result.elementSiblingIndex();'
+      + 'var img=p.children().get(i-1).select("img").first();return String(img.attr("src"))})()'
+    const v = await evaluate(rule, {
+      html: listHtml, baseUrl: 'https://a.com', live: { docHtml: doc, path: nodePathOf(node) },
+    }, 'search')
+    expect(v).toEqual({ kind: 'value', text: '/c/1.jpg' })
+  })
+
+  it('没有活节点定位时导航如实抛错，不返回空（静默空集会被当成「页面上没有」）', async () => {
+    await expect(evaluate('@js:result.parent()', { html: listHtml, baseUrl: 'https://a.com' }, 'search'))
+      .rejects.toThrow(/活节点上下文/)
   })
 })

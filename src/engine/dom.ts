@@ -1,10 +1,88 @@
 import * as cheerio from 'cheerio'
 import type { Cheerio } from 'cheerio'
-import { isTag, isText } from 'domhandler'
-import type { AnyNode } from 'domhandler'
+import { hasChildren, isDocument, isTag, isText } from 'domhandler'
+import type { AnyNode, Element } from 'domhandler'
+
+/**
+ * 表格作用域片段的天然上下文。条目（书源列表规则命中的一行）在求值时是**脱离文档的 outerHTML
+ * 片段**：`<tr>`/`<td>`/`<tbody>` 这类标签只允许出现在表格内部，body 上下文解析会按 HTML 规范把它们
+ * 整片丢掉（parse5 的 foster 行为），于是 `td@text` 这类字段规则恒空命中——发现面整页 0 本、搜索面
+ * 作者列静默为空。对策：按最小表格上下文包一层再解析，解析完把包装壳摘掉——包装节点**不进选择集**
+ * （否则 `tbody@tr` 这类规则会出真页面上不存在的伪命中）。
+ *
+ * 手感与边界：只认**开头的第一个标签**（前导空白与注释不计），整页（`<html>`/`<!doctype>`）与
+ * `<table>` 片段都不在此列；片段里若前置裸文本再跟表格标签，按非表格片段处理（宁可维持旧口径，
+ * 不替调用方猜它的上下文）。
+ */
+const TABLE_FRAGMENT_CONTEXT: Readonly<Record<string, { open: string; close: string; host: string }>> = {
+  tr: { open: '<table><tbody>', close: '</tbody></table>', host: 'table > tbody' },
+  td: { open: '<table><tbody><tr>', close: '</tr></tbody></table>', host: 'table > tbody > tr' },
+  th: { open: '<table><tbody><tr>', close: '</tr></tbody></table>', host: 'table > tbody > tr' },
+  tbody: { open: '<table>', close: '</table>', host: 'table' },
+  thead: { open: '<table>', close: '</table>', host: 'table' },
+  tfoot: { open: '<table>', close: '</table>', host: 'table' },
+  caption: { open: '<table>', close: '</table>', host: 'table' },
+  colgroup: { open: '<table>', close: '</table>', host: 'table' },
+  col: { open: '<table><colgroup>', close: '</colgroup></table>', host: 'table > colgroup' },
+}
+
+/** 片段开头第一个标签名的表格作用域上下文；不是表格标签开头就给 null（整页 / 普通片段原样解析）。 */
+function tableFragmentContextOf(html: string): { open: string; close: string; host: string } | null {
+  const m = /^\s*(?:<!--[\s\S]*?-->\s*)*<([a-zA-Z][\w-]*)/.exec(html)
+  if (m === null) return null
+  const tag = m[1]?.toLowerCase()
+  if (tag === undefined) return null
+  return TABLE_FRAGMENT_CONTEXT[tag] ?? null
+}
 
 export function loadHtml(html: string): cheerio.CheerioAPI {
-  return cheerio.load(html)
+  const scope = tableFragmentContextOf(html)
+  if (scope === null) return cheerio.load(html)
+  const $ = cheerio.load(scope.open + html + scope.close)
+  const host = $(scope.host).get(0) as Element | undefined
+  const root = $.root().get(0)
+  if (host === undefined || root === undefined) return $
+  // 摘壳：把包装壳的孩子提成文档根的孩子，并重连 parent / prev / next（`tr + tr` 这类兄弟选择器
+  // 靠 prev/next 走，只换 children 会让它们静默错位）。壳本身从此不在任何选择路径上。
+  const kids = host.children.slice()
+  for (const [i, kid] of kids.entries()) {
+    kid.parent = root
+    kid.prev = i === 0 ? null : (kids[i - 1] ?? null)
+    kid.next = i === kids.length - 1 ? null : (kids[i + 1] ?? null)
+  }
+  root.children = kids
+  return $
+}
+
+/**
+ * 节点在整篇文档里的**路径**（从 Document 的 children 起逐层取下标）。活节点导航靠它把「文档 + 位置」
+ * 带过沙箱边界：条目在求值时会变成脱离文档的片段，父与兄弟只能回到原文档里找。节点已脱链时给空数组
+ * （调用方按「没有活节点位置」处理，不猜一个假路径）。
+ */
+export function nodePathOf(node: AnyNode): number[] {
+  const path: number[] = []
+  let cur: AnyNode = node
+  while (!isDocument(cur)) {
+    const parent = cur.parent
+    if (parent === null) return []
+    const kids: AnyNode[] = parent.children
+    const idx = kids.indexOf(cur)
+    if (idx < 0) return []
+    path.unshift(idx)
+    cur = parent
+  }
+  return path
+}
+
+/** 路径 → 节点（`nodePathOf` 的逆）：路径任一段越界或指到非容器节点即 null，不返回近似节点。 */
+export function nodeAtPath($: cheerio.CheerioAPI, path: readonly number[]): AnyNode | null {
+  let cur: AnyNode | undefined = $.root().get(0)
+  for (const i of path) {
+    if (cur === undefined || !hasChildren(cur)) return null
+    cur = cur.children[i]
+    if (cur === undefined) return null
+  }
+  return cur ?? null
 }
 
 /** 文本清洗：全角空格（U+3000）→ 半角空格、连续空白折叠为单空格、去首尾空白 */

@@ -39,7 +39,8 @@ function scopeOf(): (code: string) => unknown {
 
 describe('元素面的 op 名册与沙箱侧 wrapper 同源', () => {
   it('wrapper 片段里出现的 elemOps op 名恰好就是名册', () => {
-    const names = [...elemWrapperSource().matchAll(/elemOps\(\s*'([^']+)'/g)].map((m) => must(m[1], 'op 名'))
+    // 导航族经 `navOp('parent')` 这类字面量出口，另一个只收变量的转发壳不进这名单——两个字面量口都要对表。
+    const names = [...elemWrapperSource().matchAll(/(?:elemOps|navOp)\(\s*'([^']+)'/g)].map((m) => must(m[1], 'op 名'))
     expect([...new Set(names)].sort(), 'wrapper 里多写/漏写 op 名 = 名册与片段各一份').toEqual([...ELEM_OPS].sort())
   })
 

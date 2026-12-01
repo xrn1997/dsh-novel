@@ -270,7 +270,7 @@ export class OnlineReading {
       const listV = await subEval(listRule, { html: page.body, json: page.json, baseUrl: page.url }, 'toc', 'list')
       const out: ChapterEntry[] = []
       let fellBack = 0
-      for (const ctx of itemContextsOf(listV, page.url)) {
+      for (const ctx of itemContextsOf(listV, page.url, page.body)) {
         const name = firstValue(await subEval(ruleChapterName, ctx, 'toc', 'value'), 'toc')
         // 章地址是 URL 位（多命中取首项，理由单点在 bridge.urlFieldOf，矩阵行 `b-url-value-first-item`）
         const href = await urlFieldOf(subEval, ruleChapterUrl, ctx, 'toc')
