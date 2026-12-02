@@ -1,5 +1,5 @@
 import { ROUTES } from '../../shared/wire.js'
-import type { ShelfEntry } from '../../shared/wire.js'
+import type { ListenState, ShelfEntry } from '../../shared/wire.js'
 import type { ShelfFilterKey } from './shelf-view-model.js'
 import { createStore } from '../app/store.js'
 
@@ -109,6 +109,22 @@ export function patchPanelShelfProgress(bookKey: string, chapterIndex: number, o
   if (book === undefined) return
   const next = [...books]
   next[index] = { ...book, progress: { chapterIndex, offsetRatio, updatedAt: Date.now() } }
+  panelShelf.set({ books: next })
+}
+
+/**
+ * 听书写成功后的面板期回写：与 `patchPanelShelfProgress` 同一条理由、同一半径。
+ * 不补这一笔，`listen` 就停在面板挂载那一刻——摸鱼待机卡读它当「本书存档」，会拿旧语速 / 引擎
+ * 显示，而点击起播由服务端存档决定，屏上与出声对不上。
+ */
+export function patchPanelShelfListen(bookKey: string, listen: ListenState): void {
+  const { books } = panelShelf.get()
+  if (books === null) return
+  const index = books.findIndex((b) => b.bookKey === bookKey)
+  const book = books[index]
+  if (book === undefined) return
+  const next = [...books]
+  next[index] = { ...book, listen }
   panelShelf.set({ books: next })
 }
 

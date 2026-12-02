@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  ensurePanelShelf, loadPanelShelf, markPanelShelfLanded, panelShelf, patchPanelShelfProgress, readPanelShelf,
-  removePanelShelfBooks, resetPanelShelf, setPanelShelfFilter, setPanelShelfKeyword,
+  ensurePanelShelf, loadPanelShelf, markPanelShelfLanded, panelShelf, patchPanelShelfListen, patchPanelShelfProgress,
+  readPanelShelf, removePanelShelfBooks, resetPanelShelf, setPanelShelfFilter, setPanelShelfKeyword,
 } from '../../../src/client/shelf/panel-shelf.js'
 import type { ShelfEntry } from '../../../src/shared/wire.js'
 import { pick } from '../../support/fixture.js'
@@ -44,6 +44,21 @@ describe('panelShelf（面板期书架投影）', () => {
     expect([...panelShelf.get().landed]).toEqual(['k1', 'k2'])
 
     patchPanelShelfProgress('missing', 3, 0)       // 不在列表里：no-op
+    expect(panelShelf.get().books?.map((b) => b.bookKey)).toEqual(['k1', 'k2'])
+  })
+
+  it('patchPanelShelfListen：听书细节落盘后同一份投影跟着走（待机卡初值读它）；不在列表里或还没取过书架就不动', async () => {
+    const listen = { chapterIndex: 4, paragraphIndex: 2, engineId: 'builtin:baidu', voice: null, rate: 1.5, volume: 0.7 }
+    patchPanelShelfListen('k1', listen)            // 还没取过书架：no-op
+    expect(panelShelf.get().books).toBeNull()
+
+    await loadPanelShelf(deps(async () => [entry('k1'), entry('k2')]))
+    patchPanelShelfListen('k1', listen)
+    expect(panelShelf.get().books?.find((b) => b.bookKey === 'k1')?.listen).toEqual(listen)
+    // 只改这一本：别的书的听书存档一格不动
+    expect(panelShelf.get().books?.find((b) => b.bookKey === 'k2')?.listen).toBeUndefined()
+
+    patchPanelShelfListen('missing', listen)       // 不在列表里：no-op
     expect(panelShelf.get().books?.map((b) => b.bookKey)).toEqual(['k1', 'k2'])
   })
 

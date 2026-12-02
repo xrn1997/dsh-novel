@@ -22,6 +22,7 @@ import { deriveMoyuEscState, EscStopSequence, MoyuStage, escLayerOf } from '../.
 import { moyuMenuPlacementOf, moyuPointMenuPlacementOf } from '../../../src/client/moyu/views/moyu-menu.js'
 import type { MoyuStageProps } from '../../../src/client/moyu/views/MoyuStage.js'
 import type { ChapterContent } from '../../../src/shared/wire.js'
+import { must, pick } from '../../support/fixture.js'
 
 const chapters: ChapterContent[] = [
   { kind: 'text', text: '第一段正文。\n第二段正文，这里是一句足够长的叙事描写内容。' },
@@ -108,6 +109,13 @@ function setup(over: {
   return { ...view, props, requestJump, retry, toggle, exitToShelf, onOpenExport, onListen, onClose, onNavigate, onTtsError }
 }
 
+/** 听书控制器与设置卡都收在坞的听书格弹层里：先点开那一格。 */
+function openListenDock(view: ReturnType<typeof setup>): void {
+  const cell = view.container.querySelector<HTMLElement>('[data-composer-stat="listen"]')
+  if (cell === null) throw new Error('missing listen dock cell')
+  fireEvent.click(cell)
+}
+
 beforeEach(() => {
   resetTtsPlayerForTests()
   resetMoyuRevealForTests()
@@ -123,7 +131,7 @@ afterEach(() => {
 })
 
 describe('MoyuStage', () => {
-  it('renders the disguised workspace, keeps stats dock outside the card, and advances chapters via tail button & arrow keys', () => {
+  it('renders the disguised workspace, keeps the status dock outside the card, and advances chapters via tail button & arrow keys', () => {
     const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
     expect(view.container.querySelector('.novel-moyu-stage')).not.toBeNull()
     expect(screen.getAllByText('测试书名').length).toBeGreaterThan(0)
@@ -259,6 +267,27 @@ describe('MoyuStage', () => {
     expect(narrow.maxWidth).toBe(252)
     expect((narrow.left ?? 0) + (narrow.maxWidth ?? 0)).toBeLessThanOrEqual(360 - 8)
     expect(narrow.bottom).toBe(692)
+
+    // 居中对齐（状态坞四格弹层）：按触发钮中轴居中，并夹进视口左右边距
+    const centered = moyuMenuPlacementOf(
+      { left: 500, right: 560, top: 700, bottom: 722 },
+      { width: 1280, height: 900 },
+      'above',
+      'center',
+      300,
+    )
+    expect(centered.left).toBe(380)
+    expect(centered.maxWidth).toBe(360)
+    expect(centered.bottom).toBe(204)
+
+    const centeredLeftEdge = moyuMenuPlacementOf(
+      { left: 12, right: 60, top: 700, bottom: 722 },
+      { width: 375, height: 700 },
+      'above',
+      'center',
+      308,
+    )
+    expect(centeredLeftEdge.left).toBe(8)
 
     // 没有窗口可量（静态渲染）：只按锚点左缘摆，不写夹宽
     expect(moyuMenuPlacementOf({ left: 40, right: 72, top: 0, bottom: 20 }, { width: 0, height: 0 }, 'below'))
@@ -573,6 +602,7 @@ describe('MoyuStage', () => {
     })
     expect(view.requestJump).toHaveBeenCalledWith(1)
     view.requestJump.mockClear()
+    openListenDock(view)
     fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' }))
     expect(view.requestJump).toHaveBeenCalledWith(1)
   })
@@ -611,11 +641,12 @@ describe('MoyuStage', () => {
     expect(view.requestJump).not.toHaveBeenCalled()
 
     // 显式定位 = 重新接上：跳到正在念的第 4 章
+    openListenDock(view)
     fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' }))
     expect(view.requestJump).toHaveBeenLastCalledWith(3)
   })
 
-  it('听书控制器收进模式行：只有控制钮与只读进度线，没有预览、读数与可拖滑杆', () => {
+  it('听书控制器收进状态坞：坞面只留段读数，弹层无多余进度条且支持原地设置', () => {
     ttsPlayer.set({
       active: true,
       bookKey: 'k1',
@@ -627,64 +658,61 @@ describe('MoyuStage', () => {
       rate: 1,
       paragraphText: '第二段正文。',
     })
-    // 不挂宿主发射服务：控制器仍要在（这不是 entryReady 的子面）
-    const view = setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true } })
+    // 不挂宿主发射服务：听书格与控制弹层仍要在（这不是 entryReady 的子面）
+    const view = setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true, paragraphIndex: 1 } })
     // 独立播放器退场：没有 dock、没有可拖滑杆
     expect(view.container.querySelector('.novel-moyu-queue-dock')).toBeNull()
     expect(view.container.querySelector('.novel-tts-range')).toBeNull()
-    // 控制器在模式行里：8 枚钮 + 一条只读进度线
-    const row = view.container.querySelector('.novel-moyu-workspace-row')
-    expect(row).not.toBeNull()
-    expect(row?.querySelectorAll('.novel-moyu-listen-btn')).toHaveLength(8)
-    const line = row?.querySelector('[role="progressbar"]')
-    expect(line).not.toBeNull()
-    expect(line?.getAttribute('aria-label')).toBe('章内进度')
-    expect(line?.getAttribute('aria-valuetext')).toBe('第 2 / 3 段')
-    expect(line?.querySelector('i')?.getAttribute('style')).toContain('33.3')
-    // 当前句与段读数不常显（悬停与读屏仍从 title / aria-valuetext 拿得到）
-    expect(row?.textContent).not.toContain('第二段正文。')
-    expect(row?.textContent).not.toContain('第 2 / 3 段')
-    // 设置卡仍从控制组展开
+    // 坞面：听书格显示来自播放层的段读数，控制器不占芯片行
+    const listenCell = view.container.querySelector('[data-composer-stat="listen"]')
+    expect(listenCell?.textContent).toBe('2/3·1x')
+    // 没停就不画错误点（错误点只表示「因连败停了」）
+    expect(listenCell?.querySelector('.novel-moyu-listen-dot.is-halted')).toBeNull()
+    expect(view.container.querySelector('.novel-moyu-workspace-row')).toBeNull()
+    // 点开听书格：弹层不画多余的进度条与底栏，停止钮提升至主传输行（与暂停同行，2:1 分栏）+ 2×2 配置格
+    openListenDock(view)
+    const panel = view.container.querySelector('.novel-moyu-listen')
+    expect(panel?.querySelector('[role="progressbar"]')).toBeNull()
+    expect(panel?.querySelector('.novel-moyu-listen-line')).toBeNull()
+    expect(panel?.querySelector('.novel-moyu-listen-foot')).toBeNull()
+    expect(panel?.querySelectorAll('.novel-moyu-listen-btn')).toHaveLength(8)
+    const transport = panel?.querySelector('.novel-moyu-listen-transport')
+    expect(transport?.querySelectorAll('.novel-moyu-listen-btn')).toHaveLength(4)
+    expect(screen.getByRole('button', { name: '上一段' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '暂停' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '停止听书' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '下一段' })).toBeTruthy()
+    // 定时未定显示「定时」+「关闭」而不是「定时 定时」
+    expect(screen.getByRole('button', { name: /定时/ }).textContent).toBe('定时关闭')
+    // 当前句不常显：段读数由头行与状态坞提供
+    expect(panel?.textContent).not.toContain('第二段正文。')
+    // 设置卡原地切入弹层，按 Esc 先回控制卡，再按 Esc 关弹层。两发都从**层内元素**冒上来：
+    // 弹层面的 `closest('[role="dialog"]')` 守卫要让内层设置卡先认领第一发，直接从 document 派发会绕过它。
     fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
-    expect(view.container.querySelector('.novel-moyu-listen .novel-tts-panel')).not.toBeNull()
+    const settings = panel?.querySelector('.novel-tts-panel')
+    expect(settings).not.toBeNull()
+    expect(panel?.querySelector('.novel-moyu-listen-transport')).toBeNull()
+    fireEvent.keyDown(must(settings?.querySelector('.novel-tts-panel-close'), 'settings close button'), { key: 'Escape' })
+    expect(panel?.querySelector('.novel-tts-panel')).toBeNull()
+    expect(panel?.querySelector('.novel-moyu-listen-transport')).not.toBeNull()
+    fireEvent.keyDown(screen.getByRole('button', { name: '暂停' }), { key: 'Escape' })
+    expect(view.container.querySelector('.novel-moyu-listen')).toBeNull()
   })
 
-  it('设置卡锚在控制组：控制组是定位包含块，面板不会飞到舞台右缘', () => {
-    // .novel-tts-panel 是绝对定位，包含块取最近的 positioned 祖先。控制组曾经没写 position，
-    // 面板一路落到 .novel-moyu-composer-seat（整条输入座）的右缘，宽屏上向右偏出上百像素。
+  it('设置卡原地切入弹层：不向滚动容器外负向绝对定位（防真实浏览器裁切）', () => {
     expect(MOYU_CSS).toMatch(/\.novel-moyu-listen\s*\{[^}]*position:\s*relative/)
+    expect(MOYU_CSS).toMatch(/\.novel-moyu-listen\s+\.novel-tts-panel\s*\{[^}]*position:\s*static/)
+    expect(MOYU_CSS).not.toMatch(/\.novel-moyu-listen-line/)
     ttsPlayer.set({
       active: true, bookKey: 'k1', sourceId: 's1',
       chapterIndex: 0, paragraphIndex: 1, paragraphCount: 3, playing: true, rate: 1,
     })
-    const view = setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true } })
+    const view = setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true, paragraphIndex: 1 } })
+    openListenDock(view)
     fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
     const panel = view.container.querySelector('.novel-tts-panel')
     expect(panel?.parentElement?.classList.contains('novel-moyu-listen')).toBe(true)
-  })
-
-  it('听书时「回到底部」抬高一行，不压在控制器上', () => {
-    // jsdom 没有真实滚动尺寸：临时把滚动读数撑开，让「回到底部」真的浮出来。
-    const proto = HTMLElement.prototype
-    const scrollHeight = Object.getOwnPropertyDescriptor(proto, 'scrollHeight')
-    const clientHeight = Object.getOwnPropertyDescriptor(proto, 'clientHeight')
-    const restore = (key: 'scrollHeight' | 'clientHeight', descriptor: PropertyDescriptor | undefined): void => {
-      if (descriptor === undefined) Reflect.deleteProperty(proto, key)
-      else Object.defineProperty(proto, key, descriptor)
-    }
-    Object.defineProperty(proto, 'scrollHeight', { configurable: true, get: () => 1000 })
-    Object.defineProperty(proto, 'clientHeight', { configurable: true, get: () => 300 })
-    try {
-      const view = setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true } })
-      const slot = view.container.querySelector('.novel-moyu-to-bottom-slot')
-      expect(slot).not.toBeNull()
-      expect(slot?.classList.contains('is-listening')).toBe(true)
-      // 抬高由样式表定义；类名在、规则不在就等于没抬。
-      expect(MOYU_CSS).toMatch(/\.novel-moyu-to-bottom-slot\.is-listening\s*\{[^}]*bottom:\s*calc\(/)
-    } finally {
-      restore('scrollHeight', scrollHeight)
-      restore('clientHeight', clientHeight)
-    }
+    expect(panel?.parentElement?.classList.contains('is-settings')).toBe(true)
   })
 
   it('空章：不画进度线，控制组上方留一行中性提示', () => {
@@ -693,17 +721,23 @@ describe('MoyuStage', () => {
       chapterIndex: 0, paragraphIndex: 0, paragraphCount: 0, playing: false, rate: 1,
     })
     const view = setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true } })
+    openListenDock(view)
     expect(view.container.querySelector('[role="progressbar"]')).toBeNull()
     expect(screen.getByText('本章没有可朗读的段落')).toBeTruthy()
   })
 
-  it('连败暂停：控制组上方留一行失败提示，不静默', () => {
+  it('连败暂停：坞面留错误点并把停因写进标签，弹层里留一行失败提示，不静默', () => {
     ttsPlayer.set({
       active: true, bookKey: 'k1', sourceId: 's1',
       chapterIndex: 0, paragraphIndex: 1, paragraphCount: 3, playing: false, rate: 1,
       halt: { reason: 'consecutive-failures', failures: 2 },
     })
-    setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true } })
+    const view = setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true } })
+    // 弹层收起时也要看得出「停了」：听书格留一枚错误点，读屏标签带停因
+    const cell = must(view.container.querySelector<HTMLElement>('[data-composer-stat="listen"]'), 'listen cell')
+    expect(cell.querySelector('.novel-moyu-listen-dot.is-halted')).not.toBeNull()
+    expect(cell.getAttribute('aria-label')).toContain('播放已暂停（连续失败 2 段）')
+    openListenDock(view)
     expect(screen.getByText(/连续 2 段播放失败/)).toBeTruthy()
   })
 
@@ -758,6 +792,7 @@ describe('MoyuStage', () => {
       ],
     }
     const view = setup({ prefs: { moyuReveal: 'instant' }, readerState: { chapters: [rich, chapters[1] ?? null, chapters[2] ?? null] }, listenScope: { showing: true, active: true } })
+    openListenDock(view)
     expect(view.container.querySelectorAll('.novel-moyu-listen-btn')).toHaveLength(8)
     const card = screen.getByRole('button', { name: /asset\.png · 点击预览/ })
     expect(view.container.querySelector('img')).toBeNull()
@@ -895,6 +930,7 @@ describe('MoyuStage', () => {
     const skip = vi.spyOn(ttsPlayerModule, 'skipParagraph').mockRejectedValueOnce(failure)
     try {
       const view = setup({ listenScope: { showing: true, active: true } })
+      openListenDock(view)
       fireEvent.click(screen.getByRole('button', { name: '下一段' }))
       await waitFor(() => expect(view.onTtsError).toHaveBeenCalledWith(failure))
     } finally {
@@ -1254,12 +1290,276 @@ describe('MoyuStage', () => {
     expect(view.container.querySelectorAll('.novel-moyu-traj-span[data-search-match="false"]')).toHaveLength(3)
   })
 
-  it('shows host-dimension stats pills and fake-clock message times', () => {
-    setup({ prefs: { moyuReveal: 'instant' } })
-    expect(screen.getByText(/tok\/s/)).toBeTruthy()
-    expect(screen.getByText(/缓存命中 \d+%/)).toBeTruthy()
+  it('状态坞四格是真读数：章进度 / 本章剩余 / 全书进度 / 听书格', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    const cells = view.container.querySelectorAll('.novel-moyu-composer-dock [data-composer-stat]')
+    expect(cells).toHaveLength(4)
+    expect(screen.getByText('1/3')).toBeTruthy()
+    // 本章 28 字 / 300 字每分钟 → 最少报 1 分钟；副读数是整章篇幅
+    expect(screen.getByText('剩 1 分钟')).toBeTruthy()
+    expect(screen.getByText('28 字')).toBeTruthy()
+    expect(view.container.querySelector('[data-composer-stat="progress"]')?.textContent).toMatch(/^\d+%/)
+    // 听书未开：只有图标，不占数字位
+    expect(view.container.querySelector('[data-composer-stat="listen"]')?.textContent).toBe('')
     expect(screen.getByText('用量 ~18 tok')).toBeTruthy()
     expect(screen.getAllByText('09:30').length).toBeGreaterThan(0)
+  })
+
+  it('状态坞四格各自点开弹层：章节目录 / 本章明细 / 阅读统计 / 听书起播', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    const openCell = (stat: string): void => {
+      const cell = view.container.querySelector<HTMLElement>(`[data-composer-stat="${stat}"]`)
+      if (cell === null) throw new Error(`missing dock cell ${stat}`)
+      fireEvent.click(cell)
+    }
+    openCell('chapter')
+    expect(screen.getByText('章节目录')).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+
+    openCell('chapter-remaining')
+    expect(screen.getByText('预计总耗时')).toBeTruthy()
+    expect(screen.getByText('当前定位')).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+
+    openCell('progress')
+    expect(screen.getByText('阅读统计')).toBeTruthy()
+    expect(screen.getByText('当前位置')).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+
+    openCell('listen')
+    const playBtn = screen.getByRole<HTMLButtonElement>('button', { name: '开始朗读' })
+    expect(playBtn).toBeTruthy()
+    expect(playBtn.disabled).toBe(false)
+    // 待机态无进度条、无灰掉的在听传输/停止钮；语速/定时/起播定位/设置全部可点
+    expect(view.container.querySelector('[role="progressbar"]')).toBeNull()
+    expect(screen.queryByRole('button', { name: '上一段' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '下一段' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '停止听书' })).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /语速/ }).disabled).toBe(false)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /定时/ }).disabled).toBe(false)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /起播定位/ }).disabled).toBe(false)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '听书设置' }).disabled).toBe(false)
+
+    // dialog 外点关闭要求按下+抬起都在弹层外：从弹层内拖出到 body 不关闭
+    const listenCard = must(view.container.querySelector('.novel-moyu-listen'), 'listen card')
+    fireEvent.mouseDown(listenCard)
+    fireEvent.mouseUp(document.body)
+    expect(view.container.querySelector('.novel-moyu-listen')).not.toBeNull()
+    // 反向也不关闭：在弹层外按下、拉回弹层内松手（拖选正文路过弹层的另一半）
+    fireEvent.mouseDown(document.body)
+    fireEvent.mouseUp(listenCard)
+    expect(view.container.querySelector('.novel-moyu-listen')).not.toBeNull()
+    // 双侧都在外才关闭
+    fireEvent.mouseDown(document.body)
+    fireEvent.mouseUp(document.body)
+    expect(view.container.querySelector('.novel-moyu-listen')).toBeNull()
+  })
+
+
+  it('轮尾「朗读本章」按当前阅读位置起播，不消费控制卡预选的起播定位', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    openListenDock(view)
+    fireEvent.click(screen.getByRole('button', { name: /语速/ }))
+    // 起播定位切到「本章开头」——控制卡会据此生成 target
+    fireEvent.click(screen.getByRole('button', { name: /起播定位/ }))
+    expect(screen.getByRole('button', { name: /起播定位/ }).textContent).toContain('本章开头')
+    // 收起弹层，点轮尾的一键听书：播放参数带出，但快捷入口不替用户跳去卡里预选的起点
+    fireEvent.click(must(view.container.querySelector<HTMLElement>('[data-composer-stat="listen"]'), 'listen cell'))
+    fireEvent.click(screen.getByRole('button', { name: '朗读本章' }))
+    expect(view.onListen).toHaveBeenCalledWith({ rate: 1.25 })
+  })
+
+  it('开启朗读前即可预配语速、定时、起播定位与设置，不触碰他书在播会话并在起播时带出', () => {
+    // 另一本书 other-book 正在播放，调当前书的待机配置绝不能污染他书会话
+    ttsPlayer.set({
+      active: true,
+      bookKey: 'other-book',
+      sourceId: 's1',
+      chapterIndex: 0,
+      paragraphIndex: 1,
+      paragraphCount: 4,
+      playing: true,
+      rate: 1.25,
+      volume: 0.9,
+      timerChoice: 60,
+    })
+    const view = setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: false, active: false } })
+    openListenDock(view)
+
+    // 1. 调语速、定时、起播定位
+    fireEvent.click(screen.getByRole('button', { name: /语速/ }))
+    expect(screen.getByRole('button', { name: /语速/ }).textContent).toContain('1.25x')
+    fireEvent.click(screen.getByRole('button', { name: /定时/ }))
+    expect(screen.getByRole('button', { name: /定时/ }).textContent).toContain('15 分')
+    fireEvent.click(screen.getByRole('button', { name: /起播定位/ }))
+    expect(screen.getByRole('button', { name: /起播定位/ }).textContent).toContain('本章开头')
+
+    // 2. 待机进入设置卡片：可调音量、起播章并按 Esc 退回控制卡
+    fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
+    expect(view.container.querySelector('.novel-tts-panel')).not.toBeNull()
+    const volumeSlider = screen.getByLabelText<HTMLInputElement>('音量')
+    fireEvent.change(volumeSlider, { target: { value: '0.6' } })
+    const startChapterSelect = screen.getByLabelText<HTMLSelectElement>('起播章')
+    fireEvent.change(startChapterSelect, { target: { value: '1' } })
+
+    // 确认他书会话完全未被改写
+    expect(ttsPlayer.get()).toMatchObject({
+      bookKey: 'other-book',
+      rate: 1.25,
+      volume: 0.9,
+      timerChoice: 60,
+    })
+
+    // Esc 退回控制卡，能看到预设的起播章「第 2 章」（从层内元素派发：经弹层面的 dialog 守卫让内层认领）
+    fireEvent.keyDown(volumeSlider, { key: 'Escape' })
+    expect(view.container.querySelector('.novel-tts-panel')).toBeNull()
+    expect(screen.getByRole('button', { name: /起播定位/ }).textContent).toContain('第 2 章')
+
+    // 3. 点击开始朗读：把预配参数与目标一起交出
+    fireEvent.click(screen.getByRole('button', { name: '开始朗读' }))
+    expect(view.onListen).toHaveBeenCalledWith({
+      rate: 1.25,
+      volume: 0.6,
+      timerChoice: 15,
+      target: { chapterIndex: 1, paragraphIndex: 0 },
+    })
+  })
+
+
+  it('轮尾一键听书按三态切换：待机「朗读本章」、在播「暂停朗读」、暂停「继续朗读」', () => {
+    const idle = setup({ prefs: { moyuReveal: 'instant' } })
+    fireEvent.click(screen.getByRole('button', { name: '朗读本章' }))
+    expect(idle.onListen).toHaveBeenCalledTimes(1)
+    idle.unmount()
+
+    ttsPlayer.set({
+      active: true, bookKey: 'k1', sourceId: 's1',
+      chapterIndex: 0, paragraphIndex: 0, paragraphCount: 2, playing: true, rate: 1,
+    })
+    const playing = setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true, busy: true } })
+    expect(screen.getByRole('button', { name: '暂停朗读' })).toBeTruthy()
+    playing.unmount()
+
+    const resumeSpy = vi.spyOn(ttsPlayerModule, 'resumeListening').mockImplementation(() => {})
+    try {
+      ttsPlayer.set({
+        active: true, bookKey: 'k1', sourceId: 's1',
+        chapterIndex: 0, paragraphIndex: 0, paragraphCount: 2, playing: false, loading: false, rate: 1,
+      })
+      setup({ prefs: { moyuReveal: 'instant' }, listenScope: { showing: true, active: true, busy: false } })
+      fireEvent.click(screen.getByRole('button', { name: '继续朗读' }))
+      expect(resumeSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      resumeSpy.mockRestore()
+    }
+  })
+
+  it('章节目录弹层：按章名与章号过滤、空态提示、关闭清空过滤、支持键盘上下选与跳转', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    const chapterCell = must(view.container.querySelector<HTMLElement>('[data-composer-stat="chapter"]'), 'chapter cell')
+    fireEvent.click(chapterCell)
+    const search = screen.getByRole<HTMLInputElement>('searchbox', { name: '搜索章节…' })
+    // 没输入也支持章号检索
+    fireEvent.change(search, { target: { value: '2' } })
+    expect(screen.getByRole('option', { name: /第2章/ })).toBeTruthy()
+    expect(screen.queryByRole('option', { name: /第1章/ })).toBeNull()
+    // 无匹配给空态
+    fireEvent.change(search, { target: { value: '不存在的章' } })
+    expect(screen.getByText('没有匹配项')).toBeTruthy()
+    // 关后重开过滤词已清空
+    fireEvent.keyDown(search, { key: 'Escape' })
+    fireEvent.click(chapterCell)
+    expect(screen.getByRole<HTMLInputElement>('searchbox', { name: '搜索章节…' }).value).toBe('')
+    // 方向键 + 回车跳章
+    const search2 = screen.getByRole('searchbox', { name: '搜索章节…' })
+    fireEvent.keyDown(search2, { key: 'ArrowDown' })
+    fireEvent.keyDown(search2, { key: 'Enter' })
+    expect(view.requestJump).toHaveBeenCalledWith(1)
+
+    // 行上按回车＝跳**焦点那一行**：Tab 走到第 3 章就该去第 3 章，不认仍在当前章的激活行
+    view.requestJump.mockClear()
+    fireEvent.click(chapterCell)
+    const rows = [...view.container.querySelectorAll<HTMLElement>('.novel-moyu-dock-item')]
+    fireEvent.keyDown(pick(rows, 2), { key: 'Enter' })
+    expect(view.requestJump).toHaveBeenCalledWith(2)
+
+    // 行上 ↑↓ 与搜索框同一套游标：焦点跟着高亮走，回车跳的就是高亮那一行
+    view.requestJump.mockClear()
+    fireEvent.click(chapterCell)
+    const focusRows = [...view.container.querySelectorAll<HTMLElement>('.novel-moyu-dock-item')]
+    pick(focusRows, 0).focus()
+    fireEvent.keyDown(pick(focusRows, 0), { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(pick(focusRows, 1))
+    fireEvent.keyDown(pick(focusRows, 1), { key: 'Enter' })
+    expect(view.requestJump).toHaveBeenCalledWith(1)
+  })
+
+  it('空目录 / 无正文 / 不足 3 章样本不伪造读数', () => {
+    const emptyBook = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: { toc: null, chapters: [null], currentChapter: 0 },
+    })
+    expect(must(emptyBook.container.querySelector('[data-composer-stat="chapter"]'), 'empty chapter cell').textContent).toBe('—')
+    expect(must(emptyBook.container.querySelector('[data-composer-stat="chapter-remaining"]'), 'empty remaining cell').textContent).toBe('—')
+    expect(must(emptyBook.container.querySelector('[data-composer-stat="progress"]'), 'empty progress cell').textContent).toBe('—')
+    expect(emptyBook.container.textContent).not.toContain('1/0')
+    expect(emptyBook.container.textContent).not.toContain('本章已读完')
+    fireEvent.click(must(emptyBook.container.querySelector<HTMLElement>('[data-composer-stat="chapter-remaining"]'), 'empty remaining cell'))
+    expect(emptyBook.container.querySelector('.novel-moyu-dock-panel')?.textContent).not.toContain('1/1 段')
+    // 目录没取到 ≠ 搜不到：目录弹层说「加载中」，脚注不摆「全书 0 章」
+    fireEvent.click(must(emptyBook.container.querySelector<HTMLElement>('[data-composer-stat="chapter"]'), 'empty chapter cell'))
+    const chapterPanel = must(emptyBook.container.querySelector<HTMLElement>('.novel-moyu-dock-chapters'), 'chapter panel')
+    expect(within(chapterPanel).getByText('目录加载中…')).toBeTruthy()
+    expect(within(chapterPanel).queryByText('没有匹配项')).toBeNull()
+    expect(chapterPanel.querySelector('.novel-moyu-dock-panel-foot')?.textContent).not.toContain('0 章')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    // 没有目录就没有起播章可选：设置视图里整行不渲染
+    openListenDock(emptyBook)
+    fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
+    expect(screen.queryByLabelText('起播章')).toBeNull()
+    emptyBook.unmount()
+
+    const twoChapters = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: { chapters: [{ kind: 'text', text: '第一章正文' }, { kind: 'text', text: '第二章正文' }, null] },
+    })
+    fireEvent.click(must(twoChapters.container.querySelector<HTMLElement>('[data-composer-stat="progress"]'), 'two chapters progress cell'))
+    expect(screen.getByText('载入满 3 章后估算全书字数')).toBeTruthy()
+    expect(screen.queryByText('全书字数')).toBeNull()
+  })
+
+  it('贴底即章尾：贴底时读成「本章已读完」、末章读完才报 100%，离开底就退回剩余分钟', () => {
+    // 末章：全书进度只有「章内比例到 1」才允许报 100%。正文两段到货（同章内容变一次 → 舞台当场重测位置与章尾）。
+    const view = setup({ prefs: { moyuReveal: 'instant' }, readerState: { currentChapter: 2 } })
+    const scroller = must(view.container.querySelector<HTMLElement>('.novel-moyu-scroll'), 'moyu scroller')
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 2000 })
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 300 })
+    Object.defineProperty(scroller, 'scrollTop', { configurable: true, writable: true, value: 0 })
+    const remaining = must(view.container.querySelector('[data-composer-stat="chapter-remaining"]'), 'remaining cell')
+    const progress = must(view.container.querySelector('[data-composer-stat="progress"]'), 'progress cell')
+    // 章首：报剩余时间，末章刚开头也不许报 100%
+    expect(remaining.textContent).not.toContain('本章已读完')
+    expect(progress.textContent).not.toContain('100%')
+    const land = (text: string): void => {
+      view.rerender(
+        <MoyuStage
+          {...view.props}
+          state={state({ currentChapter: 2, chapters: [chapters[0] ?? null, chapters[1] ?? null, { kind: 'text', text }] })}
+        />,
+      )
+    }
+
+    // 贴底：正文再落一版 → 这一章看完了（探针只给最后一段段首，不能拿它当比例）
+    scroller.scrollTop = 1700
+    land('第三章正文。又补一句。')
+    expect(remaining.textContent).toContain('本章已读完')
+    expect(progress.textContent).toContain('100%')
+
+    // 上滚离开底：章尾撤回，读数退回剩余分钟（章尾跟着滚动走，不粘在章上）
+    scroller.scrollTop = 900
+    land('第三章正文。又补两句。')
+    expect(remaining.textContent).not.toContain('本章已读完')
+    expect(progress.textContent).not.toContain('100%')
   })
 
   it('navigates back to the shelf from the breadcrumb parent segment', () => {

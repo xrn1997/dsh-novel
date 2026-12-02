@@ -7,7 +7,6 @@ import type { ReaderSceneState } from '../../src/client/reader/reader-scene.js'
 import type { ReaderSessionState } from '../../src/client/reader/reader-session.js'
 import { NovelStyles } from '../../src/client/styles.js'
 import { resetTtsPlayerForTests, ttsPlayer } from '../../src/client/tts/player.js'
-import type { TtsPlayerState } from '../../src/client/tts/player.js'
 import { MoyuStage, measureMoyuStageRect } from '../../src/client/moyu/views/MoyuStage.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { attachMoyuHost, refreshMoyuWorkspaces, resetMoyuHostForTests } from '../../src/client/moyu/host.js'
@@ -47,16 +46,14 @@ const sceneState: ReaderSceneState = {
 
 function markup(
   width = 1280, height = 900, left = 200, top = 40, dockOpen = true, listening = false,
-  tts: Partial<TtsPlayerState> = {},
 ): string {
   const session = { requestJump: () => {} }
   const scene = { toggle: () => {}, exitToShelf: () => {} }
-  // 听书控制器的进料：真播放层的 store 先落到「正在听」状态，SSR 才能渲染出那行控制器。
+  // 听书控制器的进料：真播放层的 store 先落到「正在听」状态，使第四格渲染出在听态读数。
   if (listening) {
     ttsPlayer.set({
       active: true, bookKey: 'k1', sourceId: 's1',
       chapterIndex: 0, paragraphIndex: 1, paragraphCount: 3, playing: false, rate: 1,
-      ...tts,
     })
   } else {
     resetTtsPlayerForTests()
@@ -157,7 +154,7 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
   beforeAll(async () => { browser = await launchBrowser() }, 90_000)
   afterAll(async () => { await browser.close() }, 90_000)
 
-  it('宽屏固定铺满插件主内容区，头 76px、坞默认 ~45% + 0 宽分隔条、统计坞在卡外、正文列与输入卡同轴', async () => {
+  it('宽屏固定铺满插件主内容区，头 76px、坞默认 ~45% + 0 宽分隔条、状态坞在卡外、正文列与输入卡同轴', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
     const page = await context.newPage()
     await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup()}</body></html>`)
@@ -335,10 +332,7 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
     }
   })
 
-  it('听书控制器收进模式行右侧：8 枚钮一行、底缘 2px 只读进度线，播放器面板退场', async () => {
-    // SSR 不跑 effect：预设 / 访问模式 / 模型的目录到不了，这枚门只能种工作区 chip。
-    // 两个实测宽度不受缺 chip 影响：1280 的列宽容得下「工作区 + 预设 + 控制器」仍是一行，
-    // 375 少一枚 chip 时已经换行，多一枚只会更早换。
+  it('状态坞四格：四格一行、以舞台中心为轴居中、落在输入卡下方；听书控制器不占芯片行', async () => {
     const host = makeFakeMoyuHost()
     const stop = attachMoyuHost(host.port)
     refreshMoyuWorkspaces(host.port)
@@ -361,63 +355,40 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
           return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
         }
         const q = (sel: string): Element | null => document.querySelector(sel)
-        const line = q('.novel-moyu-listen-line')
-        const rowEl = q('.novel-moyu-workspace-row')
+        const dockEl = q('.novel-moyu-composer-dock')
+        const cells = [...document.querySelectorAll('.novel-moyu-composer-dock [data-composer-stat]')]
         return {
-          row: rect(rowEl),
-          rowScrollW: rowEl === null ? null : rowEl.scrollWidth,
-          rowClientW: rowEl === null ? null : rowEl.clientWidth,
-          controls: rect(q('.novel-moyu-listen-controls')),
-          buttons: document.querySelectorAll('.novel-moyu-listen-controls .novel-moyu-listen-btn').length,
-          line: rect(line),
-          lineRole: line?.getAttribute('role') ?? null,
+          stage: rect(q('.novel-moyu-stage')),
           card: rect(q('.novel-moyu-composer-card')),
-          dock: q('.novel-moyu-queue-dock') !== null,
-          range: q('.novel-tts-range') !== null,
-          preview: q('.novel-moyu-queue-preview') !== null,
-          chip: q('.novel-moyu-workspace-btn') !== null,
+          dock: rect(dockEl),
+          cells: cells.map((cell) => rect(cell)),
+          dockScrollW: dockEl === null ? null : dockEl.scrollWidth,
+          dockClientW: dockEl === null ? null : dockEl.clientWidth,
+          pillColors: cells.map((cell) => getComputedStyle(cell).color),
+          controllerInRow: document.querySelectorAll('.novel-moyu-workspace-row .novel-moyu-listen-btn').length,
+          queueDock: q('.novel-moyu-queue-dock') !== null,
         }
-      })
-      // 悬停读数：title 要真的能被指针命中（线自己不许 pointer-events: none）
-      const lineBox = await page.evaluate(() => {
-        const el = document.querySelector('.novel-moyu-listen-line')
-        if (el === null) return null
-        const r = el.getBoundingClientRect()
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-      })
-      if (lineBox === null) throw new Error('missing progress line box')
-      await page.mouse.move(lineBox.x, lineBox.y)
-      const hover = await page.evaluate(() => {
-        const line = document.querySelector('.novel-moyu-listen-line')
-        return line === null ? null : { hovered: line.matches(':hover'), title: line.getAttribute('title') }
       })
       await context.close()
 
-      // 旧播放器整块退场：没有 dock、没有预览、没有可拖滑杆；工作区 chip 真在同一行里
-      expect(read.chip).toBe(true)
-      expect(read.dock).toBe(false)
-      expect(read.preview).toBe(false)
-      expect(read.range).toBe(false)
-      expect(read.buttons).toBe(8)
-      if (read.row === null || read.controls === null || read.line === null || read.card === null) {
-        throw new Error('missing inline listen controls')
-      }
-      // 桌面上 chip 与控制组同处一行；进度线右端落在输入卡圆角切线上（控制器右缘再让出
-      // 进度线自身的内衬 4px），线不会从圆角上方突出去（`ADR-0125` 决定 1）
-      expect(read.row.height).toBe(28)
-      expect(read.rowScrollW).toBeLessThanOrEqual((read.rowClientW ?? 0) + 1)
-      expect(Math.round(read.card.right - read.controls.right)).toBe(24)
-      expect(Math.round(read.card.right - read.line.right)).toBe(28)
-      expect(read.controls.top).toBeGreaterThanOrEqual(read.row.top - 0.5)
-      expect(read.controls.bottom).toBeLessThanOrEqual(read.row.bottom + 0.5)
-      // 进度线：2px、只读语义、落在控制组宽度里、不压输入卡
-      expect(read.lineRole).toBe('progressbar')
-      expect(read.line.height).toBe(2)
-      expect(read.line.left).toBeGreaterThanOrEqual(read.controls.left)
-      expect(read.line.right).toBeLessThanOrEqual(read.controls.right)
-      expect(read.line.bottom).toBeLessThanOrEqual(read.card.top)
-      // 段读数靠悬停给：线命中悬停后原生 title 才是可达读数
-      expect(hover).toEqual({ hovered: true, title: '第 2 / 3 段' })
+      expect(read.cells).toHaveLength(4)
+      // 状态坞沿用宿主次要灰度色阶（--novel-text-3 / 在听 --novel-text-2），不被舞台 button 通配继承覆盖成高亮主字色
+      expect(read.pillColors.slice(0, 3)).toEqual(['rgb(173, 178, 184)', 'rgb(173, 178, 184)', 'rgb(173, 178, 184)'])
+      expect(read.pillColors[3]).toBe('rgb(207, 211, 214)')
+      if (read.stage === null || read.card === null || read.dock === null) throw new Error('missing composer parts')
+      // 坞在输入卡外下方（宿主 InputBar .dock 同位）
+      expect(read.dock.top).toBeGreaterThanOrEqual(read.card.bottom - 0.5)
+      // 四格一行：同一行、以舞台中心为轴居中
+      const cellRects = read.cells.filter((cell) => cell !== null)
+      expect(new Set(cellRects.map((cell) => Math.round(cell.top))).size).toBe(1)
+      const groupLeft = Math.min(...cellRects.map((cell) => cell.left))
+      const groupRight = Math.max(...cellRects.map((cell) => cell.right))
+      // 与输入卡同轴：坞的居中轴落在卡片中轴上（宿主统计坞同口径）
+      expect(Math.abs((groupLeft + groupRight) / 2 - (read.card.left + read.card.right) / 2)).toBeLessThanOrEqual(2)
+      expect(read.dockScrollW).toBeLessThanOrEqual((read.dockClientW ?? 0) + 1)
+      // 控制器不再占芯片行；独立播放器整块退场
+      expect(read.controllerInRow).toBe(0)
+      expect(read.queueDock).toBe(false)
     } finally {
       stop()
       resetMoyuHostForTests()
@@ -425,124 +396,133 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
     }
   })
 
-  it('窄屏听书控制器：chip 与控制组换行，控制组仍贴输入卡右缘、不横向溢出', async () => {
-    const host = makeFakeMoyuHost()
-    const stop = attachMoyuHost(host.port)
-    refreshMoyuWorkspaces(host.port)
-    host.workspaces.setItems([{ workspaceId: 'w-1', title: '工作区一' }])
-    try {
-      const context = await browser.newContext({ viewport: { width: 375, height: 700 } })
-      const page = await context.newPage()
-      await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(375, 700, 0, 0, false, true)}</body></html>`)
-      const read = await page.evaluate(() => {
-        const rect = (el: Element | null): { left: number; right: number; top: number; bottom: number; width: number; height: number } | null => {
-          if (el === null) return null
-          const r = el.getBoundingClientRect()
-          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
-        }
-        const q = (sel: string): Element | null => document.querySelector(sel)
-        const line = q('.novel-moyu-listen-line')
-        const rowEl = q('.novel-moyu-workspace-row')
+  it('窄屏状态坞：四格齐全、隐去副读数、不横向溢出', async () => {
+    const context = await browser.newContext({ viewport: { width: 375, height: 700 } })
+    const page = await context.newPage()
+    await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(375, 700, 0, 0, false, true)}</body></html>`)
+    const read = await page.evaluate(() => {
+      const q = (sel: string): Element | null => document.querySelector(sel)
+      const dockEl = q('.novel-moyu-composer-dock')
+      const secondaryDisplays = [...document.querySelectorAll('.novel-moyu-stat-secondary')]
+        .map((el) => getComputedStyle(el).display)
+      const sepDisplays = [...document.querySelectorAll('.novel-moyu-stat-sep')]
+        .map((el) => getComputedStyle(el).display)
+      const cells = [...document.querySelectorAll('.novel-moyu-composer-dock [data-composer-stat]')]
+        .map((el) => Math.round(el.getBoundingClientRect().top))
+      return {
+        count: cells.length,
+        uniqueRows: new Set(cells).size,
+        secondaryDisplays,
+        sepDisplays,
+        dockScrollW: dockEl === null ? null : dockEl.scrollWidth,
+        dockClientW: dockEl === null ? null : dockEl.clientWidth,
+      }
+    })
+    await context.close()
+    resetTtsPlayerForTests()
+    expect(read.count).toBe(4)
+    expect(read.uniqueRows).toBe(1)
+    expect(read.secondaryDisplays.length).toBeGreaterThan(0)
+    expect(read.secondaryDisplays.every((display) => display === 'none')).toBe(true)
+    expect(read.sepDisplays.every((display) => display === 'none')).toBe(true)
+    expect(read.dockScrollW).toBeLessThanOrEqual((read.dockClientW ?? 0) + 1)
+  })
+
+  it('听书弹层：无进度条，暂停/停止 2:1 同行并列不溢出，2×2 配置格不溢出且原地设置面板不被裁切', async () => {
+    const context = await browser.newContext({ viewport: { width: 1024, height: 720 } })
+    const page = await context.newPage()
+    const styles = renderToStaticMarkup(<NovelStyles />)
+    // 复现真实 DOM 结构：.novel-moyu-menu-surface.is-dialog > .novel-moyu-listen（控制卡 & 原地设置视图）
+    await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">
+      <div data-novel-scope>
+        ${styles}
+        <div class="novel-moyu-stage" data-novel-moyu style="position:fixed;inset:0;">
+          <div id="active-surface" class="novel-moyu-menu-surface is-dialog" role="dialog" style="left:350px;bottom:80px;max-width:360px;">
+            <div class="novel-moyu-listen">
+              <div class="novel-moyu-listen-head">
+                <span class="novel-moyu-listen-title">语音朗读</span>
+                <span class="novel-moyu-listen-status"><span class="novel-moyu-listen-dot is-playing"></span><span>第 2 / 3 段</span></span>
+              </div>
+              <div class="novel-moyu-listen-hero">
+                <div class="novel-moyu-listen-transport">
+                  <button type="button" class="novel-moyu-listen-btn novel-moyu-listen-step">‹</button>
+                  <button type="button" class="novel-moyu-listen-btn novel-moyu-listen-toggle"><span>暂停</span></button>
+                  <button type="button" class="novel-moyu-listen-btn novel-moyu-listen-stop"><span>停止</span></button>
+                  <button type="button" class="novel-moyu-listen-btn novel-moyu-listen-step">›</button>
+                </div>
+              </div>
+              <div class="novel-moyu-listen-grid">
+                <button type="button" class="novel-moyu-listen-btn novel-moyu-listen-tile"><span class="novel-moyu-listen-tile-label">语速</span><span class="novel-moyu-listen-tile-val"><span>1.25x</span></span></button>
+                <button type="button" class="novel-moyu-listen-btn novel-moyu-listen-tile is-on"><span class="novel-moyu-listen-tile-label">定时</span><span class="novel-moyu-listen-tile-val"><span>本章结束</span></span></button>
+                <button type="button" class="novel-moyu-listen-btn novel-moyu-listen-tile"><span class="novel-moyu-listen-tile-label">定位</span><span class="novel-moyu-listen-tile-val"><span>正在朗读</span></span></button>
+                <button type="button" class="novel-moyu-listen-btn novel-moyu-listen-tile"><span class="novel-moyu-listen-tile-label">设置</span><span class="novel-moyu-listen-tile-val"><span>内置朗读</span></span></button>
+              </div>
+            </div>
+          </div>
+          <div id="settings-surface" class="novel-moyu-menu-surface is-dialog" role="dialog" style="left:60px;bottom:80px;max-width:360px;">
+            <div class="novel-moyu-listen is-settings">
+              <div class="novel-tts-panel" role="dialog">
+                <div class="novel-tts-panel-head"><span class="novel-tts-panel-title">听书设置</span></div>
+                <div class="novel-tts-group"><div class="novel-tts-row"><span class="novel-tts-label">语速</span><input class="novel-tts-range" type="range" /><span class="novel-tts-val">1x</span></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </body></html>`)
+    const read = await page.evaluate(() => {
+      const vals = [...document.querySelectorAll('.novel-moyu-listen-tile-val > span')].map((el) => ({
+        scrollW: el.scrollWidth,
+        clientW: el.clientWidth,
+      }))
+      const transportBtns = [...document.querySelectorAll('#active-surface .novel-moyu-listen-transport button')].map((el) => {
+        const r = el.getBoundingClientRect()
+        const span = el.querySelector('span')
         return {
-          row: rect(rowEl),
-          rowScrollW: rowEl === null ? null : rowEl.scrollWidth,
-          rowClientW: rowEl === null ? null : rowEl.clientWidth,
-          controls: rect(q('.novel-moyu-listen-controls')),
-          buttons: document.querySelectorAll('.novel-moyu-listen-controls .novel-moyu-listen-btn').length,
-          line: rect(line),
-          card: rect(q('.novel-moyu-composer-card')),
-          chip: rect(q('.novel-moyu-workspace-btn')),
+          top: r.top,
+          width: r.width,
+          height: r.height,
+          textScrollW: span === null ? 0 : span.scrollWidth,
+          textClientW: span === null ? 0 : span.clientWidth,
         }
       })
-      await context.close()
-
-      expect(read.buttons).toBe(8)
-      if (read.row === null || read.controls === null || read.line === null || read.card === null || read.chip === null) {
-        throw new Error('missing narrow inline listen controls')
-      }
-      expect(read.chip.left).toBeLessThan(read.controls.left)
-      // 一行放不下：换行后控制组落到第二行，右缘同样内收、行内不横向溢出
-      expect(read.row.height).toBeGreaterThanOrEqual(56)
-      expect(read.rowScrollW).toBeLessThanOrEqual((read.rowClientW ?? 0) + 1)
-      expect(Math.round(read.card.right - read.controls.right)).toBe(24)
-      expect(read.controls.top).toBeGreaterThan(read.row.top + 20)
-      expect(read.line.height).toBe(2)
-      expect(read.line.bottom).toBeLessThanOrEqual(read.card.top)
-    } finally {
-      stop()
-      resetMoyuHostForTests()
-      resetTtsPlayerForTests()
-    }
-  })
-  it('空章听书：提示行在控制组上方、不画进度线，行内不横向溢出', async () => {
-    const context = await browser.newContext({ viewport: { width: 375, height: 700 } })
-    const page = await context.newPage()
-    await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(375, 700, 0, 0, false, true, { paragraphCount: 0, paragraphIndex: 0 })}</body></html>`)
-    const read = await page.evaluate(() => {
-      const rect = (el: Element | null): { left: number; right: number; top: number; bottom: number; width: number; height: number } | null => {
-        if (el === null) return null
-        const r = el.getBoundingClientRect()
-        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
-      }
-      const q = (sel: string): Element | null => document.querySelector(sel)
-      const hint = q('.novel-moyu-listen-hint')
-      const row = q('.novel-moyu-workspace-row')
+      const toggleRect = document.querySelector('#active-surface .novel-moyu-listen-toggle')?.getBoundingClientRect()
+      const stopRect = document.querySelector('#active-surface .novel-moyu-listen-stop')?.getBoundingClientRect()
+      const surface = document.querySelector('#settings-surface')
+      const panel = document.querySelector('#settings-surface .novel-tts-panel')
+      const sr = surface?.getBoundingClientRect()
+      const pr = panel?.getBoundingClientRect()
       return {
-        row: rect(row),
-        rowScrollW: row === null ? null : row.scrollWidth,
-        rowClientW: row === null ? null : row.clientWidth,
-        hint: rect(hint),
-        text: hint?.textContent ?? null,
-        controls: rect(q('.novel-moyu-listen-controls')),
-        line: rect(q('.novel-moyu-listen-line')),
+        hasProgressBar: document.querySelector('#active-surface [role="progressbar"]') !== null,
+        transportBtns,
+        toggleWidth: toggleRect?.width ?? 0,
+        stopWidth: stopRect?.width ?? 0,
+        vals,
+        surfaceRect: sr === undefined ? null : { left: sr.left, right: sr.right, top: sr.top, bottom: sr.bottom },
+        panelRect: pr === undefined ? null : { left: pr.left, right: pr.right, top: pr.top, bottom: pr.bottom, width: pr.width, height: pr.height },
       }
     })
     await context.close()
-    resetTtsPlayerForTests()
-    if (read.row === null || read.hint === null || read.controls === null) {
-      throw new Error('missing empty-chapter hint parts')
-    }
-    expect(read.text).toBe('本章没有可朗读的段落')
-    expect(read.line).toBeNull()
-    expect(read.hint.top).toBeGreaterThanOrEqual(read.row.top - 0.5)
-    expect(read.hint.bottom).toBeLessThanOrEqual(read.controls.top + 0.5)
-    expect(read.rowScrollW).toBeLessThanOrEqual((read.rowClientW ?? 0) + 1)
-  })
 
-  it('连败暂停：提示行在控制组上方、进度线仍在，行内不横向溢出', async () => {
-    const context = await browser.newContext({ viewport: { width: 375, height: 700 } })
-    const page = await context.newPage()
-    await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(375, 700, 0, 0, false, true, { halt: { reason: 'consecutive-failures', failures: 2 } })}</body></html>`)
-    const read = await page.evaluate(() => {
-      const rect = (el: Element | null): { left: number; right: number; top: number; bottom: number; width: number; height: number } | null => {
-        if (el === null) return null
-        const r = el.getBoundingClientRect()
-        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
-      }
-      const q = (sel: string): Element | null => document.querySelector(sel)
-      const hint = q('.novel-moyu-listen-hint')
-      const row = q('.novel-moyu-workspace-row')
-      return {
-        row: rect(row),
-        rowScrollW: row === null ? null : row.scrollWidth,
-        rowClientW: row === null ? null : row.clientWidth,
-        hint: rect(hint),
-        text: hint?.textContent ?? null,
-        controls: rect(q('.novel-moyu-listen-controls')),
-        line: rect(q('.novel-moyu-listen-line')),
-        lineRole: q('.novel-moyu-listen-line')?.getAttribute('role') ?? null,
-      }
-    })
-    await context.close()
-    resetTtsPlayerForTests()
-    if (read.row === null || read.hint === null || read.controls === null || read.line === null) {
-      throw new Error('missing failure-hint parts')
+    expect(read.hasProgressBar).toBe(false)
+    expect(read.transportBtns).toHaveLength(4)
+    expect(new Set(read.transportBtns.map((b) => Math.round(b.top))).size).toBe(1)
+    for (const btn of read.transportBtns) {
+      expect(btn.height).toBe(36)
+      expect(btn.textScrollW).toBeLessThanOrEqual(btn.textClientW + 1)
     }
-    expect(read.text).toContain('连续 2 段播放失败')
-    expect(read.hint.top).toBeGreaterThanOrEqual(read.row.top - 0.5)
-    expect(read.hint.bottom).toBeLessThanOrEqual(read.controls.top + 0.5)
-    expect(read.lineRole).toBe('progressbar')
-    expect(read.line.height).toBe(2)
-    expect(read.rowScrollW).toBeLessThanOrEqual((read.rowClientW ?? 0) + 1)
+    expect(read.toggleWidth / read.stopWidth).toBeGreaterThanOrEqual(1.85)
+    expect(read.toggleWidth / read.stopWidth).toBeLessThanOrEqual(2.15)
+    expect(read.vals).toHaveLength(4)
+    for (const val of read.vals) {
+      expect(val.scrollW).toBeLessThanOrEqual(val.clientW + 1)
+    }
+    if (read.surfaceRect === null || read.panelRect === null) throw new Error('missing settings surface/panel')
+    expect(read.panelRect.width).toBeGreaterThan(200)
+    expect(read.panelRect.height).toBeGreaterThan(40)
+    expect(read.panelRect.left).toBeGreaterThanOrEqual(read.surfaceRect.left - 0.5)
+    expect(read.panelRect.right).toBeLessThanOrEqual(read.surfaceRect.right + 0.5)
+    expect(read.panelRect.top).toBeGreaterThanOrEqual(read.surfaceRect.top - 0.5)
+    expect(read.panelRect.bottom).toBeLessThanOrEqual(read.surfaceRect.bottom + 0.5)
   })
 })

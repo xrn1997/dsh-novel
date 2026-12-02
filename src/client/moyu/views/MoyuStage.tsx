@@ -19,7 +19,8 @@ import type { MoyuFormattedParagraph, MoyuTurnBlock, VisibleMoyuBlock } from '..
 import { MoyuClock } from '../clock.js'
 import type { ReadingPosition } from '../../reader/reading-probe.js'
 import {
-  cacheHitPercentOf, contextMeterOf, errorCodeOf, estimateRevealSecondsOf, stepsCountOf, tokOf, tokensPerSecondOf,
+  averageChapterCharsOf, bookCharsOf, bookProgressOf, chapterFractionForView, errorCodeOf, estimateRevealSecondsOf,
+  remainingCharsOf, remainingMinutesOf, tokOf,
 } from '../metrics.js'
 import {
   MOYU_COMPOSER_MAX_HEIGHT,
@@ -105,28 +106,34 @@ import {
   skipParagraph,
   stopListening,
   ttsPlayer,
+  awaitDirectVoices,
+  getTtsDefaults,
+  voiceTableOf,
+  TtsPlayerError,
 } from '../../tts/player.js'
+import type { ListenStartOptions } from '../../tts/player.js'
 import {
-  listenFaceOf, rateLabel, timerChoiceLabel,
+  listenFaceOf, miniSegmentLabel, rateLabel, segmentLabel, timerChoiceLabel,
 } from '../../tts/listen-readout.js'
 import { useTimerReadout } from '../../tts/use-timer-readout.js'
 import { SETTINGS_ICON, TtsSettingsNote, TtsSettingsPanel, TtsSettingsRows, cycleRate, nextTimerChoice } from '../../tts/TtsSettings.js'
+import type { TimerChoice, TtsSettingsBinding } from '../../tts/TtsSettings.js'
+import { engineLabelOf, sourceLabel } from '../../tts/engine-rows.js'
+import { panelShelf } from '../../shelf/panel-shelf.js'
 import { classifyFollow } from '../../tts/follow-controller.js'
-import { TtsProgressLine } from '../../tts/TtsProgressLine.js'
 import { useTtsSources } from '../../tts/use-tts-sources.js'
 import { MoyuPreviewPane, PathLabel } from './moyu-preview.js'
 import { MoyuTrajectory } from './moyu-trajectory.js'
 import type { MoyuTrajectoryEvent, MoyuTrajectoryTurn } from './moyu-trajectory.js'
 import { useDialogContract } from '../../ui/dialog.js'
 import { Dialog } from '../../ui/dialog.js'
-import type { LinkRole, ReadingTarget } from '../../../shared/wire.js'
-import { MoyuTooltip } from './moyu-tooltip.js'
 import { resourceUrl } from '../../../shared/wire.js'
-import type { ChapterContent } from '../../../shared/wire.js'
+import type { ChapterContent, LinkRole, ReadingTarget } from '../../../shared/wire.js'
+import { MoyuTooltip } from './moyu-tooltip.js'
 
 const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
-export type MoyuMenuKey = 'add' | 'more' | 'views' | 'context' | 'workspace' | 'preset' | 'permission' | 'model' | 'dockAdd' | 'filesMore' | null
+export type MoyuMenuKey = 'add' | 'more' | 'views' | 'workspace' | 'preset' | 'permission' | 'model' | 'dockAdd' | 'filesMore' | 'chapterList' | 'chapterDetail' | 'readingStats' | 'listen' | null
 
 /** 跟读让位的窄口：状态机住 `tts/follow-controller`，三种阅读方式共用同一枚；
  *  `yielded` = 已让位（播放推进不许再把舞台拉回正在念的章），另两枚是视图唯一要调的动词。 */
@@ -134,6 +141,16 @@ export interface MoyuFollowPort {
   readonly yielded: boolean
   readonly takeOver: () => void
   readonly resume: () => void
+}
+
+interface MoyuListenDraft {
+  engineId?: string
+  voice?: string | null
+  rate?: number
+  volume?: number
+  timerChoice?: TimerChoice
+  startMode?: 'reading' | 'chapterStart'
+  startChapter?: number
 }
 
 export interface MoyuStageProps {
@@ -150,7 +167,7 @@ export interface MoyuStageProps {
   listen: ListenScope
   importNotesCount: number
   onOpenExport: () => void
-  onListen: () => void
+  onListen: (options?: ListenStartOptions) => void
   onClose: () => void
   onNavigate: (target: ReadingTarget, role: LinkRole) => void
   onTtsError: (cause: unknown) => void
@@ -178,10 +195,19 @@ interface TurnProjection {
   blocks: MoyuTurnBlock[]
   lengths: number[]
   paragraphCount: number
+  /** 纯正文段字数（不含图片等占位长度），用于状态坞读数与样本统计。 */
+  chars: number
+  /** 揭示步进总预算（段落字数 + 非段落块占位）。 */
   total: number
+  /** 各正文块的起段号（与 `paragraphChars` 同序）：听书段号与章内比例的唯一取数口，别处不重算。 */
+  paragraphStarts: number[]
+  /** 各正文块的字数（与 `paragraphStarts` 同序，取自 `lengths`）：章内比例按它累计，不再重算 `Array.from(text)`。 */
+  paragraphChars: number[]
 }
 
-const EMPTY_PROJECTION: TurnProjection = { blocks: [], lengths: [], paragraphCount: 0, total: 0 }
+const EMPTY_PROJECTION: TurnProjection = {
+  blocks: [], lengths: [], paragraphCount: 0, chars: 0, total: 0, paragraphStarts: [], paragraphChars: [],
+}
 
 /** 舞台盒只量插件主内容区（宿主左侧栏与顶栏不归本插件）；测量结果由视图写回行内样式。 */
 export function measureMoyuStageRect(root: Element): MoyuStageRect | null {
@@ -189,6 +215,13 @@ export function measureMoyuStageRect(root: Element): MoyuStageRect | null {
   if (port === null) return null
   const rect = port.getBoundingClientRect()
   return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+}
+
+/** 章尾判据（状态坞读数的第二个「读完」出口）：贴在可视底上、且真的滚过一段。
+ *  `scrollTop > 0` 把「短章撑不出滚动」那一档排除在外——那时读者仍在章首，按探针段首报比例
+ *  才对，不能因为没得滚就说「本章已读完」。比例合成住 `metrics.ts` 的 `chapterFractionForView`。 */
+function isAtMoyuChapterTail(scroller: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
+  return scroller.scrollTop > 0 && isPinnedToTail(scroller)
 }
 
 /* ── 键盘层序（D20 / I12 共用一张表）────────────────────────────────────────
@@ -654,18 +687,6 @@ function attachmentSizeOf(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-/** 宿主图标册 pause-outline / play-outline 的真画法（圆框 + 实心笔形）。 */
-function PlayIcon({ pause }: { pause: boolean }): ReactNode {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M8 14.5C11.5899 14.5 14.5 11.5899 14.5 8C14.5 4.41015 11.5899 1.5 8 1.5C4.41015 1.5 1.5 4.41015 1.5 8C1.5 11.5899 4.41015 14.5 8 14.5Z" />
-      {pause
-        ? <><path d="M6.5 5V11" /><path d="M9.5 5V11" /></>
-        : <path d="M10.3329 7.91346C10.3996 7.95195 10.3996 8.04818 10.3329 8.08667L6.78304 10.1362C6.71638 10.1747 6.63304 10.1266 6.63304 10.0496L6.63304 5.95055C6.63304 5.87357 6.71638 5.82546 6.78304 5.86395L10.3329 7.91346Z" stroke="none" fill="currentColor" />}
-    </svg>
-  )
-}
-
 /** 运行鲸（宿主 RunningWhaleTail 的静帧画法，仅用于 RunningStatus）。 */
 function WhaleIcon(): ReactNode {
   return (
@@ -703,7 +724,7 @@ function ForkIcon(): ReactNode {
   )
 }
 
-/** 统计坞 gauge 图标（宿主图标册 gauge-outline 的真画法）。 */
+/** 状态坞的仪表图标（宿主图标册 gauge-outline 的真画法）。 */
 function GaugeIcon(): ReactNode {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -785,11 +806,29 @@ function InfoIcon(): ReactNode {
   )
 }
 
-function SpeakerIcon(): ReactNode {
+/** 听书格待机图标：耳机 + 中间翻开的书（24 网格；dock 里按 15px 渲染，描边随 currentColor）。 */
+function AudiobookIcon(): ReactNode {
   return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M3 6.2h2.3L8 3.6v8.8L5.3 9.8H3z" />
-      <path d="M10.4 6a2.7 2.7 0 0 1 0 4M12.2 4.2a5.2 5.2 0 0 1 0 7.6" />
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4.25 12.5V11.5C4.25 7.21979 7.71979 3.75 12 3.75C16.2802 3.75 19.75 7.21979 19.75 11.5V12.5" strokeWidth="1.55" />
+      <rect x="2.75" y="12" width="3.5" height="6.25" rx="1.75" strokeWidth="1.55" />
+      <rect x="17.75" y="12" width="3.5" height="6.25" rx="1.75" strokeWidth="1.55" />
+      <path d="M8.5 13.4C9.65 12.75 10.85 12.9 12 13.7C13.15 12.9 14.35 12.75 15.5 13.4V19.3C14.35 18.7 13.15 18.85 12 19.65C10.85 18.85 9.65 18.7 8.5 19.3V13.4Z" strokeWidth="1.4" />
+      <path d="M12 13.7V19.65" strokeWidth="1.35" />
+    </svg>
+  )
+}
+
+/** 听书格在听图标：耳机 + 实心声波柱（同网格，实心耳罩反白）。 */
+function AudiobookPlayingIcon(): ReactNode {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4.25 12.5V11.5C4.25 7.21979 7.71979 3.75 12 3.75C16.2802 3.75 19.75 7.21979 19.75 11.5V12.5" strokeWidth="1.6" />
+      <rect x="2.75" y="12" width="3.5" height="6.25" rx="1.75" fill="currentColor" stroke="none" />
+      <rect x="17.75" y="12" width="3.5" height="6.25" rx="1.75" fill="currentColor" stroke="none" />
+      <path d="M9.25 14.25V17.75" strokeWidth="1.6" />
+      <path d="M12 12V19" strokeWidth="1.6" />
+      <path d="M14.75 14.25V17.75" strokeWidth="1.6" />
     </svg>
   )
 }
@@ -810,14 +849,15 @@ function FullscreenIcon({ exit }: { exit: boolean }): ReactNode {
     )
 }
 
-function ContextRing({ pct }: { pct: number }): ReactNode {
+/** 全书进度环（宿主统计坞那枚圆环的真画法，只换含义：占用率改成全书位置）。 */
+function BookProgressRing({ pct }: { pct: number }): ReactNode {
   const circumference = 2 * Math.PI * 5.5
   const offset = circumference * (1 - Math.min(100, Math.max(0, pct)) / 100)
   return (
     <svg viewBox="0 0 14 14" aria-hidden="true">
-      <circle className="novel-moyu-context-track" cx="7" cy="7" r="5.5" />
+      <circle className="novel-moyu-progress-track" cx="7" cy="7" r="5.5" />
       <circle
-        className="novel-moyu-context-fill"
+        className="novel-moyu-progress-fill"
         cx="7"
         cy="7"
         r="5.5"
@@ -1124,14 +1164,23 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
       const body = chapterBodyProjection(content, chapterName)
       const projected = extractMoyuTurnBlocks(body.content).map((block) => ({ ...block, paragraphIndex: block.paragraphIndex + body.paragraphBase }))
       let total = 0
+      let chars = 0
       let paragraphCount = 0
+      const paragraphStarts: number[] = []
+      const paragraphChars: number[] = []
       const lengths = projected.map((block) => {
-        const length = block.kind === 'paragraph' ? Array.from(block.text).length : 1
-        if (block.kind === 'paragraph') paragraphCount += 1
+        const isParagraph = block.kind === 'paragraph'
+        const length = isParagraph ? Array.from(block.text).length : 1
+        if (isParagraph) {
+          paragraphCount += 1
+          chars += length
+          paragraphStarts.push(block.paragraphIndex)
+          paragraphChars.push(length)
+        }
         total += length
         return length
       })
-      const projection = { blocks: projected, lengths, paragraphCount, total }
+      const projection = { blocks: projected, lengths, paragraphCount, chars, total, paragraphStarts, paragraphChars }
       const byName = projectionByContentRef.current.get(content) ?? new Map<string, TurnProjection>()
       byName.set(chapterName, projection)
       projectionByContentRef.current.set(content, byName)
@@ -1181,6 +1230,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   const [trajQuery, setTrajQuery] = useState('')
   const [trajSelected, setTrajSelected] = useState<string | null>(null)
   const [listenPanelOpen, setListenPanelOpen] = useState(false)
+  const [listenDraft, setListenDraft] = useState<MoyuListenDraft>({})
   const [showToBottom, setShowToBottom] = useState(false)
   const [foldedTurns, setFoldedTurns] = useState<Set<number>>(() => new Set())
   const [expandedThinking, setExpandedThinking] = useState<Set<number>>(() => new Set())
@@ -1210,7 +1260,19 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   const viewsBtnRef = useRef<HTMLButtonElement | null>(null)
   const commandBtnRef = useRef<HTMLButtonElement | null>(null)
   const searchSettingsBtnRef = useRef<HTMLButtonElement | null>(null)
-  const contextBtnRef = useRef<HTMLButtonElement | null>(null)
+  const chapterBtnRef = useRef<HTMLButtonElement | null>(null)
+  const chapterDetailBtnRef = useRef<HTMLButtonElement | null>(null)
+  const readingStatsBtnRef = useRef<HTMLButtonElement | null>(null)
+  const listenBtnRef = useRef<HTMLButtonElement | null>(null)
+  const listenSettingsBtnRef = useRef<HTMLButtonElement | null>(null)
+  const wasListenPanelOpenRef = useRef(false)
+  const chapterListRef = useRef<HTMLDivElement | null>(null)
+  /** 状态坞的阅读位置采样：滚动时按 rAF 合并，只在不同段时落 state——每帧 setState 会拖慢整棵舞台。 */
+  const [readingPos, setReadingPos] = useState<ReadingPosition | null>(null)
+  const [chapterTail, setChapterTail] = useState<{ chapter: number; tail: boolean }>({ chapter: -1, tail: false })
+  const readingSampleRafRef = useRef<number | null>(null)
+  const [chapterFilter, setChapterFilter] = useState('')
+  const [chapterActive, setChapterActive] = useState(0)
   const workspaceBtnRef = useRef<HTMLButtonElement | null>(null)
   const presetBtnRef = useRef<HTMLButtonElement | null>(null)
   const permissionBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -1259,8 +1321,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   const stageWidth = stageRect?.width ?? MOYU_STAGE_FALLBACK_WIDTH
   const narrowStage = isNarrowMoyuStageOf(narrowBasisWidthOf(stageRect?.width ?? null))
 
-  // 听书读数全走 listen-readout 的成品：摸鱼台只留控制钮、语速 / 定时读数与只读进度线，
-  // 段读数与段滑杆不在这一面（ADR-0125）。
+  // 听书读数全走 listen-readout 的成品：段读数与定时读数都以播放层为准。
   const listenFace = listenFaceOf(tts)
   const listenTimer = useTimerReadout(tts, t)
   const listenSources = useTtsSources(listenPanelOpen, apiGet, (message: string) => onTtsError(new Error(message)))
@@ -1357,6 +1418,8 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     if (action === 'menu') {
       dismissComposerOverlaysRef.current()
       setMenu(null)
+      setListenPanelOpen(false)
+      setChapterFilter('')
       setCtxMenu(null)
       return
     }
@@ -1461,7 +1524,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     // 直接记账会把新章记成已揭示（跳去更短章时最容易发生）。
     if (streamingChapterRef.current !== currentChapter) return
     if (isMoyuRevealed(revealMemory, currentChapter)) return
-    // 揭示完成即把真实耗时记进台账（轨迹指标 / tps / 轮尾消息时刻共用这一份读数）。
+    // 揭示完成即把真实耗时记进台账（轨迹指标与轮尾消息时刻共用这一份读数）。
     const seconds = Math.max(1, Math.round((Date.now() - streamStartRef.current) / 1000))
     markMoyuRevealed(revealMemory, currentChapter, seconds)
     streamingChapterRef.current = null
@@ -1488,6 +1551,85 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
       if (probePositionRef.current === measureReadingPosition) probePositionRef.current = null
     }
   }, [probePositionRef, measureReadingPosition])
+
+  /** 采样阅读位置：rAF 合并 + 同位去重。量法只认 `measureReadingPosition`（同一枚判据，
+   *  不另写第二份「此刻在哪」）。 */
+  const sampleReadingPosition = useCallback((): void => {
+    if (readingSampleRafRef.current !== null) return
+    readingSampleRafRef.current = window.requestAnimationFrame(() => {
+      readingSampleRafRef.current = null
+      const next = measureReadingPosition()
+      setReadingPos((prev) => (
+        prev?.chapterIndex === next?.chapterIndex && prev?.paragraphIndex === next?.paragraphIndex ? prev : next
+      ))
+      const scroller = conversationRef.current
+      const tail = scroller !== null && isAtMoyuChapterTail(scroller)
+      // 贴底读数绑章：跨章后旧章的「已读完」不许借给新章（轨迹 tab 里这一拍量不到新章的位置）
+      setChapterTail((prev) => (
+        prev.chapter === currentChapter && prev.tail === tail ? prev : { chapter: currentChapter, tail }
+      ))
+    })
+  }, [measureReadingPosition, currentChapter])
+
+  useEffect(() => () => {
+    if (readingSampleRafRef.current !== null) window.cancelAnimationFrame(readingSampleRafRef.current)
+  }, [])
+
+  /** 停手后的权威收敛：`scroll` 里那次 rAF 可能落在最后一段位移之前，`scrollend` 再量一次；
+   *  不支持 `scrollend` 的浏览器由逐帧 rAF 采样兜住（监听永不触发，不另写一份去抖副本）。
+   *  对话流按 `activeTab` 条件渲染，所以监听跟着它重挂。 */
+  useEffect(() => {
+    if (activeTab !== 'chat') return
+    const node = conversationRef.current
+    if (node === null) return
+    const settle = (): void => { sampleReadingPosition() }
+    node.addEventListener('scrollend', settle)
+    return () => { node.removeEventListener('scrollend', settle) }
+  }, [activeTab, sampleReadingPosition])
+
+  const hasRevealedContent = revealed > 0
+  useIsomorphicLayoutEffect(() => {
+    if (readingSampleRafRef.current !== null) {
+      window.cancelAnimationFrame(readingSampleRafRef.current)
+      readingSampleRafRef.current = null
+    }
+    if (currentContent === null) {
+      setReadingPos(null)
+      setChapterTail({ chapter: currentChapter, tail: false })
+      return
+    }
+    /* 轨迹 tab 里对话流卸载、这一拍量不到位置：保留上一次测量。坞在轨迹 tab 也上屏，
+       清成 null 会让「全章剩余 / 章首定位」当成当前读数摆出来。 */
+    if (activeTab !== 'chat') return
+    setReadingPos(measureReadingPosition())
+    const scroller = conversationRef.current
+    const tail = scroller !== null && isAtMoyuChapterTail(scroller)
+    setChapterTail({ chapter: currentChapter, tail })
+  }, [measureReadingPosition, activeTab, bookKey, currentChapter, currentContent, currentProjection.paragraphCount, hasRevealedContent, streaming])
+
+  useEffect(() => {
+    if (listen.showing) setListenDraft({})
+  }, [listen.showing])
+
+  useEffect(() => {
+    setChapterFilter('')
+    setChapterActive(0)
+    setListenDraft({})
+    setListenPanelOpen(false)
+  }, [bookKey])
+
+  useIsomorphicLayoutEffect(() => {
+    if (menu !== 'listen') {
+      wasListenPanelOpenRef.current = false
+      return
+    }
+    if (wasListenPanelOpenRef.current && !listenPanelOpen) {
+      wasListenPanelOpenRef.current = false
+      listenSettingsBtnRef.current?.focus()
+      return
+    }
+    wasListenPanelOpenRef.current = listenPanelOpen
+  }, [menu, listenPanelOpen])
 
   useEffect(() => {
     if (!listen.showing) {
@@ -1657,11 +1799,12 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
           container.scrollTop = top
         }
         setShowToBottom(!isPinnedToTail(container))
+        sampleReadingPosition()
       }
       pendingScrollTurnRef.current = null
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [turns, currentChapter, activeTab])
+  }, [turns, currentChapter, activeTab, sampleReadingPosition])
 
   /** 正文增长：跟读中贴底；让位后只维护「回到底部」的浮出条件。 */
   useEffect(() => {
@@ -1710,6 +1853,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     const pinned = isPinnedToTail(node)
     followTailRef.current = pinned
     setShowToBottom(!pinned)
+    sampleReadingPosition()
   }
 
   const scrollToBottom = (): void => {
@@ -1718,6 +1862,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     followTailRef.current = true
     node.scrollTop = node.scrollHeight
     setShowToBottom(false)
+    sampleReadingPosition()
   }
 
   /** 「定位到正在念的段」：滚到跟读高亮的那段（摸鱼台里正文即对话流）。
@@ -1870,21 +2015,167 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
 
   // 末章判定带 totalChars > 0：空章的末章不报「全书完」，否则与「本章没有可显示内容」同屏。
   const phase = nextPhase(revealed, totalChars, toc !== null && currentChapter === toc.length - 1 && totalChars > 0)
-  const turnsCount = turns.length
-  /* ③b/c 统计读数：轮/步折算、tok 折算、缓存命中、吞吐、上下文三格与百分比、揭示秒兜底
-     全部住 `metrics.ts`（视图只组装上屏读数）；数值随真阅读数据走，不读墙钟。 */
-  const stepsCount = stepsCountOf(turnsCount)
-  const revealSeconds = moyuRevealSecondsOf(revealMemory, currentChapter) ?? Math.max(1, elapsed)
-  const usageTok = tokOf(totalChars)
-  const tps = tokensPerSecondOf(usageTok, revealSeconds)
-  const cacheHit = cacheHitPercentOf(currentChapter, Math.max(1, toc?.length ?? 1))
-  const contextMeter = contextMeterOf({
-    chapterChars: turnProjections.map((projection) => projection.total),
-    currentChapter,
-    visited,
-    tocLength: toc?.length ?? 0,
+  /* 状态坞四格读数：章号 / 本章剩余 / 全书进度 / 听书段读数。换算全部住 `metrics.ts`，
+     数据只来自现有字段（章号、总章数、本章字数、阅读位置、已载章字数），不读墙钟。 */
+  const totalChapters = toc?.length ?? 0
+  const chapterChars = currentProjection.chars
+  const hasChapterText = currentContent !== null && chapterChars > 0
+  /* 起段号与逐块字数都随投影算好（`paragraphStarts` / `paragraphChars`），这里不再各扫一遍 blocks。 */
+  const chapterParagraphStarts = currentProjection.paragraphStarts
+  const chapterParagraphChars = currentProjection.paragraphChars
+  const readingSlot = readingPos !== null && readingPos.chapterIndex === currentChapter
+    ? paragraphSlotOf(chapterParagraphStarts, readingPos.paragraphIndex)
+    : -1
+  /** 贴底只对**它记下的那一章**成立：跨章后旧章的「已读完」不许借给新章。 */
+  const atChapterTail = chapterTail.chapter === currentChapter && chapterTail.tail
+  const chapterFraction = chapterFractionForView({
+    hasChapterText,
+    streaming,
+    atChapterTail,
+    lengths: chapterParagraphChars,
+    paragraphIndex: readingSlot === -1 ? null : readingSlot,
   })
-  const pct = contextMeter.percent
+  const remainingMinutes = hasChapterText ? remainingMinutesOf(chapterChars, chapterFraction) : null
+  const chapterMinutes = hasChapterText ? remainingMinutesOf(chapterChars, 0) : null
+  const bookProgress = bookProgressOf(currentChapter, chapterFraction, totalChapters)
+  /* 已载章的平均字数：与千章名清单同一条理由——70ms 揭示 tick 不该每拍重算一遍全表。 */
+  const averageChapterChars = useMemo(
+    () => averageChapterCharsOf(turnProjections.map((projection) => projection.chars)),
+    [turnProjections],
+  )
+  const bookChars = averageChapterChars === null ? null : bookCharsOf(averageChapterChars, totalChapters)
+  const leftChars = averageChapterChars === null
+    ? null
+    : remainingCharsOf(averageChapterChars, currentChapter, chapterFraction, totalChapters)
+  const chapterProgressLabel = totalChapters > 0
+    ? t('reader.moyu.dock.chapters', { current: currentChapter + 1, total: totalChapters })
+    : '—'
+  const chapterProgressAria = totalChapters > 0
+    ? t('reader.moyu.dock.chaptersAria', { current: currentChapter + 1, total: totalChapters })
+    : t('reader.moyu.dock.chapterMenu')
+  /* 总章数未知（目录还没取到）时这一格给 `—`：0% 是编出来的读数，与新坞「每格都是真读数」相反。 */
+  const bookProgressLabel = totalChapters > 0 ? `${bookProgress}%` : '—'
+  const bookProgressPercentText = totalChapters > 0
+    ? t('reader.moyu.dock.progressAria', { percent: bookProgress })
+    : null
+  const bookProgressAria = bookProgressPercentText ?? t('reader.moyu.dock.stats')
+  const bookProgressDetail = bookProgressPercentText ?? '—'
+  const remainingAria = !hasChapterText
+    ? t('reader.moyu.dock.chapterDetail')
+    : remainingMinutes === null
+      ? t('reader.moyu.dock.remainingDone')
+      : t('reader.moyu.dock.remainingAria', { minutes: remainingMinutes })
+  const shelfBooks = useStore(panelShelf).books
+  const savedListen = useMemo(
+    () => shelfBooks?.find((entry) => entry.bookKey === bookKey)?.listen ?? null,
+    [shelfBooks, bookKey],
+  )
+  /* 待机初值与起播解析链同源：起播时按「显式给定 > 服务端 listen 存档 > 全局缺省」取值，
+     所以这里只摆全局缺省 + 本书存档，不拿播放层上一场的现场充数——上一场可能是另一本书，
+     屏上写着它 1.5x、点起播却按全局缺省出声。存档由 `player.ts` 的 `saveListen` 回写面板投影。 */
+  const idleDefaults = getTtsDefaults()
+  const draftEngineId = listenDraft.engineId ?? savedListen?.engineId ?? idleDefaults.engineId
+  const draftVoice = listenDraft.voice !== undefined
+    ? listenDraft.voice
+    : (listenDraft.engineId !== undefined ? null : (savedListen?.voice ?? null))
+  const draftRate = listenDraft.rate ?? savedListen?.rate ?? idleDefaults.rate
+  const draftVolume = listenDraft.volume ?? savedListen?.volume ?? idleDefaults.volume
+  const draftTimerChoice: TimerChoice = listenDraft.timerChoice ?? null
+  const draftStartChapter = listenDraft.startChapter !== undefined
+    && toc !== null && listenDraft.startChapter >= 0 && listenDraft.startChapter < toc.length
+    ? listenDraft.startChapter
+    : currentChapter
+  const hasCustomStartChapter = listenDraft.startChapter !== undefined && draftStartChapter !== currentChapter
+  const idleStartMode = hasCustomStartChapter || listenDraft.startMode === 'chapterStart' ? 'chapterStart' : 'reading'
+  const idleStartPosLabel = hasCustomStartChapter
+    ? t('tts.mini.chapter', { n: draftStartChapter + 1 })
+    : (idleStartMode === 'chapterStart'
+      ? t('reader.moyu.listen.posChapterStart')
+      : t('reader.moyu.listen.posReading'))
+
+  const displayedRate = listen.showing ? rateLabel(tts, t) : rateLabel({ rate: draftRate }, t)
+  const displayedTimerChoice = listen.showing ? tts.timerChoice : draftTimerChoice
+  const listenTimerChipValue = listen.showing && listenTimer.counting
+    ? listenTimer.label
+    : timerChoiceLabel(displayedTimerChoice, t)
+  const displayedEngineId = listen.showing ? tts.engineId : draftEngineId
+  const matchedSource = listenSources?.find((source) => source.id === displayedEngineId) ?? null
+  const displayedEngineLabel = matchedSource !== null
+    ? sourceLabel(t, matchedSource)
+    : engineLabelOf(t, displayedEngineId)
+
+  /* 设置视图铺的是全书章名：引用不稳会让千章书在每个揭示 tick 上重建整批 `<option>`
+     （与下面 `chapterFiles` 的「70ms 揭示 tick 不带着千章名重算」同一条理由）。 */
+  const draftChapterNames = useMemo(() => toc?.map((entry) => entry.name) ?? [], [toc])
+  const idleSettingsBinding: TtsSettingsBinding = {
+    rate: draftRate,
+    volume: draftVolume,
+    engineId: draftEngineId,
+    voice: draftVoice,
+    voiceTable: voiceTableOf(draftEngineId),
+    timerChoice: draftTimerChoice,
+    chapterIndex: draftStartChapter,
+    chapterNames: draftChapterNames,
+    onRate: (rate) => setListenDraft((prev) => ({ ...prev, rate })),
+    onVolume: (volume) => setListenDraft((prev) => ({ ...prev, volume })),
+    onVoice: (voice) => setListenDraft((prev) => ({ ...prev, voice })),
+    onTimer: (timerChoice) => setListenDraft((prev) => ({ ...prev, timerChoice })),
+    onEngine: async (engineId) => {
+      // 换到直出源先等平台语音表，与播放层 `setListenEngine` 同一条判据（判据本身住播放层）。
+      if (voiceTableOf(engineId) === 'platform' && engineId !== draftEngineId) {
+        const ok = await awaitDirectVoices()
+        if (!ok) throw new TtsPlayerError('TTS_NO_VOICES')
+      }
+      setListenDraft((prev) => ({ ...prev, engineId, voice: null }))
+    },
+    onChapter: (index) => {
+      setListenDraft((prev) => ({ ...prev, startChapter: index, startMode: 'chapterStart' }))
+    },
+  }
+
+  /**
+   * 起播：草稿里的**播放参数**一律带出（看到什么就播什么），`起播定位` 只归控制卡自己的
+   * 「开始朗读」——轮尾与菜单的快捷入口按当前阅读位置起播，不替用户跳去卡里预选的另一章。
+   */
+  const startMoyuListen = (ignoreDraftTarget = false): void => {
+    const opts: ListenStartOptions = {
+      ...(listenDraft.engineId !== undefined ? { engineId: listenDraft.engineId } : {}),
+      ...(listenDraft.voice !== undefined ? { voice: listenDraft.voice } : {}),
+      ...(listenDraft.rate !== undefined ? { rate: listenDraft.rate } : {}),
+      ...(listenDraft.volume !== undefined ? { volume: listenDraft.volume } : {}),
+      ...(listenDraft.timerChoice !== undefined ? { timerChoice: listenDraft.timerChoice } : {}),
+      ...(!ignoreDraftTarget && idleStartMode === 'chapterStart'
+        ? { target: { chapterIndex: draftStartChapter, paragraphIndex: 0 } }
+        : {}),
+    }
+    setListenPanelOpen(false)
+    onListen(Object.keys(opts).length > 0 ? opts : undefined)
+  }
+
+  const listenRate = rateLabel(tts, t)
+  const listenLiveSegments = listen.showing && listenFace.hasSegments
+  const tailListenLabel = !listen.showing
+    ? t('reader.moyu.tail.listen')
+    : listenFace.busy
+      ? t('reader.moyu.tail.pause')
+      : t('reader.moyu.tail.resume')
+  /* 连败暂停不随弹层一起收起：坞面留一枚错误点，并把停因带进读屏标签（原因文案仍在弹层头行）。
+     这是对 `ADR-0125` 决定 4「异常态留字、不静默」的收窄落点，见 `ADR-0129` 决定 3。 */
+  const listenHalted = listen.showing ? listenFace.failedHint : null
+  const listenAria = listenHalted === null
+    ? (listenLiveSegments
+      ? t('reader.moyu.dock.listenActiveAria', { segment: segmentLabel(tts, t) })
+      : t('reader.moyu.dock.listenAria'))
+    : t('reader.moyu.dock.listenHaltedAria', {
+        segment: listenLiveSegments ? segmentLabel(tts, t) : t('tts.emptyChapter'),
+        n: listenHalted,
+      })
+  const listenEntry = listen.showing ? toc?.[listen.chapterIndex] : undefined
+  const listenChapterLabel = listen.showing
+    ? (listenEntry === undefined || listenEntry.name.trim() === ''
+      ? t('reader.chapterFallback', { n: listen.chapterIndex + 1 })
+      : listenEntry.name)
+    : ''
 
   /** 文件清单记忆化：70ms 揭示 tick 不带着千章名重算。 */
   const chapterFiles = useMemo(() => {
@@ -1894,6 +2185,62 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
       fileName: chapterFileName(index, entry.name),
     }))
   }, [toc])
+
+  /** 章节目录弹层的一页：无过滤时给当前章前后各 15 章；有过滤时按章名或章号匹配取前 40 条。
+   *  弹层是快速跳转，不是完整目录树——完整目录树在文件坞。 */
+  const chapterOptions = useMemo(() => {
+    if (toc === null) return []
+    const labelOf = (index: number, raw: string): string =>
+      raw.trim() === '' ? t('reader.chapterFallback', { n: index + 1 }) : raw
+    const query = chapterFilter.trim().toLowerCase()
+    if (query === '') {
+      const windowSize = 31
+      const start = Math.max(0, Math.min(currentChapter - 15, toc.length - windowSize))
+      return toc.slice(start, start + windowSize).map((entry, offset) => {
+        const index = start + offset
+        return { index, name: labelOf(index, entry.name) }
+      })
+    }
+    const matched: { index: number; name: string }[] = []
+    for (const [index, entry] of toc.entries()) {
+      const name = labelOf(index, entry.name)
+      if (name.toLowerCase().includes(query) || String(index + 1).includes(query)) matched.push({ index, name })
+      if (matched.length >= 40) break
+    }
+    return matched
+  }, [chapterFilter, currentChapter, toc, t])
+  const chapterOptionsRef = useRef(chapterOptions)
+  chapterOptionsRef.current = chapterOptions
+  const currentChapterRef = useRef(currentChapter)
+  currentChapterRef.current = currentChapter
+  const chapterActiveSafe = Math.min(chapterActive, Math.max(0, chapterOptions.length - 1))
+
+  /** 目录弹层的上下选：高亮行是唯一游标——焦点已经在列表里时焦点跟着高亮走（行上 ↑↓ 与搜索框
+   *  同一套游标，否则「高亮在第 2 行、回车跳第 1 行」）。 */
+  const moveChapterActive = (delta: number): void => {
+    if (chapterOptions.length === 0) return
+    const next = Math.min(chapterOptions.length - 1, Math.max(0, chapterActiveSafe + delta))
+    setChapterActive(next)
+    const row = chapterListRef.current?.children[next]
+    if (!(row instanceof HTMLElement)) return
+    if (chapterListRef.current?.contains(document.activeElement) === true) row.focus()
+    if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' })
+  }
+
+  useIsomorphicLayoutEffect(() => {
+    if (menu !== 'chapterList') return
+    const at = chapterOptionsRef.current.findIndex((entry) => entry.index === currentChapterRef.current)
+    setChapterActive(at >= 0 ? at : 0)
+    const frame = window.requestAnimationFrame(() => {
+      const list = chapterListRef.current
+      const row = list?.querySelector<HTMLElement>('.novel-moyu-dock-item.is-current') ?? null
+      if (list !== null && row !== null) {
+        const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop
+        list.scrollTop = Math.max(0, top - list.clientHeight / 2 + row.offsetHeight / 2)
+      }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [menu])
 
   const filteredChapters = useMemo(() => {
     const rawQuery = filter.trim()
@@ -2181,7 +2528,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     const projection = turnProjections[turnIndex] ?? EMPTY_PROJECTION
     const chars = projection.total
     const seconds = isCurrent ? Math.max(1, elapsed) : moyuRevealSecondsOf(revealMemory, turnIndex) ?? estimateRevealSecondsOf(chars)
-    const paragraphStarts = projection.blocks.flatMap((block) => block.kind === 'paragraph' ? [block.paragraphIndex] : [])
+    const paragraphStarts = projection.paragraphStarts
     const liveOrdinal = listen.showing && listen.chapterIndex === turnIndex
       ? paragraphSlotOf(paragraphStarts, listen.paragraphIndex)
       : -1
@@ -2404,6 +2751,20 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
               copiedLabel={t('reader.moyu.copied')}
               onCopy={copyChapter}
             />
+            <MoyuTooltip label={tailListenLabel}>
+              <button
+                type="button"
+                className="novel-moyu-msg-action"
+                aria-label={tailListenLabel}
+                onClick={() => {
+                  if (!listen.showing) { startMoyuListen(true); return }
+                  if (listenFace.busy) pauseListening()
+                  else resumeListening()
+                }}
+              >
+                {listen.showing && listenFace.busy ? <AudiobookPlayingIcon /> : <AudiobookIcon />}
+              </button>
+            </MoyuTooltip>
             <MoyuTooltip label={t('reader.moyu.fork')}>
               <button type="button" className="novel-moyu-msg-action" aria-label={t('reader.moyu.fork')} disabled>
                 <ForkIcon />
@@ -2719,9 +3080,8 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
               </button>
             </div>
           ))}
-          {(entryReady || listen.showing) && (
+          {entryReady && (
             <div className="novel-moyu-workspace-row">
-              {entryReady && (<>
               <MoyuTooltip label={t('reader.moyu.workspace.menuAria')} side="top">
                 <button
                   ref={workspaceBtnRef}
@@ -2756,51 +3116,6 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                     <span className="novel-moyu-select-chevron" aria-hidden="true"><ChevronDownIcon /></span>
                   </button>
                 </MoyuTooltip>
-              )}
-              </>)}
-              {listen.showing && (
-                <div className="novel-moyu-listen">
-                  {listenPanelOpen && (
-                    <TtsSettingsPanel label={t('tts.settings')} onClose={() => { setListenPanelOpen(false) }}>
-                      <TtsSettingsRows sources={listenSources} surface="bar" />
-                      <div className="novel-tts-group">
-                        <div className="novel-tts-actions">
-                          <button type="button" className="novel-chip" onClick={() => { resumeFollow(); void playFromReadingPosition().catch(reportTtsError) }}>{t('tts.fromReading')}</button>
-                          <button type="button" className="novel-chip" onClick={() => { void skipChapter(-1).catch(reportTtsError) }}>{t('tts.prevChapter')}</button>
-                          <button type="button" className="novel-chip" onClick={() => { void skipChapter(1).catch(reportTtsError) }}>{t('tts.nextChapter')}</button>
-                        </div>
-                        <TtsSettingsNote />
-                      </div>
-                    </TtsSettingsPanel>
-                  )}
-                  {/* 异常态才留字：正常播放只有控制钮与底缘那条只读进度线。 */}
-                  {listenFace.failedHint !== null
-                    ? <div className="novel-moyu-listen-hint is-error" role="status">{t('tts.failedHint', { n: listenFace.failedHint })}</div>
-                    : !listenFace.hasSegments
-                      ? <div className="novel-moyu-listen-hint">{t('tts.emptyChapter')}</div>
-                      : null}
-                  <div className="novel-moyu-listen-controls">
-                    <button type="button" className="novel-moyu-listen-btn" aria-label={t('tts.prevParagraph')} onClick={() => { void skipParagraph(-1).catch(reportTtsError) }}><ChevronLeftIcon /></button>
-                    <button type="button" className="novel-moyu-listen-btn" aria-label={listenFace.busy ? t('tts.pause') : t('tts.play')} onClick={() => { if (listenFace.busy) pauseListening(); else resumeListening() }}><PlayIcon pause={listenFace.busy} /></button>
-                    <button type="button" className="novel-moyu-listen-btn" aria-label={t('tts.nextParagraph')} onClick={() => { void skipParagraph(1).catch(reportTtsError) }}><ChevronRightIcon /></button>
-                    <button type="button" className="novel-moyu-listen-btn" aria-label={t('tts.rateCycle', { rate: rateLabel(tts, t) })} onClick={() => setListenRate(cycleRate(tts.rate))}>{rateLabel(tts, t)}</button>
-                    <button type="button" className="novel-moyu-listen-btn" aria-label={t('tts.timerCycle', { timer: timerChoiceLabel(tts.timerChoice, t) })} onClick={() => setListenTimer(nextTimerChoice(tts.timerChoice))}>{listenTimer.label}</button>
-                    <button type="button" className="novel-moyu-listen-btn" aria-label={t('tts.locate')} onClick={locateLiveParagraph}>
-                      <svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.2" /><path d="M8 1.5v2.3M8 12.2v2.3M1.5 8h2.3M12.2 8h2.3" /></svg>
-                    </button>
-                    <button
-                      type="button"
-                      className={`novel-moyu-listen-btn${listenPanelOpen ? ' is-on' : ''}`}
-                      aria-label={t('tts.settings')}
-                      aria-expanded={listenPanelOpen}
-                      onClick={() => { setListenPanelOpen((open) => !open) }}
-                    >
-                      {SETTINGS_ICON}
-                    </button>
-                    <button type="button" className="novel-moyu-listen-btn" aria-label={t('tts.stop')} onClick={stopListening}><CloseIcon /></button>
-                    <TtsProgressLine st={tts} hasSegments={listenFace.hasSegments} className="novel-moyu-listen-line" />
-                  </div>
-                </div>
               )}
             </div>
           )}
@@ -3233,36 +3548,135 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
             />
           </div>
 
-          {/* 统计坞放在输入卡外下方（宿主 InputBar.tsx .dock 同级结构） */}
+          {/* 状态坞放在输入卡外下方（宿主 InputBar.tsx .dock 同级结构）：四格都是读者真读数，
+              每格带一段副读数（整章篇幅 / 全书规模 / 语速）——每段各回答一个读者真会问的问题，
+              不为塞满而塞；图标沿用宿主统计坞那三枚，听书格用耳机一族。 */}
           <div className="novel-moyu-composer-dock">
-            <span className="novel-moyu-stat-pill" data-composer-stat="activity">
-              <GaugeIcon />
-              <span className="novel-moyu-stat-label">
-                {t('reader.moyu.stats', { turns: turnsCount, steps: stepsCount })}
-                <span className="novel-moyu-stat-sep" aria-hidden="true">·</span>
-                {t('reader.moyu.activity.speed', { tps })}
-              </span>
-            </span>
-            <span className="novel-moyu-stat-pill" data-composer-stat="usage">
-              <DatabaseIcon />
-              <span className="novel-moyu-stat-label">
-                {t('reader.moyu.unit.tokApprox', { value: usageTok })}
-                <span className="novel-moyu-stat-sep" aria-hidden="true">·</span>
-                {t('reader.moyu.usage.cacheHit', { percent: cacheHit })}
-              </span>
-            </span>
-            <MoyuTooltip label={t('reader.moyu.context.aria', { percent: `${pct}%` })} side="top" delayMs={200}>
+            <MoyuTooltip
+              label={chapterProgressAria}
+              side="top"
+              delayMs={200}
+              disabled={menu === 'chapterList'}
+            >
               <button
-                ref={contextBtnRef}
+                ref={chapterBtnRef}
                 type="button"
-                className="novel-moyu-context-pill"
+                className="novel-moyu-stat-pill is-btn"
+                data-composer-stat="chapter"
                 aria-haspopup="dialog"
-                aria-expanded={menu === 'context'}
-                aria-label={t('reader.moyu.context.aria', { percent: `${pct}%` })}
-                onClick={() => setMenu((value) => value === 'context' ? null : 'context')}
+                aria-expanded={menu === 'chapterList'}
+                aria-label={chapterProgressAria}
+                onClick={() => {
+                  if (menu === 'chapterList') {
+                    setMenu(null)
+                    setChapterFilter('')
+                  } else {
+                    setMenu('chapterList')
+                  }
+                }}
               >
-                <ContextRing pct={pct} />
-                <span>{t('reader.moyu.context.value', { percent: `${pct}%` })}</span>
+                <GaugeIcon />
+                <span className="novel-moyu-stat-label">{chapterProgressLabel}</span>
+              </button>
+            </MoyuTooltip>
+            <MoyuTooltip
+              label={remainingAria}
+              side="top"
+              delayMs={200}
+              disabled={menu === 'chapterDetail'}
+            >
+              <button
+                ref={chapterDetailBtnRef}
+                type="button"
+                className="novel-moyu-stat-pill is-btn"
+                data-composer-stat="chapter-remaining"
+                aria-haspopup="dialog"
+                aria-expanded={menu === 'chapterDetail'}
+                aria-label={remainingAria}
+                onClick={() => setMenu((value) => value === 'chapterDetail' ? null : 'chapterDetail')}
+              >
+                <DatabaseIcon />
+                <span className="novel-moyu-stat-label">
+                  {!hasChapterText
+                    ? '—'
+                    : remainingMinutes === null
+                      ? t('reader.moyu.dock.remainingDone')
+                      : t('reader.moyu.dock.remaining', { minutes: remainingMinutes })}
+                </span>
+                {hasChapterText && (
+                  <>
+                    <span className="novel-moyu-stat-sep" aria-hidden="true">·</span>
+                    <span className="novel-moyu-stat-secondary">
+                      {t('reader.moyu.unit.chars', { n: formatTok(chapterChars, t) })}
+                    </span>
+                  </>
+                )}
+              </button>
+            </MoyuTooltip>
+            <MoyuTooltip
+              label={bookProgressAria}
+              side="top"
+              delayMs={200}
+              disabled={menu === 'readingStats'}
+            >
+              <button
+                ref={readingStatsBtnRef}
+                type="button"
+                className="novel-moyu-stat-pill is-btn"
+                data-composer-stat="progress"
+                aria-haspopup="dialog"
+                aria-expanded={menu === 'readingStats'}
+                aria-label={bookProgressAria}
+                onClick={() => setMenu((value) => value === 'readingStats' ? null : 'readingStats')}
+              >
+                <BookProgressRing pct={bookProgress} />
+                <span className="novel-moyu-stat-label">{bookProgressLabel}</span>
+                {bookChars !== null && (
+                  <>
+                    <span className="novel-moyu-stat-sep" aria-hidden="true">·</span>
+                    <span className="novel-moyu-stat-secondary">
+                      {t('reader.moyu.dock.bookChars', { value: formatTok(bookChars, t) })}
+                    </span>
+                  </>
+                )}
+              </button>
+            </MoyuTooltip>
+            <MoyuTooltip
+              label={listenAria}
+              side="top"
+              delayMs={200}
+              disabled={menu === 'listen'}
+            >
+              <button
+                ref={listenBtnRef}
+                type="button"
+                className={`novel-moyu-stat-pill is-btn novel-moyu-dock-listen${listen.showing ? ' is-live' : ''}`}
+                data-composer-stat="listen"
+                aria-haspopup="dialog"
+                aria-expanded={menu === 'listen'}
+                aria-label={listenAria}
+                onClick={() => {
+                  if (menu === 'listen') {
+                    setMenu(null)
+                    setListenPanelOpen(false)
+                  } else {
+                    setMenu('listen')
+                  }
+                }}
+              >
+                {listen.showing ? <AudiobookPlayingIcon /> : <AudiobookIcon />}
+                {listenHalted !== null && (
+                  <span className="novel-moyu-listen-dot is-halted" aria-hidden="true" />
+                )}
+                {listenLiveSegments && (
+                  <>
+                    <span className="novel-moyu-stat-label">
+                      {miniSegmentLabel(tts, t)}
+                    </span>
+                    <span className="novel-moyu-stat-sep" aria-hidden="true">·</span>
+                    <span className="novel-moyu-stat-secondary">{listenRate}</span>
+                  </>
+                )}
               </button>
             </MoyuTooltip>
           </div>
@@ -3400,7 +3814,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                 </div>
 
                 {showToBottom && (
-                  <div className={listen.showing ? 'novel-moyu-to-bottom-slot is-listening' : 'novel-moyu-to-bottom-slot'}>
+                  <div className="novel-moyu-to-bottom-slot">
                     <MoyuTooltip label={t('reader.moyu.toBottom')} side="top">
                       <button type="button" className="novel-moyu-to-bottom" aria-label={t('reader.moyu.toBottom')} onClick={scrollToBottom}>
                         <ChevronDownIcon />
@@ -3820,8 +4234,8 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
             <span className="novel-moyu-menu-badge">{importNotesCount}</span>
           </button>
         )}
-        <button type="button" role="menuitem" className="novel-moyu-menu-item" onClick={() => { setMenu(null); onListen() }}>
-          <span className="novel-moyu-menu-item-left"><SpeakerIcon /><span>{t('reader.moyu.menu.listen')}</span></span>
+        <button type="button" role="menuitem" className="novel-moyu-menu-item" onClick={() => { setMenu(null); if (listen.showing) onListen(); else startMoyuListen(true) }}>
+          <span className="novel-moyu-menu-item-left"><AudiobookIcon /><span>{t('reader.moyu.menu.listen')}</span></span>
           {listen.showing && <span className="novel-moyu-menu-badge">{t('reader.moyu.menu.ttsOn')}</span>}
         </button>
         <div className="novel-moyu-menu-sep" role="separator" />
@@ -3970,42 +4384,426 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
       </MoyuMenu>
 
       <MoyuMenu
-        open={menu === 'context'}
-        trigger={contextBtnRef.current}
+        open={menu === 'chapterList'}
+        trigger={chapterBtnRef.current}
         placement="above"
+        align="center"
         role="dialog"
-        ariaLabel={t('reader.moyu.context.aria', { percent: `${pct}%` })}
-        onClose={() => setMenu(null)}
+        ariaLabel={t('reader.moyu.dock.chapterMenu')}
+        onClose={() => { setMenu(null); setChapterFilter('') }}
       >
-        <div className="novel-moyu-context-panel">
-          <div className="novel-moyu-context-head">
-            <span className="novel-moyu-context-title">{t('reader.moyu.context.aria', { percent: `${pct}%` })}</span>
-            <span className="novel-moyu-context-total">
-              {t('reader.moyu.context.usedTotal', { used: formatTok(contextMeter.used, t), total: formatTok(contextMeter.total, t) })}
+        <div
+          className="novel-moyu-dock-panel novel-moyu-dock-chapters"
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              if (chapterOptions.length === 0) return
+              event.preventDefault()
+              moveChapterActive(event.key === 'ArrowDown' ? 1 : -1)
+              return
+            }
+            if (event.key !== 'Enter') return
+            // 回车只认搜索框与章节行：脚注的「完整目录」也是一颗按钮，别被这里抢掉原生激活。
+            // 行上回车＝跳**焦点那一行**（Tab 走到第 5 行就该去第 5 章）；只有搜索框里才认上下选的激活行。
+            const target = event.target
+            const row = target instanceof Element ? target.closest<HTMLElement>('.novel-moyu-dock-item') : null
+            if (!(target instanceof HTMLInputElement) && row === null) return
+            const picked = row === null ? chapterOptions[chapterActiveSafe] : chapterOptions[Number(row.dataset.slot)]
+            if (picked === undefined) return
+            event.preventDefault()
+            setMenu(null)
+            setChapterFilter('')
+            jump(picked.index)
+          }}
+        >
+          <div className="novel-moyu-dock-panel-head">
+            <span className="novel-moyu-dock-panel-title">{t('reader.moyu.dock.chapterMenu')}</span>
+            <span className="novel-moyu-dock-panel-sub">
+              {chapterProgressLabel}
             </span>
           </div>
-          <div className="novel-moyu-context-bar">
-            <span className="novel-moyu-context-seg" style={{ width: `${Math.round((contextMeter.body / Math.max(1, contextMeter.used)) * 100)}%`, background: 'var(--novel-business)' }} />
-            <span className="novel-moyu-context-seg" style={{ width: `${Math.round((contextMeter.toc / Math.max(1, contextMeter.used)) * 100)}%`, background: 'var(--novel-text-3)' }} />
-            <span className="novel-moyu-context-seg" style={{ width: `${Math.round((contextMeter.history / Math.max(1, contextMeter.used)) * 100)}%`, background: 'var(--novel-caption)' }} />
+          <input
+            type="search"
+            data-dialog-initial
+            className="novel-moyu-dock-search"
+            value={chapterFilter}
+            placeholder={t('reader.moyu.dock.chapterSearch')}
+            aria-label={t('reader.moyu.dock.chapterSearch')}
+            onChange={(event) => {
+              setChapterFilter(event.target.value)
+              setChapterActive(0)
+            }}
+          />
+          <div ref={chapterListRef} className="novel-moyu-dock-list" role="listbox" aria-label={t('reader.moyu.dock.chapterMenu')}>
+            {toc === null ? (
+              <div className="novel-moyu-dock-empty">{t('reader.tocLoading')}</div>
+            ) : chapterOptions.length === 0 ? (
+              <div className="novel-moyu-dock-empty">{t('reader.moyu.search.empty')}</div>
+            ) : chapterOptions.map((entry, index) => (
+              <button
+                key={entry.index}
+                type="button"
+                role="option"
+                aria-selected={index === chapterActiveSafe}
+                data-slot={index}
+                className={[
+                  'novel-moyu-dock-item',
+                  entry.index === currentChapter ? 'is-current' : '',
+                  index === chapterActiveSafe ? 'is-active' : '',
+                ].filter(Boolean).join(' ')}
+                onFocus={() => setChapterActive(index)}
+                onMouseEnter={() => setChapterActive(index)}
+                onClick={() => { setMenu(null); setChapterFilter(''); jump(entry.index) }}
+              >
+                <span className="novel-moyu-dock-item-no">{String(entry.index + 1).padStart(3, '0')}</span>
+                <span className="novel-moyu-dock-item-name">{highlightName(entry.name, chapterFilter)}</span>
+              </button>
+            ))}
           </div>
-          <ul className="novel-moyu-context-legend">
-            <li>
-              <span className="novel-moyu-context-swatch" style={{ background: 'var(--novel-business)' }} />
-              <span className="novel-moyu-context-legend-label">{t('reader.moyu.context.legend.body')}</span>
-              <span className="novel-moyu-context-legend-value">{t('reader.moyu.unit.tokApprox', { value: formatTok(contextMeter.body, t) })}</span>
-            </li>
-            <li>
-              <span className="novel-moyu-context-swatch" style={{ background: 'var(--novel-text-3)' }} />
-              <span className="novel-moyu-context-legend-label">{t('reader.moyu.context.legend.toc')}</span>
-              <span className="novel-moyu-context-legend-value">{t('reader.moyu.unit.tokApprox', { value: formatTok(contextMeter.toc, t) })}</span>
-            </li>
-            <li>
-              <span className="novel-moyu-context-swatch" style={{ background: 'var(--novel-caption)' }} />
-              <span className="novel-moyu-context-legend-label">{t('reader.moyu.context.legend.history')}</span>
-              <span className="novel-moyu-context-legend-value">{t('reader.moyu.unit.tokApprox', { value: formatTok(contextMeter.history, t) })}</span>
-            </li>
-          </ul>
+          <div className="novel-moyu-dock-panel-foot">
+            {totalChapters > 0 && (
+              <span>{t('reader.moyu.dock.chapterMenuFoot', { total: totalChapters })}</span>
+            )}
+            {!dockOpen && (
+              <button
+                type="button"
+                className="novel-moyu-dock-foot-link"
+                onClick={() => {
+                  setMenu(null)
+                  setChapterFilter('')
+                  setDockOpen(true)
+                  setActiveDockTab('files')
+                }}
+              >
+                {t('reader.moyu.dock.openFiles')}
+              </button>
+            )}
+          </div>
+        </div>
+      </MoyuMenu>
+
+      <MoyuMenu
+        open={menu === 'chapterDetail'}
+        trigger={chapterDetailBtnRef.current}
+        placement="above"
+        align="center"
+        role="dialog"
+        ariaLabel={t('reader.moyu.dock.chapterDetail')}
+        onClose={() => setMenu(null)}
+      >
+        <div className="novel-moyu-dock-panel">
+          <div className="novel-moyu-dock-panel-head">
+            <span className="novel-moyu-dock-panel-title">{t('reader.moyu.dock.chapterDetail')}</span>
+            <span className="novel-moyu-dock-panel-sub" title={currentChapterLabel}>{currentChapterLabel}</span>
+          </div>
+          {hasChapterText && (
+            <div className="novel-moyu-dock-bar" role="presentation">
+              <i style={{ width: `${Math.round(chapterFraction * 100)}%` }} />
+            </div>
+          )}
+          <div className="novel-moyu-dock-rows">
+            <div className="novel-moyu-dock-row">
+              <span>{t('reader.moyu.dock.chars')}</span>
+              <b>{currentContent === null ? '—' : t('reader.moyu.unit.chars', { n: formatTok(chapterChars, t) })}</b>
+            </div>
+            <div className="novel-moyu-dock-row">
+              <span>{t('reader.moyu.dock.estimate')}</span>
+              <b>{chapterMinutes === null ? '—' : t('reader.moyu.dock.estimateMinutes', { minutes: chapterMinutes })}</b>
+            </div>
+            <div className="novel-moyu-dock-row">
+              <span>{t('reader.moyu.dock.position')}</span>
+              <b>
+                {currentProjection.paragraphCount === 0 || readingSlot < 0
+                  ? '—'
+                  : t('reader.moyu.dock.positionValue', {
+                    percent: Math.round(chapterFraction * 100),
+                    n: readingSlot + 1,
+                    total: currentProjection.paragraphCount,
+                  })}
+              </b>
+            </div>
+            <div className="novel-moyu-dock-row">
+              <span>{t('reader.moyu.dock.remainingRow')}</span>
+              <b>
+                {!hasChapterText
+                  ? '—'
+                  : remainingMinutes === null
+                    ? t('reader.moyu.dock.remainingDone')
+                    : t('reader.moyu.dock.remaining', { minutes: remainingMinutes })}
+              </b>
+            </div>
+          </div>
+        </div>
+      </MoyuMenu>
+
+      <MoyuMenu
+        open={menu === 'readingStats'}
+        trigger={readingStatsBtnRef.current}
+        placement="above"
+        align="center"
+        role="dialog"
+        ariaLabel={t('reader.moyu.dock.stats')}
+        onClose={() => setMenu(null)}
+      >
+        <div className="novel-moyu-dock-panel">
+          <div className="novel-moyu-dock-panel-head">
+            <span className="novel-moyu-dock-panel-title">{t('reader.moyu.dock.stats')}</span>
+            <span className="novel-moyu-dock-panel-sub">
+              {bookProgressDetail}
+            </span>
+          </div>
+          <div className="novel-moyu-dock-bar" role="presentation">
+            <i style={{ width: `${bookProgress}%` }} />
+          </div>
+          <div className="novel-moyu-dock-rows">
+            <div className="novel-moyu-dock-row">
+              <span>{t('reader.moyu.dock.statsPosition')}</span>
+              <b>{chapterProgressLabel}</b>
+            </div>
+            {bookChars !== null && (
+              <div className="novel-moyu-dock-row">
+                <span>{t('reader.moyu.dock.statsBookChars')}</span>
+                <b>{t('reader.moyu.dock.bookChars', { value: formatTok(bookChars, t) })}</b>
+              </div>
+            )}
+            {leftChars !== null && (
+              <div className="novel-moyu-dock-row">
+                <span>{t('reader.moyu.dock.statsLeftChars')}</span>
+                <b>{t('reader.moyu.dock.bookChars', { value: formatTok(leftChars, t) })}</b>
+              </div>
+            )}
+          </div>
+          {averageChapterChars === null && (
+            <div className="novel-moyu-dock-note">{t('reader.moyu.dock.statsNeedMore')}</div>
+          )}
+        </div>
+      </MoyuMenu>
+
+      <MoyuMenu
+        open={menu === 'listen'}
+        trigger={listenBtnRef.current}
+        placement="above"
+        align="center"
+        role="dialog"
+        ariaLabel={listenPanelOpen ? t('tts.settings') : t('reader.moyu.listen.startTitle')}
+        onClose={() => { setMenu(null); setListenPanelOpen(false) }}
+      >
+        <div className={`novel-moyu-listen${listenPanelOpen ? ' is-settings' : ''}`}>
+          {listenPanelOpen ? (
+            <TtsSettingsPanel label={t('tts.settings')} onClose={() => { setListenPanelOpen(false) }}>
+              <TtsSettingsRows
+                sources={listenSources}
+                surface="bar"
+                {...(listen.showing ? {} : { binding: idleSettingsBinding })}
+              />
+              <div className="novel-tts-group">
+                <div className="novel-tts-actions">
+                  {listen.showing ? (
+                    <>
+                      <button type="button" className="novel-chip" onClick={() => { resumeFollow(); void playFromReadingPosition().catch(reportTtsError) }}>{t('tts.fromReading')}</button>
+                      <button type="button" className="novel-chip" onClick={() => { void skipChapter(-1).catch(reportTtsError) }}>{t('tts.prevChapter')}</button>
+                      <button type="button" className="novel-chip" onClick={() => { void skipChapter(1).catch(reportTtsError) }}>{t('tts.nextChapter')}</button>
+                    </>
+                  ) : (
+                    <>
+                      <button type="button" className="novel-moyu-listen-inline-start" onClick={() => { startMoyuListen(false) }}>
+                        {t('reader.moyu.listen.start')}
+                      </button>
+                      {idleStartMode === 'chapterStart' && (
+                        <button type="button" className="novel-chip" onClick={() => { startMoyuListen(true) }}>
+                          {t('tts.fromReading')}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+                <TtsSettingsNote />
+              </div>
+            </TtsSettingsPanel>
+          ) : (
+            <>
+              <div className="novel-moyu-listen-head">
+                <span className="novel-moyu-listen-title">{t('reader.moyu.listen.startTitle')}</span>
+                <span className="novel-moyu-listen-status">
+                  {listen.showing && (
+                    <span className={`novel-moyu-listen-dot${listenFace.busy ? ' is-playing' : ''}`} aria-hidden="true" />
+                  )}
+                  <span>
+                    {listen.showing
+                      ? (listenFace.hasSegments ? segmentLabel(tts, t) : '—')
+                      : t('reader.moyu.listen.off')}
+                  </span>
+                </span>
+              </div>
+              {listen.showing && listenFace.failedHint !== null
+                ? <div className="novel-moyu-listen-hint is-error" role="status">{t('tts.failedHint', { n: listenFace.failedHint })}</div>
+                : listen.showing && !listenFace.hasSegments
+                  ? <div className="novel-moyu-listen-hint">{t('tts.emptyChapter')}</div>
+                  : null}
+              <div className="novel-moyu-listen-hero">
+                {listen.showing ? (
+                  <div className="novel-moyu-listen-transport">
+                    <button
+                      type="button"
+                      className="novel-moyu-listen-btn novel-moyu-listen-step"
+                      aria-label={t('tts.prevParagraph')}
+                      onClick={() => { void skipParagraph(-1).catch(reportTtsError) }}
+                    >
+                      <ChevronLeftIcon />
+                    </button>
+                    <button
+                      type="button"
+                      data-dialog-initial
+                      className={`novel-moyu-listen-btn novel-moyu-listen-toggle${listenFace.busy ? '' : ' is-paused'}`}
+                      aria-label={listenFace.busy ? t('tts.pause') : t('tts.play')}
+                      onClick={() => {
+                        if (listenFace.busy) pauseListening()
+                        else resumeListening()
+                      }}
+                    >
+                      {listenFace.busy ? (
+                        <svg viewBox="0 0 16 16" aria-hidden="true" strokeWidth="1.8">
+                          <path d="M5.5 3.5V12.5" /><path d="M10.5 3.5V12.5" />
+                        </svg>
+                      ) : (
+                        <svg className="novel-moyu-svg-fill" viewBox="0 0 16 16" aria-hidden="true">
+                          <path d="M5 3.4L12.5 8L5 12.6Z" />
+                        </svg>
+                      )}
+                      <span>{listenFace.busy ? t('tts.pause') : t('tts.play')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="novel-moyu-listen-btn novel-moyu-listen-stop"
+                      aria-label={t('tts.stop')}
+                      onClick={stopListening}
+                    >
+                      <svg className="novel-moyu-svg-fill" viewBox="0 0 16 16" aria-hidden="true">
+                        <rect x="3.5" y="3.5" width="9" height="9" rx="1.6" />
+                      </svg>
+                      <span>{t('reader.moyu.dock.stop')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="novel-moyu-listen-btn novel-moyu-listen-step"
+                      aria-label={t('tts.nextParagraph')}
+                      onClick={() => { void skipParagraph(1).catch(reportTtsError) }}
+                    >
+                      <ChevronRightIcon />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    data-dialog-initial
+                    className="novel-moyu-listen-btn novel-moyu-listen-start"
+                    aria-label={t('reader.moyu.listen.start')}
+                    onClick={() => { startMoyuListen(false) }}
+                  >
+                    <svg className="novel-moyu-svg-fill" viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M5 3.4L12.5 8L5 12.6Z" />
+                    </svg>
+                    <span>{t('reader.moyu.listen.start')}</span>
+                  </button>
+                )}
+              </div>
+              <div className="novel-moyu-listen-grid">
+                <button
+                  type="button"
+                  className="novel-moyu-listen-btn novel-moyu-listen-tile"
+                  aria-label={t('tts.rateCycle', { rate: displayedRate })}
+                  onClick={() => {
+                    if (listen.showing) setListenRate(cycleRate(tts.rate))
+                    else setListenDraft((prev) => ({ ...prev, rate: cycleRate(draftRate) }))
+                  }}
+                >
+                  <span className="novel-moyu-listen-tile-label">
+                    <GaugeIcon />
+                    <span>{t('tts.rate')}</span>
+                  </span>
+                  <span className="novel-moyu-listen-tile-val">
+                    <span>{displayedRate}</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={`novel-moyu-listen-btn novel-moyu-listen-tile${displayedTimerChoice !== null ? ' is-on' : ''}`}
+                  aria-label={t('tts.timerCycle', { timer: timerChoiceLabel(displayedTimerChoice, t) })}
+                  onClick={() => {
+                    if (listen.showing) setListenTimer(nextTimerChoice(tts.timerChoice))
+                    else setListenDraft((prev) => ({ ...prev, timerChoice: nextTimerChoice(draftTimerChoice) }))
+                  }}
+                >
+                  <span className="novel-moyu-listen-tile-label">
+                    <svg viewBox="0 0 16 16" aria-hidden="true" strokeWidth="1.3">
+                      <circle cx="8" cy="8" r="5.5" />
+                      <path d="M8 4.8V8.2L10.3 9.6" />
+                    </svg>
+                    <span>{t('tts.timer')}</span>
+                  </span>
+                  <span className="novel-moyu-listen-tile-val">
+                    <span>{listenTimerChipValue}</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={`novel-moyu-listen-btn novel-moyu-listen-tile${
+                    listen.showing
+                      ? (listen.chapterIndex !== currentChapter ? ' is-on' : '')
+                      : (idleStartMode === 'chapterStart' ? ' is-on' : '')
+                  }`}
+                  aria-label={listen.showing ? t('tts.locate') : t('reader.moyu.listen.startPosCycle', { pos: idleStartPosLabel })}
+                  title={listen.showing && listen.chapterIndex !== currentChapter ? listenChapterLabel : undefined}
+                  onClick={() => {
+                    if (listen.showing) {
+                      locateLiveParagraph()
+                      return
+                    }
+                    setListenDraft((prev) => {
+                      if (idleStartMode === 'chapterStart') {
+                        const next: MoyuListenDraft = { ...prev, startMode: 'reading' }
+                        delete next.startChapter
+                        return next
+                      }
+                      return { ...prev, startMode: 'chapterStart' }
+                    })
+                  }}
+                >
+                  <span className="novel-moyu-listen-tile-label">
+                    <svg viewBox="0 0 16 16" aria-hidden="true" strokeWidth="1.3">
+                      <circle cx="8" cy="8" r="3" />
+                      <path d="M8 1.8V4M8 12V14.2M1.8 8H4M12 8H14.2" />
+                    </svg>
+                    <span>{listen.showing ? t('reader.moyu.dock.locate') : t('reader.moyu.listen.startPos')}</span>
+                  </span>
+                  <span className="novel-moyu-listen-tile-val">
+                    <span>
+                      {listen.showing
+                        ? (listen.chapterIndex !== currentChapter ? t('tts.mini.chapter', { n: listen.chapterIndex + 1 }) : t('reader.moyu.listen.locateCurrent'))
+                        : idleStartPosLabel}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  ref={listenSettingsBtnRef}
+                  type="button"
+                  className="novel-moyu-listen-btn novel-moyu-listen-tile"
+                  aria-label={t('tts.settings')}
+                  aria-expanded={listenPanelOpen}
+                  onClick={() => { setListenPanelOpen(true) }}
+                >
+                  <span className="novel-moyu-listen-tile-label">
+                    {SETTINGS_ICON}
+                    <span>{t('reader.moyu.dock.settings')}</span>
+                  </span>
+                  <span className="novel-moyu-listen-tile-val">
+                    <span>{displayedEngineLabel}</span>
+                    <ChevronRightIcon />
+                  </span>
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </MoyuMenu>
 

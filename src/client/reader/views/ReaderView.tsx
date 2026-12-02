@@ -31,6 +31,7 @@ import { ChapterBody } from './ChapterBody.js'
 import { ExportPanel } from '../../app/views/ExportPanel.js'
 import { ImportNotesPanel } from '../../app/views/ImportNotesPanel.js'
 import { MoyuOverlayLayer, MoyuStage } from '../../moyu/views/MoyuStage.js'
+import type { ListenStartOptions } from '../../tts/player.js'
 import { PrefsPanel } from './PrefsPanel.js'
 import { useListenFromSelection } from './listen-from-selection.js'
 import { claimKeyLayer, Dialog } from '../../ui/dialog.js'
@@ -216,14 +217,18 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
   const { toc, navigation, chapters, loadingIdx, error, currentChapter, returnDepth } = st
   // 模式切换的 prefs 回调可能在 React 重渲染前发生：章号走 ref，段号由探针 / 活 DOM 当场量。
 
-  /** 听书起播的唯一入口：位置由调用方给，引擎/音色/语速/音量一律不传（回退链归播放层）。
+  /** 听书起播的唯一入口：位置与起播前预设由调用方给，未给时回退链归播放层。
    *  位置来源恒为 `position`：`archive` 档是会话侧留给显式续听的入口（`ADR-0078`），视图不透传。 */
-  const startListeningAt = useCallback((target?: { chapterIndex: number; paragraphIndex: number }): void => {
+  const startListeningAt = useCallback((
+    target?: { chapterIndex: number; paragraphIndex: number },
+    overrides?: Omit<ListenStartOptions, 'target'>,
+  ): void => {
     followControllerRef.current?.resume()
     setPagedLocateTick((n) => n + 1)
     void startFromReadingPosition({
       sourceId, bookKey, title,
       ...(target === undefined ? { fallbackChapter: currentChapter } : { target }),
+      ...overrides,
     }).catch((cause: unknown) => { deps.pushError(ttsErrorMessage(t, cause)) })
   }, [sourceId, bookKey, title, currentChapter, deps, t])
   const onListenFrom = useCallback((chapterIndex: number, paragraphIndex: number): void => {
@@ -241,6 +246,20 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
       return
     }
     startListeningAt()
+  }
+  /** 摸鱼听书控制卡：待机可带预先配好的参数与起点起播，在听仍是暂停/继续。 */
+  const onMoyuListen = (options?: ListenStartOptions): void => {
+    if (listen.showing) {
+      if (listen.busy) pauseListening()
+      else resumeListening()
+      return
+    }
+    if (options === undefined) {
+      startListeningAt()
+      return
+    }
+    const { target, ...overrides } = options
+    startListeningAt(target, overrides)
   }
   /** 听书条贴视口底：跟随时正文的可见底界要扣掉它，目标段不能藏在条后面。 */
   const followBottomInset = useCallback((): number =>
@@ -625,7 +644,7 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
           listen={listen}
           importNotesCount={importNotes?.length ?? 0}
           onOpenExport={openExport}
-          onListen={onListenPill}
+          onListen={onMoyuListen}
           onClose={closeMoyu}
           onNavigate={onBodyNavigate}
           onTtsError={(cause) => deps.pushError(ttsErrorMessage(t, cause))}

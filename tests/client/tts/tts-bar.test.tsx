@@ -802,6 +802,8 @@ describe('阅读探针', () => {
       vi.spyOn(must(ps[1], 'p1'), 'getBoundingClientRect').mockReturnValue(rect(-20, 20))
       vi.spyOn(must(ps[2], 'p2'), 'getBoundingClientRect').mockReturnValue(rect(0, 40))
 
+      // 控制器与设置卡都收在状态坞的听书格弹层里：先点开那一格
+      fireEvent.click(must(container.querySelector<HTMLElement>('[data-composer-stat="listen"]'), 'listen dock cell'))
       fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
       fireEvent.click(screen.getByRole('button', { name: '从阅读位置起播' }))
       // 起播落点跟探针走：视口顶在第 3 段 → 从第 3 段起，而不是正在念的第 1 段。

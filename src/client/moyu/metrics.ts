@@ -1,108 +1,129 @@
 /**
- * 摸鱼统计读数的唯一换算处（③编数据口径 b/c/d）：tok 折算、缓存命中、吞吐、错误码，
- * 外加统计坞的轮/步折算、ContextMeter 的三格 + 百分比与揭示秒兜底估算——视图只调用，
- * 算式与常量不再在 `MoyuStage.tsx` 里各写一遍。
+ * 摸鱼台状态坞读数的唯一换算处：四格（章进度 / 本章剩余 / 全书进度 / 听书段读数）与
+ * 三个弹层要的数字全在这里算，视图只取成品。
  *
- * 为什么全是**估算**而不是真读数：伪装会话没有真 token 记账，界面上的 ~N tok / 缓存命中 /
- * tok/s 都是从「真阅读数据」（字数、段序、揭示耗时）折算的自洽读数——带 `~` 前缀的读数就是
- * 明说「这是估算」（宿主 UsagePill 的 `~` 同一语义）。数值随真实阅读量走，不随墙钟走：
- * 摸鱼台上任何读数都不许泄露「现在几点」。
+ * 口径：全部来自**现有数据**——章号、总章数、本章字数、阅读位置（`ADR-0127` 的唯一出口）、
+ * 已载章字数；不新增计时器、不落盘、不读墙钟。字数类读数是按已载章平均折算的估计值，
+ * 上屏一律带「约」，视图不许把估计值渲染成精确值。
+ *
+ * 为什么「剩 N 分钟」只用一条阅读常数而不是实测速度：实测速度要计时器（可见时长 +
+ * 前台判定 + 按书落盘），那是一条新的数据来源；读者要的是「这一章还要多久」的量级，
+ * 300 字/分够用，且它不是统计读数、不进任何弹层的「统计」行。
  */
 
-/** tok 折算率：中文字数 × ~0.65（中文语境下 1 字 ≈ 0.65 token 的常用估算口径）。 */
+/** 阅读速度常数（字/分钟）：只服务「剩 N 分钟」这一个显示换算，不是统计读数。 */
+export const MOYU_READ_CHARS_PER_MINUTE = 300
+
+/** tok 折算率：中文字数 × ~0.65（轮尾用量胶囊与轮读数用的估算口径）。 */
 export const MOYU_TOK_PER_CHAR = 0.65
-
-/** 一轮几枚工具步（`ADR-0113` 定死「1 轮 3 步」：读文件 / 思考 / 写回）。 */
-export const MOYU_STEPS_PER_TURN = 3
-
-/** 轮数 → 步数读数（统计坞 `{turns} 轮 · {steps} 步` 的步数一格）。 */
-export function stepsCountOf(turns: number): number {
-  return Math.max(0, Math.round(turns)) * MOYU_STEPS_PER_TURN
-}
-
-/** 目录上下文折算：每章目录项 ≈ 20 tok（宿主 system prompt 里目录块的每项估算）。 */
-export const MOYU_TOC_TOK_PER_CHAPTER = 20
 
 /** 揭示速度兜底：每秒揭示的字数（台账没记过真实耗时时按它估，轨迹台账与轮读数的缺省值）。 */
 export const MOYU_REVEAL_CHARS_PER_SECOND = 86
 
+function finiteNonNeg(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, value) : 0
+}
+
+function clampFraction(value: number): number {
+  return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0
+}
+
+/**
+ * 章内比例：到 `paragraphIndex` 所指段**段首**为止的累计字数 ÷ 本章字数，夹 [0,1]。
+ * 段号来自阅读位置探针（`MoyuStage` 的量法 → `moyuReadingPositionAt`）；量不到（null）
+ * 或空章按 0 报，不除零。段号越界按「整章读完」夹回 1——正文未落版时探针可能给出旧段号。
+ * 「贴底即章尾」另住 `chapterFractionForView`（本函数只认段号，不认滚动）。
+ */
+export function chapterFractionOf(lengths: readonly number[], paragraphIndex: number | null): number {
+  const total = lengths.reduce((sum, value) => sum + finiteNonNeg(value), 0)
+  if (total <= 0 || paragraphIndex === null || !Number.isFinite(paragraphIndex) || paragraphIndex <= 0) return 0
+  let read = 0
+  for (let index = 0; index < Math.min(paragraphIndex, lengths.length); index += 1) {
+    read += finiteNonNeg(lengths[index] ?? 0)
+  }
+  return Math.min(1, Math.max(0, read / total))
+}
+
+/**
+ * 视图要的章内比例：贴底（且正文已落、没在揭示）即按章尾算，否则回到探针段号。
+ * 两条判据各管一件事——探针回答「视口顶在哪一段」，`atChapterTail` 回答「滚到底了没有」；
+ * 后者不能由前者推出来（滚到底时探针只给最后一段的段首），所以合成住这一处、视图不各写一遍。
+ */
+export function chapterFractionForView(input: {
+  hasChapterText: boolean
+  streaming: boolean
+  atChapterTail: boolean
+  lengths: readonly number[]
+  paragraphIndex: number | null
+}): number {
+  return input.hasChapterText && !input.streaming && input.atChapterTail
+    ? 1
+    : chapterFractionOf(input.lengths, input.paragraphIndex)
+}
+
+/**
+ * 本章剩余分钟：`ceil(剩余字数 / 300)`，最少 1 分钟。
+ * 剩余字数 ≤ 0（读完 / 空章）返 null——调用方显示「本章已读完」，不报 0 分钟。
+ */
+export function remainingMinutesOf(chars: number, fraction: number): number | null {
+  const total = finiteNonNeg(chars)
+  const left = total * (1 - clampFraction(fraction))
+  if (left <= 0) return null
+  return Math.max(1, Math.ceil(left / MOYU_READ_CHARS_PER_MINUTE))
+}
+
+/**
+ * 全书进度（0–100 取整）：`(当前章 + 章内比例) / 总章数`。
+ * 按**当前位置**算而不是按已读覆盖算——跳读之后读者要的是「我在全书哪儿」。
+ * 没到书末不报 100：末章刚开头时 `(N-1)/N` 四舍五入就是 100%，与旁边的「本章剩余」自相矛盾
+ * （进度条说读完了、舱里还有几分钟）。
+ */
+export function bookProgressOf(currentChapter: number, fraction: number, totalChapters: number): number {
+  const total = finiteNonNeg(totalChapters)
+  if (total <= 0) return 0
+  const at = finiteNonNeg(currentChapter) + clampFraction(fraction)
+  const percent = Math.round((at / total) * 100)
+  return at >= total ? 100 : Math.min(99, Math.max(0, percent))
+}
+
+/**
+ * 已载章的平均字数（只数 >0 的章），四舍五入；样本不足 3 章返 null——不拿一两个样本外推全书。
+ * 调用方据 null 隐藏「全书 / 剩余字数」两行，而不是显示一个编出来的数。
+ */
+export function averageChapterCharsOf(loadedChars: readonly number[]): number | null {
+  const loaded = loadedChars.filter((value) => Number.isFinite(value) && value > 0)
+  if (loaded.length < 3) return null
+  return Math.round(loaded.reduce((sum, value) => sum + value, 0) / loaded.length)
+}
+
+/** 全书字数（约）：平均章字数 × 总章数。样本不足 3 章或总章数未知时，调用方据 null 隐藏该行。 */
+export function bookCharsOf(averageChars: number, totalChapters: number): number | null {
+  const total = Math.round(finiteNonNeg(totalChapters))
+  if (total <= 0) return null
+  return Math.round(finiteNonNeg(averageChars) * total)
+}
+
+/** 剩余字数（约）：平均章字数 × 剩余章数（含章内剩余）；总章数未知时返 null，不摆「约 0 字」。 */
+export function remainingCharsOf(
+  averageChars: number,
+  currentChapter: number,
+  fraction: number,
+  totalChapters: number,
+): number | null {
+  const total = finiteNonNeg(totalChapters)
+  if (total <= 0) return null
+  const left = Math.max(0, total - finiteNonNeg(currentChapter) - clampFraction(fraction))
+  return Math.round(finiteNonNeg(averageChars) * left)
+}
+
 /** 章字数 → 揭示秒数估算（至少 1 秒；台账里没有真实读数时才用）。 */
 export function estimateRevealSecondsOf(chars: number): number {
-  return Math.max(1, Math.round(Math.max(0, chars) / MOYU_REVEAL_CHARS_PER_SECOND))
+  return Math.max(1, Math.round(finiteNonNeg(chars) / MOYU_REVEAL_CHARS_PER_SECOND))
 }
 
-/** ContextMeter 的输入：已载各章字数 + 当前章 + 已访问章 + 目录长度（都已读章与目录块各占一格）。 */
-export interface MoyuContextInput {
-  /** 逐章正文字数（未载章为 0，与 `turnProjections` 的 total 同口径）。 */
-  chapterChars: readonly number[]
-  currentChapter: number
-  /** 已访问章（章节树已读标记）；当前章不重复计入历史。 */
-  visited: ReadonlySet<number>
-  tocLength: number
-}
-
-/** ContextMeter 的成品读数（单位 tok；`percent` 是环上的占用百分比）。 */
-export interface MoyuContextMeter {
-  /** 当前章正文。 */
-  body: number
-  /** 目录块（章数 × 每章 20 tok）。 */
-  toc: number
-  /** 已读的其他章。 */
-  history: number
-  /** 已占用 = 当前章 + 目录 + 已读历史。 */
-  used: number
-  /** 分母 = 全书已载正文字数 + 目录块。 */
-  total: number
-  /** 占用百分比（0–100；分母为 0 时报 0）。 */
-  percent: number
-}
-
-/**
- * ContextMeter 的唯一换算处：当前章 / 目录块 / 已读历史三格 + 分母与百分比。
- * 数值口径：`tokOf` 取整、超额夹到 100%。
- */
-export function contextMeterOf(input: MoyuContextInput): MoyuContextMeter {
-  const { chapterChars, currentChapter, visited, tocLength } = input
-  const usedChars = chapterChars[currentChapter] ?? 0
-  const historyChars = [...visited].reduce(
-    (sum, index) => index === currentChapter ? sum : sum + (chapterChars[index] ?? 0),
-    0,
-  )
-  const toc = Math.max(0, Math.round(tocLength)) * MOYU_TOC_TOK_PER_CHAPTER
-  const body = tokOf(usedChars)
-  const history = tokOf(historyChars)
-  const used = body + history + toc
-  const total = tokOf(chapterChars.reduce((sum, value) => sum + value, 0)) + toc
-  return {
-    body,
-    toc,
-    history,
-    used,
-    total,
-    percent: total === 0 ? 0 : Math.min(100, Math.round((used / total) * 100)),
-  }
-}
-
-/** 章字数 → 输入侧 tok 估算（宿主 UsagePill 的 `{count} tok` 形态，估算带 ~）。 */
+/** 章字数 → 输入侧 tok 估算（轮尾用量胶囊的 `{count} tok` 形态，估算带 ~）。 */
 export function tokOf(chars: number): number {
-  return Math.max(0, Math.round(chars * MOYU_TOK_PER_CHAR))
-}
-
-/** 缓存命中率：按章序从 45% 小步爬到 75%（伪装「越读越命中」的提示词缓存曲线）。 */
-export function cacheHitPercentOf(chapterIndex: number, chapterCount: number): number {
-  const span = Math.max(1, chapterCount - 1)
-  const progress = Math.min(1, Math.max(0, chapterIndex / span))
-  return Math.round(45 + progress * 30)
-}
-
-/**
- * 吞吐（tok/s）＝本章 tok ÷ 本章揭示真实耗时。耗时不足 1 秒按 1 秒算（分母不置零），
- * 吞吐按宿主 `formatTokensPerSecond` 的取整口径（≥10 取整、<10 一位小数）。
- */
-export function tokensPerSecondOf(tok: number, revealSeconds: number): number {
-  const seconds = Math.max(1, revealSeconds)
-  const tps = tok / seconds
-  return tps >= 10 ? Math.round(tps) : Math.round(tps * 10) / 10
+  return Math.round(finiteNonNeg(chars) * MOYU_TOK_PER_CHAR)
 }
 
 /** 错误码芯片的五档（宿主 turnErrorRow 第三列 `<code>` 的量纲）。 */

@@ -4,7 +4,7 @@ import type {
   BookNavigation, ChapterContent, ShelfEntry, SynthesisReceipt,
 } from '../../shared/wire.js'
 import { apiGet, apiSend } from '../app/api.js'
-import { patchPanelShelfProgress } from '../shelf/panel-shelf.js'
+import { patchPanelShelfListen, patchPanelShelfProgress } from '../shelf/panel-shelf.js'
 import { createStore } from '../app/store.js'
 import { debounce } from '../app/util.js'
 import { BytesOutput } from './bytes-output.js'
@@ -15,7 +15,7 @@ import { ListenSession } from './listen-session.js'
 import { createListenBranches } from './playback-branches.js'
 import { readerPresence } from './reader-presence.js'
 import type {
-  ListenPlatform, StartFromReadingPositionInput, StartListeningInput,
+  ListenPlatform, StartFromReadingPositionInput, StartListeningInput, TtsDefaults,
 } from './listen-session.js'
 import { createTtsDefaults } from './tts-defaults.js'
 import type { TtsDefaultsFace, TtsDefaultsSource } from './tts-defaults.js'
@@ -30,10 +30,10 @@ import type { ReaderRevealTarget } from '../reader/reader-session.js'
  * 位置单轨与常驻生命周期见 `ADR-0072` / `ADR-0078`。
  */
 
-export { TTS_MAX_CONSECUTIVE_FAILURES, TtsPlayerError } from './listen-session.js'
+export { TTS_MAX_CONSECUTIVE_FAILURES, TtsPlayerError, voiceTableOf } from './listen-session.js'
 export type {
   TtsPlayerErrorCode, TtsPlayerState, TtsProgressState, StartListeningInput,
-  StartFromReadingPositionInput, TtsDefaults,
+  StartFromReadingPositionInput, ListenStartOptions, TtsDefaults,
 } from './listen-session.js'
 
 // ── 平台音色表（直出型的展示面）──────────────────────────────────────────────
@@ -177,6 +177,11 @@ function swapTtsDefaults(sources: readonly TtsDefaultsSource[]): TtsDefaultsFace
   return next
 }
 
+/** 读取当前听书缺省生效值：他书正在播放时供待机面回显新书起点，不碰活动会话。 */
+export function getTtsDefaults(): TtsDefaults {
+  return ttsDefaults.effective()
+}
+
 /** 装配听书缺省来源链（组合根调用；测试从这里喂缺省）：`sources` 的顺序就是优先级。
  *  返回卸载——仅在当前活链仍为本次所装时断链回纯 wire 缺省并退订投影（幂等）。 */
 export function installTtsDefaults(sources: readonly TtsDefaultsSource[]): () => void {
@@ -204,7 +209,11 @@ const prodListenPlatform: ListenPlatform = {
     const list = await apiGet<ShelfEntry[]>(ROUTES.shelf.path)
     return list.find((b) => b.bookKey === bookKey) ?? null
   },
-  saveListen: (bookKey, listen) => apiSend(paramOps.shelfPut.at(bookKey), bodies.shelfListen(listen)),
+  /** 听书细节的写口：落盘成功后把面板投影同步到这一份（与 `saveProgress` 同一条理由）。 */
+  saveListen: async (bookKey, listen) => {
+    await apiSend(paramOps.shelfPut.at(bookKey), bodies.shelfListen(listen))
+    patchPanelShelfListen(bookKey, listen)
+  },
   /** 共用消费位置的写口：服务端落盘成功后把当前面板投影同步到新位置（可丢弃投影，真相仍在服务端）。 */
   saveProgress: async (bookKey, chapterIndex, offsetRatio) => {
     await apiSend(paramOps.shelfPut.at(bookKey), bodies.shelfProgress(chapterIndex, offsetRatio))

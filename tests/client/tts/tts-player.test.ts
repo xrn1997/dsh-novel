@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ROUTES, TTS_DEFAULTS, ttsAudioUrl } from '../../../src/shared/wire.js'
+import { BROWSER_TTS_ENGINE_ID, ROUTES, TTS_DEFAULTS, ttsAudioUrl } from '../../../src/shared/wire.js'
 import type { RouteTarget, ShelfEntry, WriteMethod } from '../../../src/shared/wire.js'
 import { apiGet, apiSend } from '../../../src/client/app/api.js'
 import { panelShelf } from '../../../src/client/shelf/panel-shelf.js'
@@ -23,6 +23,7 @@ import {
   startListening,
   stopListening,
   ttsPlayer,
+  voiceTableOf,
 } from '../../../src/client/tts/player.js'
 import type { StartListeningInput, TtsDefaults } from '../../../src/client/tts/player.js'
 import { FakeAudio } from './tts-fakes.js'
@@ -935,6 +936,41 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
     expect(activeAudio().src).toBe(ttsAudioUrl(keyOf('第二章第一段。')))
   })
 
+  it('startFromReadingPosition：起播前预设的引擎/音色/语速/音量/定时/起点均落入新会话，并优先于他书现场与存档', async () => {
+    // 另一本书 b2 正在放：b1 起播时携带待机预配参数，不得被 b2 或存档覆盖
+    await start({ bookKey: 'b2', chapterIndex: 0, paragraphIndex: 0 })
+    shelfReads = [shelfEntry({
+      bookKey: 'b1',
+      listen: { engineId: 'builtin:edge', voice: 'stored-v', rate: 0.9, volume: 0.4, chapterIndex: 0, paragraphIndex: 0 },
+    })]
+    setReadingProbe(() => ({ chapterIndex: 1, paragraphIndex: 1 }))
+    await startFromReadingPosition({
+      sourceId: 's1',
+      bookKey: 'b1',
+      title: '书一',
+      target: { chapterIndex: 1, paragraphIndex: 0 },
+      engineId: 'builtin:baidu',
+      voice: null,
+      rate: 1.5,
+      volume: 0.75,
+      timerChoice: 30,
+    })
+    await microtasks()
+    expect(ttsPlayer.get()).toMatchObject({
+      active: true,
+      bookKey: 'b1',
+      chapterIndex: 1,
+      paragraphIndex: 0,
+      // 显式引擎胜过存档的 builtin:edge，音色的显式清空（null）也不被存档的 stored-v 顶回来
+      engineId: 'builtin:baidu',
+      voice: null,
+      rate: 1.5,
+      volume: 0.75,
+      timerChoice: 30,
+    })
+    expect(ttsPlayer.get().timerEndAt).not.toBeNull()
+  })
+
   it('resume 续上暂停时的当前段（不重新合成、不从头换段）', async () => {
     await start()
     await microtasks()
@@ -972,6 +1008,16 @@ describe('章内位置 codec：uniform adapter', () => {
         expect(estimateParagraphIndex(paragraphRatio(index, count), count)).toBe(index)
       }
     }
+  })
+})
+
+describe('引擎 → 音色表归属（判据只有一份）', () => {
+  it('直出型读平台语音表，其余读引擎源声明；未知 id 归字节型', () => {
+    expect(voiceTableOf(BROWSER_TTS_ENGINE_ID)).toBe('platform')
+    expect(voiceTableOf(TTS_DEFAULTS.engineId)).toBe('engine')
+    expect(voiceTableOf('http:anything')).toBe('engine')
+    // 与活跃会话公布的同一档一致：起播前设置面不许自己再判一次引擎 id
+    expect(ttsPlayer.get().voiceTable).toBe('engine')
   })
 })
 

@@ -132,7 +132,7 @@ export function chapterProgressOf(
 }
 
 /** 语速读数：`{rate}x`。 */
-export function rateLabel(st: ListenReadoutState, t: Translate): string {
+export function rateLabel(st: Pick<ListenReadoutState, 'rate'>, t: Translate): string {
   return t('tts.rateValue', { rate: st.rate })
 }
 

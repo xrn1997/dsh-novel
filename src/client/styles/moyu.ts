@@ -764,8 +764,6 @@ export const MOYU_CSS = `
   );
   pointer-events: none;
 }
-/* 听书时控制器占了输入卡上沿右侧：再抬一行，别让「回到底部」压在停止 / 设置钮上。 */
-.novel-moyu-to-bottom-slot.is-listening { bottom: calc(136px + 16px + 42px); }
 .novel-moyu-to-bottom {
   display: flex;
   align-items: center;
@@ -1318,18 +1316,23 @@ button.novel-moyu-att-thumb { cursor: pointer; }
 .novel-moyu-send:disabled { opacity: .4; }
 .novel-moyu-send svg { width: 16px; height: 16px; }
 
-/* 输入卡外下方的统计坞（宿主 InputBar .dock + StatsPills + ContextMeter）。 */
+/* 输入卡外下方的状态坞（宿主 InputBar .dock 的排面）：四格都是读者真读数，
+   图标沿用宿主统计坞那三枚（仪表 / 数据库 / 环），只换含义。 */
 .novel-moyu-composer-dock {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: 18px;
   min-height: calc(22px + var(--dsh-content-font-delta-secondary, 0px));
   max-width: 100%;
   padding-top: 4px;
 }
-.novel-moyu-stat-pill,
-.novel-moyu-context-pill {
+/* 坞面上的字色要压过舞台那条「button { color: inherit }」通用复位：
+   多一层坞格作用域就够，别去改那条通用的特异度——一改，舞台里所有单类按钮色都跟着换档。
+   在听提亮（is-live）与悬停 / 展开态写在本条之后，同特异度按顺序生效。 */
+.novel-moyu-composer-dock .novel-moyu-stat-pill { color: var(--novel-text-3); }
+.novel-moyu-stat-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1337,94 +1340,291 @@ button.novel-moyu-att-thumb { cursor: pointer; }
   border: none;
   border-radius: var(--novel-r-sm);
   background: transparent;
-  color: var(--novel-text-3);
   font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
   line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.novel-moyu-stat-pill svg,
-.novel-moyu-context-pill svg { width: 14px; height: 14px; flex: none; }
+.novel-moyu-stat-pill svg { width: 14px; height: 14px; flex: none; }
 .novel-moyu-stat-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.novel-moyu-stat-sep { color: var(--novel-caption); margin: 0 6px; }
-.novel-moyu-context-pill { cursor: pointer; }
-.novel-moyu-context-pill[aria-expanded="true"] { background: var(--novel-hover); color: var(--novel-text-2); }
-@media (hover: hover) {
-  .novel-moyu-context-pill:hover { background: var(--novel-hover); color: var(--novel-text-2); }
+/* 双段读数：两段同字色（宿主统计坞就是单一字色），只把中点滴一档，不造第二套色阶。 */
+.novel-moyu-stat-secondary { color: inherit; }
+.novel-moyu-stat-sep { color: var(--novel-caption); }
+/* 四格都是按钮：悬停 / 展开态与宿主统计坞一致；听书在播时整格提亮。 */
+.novel-moyu-stat-pill.is-btn {
+  cursor: pointer;
+  transition: background-color var(--novel-dur-fast) ease, color var(--novel-dur-fast) ease;
 }
-.novel-moyu-context-track { fill: none; stroke: var(--novel-border-mid); stroke-width: 2; }
-.novel-moyu-context-fill { fill: none; stroke: var(--novel-text-3); stroke-width: 2; stroke-linecap: round; }
+.novel-moyu-stat-pill.is-btn:focus-visible { outline: 2px solid var(--novel-ring); outline-offset: -2px; }
+.novel-moyu-stat-pill.is-btn[aria-expanded="true"] { background: var(--novel-hover); color: var(--novel-text-2); }
+@media (hover: hover) {
+  .novel-moyu-stat-pill.is-btn:hover { background: var(--novel-hover); color: var(--novel-text-2); }
+}
+.novel-moyu-stat-pill.is-live { color: var(--novel-text-2); }
+.novel-moyu-stat-pill.is-live svg { color: inherit; }
+.novel-moyu-dock-listen { margin-left: 2px; }
+/* 听书图标是 24 网格，按 15px 渲染以匹配前三格 14px 16-grid 视觉重量。 */
+.novel-moyu-dock-listen svg { width: 15px; height: 15px; }
+@container (width < ${MOYU_NARROW_MAX_WIDTH}px) {
+  .novel-moyu-composer-dock { gap: 8px; }
+  .novel-moyu-stat-pill { padding: 1px 6px; gap: 4px; }
+  .novel-moyu-stat-secondary,
+  .novel-moyu-stat-sep { display: none; }
+}
+.novel-moyu-progress-track { fill: none; stroke: var(--novel-border-mid); stroke-width: 2; }
+.novel-moyu-progress-fill { fill: none; stroke: var(--novel-text-3); stroke-width: 2; stroke-linecap: round; }
 
-/* 听书控制器：挂在工作区 / 模式行右端（不再单占一条播放器）；底缘一条只读章内进度线。 */
+/* 听书格的弹层：控制卡与原地设置视图共用容器（头行 + 主动作/传输区 + 2×2 配置格；无多余进度条与底栏）。 */
 .novel-moyu-listen {
   position: relative;
+  box-sizing: border-box;
   display: flex;
-  flex: none;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
+  gap: 12px;
+  width: min(312px, calc(100vw - 24px));
+  max-width: 100%;
   min-width: 0;
-  margin-left: auto;
+  padding: 14px;
 }
-/* 异常态才留字（空章 / 连败暂停）：正常播放只有控制钮与进度线。 */
+.novel-moyu-listen.is-settings {
+  width: min(352px, calc(100vw - 24px));
+  padding: 12px 14px 14px;
+}
+.novel-moyu-listen .novel-tts-panel {
+  position: static;
+  right: auto;
+  bottom: auto;
+  z-index: auto;
+  width: 100%;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  animation: none;
+}
+.novel-moyu-listen-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.novel-moyu-listen-title {
+  color: var(--novel-text);
+  font-size: var(--novel-fs-md);
+  font-weight: 500;
+}
+.novel-moyu-listen-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--novel-text-3);
+  font-size: var(--novel-fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.novel-moyu-listen-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--novel-caption);
+}
+.novel-moyu-listen-dot.is-playing {
+  background: var(--novel-ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--novel-ok) 20%, transparent);
+}
+/* 连败暂停：坞面听书格留一枚错误点（原因文案在弹层头行，ADR-0129 收窄 ADR-0125 决定 4）。 */
+.novel-moyu-listen-dot.is-halted {
+  background: var(--novel-err);
+}
+/* 异常态（空章 / 连败暂停） */
 .novel-moyu-listen-hint {
-  max-width: min(100%, 46ch);
-  overflow: hidden;
+  max-width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--novel-r-sm);
+  background: var(--novel-hover);
   color: var(--novel-text-3);
   font-size: var(--novel-fs-xs);
   line-height: 16px;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
-.novel-moyu-listen-hint.is-error { color: var(--novel-err); }
-.novel-moyu-listen-controls {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--novel-sp-1);
+.novel-moyu-listen-hint.is-error {
+  background: var(--novel-err-weak);
+  color: var(--novel-err);
 }
 .novel-moyu-listen-btn {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  height: 28px;
-  padding: 0 6px;
+  gap: 6px;
   border: none;
-  border-radius: 999px;
-  corner-shape: round;
   background: transparent;
   color: var(--novel-text-2);
   font-size: var(--novel-fs-sm);
   line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--novel-dur-fast) ease, color var(--novel-dur-fast) ease, border-color var(--novel-dur-fast) ease;
+}
+.novel-moyu-listen-btn:focus-visible { outline: 2px solid var(--novel-ring); outline-offset: -2px; }
+.novel-moyu-listen-btn svg { width: 14px; height: 14px; flex: none; }
+/* 主动作区：待机是一整枚醒目的「开始朗读」，在听是 上一段 / 暂停或继续(2/3) / 停止(1/3) / 下一段。 */
+.novel-moyu-listen-hero { display: flex; flex-direction: column; }
+.novel-moyu-listen-start {
+  width: 100%;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--novel-r-md);
+  background: var(--novel-info-fill);
+  color: var(--novel-on-solid);
+  font-size: var(--novel-fs-md);
+  font-weight: 500;
+}
+@media (hover: hover) {
+  .novel-moyu-listen-start:hover { background: var(--novel-info-hover); }
+}
+.novel-moyu-listen-start svg { width: 13px; height: 13px; }
+.novel-moyu-listen-transport {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 2fr) minmax(0, 1fr) 34px;
+  gap: 6px;
+  align-items: center;
+}
+.novel-moyu-listen-step {
+  width: 34px;
+  height: 36px;
+  padding: 0;
+  border-radius: var(--novel-r-md);
+  background: var(--novel-hover);
+  color: var(--novel-text-2);
+}
+.novel-moyu-listen-toggle {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--novel-r-md);
+  background: var(--novel-active);
+  color: var(--novel-text);
+  font-size: var(--novel-fs-md);
+  font-weight: 500;
+}
+.novel-moyu-listen-toggle.is-paused {
+  background: var(--novel-info-fill);
+  color: var(--novel-on-solid);
+}
+.novel-moyu-listen-stop {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 8px;
+  gap: 4px;
+  border-radius: var(--novel-r-md);
+  background: var(--novel-hover);
+  color: var(--novel-text-2);
+  font-size: var(--novel-fs-sm);
+  font-weight: 500;
+}
+.novel-moyu-listen-stop svg { width: 11px; height: 11px; }
+.novel-moyu-listen-toggle > span,
+.novel-moyu-listen-stop > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (hover: hover) {
+  .novel-moyu-listen-step:hover { background: var(--novel-active); color: var(--novel-text); }
+  .novel-moyu-listen-toggle:hover { background: var(--novel-hover-solid); color: var(--novel-text); }
+  .novel-moyu-listen-toggle.is-paused:hover { background: var(--novel-info-hover); color: var(--novel-on-solid); }
+  .novel-moyu-listen-stop:hover { background: var(--novel-err-weak); color: var(--novel-err); }
+}
+/* 2×2 配置格：两行信息层级（标签+图标 / 当前值），待机与在听全程可调，防长文本溢出。 */
+.novel-moyu-listen-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.novel-moyu-listen-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0.5px solid var(--novel-border-faint);
+  border-radius: var(--novel-r-md);
+  background: var(--novel-hover);
+  color: var(--novel-text-2);
+  text-align: left;
+}
+.novel-moyu-listen-tile.is-on {
+  border-color: var(--novel-accent-line);
+  background: var(--novel-brand-soft);
+}
+@media (hover: hover) {
+  .novel-moyu-listen-tile:hover {
+    border-color: var(--novel-border-mid);
+    background: var(--novel-active);
+  }
+  .novel-moyu-listen-tile.is-on:hover {
+    border-color: var(--novel-accent);
+    background: var(--novel-brand-soft);
+  }
+}
+.novel-moyu-listen-tile-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  color: var(--novel-text-3);
+  font-size: var(--novel-fs-xs);
+  line-height: 14px;
+}
+.novel-moyu-listen-tile-label svg { width: 12px; height: 12px; flex: none; }
+.novel-moyu-listen-tile-val {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  color: var(--novel-text);
+  font-size: var(--novel-fs-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+}
+.novel-moyu-listen-tile.is-on .novel-moyu-listen-tile-val { color: var(--novel-business); }
+.novel-moyu-listen-tile-val > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.novel-moyu-listen-tile-val svg { width: 12px; height: 12px; flex: none; color: var(--novel-text-3); }
+/* 设置内嵌动作：待机时主按钮直启，保留芯片风格的阅读器次级动作。 */
+.novel-moyu-listen-inline-start {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--novel-info-fill);
+  color: var(--novel-on-solid);
+  font-size: var(--novel-fs-xs);
+  font-weight: 500;
   cursor: pointer;
 }
 @media (hover: hover) {
-  .novel-moyu-listen-btn:hover:not(:disabled) { background: var(--novel-hover); }
-}
-.novel-moyu-listen-btn.is-on { background: var(--novel-hover); color: var(--novel-text); }
-.novel-moyu-listen-btn:disabled { opacity: .4; }
-.novel-moyu-listen-btn svg { width: 14px; height: 14px; flex: none; }
-/* 只读细线：不响应点击 / 拖动、不进 Tab 圈；悬停是为了让原生 title 给出段读数。
-   可拖的段滑杆只在阅读器听书条上。 */
-.novel-moyu-listen-line {
-  position: absolute;
-  right: var(--novel-sp-1);
-  bottom: -5px;
-  left: var(--novel-sp-1);
-  height: 2px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--novel-border-strong);
-}
-.novel-moyu-listen-line i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--novel-accent);
+  .novel-moyu-listen-inline-start:hover { background: var(--novel-info-hover); }
 }
 .novel-moyu-mini-btn {
   display: inline-flex;
@@ -2354,6 +2554,7 @@ button.novel-moyu-att-thumb { cursor: pointer; }
   padding: 0;
   border-radius: var(--novel-r-lg);
 }
+.novel-moyu-menu-surface.is-dialog:focus { outline: none; }
 .novel-moyu-menu-item {
   display: flex;
   align-items: center;
@@ -3039,43 +3240,140 @@ button.novel-moyu-cmd-crumb:hover { background: var(--novel-hover); color: var(-
   line-height: 14px;
 }
 
-/* ═══ 输入面功能件：ContextMeter 面板、工具结果卡、notice/Toast ═══════════ */
-/* ContextMeter 明细面板（直接置于 MoyuMenu 内，无二次 fixed 嵌套） */
-.novel-moyu-context-panel {
+/* ═══ 输入面功能件：状态坞读数弹层、工具结果卡、notice/Toast ═════════════ */
+/* 状态坞三枚读数弹层（章节目录 / 本章明细 / 阅读统计）：直接置于 MoyuMenu 内，无二次 fixed 嵌套 */
+.novel-moyu-dock-panel {
   box-sizing: border-box;
-  width: min(264px, calc(100vw - 24px));
-  padding: 12px;
+  width: min(276px, calc(100vw - 24px));
+  max-width: 100%;
+  padding: 12px 14px 14px;
   color: var(--novel-text-2);
   font-size: 12px;
   line-height: 18px;
 }
-.novel-moyu-context-head {
+.novel-moyu-dock-panel.novel-moyu-dock-chapters {
+  width: min(296px, calc(100vw - 24px));
+}
+.novel-moyu-dock-panel-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
 }
-.novel-moyu-context-title { color: var(--novel-text); font-weight: 500; }
-.novel-moyu-context-total {
+.novel-moyu-dock-panel-title { flex: none; color: var(--novel-text); font-size: var(--novel-fs-md); font-weight: 500; }
+.novel-moyu-dock-panel-sub {
+  min-width: 0;
+  overflow: hidden;
   color: var(--novel-text-3);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.novel-moyu-dock-panel-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--novel-border-faint);
+  color: var(--novel-caption);
+  font-size: var(--novel-fs-xs);
+}
+.novel-moyu-dock-foot-link {
+  flex: none;
+  padding: 2px 6px;
+  border: none;
+  border-radius: var(--novel-r-xs);
+  background: transparent;
+  color: var(--novel-text-2);
+  font: inherit;
+  cursor: pointer;
+}
+.novel-moyu-dock-foot-link:focus-visible { outline: 2px solid var(--novel-ring); outline-offset: -1px; }
+@media (hover: hover) {
+  .novel-moyu-dock-foot-link:hover { background: var(--novel-hover); color: var(--novel-text); }
+}
+.novel-moyu-dock-search {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 10px 0 6px;
+  padding: 5px 8px;
+  border: 0.5px solid var(--novel-border-faint);
+  border-radius: var(--novel-r-sm);
+  outline: none;
+  background: var(--novel-hover);
+  color: var(--novel-text);
+  font: inherit;
+  transition: border-color var(--novel-dur-fast) ease;
+}
+.novel-moyu-dock-search:focus-visible { border-color: var(--novel-business); }
+.novel-moyu-dock-search::placeholder { color: var(--novel-caption); }
+.novel-moyu-dock-search::-webkit-search-cancel-button { display: none; }
+.novel-moyu-dock-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 232px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.novel-moyu-dock-empty { padding: 14px 6px; color: var(--novel-text-3); text-align: center; }
+.novel-moyu-dock-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: none;
+  border-radius: var(--novel-r-sm);
+  background: transparent;
+  color: var(--novel-text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.novel-moyu-dock-item:focus-visible { outline: 2px solid var(--novel-ring); outline-offset: -2px; }
+.novel-moyu-dock-item.is-active { background: var(--novel-hover); }
+@media (hover: hover) {
+  .novel-moyu-dock-item:hover { background: var(--novel-hover); }
+}
+.novel-moyu-dock-item.is-current { color: var(--novel-business); }
+.novel-moyu-dock-item-no {
+  flex: none;
+  min-width: 3.4ch;
+  color: var(--novel-caption);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.novel-moyu-dock-item.is-current .novel-moyu-dock-item-no { color: var(--novel-business); }
+.novel-moyu-dock-item-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.novel-moyu-dock-item-name mark { background: transparent; color: var(--novel-business); font-weight: 500; }
+.novel-moyu-dock-rows { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+.novel-moyu-dock-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.novel-moyu-dock-row span { flex: none; color: var(--novel-text-3); }
+.novel-moyu-dock-row b {
+  color: var(--novel-text-2);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.novel-moyu-context-bar {
-  display: flex;
-  gap: 1px;
+.novel-moyu-dock-bar {
   height: 4px;
-  margin: 10px 0 12px;
-  border-radius: 999px;
+  margin: 10px 0 2px;
   overflow: hidden;
+  border-radius: 999px;
   background: var(--novel-hover);
 }
-.novel-moyu-context-seg { min-width: 2px; border-radius: 999px; }
-.novel-moyu-context-legend { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.novel-moyu-context-legend li { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.novel-moyu-context-swatch { flex: none; width: 8px; height: 8px; border-radius: 2px; }
-.novel-moyu-context-legend-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.novel-moyu-context-legend-value { flex: none; color: var(--novel-text-3); font-variant-numeric: tabular-nums; }
+.novel-moyu-dock-bar i { display: block; height: 100%; border-radius: inherit; background: var(--novel-business); }
+.novel-moyu-dock-note {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--novel-border-faint);
+  color: var(--novel-caption);
+  font-size: var(--novel-fs-xs);
+  line-height: 16px;
+}
 /* 工具结果卡（宿主 ToolRow .ioCard：IN / OUT 两行网格、16px 圆角、l1 发丝、code-block 底） */
 .novel-moyu-result-card {
   display: flex;

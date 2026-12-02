@@ -10,6 +10,7 @@ import type {
 } from './output-contract.js'
 import { estimateParagraphIndex, paragraphRatio } from '../reader/progress.js'
 import { readingProbeNow } from '../reader/reading-probe.js'
+import { capabilitiesOfMode } from './playback-branches.js'
 import type { TtsDefaults } from './tts-defaults.js'
 
 export type { TtsDefaults } from './tts-defaults.js'
@@ -126,6 +127,15 @@ function modeOf(engineId: string): 'bytes' | 'direct' {
   return engineId === BROWSER_TTS_ENGINE_ID ? 'direct' : 'bytes'
 }
 
+/**
+ * 引擎标识 → 音色表归属：直出型读平台语音表，字节型读引擎源自己的声明。
+ * 播放层按分支能力摆这一档；「起播前设置面」（摸鱼待机卡）也要同一个答案——判据只有这一份，
+ * 视图不自己再比一次引擎 id。
+ */
+export function voiceTableOf(engineId: string): 'platform' | 'engine' {
+  return capabilitiesOfMode(modeOf(engineId)).voiceTable
+}
+
 function initialState(capabilities: BranchCapabilities): TtsPlayerState {
   return {
     active: false,
@@ -175,14 +185,25 @@ export interface StartListeningInput {
   volume?: number
 }
 
-/** 「从阅读位置起播」的输入：位置来源链归会话，调用方只交书身份与可选兜底。 */
-export interface StartFromReadingPositionInput {
+/** 起播前的可选预设：播放参数 + 显式起点。摸鱼待机控制卡把它整份交给起播；
+ *  起播层按「显式给定 > 服务端 listen 存档 > 全局缺省」取值——这个形状只住这里，
+ *  视图不各写一份抄本。 */
+export interface ListenStartOptions {
+  /** 显式目标（选区 / 起播前预选起点）：给了就不再读探针。 */
+  target?: { chapterIndex: number; paragraphIndex: number }
+  engineId?: string
+  voice?: string | null
+  rate?: number
+  volume?: number
+  timerChoice?: number | 'chapter' | null
+}
+
+/** 「从阅读位置起播」的输入：位置来源链归会话，调用方交书身份、可选兜底与起播前预设参数。 */
+export interface StartFromReadingPositionInput extends ListenStartOptions {
   sourceId: string
   bookKey: string
   title: string
   fallbackChapter?: number
-  /** 显式目标（选区）：给了就不再读探针。 */
-  target?: { chapterIndex: number; paragraphIndex: number }
 }
 
 // ── 平台缝（构造注入；会话代码不自建任何环境）────────────────────────────────
@@ -1232,8 +1253,8 @@ export class ListenSession {
   async startFromReadingPosition(p: StartFromReadingPositionInput): Promise<void> {
     const st = this.state.get()
     const activeSame = st.active && st.bookKey === p.bookKey && st.sourceId === p.sourceId
-    const timerChoice = activeSame ? st.timerChoice : null
-    const timerEndAt = activeSame ? st.timerEndAt : null
+    const timerChoice = p.timerChoice !== undefined ? p.timerChoice : (activeSame ? st.timerChoice : null)
+    const timerEndAt = p.timerChoice !== undefined ? null : (activeSame ? st.timerEndAt : null)
     let target = p.target ?? null
     if (target === null) {
       const probe = readingProbeNow()
@@ -1249,6 +1270,10 @@ export class ListenSession {
       ...(activeSame
         ? { engineId: st.engineId, voice: st.voice, rate: st.rate, volume: st.volume }
         : {}),
+      ...(p.engineId !== undefined ? { engineId: p.engineId } : {}),
+      ...(p.voice !== undefined ? { voice: p.voice } : {}),
+      ...(p.rate !== undefined ? { rate: p.rate } : {}),
+      ...(p.volume !== undefined ? { volume: p.volume } : {}),
       ...(target !== null
         ? { chapterIndex: target.chapterIndex, paragraphIndex: target.paragraphIndex }
         : {

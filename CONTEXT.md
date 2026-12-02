@@ -328,9 +328,9 @@ _唯一实现_: `client/moyu/views/moyu-trajectory.tsx` 的 `MoyuTrajectory`；`
 摸鱼台上一切**假数据**时刻读数的唯一来源：首轮落在当天 09:30、每轮＝上轮时刻＋真实阅读间隔、跨日才带日期——绝不用系统真钟直出时刻（防「凌晨摸鱼」从时间戳泄底）；系统时钟只在取锚日时读一次。哪些表面展示这份读数、展示在哪见 `docs/ui-spec.md` §3.5。
 _唯一实现_: `client/moyu/clock.ts` 的 `MoyuClock` / `MOYU_CLOCK_ANCHOR_MINUTES` / `formatMessageClock`。 _Avoid_: 屏幕上出现墙钟直出的时刻、第二条假时间线。
 
-**摸鱼统计读数（moyu stats readings）**:
-统计坞与轨迹指标的折算口径（估算、带波浪号、随阅读量走、不随墙钟走）：tok＝中文字数×~0.65、缓存命中按章序 45%→75% 小步增长、吞吐＝tok÷本章揭示真实耗时、错误码按真实错误原因映射成五档芯片；换算只住一处，表面只取成品。
-_唯一实现_: `client/moyu/metrics.ts` 的 `tokOf` / `cacheHitPercentOf` / `tokensPerSecondOf` / `errorCodeOf` / `stepsCountOf` / `estimateRevealSecondsOf` / `contextMeterOf`。 _Avoid_: 各表面自己折算、把估算摆成精确读数。
+**摸鱼状态坞（moyu status dock）**:
+摸鱼台输入卡下方的四格真读数条：① 章进度＝当前章 / 总章数；② 本章剩余＝本章字数 ×（1 − 章内比例）÷ 300 字/分（显示常数，不是速度统计）；③ 全书进度＝（当前章 + 章内比例）/ 总章数；④ 听书格（未听只有图标，在听显示段读数）。章内比例取阅读位置探针的段号（`ADR-0127` 的唯一出口）；全书 / 剩余字数按已载章平均字数折算，一律标「约」，样本不足 3 章不出数。换算只住一处，视图只取成品；不新增计时器、不落盘、不读墙钟。
+_唯一实现_: `client/moyu/metrics.ts` 的 `chapterFractionOf` / `chapterFractionForView` / `remainingMinutesOf` / `bookProgressOf` / `averageChapterCharsOf` / `bookCharsOf` / `remainingCharsOf`；轮尾用量胶囊与轨迹用的 `tokOf` / `estimateRevealSecondsOf` / `errorCodeOf` 同住这个文件，但不是坞面读数。 _Avoid_: 各表面自己折算、把估算摆成精确读数、为读数新增计时器或 wire 字段。
 
 **工作区会话草稿（workspace session draft）**:
 摸鱼输入卡提前绑定目标工作区空白宿主会话的那份隐藏租约：工作区选项由宿主 `workspaces.list` 投影，选择持久化到 localStorage；点选工作区只记录目标、不切屏。进入摸鱼后经 `uiWorkspace.connectWorkspace` 创建/复用空白会话并由 `sessions.retain` 取得独立引用，文字、附件、phase、claim 与引用 occurrence 都以 `conversation.input` 为唯一主人；附件经 `conversation.createDrafts` 注册，上传、序列化、提交与失败保留归宿主。用户提交且宿主清空草稿后才 `uiWorkspace.openSession` 精确导航到同一会话；离开摸鱼保留租约，插件收口、服务退场或工作区失效时释放。目标空白会话已有非空草稿或附件时拒绝接管；有内容或待交还现场（accepted / conflict）时禁止跨工作区切换。三枚**会话参数** chip（模式＝Agent 预设、访问模式＝宿主权限预设、模型＝提供商路由＋推理等级）的目录来自宿主 `remote.agentPresets` / `remote.permissionPresets` / `remote.session.modelCatalog`，显式选择在首条消息前应用，缺省沿用宿主缺省（`ADR-0112`）。现行界面（工作区行与各控件的落位、`/` `@` 与 popup 的接线）见 `docs/ui-spec.md` §3.5。

@@ -1,6 +1,12 @@
 # 摸鱼台听书控制器收进模式行：当前句与可拖段滑杆为什么退场
 
 Status: accepted
+Superseded-by: ADR-0129（决定1 收窄为听书控制器收进状态坞第四格的弹层）
+Superseded-by: ADR-0129（决定2 收窄为段读数回到坞面与弹层头行）
+Superseded-by: ADR-0129（决定3 收窄为弹层不再画章内进度线）
+Superseded-by: ADR-0129（决定4 收窄为坞面状态点 + 弹层内异常提示）
+Superseded-by: ADR-0129（决定5 收窄为状态坞整行换行，控件不隐藏）
+Superseded-by: ADR-0129（决定6 收窄为「回到底部」不再为控制器让位）
 
 摸鱼台的听书条原本是输入框上方一条独立的宿主色播放器（段读数 + 当前句预览 + 8 枚控制钮 + 整宽段滑杆），工作区与模式 chip 行加进来后，输入框上方叠了两层栏，视觉重心从输入框移到播放器上。决定：控制器整组贴进工作区 / 模式行右端，当前句与段读数不常显，章内进度退成一条 2px 只读细线。
 
@@ -34,4 +40,4 @@ Status: accepted
 - **窄屏隐藏语速 / 定时钮**：控件可达性下降，设置卡不是这些高频动作的替代入口。
 - **控制器放进输入卡底行（与发送钮同排）**：挤占发送钮与附件轨道，输入卡重心变乱。
 
-锚点：`src/client/moyu/views/MoyuStage.tsx` 的 `composerSeat`；`src/client/tts/TtsProgressLine.tsx` 的 `TtsProgressLine`；`src/client/styles/moyu.ts` 的 `.novel-moyu-listen*`；`tests/client/moyu/moyu-stage.test.tsx`；`tests/browser/moyu-stage-layout.test.tsx`；`docs/ui-spec.md` §3.5 / §3.6；`ADR-0075`。
+锚点：`src/client/moyu/views/MoyuStage.tsx` 的 `composerSeat`；`src/client/styles/moyu.ts` 的 `.novel-moyu-listen*`；`tests/client/moyu/moyu-stage.test.tsx`；`tests/browser/moyu-stage-layout.test.tsx`；`docs/ui-spec.md` §3.5 / §3.6；`ADR-0075`。

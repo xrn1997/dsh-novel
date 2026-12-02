@@ -1,5 +1,5 @@
 import type {
-  BranchCapabilities, BranchHost, BranchStartOutcome, BytesListenOutput, DirectListenOutput,
+  BranchCapabilities, BranchHost, BranchMode, BranchStartOutcome, BytesListenOutput, DirectListenOutput,
   ListenBranches, OutputHandlers, PlaybackBranch, ResumeSegment, SegmentJob,
 } from './output-contract.js'
 
@@ -26,6 +26,15 @@ const DIRECT_CAPABILITIES: BranchCapabilities = {
   receiptResume: false,
   selfHeal: false,
   voiceTable: 'platform',
+}
+
+/**
+ * 分支能力表的只读查询：按出声模式回答「这一类分支提供什么」。
+ * 会话按它公布 `voiceTable`，「起播前设置面」也经它取同一条判据——两张能力表仍是唯一住处，
+ * 别处不许再写一遍 `直出 → 平台表 / 字节 → 引擎表`。
+ */
+export function capabilitiesOfMode(mode: BranchMode): BranchCapabilities {
+  return mode === 'direct' ? DIRECT_CAPABILITIES : BYTES_CAPABILITIES
 }
 
 /** 字节型分支：准备 = 求合成回执（缓存与代际归会话）+ 把键 / 补速 / 音量交给两槽适配器。 */

@@ -127,12 +127,32 @@ export function clampSelectOptionLabel(text: string, maxUnits = SELECT_OPTION_MA
 /** 音色行的读面：平台表带语区，订阅与宿主源的音色表只有名字——同一张 select 吃两种来源。 */
 type VoiceRow = { id: string; name: string; lang?: string }
 
+/** 设置行可选外部绑定：缺席时直连正在播的 `ttsPlayer`；摸鱼待机未开播前由调用方接入草稿状态，
+ *  让用户先调语速 / 音量 / 音色 / 定时 / 引擎 / 起播章再开播，且不触碰他书在播会话。 */
+export interface TtsSettingsBinding {
+  rate: number
+  volume: number
+  engineId: string
+  voice: string | null
+  voiceTable: 'platform' | 'engine'
+  timerChoice: number | 'chapter' | null
+  chapterIndex: number
+  chapterNames: readonly string[]
+  onRate: (rate: number) => void
+  onVolume: (volume: number) => void
+  onVoice: (voice: string | null) => void
+  onTimer: (choice: TimerChoice) => void
+  onEngine: (engineId: string) => Promise<void> | void
+  onChapter: (index: number) => Promise<void> | void
+}
+
 /** 六行设置（语速 / 音量 / 音色 / 定时 / 引擎 / 起播章）。音色行按「不可用入口不渲染」与「有这项
  *  能力但当前没有音色」两案分开。引擎清单未到 / 现值不在清单里时仍摆出现值，不静默换源。 */
-export function TtsSettingsRows({ sources, surface }: {
+export function TtsSettingsRows({ sources, surface, binding }: {
   sources: TtsSourceInfo[] | null
   /** 哪一份设置面在摆这张卡：浮窗尺寸是浮窗自己的现场，只投影给 `float`（`ADR-0080`）。 */
   surface: 'float' | 'bar'
+  binding?: TtsSettingsBinding
 }): ReactNode {
   const t = useCopy()
   const st = useStore(ttsPlayer)
@@ -140,29 +160,41 @@ export function TtsSettingsRows({ sources, surface }: {
   // 音色行看哪张表是上屏投影的一部分（直出型 = 平台表，字节型 = 引擎源声明），组件不自己拿 mode 判。
   const face = listenFaceOf(st)
 
-  const platformVoices: VoiceRow[] = useDirectVoices()
-  const voices: VoiceRow[] | null = face.voiceTable === 'platform'
-    ? (platformVoices.length > 0 ? platformVoices : null)
-    : (sources?.find((source) => source.id === st.engineId)?.voices ?? null)
-  const voiceValue = voices?.some((voice) => voice.id === st.voice) === true ? st.voice ?? '' : ''
+  const activeRate = binding === undefined ? st.rate : binding.rate
+  const activeVolume = binding === undefined ? st.volume : binding.volume
+  const activeEngineId = binding === undefined ? st.engineId : binding.engineId
+  const activeVoice = binding === undefined ? st.voice : binding.voice
+  const activeVoiceTable = binding === undefined ? face.voiceTable : binding.voiceTable
+  const activeTimerChoice = binding === undefined ? st.timerChoice : binding.timerChoice
+  const activeChapterIndex = binding === undefined ? st.chapterIndex : binding.chapterIndex
+  const activeChapterNames = binding === undefined ? st.chapterNames : binding.chapterNames
 
-  // 档位读会话自己（`ttsPlayer`），不读组件本地态：条卸载再挂回来时已定的定时器仍在场（`ADR-0072`）。
-  const timerChoice = st.timerChoice
-  const setTimer = (choice: TimerChoice): void => { setListenTimer(choice) }
+  const platformVoices: VoiceRow[] = useDirectVoices()
+  const voices: VoiceRow[] | null = activeVoiceTable === 'platform'
+    ? (platformVoices.length > 0 ? platformVoices : null)
+    : (sources?.find((source) => source.id === activeEngineId)?.voices ?? null)
+  const voiceValue = voices?.some((voice) => voice.id === activeVoice) === true ? activeVoice ?? '' : ''
+
+  // 档位读会话自己（`ttsPlayer`）或待机绑定草稿，不读组件本地态。
+  const timerChoice = activeTimerChoice
+  const setTimer = (choice: TimerChoice): void => {
+    if (binding === undefined) setListenTimer(choice)
+    else binding.onTimer(choice)
+  }
 
   const engineIds = sources?.map((source) => source.id) ?? []
   const engineOptions = sources ?? []
   const chapterFullTitle = (index: number): string => {
     const prefix = t('tts.mini.chapter', { n: index + 1 })
-    const cleanName = (st.chapterNames[index] ?? '').replace(/\s+/g, ' ').trim()
+    const cleanName = (activeChapterNames[index] ?? '').replace(/\s+/g, ' ').trim()
     return cleanName === '' ? prefix : `${prefix} ${cleanName}`
   }
-  const currentChapterTitle = st.chapterIndex >= 0 && st.chapterIndex < st.chapterNames.length
-    ? chapterFullTitle(st.chapterIndex)
+  const currentChapterTitle = activeChapterIndex >= 0 && activeChapterIndex < activeChapterNames.length
+    ? chapterFullTitle(activeChapterIndex)
     : undefined
   // 全书章名一次铺成 option：元素数组按章名清单 memo，段间推进时 React 拿到同一批引用即可跳过协调。
   const chapterOptions = useMemo(
-    () => st.chapterNames.map((name, index) => {
+    () => activeChapterNames.map((name, index) => {
       const prefix = t('tts.mini.chapter', { n: index + 1 })
       const cleanName = name.replace(/\s+/g, ' ').trim()
       const full = cleanName === '' ? prefix : `${prefix} ${cleanName}`
@@ -172,7 +204,7 @@ export function TtsSettingsRows({ sources, surface }: {
         </option>
       )
     }),
-    [st.chapterNames, t],
+    [activeChapterNames, t],
   )
 
   return (
@@ -183,22 +215,30 @@ export function TtsSettingsRows({ sources, surface }: {
           <input
             className="novel-tts-range" type="range"
             min={RATE.min} max={RATE.max} step={RATE.step}
-            aria-label={t('tts.rate')} value={st.rate}
-            style={{ '--novel-range-fill': rangePercent(st.rate, RATE.min, RATE.max) } as CSSProperties}
-            onChange={(event) => { setListenRate(Number(event.target.value)) }}
+            aria-label={t('tts.rate')} value={activeRate}
+            style={{ '--novel-range-fill': rangePercent(activeRate, RATE.min, RATE.max) } as CSSProperties}
+            onChange={(event) => {
+              const next = Number(event.target.value)
+              if (binding === undefined) setListenRate(next)
+              else binding.onRate(next)
+            }}
           />
-          <span className="novel-tts-val">{rateLabel(st, t)}</span>
+          <span className="novel-tts-val">{rateLabel({ rate: activeRate }, t)}</span>
         </div>
         <div className="novel-tts-row">
           <span className="novel-tts-label">{t('tts.volume')}</span>
           <input
             className="novel-tts-range" type="range"
             min={TTS_VOLUME.min} max={TTS_VOLUME.max} step={TTS_VOLUME.step}
-            aria-label={t('tts.volume')} value={st.volume}
-            style={{ '--novel-range-fill': rangePercent(st.volume, TTS_VOLUME.min, TTS_VOLUME.max) } as CSSProperties}
-            onChange={(event) => { setListenVolume(Number(event.target.value)) }}
+            aria-label={t('tts.volume')} value={activeVolume}
+            style={{ '--novel-range-fill': rangePercent(activeVolume, TTS_VOLUME.min, TTS_VOLUME.max) } as CSSProperties}
+            onChange={(event) => {
+              const next = Number(event.target.value)
+              if (binding === undefined) setListenVolume(next)
+              else binding.onVolume(next)
+            }}
           />
-          <span className="novel-tts-val">{t('tts.volumeValue', { percent: Math.round(st.volume * 100) })}</span>
+          <span className="novel-tts-val">{t('tts.volumeValue', { percent: Math.round(activeVolume * 100) })}</span>
         </div>
         {voices !== null && (
           <div className="novel-tts-row">
@@ -206,7 +246,11 @@ export function TtsSettingsRows({ sources, surface }: {
             <span className="novel-select-wrap">
               <select
                 className="novel-tts-select" aria-label={t('tts.voice')} value={voiceValue}
-                onChange={(event) => { setListenVoice(event.target.value === '' ? null : event.target.value) }}
+                onChange={(event) => {
+                  const next = event.target.value === '' ? null : event.target.value
+                  if (binding === undefined) setListenVoice(next)
+                  else binding.onVoice(next)
+                }}
               >
                 <option value="">{t('tts.voiceDefault')}</option>
                 {/* 平台音色带语区（见 `browserTtsVoices`）：几十支跨语种的音色只给名字就是让用户盲选。 */}
@@ -254,20 +298,24 @@ export function TtsSettingsRows({ sources, surface }: {
           <span className="novel-tts-label">{t('tts.engine')}</span>
           <span className="novel-select-wrap">
             <select
-              className="novel-tts-select" aria-label={t('tts.engine')} value={st.engineId}
+              className="novel-tts-select" aria-label={t('tts.engine')} value={activeEngineId}
               onChange={(event) => {
                 // 换到直出源要先等语音表（等待与判据都在 `setListenEngine`）；失败时 DOM 的受控值必须写回实际生效值。
                 const select = event.currentTarget
-                void setListenEngine(select.value).catch((error: unknown) => {
-                  select.value = ttsPlayer.get().engineId
-                  pushError(ttsErrorMessage(t, error))
-                })
+                const nextEngine = select.value
+                runSelectAction(
+                  () => (binding === undefined ? setListenEngine(nextEngine) : binding.onEngine(nextEngine)),
+                  (error) => {
+                    select.value = binding === undefined ? ttsPlayer.get().engineId : activeEngineId
+                    pushError(ttsErrorMessage(t, error))
+                  },
+                )
               }}
             >
               {/* 清单未到 / 当前引擎已不在清单里：仍把现值摆出来（选中态不说谎），不静默换成别的引擎。 */}
-              {(sources === null || !engineIds.includes(st.engineId)) && (() => {
-                const label = engineLabelOf(t, st.engineId)
-                return <option value={st.engineId} title={label}>{clampSelectOptionLabel(label)}</option>
+              {(sources === null || !engineIds.includes(activeEngineId)) && (() => {
+                const label = engineLabelOf(t, activeEngineId)
+                return <option value={activeEngineId} title={label}>{clampSelectOptionLabel(label)}</option>
               })()}
               {engineOptions.map((source) => {
                 const label = sourceLabel(t, source)
@@ -277,26 +325,32 @@ export function TtsSettingsRows({ sources, surface }: {
             <svg className="novel-select-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
           </span>
         </div>
-        <div className="novel-tts-row">
-          <span className="novel-tts-label">{t('tts.startChapter')}</span>
-          <span className="novel-select-wrap">
-            <select
-              className="novel-tts-select" aria-label={t('tts.startChapter')}
-              title={currentChapterTitle} value={st.chapterIndex}
-              onChange={(event) => {
-                // 与引擎下拉同一条：跳章失败时选中的章没有生效，受控值写回实际会话的章号。
-                const select = event.currentTarget
-                void jumpToChapter(Number(select.value)).catch((error: unknown) => {
-                  select.value = String(ttsPlayer.get().chapterIndex)
-                  pushError(ttsErrorMessage(t, error))
-                })
-              }}
-            >
-              {chapterOptions}
-            </select>
-            <svg className="novel-select-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
-          </span>
-        </div>
+        {(binding === undefined || activeChapterNames.length > 0) && (
+          <div className="novel-tts-row">
+            <span className="novel-tts-label">{t('tts.startChapter')}</span>
+            <span className="novel-select-wrap">
+              <select
+                className="novel-tts-select" aria-label={t('tts.startChapter')}
+                title={currentChapterTitle} value={activeChapterIndex}
+                onChange={(event) => {
+                  // 与引擎下拉同一条：跳章失败时选中的章没有生效，受控值写回实际会话的章号。
+                  const select = event.currentTarget
+                  const nextIndex = Number(select.value)
+                  runSelectAction(
+                    () => (binding === undefined ? jumpToChapter(nextIndex) : binding.onChapter(nextIndex)),
+                    (error) => {
+                      select.value = String(binding === undefined ? ttsPlayer.get().chapterIndex : activeChapterIndex)
+                      pushError(ttsErrorMessage(t, error))
+                    },
+                  )
+                }}
+              >
+                {chapterOptions}
+              </select>
+              <svg className="novel-select-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+            </span>
+          </div>
+        )}
         {surface === 'float'
           ? (
             <div className="novel-tts-row">
@@ -326,6 +380,15 @@ export function TtsSettingsRows({ sources, surface }: {
       </div>
     </>
   )
+}
+
+/** 同步执行 select 变更动作（避免无谓推迟到微任务），并统一兜住同步抛错与异步 reject。 */
+function runSelectAction(apply: () => Promise<void> | void, onError: (error: unknown) => void): void {
+  try {
+    void Promise.resolve(apply()).catch(onError)
+  } catch (error: unknown) {
+    onError(error)
+  }
 }
 
 /** 档位高亮：两轴都没调过时算缺省档（中）；否则按两轴数值匹配。 */
