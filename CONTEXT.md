@@ -171,7 +171,7 @@ _读写实现_: `engine/variables.ts` 的 `evalPut`/`evalGetVar`。 _Avoid_: 变
 一条书源上的**一次**脚本 / 规则求值：能力位（fetch 族 / 浏览器 / cookie / device / 源实体字段）、动态头求值、非递归与回退、脚本可见的 `book` 镜像都从这一处装配；调用方只交规则与上下文（`chapter` 原样透传）。逐面 `book` 字段集由调用方给的 shelf 上下文塑形，不在这里统一成全集。**书源 fetcher 与活预算的配对只经 `SourceRequest.evalFor`**：调用方不自己选 fetcher、不自己拼预算。 _唯一实现_: 配对 `services/sources/source-request.ts` 的 `SourceRequest.evalFor`；能力面 `services/sources/source-eval.ts` 的 `createSourceEval` / `engineContextOf` / `resolveHeaders` / `bookMirrorOf`。 _Avoid_: 规则引擎、求值上下文、各面自拼 `createSourceEval(fetcherFor(...))`。
 
 **脚本可见面（script surface）**:
-`EvalContext` 的每个字段在脚本里能看到什么、以什么 init 键与全局名出现，收在一张 `Record<keyof EvalContext, …>` 清单里；宿主能力与求值层内部字段显式标 `excluded`。BOOTSTRAP 的简单全局由清单生成，book/chapter/source 的自定义物化仍留在沙箱。 _唯一实现_: `engine/script-surface.ts` 的 `SCRIPT_FIELDS` / `scriptInitOf` / `scriptGlobals`（消费点 `engine/js-sandbox.ts`）。 _Avoid_: 能力清单、白名单。
+`EvalContext` 的每个字段在脚本里能看到什么、以什么 init 键与全局名出现，收在一张 `Record<keyof EvalContext, …>` 清单里；宿主能力与求值层内部字段显式标 `excluded`。BOOTSTRAP 的简单全局由清单生成，book/chapter/source 的自定义物化与 `result` / `key` / `page` / `title` / `nextChapterUrl` 等**求值期派生全局**仍留在沙箱。 _唯一实现_: `engine/script-surface.ts` 的 `SCRIPT_FIELDS` / `scriptInitOf` / `scriptGlobals`（消费点 `engine/js-sandbox.ts`）。 _Avoid_: 能力清单、白名单。
 
 **动态请求头（headerRule）**:
 legado `header` 字段的 `@js:`/`<js>` 规则形态的内部名（与静态 JSON 形态互斥同源）。求值失败 → warn 后回退静态头，不吞请求也不炸整链。 _唯一实现_: `services/sources/normalize.ts` 的 `jsHeaderCodeOf`；`services/sources/source-eval.ts` 的 `resolveHeaders`。 _Avoid_: header 规则、动态 header。

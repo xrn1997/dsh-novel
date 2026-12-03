@@ -3,6 +3,7 @@ import { load } from 'cheerio'
 import type { Cheerio } from 'cheerio'
 import type { AnyNode } from 'domhandler'
 import { evalXPath } from '../../src/engine/xpath.js'
+import { loadHtml } from '../../src/engine/dom.js'
 import { UnsupportedRuleError } from '../../src/engine/errors.js'
 import type { EngineValue } from '../../src/engine/types.js'
 import { elementOf, itemsOf, nodesOf } from './value.js'
@@ -42,6 +43,16 @@ const L = { segmentIndex: 0, segmentRaw: '//x' }
 const evalX = (path: string, cur?: Cheerio<AnyNode>) => evalXPath({ kind: 'xpath', path }, $, cur ?? root(), L, 'search')
 
 const texts = (v: EngineValue): string[] => (v.kind === 'list' ? v.items : v.kind === 'value' ? [v.text] : [])
+
+/** 取一次抛错的文案：用来钉「报错说的是操作数形态，不是函数不支持」这类**文案不误导**的判据。 */
+const thrownMessageOf = (run: () => unknown): string => {
+  try {
+    run()
+    return ''
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e)
+  }
+}
 
 describe('XPath last() 偏移', () => {
   it('last()/last()-1 选择末尾节点', () => {
@@ -188,6 +199,92 @@ describe('XPath：宁炸不猜的边界', () => {
   })
 })
 
+// ── 片段上下文：单 `/` 绝对路径按「当前内容节点即根节点」求值 ─────────────
+//
+// 条目（列表行 / 目录行）在字段规则求值时是脱离文档的 outerHTML 片段：上下文原文是
+// `<div …>…</div>` 这样的片段，书源却把它当根写绝对路径（`/a/p[1]/text()`）。语义裁决：
+// 片段上下文里单 `/` 从**片段根元素的子步**起步；整页（原文带 doctype / `<html>` 骨架）保持
+// 「从 document 根」语义。cheerio 会把片段也包成 `<html><body>…`，DOM 形状分不出两者——
+// 故判据看**内容原文**，由链首段（`cur === null`）的调用方随上下文一并交给 evalXPath。
+
+/** 片段上下文的求值口：与引擎链首段同形态（cur = 文档根，内容原文一并传入）。 */
+function evalFragment(path: string, contentHtml: string): EngineValue {
+  const $f = load(contentHtml)
+  return evalXPath({ kind: 'xpath', path }, $f, $f.root(), L, 'search', contentHtml)
+}
+
+/** 整页上下文的求值口：与引擎链首段同形态（cur = 文档根，内容原文一并传入）。 */
+function evalPage(path: string): EngineValue {
+  return evalXPath({ kind: 'xpath', path }, $, $.root(), L, 'search', html)
+}
+
+// 飘天文学搜索面的真实行片段形态：div.hot_sale 是被选中的条目，字段规则却从 `/a/…` 起
+const HOT_SALE = '<div class="hot_sale"><a href="/ptwx/1/"><img src="x"/>'
+  + '<p class="title">重生幼龙</p><p class="author">作 者 ：某</p><p class="review">简介文本</p></a></div>'
+
+describe('XPath 单 `/`：片段上下文按「当前内容节点即根节点」求值', () => {
+  it(' /a/… 起点是片段根的子步（飘天文学 ruleSearch 五条字段规则全命中）', () => {
+    expect(texts(evalFragment('/a/p[1]/text()', HOT_SALE))).toEqual(['重生幼龙'])
+    expect(texts(evalFragment('/a/p[2]/text()', HOT_SALE))).toEqual(['作 者 ：某'])
+    expect(texts(evalFragment('/a/p[3]/text()', HOT_SALE))).toEqual(['简介文本'])
+    expect(texts(evalFragment('/a/img/@src', HOT_SALE))).toEqual(['x'])
+    expect(texts(evalFragment('/a/@href', HOT_SALE))).toEqual(['/ptwx/1/'])
+  })
+  it(' /meta/@content 读片段根下子元素 meta 的属性', () => {
+    const frag = '<div class="head"><meta property="og:novel:author" content="唐家三少"/></div>'
+    expect(texts(evalFragment('/meta/@content', frag))).toEqual(['唐家三少'])
+  })
+  it(' 片段根就是目标元素名时不误匹配自身（/ 从子步起步，不是「含自身」）', () => {
+    const frag = '<a id="root">自文本<span>子文本</span></a>'
+    expect(evalFragment('/a/text()', frag).kind).toBe('miss')
+    expect(texts(evalFragment('/text()', frag))).toEqual(['自文本'])
+  })
+  it(' 表格片段（壳被摘、顶层直接挂文档根）同样按片段根起步', () => {
+    const raw = '<tr><td>甲</td></tr>'
+    const $t = loadHtml(raw)
+    const v = evalXPath({ kind: 'xpath', path: '/td/text()' }, $t, $t.root(), L, 'search', raw)
+    expect(texts(v)).toEqual(['甲'])
+  })
+  it(' /text() 与 /@value 取片段根自身的直系文本 / 属性（目录行片段形态）', () => {
+    const frag = '<li value="/c/1.html">第一章</li>'
+    expect(texts(evalFragment('/text()', frag))).toEqual(['第一章'])
+    expect(texts(evalFragment('/@value', frag))).toEqual(['/c/1.html'])
+  })
+  it(' 作者片段以 body/head 开头：那标签就是片段根元素（与元素面 fragmentElementOf 同一认法）', () => {
+    // body 片段：根 = body 本身，/text() 取它自己的直系文本、/p 走 body 的子步
+    expect(texts(evalFragment('/text()', '<body class="p">前言<p>正文</p></body>'))).toEqual(['前言'])
+    expect(texts(evalFragment('/p/text()', '<body class="p">前言<p>正文</p></body>'))).toEqual(['正文'])
+    // head 片段：根 = head，/title 是 head 的子步（不是「body 没有元素子节点 → 空集」）
+    expect(texts(evalFragment('/title/text()', '<head><title>T</title></head>'))).toEqual(['T'])
+  })
+  it(' 引擎链首段接线：evaluator 把内容原文交给起点裁决，链路中段的单 / 仍从当前节点走子步', async () => {
+    const { evaluate } = await import('../../src/engine/index.js')
+    const ctx = { html: HOT_SALE, baseUrl: 'https://x.test', source: 'https://x.test', vars: {} }
+    const hit = await evaluate('/a/p[1]/text()', ctx, 'search', 'value')
+    expect(hit.kind === 'value' ? hit.text : '').toBe('重生幼龙')
+    // 链中段：cur 是 css 段选出的 a 节点，`/p[1]` 从 a 走子步（片段根裁决只给链首段）
+    const mid = await evaluate('a@xpath:/p[1]/text()', ctx, 'search', 'value')
+    expect(mid.kind === 'value' ? mid.text : '').toBe('重生幼龙')
+  })
+  it(' 整页 /html/… 保持「从 document 根」语义（单 / 在整页上仍是文档子步）', () => {
+    expect(nodesOf(evalPage('/html/body'))).toHaveLength(1)
+    expect(texts(evalPage('/html/body/meta[@property="og:title"]/@content'))).toEqual(['斗罗大陆'])
+    // 整页不是片段：`/div` 不按片段根的子步去命中 body 里的 div
+    expect(evalPage('/div').kind).toBe('miss')
+  })
+  it(' // 与 .// 在片段上下文不回归（传内容原文不改起始轴）', () => {
+    expect(texts(evalFragment('//a/p[1]/text()', HOT_SALE))).toEqual(['重生幼龙'])
+    expect(texts(evalFragment('.//a/p[1]/text()', HOT_SALE))).toEqual(['重生幼龙'])
+  })
+  it(' 嵌套 item 作用域（cur = 条目节点）维持既有口径：.// 不外溢、单 / 仍走该节点子步', () => {
+    const item = evalX('//ul[@class="novel_list"]/li')
+    expect(evalXPath({ kind: 'xpath', path: './/a/text()' }, $, nodesOf(item).eq(0), L, 'toc').kind).toBe('miss')
+    const $f = load(HOT_SALE)
+    const v = evalXPath({ kind: 'xpath', path: '/a/p[1]/text()' }, $f, $f('div.hot_sale'), L, 'search')
+    expect(texts(v)).toEqual(['重生幼龙'])
+  })
+})
+
 describe('相对路径存在性谓词（li[.//a] 一类，`ruleChapterList` 形态）', () => {
   const vols = '//ul[@class=\'vols\']'
   it('.//a 命中「后代里有 a」的 li（直系谓词 [a] 命不中，差的就是这一层）', () => {
@@ -209,5 +306,97 @@ describe('相对路径存在性谓词（li[.//a] 一类，`ruleChapterList` 形�
   })
   it('谓词内 // 起步如实抛（文档根绝对轴不在本求值器的上下文里）', () => {
     expect(() => evalX(`${vols}/li[//a]`)).toThrow(/谓词路径起步不支持/)
+  })
+})
+
+// ── 位置谓词的算术操作数：`last()±N` 参与比较 ─────────────────────────────
+//
+// 现库真书的正文 / 目录规则把末尾偏移写进比较的一侧：`p[position() < last()-1]`（取全部除最后
+// 两段）、`p[position() >= 2 and position() < last()]`（首个之后、末个之前）。语义按 XPath 1.0：
+// position() 是该步候选集（本仓按父分组，见既有「谓词按父分组」）内文档序 1 起的位置，last()
+// 是该组大小；`last()-N` 是实数，不与位置钳位——单元素集上 `last()-1 = 0` 自然落空，不另立
+// 「至少剩一条」的规则。
+
+const ARITH_HTML = `<html><body>
+<div id="nr_body"><p>段一</p><p>段二</p><p>段三</p><p>段四</p><p>段五</p></div>
+<div id="chapterlist"><p>章一</p><p>章二</p><p>章三</p><p>章四</p></div>
+<div id="lit"><p>position()</p></div>
+<table><tr><td id="text"><p>甲段</p><p>乙段</p><p>丙段</p><p>丁段</p></td></tr></table>
+<div id="solo"><p>唯一</p></div>
+</body></html>`
+const $arith = load(ARITH_HTML)
+const evalArith = (path: string) => evalXPath({ kind: 'xpath', path }, $arith, $arith.root(), L, 'content')
+
+describe('XPath 位置谓词：last()±N 算术操作数', () => {
+  it(' p[position() < last()-1]/text() —— 取全部除最后两段（真源正文形态）', () => {
+    expect(texts(evalArith('//div[@id="nr_body"]/p[position() < last()-1]/text()'))).toEqual(['段一', '段二', '段三'])
+  })
+  it(' p[position() >= 2 and position() < last()] —— 数字左界 + last() 右界（and 组合）', () => {
+    expect(texts(evalArith('//div[@id="chapterlist"]/p[position() >= 2 and position() < last()]/text()'))).toEqual(['章二', '章三'])
+  })
+  it(' 比较的左操作数同样可算术：last()-1 >= position()；偏移含 +N；比较符含 !=', () => {
+    expect(texts(evalArith('//div[@id="chapterlist"]/p[last()-1 >= position()]/text()'))).toEqual(['章一', '章二', '章三'])
+    expect(texts(evalArith('//div[@id="chapterlist"]/p[position() != last()]/text()'))).toEqual(['章一', '章二', '章三'])
+    expect(texts(evalArith('//div[@id="nr_body"]/p[position() < last()+1]/text()'))).toEqual(['段一', '段二', '段三', '段四', '段五'])
+    // 与 not() 组合时沿用同一个谓词求值（组内位置/大小不变）
+    expect(texts(evalArith('//div[@id="chapterlist"]/p[not(position() < last()-1)]/text()'))).toEqual(['章三', '章四'])
+  })
+  it(' position()=last() 既有语义零回归（按父分组取末个）', () => {
+    expect(texts(evalArith('//div[@id="chapterlist"]/p[position()=last()]/text()'))).toEqual(['章四'])
+    expect(texts(evalArith('//div[@id="nr_body"]/p[position()=last()]/text()'))).toEqual(['段五'])
+  })
+  it(' 单元素集上 last()-1 自然落空，不退化命中唯一元素', () => {
+    expect(evalArith('//div[@id="solo"]/p[last()-1]').kind).toBe('miss')
+    expect(evalArith('//div[@id="solo"]/p[position() < last()-1]').kind).toBe('miss')
+    expect(evalArith('//div[@id="solo"]/p[position() < last()-1]/text()').kind).toBe('miss')
+    // 偏移大于组大小时按实数落空（不是数组式回绕到末元素）
+    expect(evalArith('//div[@id="nr_body"]/p[last()-10]').kind).toBe('miss')
+    // 对照：单元素集上 position()=last() 仍命中
+    expect(texts(evalArith('//div[@id="solo"]/p[position()=last()]/text()'))).toEqual(['唯一'])
+  })
+  it(' 既有裸位置谓词（数字 / last() / last()-1）语义不变', () => {
+    expect(texts(evalArith('//div[@id="chapterlist"]/p[2]/text()'))).toEqual(['章二'])
+    expect(texts(evalArith('//div[@id="chapterlist"]/p[last()-1]/text()'))).toEqual(['章三'])
+    expect(texts(evalArith('//div[@id="chapterlist"]/p[last()]/text()'))).toEqual(['章四'])
+  })
+  it(' 乘除等其它算术形态仍如实抛 UnsupportedRuleError，文案指向操作数形态', () => {
+    const paths = [
+      '//div[@id="nr_body"]/p[position() < last()*2]',
+      '//div[@id="nr_body"]/p[position() < last()/2]',
+      '//div[@id="nr_body"]/p[position()*2 > 0]',
+      '//div[@id="nr_body"]/p[2 * position() > 1]',
+      '//div[@id="nr_body"]/p[position() < 3/2]',
+    ]
+    for (const path of paths) {
+      expect(() => evalArith(path)).toThrow(UnsupportedRuleError)
+      expect(() => evalArith(path)).toThrow(/谓词操作数形态不支持/)
+    }
+  })
+  it(' 未知函数仍按「函数不支持」抛；位置谓词的报错文案不再说 position/last 不支持', () => {
+    expect(() => evalArith('//div[@id="nr_body"]/p[count(p) > 0]')).toThrow(/XPath 函数不支持: count/)
+    const arithmetic = thrownMessageOf(() => evalArith('//div[@id="nr_body"]/p[position() < last()*2]'))
+    expect(arithmetic).toContain('谓词操作数形态不支持: position() < last()*2')
+    expect(arithmetic).not.toContain('XPath 函数不支持')
+    // 字面量里含 `position(` 字样的合法文本谓词照常求值（兜底判形只认引号外的位置函数调用）
+    expect(texts(evalArith('//div[@id="lit"]/p[text()="position()"]/text()'))).toEqual(['position()'])
+  })
+  it(' 端到端：真源正文原串 //div[@id="nr_body"]/p[position() < last()-1]/text()', async () => {
+    const { evaluate } = await import('../../src/engine/index.js')
+    const v = await evaluate('//div[@id="nr_body"]/p[position() < last()-1]/text()', { html: ARITH_HTML }, 'content', 'value')
+    expect(v.kind === 'list' ? v.items : v.kind === 'value' ? [v.text] : []).toEqual(['段一', '段二', '段三'])
+  })
+  it(' 端到端：真源目录原串 //div[@id="chapterlist"]/p[position() >= 2 and position() < last()]', async () => {
+    const { evaluate } = await import('../../src/engine/index.js')
+    const v = await evaluate('//div[@id="chapterlist"]/p[position() >= 2 and position() < last()]', { html: ARITH_HTML }, 'toc')
+    expect(nodesOf(v).length).toBe(2)
+    expect(nodesOf(v).text()).toContain('章二')
+    expect(nodesOf(v).text()).toContain('章三')
+  })
+  it(' 端到端：真源正文原串 //td[@id="text"]/p[position() < last()-1]', async () => {
+    const { evaluate } = await import('../../src/engine/index.js')
+    const v = await evaluate('//td[@id="text"]/p[position() < last()-1]', { html: ARITH_HTML }, 'content')
+    expect(nodesOf(v).length).toBe(2)
+    expect(nodesOf(v).text()).toContain('甲段')
+    expect(nodesOf(v).text()).toContain('乙段')
   })
 })

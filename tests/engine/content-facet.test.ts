@@ -61,6 +61,29 @@ describe('② 属性终端与取值用途', () => {
     const parsed = parseRule('ul.list li', 'toc', 'list')
     expect(pick(pick(parsed.branches, 0).segments, 0)).toEqual({ kind: 'css', selector: 'ul.list li' })
   })
+  // 词本身两义：`class.x`/`tag.li` 是选择段；**不带实参**的裸词在取值链尾没有可选语义，按属性名读。
+  // 现库形态（2026-12-02）：`i svg@class`（ruleToc.isVip）此前抛「选择器无法解析：class.」。
+  it('取值用途链尾裸选择词 = 属性名（`i svg@class` / `a@id`）', async () => {
+    const html = '<ul><li><i><svg class="vip-icon"></svg></i><a id="c1" href="/1">第一章</a></li></ul>'
+    expect(await evaluate('i svg@class', { html }, 'toc', 'value')).toEqual({ kind: 'value', text: 'vip-icon' })
+    expect(await evaluate('tag.a@id', { html }, 'toc', 'value')).toEqual({ kind: 'value', text: 'c1' })
+    expect(pick(pick(parseRule('i svg@class', 'toc', 'value').branches, 0).segments, 1))
+      .toEqual({ kind: 'default', mode: 'attr', arg: 'class', index: null })
+  })
+  it('紧邻尾随 js 段的裸选择词同样按属性读（`#pb_next@class` 后接 `@js:` 的真源形态）', async () => {
+    const html = '<div id="pb_next" class="pb_next">下一章</div>'
+    const v = await evaluate('#pb_next@class\n@js:result + "!"', { html }, 'content', 'value')
+    expect(v).toEqual({ kind: 'value', text: 'pb_next!' })
+    expect(pick(pick(parseRule('#pb_next@class\n@js:result', 'content', 'value').branches, 0).segments, 1))
+      .toEqual({ kind: 'default', mode: 'attr', arg: 'class', index: null })
+  })
+  it('裸选择词只在取值链尾改读属性：中间段/列表用途不受影响', async () => {
+    // 中间段带实参才是选择段；不带实参又不在链尾的形态无意义，保持原判（选择段 → 隐含空实参）
+    expect(pick(pick(parseRule('tag.a', 'toc', 'value').branches, 0).segments, 0))
+      .toEqual({ kind: 'default', mode: 'tag', arg: 'a', index: null })
+    expect(pick(pick(parseRule('class.list@children', 'search', 'list').branches, 0).segments, 1))
+      .toEqual({ kind: 'default', mode: 'children', arg: null, index: null })
+  })
   it('词.词形态（nonsense.x）按兜底口径定性为 css 段；含非法字符的段仍解析期抛', () => {
     expect(pick(pick(parseRule('nonsense.x', 'toc', 'value').branches, 0).segments, 0))
       .toMatchObject({ kind: 'css', selector: 'nonsense.x' })
@@ -318,6 +341,28 @@ describe('js 块的 ## 尾（js 文本同样切 ##；现库 lastChapter 形态�
     // 上游是 List 时逐项替换（对 List 逐元素替换），不 join 成一条
     expect(await evaluate('tag.p@text\n<js>result##A##B</js>', { html: '<p>aA</p><p>bA</p>' }, 'toc', 'list'))
       .toEqual({ kind: 'list', items: ['aB', 'bB'] })
+  })
+  // `##` 在 js 代码里是**数据**（字符串/模板/正则/注释内容），只有词法顶层的 `##` 才是替换尾：
+  // 源脚本把子规则作为字符串交给宿主（`java.getString("@css:p@text##甲##")`）时，按裸 `##` 切会从
+  // 字符串中间截断代码（表现是 Invalid token，或更坏的半截求值）。
+  it('js 代码里的 ## 不是替换尾：引号串 / 模板 / 正则 / 注释四类区都跳过', async () => {
+    const src = { html: '<p class="t">最新章 第1章</p>' }
+    expect(await evaluate('<js>return java.getString("@css:p@text##最新章##")</js>', src, 'toc', 'value'))
+      .toEqual({ kind: 'value', text: ' 第1章' })
+    expect(await evaluate('<js>return `a##${1 + 1}`</js>', src, 'toc', 'value'))
+      .toEqual({ kind: 'value', text: 'a##2' })
+    expect(await evaluate('<js>return "x##y".replace(/##/g, "/")</js>', src, 'toc', 'value'))
+      .toEqual({ kind: 'value', text: 'x/y' })
+    expect(await evaluate('<js>// 注释里的 ## 不算\n/* 块注释 ## 也不算 */ return "ok"</js>', src, 'toc', 'value'))
+      .toEqual({ kind: 'value', text: 'ok' })
+  })
+  it('词法顶层的 ## 仍照旧切（引号串闭合后的替换尾不丢）', async () => {
+    const src = { html: '<p class="t">最新章 第1章</p>' }
+    expect(await evaluate('class.t@text\n<js>String(result) + "AB"##AB##CD</js>', src, 'toc', 'value'))
+      .toEqual({ kind: 'value', text: '最新章 第1章CD' })
+    // 模板串结束后紧跟的 ## 也是顶层：模板只保护自己区内的 ##
+    expect(await evaluate('class.t@text\n<js>`${String(result)}##X`##X##Y</js>', src, 'toc', 'value'))
+      .toEqual({ kind: 'value', text: '最新章 第1章##Y' })
   })
   it('尾正则非法 → RuleEvalError 带段定位（不抛裸 SyntaxError）', async () => {
     await expect(evaluate('class.t@text\n<js>result##[##B</js>', { html: '<p class="t">xAyA z</p>' }, 'rule', 'value'))

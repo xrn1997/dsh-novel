@@ -1,4 +1,5 @@
 import { RuleEvalError } from '../../engine/index.js'
+import { isJsForm } from '../../engine/grammar.js'
 import { isPlaceholderExpr, scanTemplateSegments } from '../../engine/index.js'
 import type { JsOutcome } from '../../engine/js-sandbox.js'
 import type { SourceEval } from './source-eval.js'
@@ -87,12 +88,21 @@ export async function resolveJsSearchTemplate(
     start = at + m[0].length
   }
   result = spliceLiteral(result, template.slice(start))
-  if (result.trim() === '') {
+  const out = result.trim()
+  if (out === '') {
+    // 纯脚本 searchUrl（整串就是脚本、没有 URL 尾巴）求值为空时，宿主侧不会中止搜索：URL 空串按基础地址
+    // 解析，页面照发一次，**列表脚本自己发请求**取数据（现库 `可阅文学` 的真形态：searchUrl 只 put 变量，
+    // bookList 脚本自行取数）。本仓只对「列表规则同为脚本形态」放开这一档——否则照旧点名，
+    // 免得把「脚本没写出 URL」的坏源静默放行成一次无意义抓取。落地址用书源基础地址（比宿主的相对空串
+    // 更保守：同一台站点、不带任何路径猜写）。
+    if (isJsForm(template) && source.rules.ruleBookList !== null && isJsForm(source.rules.ruleBookList)) {
+      return source.baseUrl
+    }
     throw new RuleEvalError('searchUrl @js 求值结果为空（脚本未产出 URL）', {
       facet: 'search', segmentIndex: -1, segmentRaw: template.slice(0, 200), hits: 0,
     })
   }
-  return result.trim()
+  return out
 }
 
 /** 块间/尾段字面文本的拼接（`@result` 占位口径）：trim 后非空才参与——

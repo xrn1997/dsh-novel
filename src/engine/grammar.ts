@@ -111,6 +111,119 @@ export function jsBlockEnd(s: string, i: number): number | null {
   return null
 }
 
+/** 正则字面量判据的前缀词：这些词之后出现 `/` 是正则起点，不是除号。 */
+const REGEX_PREFIX_WORDS: ReadonlySet<string> = new Set([
+  'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'case', 'do', 'else', 'yield', 'await',
+])
+
+/**
+ * js 源码里**顶层** `##` 的切分（`<js>…</js>` 块替换尾的唯一实现）：返回 `[代码, ...替换段]`，无顶层 `##`
+ * 时只有一段。消费点在求值层（`evaluator.ts` 的 js 段）——规则级 `##` 尾仍由 `parseTails` 先切，且只保护
+ * `<js>…</js>` / `{{…}}` / `@put:{…}` 三类区：`@js:` 内联段的 `##` 在解析期就被当规则级替换尾（见行
+ * `a-js-inline-replace-tail`）。同形字符串里的 `##` 在 `@js:` 形态下仍会被截断，本函数管不到。
+ *
+ * 为什么要词法扫描而不是 `code.split('##')`：`##` 在 JS 里是合法字符串/模板/正则/注释内容——源脚本拿
+ * `java.getString("@css:a@text##甲##X")` 把**子规则**作为字符串交给宿主求值时，按裸 `##` 切会把代码
+ * 从字符串中间截断（表现是「Invalid or unexpected token」或更坏的静默半截求值）。
+ *
+ * 跳过四类词法区：单引号串、双引号串、模板字面量（含 `${…}` 里的嵌套代码）、行注释与块注释；
+ * 正则字面量按「前一个有效字符处于表达式位置」的近似判据识别（`(`/`,`/`=`/`:`/`[`/`!`/`&`/`|`/`?`/
+ * `{`/`}`/`;` 之后，或 `return`/`typeof` 一类关键字之后）。近似失败的两个方向都以**编译期失败**显形、
+ * 不静默换值：把除号误当正则起点会多扫（同行替换尾被并进正则扫描），把正则误当除号则照旧在模式内切。
+ */
+export function splitJsReplaceTail(code: string): string[] {
+  type Frame = { t: 'code'; braces: number } | { t: 'template' }
+  const out: string[] = []
+  const n = code.length
+  const stack: Frame[] = [{ t: 'code', braces: 0 }]
+  let start = 0
+  let i = 0
+  // 正则/除号判别用的「上一个有效字符」与「上一个词」（return / typeof 一类前缀）
+  let lastSig = ''
+  let lastWord = ''
+  const regexAllowedAfter = (): boolean => {
+    if (lastSig === '') return true
+    if ('(,=:[!&|?{};+-*%<>~^'.includes(lastSig)) return true
+    return REGEX_PREFIX_WORDS.has(lastWord)
+  }
+  const mark = (c: string, at: number): void => {
+    if (/\s/.test(c)) return
+    lastSig = c
+    if (!/[A-Za-z0-9_$]/.test(c)) { lastWord = ''; return }
+    let j = at
+    while (j >= 0 && /[A-Za-z0-9_$]/.test(code[j] ?? '')) j--
+    lastWord = code.slice(j + 1, at + 1)
+  }
+  while (i < n) {
+    const top = stack[stack.length - 1]
+    if (top === undefined) break
+    const c = code[i] ?? ''
+    if (top.t === 'template') {
+      if (c === '\\') { i += 2; continue }
+      if (c === '`') { stack.pop(); i++; lastSig = 'x'; lastWord = ''; continue }
+      if (c === '$' && code[i + 1] === '{') { stack.push({ t: 'code', braces: 0 }); i += 2; continue }
+      i++
+      continue
+    }
+    if (c === '\\') { i += 2; continue }
+    // 单/双引号串：整段跳过（内容里的 ## 是数据，不是替换尾）
+    if (c === '\'' || c === '"') {
+      const quote = c
+      i++
+      while (i < n) {
+        const ch = code[i]
+        if (ch === '\\') { i += 2; continue }
+        if (ch === quote) { i++; break }
+        i++
+      }
+      lastSig = 'x'; lastWord = ''
+      continue
+    }
+    if (c === '`') { stack.push({ t: 'template' }); i++; continue }
+    // 注释：整段跳过（注释里的 ## 不是替换尾）
+    if (c === '/' && code[i + 1] === '/') { while (i < n && code[i] !== '\n') i++; continue }
+    if (c === '/' && code[i + 1] === '*') {
+      const close = code.indexOf('*/', i + 2)
+      i = close === -1 ? n : close + 2
+      continue
+    }
+    // 正则字面量：整段跳过（模式文本里的 ## 是数据）
+    if (c === '/' && regexAllowedAfter()) {
+      i++
+      let inClass = false
+      while (i < n) {
+        const ch = code[i]
+        if (ch === '\\') { i += 2; continue }
+        if (ch === '[') inClass = true
+        else if (ch === ']') inClass = false
+        else if (ch === '/' && !inClass) { i++; break }
+        else if (ch === '\n') break
+        i++
+      }
+      while (i < n && /[a-z]/i.test(code[i] ?? '')) i++
+      lastSig = 'x'; lastWord = ''
+      continue
+    }
+    if (c === '#' && code[i + 1] === '#') {
+      out.push(code.slice(start, i))
+      i += 2
+      start = i
+      lastSig = '#'; lastWord = ''
+      continue
+    }
+    // 花括号只用于认出模板插值 `${…}` 的收尾：栈深 1 的顶层花括号不参与配对
+    if (c === '{') top.braces++
+    else if (c === '}') {
+      if (top.braces > 0) top.braces--
+      else if (stack.length > 1) stack.pop()
+    }
+    mark(c, i)
+    i++
+  }
+  out.push(code.slice(start))
+  return out
+}
+
 export function jsRegionEnd(s: string, i: number): number | null {
   // 前缀比对只看定宽窗口（大小写不敏感），不做整串拷贝——本函数被 splitTop / splitElements /
   // hasJsRegion 按位调用，整串 toLowerCase 是 O(n²) 之源。

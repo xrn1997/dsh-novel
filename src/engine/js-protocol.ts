@@ -149,6 +149,58 @@ function parseHeaderArg(d: BridgeDeps, method: string, arg: unknown): Record<str
   throw new JsSandboxError(`${method} 的 header 参数形状不支持：${typeof arg}`, { ...d.loc, facet: d.facet, script: d.code })
 }
 
+/**
+ * 脚本面 cookie 读口的 **tag 形态**（`cookie.getCookie(urlOrHost)` / `java.getCookie(tag)`）：宿主契约里
+ * tag 是请求地址/域名，返回该 tag 的整串 cookie；本仓 cookie 按域存在 HTTP jar 里，读口是
+ * `httpCookies.headerFor(url)`，故先把 tag 补成可解析的 URL 再读。
+ *
+ * 认地址的判据窄而确定：带 `://` 当 URL；不带 scheme 但形如 `host[:port][/path]`（无空白、至少一个点、
+ * 不含 `=`/`;`/`,`）当域名补 https/http 两种 scheme 各试一次。都不像地址 → 回落到旧的按名读（垫片
+ * 兼容口径，且这种 tag 本来就不是宿主契约里的形态）。
+ * 只读不建：tag 没有 cookie 就是空串，不做任何「顺手建表」的动作。`jarTableFallback`（`java.getCookie`
+ * 无 key 的旧近似：tag 不进判据）在空 tag / 认不出地址 / 地址读空三档都回落整表拼串——与 HEAD 的
+ * 「无 key 取整表」同口径；cookie 垫片不回落。
+ */
+function cookieTextForTag(d: BridgeDeps, tag: string, jarTableFallback = false): string {
+  const raw = tag.trim()
+  const header = (url: string): string => {
+    try { return d.ctx.httpCookies?.headerFor(url) ?? '' } catch { return '' }
+  }
+  const joinJar = (): string => {
+    const parts: string[] = []
+    for (const [k, v] of jar(d)) parts.push(`${k}=${v}`)
+    return parts.join('; ')
+  }
+  if (raw === '') return jarTableFallback ? joinJar() : ''
+  // 三档是互斥出口：URL 形态 / 域名形态 / 其余（按名读）。声明式给值，不留「先赋空再覆盖」的死赋值。
+  const fromTag = /^https?:\/\//i.test(raw)
+    ? header(raw)
+    : /^[a-z0-9._-]+(?::\d+)?(?:\/.*)?$/i.test(raw) && raw.includes('.') && !/[=;,]/.test(raw)
+      ? header(`https://${raw.replace(/^\/+/, '')}`) || header(`http://${raw.replace(/^\/+/, '')}`)
+      : undefined
+  if (fromTag === undefined) {
+    const byName = jar(d).get(raw) ?? ''
+    return byName === '' && jarTableFallback ? joinJar() : byName
+  }
+  // java.getCookie 的 tag 读口带着旧近似（jar 按源、无域）——tag 没有 cookie 时回落到整表拼串；
+  // cookie 垫片不回落：垫片的 tag 形态只认 HTTP jar，读不到就是读不到。
+  if (fromTag === '' && jarTableFallback) return joinJar()
+  return fromTag
+}
+
+/**
+ * tag 上单个 cookie 值。顺序是**垫片优先、HTTP jar 兜底**（与既有口径一致，也别反转）：源脚本常用
+ * `cookie.setCookie(name, value)` 先写入垫片，再用 `cookie.getKey(url, name)` 读回来——垫片是脚本自己
+ * 写的，它比站点回传的 cookie 更贴近脚本意图；两处都没有就是空串（不抛、不合成）。
+ */
+function cookieValueForKey(d: BridgeDeps, tag: string, key: string): string {
+  if (key === '') return ''
+  const fromShim = jar(d).get(key)
+  if (fromShim !== undefined && fromShim !== '') return fromShim
+  const fromTag = parseCookieString(cookieTextForTag(d, tag))[key]
+  return fromTag === undefined ? '' : fromTag
+}
+
 const jar = (d: BridgeDeps): Map<string, string> => d.session.cookieJar(d.sourceKey)
 const sourceVars = (d: BridgeDeps): Map<string, string> => d.session.sourceVars(d.sourceKey)
 const sourceCache = (d: BridgeDeps): Map<string, string> => d.session.cacheStore(d.sourceKey)
@@ -362,6 +414,31 @@ export const JAVA_PROTOCOL = [
     // 别名 webViewGetSource 由挂载清单登记（表里没有这个脚本拼写），其写法随本行路由
     routePattern: String.raw`java\s*\.\s*(?:webView|webViewGetSource)\s*\(`,
   }),
+  // java.startBrowserAwait(url[, title[, refetchAfterSuccess[, html]]])：本仓是**无交互近似**——用真浏览器
+  // 打开地址（或载入内联 html）后等页面自稳，返回页面正文。与桌面/安卓宿主的差别如实记在矩阵：
+  // 宿主侧这一步是「打开给用户点返回」的交互闸，本仓没有交互面，故验证码/登录类用法仍会停在挑战页。
+  // 返回值形状按字符串（宿主侧给的是响应对象；书源两种用法都有：直接用返回串，或忽略返回值再用
+  // Java ajax 重取——后者不受影响）。
+  method('startBrowserAwait', { obj: 'java' }, (d) => async (...args: unknown[]): Promise<string> => {
+    const fn = d.ctx.webView
+    if (!fn) {
+      throw new JsSandboxError('java.startBrowserAwait 需要真浏览器 WebView（ctx.webView 未接线）', { ...d.loc, facet: d.facet, script: d.code })
+    }
+    const urlArg = args[0]
+    const url = urlArg === null || urlArg === undefined ? '' : textOf(urlArg).trim()
+    // 第 3 参 refetchAfterSuccess 与第 2 参 title 是宿主交互面的口径，本仓无面可对；第 4 参内联 html 收下
+    const htmlArg = args[3]
+    const html = htmlArg === null || htmlArg === undefined ? '' : textOf(htmlArg)
+    if (url === '' && html === '') {
+      throw new JsSandboxError('java.startBrowserAwait 地址为空（url 与 html 均为空）', { ...d.loc, facet: d.facet, script: d.code })
+    }
+    return fn(url, html === '' ? {} : { html })
+  }, 'async', {
+    shim: 'raw',
+    mountAs: 'startBrowserAwait',
+    routeProbe: 'java.startBrowserAwait("https://m.example.com", "标题")',
+    routePattern: String.raw`java\s*\.\s*startBrowserAwait\s*\(`,
+  }),
   // java.importScript(url)：在线脚本加载（仅支持 http(s)，走 worker SAB 同步桥，32 条 LRU 缓存；拒绝本地路径）
   method('importScript', { obj: 'java' }, (d) => async (url: unknown): Promise<string> => {
     if (url === null || url === undefined) {
@@ -547,8 +624,13 @@ export const JAVA_PROTOCOL = [
       return runCrypto(d, `DESede/${m}/${p}`, key, iv, (eng) => eng.encryptBase64(data))
     }),
   // ── cookie 垫片（挂 cookie.getCookie/setCookie/removeCookie/replaceCookie/getKey）─────────
-  method('cookieGet', { obj: 'cookie', as: 'getCookie' }, (d) => (name: string): string | null =>
-    jar(d).get(textOf(name)) ?? null),
+  // 单参读口是**tag 形态**（宿主语义：tag 是请求地址/域名，返回该 tag 的整串 cookie；本仓由
+  // `httpCookies.headerFor(url)` 兑现）。`cookie.getCookie(name)` 那种「按名读」不是宿主契约，
+  // 只在 tag 认不出是地址时才回落——认成地址就不会再落到按名分支。
+  method('cookieGet', { obj: 'cookie', as: 'getCookie' }, (d) => (tag: string): string | null => {
+    const text = cookieTextForTag(d, textOf(tag))
+    return text === '' ? null : text
+  }),
   method('cookieSet', { obj: 'cookie', as: 'setCookie' }, (d) => (name: string, value: string): void => {
     jar(d).set(textOf(name), textOf(value))
   }),
@@ -559,27 +641,15 @@ export const JAVA_PROTOCOL = [
     const j = jar(d)
     for (const [k, v] of Object.entries(parseCookieString(textOf(raw)))) j.set(k, v)
   }),
-  method('cookieKey', { obj: 'cookie', as: 'getKey' }, (d) => (url: string, key: string): string => {
-    const k = textOf(key)
-    const fromShim = jar(d).get(k)
-    if (fromShim !== undefined && fromShim !== '') return fromShim
-    let header: string
-    try {
-      header = d.ctx.httpCookies?.headerFor(textOf(url)) ?? ''
-    } catch {
-      header = ''
-    }
-    if (header === '') return ''
-    return parseCookieString(header)[k] ?? ''
-  }),
-  // java.getCookie(tag[, key])：契约是按 url-tag 读整张 cookie 表；本仓 jar 按**源**隔离（name→value），
-  // tag 不进判据——无 key 时取整表拼串（近似，矩阵 `h-java-getcookie` 记差）。
-  method('getCookie', { obj: 'java' }, (d) => (_tag: string, key?: unknown): string => {
-    const j = jar(d)
-    if (key !== undefined && key !== null && textOf(key) !== '') return j.get(textOf(key)) ?? ''
-    const parts: string[] = []
-    for (const [k, v] of j) parts.push(`${k}=${v}`)
-    return parts.join('; ')
+  method('cookieKey', { obj: 'cookie', as: 'getKey' }, (d) => (tag: string, key: string): string =>
+    cookieValueForKey(d, textOf(tag), textOf(key))),
+  // java.getCookie(tag[, key])：与 cookie.getCookie 同一 tag 口径（唯一实现是 cookieTextForTag /
+  // cookieValueForKey）；无 key 时给 tag 的整串 cookie，有 key 时给该 tag 上的单个值。
+  method('getCookie', { obj: 'java' }, (d) => (tag: string, key?: unknown): string => {
+    const text = key === undefined || key === null || textOf(key) === ''
+      ? cookieTextForTag(d, textOf(tag), true)
+      : cookieValueForKey(d, textOf(tag), textOf(key))
+    return text
   }),
   // ── 源级状态（挂 source.getVariable/setVariable/get/put 与 cache.*）─────
   // 口径是**三处独立存储**：单串槽 / 键值表 / 缓存表，按源建档、互不串味。不要合并成一张 Map，

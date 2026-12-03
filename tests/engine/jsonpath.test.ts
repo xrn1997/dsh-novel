@@ -78,6 +78,17 @@ describe('JSONPath 子集', () => {
     expect(() => evalJsonPath('$.items[?(@.tag =~ /(a+)+$/)]', { items: [{ tag: 'a'.repeat(32) + '!' }] }, L, 'search')).toThrow()
   })
 
+  it('过滤器正则的 Java 行内标志经唯一构造口归一化（字面量与字符串两种操作数形态）', () => {
+    const books = { data: { list: [{ tag: '科幻-硬核' }, { tag: 'SciFi' }, { tag: '玄幻' }] } }
+    // 单条命中按既有取位口径给 Value（不是 List）
+    expect(evalJsonPath('$.data.list[?(@.tag =~ /(?i)^scifi/)].tag', books, L, 'search'))
+      .toEqual({ kind: 'value', text: 'SciFi' })
+    expect(evalJsonPath('$.data.list[?(@.tag =~ "(?i)^科幻")].tag', books, L, 'search'))
+      .toEqual({ kind: 'value', text: '科幻-硬核' })
+    // 只剩行内标志组（归一化后为空）：如实报非法，不编译成空正则让过滤器全通过
+    expect(() => evalJsonPath('$.data.list[?(@.tag =~ /(?i)/)]', books, L, 'search')).toThrow(UnsupportedRuleError)
+  })
+
   it('@ / & 特殊符号 → UnsupportedRuleError', () => {
     expect(() => evalJsonPath('@.title', data, L, 'search')).toThrow(UnsupportedRuleError)
     expect(() => evalJsonPath('$.chapters.&', data, L, 'toc')).toThrow(UnsupportedRuleError)

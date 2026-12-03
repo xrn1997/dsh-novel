@@ -18,6 +18,7 @@ import { engineValueToString, messageOf, textOf } from './js-utils.js'
 import { splitLiteral } from './literal.js'
 import { isJsonRule } from './mode.js'
 import { subRuleOf, type SubRule } from './sub-rule.js'
+import { splitJsReplaceTail } from './grammar.js'
 import { JsSandboxError, RuleEvalError, UnsupportedRuleError, isEngineError } from './errors.js'
 
 // ── trace 类型（冻结：服务层 / 工具面 / UI 只准用这套）──────────────────
@@ -194,7 +195,9 @@ class XPathSegmentEvaluator implements SegmentEvaluator<'xpath'> {
   evaluate(seg: Extract<ChainSegment, { kind: 'xpath' }>, cur: EngineValue | null, session: EvaluationSession, loc: SegmentLoc): EngineValue {
     if (cur?.kind === 'miss') return cur
     const ctxNodes = cur === null ? session.$().root() : session.requireNodes(cur, loc)
-    return evalXPath(seg, session.$(), ctxNodes, loc, session.facet)
+    // 链首段（cur === null）的当前内容就是整段上下文原文：单 `/` 的片段 / 整页起点裁决要看原文（cheerio
+    // 把片段也包成 html，DOM 分不出两者）。其余段的单 `/` 仍从当前节点走子步，故只在链首段给原文。
+    return evalXPath(seg, session.$(), ctxNodes, loc, session.facet, cur === null ? session.pageText() : undefined)
   }
 }
 
@@ -411,7 +414,9 @@ export class RuleEvaluator {
             }
             code = engineValueToString(rewritten, 'inner')
           }
-          const jsParts = code.split('##')
+          // `##` 切分必须词法感知：js 代码里的字符串/模板/正则/注释里的 ## 是数据，不是替换尾。
+          // 判据单点在文法侧（grammar.splitJsReplaceTail），这里只消费。
+          const jsParts = splitJsReplaceTail(code)
           const jsCode = jsParts.at(0)
           const jsTail = jsParts.length > 1 ? jsParts.slice(1) : null
           let out: EngineValue = cur ?? { kind: 'miss', detail: '空链值' }

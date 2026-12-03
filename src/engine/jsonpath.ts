@@ -1,6 +1,6 @@
 import type { EngineValue, Facet, SegmentLoc } from './types.js'
 import { RuleEvalError, UnsupportedRuleError } from './errors.js'
-import { guardedTest } from './regex-guard.js'
+import { compileUserRegex, guardedTest } from './regex-guard.js'
 
 /**
  * JSONPath 引擎（零依赖 OOP 实现：词法解析 + AST 缓存 + `[?(…)]` 过滤器 + 求值器）。
@@ -188,7 +188,7 @@ class FilterParser {
       flags += this.src.charAt(this.pos++)
     }
     try {
-      return { kind: 'regex', regex: new RegExp(pattern, flags) }
+      return { kind: 'regex', regex: compileUserRegex(pattern, flags) }
     } catch (e) {
       reject(this.fullPath, this.loc, this.facet, `过滤器正则非法：${(e as Error).message}`)
     }
@@ -597,7 +597,7 @@ export class JsonPathEvaluator {
 
 function compileFilterRegex(raw: unknown, loc: SegmentLoc, facet: Facet): RegExp | null {
   if (typeof raw !== 'string') return null
-  try { return new RegExp(raw) } catch (e) {
+  try { return compileUserRegex(raw, '') } catch (e) {
     throw new UnsupportedRuleError(`过滤器正则非法：${(e as Error).message}`, { ...loc, facet })
   }
 }

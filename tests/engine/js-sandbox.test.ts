@@ -313,6 +313,12 @@ describe('@js 沙箱', () => {
       session,
     })
     expect(outcome.value).toEqual({ kind: 'value', text: 'sid=abc; t=1|abc' })
+    // 空 tag / 认不出地址的 tag：无 key 的旧近似「tag 不进判据」仍在（回落整表拼串），不静默给空串
+    const emptyTag = await runScript({
+      code: 'return java.getCookie("") + "|" + java.getCookie("不是地址")',
+      baseUrl: 'https://m.example.com', loc: L, facet: 'content', session,
+    })
+    expect(emptyTag.value).toEqual({ kind: 'value', text: 'sid=abc; t=1|sid=abc; t=1' })
   })
   it('java.connect(url) → 响应对象形态（对象 {url, body}，不是串）', async () => {
     const ctx = ctxOf({ fetch: async (u) => ({ body: 'B:' + u }) })
@@ -749,6 +755,45 @@ describe('列表上下文的 result 是元素集（集合而非 String，方法�
   })
 })
 
+describe('函数体形态（顶层 return/await）的 result 与脚本形态同值同面', () => {
+  // 书源里大量字段规则写成 `@js:return result.select(...)...`：函数体形态的首参必须是**物化后**的
+  // 内容（元素包装 / JSON 代理），不是原始串——回原始串时 result.select 直接 is not a function。
+  const HTML = '<ul class="c"><li><a href="/1">一</a></li><li><a href="/2">二</a></li></ul>'
+  const runJs = async (code: string, usage: 'list' | 'value' = 'value') => {
+    const { evaluate } = await import('../../src/engine/index.js')
+    const v = await evaluate(`class.c@li\n<js>${code}</js>`, { html: HTML }, 'toc', usage)
+    return textOrItemsOf(v)
+  }
+  it('页面上取值：return 里能调元素方法（select/attr/selectFirst）', async () => {
+    const { evaluate } = await import('../../src/engine/index.js')
+    const v = await evaluate(
+      '<js>return result.select("a").first().attr("href") + "|" + result.selectFirst("a").text()</js>',
+      { html: HTML, baseUrl: 'https://x.test/', source: 'https://x.test' }, 'toc', 'value',
+    )
+    expect(v).toEqual({ kind: 'value', text: '/1|一' })
+  })
+  it('条目上下文：return 里能调元素方法，产物仍是取值', async () => {
+    expect(await runJs('return result.first().select("a").text()')).toBe('一')
+  })
+  it('字符串能力不丢：typeof result 是对象（String 包装），replace 与文本比较照常', async () => {
+    expect(await runJs('return typeof result.replace + "|" + String(result).slice(0, 8)')).toBe('function|<li><a h')
+    expect(await runJs('return typeof result + "|" + (result instanceof String)')).toBe('object|true')
+  })
+  it('JSON 内容的函数体形态与脚本形态同值（字段访问 + String 方法并存）', async () => {
+    const { evaluate } = await import('../../src/engine/index.js')
+    const v = await evaluate(
+      '<js>return result.bookName + "|" + result.replace(/\\s/g, "").length</js>',
+      { json: { bookName: '雪中' }, html: '{"bookName":"雪中"}' }, 'content', 'value',
+    )
+    expect(v).toEqual({ kind: 'value', text: '雪中|17' })
+  })
+  it('列表上下文的函数体形态同样拿到元素集合（size/get/forEach 可用）', async () => {
+    expect(await runJs('return result.size() + "|" + result.get(0).text()', 'list')).toBe('2|一')
+    expect(await runJs('var o=[]; result.forEach(function(e){o.push(e.text())}); return o.join(",")', 'list'))
+      .toBe('一,二')
+  })
+})
+
 describe('Packages.org.jsoup 与 book 实体方法面（读数见矩阵 h-packages-org-jsoup / h-book-entity-methods）', () => {
   const opts = (code: string, over: Record<string, unknown> = {}) => ({
     code, loc: { segmentIndex: 0, segmentRaw: code }, facet: 'content' as const,
@@ -1015,6 +1060,30 @@ describe('host object 形状（Response/Map/Element/UUID）', () => {
     await expect(run('return java.webView("https://x.test/a")')).rejects.toThrow(/ctx\.webView 未接线/)
   })
 
+  it('java.startBrowserAwait 走 ctx.webView：返回页面正文，内联 html 也接受（无交互近似）', async () => {
+    const seen: Array<{ url: string; html: string }> = []
+    const ctx = ctxOf({
+      webView: async (u: string, o?: { html?: string }) => {
+        seen.push({ url: u, html: o?.html ?? '' })
+        return `<html data-final="${u}">正文</html>`
+      },
+    })
+    // 二参形态（现库主力：url + 标题）；标题是宿主交互面文案，本仓无面可对，不进判据
+    expect((await run('return java.startBrowserAwait("https://x.test/cf", "Cloudflare验证")', hostOf(), ctx)).value)
+      .toEqual({ kind: 'value', text: '<html data-final="https://x.test/cf">正文</html>' })
+    // 四参形态：第 3 参 refetchAfterSuccess 是宿主重取口径、第 4 参内联 html 收下
+    expect((await run('return java.startBrowserAwait("", "t", false, "<p>x</p>")', hostOf(), ctx)).value)
+      .toEqual({ kind: 'value', text: '<html data-final="">正文</html>' })
+    expect(seen).toEqual([
+      { url: 'https://x.test/cf', html: '' },
+      { url: '', html: '<p>x</p>' },
+    ])
+    await expect(run('return java.startBrowserAwait("https://x.test/a", "t")'))
+      .rejects.toThrow(/ctx\.webView 未接线/)
+    await expect(run('return java.startBrowserAwait("", "t")', hostOf(), ctx))
+      .rejects.toThrow(/地址为空/)
+  })
+
   it('java.androidId 读稳定设备 ID（未接线点名）', async () => {
     expect((await run('return java.androidId()', hostOf(), ctxOf({ deviceId: 'D1' }))).value)
       .toEqual({ kind: 'value', text: 'D1' })
@@ -1063,6 +1132,43 @@ describe('host object 形状（Response/Map/Element/UUID）', () => {
     await expect(run('return java.getUserAgent()')).rejects.toThrow(/取不到出站 UA/)
   })
 
+  it('book 实体方法面：setReverseToc/getReverseToc 与 putCustomVariable/getCustomVariable（只活一次调用）', async () => {
+    const ctx = ctxOf({ book: { name: 'B' } })
+    const v = await run(
+      'book.setReverseToc(true); book.putCustomVariable("自定义");'
+      + 'return book.getReverseToc() + "|" + book.getCustomVariable() + "|" + String(book.getName())',
+      hostOf(), ctx,
+    )
+    expect(v.value).toEqual({ kind: 'value', text: 'true|自定义|B' })
+    // 下次调用是新的镜像：不落库、不残留（与「变量只活一次规则调用」同一口径）
+    const again = await run('return String(book.getReverseToc()) + "|" + book.getCustomVariable()', hostOf(), ctxOf())
+    expect(again.value).toEqual({ kind: 'value', text: 'false|' })
+  })
+  it('cookie.getCookie(tag)：地址/域名 tag 读 HTTP jar 整串；按名形态仍回落垫片', async () => {
+    const seen: string[] = []
+    const httpCookies = {
+      headerFor: (url: string): string => { seen.push(url); return url.includes('qidian') ? 'sid=1; u=2' : '' },
+      setCookie: (): void => undefined,
+      removeSessionCookies: (): void => undefined,
+    }
+    const ctx = ctxOf({ httpCookies })
+    // URL 形态
+    expect((await run('return cookie.getCookie("https://www.qidian.com/x")', hostOf(), ctx)).value)
+      .toEqual({ kind: 'value', text: 'sid=1; u=2' })
+    // 域名形态：补 https 再 http（先 https，命中即停）
+    expect((await run('return cookie.getCookie("www.qidian.com")', hostOf(), ctx)).value)
+      .toEqual({ kind: 'value', text: 'sid=1; u=2' })
+    expect(seen).toEqual(['https://www.qidian.com/x', 'https://www.qidian.com'])
+    // java.getCookie 同一 tag 口径，且键值形态取单值
+    expect((await run('return java.getCookie("www.qidian.com", "u")', hostOf(), ctx)).value)
+      .toEqual({ kind: 'value', text: '2' })
+    // tag 没有 cookie → 垫片按名读不回（读不到就是读不到，不合成）
+    const miss = await run('return cookie.getCookie("www.qidian.com")', hostOf(), ctxOf({ httpCookies: { ...httpCookies, headerFor: () => '' } }))
+    expect(miss.value.kind).toBe('miss')
+    await run('cookie.setCookie("token", "abc"); return "x"', hostOf(), ctxOf())
+    expect((await run('return cookie.getCookie("token")', hostOf(), ctxOf())).value)
+      .toEqual({ kind: 'value', text: 'abc' })
+  })
   it('cookie.replaceCookie 合并键值；mapToCookie 把 Map 形拼回 cookie 串', async () => {
     const v = await run(
       'cookie.setCookie("a", "1");'

@@ -1,7 +1,7 @@
 import { interpolateUrl } from '../../engine/index.js'
 // 死线守卫与它的中继错误按子模块直取：RegexDeadlineError 不在引擎公开面上（归属裁决见 engine/errors.ts）
 import { RegexDeadlineError } from '../../engine/errors.js'
-import { guardedTest } from '../../engine/regex-guard.js'
+import { guardedTest, normalizeUserRegex } from '../../engine/regex-guard.js'
 import type { ItemContext, SubRuleEval } from '../bridge.js'
 import { log } from '../http/log.js'
 import { isNativeSource } from './normalize.js'
@@ -116,11 +116,14 @@ function startsDetail(sniff: RegExp | null, url: string, sourceName: string): bo
 }
 
 /** `bookUrlPattern` → 整串匹配正则（空/缺 → null）。匹配须是**全串**语义而 JS `test` 是子串语义——不锚定就会把 `\/novel\/[0-9]+\.html`
- *  这类写法判成命中，把搜索结果页当详情页解析。编译不了 → warn 点名 + 按未声明处理（不让坏正则废掉本来能用的搜索）。 */
+ *  这类写法判成命中，把搜索结果页当详情页解析。构造走 `regex-guard` 的唯一用户正则口：版首 Java 行内标志
+ *  先归一化并入 flags，再包全串锚（先包后归一化会把 `(?i)` 留在 `(?:` 之后、当场编译失败）。
+ *  编译不了 → warn 点名 + 按未声明处理（不让坏正则废掉本来能用的搜索）。 */
 function patternOf(raw: string | null, sourceName: string): RegExp | null {
   if (raw === null || raw.trim() === '') return null
   try {
-    return new RegExp(`^(?:${raw})$`)
+    const normalized = normalizeUserRegex(raw, '')
+    return new RegExp(`^(?:${normalized.pattern})$`, normalized.flags)
   } catch {
     log.warn(`源「${sourceName}」的 bookUrlPattern 不是合法正则，已忽略详情页嗅探：${raw}`)
     return null

@@ -100,7 +100,7 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 组合符形状与驱动长度 | `engine/combine.ts`（读 `usage`） | 链衔接 |
 | 子规则求值用途（`java.getString*` / 模板 `{{…}}` / `@put` 的 value/list 判据） | `engine/sub-rule.ts` 的 `subRuleOf`（`SubRule`；取值终端判据 `engine/select.ts` 的 `isValueTerminal`）；入口 `engine/evaluator.ts` 的 `EvaluationSession` / `interpolateTemplate` / `engine/js-protocol.ts` 的 `evalRule` | 主链用途（`classifyDefault` / `ParsedRule.usage`）、组合符语义 |
 | 行模板的判定与绑定 | `engine/regex-row.ts`（同一份文法的两面） | 模板字面段 |
-| 用户正则的死线求值 | `engine/regex-guard.ts` 的 `deadlineFor` 与五条 `vm.Script`（`ADR-0050`） | 规则语法解析、超时落成哪条带定位的错误（各调用点转 `RuleEvalError`，见 `engine/errors.ts` 的 `RegexDeadlineError` 归属）、js 沙箱那条预算（`config.ts` 的 `jsTimeoutMs`） |
+| 用户正则的**构造与归一化**（版首 Java 行内标志并入 flags）以及死线求值 | `engine/regex-guard.ts` 的 `compileUserRegex` / `normalizeUserRegex` / `INLINE_FLAG_RE` 与 `deadlineFor`、五条 `vm.Script`（死线裁决 `ADR-0050`） | 书源/订阅侧各用户正则的**消费语义**（`##` 替换尾、AllInOne、CSS 文本与属性正则、JSONPath 过滤器、`bookUrlPattern`、TTS `contentType`）、规则语法解析、超时落成哪条带定位的错误（各调用点转 `RuleEvalError`，见 `engine/errors.ts` 的 `RegexDeadlineError` 归属）、js 沙箱那条预算（`config.ts` 的 `jsTimeoutMs`） |
 | `EngineValue → 单串` | `engine/js-utils.ts` 的 `engineValueToString` | 业务字段语义 |
 | 宿主方法面与两条影子面（元素 `__elem.*` / 包 `__pkg.*`） | `engine/js-protocol.ts` 的协议表（async 行另带 `bridge`；`ADR-0004` / `ADR-0005`）；`engine/host-surface-elem.ts` 的 `ELEM_OPS` / `elemHostOp` / `elemWrapperSource`；`engine/host-surface-pkg.ts` 的 `PKG_OPS` / `pkgHostOp` / `pkgWrapperSource` | 真实网络；协议表与影子面的次序 |
 | 脚本可见面（`EvalContext` 字段 → init 键 → 全局名 / excluded） | `engine/script-surface.ts` 的 `SCRIPT_FIELDS` / `scriptInitOf` / `scriptGlobals`（消费点 `js-sandbox.ts` 的 `initOf` 与 BOOTSTRAP） | `result` / `mounts` 等求值期字段、book/chapter/source 的自定义物化 |

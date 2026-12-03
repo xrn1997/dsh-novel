@@ -1,6 +1,6 @@
 import type { EngineValue, Facet, Segment, SegmentLoc } from './types.js'
 import { RegexDeadlineError, RuleEvalError } from './errors.js'
-import { guardedMatchAll } from './regex-guard.js'
+import { compileUserRegex, guardedMatchAll } from './regex-guard.js'
 
 /**
  * AllInOne 整页正则（口径：二维不压平）。
@@ -13,30 +13,17 @@ import { guardedMatchAll } from './regex-guard.js'
  * - 非法正则 → RuleEvalError（hits=0，段级定位）；零长度匹配强制 `lastIndex++` 前进防死循环。
  * - `-` 反序前缀与首 `:` 由 parse/evaluate 层处理，此处不参与。
  */
-/** 行内标志前缀（`(?s)` / `(?i)`——JS 无行内标志语法）：出现在模式开头时剥掉并转成 JS flags（s=dotAll、
- *  i、m、u；其余字符不剥，编译期如实报错）。直接交给 RegExp 会报 Invalid group。 */
-const INLINE_FLAG_RE = /^\(\?([imsu]+)\)/
-
 export function evalAllInOne(
   seg: Extract<Segment, { kind: 'allinone' }>,
   page: string,
   loc: SegmentLoc,
   facet: Facet,
 ): EngineValue {
-  let pattern = seg.pattern
-  let flags = seg.flags
-  const inline = INLINE_FLAG_RE.exec(pattern)
-  if (inline !== null) {
-    pattern = pattern.slice(inline[0].length)
-    const inlineFlags = inline[1]
-    if (inlineFlags === undefined) {
-      throw new RuleEvalError(`AllInOne 行内标志组缺失：${inline[0]}`, { ...loc, facet, hits: 0 })
-    }
-    for (const c of inlineFlags) if (!flags.includes(c)) flags += c
-  }
+  const flags = seg.flags
   let re: RegExp
   try {
-    re = new RegExp(pattern, flags.includes('g') ? flags : `g${flags}`)
+    // 版首 Java 行内标志（`(?s)` / `(?i)`…）由 regex-guard 的唯一构造口归一化并入 flags，本文件不另剥一份
+    re = compileUserRegex(seg.pattern, flags.includes('g') ? flags : `g${flags}`)
   } catch (e) {
     throw new RuleEvalError(
       `AllInOne 正则非法：${(e as Error).message}（模式: ${JSON.stringify(seg.pattern)}）`,

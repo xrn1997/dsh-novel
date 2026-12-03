@@ -28,11 +28,26 @@ const TABLE_FRAGMENT_CONTEXT: Readonly<Record<string, { open: string; close: str
 
 /** 片段开头第一个标签名的表格作用域上下文；不是表格标签开头就给 null（整页 / 普通片段原样解析）。 */
 function tableFragmentContextOf(html: string): { open: string; close: string; host: string } | null {
-  const m = /^\s*(?:<!--[\s\S]*?-->\s*)*<([a-zA-Z][\w-]*)/.exec(html)
-  if (m === null) return null
-  const tag = m[1]?.toLowerCase()
-  if (tag === undefined) return null
+  const tag = firstTagNameOf(html)
+  if (tag === null) return null
   return TABLE_FRAGMENT_CONTEXT[tag] ?? null
+}
+
+/** 内容原文里第一个**作者标签**的名字：前导空白与注释不计（表格作用域判定沿用这一份扫描；
+ *  `<!doctype …>` 不是标签，故有 doctype 的整页在这里给 null——整页判据另行认 doctype）。
+ *  认不出开头标签（空串 / 纯文本）→ null。 */
+const LEADING_TAG_RE = /^\s*(?:<!--[\s\S]*?-->\s*)*<([a-zA-Z][\w-]*)/
+export function firstTagNameOf(html: string): string | null {
+  const m = LEADING_TAG_RE.exec(html)
+  return m?.[1]?.toLowerCase() ?? null
+}
+
+/** 内容原文是不是**整页**：开头（跳过空白 / 注释）是 `<!doctype …>`，或其作者标签是 `html`。
+ *  cheerio 会把片段也包成 `<html><body>…`，DOM 形状分不出「片段」与「没写骨架的整页」，只能看原文。
+ *  认不出按片段处理。 */
+const DOCTYPE_RE = /^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[\s>]/i
+export function isFullHtmlDocumentOf(html: string): boolean {
+  return DOCTYPE_RE.test(html) || firstTagNameOf(html) === 'html'
 }
 
 export function loadHtml(html: string): cheerio.CheerioAPI {

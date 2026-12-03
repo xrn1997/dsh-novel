@@ -12,6 +12,80 @@ import { RegexDeadlineError } from './errors.js'
  * 宿主侧取齐再交给脚本，timeout 只管正则本身，下面那把重入闸也因此成立。
  */
 
+/**
+ * 用户正则的**唯一构造口**：Java `Pattern` 的行内标志组（`(?i)` / `(?m)` / `(?s)`，可多组连续，如
+ * `(?im)`）写在版首是书源规则的常见形态，而 JS `RegExp` 没有等价写法——直接编译会抛 `Invalid group`。
+ * 归一化（剥版首标志组、并入 flags）只做这一遍：`##` 替换尾、AllInOne、CSS 文本/属性正则、JSONPath
+ * 过滤器、`bookUrlPattern` 与 TTS 引擎 `contentType` 这些**书源/订阅侧的用户正则**都从这里取
+ * `compileUserRegex`，不要再在调用点各剥一次——第二份判据一出现，「一个调用点认、另一个不认」的分叉
+ * 就会跟着来。
+ *
+ * 边界（只按 Java 语义的窄实现，不猜）：
+ * - 只剥**整个模式的开头**：式中 `(?m)` 是 Java 的「从这里起改标志」，JS 无对应语义，原样留给 JS 抛错
+ *   （不许悄悄剥掉半条规则，也不许把「式中标志」当版首标志处理）。
+ * - 只认能落到 JS flags 的字母 `i` / `m` / `s`（以及沿用 AllInOne 既有字母表的 `u`）。其中 `u` 是**近似**：
+ *   Java `UNICODE_CASE` 只影响大小写折叠，JS `u` 是 Unicode 模式（`.`/量词按码点、转义更严格），两者不等义；
+ *   保留它是为了不回归既有 `(?u)` 规则（历史字母表），差别如实记在矩阵行 `a-allinone-inline-flags`。
+ *   其余 Java 字母（`x` 的自由空白与注释、`d`、`U`…）在 JS 没有等价物，**整组不剥**，仍由 JS 抛
+ *   `Invalid group` 如实报错——只剥认识的字母，会把「Java 合法、JS 不支持」读成假支持。
+ * - `(?:` 非捕获组、`(?<name>` 命名组与 lookaround 不以标志字母开头，判据（`(?` + 纯标志字母 + `)`）与
+ *   它们不相交，不会误剥。
+ */
+const INLINE_FLAG_RE = /^\(\?([imsu]+)\)/
+
+export interface NormalizedUserRegex {
+  /** 剥掉版首行内标志组后的模式（其余部分逐字保留；可能剥成空串） */
+  pattern: string
+  /** 并入行内标志后的 JS flags：调用点原有 flags 在前，行内字母按出现序追加、重复字母只留一次 */
+  flags: string
+}
+
+/** 取版首一组行内标志；没有（或整组混入未知字母）→ null。 */
+function leadingInlineFlags(pattern: string): { letters: string; rest: string } | null {
+  const m = INLINE_FLAG_RE.exec(pattern)
+  if (m === null) return null
+  const letters = m[1]
+  if (letters === undefined) {
+    // 判据固定了捕获组 1（`+` 量词）：这里只给编译器收窄，运行期不会走到
+    throw new Error('regex-guard 行内标志组判据失配：捕获组 1 不在场')
+  }
+  return { letters, rest: pattern.slice(m[0].length) }
+}
+
+/**
+ * 归一化：剥掉版首连续的 Java 行内标志组，把字母并入 flags。纯字符串变换、不编译——调用点若要在
+ * 「归一化后才为空」（整条模式只有 `(?i)`）时套自己的空 pattern 口径（例如 `##` 尾的整步跳过），
+ * 用这里的结果判，别用原始 pattern 判。
+ */
+export function normalizeUserRegex(pattern: string, flags: string): NormalizedUserRegex {
+  let rest = pattern
+  let merged = flags
+  let head = leadingInlineFlags(rest)
+  while (head !== null) {
+    for (const c of head.letters) if (!merged.includes(c)) merged += c
+    rest = head.rest
+    head = leadingInlineFlags(rest)
+  }
+  return { pattern: rest, flags: merged }
+}
+
+/**
+ * 用户正则的**唯一构造口**：先归一化版首行内标志，再交给原生 `RegExp`。剥后仍非法的模式照旧由
+ * `RegExp` 抛 `SyntaxError`，调用点据此包成各自带段级定位的 `RuleEvalError`（「## 替换正则非法」一类
+ * 文案与定位留在调用点，这里不吞、不改错误面）。构造只解决「编译成什么」，求值仍走本文件
+ * `guardedTest` / `guardedReplace` 那一族的死线预算——两件事不混。
+ */
+export function compileUserRegex(pattern: string, flags: string): RegExp {
+  const normalized = normalizeUserRegex(pattern, flags)
+  // 归一化把「只有行内标志组」剥成空模式：空正则（配 g 时）匹配一切位置，会让 CSS 文本/属性谓词
+  // 全候选命中、JSONPath 过滤器全通过——与「宁炸不猜」相反。空 pattern 的口径只留给**原文真的为空**
+  // 的调用点（`replace.applyReplaces` 那处先判空后编译），这里一律如实抛。
+  if (normalized.pattern === '') {
+    throw new Error(`用户正则归一化后为空（模式只有行内标志组：${JSON.stringify(pattern)}），拒绝编译成空正则`)
+  }
+  return new RegExp(normalized.pattern, normalized.flags)
+}
+
 /** 一次求值的基础预算：够正常规则跑完（毫秒级），又远低于用户可感知的卡顿。 */
 export const REGEX_DEADLINE_BASE_MS = 200
 /** 每多一 MB 工作量追加的预算——没有它，几 MB 整页上的正常全局扫描会被判成病态。 */

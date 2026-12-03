@@ -29,6 +29,18 @@ const realMessages = {
     name: 'JsSandboxError',
     message: '[detail#段2] 脚本编译/同步执行失败：java.webView 不支持：需要安卓宿主环境（第297行）',
   },
+  hostGapWebviewUnwired: {
+    name: 'JsSandboxError',
+    message: '[search#段0] 脚本编译/同步执行失败：java.startBrowserAwait 需要真浏览器 WebView（ctx.webView 未接线）（第39行）',
+  },
+  hostGapWebviewMissing: {
+    name: 'JsSandboxError',
+    message: '[search#段0] 脚本编译/同步执行失败：该源未提供 WebView 能力（fetcher.webview 缺失）（第39行）',
+  },
+  hostGapWebviewUnavailable: {
+    name: 'JsSandboxError',
+    message: '[search#段0] 脚本编译/同步执行失败：WebView 不可用：未找到可启动的 Edge/Chrome（第39行）',
+  },
   guardRegexDeadline: {
     name: 'RuleEvalError',
     message: '[content#段3] AllInOne 正则求值超时（疑似灾难性回溯）：^(?:a+)+$（命中 0 个）（规则片段: "…"）',
@@ -53,6 +65,11 @@ describe('审计失败归因', () => {
   it('本仓宿主面/语法缺口 → host-gap', () => {
     expect(attributeError(realMessages.hostGapMissingMethod)).toBe('host-gap')
     expect(attributeError(realMessages.hostGapSegment)).toBe('host-gap')
+    // 浏览器能力未接线是宿主缺能力（本仓缺口栏），不是「站点坏」——这一栏非零才有下一步可做
+    expect(attributeError(realMessages.hostGapWebviewUnwired)).toBe('host-gap')
+    // 真实审计链路的两条消息（source-eval / http-webview），不是 ctx 未接线的夹具形态
+    expect(attributeError(realMessages.hostGapWebviewMissing)).toBe('host-gap')
+    expect(attributeError(realMessages.hostGapWebviewUnavailable)).toBe('host-gap')
   })
 
   it('刻意闸口（静默跳过 vs 明确失败）→ guard', () => {

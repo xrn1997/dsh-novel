@@ -25,12 +25,16 @@ const HOST_GAP = [
   '未知 Packages 桥操作',                     // Packages.* 未登记的路径（重活通道 `__pkg.*`）
   '未知 Packages 包路径',                     // 包路径整体未实现（如 java.net / android.webkit）——若是裸 TypeError，归因认不出
   '未知元素桥操作',                           // 元素桥未实现的操作
+  'XPath 谓词操作数形态不支持',                // 位置谓词里本仓不支持的算术（position()*2 一类）
   'XPath 步骤不支持',                         // 求值层未实现的 XPath 形态
   'XPath 轴不支持',                           // 轴子集之外
   '谓词无法识别',                             // XPath 谓词形态未实现
   '谓词路径起步不支持',                       // 谓词内 //（文档根绝对轴）——未实现的那一形态
   '子规则内不支持 js 段',                     // 同步子环路未接线
   '调用方未接线子规则求值口',                 // 同上（@put 值形态）
+  '需要真浏览器 WebView',                      // 浏览器能力未接线（java.webView / startBrowserAwait）——宿主缺能力不是站点坏
+  '该源未提供 WebView 能力',                   // 真实链路（source-eval 的 webView 面）：fetcher 没有 browser 能力位
+  'WebView 不可用',                            // 真实链路（http/webview）：playwright-core 缺失 / 浏览器起不来
   '结果不是取值而是节点集',                   // 服务层规约误用到链终点
   '脚本编译/同步执行失败：Unexpected token',  // 本仓解析器接不住的写法（人判后归档）
 ]
@@ -41,7 +45,7 @@ const GUARD = [
   '无法解码 charset',                         // 声明了非法 charset 时不猜
   '需要安卓宿主环境',                         // java.webView 等——安卓宿主面对本仓环境不适用
   '缺目录规则',                               // RuleMissingError
-  // 用户正则的死线（AllInOne / CSS 属性 / ## 替换 / RegexDeadlineError 四条文案共用这一串锚）。
+  // 用户正则的死线（AllInOne / CSS 属性 / CSS 文本 / ## 替换 / TTS contentType / RegexDeadlineError 本尊共用这一串锚）。
   // 它进 guard 而不是 host-gap：闸本身是刻意的；这一栏** nonzero 就是要人判误伤**——
   // 「大而合法」的页面被 200ms 基础预算误杀时，读数只在这里显形（口径见 ADR-0050）。
   '正则求值超时',

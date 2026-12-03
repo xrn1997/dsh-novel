@@ -67,6 +67,15 @@ describe('fetchSearchPage 的 bookUrlPattern 判定', () => {
     expect(r.via).toBe('pattern')
     expect(r.body).toBe(DETAIL_BODY)
   })
+  it('bookUrlPattern 的版首 Java 行内标志经唯一构造口归一化（(?i) 放宽大小写、仍按整串匹配）', async () => {
+    const f = createFetcher({ fetchImpl: async () => htmlPage(DETAIL_BODY) })
+    const r = await fetchSearchPage(src({
+      searchUrl: `${BASE}/book/123/`, bookUrlPattern: '(?i)HTTPS://S\\.COM/BOOK/\\d+/',
+    }), '书', fakeSourceRequest(f))
+    expect(r.ok && r.shape).toBe('info')
+    if (!r.ok || r.shape !== 'info') return
+    expect(r.via).toBe('pattern')
+  })
   it('「列表规则不参与」含错误路径：列表规则会炸也不许挡详情嗅探（嗅探判抢在列表求值之前）', async () => {
     const f = createFetcher({ fetchImpl: async () => htmlPage(DETAIL_BODY) })
     const r = await fetchSearchPage(src({

@@ -1,7 +1,7 @@
 import { isPlaceholderExpr, scanTemplateSegments, URL_OPTION_SPLIT } from '../../engine/index.js'
 import { RegexDeadlineError, UnsupportedRuleError } from '../../engine/errors.js'
 import { engineValueToString } from '../../engine/js-utils.js'
-import { guardedTest } from '../../engine/regex-guard.js'
+import { compileUserRegex, guardedTest } from '../../engine/regex-guard.js'
 import type { Facet, SegmentLoc } from '../../engine/types.js'
 import { TtsSynthesisError } from '../http/errors.js'
 import type { Fetcher } from '../http/fetcher.js'
@@ -278,13 +278,13 @@ function isTextualMediaType(mediaType: string): boolean {
 }
 
 /** 引擎声明（legado 的 `contentType` 是正则）与响应 mediaType 的比对。声明不是合法正则 = 引擎配置坏了：照 BAD_RESPONSE 如实报，
- *  不退回字面比较。执行走**用户正则的唯一死线实现** `engine/regex-guard.ts`（订阅可从 URL 导入，病态模式不许钉住事件循环，
- *  `ADR-0050`）。超时与坏声明同档。 */
+ *  不退回字面比较。构造走 `regex-guard` 的唯一用户正则口（版首 Java 行内标志与大小写不敏感开关一并归一化），
+ *  执行走它的死线实现（订阅可从 URL 导入，病态模式不许钉住事件循环，`ADR-0050`）。超时与坏声明同档。 */
 function assertDeclared(mediaType: string, declared: string): void {
   const pattern = declared.trim()
   let re: RegExp
   try {
-    re = new RegExp(pattern, 'i')
+    re = compileUserRegex(pattern, 'i')
   } catch {
     throw new TtsSynthesisError('TTS_BAD_RESPONSE', `朗读引擎声明的 contentType 不是合法正则：${pattern}`)
   }

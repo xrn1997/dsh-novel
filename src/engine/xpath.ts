@@ -3,7 +3,7 @@ import { hasChildren, isText } from 'domhandler'
 import type { AnyNode, Element } from 'domhandler'
 import type { EngineValue, Facet, Segment, SegmentLoc } from './types.js'
 import { RuleEvalError, UnsupportedRuleError } from './errors.js'
-import { attribOf, cleanText, rawTextOf, tagNameOf } from './dom.js'
+import { attribOf, cleanText, firstTagNameOf, isFullHtmlDocumentOf, rawTextOf, tagNameOf } from './dom.js'
 
 type XPathSegment = Extract<Segment, { kind: 'xpath' }>
 
@@ -18,9 +18,16 @@ const nodeType = (n: AnyNode): string => n.type
  *   `@attr`（仅限末段——中段属性步宁炸不猜）；
  * - 轴：child（默认）/ parent（`..`）/ following-sibling / preceding-sibling；`preceding-sibling` 为逆向轴，
  *   位置谓词按逆文档序编号（XPath 1.0 §2.4）：`[1]`=最近前序兄弟；
- * - 谓词：位置数字、`@attr='v'`、`text()='v'`、`contains` / `starts-with` / `not`、`position()` 比较、
- *   子元素存在、相对路径存在性（节点集谓词，非空即真）、`and`/`or`；白名单外函数 → UnsupportedRuleError。
+ * - 谓词：位置数字、`@attr='v'`、`text()='v'`、`contains` / `starts-with` / `not`、`position()` 比较
+ *   （`position()`/`last()` 可在比较任一侧，另一侧可为 `last()±N` / 纯数字，比较符含 `!=`）、子元素
+ *   存在、相对路径存在性（节点集谓词，非空即真）、`and`/`or`；白名单外函数与认不出的算术操作数形态
+ *   → UnsupportedRuleError。
  * 直接在 domhandler 节点树上求值（HTML→XML 重解析会错位）。近似：谓词里的 text() 用元素 textContent。
+ *
+ * 单 `/` 的起点按当前内容裁决（「当前内容节点即根节点」）：链首段（`cur === null`）由调用方随上下文给
+ * 内容原文（`contentHtml`）——原文是**片段**（没有 doctype / `<html>` 骨架）时从片段根元素的子步起步
+ * （`/a/p[1]/text()` ≡ 片段根下 a 子元素里的 p[1]；书源在条目 outerHTML 片段上就这么写）；原文是**整页**
+ * 时保持「从 document 根」，`/html/…` 不变。链路中段（`cur` 非 null）的单 `/` 仍从当前节点走子步。
  */
 export function evalXPath(
   seg: XPathSegment,
@@ -28,6 +35,7 @@ export function evalXPath(
   cur: Cheerio<AnyNode>,
   loc: SegmentLoc,
   facet: Facet,
+  contentHtml?: string,
 ): EngineValue {
   let steps: Step[]
   try {
@@ -38,6 +46,11 @@ export function evalXPath(
   }
 
   let candidates: AnyNode[] = cur.toArray()
+  // 链首段把内容原文交给起点裁决：整页/片段判据主人是 `dom.ts` 的 `isFullHtmlDocumentOf`；认不出按片段处理
+  // （宁可按片段子步走，也不拿重新解析出的文档根冒充内容根）。
+  if (contentHtml !== undefined && isSingleSlashPath(seg.path) && !isFullHtmlDocumentOf(contentHtml)) {
+    candidates = fragmentRootsOf($, contentHtml)
+  }
   for (const [si, step] of steps.entries()) {
     const isLast = si === steps.length - 1
     // 末段提取步：@attr 读候选元素自身属性；text() 取候选的文本子节点——不是过滤
@@ -77,6 +90,33 @@ function valuesList(values: string[]): EngineValue {
   return { kind: 'list', items: values }
 }
 
+// ── 起点裁决：片段 / 整页 ──────────────────────────────────────────────
+
+/** 单 `/` 开头的绝对路径（`//` / `.//` 不是；trim 后判，段原文可能带空白）。 */
+function isSingleSlashPath(path: string): boolean {
+  const p = path.trim()
+  return p.startsWith('/') && !p.startsWith('//')
+}
+
+/** 片段根元素集：普通片段的顶层被 cheerio 套进 `<html><body>…`，片段根在 body 的元素子节点里；表格作用域
+ *  片段（`loadHtml` 摘掉 `<table>` 壳）没有 html/body，顶层元素直接挂在文档根上。作者片段**自己以
+ *  `<head>`/`<body>` 开头**时那标签就是片段根元素（与元素面 `fragmentElementOf` 同一认法），首步从它走
+ *  子步。非元素顶层不进集合——首步是元素 / 属性测试，文本顶层天然选不到。 */
+function fragmentRootsOf($: CheerioAPI, contentHtml: string): AnyNode[] {
+  const top = firstTagNameOf(contentHtml)
+  if (top === 'head' || top === 'body') {
+    const el = $(top).get(0)
+    return el !== undefined && nodeType(el) === 'tag' ? [el] : []
+  }
+  const root = $.root().get(0)
+  if (root === undefined || !hasChildren(root)) return []
+  const tops = root.children.filter((n) => nodeType(n) === 'tag')
+  const only = tops.length === 1 ? tops[0] : undefined
+  if (only === undefined || tagNameOf(only)?.toLowerCase() !== 'html') return tops
+  const body = nodeChildren(only).find((n) => nodeType(n) === 'tag' && tagNameOf(n)?.toLowerCase() === 'body')
+  return body === undefined ? [] : nodeChildren(body).filter((n) => nodeType(n) === 'tag')
+}
+
 // ── 解析（词法：路径 → 步骤序列）────────────────────────────────────────
 
 type Test =
@@ -87,8 +127,16 @@ type Test =
 type Axis = 'child' | 'descendant' | 'parent' | 'fwd' | 'bwd'
 interface Step { axis: Axis; test: Test; preds: Predicate[] }
 
+/** 位置比较符（XPath 1.0 的数值比较六种）。 */
+type PosComparison = '=' | '!=' | '>' | '<' | '>=' | '<='
+/** 位置比较的一侧操作数：`position()`（候选组内文档序 1 起的位置）、`last()±N`（候选组大小±N）、纯数字。 */
+type PosOperand =
+  | { kind: 'position' }
+  | { kind: 'last'; offset: number }
+  | { kind: 'number'; value: number }
+
 type Predicate =
-  | { kind: 'pos'; op: '=' | '>' | '<' | '>=' | '<='; rhs: number | 'last'; offset?: number }
+  | { kind: 'pos'; op: PosComparison; lhs: PosOperand; rhs: PosOperand }
   | { kind: 'attrExists'; attr: string }
   | { kind: 'textExists' }
   | { kind: 'elemExists'; name: string }
@@ -209,28 +257,14 @@ function parsePredicate(content: string): Predicate {
   if (c === '') throw new Error('空谓词')
   if (c.startsWith('not(') && c.endsWith(')')) return { kind: 'not', inner: parsePredicate(c.slice(4, -1)) }
 
-  const pos = /^position\(\)\s*(=|>=|<=|>|<)\s*(last\(\)|\d+)$/.exec(c)
-  if (pos) {
-    const op = pos[1]
-    const rhsText = pos[2]
-    // 组 1 的备选就是这五个比较符、组 2 必选——判形代替断言：形态对不上按本函数已有的「谓词无法识别」抛
-    if (op !== '=' && op !== '>' && op !== '<' && op !== '>=' && op !== '<=') {
-      throw new Error(`位置谓词比较符不合法: ${c}`)
-    }
-    if (rhsText === undefined) throw new Error(`位置谓词缺少右值: ${c}`)
-    const rhs = rhsText === 'last()' ? 'last' : Number(rhsText)
-    return { kind: 'pos', op, rhs }
-  }
-  const lastOffset = /^last\(\)\s*([+-])\s*(\d+)$/.exec(c)
-  if (lastOffset) {
-    const sign = lastOffset[1]
-    const digits = lastOffset[2]
-    if ((sign !== '+' && sign !== '-') || digits === undefined) throw new Error(`last() 偏移形态不合法: ${c}`)
-    const n = Number(digits)
-    return { kind: 'pos', op: '=', rhs: 'last', offset: sign === '-' ? -n : n }
-  }
-  if (c === 'last()') return { kind: 'pos', op: '=', rhs: 'last' }
-  if (/^\d+$/.test(c)) return { kind: 'pos', op: '=', rhs: Number(c) }
+  // 位置比较：`position()`/`last()` 在任一侧、另一侧是数字或 `last()±N` 的算术形态。认不出形态时
+  // 返回 null 交给下面的普通谓词分支——这里不抛，末尾兜底会带着原文给段级定位。
+  const posCompare = parsePosComparison(c)
+  if (posCompare !== null) return posCompare
+  // 裸位置操作数：XPath 1.0 规定谓词求值为数字时按 position() = 该数字 判定，故 `[2]` / `[last()]` /
+  // `[last()-1]` 都映射到「位置 = 该操作数」。
+  const bareOperand = parsePosOperand(c)
+  if (bareOperand !== null) return { kind: 'pos', op: '=', lhs: { kind: 'position' }, rhs: bareOperand }
 
   const fn = /^(contains|starts-with)\s*\((.+)\)$/.exec(c)
   if (fn) {
@@ -270,6 +304,26 @@ function parsePredicate(content: string): Predicate {
   if (c === 'text()') return { kind: 'textExists' }
 
   if (/^[A-Za-z_][\w.-]*$/.test(c)) return { kind: 'elemExists', name: c }
+  // 未知函数 → 「函数不支持」。position()/last() 本身在子集内：它们落到这里说明是参与算术的**操作数
+  // 形态**没认（`last()*2`、`3/2`），不能报成「函数不支持」——否则文案与子集清单自相矛盾。
+  if (/^[A-Za-z-]+\s*\(/.test(c)) {
+    const open = c.indexOf('(')
+    // 上一条模式保证括号在场，切出的前半段就是认不出的那个函数名
+    const fnName = c.slice(0, open).trim()
+    if (fnName !== 'position' && fnName !== 'last') {
+      throw new UnsupportedRuleError(`XPath 函数不支持: ${fnName}（子集：contains/starts-with/not；位置函数 position()/last() 只参与位置比较）`, {
+        facet: 'rule', segmentIndex: -1, segmentRaw: content,
+      })
+    }
+  }
+  // 位置函数以认不出的算术形态出现（`last()*2`、`2 * position() > 1`、`last()/2`）；先于路径存在性
+  // 分支判——否则带 `/` 的形态会被当成相对路径去解析，报出与位置谓词无关的步骤错误。字符串字面量里
+  // 的 `position(` 字样不算（剥掉引号内文本再判）。
+  if (hasPosFnCall(stripQuoted(c))) {
+    throw new UnsupportedRuleError(`XPath 谓词操作数形态不支持: ${content}（位置比较仅支持 position()/last()/last()±N/数字）`, {
+      facet: 'rule', segmentIndex: -1, segmentRaw: content,
+    })
+  }
   // 相对路径存在性谓词（XPath 1.0 的节点集谓词：**非空即真**，输入里有 `li[.//a]` 形态）。属性步按
   // 属性节点存在性判，故 [a/@href] 同样成立。`//` 起步在谓词里是**文档根**绝对轴，本求值器手里只有
   // 上下文节点，不猜成后代——如实抛。
@@ -281,15 +335,68 @@ function parsePredicate(content: string): Predicate {
   if (c.startsWith('.//') || c.startsWith('./') || (/^[A-Za-z_@*]/.test(c) && c.includes('/'))) {
     return { kind: 'pathExists', steps: parseXPath(c.startsWith('./') ? c.slice(1) : c) }
   }
-
-  if (/^[A-Za-z-]+\s*\(/.test(c)) {
-    const open = c.indexOf('(')
-    // 上一条模式保证括号在场，切出的前半段就是认不出的那个函数名
-    throw new UnsupportedRuleError(`XPath 函数不支持: ${c.slice(0, open).trim()}（子集：contains/starts-with/not/position/last）`, {
-      facet: 'rule', segmentIndex: -1, segmentRaw: content,
-    })
-  }
   throw new Error(`谓词无法识别: ${content}`)
+}
+
+const POS_COMPARISONS = new Set<string>(['=', '!=', '>', '<', '>=', '<='])
+
+function isPosComparison(op: string): op is PosComparison {
+  return POS_COMPARISONS.has(op)
+}
+
+/** 位置比较的一侧操作数：`position()`、`last()`、`last()±N`、纯数字；其余形态返回 null（交给兜底报错，
+ *  不错位成别的谓词分支）。`last()±N` 的偏移是实数——单元素集上 `last()-1 = 0`，与位置 1 比较自然落空。 */
+function parsePosOperand(raw: string): PosOperand | null {
+  const s = raw.trim()
+  if (s === 'position()') return { kind: 'position' }
+  if (s === 'last()') return { kind: 'last', offset: 0 }
+  const shifted = /^last\(\)\s*([+-])\s*(\d+)$/.exec(s)
+  if (shifted !== null) {
+    const sign = shifted[1]
+    const digits = shifted[2]
+    if (sign !== undefined && digits !== undefined) {
+      const n = Number(digits)
+      return { kind: 'last', offset: sign === '-' ? -n : n }
+    }
+  }
+  if (/^\d+$/.test(s)) return { kind: 'number', value: Number(s) }
+  return null
+}
+
+/** 位置比较：`<操作数> <比较符> <操作数>`，两侧都必须是位置操作数。判形失败返回 null——比较符也出现在
+ *  `@attr='v'` / `text()='v'` 这些谓词里，不能在这里抢先接管。 */
+function parsePosComparison(c: string): Predicate | null {
+  const m = /^(.*?)\s*(!=|>=|<=|=|>|<)\s*(.*)$/.exec(c)
+  if (m === null) return null
+  const lhsRaw = m[1]
+  const op = m[2]
+  const rhsRaw = m[3]
+  if (lhsRaw === undefined || op === undefined || rhsRaw === undefined || !isPosComparison(op)) return null
+  const lhs = parsePosOperand(lhsRaw)
+  const rhs = parsePosOperand(rhsRaw)
+  if (lhs === null || rhs === null) return null
+  return { kind: 'pos', op, lhs, rhs }
+}
+
+/** 剥掉谓词里的字符串字面量内容（引号与配对状态感知）：判定「这一串里有没有位置函数调用」时，字面量里
+ *  的 `position(` 字样是数据不是语法。 */
+function stripQuoted(s: string): string {
+  let out = ''
+  let quote = ''
+  for (const ch of s) {
+    if (quote !== '') {
+      if (ch === quote) quote = ''
+      continue
+    }
+    if (ch === "'" || ch === '"') { quote = ch; continue }
+    out += ch
+  }
+  return out
+}
+
+/** 顶层是否出现位置函数调用（`position(` / `last(`）。 */
+function hasPosFnCall(s: string): boolean {
+  return /(?:^|[^\w-])(?:position|last)\s*\(/.test(s)
 }
 
 function parseLiteral(s: string): string {
@@ -420,16 +527,27 @@ function predText(n: AnyNode): string {
   return cleanText(rawTextOf(n))
 }
 
+/** 位置操作数在当前候选组（按父分组）里的实数值：position() = 组内 1 起位置，last() = 组大小。 */
+function posOperandValue(o: PosOperand, pos: number, size: number): number {
+  switch (o.kind) {
+    case 'position': return pos
+    case 'last': return size + o.offset
+    case 'number': return o.value
+  }
+}
+
 function evalPredicate(p: Predicate, n: AnyNode, pos: number, size: number): boolean {
   switch (p.kind) {
     case 'pos': {
-      const rhs = (p.rhs === 'last' ? size : p.rhs) + (p.offset ?? 0)
+      const lhs = posOperandValue(p.lhs, pos, size)
+      const rhs = posOperandValue(p.rhs, pos, size)
       switch (p.op) {
-        case '=': return pos === rhs
-        case '>': return pos > rhs
-        case '<': return pos < rhs
-        case '>=': return pos >= rhs
-        case '<=': return pos <= rhs
+        case '=': return lhs === rhs
+        case '!=': return lhs !== rhs
+        case '>': return lhs > rhs
+        case '<': return lhs < rhs
+        case '>=': return lhs >= rhs
+        case '<=': return lhs <= rhs
       }
       return false
     }

@@ -219,6 +219,15 @@ describe('assertAudioContentType：响应必须是音频', () => {
     expect(err.message).toContain('audio/(')
   })
 
+  it('引擎声明的版首 Java 行内标志经唯一构造口归一化（(?i) 放宽大小写）', () => {
+    expect(assertAudioContentType(Buffer.from([1, 2, 3]), 'audio/wav', '(?i)AUDIO/WAV')).toBe('audio/wav')
+  })
+
+  it('引擎声明只剩行内标志组（归一化后为空）→ BAD_RESPONSE（不拿空正则接受一切）', () => {
+    const err = synthesisErrorOf(() => assertAudioContentType(Buffer.from([1, 2]), 'audio/wav', '(?i)'))
+    expect(err.code).toBe('TTS_BAD_RESPONSE')
+  })
+
   it('引擎声明是病态正则 → 死线守卫收口成 TTS_BAD_RESPONSE（不钉住主线程）', () => {
     // `(a+)+$` 对「长 a 串 + 收尾不匹配」是经典灾难性回溯；媒体类型串由引擎侧控制、可以很长。
     // 判据是「超时被如实报成 BAD_RESPONSE」，而不是「跑完发现不匹配」——后者会先钉住主线程。

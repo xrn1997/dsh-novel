@@ -9,6 +9,25 @@ import { pick } from '../support/fixture.js'
  */
 const HTML = '<html><body><h1>标题甲</h1><p>段一</p><p>段二</p><div class="c"><a href="/1.html">章壹</a></div></body></html>'
 
+describe('getStringList 的 ArrayList 助手（宿主集合面）', () => {
+  const PAGE = '<div class="n"><a href="/1">一</a><a href="/2">二</a></div>'
+  it('size()/get(i)/isEmpty() 可用，且仍是真数组（Array.isArray 与长度口径不变）', async () => {
+    // 宿主返回 ArrayList；现库正文脚本 r=java.getStringList(...); if(r.size()...) 直接调助手
+    const v = await evaluate(
+      '<js>var r = java.getStringList("@css:a@href");'
+      + 'return r.size() + "|" + r.get(1) + "|" + r.isEmpty() + "|" + Array.isArray(r) + "|" + r.length</js>',
+      { html: PAGE, baseUrl: 'https://x.com' }, 'content', 'value',
+    )
+    expect(v).toEqual({ kind: 'value', text: '2|/2|false|true|2' })
+    const loop = await evaluate(
+      '<js>var r = java.getStringList("@css:a@href"); var o = "";'
+      + 'for (var i = 0; i < r.size(); i++) o += r.get(i); return o</js>',
+      { html: PAGE, baseUrl: 'https://x.com' }, 'content', 'value',
+    )
+    expect(loop).toEqual({ kind: 'value', text: '/1/2' })
+  })
+})
+
 describe('java.getString 真实环路（沙箱宿主桥 → evaluateRef 真身 → 同步 runner）', () => {
   it('getString：子规则在真实 DOM 上同步求值并回传脚本', async () => {
     const v = await evaluate('<js>return java.getString("@css:h1@text")</js>', { html: HTML, baseUrl: 'https://a.com' }, 'search')

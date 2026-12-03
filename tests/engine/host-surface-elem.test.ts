@@ -119,3 +119,15 @@ describe('元素面 wrapper 片段的 vm 级行为（逐函数可测，不再只
     expect(() => runIn(`g.__mkElem__('<p>x</p>').toArray().remove()`)).toThrow(/需要可回写的宿主片段/)
   })
 })
+
+describe('remove 的整页判据（前导注释 + doctype 的整页不回写成 body 内容）', () => {
+  it('前导注释的整页文档串化整份文档（含 html/doctype），不是 body 顶层子节点', () => {
+    const html = '<!-- 前导注释 --><!doctype html><html><head></head>'
+      + '<body><div id="root"><p id="gone">y</p><p>留</p></div></body></html>'
+    const out = String(elemHostOp('remove', { html, rule: '#gone' }))
+    expect(out).toContain('<html')
+    expect(out).toContain('</html>')
+    expect(out).not.toContain('id="gone"')
+    expect(out).toContain('留')
+  })
+})

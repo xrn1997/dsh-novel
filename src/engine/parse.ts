@@ -460,6 +460,23 @@ function splitBracketSuffix(
   return { base, index: parseBracketEntry(only) }
 }
 
+/** `!` 排除与位置索引对同一段给出两套取位，混写没有一致语义 → 解析期点名（唯一判据，别在分支里抄第二份）。 */
+function rejectIndexWithExclude(
+  ctx: ParseCtx, el: string, exclude: number[] | undefined, index: IndexSpec | null,
+): void {
+  if (exclude === undefined || index === null) return
+  throw new UnsupportedRuleError('位置索引与 ! 排除语法不并存（两语法互斥）', { facet: ctx.facet, segmentIndex: ctx.counter, segmentRaw: el })
+}
+
+/** default 段的 AST 精确形态：`exclude` 缺席时**不带**该字段（`toEqual` 口径与 `parse` 测试都按此）。 */
+function defaultSegment(
+  mode: string, arg: string | null, index: IndexSpec | null, exclude: number[] | undefined,
+): Segment {
+  return exclude === undefined
+    ? { kind: 'default', mode, arg, index }
+    : { kind: 'default', mode, arg, index, exclude }
+}
+
 function classifyDefault(
   raw: string, exclude: number[] | undefined, el: string, ctx: ParseCtx, isLast: boolean, isBeforeJs = false,
 ): Segment {
@@ -482,10 +499,20 @@ function classifyDefault(
   const arg = dot === -1 ? null : name.slice(dot + 1)
 
   if (KNOWN_MODES.has(mode)) {
-    if (effExclude !== undefined && index !== null) {
-      throw new UnsupportedRuleError('位置索引与 ! 排除语法不并存（两语法互斥）', { facet: ctx.facet, segmentIndex: ctx.counter, segmentRaw: el })
+    // 裸选择词做**取值终端**时按属性名读（`i svg@class` = 取 svg 的 class 属性，`a@id` 同理）：
+    // 选择段本来要一个实参（`class.x`/`tag.li`），不带实参的裸词在取值链尾没有可选语义——
+    // 按选择段求值只会炸「Expected name, found .」，而书源写的正是属性名。已知三词与
+    // `isAttrName` 白名单外的词分两路，理由不同：前者是「词本身两义」的裁决，后者是「未知词默认属性」。
+    // 带位置后缀 / `!` 排除的形态不是「裸词」（`class.0` 的 `.0` 是选择段的取位，混进属性终端只会静默换义），
+    // 不在此列，走下面的原语义（选择段求值会如实报错）。
+    if (
+      ctx.usage === 'value' && (isLast || isBeforeJs) && arg === null && index === null && effExclude === undefined
+      && (mode === 'class' || mode === 'id' || mode === 'tag')
+    ) {
+      return defaultSegment('attr', name, null, undefined)
     }
-    return effExclude === undefined ? { kind: 'default', mode, arg, index } : { kind: 'default', mode, arg, index, exclude: effExclude }
+    rejectIndexWithExclude(ctx, el, effExclude, index)
+    return defaultSegment(mode, arg, index, effExclude)
   }
 
   // 属性终端：**取值用途 + (链尾 | 紧邻尾随 js 段且非 HTML 标签)** 的未知提取指令 = HTML 属性名 / JSON 键名
@@ -495,19 +522,15 @@ function classifyDefault(
     && isAttrName(name)
     && (isLast || (isBeforeJs && !HTML_TAGS.has(name.toLowerCase())))
   ) {
-    if (effExclude !== undefined && index !== null) {
-      throw new UnsupportedRuleError('位置索引与 ! 排除语法不并存（两语法互斥）', { facet: ctx.facet, segmentIndex: ctx.counter, segmentRaw: el })
-    }
-    return effExclude === undefined ? { kind: 'default', mode: 'attr', arg: name, index } : { kind: 'default', mode: 'attr', arg: name, index, exclude: effExclude }
+    rejectIndexWithExclude(ctx, el, effExclude, index)
+    return defaultSegment('attr', name, index, effExclude)
   }
 
   // 隐式 CSS 回落（简写形态：#page/.txt-list/li/a/div[itemscope] 都是选择器）。位置后缀随 css 段带走
   // （`a.0` = 选择 a 再取第 0 个）——不要把后缀并进选择器：`a.0` 会被当成 class 选择 → 恒零命中 →
   // 首条书名为空。无索引时不带 index 字段（AST 精确形态，toEqual 口径）。
   if (isImplicitCss(name)) {
-    if (effExclude !== undefined && index !== null) {
-      throw new UnsupportedRuleError('位置索引与 ! 排除语法不并存（两语法互斥）', { facet: ctx.facet, segmentIndex: ctx.counter, segmentRaw: el })
-    }
+    rejectIndexWithExclude(ctx, el, effExclude, index)
     const seg: Segment = { kind: 'css', selector: name }
     if (effExclude !== undefined) seg.exclude = effExclude
     if (index !== null) seg.index = index

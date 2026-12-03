@@ -366,11 +366,32 @@ ${asyncMountSource()}
       return mkElem(String(r && r.html !== undefined ? r.html : r))
     }
   })
+  // java.getStringList 返回的是**宿主 ArrayList** 形状：脚本会在结果上直接调 .size()/.get(i)/.isEmpty()
+  // （现库正文脚本 r=java.getStringList(...); if(r.size()...) 的真形态）。沙箱里它是数组，
+  // 助手以不可枚举属性补在数组本体上——既让 .size() 一类调用可用，又不改变 Array.isArray 与遍历口径。
+  ;['getStringList'].forEach(function (n) {
+    const rawFn = g.java[n]
+    if (typeof rawFn !== 'function') return
+    g.java[n] = function () {
+      const r = rawFn.apply(null, arguments)
+      if (!Array.isArray(r)) return r
+      if (typeof r.size !== 'function') {
+        Object.defineProperty(r, 'size', { value: function () { return r.length } })
+      }
+      if (typeof r.get !== 'function') {
+        Object.defineProperty(r, 'get', { value: function (i) { return r[i] } })
+      }
+      if (typeof r.isEmpty !== 'function') {
+        Object.defineProperty(r, 'isEmpty', { value: function () { return r.length === 0 } })
+      }
+      return r
+    }
+  })
   // 宿主桩名单：只放本仓真没有对应实现的名字（书源会调、但需安卓宿主/WebView/字体栈）。
   // 只列协议表没有真实现的名字；若把已有实现的方法列进来，本循环会把它覆盖成抛错桩，
   // 协议表测试仍绿而脚本一调就报「需要安卓宿主环境」。这条边界由
   // tests/legado-coverage/bridge-surface.test.ts 的「协议表真实现没被沙箱桩覆盖」钉住。
-  ;['startBrowserAwait','refreshTocUrl','createAsymmetricCrypto',
+  ;['refreshTocUrl','createAsymmetricCrypto',
     'aesBase','queryTTF','queryBase','replaceFont',
     'createSign'].forEach(function (n) {
     g.java[n] = function () { throw new Error('java.' + n + ' 不支持：需要安卓宿主环境（WebView/加密/系统服务无法仿真）') }
@@ -478,10 +499,11 @@ ${asyncMountSource()}
       : (d.resultKind === 'nodes' || (d.resultKind === 'page' && /<[a-zA-Z]/.test(d.result)))
         ? g.__mkElem__(d.result)
         : d.result
-  // 函数体形态（代码里有顶层 return/await）的 result 首参取的是 __d__.result 原始串；loginCheckJs
-  // 的 result 是响应对象，两种形态必须同值——故把原始串换回物化后的 host（脚本形态本来就看 g.result）。
-  if ((d.resultHost !== null && d.resultHost !== undefined) || (d.resultMap !== null && d.resultMap !== undefined)
-    || (d.resultLive !== null && d.resultLive !== undefined) || d.resultJson !== '') d.result = g.result
+  // 函数体形态（代码里有顶层 return/await）的 result 首参取的是 __d__.result；脚本形态看的是 g.result。
+  // 两种形态必须同值，**且**函数体形态拿到的是物化后的那个值（元素包装 / JSON 代理 / 响应对象）：
+  // 只回写响应与 JSON 三支时，函数体形态里 result.select(...) 这类写法会拿到原始串而丢一整套节点方法。
+  // 回写放这里而不是各分支里：物化判据只有 g.result 一处，抄成条件表迟早漏支。
+  d.result = g.result
   // book/chapter 是服务层按面注入的**镜像**，这里补齐脚本要调的方法面（setType/getVariable 等）：
   // type 落回镜像自身字段（本次调用内可读，落库不在本层职责）；variable 用镜像自带的局部表，
   // 不与源级变量表混用——book 级与 source 级是两个存储，合并会把用户级开关串味。本仓没有 Book 级
@@ -497,6 +519,13 @@ ${asyncMountSource()}
     t.getName = function () { return String(t.name ?? t.title ?? '') }
     t.getBookUrl = function () { return String(t.bookUrl ?? '') }
     t.getOrigin = function () { return String(t.origin ?? t.baseUrl ?? d.${SOURCE_KEY}) }
+    // 书籍实体的两个附加方法面（目录逆序开关 / 自定义变量单槽）：只在本次调用内可读，落库不在本层职责。
+    // 目录逆序的**展示**后果本仓没有对应出口（宿主侧由阅读器按 Book.reverseToc 倒序），这里只兑现脚本
+    // 不炸与同次调用内读回，差别如实记在矩阵 h-book-mirror-fields。
+    t.setReverseToc = function (v) { t.reverseToc = v === true; return v }
+    t.getReverseToc = function () { return t.reverseToc === true }
+    t.putCustomVariable = function (v) { t.customVariable = v === null || v === undefined ? '' : String(v); return t.customVariable }
+    t.getCustomVariable = function () { return t.customVariable === undefined ? '' : t.customVariable }
     // chapter.isVip()/isVolume()/isPay()（目录 ruleToc 标记折出的实体字段；非章节实体不挂也不冒充）
     if (t.vip !== undefined) t.isVip = function () { return t.vip === true }
     if (t.volume !== undefined) t.isVolume = function () { return t.volume === true }
@@ -505,6 +534,14 @@ ${asyncMountSource()}
   }
   g.${BOOK_GLOBAL} = mkHostObj(d.${BOOK_KEY})
   g.${CHAPTER_GLOBAL} = mkHostObj(d.${CHAPTER_KEY})
+  // 宿主脚本绑定里 chapter 名是**独立全局** title（正文脚本直接 title.match(...)），不是 chapter 的方法：
+  // 由 chapter 镜像派生，缺席给空串（与「未设置」同形，不编值）。见矩阵 h-script-title-global。
+  g.title = (d.${CHAPTER_KEY} !== null && d.${CHAPTER_KEY} !== undefined
+      && typeof d.${CHAPTER_KEY}.title === 'string') ? d.${CHAPTER_KEY}.title : ''
+  // nextChapterUrl 同样是宿主绑定里的独立全局（连续页脚本用它避免绕回下一章）。本仓求值上下文不携带
+  // 「下一章地址」，绑定成空串而不是缺席：脚本普遍写成 (nextChapterUrl || ''），缺席会直接 ReferenceError
+  // 整段炸，空串则落回「不知道下一章」这条既有分支。差别记在矩阵 h-script-title-global。
+  g.nextChapterUrl = ''
 ${SIMPLE_GLOBALS}
   g.${SOURCE_GLOBAL} = g.__src__
   g.key = d.key
