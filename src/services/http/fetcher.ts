@@ -57,8 +57,12 @@ export interface FetchInit {
   /** 真浏览器抓取（由源级 fetcher 外观消费；基础 fetcher 忽略） */
   webView?: boolean
   webJs?: string
-  /** 非 2xx 也返回页面（源请求缝给 loginCheck 看 403/503 正文；未替换时由该缝补抛） */
+  /** 非 2xx 也返回页面（源请求缝给 loginCheck 看 403/503 正文，或 JS bookList 自行处理 404 正文；未替换/无结果时由调用方补抛） */
   allowError?: boolean
+  /** 本次请求的规则 URL（插值后、绝对化前；供 loginCheckJs 读取 `java.ruleUrl`）。 */
+  ruleUrl?: string
+  /** 本次检索/浏览链路共享的变量表（透传给 loginCheckJs 写 `java.put`）。 */
+  vars?: Record<string, string>
   /** 调用方的取消信号。中止时**不**当超时归类：抛出 signal.reason，让上层把「用户取消」与「站点慢」分开（宿主工具面据此判 ABORTED）。 */
   signal?: AbortSignal
   /** 响应体上限（字节）：超过即取消流并抛 FetchError。缺省不设限；订阅/清单这类「应当很小」的读口显式给上限。 */

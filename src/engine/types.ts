@@ -35,10 +35,16 @@ export interface EvalContext {
   /** 源实体字段 `loginUrl`（部分源脚本通过 `eval(String(source.loginUrl))` 复用登录脚本定义的函数）。 */
   sourceLoginUrl?: string
   vars?: Record<string, string>
+  /** 变量链的 **ruleData/book/chapter 层**（跨调用、按 source / book / chapter 隔离、不落盘；由沙箱从
+   *  `SourceSession.ruleVars` 按 chapter → book → ruleData 顺序接线）。 */
+  ruleVar?: (key: string) => string | undefined
+  /** `java.put` / `@put` 的跨调用写口（落入当前最窄激活作用域：chapter / book / source ruleData）。 */
+  putRuleVar?: (key: string, value: string) => void
   /** 变量链的 **source 层**（跨门面调用、按源隔离；由沙箱从 `SourceSession` 接线）。读序
-   *  chapter→book→ruleData→source，每级空串继续下找。chapter/book 两层要持久化宿主，未接 → 矩阵
-   *  `a-var-scope-chain` 仍记开口。 */
+   *  vars→chapter→book→ruleData→source，每级空串继续下找。 */
   sourceVar?: (key: string) => string | undefined
+  /** 当前请求规则 URL（插值后、绝对化前的规则串，供 `loginCheckJs` 的 `java.ruleUrl` 读取）。 */
+  ruleUrl?: string
   /** `finalUrl` = 跟随重定向后的落地地址 */
   fetch?: (url: string, headers?: Record<string, string>) => Promise<{ body: string; contentType?: string; finalUrl?: string }>
   /** 本仓**实际出站**的 User-Agent（惰性取，源规则可覆盖）——对浏览器内核 UA 是**近似**；未接线时桥点名

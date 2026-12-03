@@ -38,7 +38,7 @@ type Assert<T extends true> = T
 // tests/engine/js-bindings.test.ts 的「java.ajax 参数规约」）。
 export type _Ajax = Assert<Eq<JavaBridge['ajax'], (url: unknown) => Promise<string>>>
 export type _Get = Assert<Eq<JavaBridge['get'], (key: string) => string>>
-export type _Put = Assert<Eq<JavaBridge['put'], (key: string, value: unknown) => void>>
+export type _Put = Assert<Eq<JavaBridge['put'], (key: string, value: unknown) => string>>
 // getString 的三个位置各有语义（二参重载 + 三参形态）：第二参布尔 = unescape 开关，
 // 非布尔 = 基内容，第三参布尔 = isUrl 绝对化。**没有「取 URL 后再抓」这条**。
 export type _GetString = Assert<Eq<JavaBridge['getString'], (rule: unknown, arg2?: unknown, isUrl?: unknown) => string>>

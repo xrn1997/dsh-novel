@@ -43,13 +43,17 @@ export interface ReadFetchOptions {
   /** 调用方取消：透传到 HTTP 出站。webView 支线**没有**取消面（浏览器导航不吃 AbortSignal）：那边的取消只在发起之前生效，
    *  不会掐断在途导航。 */
   signal?: AbortSignal
+  /** 允许 4xx/5xx 响应正文流向列表规则（仅当 `ruleBookList` 为 JS 形态且后续零命中时由搜索面补抛）。 */
+  allowError?: boolean
+  /** 本次链路共享的变量表（供 `loginCheckJs` 的 `java.put` 与 `bookList` 共享）。 */
+  vars?: Record<string, string>
 }
 export interface SourceRequest {
   fetcherFor(source: NovelSource): ScriptEvalSurface
   /** 书源求值面：源级 fetcher 与活预算的**唯一配对**。调用方只交源；`jsTimeoutMs` 仅按次覆盖，
    *  缺席即读当前配置。新面不该自己拼 `createSourceEval(request.fetcherFor(source), …)`。 */
   evalFor(source: NovelSource, opts?: { jsTimeoutMs?: number }): SourceEval
-  fetchText(source: NovelSource, plan: RequestPlan, opts?: ReadFetchOptions): Promise<{ text: string; landedUrl: string }>
+  fetchText(source: NovelSource, plan: RequestPlan, opts?: ReadFetchOptions): Promise<{ text: string; landedUrl: string; status?: number }>
   fetchPage(source: NovelSource, plan: RequestPlan, opts?: ReadFetchOptions): Promise<Page>
 }
 
@@ -165,10 +169,10 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
       fetchPage: async (url, init) => {
         // 没有 loginCheck 的源保持守门错误：不把 4xx 正文读进内存再抛
         if (loginCheckOf(source) === '') return raw.fetchPage(url, init)
-        // loginCheck 的需求方正是 Cloudflare 403/503 拦截页：先放行最终错误页给它看正文；脚本没替换时这里补回守门错误。
+        // loginCheck 的需求方正是 Cloudflare 403/503 拦截页：先放行最终错误页给它看正文；脚本没替换且未放行 allowError 时补回守门错误。
         const page = await raw.fetchPage(url, { ...init, allowError: true })
         const checked = await applyLoginCheck(raw, source, page, init, deps.jsTimeoutMs())
-        if (checked === page && page.status >= 400 && init?.manual !== true) {
+        if (checked === page && page.status >= 400 && init?.manual !== true && init?.allowError !== true) {
           throw new FetchError(`请求失败 ${page.status}: ${url}`, { url, status: page.status })
         }
         return checked
@@ -224,8 +228,11 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
     const dynamic = await evalFor(source).headers()
     return {
       ...fetchInitOf(plan, dynamic),
+      ...(plan.ruleUrl === undefined ? {} : { ruleUrl: plan.ruleUrl }),
       ...(opts?.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
       ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
+      ...(opts?.allowError === undefined ? {} : { allowError: opts.allowError }),
+      ...(opts?.vars === undefined ? {} : { vars: opts.vars }),
     }
   }
 
@@ -237,6 +244,10 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
     fetcherFor,
     evalFor,
     async fetchText(source, plan, opts) {
+      if (opts?.allowError === true) {
+        const page = await readFetcherFor(source).fetchPage(plan.url, await initFor(source, plan, opts))
+        return { text: decodeBody(page, charsetOf(plan)), landedUrl: page.finalUrl, status: page.status }
+      }
       // 文本面复用「抓取 + 解码」的单点 `fetchTextPage`，本缝不再抄第二遍组合
       return fetchTextPage(readFetcherFor(source), plan.url, await initFor(source, plan, opts), charsetOf(plan))
     },

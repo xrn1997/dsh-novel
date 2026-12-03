@@ -148,4 +148,34 @@ describe('loginCheckJs', () => {
     expect(out.finalUrl).toBe('https://a.test/x')
     expect(out.status).toBe(200)
   })
+
+  it('loginCheckJs 结合 java.ruleUrl + cookie.replaceCookie + java.connect 替换反爬页并回带 Cookie', async () => {
+    const seen: Array<{ url: string; cookie: string | null }> = []
+    const fetcher = await import('../../../src/services/http/fetcher.js')
+    const { CookieJar } = await import('../../../src/services/http/cookies.js')
+    const jar = new CookieJar()
+    const f = fetcher.createFetcher({
+      cookieJar: jar,
+      fetchImpl: async (input, init) => {
+        const u = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const h = new Headers(init?.headers)
+        seen.push({ url: u, cookie: h.get('cookie') })
+        return new Response('REAL_SEARCH_HTML', { status: 200 })
+      },
+    })
+    const out = await apply(
+      f,
+      source(
+        'if (result.body().match(/安全验证/)) {'
+        + ' var c = result.body().match(/val="([^"]+)"/)[1];'
+        + ' cookie.replaceCookie(source.key, "is_human=" + c);'
+        + ' java.connect(source.key + java.ruleUrl)'
+        + '} else result',
+      ),
+      page({ raw: Buffer.from('安全验证 val="tok99"'), finalUrl: 'https://a.test/modules/search.php?q=1' }),
+      { ruleUrl: '/modules/search.php?q=1' },
+    )
+    expect(seen).toEqual([{ url: 'https://a.test/modules/search.php?q=1', cookie: 'is_human=tok99' }])
+    expect(out.raw.toString()).toBe('REAL_SEARCH_HTML')
+  })
 })

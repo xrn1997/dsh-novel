@@ -1471,4 +1471,104 @@ describe('高命中宿主桥与 Rhino 兼容增强', () => {
     expect(vRefetch.value).toEqual({ kind: 'value', text: 'G:https://api.example.com/init' })
     expect(fetched).toContain('get:https://api.example.com/init')
   })
+
+  it('java.put 返回写入的 String 值（可用于表达式拼接）', async () => {
+    const v = await run('return "/s," + java.put("headers", JSON.stringify({ headers: { A: "1" } }))')
+    expect(v.value).toEqual({ kind: 'value', text: '/s,{"headers":{"A":"1"}}' })
+  })
+
+  it('变量四级作用域链跨调用：chapter→book→ruleData→source（java.put 不污染 source.get）', async () => {
+    const session = createSourceSession()
+    const baseUrl = 'https://chain.example.com/page'
+    const baseCtx = { baseUrl, source: 'https://chain.example.com', vars: {} }
+
+    // 1. source 层（source.put）与 ruleData 层（java.put 无 book/chapter）跨调用隔离
+    await evalJs({
+      code: 'source.put("k", "fromSource"); java.put("util", "U1"); return "ok"',
+      host: { result: '', baseUrl, source: 'https://chain.example.com' },
+      ctx: { ...baseCtx, vars: {} },
+      loc: { segmentIndex: 0, segmentRaw: '@js' }, facet: 'search', opts: { session },
+    })
+    const ruleRead = await evalJs({
+      code: 'return java.get("util") + "|" + java.get("k") + "|" + source.get("util")',
+      host: { result: '', baseUrl, source: 'https://chain.example.com' },
+      ctx: { ...baseCtx, vars: {} },
+      loc: { segmentIndex: 0, segmentRaw: '@js' }, facet: 'search', opts: { session },
+    })
+    expect(ruleRead.value).toEqual({ kind: 'value', text: 'U1|fromSource|' })
+
+    // 2. book 层覆盖 ruleData，且按 bookUrl 隔离
+    await evalJs({
+      code: 'java.put("bid", "B1")',
+      host: { result: '', baseUrl, source: 'https://chain.example.com' },
+      ctx: { ...baseCtx, vars: {}, book: { bookUrl: 'https://chain.example.com/b/1' } },
+      loc: { segmentIndex: 0, segmentRaw: '@js' }, facet: 'detail', opts: { session },
+    })
+    const bookRead = await evalJs({
+      code: 'return java.get("bid") + "|" + java.get("util")',
+      host: { result: '', baseUrl, source: 'https://chain.example.com' },
+      ctx: { ...baseCtx, vars: {}, book: { bookUrl: 'https://chain.example.com/b/1' } },
+      loc: { segmentIndex: 0, segmentRaw: '@js' }, facet: 'toc', opts: { session },
+    })
+    expect(bookRead.value).toEqual({ kind: 'value', text: 'B1|U1' })
+
+    const otherBookRead = await evalJs({
+      code: 'return java.get("bid")',
+      host: { result: '', baseUrl, source: 'https://chain.example.com' },
+      ctx: { ...baseCtx, vars: {}, book: { bookUrl: 'https://chain.example.com/b/2' } },
+      loc: { segmentIndex: 0, segmentRaw: '@js' }, facet: 'toc', opts: { session },
+    })
+    expect(otherBookRead.value).toEqual({ kind: 'miss', detail: 'js 返回空' })
+
+    // 3. chapter 层覆盖 book 层
+    await evalJs({
+      code: 'java.put("bid", "C1")',
+      host: { result: '', baseUrl, source: 'https://chain.example.com' },
+      ctx: { ...baseCtx, vars: {}, book: { bookUrl: 'https://chain.example.com/b/1' }, chapter: { url: 'https://chain.example.com/c/1' } },
+      loc: { segmentIndex: 0, segmentRaw: '@js' }, facet: 'content', opts: { session },
+    })
+    const chapRead = await evalJs({
+      code: 'return java.get("bid")',
+      host: { result: '', baseUrl, source: 'https://chain.example.com' },
+      ctx: { ...baseCtx, vars: {}, book: { bookUrl: 'https://chain.example.com/b/1' }, chapter: { url: 'https://chain.example.com/c/1' } },
+      loc: { segmentIndex: 0, segmentRaw: '@js' }, facet: 'content', opts: { session },
+    })
+    expect(chapRead.value).toEqual({ kind: 'value', text: 'C1' })
+  })
+
+  it('JSONP 响应内含 HTML 标签保持字符串（eval(result) 可执行），真实 HTML 页仍包装元素', async () => {
+    const jsonp = 'search({"content":"<div class=\\"pic_txt_list\\"><h3>书名</h3></div>"})'
+    const vJsonp = await run(
+      'var search = function(r){ return r.content }; return typeof result + "|" + eval(result)',
+      hostOf({ result: jsonp, resultKind: 'page' }),
+    )
+    expect(vJsonp.value).toEqual({ kind: 'value', text: 'string|<div class="pic_txt_list"><h3>书名</h3></div>' })
+
+    const html = '  <div class="box"><h3>书名</h3></div>'
+    const vHtml = await run(
+      'return result.select("h3").text()',
+      hostOf({ result: html, resultKind: 'page' }),
+    )
+    expect(vHtml.value).toEqual({ kind: 'value', text: '书名' })
+  })
+
+  it('java.ruleUrl 可见，且 cookie.replaceCookie 同步写入 HTTP cookie jar', async () => {
+    const written: Array<[string, string]> = []
+    const ctx = ctxOf({
+      baseUrl: 'https://a.test/modules/article/search.php',
+      ruleUrl: '/modules/article/search.php?searchkey=x',
+      httpCookies: {
+        headerFor: () => '',
+        setCookie: (u, raw) => { written.push([u, raw]) },
+        removeSessionCookies: () => {},
+      },
+    })
+    const v = await run(
+      'cookie.replaceCookie("https://a.test", "is_human=ok123"); return java.ruleUrl',
+      hostOf(),
+      ctx,
+    )
+    expect(v.value).toEqual({ kind: 'value', text: '/modules/article/search.php?searchkey=x' })
+    expect(written).toEqual([['https://a.test', 'is_human=ok123']])
+  })
 })

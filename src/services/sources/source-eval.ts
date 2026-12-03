@@ -69,6 +69,7 @@ export interface SourceEval {
   }): Promise<EngineValue>
   runScript(code: string, opts: {
     baseUrl: string
+    ruleUrl?: string
     facet: Facet
     vars?: Record<string, string>
     book?: SourceEvalBookContext
@@ -108,7 +109,7 @@ export interface EvalSource {
 export function engineContextOf(
   fetcher: Fetcher, source: EvalSource,
   opts: {
-    baseUrl: string; html?: string; json?: unknown; vars?: Record<string, string>
+    baseUrl: string; ruleUrl?: string; html?: string; json?: unknown; vars?: Record<string, string>
     /** AllInOne 行的 `$n` 绑定用（只有「按整页正则列出的条目」链路带；见 engine/types.ts 的 EvalContext.regexRow） */
     regexRow?: string[]
     /** 活节点定位（条目在原文档里的位置）：条目根的子规则求值带，脚本的节点导航靠它回原文档找 */
@@ -126,7 +127,7 @@ export function engineContextOf(
     loginHeader?: string
   },
 ): {
-  html?: string; json?: unknown; baseUrl: string; source: string; live?: LiveNode
+  html?: string; json?: unknown; baseUrl: string; ruleUrl?: string; source: string; live?: LiveNode
   vars?: Record<string, string>
   fetch: ReturnType<typeof engineFetch>
   fetchRaw: ReturnType<typeof engineFetchRaw>
@@ -165,6 +166,7 @@ export function engineContextOf(
     ...(opts.regexRow === undefined ? {} : { regexRow: opts.regexRow }),
     ...(opts.live === undefined ? {} : { live: opts.live }),
     baseUrl: opts.baseUrl,
+    ...(opts.ruleUrl === undefined ? {} : { ruleUrl: opts.ruleUrl }),
     source: source.baseUrl,
     ...(opts.vars === undefined ? {} : { vars: opts.vars }),
     // 头走这里一份装配：省略 headers = 惰性 provider（动态头每请求现算）；头规则脚本自身由 resolveHeaders 传静态表进来。
@@ -277,10 +279,11 @@ export function createSourceEval(
   const defaultBudget = opts.jsTimeoutMs
   /** 引擎上下文单点：`book` 从调用方的 SourceEvalBookContext 塑形，其余原样透传。 */
   const ctxOf = (o: {
-    baseUrl: string; html?: string; json?: unknown; regexRow?: string[]; live?: LiveNode
+    baseUrl: string; ruleUrl?: string; html?: string; json?: unknown; regexRow?: string[]; live?: LiveNode
     vars?: Record<string, string>; book?: SourceEvalBookContext; chapter?: Record<string, unknown>
   }) => engineContextOf(fetcher, source, {
     baseUrl: o.baseUrl,
+    ...(o.ruleUrl === undefined ? {} : { ruleUrl: o.ruleUrl }),
     ...(o.html === undefined ? {} : { html: o.html }),
     ...(o.json === undefined ? {} : { json: o.json }),
     ...(o.regexRow === undefined ? {} : { regexRow: o.regexRow }),
@@ -316,6 +319,7 @@ export function createSourceEval(
       return runScript({
         ...ctxOf({
           baseUrl: o.baseUrl,
+          ...(o.ruleUrl === undefined ? {} : { ruleUrl: o.ruleUrl }),
           ...(o.vars === undefined ? {} : { vars: o.vars }),
           ...(o.book === undefined ? {} : { book: o.book }),
           ...(o.chapter === undefined ? {} : { chapter: o.chapter }),

@@ -16,6 +16,10 @@ export interface SourceSession {
   /** 某源的 cache 垫片表（脚本侧 cache 是全局表，本仓刻意按源隔离；TTL 未接见矩阵 h-cache-ttl）。
    *  独立于键值表——不要借 sourceVars 加 `cache:` 前缀，否则 `source.get('cache:x')` 会串味。 */
   cacheStore(sourceKey: string): Map<string, string>
+  /** 进程内有界作用域变量表（ruleData/book/chapter 三级跨调用不落盘缓存，按作用域键隔离）。 */
+  ruleVars?(scopeKey: string): Map<string, string>
+  /** 非建档读口：从未写过该作用域 → undefined。 */
+  peekRuleVars?(scopeKey: string): Map<string, string> | undefined
   forget?(sourceKey: string): void
   flush?(): void
 }

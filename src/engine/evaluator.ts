@@ -9,8 +9,9 @@ import { evalJsonPath } from './jsonpath.js'
 import { evalXPath } from './xpath.js'
 import { evalAllInOne } from './allinone.js'
 import { evalPut, evalGetVar, resolveJsonData } from './variables.js'
-import { evalJs } from './js-sandbox.js'
+import { evalJs, processSession } from './js-sandbox.js'
 import type { EvaluateRef, JsCall, JsHost } from './js-sandbox.js'
+import { wireSessionVars } from './stores.js'
 import { combine, reverseList } from './combine.js'
 import { applyReplaces } from './replace.js'
 import { loadHtml } from './dom.js'
@@ -371,6 +372,7 @@ export class RuleEvaluator {
     facet: Facet,
     collect: TraceStep[] | null,
   ): Generator<JsCall, EngineValue, JsOutcome> {
+    wireSessionVars(ctx, ctx.session ?? processSession)
     const session = this.createSession(ctx, facet, parsed.usage)
     if (parsed.branches.length === 0) {
       return finalize(parsed, [{ kind: 'value', text: session.pageText() }], facet, session)

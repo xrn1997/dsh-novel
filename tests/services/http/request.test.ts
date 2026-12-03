@@ -263,12 +263,18 @@ describe('resolveJsSearchTemplate', () => {
     // 现库形态：可阅文学（searchUrl 只 put 变量，bookList 用 java.ajaxAll 拉结果）。
     const src = mkSource()
     const withJsList = { ...src, rules: { ...src.rules, ruleBookList: '<js>return []</js>' } }
-    expect(await resolveJsSearchTemplate(withJsList, '@js:java.put("page", page); java.put("key", key)', 'x', 1, evalFor))
+    expect(await resolveJsSearchTemplate(withJsList, '@js:java.put("page", page); ""', 'x', 1, evalFor))
       .toBe('https://a.com')
     // 列表规则不是脚本形态 → 门不放宽，照旧点名（坏源不许静默放行成一次无意义抓取）
     const withCssList = { ...src, rules: { ...src.rules, ruleBookList: '.book li' } }
-    await expect(resolveJsSearchTemplate(withCssList, '@js:java.put("page", page)', 'x', 1, evalFor))
+    await expect(resolveJsSearchTemplate(withCssList, '@js:java.put("page", page); ""', 'x', 1, evalFor))
       .rejects.toThrow(/求值结果为空/)
+  })
+  it('java.put 返回写入串，URL 选项拼接不再落成 ,null', async () => {
+    const t = await resolveJsSearchTemplate(mkSource(),
+      '@js:"/api/search?wd=" + key + "," + java.put("headers", JSON.stringify({ headers: { "X-T": "1" } }))',
+      'x', 1, evalFor)
+    expect(t).toBe('/api/search?wd=x,{"headers":{"X-T":"1"}}')
   })
   it('脚本运行期抛错 → JsSandboxError 上抛（不吞错）', async () => {
     await expect(resolveJsSearchTemplate(mkSource(), '@js:null.x', 'x', 1, evalFor)).rejects.toBeInstanceOf(JsSandboxError)

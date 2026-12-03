@@ -1,8 +1,10 @@
 import { interpolateUrl } from '../../engine/index.js'
+import { isJsForm } from '../../engine/grammar.js'
 // 死线守卫与它的中继错误按子模块直取：RegexDeadlineError 不在引擎公开面上（归属裁决见 engine/errors.ts）
 import { RegexDeadlineError } from '../../engine/errors.js'
 import { guardedTest, normalizeUserRegex } from '../../engine/regex-guard.js'
 import type { ItemContext, SubRuleEval } from '../bridge.js'
+import { FetchError } from '../http/errors.js'
 import { log } from '../http/log.js'
 import { isNativeSource } from './normalize.js'
 import { absUrlKeepOption, canonUrl } from '../http/request.js'
@@ -64,14 +66,18 @@ export async function fetchSearchPage(
     ].filter((x): x is string => x !== null)
     return { ok: false, code: 'RuleMissing', message: `搜索规则缺失或形态不支持：缺 ${missing.join('、')}` }
   }
+  const sharedVars: Record<string, string> = { key: keyword, page: '1' }
   // 模板里的 js 脚本出站也走源级外观：拿基础 fetcher 会让脚本请求绕过限速（见 source-request 的头条裁决）
   const template = await resolveSearchTemplate(source, searchUrl, keyword, 1,
-    (s, opts) => request.evalFor(s, opts), jsTimeoutMs)
+    (s, opts) => request.evalFor(s, opts), jsTimeoutMs, sharedVars)
   const vars = { key: keyword, page: 1 }
   // 读页与发现面同一份（`list-page.ts`）：本面只多两件——JS 形态模板与详情嗅探（嗅探判要抢在列表
   // 求值之前，故这里只取抓取半段，列表规则求值挪到嗅探判之后）
+  const allowError = ruleBookList !== null && isJsForm(ruleBookList)
   const page = await fetchListPage(source, request, {
     template, vars, trimFirstPage: isNativeSource(source.raw),
+    sharedVars,
+    ...(allowError ? { allowError: true } : {}),
     // 取消与超时是两个轴：超时由 fetcher 自己的预算收口，signal 只表达「调用方不要了」
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(jsTimeoutMs === undefined ? {} : { jsTimeoutMs }),
@@ -85,7 +91,7 @@ export async function fetchSearchPage(
     // 详情形态的求值上下文自带 `book` 绑定（详情规则常引用 `book.bookUrl`）：两个 adapter 都拿这一份 subEval，不再各自决定绑什么
     return {
       ok: true, shape: 'info', via, body: page.text, landedUrl: page.landedUrl, bookUrl,
-      subEval: page.evalr.subEval({ vars: {}, book: { bookUrl, origin: source.baseUrl } }),
+      subEval: page.evalr.subEval({ vars: sharedVars, book: { bookUrl, origin: source.baseUrl } }),
     }
   }
   const sniff = patternOf(bookUrlPattern, source.name)
@@ -97,6 +103,9 @@ export async function fetchSearchPage(
   if (canInfo && startsDetail(sniff, page.landedUrl, source.name)) return info('pattern')
   // 缺列表规则不是缺规则：空规则求值即得空列表，然后走②那条详情回落；书名规则仍是硬要求（空规则返回整页文本）。
   const contexts = await evalListRule(page, ruleBookList)
+  if (page.status !== undefined && page.status >= 400 && contexts.length === 0) {
+    throw new FetchError(`请求失败 ${page.status}: ${page.requestUrl}`, { url: page.requestUrl, status: page.status })
+  }
   if (canInfo && contexts.length === 0 && (bookUrlPattern === null || bookUrlPattern.trim() === '')) {
     return info('empty-list')
   }

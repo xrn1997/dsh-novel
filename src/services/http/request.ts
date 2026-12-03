@@ -23,6 +23,8 @@ export interface RequestOption {
 /** 请求计划：模板 + 变量 + baseUrl 的**唯一**可执行形态。选项语义只在 assembleRequest 解释一遍，别处不再写副本。 */
 export interface RequestPlan {
   url: string
+  /** 插值后、绝对化前的规则 URL（供 `loginCheckJs` 的 `java.ruleUrl` 读取） */
+  ruleUrl?: string
   /** 三态：GET（缺省）/ POST（带 body）/ HEAD（只看响应头、不带 body） */
   method: 'GET' | 'POST' | 'HEAD'
   headers: Record<string, string>
@@ -152,7 +154,7 @@ export function assembleRequest(
   const rawMethod = (option?.method ?? 'GET').toUpperCase()
   const method: RequestPlan['method'] = rawMethod === 'POST' ? 'POST' : rawMethod === 'HEAD' ? 'HEAD' : 'GET'
   const plan: RequestPlan = {
-    url, method, headers: { ...(option?.headers ?? {}) }, webView: option?.webView === true,
+    url, ruleUrl: withPageList, method, headers: { ...(option?.headers ?? {}) }, webView: option?.webView === true,
     ...(option?.webJs === undefined ? {} : { webJs: option.webJs }),
   }
   // HEAD 是「只看响应头」的方法，**不发 body**：免得把表单体连同 urlencoded 头一起发出去，把元数据探测变成真的写请求。

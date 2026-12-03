@@ -12,6 +12,7 @@ import { messageOf, textOf } from './js-utils.js'
 import { elemHostOp, elemWrapperSource } from './host-surface-elem.js'
 import { pkgHostOp, pkgWrapperSource } from './host-surface-pkg.js'
 import { scriptGlobals, scriptGlobalOf, scriptInitOf, scriptKeyOf } from './script-surface.js'
+import { createRuleVarStore, wireSessionVars } from './stores.js'
 
 /** JavaBridge 协议的唯一登记点在 js-protocol.ts 的 JAVA_PROTOCOL 表；此处只 re-export 类型。 */
 export type { JavaBridge } from './js-protocol.js'
@@ -352,6 +353,7 @@ ${asyncMountSource()}
     if (arguments.length <= 1) return getVar(key)
     return getHttp.apply(null, arguments)
   }
+  g.java.ruleUrl = d.ruleUrl || d.baseUrl || ''
   // Packages.java.util.UUID.randomUUID（Packages 互操作面；输入脚本有用它生成请求 id 的形态）
   g.Packages.java.util.UUID = { randomUUID: function () { return g.java.randomUUID() } }
   // getElements/getElement 返回值包成元素包装对象（.attr/.select/.toArray 可用）——
@@ -496,7 +498,7 @@ ${asyncMountSource()}
     : (d.resultKind === 'nodes' && d.resultCtx === 'list')
       // 列表路径：result 是**元素集合**——forEach/length/下标/size/get 全能用
       ? wrapElems(elemOps('split', { html: d.result }))
-      : (d.resultKind === 'nodes' || (d.resultKind === 'page' && /<[a-zA-Z]/.test(d.result)))
+      : (d.resultKind === 'nodes' || d.resultPageHtml === true)
         ? g.__mkElem__(d.result)
         : d.result
   // 函数体形态（代码里有顶层 return/await）的 result 首参取的是 __d__.result；脚本形态看的是 g.result。
@@ -572,19 +574,25 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
   // 兜底挂防线：组合根已挂真 sink 时为空操作；离线直用引擎时由它保底。
   acquireRejectionGuard()
   const session = opts?.session ?? ctx.session ?? processSession
-  // 变量读链的 source 层用 peek（非建档）而不是 sourceVars()——后者一调就建表，会改掉「从未设置」的语义。
-  if (ctx.sourceVar === undefined) {
-    const varKey = ctx.source ?? ctx.baseUrl ?? ''
-    ctx.sourceVar = (k: string): string | undefined => session.peekSourceVars(varKey)?.get(k)
-  }
+  // 变量读链的 source 层与 ruleData/book/chapter 作用域链由 wireSessionVars 统一接线；
+  // 测试显式传 opts.session 覆盖时按覆盖会话重绑（不把旧会话读口留给新会话）。
+  const activeCtx: EvalContext = (() => {
+    if (opts?.session === undefined || opts.session === ctx.session) return ctx
+    const copy: EvalContext = { ...ctx }
+    Reflect.deleteProperty(copy, 'sourceVar')
+    Reflect.deleteProperty(copy, 'ruleVar')
+    Reflect.deleteProperty(copy, 'putRuleVar')
+    return copy
+  })()
+  wireSessionVars(activeCtx, session)
   const deps: BridgeDeps = {
-    ctx,
+    ctx: activeCtx,
     code,
     loc,
     facet,
     result: host.result,
     session,
-    sourceKey: ctx.source ?? ctx.baseUrl ?? '',
+    sourceKey: activeCtx.source ?? activeCtx.baseUrl ?? '',
     evaluateRef,
     contentBase: null,
     ...(host.resultHost === undefined ? {} : { resultHost: host.resultHost }),
@@ -592,7 +600,7 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
   const hostCall = makeHostCall(deps, logs, host.console)
   // java.ajax 同步语义路由：命中 SYNC_WORKER_RE 即整段进 worker（SAB RPC 同步阻塞拿 body），无 ajax 的
   // 脚本走主线程 vm。**正则只是性能启发，不是语义开关**——认不出的等价写法由哨兵兜回 worker，语义一致。
-  const rawJsLib = await resolveJsLib(ctx.jsLib, ctx, loc, facet)
+  const rawJsLib = await resolveJsLib(activeCtx.jsLib, activeCtx, loc, facet)
   // Rhino 兼容降级 + 预编译脚本缓存（仅在语法合法时取编译缓存，非法脚本交 runInContextVm 走统一阶段错误前缀）
   let jsLibCode = rawJsLib
   let jsLibScript: vm.Script | undefined
@@ -611,11 +619,16 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
   const resultJson = host.resultKind === 'page'
     && ((trimmedResult.startsWith('{') && trimmedResult.endsWith('}')) || (trimmedResult.startsWith('[') && trimmedResult.endsWith(']')))
     ? pageRaw : ''
+  // 只有整页是 HTML/XML 文档片段（以标签/注释/DOCTYPE/XML 声明开头）才包成元素对象；
+  // JSONP（`callback({"content":"<div>...</div>"})`）含 HTML 字面量但不是 HTML 页，必须保持原生字符串，否则 `eval(result)` 不求值。
+  const resultPageHtml = host.resultKind === 'page'
+    && resultJson === ''
+    && /^[\s\uFEFF]*<(?:!doctype|!--|\?xml|[a-zA-Z])/i.test(pageRaw)
   // init 按 syncAjax 参数化：哨兵路线让 worker 重跑时必须拿 syncAjax:true 那一份，复用主线程的 init 会让
   // worker 里的 ajax 包装再抛一次哨兵。
   const initOf = (syncAjax: boolean): string => JSON.stringify({
-    ...scriptInitOf(ctx),
-    result: pageRaw, resultKind: host.resultKind ?? '', resultJson,
+    ...scriptInitOf(activeCtx),
+    result: pageRaw, resultKind: host.resultKind ?? '', resultJson, resultPageHtml,
     resultHost: host.resultHost ?? null,
     resultMap: host.resultMap ?? null,
     resultLive: host.resultLive ?? null,
@@ -1095,6 +1108,7 @@ function sessionOf(
   strings: Map<string, string>,
   caches: Map<string, Map<string, string>>,
 ): SourceSession {
+  const scoped = createRuleVarStore()
   return {
     cookieJar: keyedStore(() => jars),
     sourceVars: keyedStore(() => vars),
@@ -1106,6 +1120,9 @@ function sessionOf(
       else strings.set(sourceKey, value)
     },
     cacheStore: keyedStore(() => caches),
+    ruleVars: (scopeKey) => scoped.ruleVars(scopeKey),
+    peekRuleVars: (scopeKey) => scoped.peekRuleVars(scopeKey),
+    forget: (sourceKey) => { scoped.forgetSource(sourceKey) },
   }
 }
 

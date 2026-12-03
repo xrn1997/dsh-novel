@@ -210,6 +210,63 @@ describe('probeSource（search 面）', () => {
     await probeSource(src({ searchUrl: '/x,{"headers":{"Referer":"https://ref.com"}}' }), fakeSourceRequest(f))
     expect(headers?.Referer).toBe('https://ref.com')
   })
+
+  it('searchUrl java.put 写入 key/page 与 loginCheckJs java.put 变量透传到 bookList，并发搜索不串味', async () => {
+    const f = createFetcher({
+      fetchImpl: async (input) => {
+        const u = requestUrlOf(input)
+        if (u.includes('/ajax?')) {
+          const parsed = new URL(u)
+          return new Response(JSON.stringify({ list: [{ n: parsed.searchParams.get('k'), u: parsed.searchParams.get('u') }] }))
+        }
+        return new Response('<html><body>ok</body></html>', { headers: { 'content-type': 'text/html; charset=utf-8' } })
+      },
+    })
+    const sr = fakeSourceRequest(f)
+    const source = src({
+      searchUrl: 'https://s.com/entry?k={{java.put("kw", key)}}&p={{java.put("pg", page)}}',
+      loginCheckJs: 'java.put("util", "U"); result',
+      ruleBookList: '<js>JSON.parse(java.ajax("https://s.com/ajax?k=" + java.get("kw") + "&u=" + java.get("util"))).list</js>',
+      ruleBookName: '$.n',
+      ruleBookUrl: '$.n',
+    })
+    const [r1, r2] = await Promise.all([
+      probeSource({ ...source, rules: { ...source.rules, probeKeyword: '甲书' } }, sr),
+      probeSource({ ...source, rules: { ...source.rules, probeKeyword: '乙书' } }, sr),
+    ])
+    expect(r1.ok).toBe(true)
+    expect(r1.firstTitle).toBe('甲书')
+    expect(r2.ok).toBe(true)
+    expect(r2.firstTitle).toBe('乙书')
+  })
+
+  it('JS 形态 bookList 允许 404 正文流向脚本自取数；若仍 0 条则补抛 FetchError', async () => {
+    const f = createFetcher({
+      fetchImpl: async (input) => {
+        const u = requestUrlOf(input)
+        if (u.includes('/api/books')) return new Response(JSON.stringify([{ title: '鲁迅书信集', url: '/b/1' }]))
+        return new Response('404 No message', { status: 404 })
+      },
+    })
+    const okSrc = src({
+      searchUrl: '@js:java.put("k", key); "https://s.com/missing"',
+      ruleBookList: '<js>if (/No message|404/.test(src)) java.ajax("https://s.com/api/books?k=" + java.get("k")); else src</js>\n$.*',
+      ruleBookName: '$.title',
+      ruleBookUrl: '$.url',
+    })
+    const rOk = await probeSource(okSrc, fakeSourceRequest(f))
+    expect(rOk.ok).toBe(true)
+    expect(rOk.firstTitle).toBe('鲁迅书信集')
+
+    const emptyJsSrc = src({
+      searchUrl: 'https://s.com/missing',
+      ruleBookList: '<js>return []</js>',
+    })
+    const rFail = await probeSource(emptyJsSrc, fakeSourceRequest(f))
+    expect(rFail.ok).toBe(false)
+    expect(rFail.error?.code).toBe('FetchError')
+    expect(rFail.error?.message).toContain('404')
+  })
 })
 
 describe('applyProbeResult（verdict → status 单点）', () => {

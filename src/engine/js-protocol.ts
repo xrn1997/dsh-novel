@@ -15,7 +15,7 @@ import type { SubRule } from './sub-rule.js'
 import type { EvaluateRef } from './js-sandbox.js'
 import type { SourceSession } from './session.js'
 import { createFileStore } from './stores.js'
-import { getRuleVar } from './variables.js'
+import { getRuleVar, setRuleVar } from './variables.js'
 import { parseCookieString } from '../shared/cookies.js'
 import {
   absolutizeUrl,
@@ -497,10 +497,8 @@ export const JAVA_PROTOCOL = [
   // 过 JSON 桥会变成 null，`String(java.get('x'))` 得到字面量 "null" 拼进密钥/URL，静默错值。
   method('get', { obj: 'java' }, (d) => (key: string): string =>
     getRuleVar(d.ctx, textOf(key)) ?? ''),
-  method('put', { obj: 'java' }, (d) => (key: string, value: unknown): void => {
-    d.ctx.vars ??= {}
-    d.ctx.vars[textOf(key)] = textOf(value)
-  }),
+  method('put', { obj: 'java' }, (d) => (key: string, value: unknown): string =>
+    setRuleVar(d.ctx, textOf(key), textOf(value))),
   // ── 递归求值（实参类型分派，见 parseGetStringArgs：二参布尔 = unescape 开关，三参布尔 = isUrl 绝对化）──────────
   method('getString', { obj: 'java' }, (d) => (rule: unknown, arg2?: unknown, isUrlArg?: unknown): string => {
     const { content, isUrl, unescape } = parseGetStringArgs(arg2, isUrlArg)
@@ -637,9 +635,21 @@ export const JAVA_PROTOCOL = [
   method('cookieRemove', { obj: 'cookie', as: 'removeCookie' }, (d) => (name: string): void => {
     jar(d).delete(textOf(name))
   }),
-  method('cookieReplace', { obj: 'cookie', as: 'replaceCookie' }, (d) => (_url: string, raw: string): void => {
+  method('cookieReplace', { obj: 'cookie', as: 'replaceCookie' }, (d) => (url: string, raw: string): void => {
+    const target = textOf(url).trim()
+    const rawText = textOf(raw)
     const j = jar(d)
-    for (const [k, v] of Object.entries(parseCookieString(textOf(raw)))) j.set(k, v)
+    for (const [k, v] of Object.entries(parseCookieString(rawText))) j.set(k, v)
+    if (d.ctx.httpCookies !== undefined && target !== '') {
+      const httpUrl = /^https?:\/\//i.test(target)
+        ? target
+        : /^[a-z0-9._-]+(?::\d+)?(?:\/.*)?$/i.test(target) && target.includes('.') && !/[=;,]/.test(target)
+          ? `https://${target.replace(/^\/+/, '')}`
+          : ''
+      if (httpUrl !== '') {
+        try { d.ctx.httpCookies.setCookie(httpUrl, rawText) } catch { /* 单测未接 jar 时忽略 */ }
+      }
+    }
   }),
   method('cookieKey', { obj: 'cookie', as: 'getKey' }, (d) => (tag: string, key: string): string =>
     cookieValueForKey(d, textOf(tag), textOf(key))),
@@ -854,8 +864,10 @@ export function asyncBridgeSource(): string {
       case 'raw':
         return [`${head}\n    let r\n    try { r = JSON.parse(${call}) } catch (e) { throw new Error(msg(e)) }\n    return r\n${tail}`]
       // connect：`raw()` 与 `url()` 是**同一值**（重定向后的末次请求地址）——raw 壳直接复用数据面的 url。
+      // 同时附带 `__host:'response'` 与 `__data`：loginCheckJs 返回 `java.connect(...)` 时，
+      // `applyLoginCheck` 可直接按响应替换识别（否则 `{url, body}` 会被误判成带 HTML 请求体的重试描述符）。
       case 'connect':
-        return [`${head}\n    const raw = ${call}\n    let r\n    try { r = JSON.parse(raw) } catch (e) { throw new Error(msg(e)) }\n    return {\n      url: r.url,\n      body: r.body,\n      raw: function () {\n        return { request: function () { return { url: function () { return r.url } } } }\n      },\n    }\n${tail}`]
+        return [`${head}\n    const raw = ${call}\n    let r\n    try { r = JSON.parse(raw) } catch (e) { throw new Error(msg(e)) }\n    return {\n      __host: 'response',\n      __data: {\n        url: r.url, statusCode: 200, headers: {}, cookies: {}, body: r.body, contentType: '', charset: '',\n      },\n      url: r.url,\n      body: r.body,\n      raw: function () {\n        return { request: function () { return { url: function () { return r.url } } } }\n      },\n    }\n${tail}`]
       default: {
         // 表里新增 `BridgeShape` 成员而生成器没跟上时，编译期就红；运行时再兜一次，免得漏产一行桥壳。
         const _never: never = r.bridge.shim

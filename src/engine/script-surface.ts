@@ -49,9 +49,21 @@ export const SCRIPT_FIELDS: Readonly<Record<keyof EvalContext, ScriptFieldSpec>>
     init: 'excluded',
     why: '求值层内部：@get/@put 的本次调用表，脚本经 g.__d__.vars 不可见',
   },
+  ruleVar: {
+    init: 'excluded',
+    why: '宿主能力：沙箱从 SourceSession.ruleVars 派生跨调用作用域读口，不走 init',
+  },
+  putRuleVar: {
+    init: 'excluded',
+    why: '宿主能力：沙箱从 SourceSession.ruleVars 派生跨调用作用域写口，不走 init',
+  },
   sourceVar: {
     init: 'excluded',
     why: '宿主能力：沙箱从 SourceSession 派生 sourceVar，按源隔离的读链不走 init',
+  },
+  ruleUrl: {
+    init: 'visible', key: 'ruleUrl',
+    value: (c) => c.ruleUrl ?? '',
   },
   fetch: { init: 'excluded', why: '宿主能力：经 java.ajax / java.get 同步桥出站' },
   userAgent: { init: 'excluded', why: '宿主能力：经 java.userAgent() 读取' },
