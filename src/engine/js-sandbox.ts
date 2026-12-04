@@ -32,6 +32,9 @@ export interface JsHost {
   resultLive?: { docHtml: string; path: number[]; html: string }
   /** 上一段结果所在的路径：list → 元素集合（forEach/length/下标），value → 仍是字符串对象 */
   resultCtx?: 'list' | 'value'
+  /** list 用途下的**逐项原文**（JSONPath / 正则列表）：沙箱把 result 绑成带 ArrayList 助手的数组，
+   *  `String(result)` 仍是换行 join 的旧口径（不回归）。缺省 = 无这一态。 */
+  resultItems?: string[]
   baseUrl: string
   source: string
   /** searchUrl @js 形态的沙箱全局变量 key/page */
@@ -233,6 +236,21 @@ const BOOTSTRAP = `;(function (g) {
         // JSON.stringify 得到空对象——脚本意图被静默丢掉（源会拿空头去请求）。
         toJSON: function () { return entries },
       }
+      // URL 选项 js 的 java.headerMap：put/remove 必须落回宿主侧（沙箱里的 entries 只是本地镜像），
+      // 否则脚本改了头、真正出站看不到。写口是 __hmap.*（与 __elem./__pkg. 同族内部桥，不进协议表）。
+      if (v.liveHeaderMap === true) {
+        m.put = function (k, val) {
+          k = String(k); val = String(val)
+          entries[k] = val
+          callHost('__hmap.put', ser([k, val]))
+          return val
+        }
+        m.remove = function (k) {
+          k = String(k)
+          delete entries[k]
+          callHost('__hmap.remove', ser([k]))
+        }
+      }
       return new Proxy(m, {
         get: function (t, p) {
           if (typeof p === 'string' && !(p in t)) {
@@ -354,6 +372,12 @@ ${asyncMountSource()}
     return getHttp.apply(null, arguments)
   }
   g.java.ruleUrl = d.ruleUrl || d.baseUrl || ''
+  // URL 选项 js 钩子的两个宿主绑定（Legado UrlOption.js 口径）：java.url 是当前请求地址、
+  // java.headerMap 是可变请求头表。只在钩子求值时注入；普通求值里 java.url 不是编出来的近似值。
+  if (d.requestUrl !== null && d.requestUrl !== undefined && d.requestUrl !== '') g.java.url = d.requestUrl
+  if (d.requestHeaders !== null && d.requestHeaders !== undefined) {
+    g.java.headerMap = materialize({ __host: 'map', entries: d.requestHeaders, liveHeaderMap: true })
+  }
   // Packages.java.util.UUID.randomUUID（Packages 互操作面；输入脚本有用它生成请求 id 的形态）
   g.Packages.java.util.UUID = { randomUUID: function () { return g.java.randomUUID() } }
   // getElements/getElement 返回值包成元素包装对象（.attr/.select/.toArray 可用）——
@@ -500,6 +524,30 @@ ${asyncMountSource()}
       ? wrapElems(elemOps('split', { html: d.result }))
       : (d.resultKind === 'nodes' || d.resultPageHtml === true)
         ? g.__mkElem__(d.result)
+      : (d.resultItems !== null && d.resultItems !== undefined)
+        // JSONPath / 正则列表进 JS：绑成**数组 + ArrayList 助手**（toArray/size/get/isEmpty），
+        // 逐项按 JSON 文本回解析成对象（result.toArray()[0].novelid 这类逐项取字段的形态靠它）。
+        // toString 覆写成换行 join：本仓旧的「列表 → 串」口径由 String(result) 保住，不回归既有脚本。
+        ? (function () {
+            var items = []
+            for (var i = 0; i < d.resultItems.length; i++) {
+              var raw = d.resultItems[i]
+              var t = typeof raw === 'string' ? raw.trim() : ''
+              if (t.charAt(0) === '{' || t.charAt(0) === '[') {
+                try { items.push(JSON.parse(raw)); continue } catch (e) {}
+              }
+              items.push(raw)
+            }
+            var helpers = {
+              toArray: function () { return items.slice() },
+              size: function () { return items.length },
+              get: function (i) { return items[i] },
+              isEmpty: function () { return items.length === 0 },
+              toString: function () { return items.join('\\n') },
+            }
+            for (var k in helpers) Object.defineProperty(items, k, { value: helpers[k], enumerable: false, writable: true })
+            return items
+          })()
         : d.result
   // 函数体形态（代码里有顶层 return/await）的 result 首参取的是 __d__.result；脚本形态看的是 g.result。
   // 两种形态必须同值，**且**函数体形态拿到的是物化后的那个值（元素包装 / JSON 代理 / 响应对象）：
@@ -633,6 +681,10 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
     resultMap: host.resultMap ?? null,
     resultLive: host.resultLive ?? null,
     resultCtx: host.resultCtx ?? 'value',
+    resultItems: host.resultItems ?? null,
+    // URL 选项 js 钩子的两个绑定（不在 SCRIPT_FIELDS 的可见面里：普通求值不该看见它们）
+    requestUrl: activeCtx.requestUrl ?? null,
+    requestHeaders: activeCtx.requestHeaders ?? null,
     key: host.key ?? '', page: host.page ?? 1, header: host.header ?? '{}',
     syncAjax,
     // 沙箱挂载清单从协议表派生（见 js-protocol.SANDBOX_MOUNTS）
@@ -1071,6 +1123,20 @@ function makeHostCall(
     if (name.startsWith('__pkg.')) {
       const payload: unknown = JSON.parse(argsJson)
       return jsonText(pkgHostOp(name.slice('__pkg.'.length), wireRecord(payload), deps.ctx))
+    }
+    // URL 选项 js 的 java.headerMap 写口：结果直接落 EvalContext.requestHeaders（钩子跑完后由
+    // SourceRequest 合并回请求计划）。与 __elem./__pkg. 同族内部桥：不是 java.* 面，不进协议表。
+    if (name === '__hmap.put' || name === '__hmap.remove') {
+      const parsed: unknown = JSON.parse(argsJson)
+      const args: unknown[] = Array.isArray(parsed) ? parsed : []
+      const sink = deps.ctx.requestHeaders
+      const key = textOf(args[0])
+      if (sink !== undefined && key !== '') {
+        // 大小写不敏感地归并：put 先摘同义键再落新拼写，remove 摘掉所有同义拼写（HTTP 头语义）。
+        for (const k of Object.keys(sink)) if (k.toLowerCase() === key.toLowerCase()) Reflect.deleteProperty(sink, k)
+        if (name === '__hmap.put') sink[key] = textOf(args[1])
+      }
+      return 'null'
     }
     const parsed: unknown = JSON.parse(argsJson)
     const args: unknown[] = Array.isArray(parsed) ? parsed : [parsed]

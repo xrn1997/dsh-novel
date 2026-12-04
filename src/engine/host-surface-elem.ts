@@ -343,10 +343,14 @@ export function elemWrapperSource(): string {
     // 集合助手挂成**不可枚举**：按脚本侧的集合 API，result.toArray() 给的是数组、for (i in list) 只遍历下标；
     // toc 模板脚本正是 for-in 形态，可枚举的助手会被当元素遍历（list[i].text is not a function）。
     // （BOOTSTRAP 是模板字符串，注释里不能出现反引号。）
-    const all = function () { return mkElem(out.join('\\n')) }   // 聚合口径共用元素桥（attr=首个、text=拼接）
+    // 聚合片段住共享 box：text/attr/html/select 都从它读，select().remove() 回写它——集合级净化链
+    // （el.select(...).remove(); el.html()）与单元素包装的 box 同一口径，产出它的集合此后读法看见净化后的树。
+    const box = { html: out.join('\\n') }
+    const all = function () { return mkElem(box.html, null, box) }   // 聚合口径共用元素桥（attr=首个、text=拼接）
     const helpers = {
       toArray: function () { return out.slice() },
       size: function () { return out.length },
+      isEmpty: function () { return out.length === 0 },
       get: function (i) { return out[i] !== undefined ? out[i] : mkElem('') },
       eq: function (i) { return out[i] !== undefined ? out[i] : mkElem('') },
       first: function () { return out.length > 0 ? out[0] : mkElem('') },
@@ -355,8 +359,10 @@ export function elemWrapperSource(): string {
       // 脚本侧 Elements 的聚合读法：attr/text/html/select 走整段拼接后的元素桥
       attr: function (n) { return all().attr(n) },
       text: function () { return all().text() },
-      html: function () { return out.length > 0 ? out[0].html() : '' },
-      select: function (rule) { return wrapElems(all().select(rule)) },
+      html: function () { return out.length > 0 ? all().html() : '' },
+      // all() 已是元素包装（mkElem.select 会带可回写的共享 box）：再包一层 wrapElems 会丢掉 owner，
+      // 让集合级 el.select(...).remove() 退化成「不可回写」错误。
+      select: function (rule) { return all().select(rule) },
       selectFirst: function (rule) { return all().selectFirst(rule) },
       hasClass: function (c) { return all().hasClass(c) },
       hasAttr: function (n) { var a = all().attr(n); return a !== '' && a !== undefined },
@@ -424,14 +430,16 @@ export function elemWrapperSource(): string {
   // 元素集包装：列表路径上的 result 是元素**集合**（Elements）而非单个 Element——size()/get()/each()
   // 按顶层元素数算，不是恒 1；同时保留 String 对象身份（match/replace/模板串照常可用）。
   // 片段住 box 而非构造常量：活文档树上的摘除要能被后续读法看见。
-  const mkElem = function (raw, live) {
-    const box = { html: String(raw), live: live === undefined || live === null ? null : live }
+  const mkElem = function (raw, live, boxIn) {
+    const box = boxIn !== undefined && boxIn !== null
+      ? boxIn
+      : { html: String(raw), live: live === undefined || live === null ? null : live }
     const s = new String(box.html)
     s.toString = function () { return box.html }
     s.valueOf = function () { return box.html }
     const payloadOf = function (extra) {
       const p = { html: box.html }
-      if (box.live !== null) { p.docHtml = box.live.docHtml; p.path = box.live.path }
+      if (box.live !== undefined && box.live !== null) { p.docHtml = box.live.docHtml; p.path = box.live.path }
       if (extra !== undefined && extra !== null) { for (var k in extra) p[k] = extra[k] }
       return p
     }
@@ -446,7 +454,7 @@ export function elemWrapperSource(): string {
     s.attributes = function () { return mkAttributes(elemOps('attributes', { html: box.html })) }
     // 节点导航族的脚本侧出口：宿主按 (docHtml, path) 回原文档求值，返回带路径的条目，链不断。
     const navOp = function (op, extra) {
-      if (box.live === null) {
+      if (box.live === undefined || box.live === null) {
         throw new Error(op + '() 需要活节点上下文：只有条目（result）及其派生元素带原文档位置（矩阵 h-jsoup-live-node-navigation）')
       }
       const r = elemOps(op, payloadOf(extra))
@@ -466,7 +474,7 @@ export function elemWrapperSource(): string {
       return wrapElems(elemOps('select', payloadOf({ rule: String(rule) })), {
         box: box,
         rule: String(rule),
-        docHtml: box.live === null ? null : box.live.docHtml,
+        docHtml: box.live === undefined || box.live === null ? null : box.live.docHtml,
       })
     }
     s.selectFirst = function (rule) { return s.select(rule).first() }

@@ -45,6 +45,12 @@ export interface EvalContext {
   sourceVar?: (key: string) => string | undefined
   /** 当前请求规则 URL（插值后、绝对化前的规则串，供 `loginCheckJs` 的 `java.ruleUrl` 读取）。 */
   ruleUrl?: string
+  /** `url,{…,"js":"…"}` 请求前钩子执行时的当前请求地址（脚本侧 `java.url`）。**只在钩子上下文给**——
+   *  普通规则求值不给，脚本读到 undefined 是真话而不是编一个近似地址。 */
+  requestUrl?: string
+  /** 同一钩子的可变请求头表（脚本侧 `java.headerMap` 的宿主写口）：沙箱里 put/remove 经 `__hmap.*` 落到
+   *  这个对象，钩子跑完后由 `SourceRequest` 合并回请求计划（键去重/大小写归并只在那一处做）。 */
+  requestHeaders?: Record<string, string>
   /** `finalUrl` = 跟随重定向后的落地地址 */
   fetch?: (url: string, headers?: Record<string, string>) => Promise<{ body: string; contentType?: string; finalUrl?: string }>
   /** 本仓**实际出站**的 User-Agent（惰性取，源规则可覆盖）——对浏览器内核 UA 是**近似**；未接线时桥点名

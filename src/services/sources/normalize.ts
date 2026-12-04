@@ -472,7 +472,9 @@ export function parseObjectJson(v: unknown): Record<string, unknown> | undefined
 
 /**
  * 词法级宽松 JSON 对象规整器：处理单引号（含内部未转义双引号与换行）、无引号对象键名（含连字符如 `User-Agent`）、
+ * **无引号裸值**（Gson lenient 的实源形态：`com.mfyueduqi.book` / `android` / `5.6.0`；见矩阵行 `b-opt-headers`）、
  * 对象/数组尾随逗号与未加引号的 `{{…}}` 模板占位；对真实语法错误返回 null（不猜测结构，更不走 eval）。
+ * 裸值按**整个 token** 分类：恰好 true/false/null 与合法数字保留字面类型，其余按字符串——不做部分匹配。
  */
 function normalizeRelaxedJsonObject(text: string): string | null {
   const n = text.length
@@ -629,17 +631,16 @@ function normalizeRelaxedJsonObject(text: string): string | null {
         expect = 'comma_or_end'
         continue
       }
-      const lit = /^(?:true|false|null)(?![\w$])/.exec(text.slice(i))
-      if (lit !== null) {
-        out.push(lit[0])
-        i += lit[0].length
-        expect = 'comma_or_end'
-        continue
-      }
-      const num = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w$])/.exec(text.slice(i))
-      if (num !== null) {
-        out.push(num[0])
-        i += num[0].length
+      // 无引号裸值（Gson lenient 的实源形态）：`com.mfyueduqi.book` / `android` / `5.6.0` / `1.2.3.4:8080`。
+      // 先把**整个 token** 读到分隔符，再分类：恰好 true/false/null → 字面量；恰好合法数字 → 数字；
+      // 其余 → 字符串。按 token 判而不是先跑数字正则，才不会把 `5.6.0` 切成 `5.6` 后卡在第二个点。
+      const bare = /^-?[A-Za-z0-9_$][A-Za-z0-9_$.:%+\-/]*/.exec(text.slice(i))
+      if (bare !== null) {
+        const token = bare[0]
+        const isNumber = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(token)
+        out.push(token === 'true' || token === 'false' || token === 'null' || isNumber
+          ? token : JSON.stringify(token))
+        i += token.length
         expect = 'comma_or_end'
         continue
       }
@@ -682,11 +683,16 @@ function normalizeRelaxedJsonObject(text: string): string | null {
   return i === n ? out.join('') : null
 }
 
-/** 对象 → 字符串表（只收字符串值）——「哪些头条目活着」的唯一筛子：`normalizeHeader`、`rawHeaderFields` 与
- *  `request.ts` 的选项内嵌 headers 共用这一份，值类型口径改一处即三处同改。 */
+/** 对象 → 字符串表（标量收、null/对象/数组丢）——「哪些头条目活着」的唯一筛子：`normalizeHeader`、
+ *  `rawHeaderFields` 与 `request.ts` 的选项内嵌 headers 共用这一份，值类型口径改一处即三处同改。
+ *  HTTP 头值语义是字符串，`{cnid:14001}` 这类裸数字按宿主 `entry.value.toString()` 口径收成 "14001"；
+ *  null/嵌套结构没有字符串形态，丢掉而不是猜一个串。 */
 export function stringTableOf(obj: Record<string, unknown>): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const [k, val] of Object.entries(obj)) if (typeof val === 'string') out[k] = val
+  for (const [k, val] of Object.entries(obj)) {
+    if (typeof val === 'string') out[k] = val
+    else if (typeof val === 'number' || typeof val === 'boolean') out[k] = String(val)
+  }
   return out
 }
 

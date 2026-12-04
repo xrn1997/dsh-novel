@@ -533,17 +533,17 @@ export const JAVA_PROTOCOL = [
     if (v.kind === 'value') return [{ html: v.text, text: v.text }]
     return []
   }),
-  method('getElement', { obj: 'java' }, (d) => (rule: string): { html: string; text: string } | null => {
+  // java.getElement：宿主口径是 **Elements 集合**（Legado AnalyzeRule.getElement 对 CSS 模式走
+  // getElements 分支，不是取首项）——脚本会 `list[0]`、`.size()`、`.get(i)` 或直接当列表返回
+  // （哔哩轻小说 bookList、爱丽丝书屋 `list[0].match`）。零命中给**空集合**（不是 null）；null 只留给
+  // 上游 Miss（JSON getObject 语义）。非节点产物按条目如实映射，matches（正则行）没有元素形态 → null。
+  method('getElement', { obj: 'java' }, (d) => (rule: string): Array<{ html: string; text: string }> | null => {
     const v = evalRule(d, subRuleOf(textOf(rule), d.facet, 'list'))
-    // 非 nodes 或空选择集 → null（取首项，取不到即 null）
     if (v.kind === 'miss') return null
-    if (v.kind !== 'nodes') {
-      const items = v.kind === 'list' ? v.items : v.kind === 'value' ? [v.text] : []
-      const first = items.at(0)
-      return first === undefined ? null : { html: first, text: first }
-    }
-    if (v.nodes.length === 0) return null
-    return { html: v.nodes.eq(0).toString(), text: v.nodes.eq(0).text() }
+    if (v.kind === 'nodes') return v.nodes.toArray().map((_, i) => ({ html: v.nodes.eq(i).toString(), text: v.nodes.eq(i).text() }))
+    if (v.kind === 'list') return v.items.map((it) => ({ html: it, text: it }))
+    if (v.kind === 'value') return [{ html: v.text, text: v.text }]
+    return null
   }),
   method('setContent', { obj: 'java' }, (d) => (content: unknown): void => {
     // 后续 getString* 以设定内容为基，而非上一段 result
@@ -581,7 +581,9 @@ export const JAVA_PROTOCOL = [
     s === null || s === undefined ? '' : defaultChineseConverter.t2s(textOf(s))),
   method('s2t', { obj: 'java' }, () => (s: unknown): string =>
     s === null || s === undefined ? '' : defaultChineseConverter.s2t(textOf(s))),
-  method('encodeURI', { obj: 'java' }, () => (s: string): string => uriEncode(textOf(s))),
+  // 第二参 charset（`java.encodeURI(key,'gbk')`）：缺省 UTF-8；非串/空串按缺省，认不出的编码名点名抛。
+  method('encodeURI', { obj: 'java' }, () => (s: string, charset?: unknown): string =>
+    uriEncode(textOf(s), charset === undefined || charset === null ? undefined : textOf(charset))),
   method('hexDecodeToString', { obj: 'java' }, () => (hex: string): string => hexDecodeToString(textOf(hex))),
   method('hexEncodeToString', { obj: 'java' }, () => (utf8: string): string => hexEncodeToString(textOf(utf8))),
   // ── 对称加解密桥（AES/DES/DESede，支持 string 与 byte[] 密钥/IV）──────

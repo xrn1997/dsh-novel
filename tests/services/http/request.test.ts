@@ -103,6 +103,28 @@ describe('charset 参与请求编码（请求编码与解码链共用同一 char
     const plan = assembleRequest('https://s.com/s,{"method":"POST","body":"s={{key}}"}', { key: '书' }, null)
     expect(plan.body).toBe('s=%E4%B9%A6')
   })
+
+  // GET 的 query 与 POST 体共用同一份 charset 声明：杰奇等 GBK 老站只认 `%D0%A1%CB%B5`，
+  // 插值期产出的 UTF-8 `%E4%B9%A6` 在站端解成乱码 → 0 命中（B1）。
+  it('charset=gbk：GET query 里的中文按 GBK 转义，路径与分隔符不动', () => {
+    const plan = assembleRequest('/书/{{key}}?q={{key}}&p={{page}},{"charset":"gbk"}', { key: '书', page: 1 }, 'https://s.com')
+    // 路径段保持插值期的 UTF-8 转义（charset 只管 query）；`&`/`=` 是分隔符，不重编码
+    expect(plan.url).toBe('https://s.com/%E4%B9%A6/%E4%B9%A6?q=%CA%E9&p=1')
+    // ruleUrl 是「实际发出的规则 URL」的相对形态：loginCheckJs 复用时看到同一份编码
+    expect(plan.ruleUrl).toBe('/书/%E4%B9%A6?q=%CA%E9&p=1')
+  })
+  it('charset=gbk：fragment 不参与 query 编码；绝对/相对 URL 同口径', () => {
+    const plan = assembleRequest('/s?q={{key}}#f={{key}},{"charset":"gbk"}', { key: '书' }, 'https://s.com')
+    expect(plan.url).toBe('https://s.com/s?q=%CA%E9#f=%E4%B9%A6')
+    const noQuery = assembleRequest('/s/{{key}},{"charset":"gbk"}', { key: '书' }, 'https://s.com')
+    expect(noQuery.url).toBe('https://s.com/s/%E4%B9%A6')
+  })
+  it('charset=UTF-8 别名 / 认不出的 charset：query 原样（认不出由解码链点名）', () => {
+    const utf8 = assembleRequest('/s?q={{key}},{"charset":"UTF-8"}', { key: '书' }, 'https://s.com')
+    expect(utf8.url).toBe('https://s.com/s?q=%E4%B9%A6')
+    const unknown = assembleRequest('/s?q={{key}},{"charset":"no-such"}', { key: '书' }, 'https://s.com')
+    expect(unknown.url).toBe('https://s.com/s?q=%E4%B9%A6')
+  })
 })
 
 describe('parseUrlOption', () => {
@@ -124,6 +146,13 @@ describe('parseUrlOption', () => {
     const bad = parseUrlOption('/x,{"headers":"not json"}')
     // 先钉「选项在场」：对可选链取字段时，整份选项没解出来也会让这条蒙对
     expect(must(bad.option, '非法 headers 那次的选项').headers).toBeUndefined()
+  })
+  it('headers 双重编码且键/值是裸标识符（#126）：全部收下，数字值也按字符串发', () => {
+    const r = parseUrlOption('/api,{"headers":"{packname:com.mfyueduqi.book,cnid:14001,version:5.6.0,vcode:98,platform:android,uid:90684954,appname:aks,oscode:28,channelId:14001}"}')
+    expect(must(r.option, '裸值 headers 那次的选项').headers).toEqual({
+      packname: 'com.mfyueduqi.book', cnid: '14001', version: '5.6.0', vcode: '98',
+      platform: 'android', uid: '90684954', appname: 'aks', oscode: '28', channelId: '14001',
+    })
   })
   it('webView 标志透传（我们不支持，调用方 warning）', () => {
     expect(parseUrlOption('/x,{"webView":true}').option?.webView).toBe(true)
@@ -163,6 +192,23 @@ describe('buildSearchRequest', () => {
       body: 's=%CA%E9&t=1', charset: 'gbk',
       headers: { 'User-Agent': 'UA', 'Content-Type': 'application/x-www-form-urlencoded' },
     })
+  })
+  it('POST Content-Type：字符串 JSON 体（脚本/字面量产出）同样默认 application/json', () => {
+    // 体形状判据只有 `isJsonBodyText` 一份：走 JSON 插值就必须补 JSON 头，否则站点把 JSON 当表单解 → 签名/关键字为空。
+    const strJson = buildSearchRequest(
+      '/api/search,{"method":"POST","body":"{\\"keyword\\":\\"{{key}}\\"}"}', { key: '书' }, 'https://b.com')
+    expect(strJson.body).toBe('{"keyword":"书"}')
+    expect(strJson.headers).toEqual({ 'Content-Type': 'application/json; charset=utf-8' })
+    const arrJson = buildSearchRequest('/api,{"method":"POST","body":"[1,2]"}', {}, 'https://b.com')
+    expect(arrJson.headers).toEqual({ 'Content-Type': 'application/json; charset=utf-8' })
+    // charset 声明仍把串体当表单（编码链与体形状判据互斥，两者不各判一份）
+    const form = buildSearchRequest('/api,{"method":"POST","charset":"gbk","body":"{\\"keyword\\":\\"{{key}}\\"}"}',
+      { key: '书' }, 'https://b.com')
+    expect(form.headers).toEqual({ 'Content-Type': 'application/x-www-form-urlencoded' })
+    // 显式头优先（大小写不敏感）
+    const explicit = buildSearchRequest(
+      '/api,{"method":"POST","body":"{\\"a\\":1}","headers":{"content-type":"application/json;charset=UTF-8"}}', {}, 'https://b.com')
+    expect(explicit.headers).toEqual({ 'content-type': 'application/json;charset=UTF-8' })
   })
   it('POST Content-Type：显式声明（任意大小写）不被默认值覆盖', () => {
     const explicit = buildSearchRequest(

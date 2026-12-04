@@ -218,6 +218,13 @@ export function createFetcher(opts?: FetcherOptions): Fetcher {
         })
         try {
           const outHeaders = mergeHeaders(init?.headers)
+          // 出站头卫生：书源把 Content-Length 写死在 header 里（纵横中文形态），而 undici 会按实测 body
+          // 重算长度，两者不符直接抛 RequestContentLengthMismatchError（Android OkHttp 则会重算）。
+          // 长度是传输层事实、不是规则可声明的东西，一律剥离；大小写不敏感地摘掉所有拼写。
+          for (const key of Object.keys(outHeaders)) {
+            // Reflect.deleteProperty 而不是 `delete obj[key]`：类型感知 lint 的 no-dynamic-delete 只看后者。
+            if (key.toLowerCase() === 'content-length') Reflect.deleteProperty(outHeaders, key)
+          }
           if (api.cookieJar !== undefined && !Object.keys(outHeaders).some(k => k.toLowerCase() === 'cookie')) {
             const cookie = api.cookieJar.headerFor(url)
             if (cookie !== '') outHeaders.Cookie = cookie

@@ -119,10 +119,20 @@ describe('JSONPath 子集', () => {
       .toEqual({ kind: 'list', items: ['a', 'b'] })
     expect(evalJsonPath('.data[*]', { data: ['a'] }, L, 'search'))
       .toEqual({ kind: 'list', items: ['a'] })
-    // 前导点只补 `$`：补成 `$..data[*]` 会把根相对路径变成递归下降
-    expect(evalJsonPath('.data[*]', { nested: { data: ['WRONG'] }, data: ['RIGHT'] }, L, 'search'))
-      .toEqual({ kind: 'list', items: ['RIGHT'] })
     expect(evalJsonPath('data.name', { data: { name: 'A' } }, L, 'search'))
       .toEqual({ kind: 'value', text: 'A' })
+  })
+
+  // Jayway 的归一：不以 `$`/`@` 开头的路径前缀 `"$."`，故 `.BookCard` = `$..BookCard`（递归下降），
+  // `.data[*]` = `$..data[*]`。显式写 `$.` 的路径不受影响（`$.chapterInfo.chapters.[*]` 的尾通配照旧）。
+  it('前导单点等同递归下降（Jayway 归一）：嵌套字段不再零命中', () => {
+    expect(evalJsonPath('.data[*]', { nested: { data: ['WRONG'] }, data: ['RIGHT'] }, L, 'search'))
+      .toEqual({ kind: 'list', items: ['WRONG', 'RIGHT'] })
+    expect(evalJsonPath('.BookCard', { data: [{ BookCard: 'x' }] }, L, 'search'))
+      .toEqual({ kind: 'list', items: ['x'] })
+    expect(evalJsonPath('.[?(@.bookName)]', { data: [{ bookName: '书旗书' }] }, L, 'search'))
+      .toEqual({ kind: 'list', items: [JSON.stringify({ bookName: '书旗书' })] })
+    expect(evalJsonPath('$.data[*]', { nested: { data: ['WRONG'] }, data: ['RIGHT'] }, L, 'search'))
+      .toEqual({ kind: 'list', items: ['RIGHT'] })
   })
 })

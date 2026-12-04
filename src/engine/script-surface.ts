@@ -65,6 +65,14 @@ export const SCRIPT_FIELDS: Readonly<Record<keyof EvalContext, ScriptFieldSpec>>
     init: 'visible', key: 'ruleUrl',
     value: (c) => c.ruleUrl ?? '',
   },
+  requestUrl: {
+    init: 'excluded',
+    why: '求值层内部：URL 选项 js 钩子的当前地址（java.url 的 init 键由 evalJs 显式注入，不占可见字段表）',
+  },
+  requestHeaders: {
+    init: 'excluded',
+    why: '宿主能力：URL 选项 js 钩子的可变头表（java.headerMap 经 __hmap.* 写回），不走可见字段表',
+  },
   fetch: { init: 'excluded', why: '宿主能力：经 java.ajax / java.get 同步桥出站' },
   userAgent: { init: 'excluded', why: '宿主能力：经 java.userAgent() 读取' },
   fetchRaw: { init: 'excluded', why: '宿主能力：经 java.downloadFile 同步桥出站' },

@@ -494,6 +494,50 @@ describe('SourceRequest', () => {
     expect(jar.headerFor('https://s.com/')).toContain('b=2')
   })
 
+  // ── URL 选项 js 请求前钩子（Legado UrlOption.js；刚够小说网形态）───────────────
+  it('选项 js：java.url 是当前地址，headerMap 改动进入真正发出的请求，完成值改写 URL', async () => {
+    const seen: Array<{ url: string; headers: Record<string, string> }> = []
+    const fetcher = createFetcher({
+      fetchImpl: async (input, init) => {
+        seen.push({ url: requestUrlOf(input), headers: (init?.headers ?? {}) as Record<string, string> })
+        return html('ok')
+      },
+    })
+    const sr = createSourceRequest({ fetcher, webview, cookieJar: new CookieJar(), jsTimeoutMs: () => 1000 })
+    const s = src({ header: '{"Referer":"https://s.com/","X-Static":"1"}' })
+    const base = assembleRequest('https://s.com/modules/search?searchkey=x', {}, s.baseUrl)
+    const plan = {
+      ...base,
+      js: 'java.headerMap.put("Cookie", "is_human=" + java.url.length);'
+        + ' java.headerMap.remove("Referer");'
+        + ' java.headerMap.get("X-Static") + "|" + java.url',
+    }
+    const out = await sr.fetchText(s, plan)
+    expect(out.text).toBe('ok')
+    // 完成值 = `X-Static|当前地址` → 既要能读初始头，也要用完成值替换地址
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.url).toBe('1|https://s.com/modules/search?searchkey=x')
+    // put 生新头、remove 摘掉源静态头；动态头/计划头的其余条目仍在
+    expect(seen[0]?.headers['Cookie']).toBe('is_human=40')
+    expect(Object.keys(seen[0]?.headers ?? {}).filter((k) => k.toLowerCase() === 'referer')).toHaveLength(0)
+    expect(seen[0]?.headers['X-Static']).toBe('1')
+  })
+
+  it('选项 js：只改头不改地址时 URL 原样；脚本抛错照原样上抛（不吞成一次无鉴权请求）', async () => {
+    const urls: string[] = []
+    const fetcher = createFetcher({
+      fetchImpl: async (input) => { urls.push(requestUrlOf(input)); return html('ok') },
+    })
+    const sr = createSourceRequest({ fetcher, webview, cookieJar: new CookieJar(), jsTimeoutMs: () => 1000 })
+    const s = src()
+    const plan = { ...assembleRequest('https://s.com/x', {}, s.baseUrl), js: 'java.headerMap.put("Cookie", "c=1"); ""' }
+    await sr.fetchText(s, plan)
+    expect(urls).toEqual(['https://s.com/x'])
+    const boom = { ...assembleRequest('https://s.com/x', {}, s.baseUrl), js: 'null.x' }
+    await expect(sr.fetchText(s, boom)).rejects.toThrow(/null|Cannot read/)
+    expect(urls).toEqual(['https://s.com/x'])   // 脚本炸在发出之前：站点一个字节都没收到
+  })
+
   it('fetcherFor 保留基础 fetcher 的 dispose 能力位（与旧源级外观同面）', () => {
     const dispose = vi.fn()
     const fetcher = { ...createFetcher({ fetchImpl: async () => html('ok') }), dispose }

@@ -71,8 +71,30 @@ export function base64EncodeBytes(bytes: number[]): string {
   return Buffer.from(bytes.map((b) => b & 0xff)).toString('base64')
 }
 
-export function uriEncode(s: string): string {
-  return encodeURIComponent(s)
+/**
+ * `java.encodeURI(str[, charset])` 宿主实现：缺省按 UTF-8 `encodeURIComponent`；给了有效非 UTF-8 编码名
+ * 时按该 charset 的字节逐字节 `%XX`（非保留 ASCII 原样、保留字符与空白照常转义）。
+ *
+ * 为什么逐字符而不是整串 iconv：保留字符（`/`、`&`、`=`）必须仍被转义成 `%2F` 一类，而 iconv 不区分
+ * URI 保留性；逐字符编码再套同一张「非保留 ASCII」表，等价于对每个字符跑一次 encodeURIComponent。
+ * 认不出的 charset **点名抛**：静默退成 UTF-8 会把关键词编成站点解不开的字节（矩阵行 `b-opt-charset`）。
+ */
+export function uriEncode(s: string, enc?: string | null): string {
+  const raw = enc === undefined || enc === null ? '' : enc.trim()
+  if (raw === '') return encodeURIComponent(s)
+  const cs = normalizeCharset(raw)
+  if (cs === 'utf8') return encodeURIComponent(s)
+  if (!iconv.encodingExists(cs)) throw new Error(`java.encodeURI：不支持的 charset=${raw}`)
+  const unreserved = /[A-Za-z0-9\-_.!~*'()]/
+  let out = ''
+  for (const ch of s) {
+    if (unreserved.test(ch)) {
+      out += ch
+      continue
+    }
+    for (const b of iconv.encode(ch, cs)) out += `%${b.toString(16).toUpperCase().padStart(2, '0')}`
+  }
+  return out
 }
 
 /** 十六进制串 → UTF-8 字符串；空串/奇数长/含非 hex 字符 → ''（宁空不猜） */

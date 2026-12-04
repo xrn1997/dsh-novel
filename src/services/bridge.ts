@@ -3,6 +3,7 @@ import { isPutOnlyRule, RuleEvalError } from '../engine/index.js'
 import type { EngineValue, Facet, LiveNode, RuleUsage } from '../engine/index.js'
 import { nodePathOf } from '../engine/dom.js'
 import { absUrl, absUrlKeepOption, stripUrlOption } from './http/url.js'
+import { log } from './http/log.js'
 import { formatIntro } from './reading/content.js'
 import { EXPLORE_OF_GENERIC, PAIR_OF, WHOLE_SET_FIELD, wholeSetEnabled } from './sources/rule-fields.js'
 import type { HitFieldModel } from './sources/rule-fields.js'
@@ -401,15 +402,31 @@ export async function hitFieldsOf(
   }
 }
 
-/** 逐条目装配：列表上下文 → 书目。空标题与坏字段的处置全在 `hitFieldsOf`，这里只收结果；聚合搜索与发现面共用这一份。 */
+/**
+ * 逐条目装配：列表上下文 → 书目。空标题与坏字段的处置全在 `hitFieldsOf`，这里只收结果；聚合搜索与发现面共用这一份。
+ *
+ * **失败半径 = 一条条目**：某条的规则抛错只跳过该条（留痕 warn），不灭同页其余有效书目；这是「一条坏条目
+ * 不能把整页洗成空」的最小半径。但**全部条目都失败时抛首条错误**——那种「空数组」不是「没有结果」，是失败
+ * 冒充成功（本仓最高罪）；条目列表本身为空才合法返回空数组。
+ */
 export async function hitsOfContexts(
   source: NovelSource, ruleSource: HitRuleSource, subEval: SubRuleEval,
   contexts: readonly ItemContext[], landedUrl: string,
 ): Promise<SearchHit[]> {
   const hits: SearchHit[] = []
+  let failed = 0
+  let firstError: Error | undefined
   for (const ctx of contexts) {
-    const hit = await hitFieldsOf(source, ruleSource, subEval, ctx, landedUrl)
-    if (hit !== null) hits.push(hit)
+    try {
+      const hit = await hitFieldsOf(source, ruleSource, subEval, ctx, landedUrl)
+      if (hit !== null) hits.push(hit)
+    } catch (e) {
+      failed++
+      const error = e instanceof Error ? e : new Error(String(e))
+      if (firstError === undefined) firstError = error
+      log.warn(`条目装配失败，已跳过该条（${source.name}）：${error.message}`)
+    }
   }
+  if (contexts.length > 0 && failed === contexts.length && firstError !== undefined) throw firstError
   return hits
 }

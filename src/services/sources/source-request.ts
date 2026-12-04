@@ -1,7 +1,8 @@
 import type { Page } from '../bridge.js'
 import type { CookieJar } from '../http/cookies.js'
 import { FetchError } from '../http/errors.js'
-import { decodeBody, fetchTextPage, headerOf, splitUserAgent } from '../http/fetcher.js'
+import { decodeBody, fetchTextPage, headerOf, overlayHeaders, splitUserAgent } from '../http/fetcher.js'
+import { firstValue } from '../bridge.js'
 import type { FetchedPage, Fetcher, FetchInit } from '../http/fetcher.js'
 import { applyLoginCheck, loginCheckOf } from './login-check.js'
 import { parseConcurrentRate, RateLimiter } from '../http/rate-limit.js'
@@ -222,17 +223,52 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
       jsTimeoutMs: opts?.jsTimeoutMs ?? deps.jsTimeoutMs(),
     })
 
-  /** 一次出站的前置：动态头求值 + 计划 → init。头规则脚本自己的出站也走本缝（限速/loginCheck）。 */
+  /**
+   * URL 选项 `js` 请求前钩子（Legado `UrlOption.js`）：在动态头与选项头都就位之后、真正发出之前跑脚本。
+   * 脚本侧两个宿主绑定：`java.url`（当前地址）、`java.headerMap`（可变请求头表，put/remove 经沙箱
+   * `__hmap.*` 落回本函数手里的 live 表）。完成值非空串 → 替换请求地址；头表就是最终头（删除也生效，
+   * 故不能再拿动态头当基底二次叠加）。
+   *
+   * 失败不吞：脚本抛错照原样上抛（那是源规则错，不是网络错）。钩子只作用于**书源请求缝**；
+   * 脚本自己 `java.ajax` 拼出来的带 js 选项 URL 不走这里（引擎桥没有源级求值缝可回）。
+   */
+  const applyUrlOptionJs = async (
+    source: NovelSource, plan: RequestPlan, dynamic: Record<string, string>,
+  ): Promise<{ plan: RequestPlan; baseHeaders: Record<string, string> }> => {
+    if (plan.js === undefined) return { plan, baseHeaders: dynamic }
+    const code = plan.js
+    const live: Record<string, string> = { ...overlayHeaders(dynamic, plan.headers) }
+    const outcome = await evalFor(source).runScript(code, {
+      baseUrl: plan.url,
+      // 宿主 evalJS(jsStr, url) 把当前地址当 result 传给脚本；保住这一格。
+      result: plan.url,
+      ...(plan.ruleUrl === undefined ? {} : { ruleUrl: plan.ruleUrl }),
+      facet: 'rule',
+      loc: { segmentIndex: -1, segmentRaw: code.slice(0, 200) },
+      requestUrl: plan.url,
+      requestHeaders: live,
+    })
+    // 完成值不是串（Miss/空）→ 保留原地址：`?.toString()?.let` 的宿主口径只认「给了新串」。
+    const nextUrl = firstValue(outcome.value, 'rule')
+    const url = nextUrl === null || nextUrl === '' ? plan.url : nextUrl
+    return { plan: { ...plan, url, headers: {} }, baseHeaders: live }
+  }
+
+  /** 一次出站的前置：动态头求值 + URL 选项 js 钩子 + 计划 → (可能改过的计划, init)。头规则脚本自己的出站也走本缝（限速/loginCheck）。 */
   const initFor = async (source: NovelSource, plan: RequestPlan, opts?: ReadFetchOptions) => {
     // 动态头每请求求值一次；头规则脚本里的 java.ajax 同样过本缝的限速与 loginCheck。不递归：resolveHeaders 给它打的是静态头。
     const dynamic = await evalFor(source).headers()
+    const applied = await applyUrlOptionJs(source, plan, dynamic)
     return {
-      ...fetchInitOf(plan, dynamic),
-      ...(plan.ruleUrl === undefined ? {} : { ruleUrl: plan.ruleUrl }),
-      ...(opts?.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
-      ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
-      ...(opts?.allowError === undefined ? {} : { allowError: opts.allowError }),
-      ...(opts?.vars === undefined ? {} : { vars: opts.vars }),
+      plan: applied.plan,
+      init: {
+        ...fetchInitOf(applied.plan, applied.baseHeaders),
+        ...(applied.plan.ruleUrl === undefined ? {} : { ruleUrl: applied.plan.ruleUrl }),
+        ...(opts?.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
+        ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
+        ...(opts?.allowError === undefined ? {} : { allowError: opts.allowError }),
+        ...(opts?.vars === undefined ? {} : { vars: opts.vars }),
+      },
     }
   }
 
@@ -244,16 +280,19 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
     fetcherFor,
     evalFor,
     async fetchText(source, plan, opts) {
+      // 钩子可能改地址：此后一切（请求 / charset / 诊断）都用生效后的计划。
+      const prepared = await initFor(source, plan, opts)
       if (opts?.allowError === true) {
-        const page = await readFetcherFor(source).fetchPage(plan.url, await initFor(source, plan, opts))
-        return { text: decodeBody(page, charsetOf(plan)), landedUrl: page.finalUrl, status: page.status }
+        const page = await readFetcherFor(source).fetchPage(prepared.plan.url, prepared.init)
+        return { text: decodeBody(page, charsetOf(prepared.plan)), landedUrl: page.finalUrl, status: page.status }
       }
       // 文本面复用「抓取 + 解码」的单点 `fetchTextPage`，本缝不再抄第二遍组合
-      return fetchTextPage(readFetcherFor(source), plan.url, await initFor(source, plan, opts), charsetOf(plan))
+      return fetchTextPage(readFetcherFor(source), prepared.plan.url, prepared.init, charsetOf(prepared.plan))
     },
     async fetchPage(source, plan, opts) {
-      const page = await readFetcherFor(source).fetchPage(plan.url, await initFor(source, plan, opts))
-      return { url: page.finalUrl, requestedUrl: plan.url, body: decodeBody(page, charsetOf(plan)) }
+      const prepared = await initFor(source, plan, opts)
+      const page = await readFetcherFor(source).fetchPage(prepared.plan.url, prepared.init)
+      return { url: page.finalUrl, requestedUrl: prepared.plan.url, body: decodeBody(page, charsetOf(prepared.plan)) }
     },
   }
 }

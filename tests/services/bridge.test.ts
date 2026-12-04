@@ -4,7 +4,7 @@ import type { EngineValue } from '../../src/engine/index.js'
 import type { SubRuleEval } from '../../src/services/bridge.js'
 import {
   detailFieldsOf, detailReadOf, extractItems, firstUrlValue, firstValue,
-  formatWordCount, hitFieldsOf, hitRuleOf, kindFieldOf, listValue, wordCountFieldOf,
+  formatWordCount, hitFieldsOf, hitRuleOf, hitsOfContexts, kindFieldOf, listValue, wordCountFieldOf,
 } from '../../src/services/bridge.js'
 import { EXPLORE_OF_GENERIC, HIT_FIELD_MODELS } from '../../src/services/sources/rule-fields.js'
 import { CookieJar } from '../../src/services/http/cookies.js'
@@ -491,5 +491,48 @@ describe('detailReadOf（详情 init 单次求值）', () => {
     const book = `${BOOK},{"webView":true}`
     const read = await detailReadOf(nullSource, counting(seen, nullSource), HTML, book)
     expect(read.tocUrl).toBe(book)
+  })
+})
+
+// ── 逐条目装配的单条异常隔离（B11）──────────────────────────────────
+describe('hitsOfContexts：单条坏条目不灭整页，全灭仍抛首错', () => {
+  const ctxOf = (html: string): { html: string; baseUrl: string } => ({ html, baseUrl: 'https://b.example/list/1' })
+  const val = (text: string): EngineValue => ({ kind: 'value', text })
+  /** 按条目上下文记账：`坏` 条目抛错，其余按书名规则给 `书N`。 */
+  const evalByHtml = (): SubRuleEval => async (rule, ctx) => {
+    const html = ctx.html ?? ''
+    if (rule !== 'N') return { kind: 'miss', detail: rule }
+    if (html.includes('坏')) throw new RuleEvalError(`坏条目的书名：${html}`, {
+      facet: 'search', segmentIndex: 0, segmentRaw: html, hits: 0,
+    })
+    return html.includes('空') ? { kind: 'miss', detail: '无书名' } : val(`书${html}`)
+  }
+  const source = normalizeSource({
+    bookSourceName: '隔离源', bookSourceUrl: 'https://b.example',
+    ruleSearch: { bookList: '.item', name: 'N', author: 'A', bookUrl: 'U' },
+    ruleContent: '@css:#c@text',
+  })
+  const s: NovelSource = { id: 'iso-src', status: 'unverified', importedAt: 0, ...must(source.source, 'source') }
+  const LANDED = 'https://b.example/list/1'
+
+  it('坏条目被跳过、有效条目按原顺序收齐（单条规则炸不带走整页）', async () => {
+    const hits = await hitsOfContexts(s, 'search', evalByHtml(),
+      [ctxOf('甲'), ctxOf('坏'), ctxOf('乙')], LANDED)
+    expect(hits.map((h) => h.title)).toEqual(['书甲', '书乙'])
+  })
+
+  it('部分失败不算全灭：跳过坏条目后仍返回其余（含无书名的空条目不计数失败）', async () => {
+    const hits = await hitsOfContexts(s, 'search', evalByHtml(),
+      [ctxOf('坏'), ctxOf('空'), ctxOf('丙')], LANDED)
+    expect(hits.map((h) => h.title)).toEqual(['书丙'])
+  })
+
+  it('全部条目都失败 → 抛首条错误（严禁返回空数组冒充「没有结果」）', async () => {
+    await expect(hitsOfContexts(s, 'search', evalByHtml(), [ctxOf('坏一'), ctxOf('坏二')], LANDED))
+      .rejects.toThrow('坏一')
+  })
+
+  it('条目列表为空 → 空数组（这是真的没有结果，不是失败）', async () => {
+    expect(await hitsOfContexts(s, 'search', evalByHtml(), [], LANDED)).toEqual([])
   })
 })

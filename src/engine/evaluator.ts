@@ -144,6 +144,9 @@ export class EvaluationSession {
       result: prev === null ? this.pageText() : engineValueToString(prev, 'outer'),
       resultKind: kind === 'miss' && this.usage === 'list' ? 'nodes' : kind,
       resultCtx: this.usage,
+      // 列表进 JS：除旧口径的换行 join 串外，再交出**逐项原文**——沙箱据此绑成带 ArrayList 助手的数组
+      // （`.toArray()/.size()/.get(i)`）。只给 list 用途：取值用途的列表仍是串。
+      ...(prev !== null && prev.kind === 'list' && this.usage === 'list' ? { resultItems: prev.items } : {}),
       baseUrl: this.ctx.baseUrl ?? '',
       source: this.ctx.source ?? '',
       ...(prev === null && this.ctx.live !== undefined

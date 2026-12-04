@@ -37,6 +37,18 @@ describe('js-utils 纯工具', () => {
   it('uriEncode：encodeURIComponent 语义（中文/空格/斜杠全转义）', () => {
     expect(uriEncode('书')).toBe('%E4%B9%A6')
     expect(uriEncode('a b/c')).toBe('a%20b%2Fc')
+    // 第二参缺省/空串/UTF-8 别名 = 缺省 UTF-8 口径
+    expect(uriEncode('书', 'utf-8')).toBe('%E4%B9%A6')
+    expect(uriEncode('书', '')).toBe('%E4%B9%A6')
+  })
+
+  it('uriEncode：第二参 charset 把多字节字符按目标编码转义（GBK 老站形态）', () => {
+    expect(uriEncode('小说', 'gbk')).toBe('%D0%A1%CB%B5')
+    expect(uriEncode('书', 'GB2312')).toBe('%CA%E9')
+    // 非保留 ASCII 原样、保留/空白仍转义；不因换编码而变成表单的 `+`
+    expect(uriEncode("a b/c-_.!~*'()", 'gbk')).toBe("a%20b%2Fc-_.!~*'()")
+    // iconv 认不出的编码名点名，不静默退成 UTF-8（那会把关键词编成站点解不开的字节）
+    expect(() => uriEncode('书', 'no-such-charset')).toThrow(/charset/)
   })
 
   it('hexDecodeToString：合法 hex → UTF-8；空/奇数长/非 hex → 空串（宁空不猜）', () => {

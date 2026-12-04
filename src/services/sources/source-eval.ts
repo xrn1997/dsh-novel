@@ -78,6 +78,9 @@ export interface SourceEval {
     page?: number
     header?: string
     result?: string
+    /** URL 选项 js 钩子的当前请求地址（脚本侧 java.url / java.headerMap 的宿主绑定） */
+    requestUrl?: string
+    requestHeaders?: Record<string, string>
     /** loginCheckJs 的响应对象绑定（与 result 字符串互斥） */
     resultHost?: ResponseHost
     /** 登录按钮动作的 loginInfo Map（与 resultHost 互斥） */
@@ -120,6 +123,9 @@ export function engineContextOf(
     chapter?: Record<string, unknown>
     /** js 沙箱预算透传（EvalContext.jsTimeoutMs；缺省时引擎回退 DEFAULT_JS_TIMEOUT_MS） */
     jsTimeoutMs?: number
+    /** URL 选项 js 钩子的宿主绑定（java.url / java.headerMap）；普通求值不传 */
+    requestUrl?: string
+    requestHeaders?: Record<string, string>
     /** 出站口的头来源：省略 = 动态头惰性 provider（默认）；给定 = 静态表（头规则脚本自身用，不递归）。六个出站口共用这一份装配。 */
     headers?: HeadersInput
     /** 登录面投影（source.getLoginInfoMap / getLoginHeader）：源 auth 或表单录入供出，缺省空。 */
@@ -167,6 +173,8 @@ export function engineContextOf(
     ...(opts.live === undefined ? {} : { live: opts.live }),
     baseUrl: opts.baseUrl,
     ...(opts.ruleUrl === undefined ? {} : { ruleUrl: opts.ruleUrl }),
+    ...(opts.requestUrl === undefined ? {} : { requestUrl: opts.requestUrl }),
+    ...(opts.requestHeaders === undefined ? {} : { requestHeaders: opts.requestHeaders }),
     source: source.baseUrl,
     ...(opts.vars === undefined ? {} : { vars: opts.vars }),
     // 头走这里一份装配：省略 headers = 惰性 provider（动态头每请求现算）；头规则脚本自身由 resolveHeaders 传静态表进来。
@@ -281,9 +289,12 @@ export function createSourceEval(
   const ctxOf = (o: {
     baseUrl: string; ruleUrl?: string; html?: string; json?: unknown; regexRow?: string[]; live?: LiveNode
     vars?: Record<string, string>; book?: SourceEvalBookContext; chapter?: Record<string, unknown>
+    requestUrl?: string; requestHeaders?: Record<string, string>
   }) => engineContextOf(fetcher, source, {
     baseUrl: o.baseUrl,
     ...(o.ruleUrl === undefined ? {} : { ruleUrl: o.ruleUrl }),
+    ...(o.requestUrl === undefined ? {} : { requestUrl: o.requestUrl }),
+    ...(o.requestHeaders === undefined ? {} : { requestHeaders: o.requestHeaders }),
     ...(o.html === undefined ? {} : { html: o.html }),
     ...(o.json === undefined ? {} : { json: o.json }),
     ...(o.regexRow === undefined ? {} : { regexRow: o.regexRow }),
@@ -320,6 +331,8 @@ export function createSourceEval(
         ...ctxOf({
           baseUrl: o.baseUrl,
           ...(o.ruleUrl === undefined ? {} : { ruleUrl: o.ruleUrl }),
+          ...(o.requestUrl === undefined ? {} : { requestUrl: o.requestUrl }),
+          ...(o.requestHeaders === undefined ? {} : { requestHeaders: o.requestHeaders }),
           ...(o.vars === undefined ? {} : { vars: o.vars }),
           ...(o.book === undefined ? {} : { book: o.book }),
           ...(o.chapter === undefined ? {} : { chapter: o.chapter }),

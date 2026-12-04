@@ -71,7 +71,9 @@ export function engineFetchPost(
       { ...plan, method: 'POST', body, headers: { ...plan.headers, ...(hdrs ?? {}) } },
       await resolveHeadersInput(headers),
     )
-    const page = await fetcher.fetchPage(plan.url, init)
+    // 不跟重定向（与 java.get 同口径）：脚本经 `java.post(...).header("Location")` 取跳转目标或校验 3xx 状态，
+    // 跟随会把 Location 吃掉、正文换成落地页。>=400 仍抛（noFollow 只放行 3xx）。
+    const page = await fetcher.fetchPage(plan.url, { ...init, noFollow: true })
     return {
       url: page.finalUrl,
       body: decodeBody(page, plan.charset),

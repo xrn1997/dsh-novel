@@ -42,7 +42,8 @@ export type _Put = Assert<Eq<JavaBridge['put'], (key: string, value: unknown) =>
 // getString 的三个位置各有语义（二参重载 + 三参形态）：第二参布尔 = unescape 开关，
 // 非布尔 = 基内容，第三参布尔 = isUrl 绝对化。**没有「取 URL 后再抓」这条**。
 export type _GetString = Assert<Eq<JavaBridge['getString'], (rule: unknown, arg2?: unknown, isUrl?: unknown) => string>>
-export type _GetElement = Assert<Eq<JavaBridge['getElement'], (rule: string) => { html: string; text: string } | null>>
+// getElement 与 getElements 同形：整个 Elements 集合（Legado AnalyzeRule.getElement 的 CSS 分支），null 只给 miss。
+export type _GetElement = Assert<Eq<JavaBridge['getElement'], (rule: string) => Array<{ html: string; text: string }> | null>>
 export type _SetContent = Assert<Eq<JavaBridge['setContent'], (content: unknown) => void>>
 export type _CookieGet = Assert<Eq<JavaBridge['cookieGet'], (name: string) => string | null>>
 export type _SourceVarPut = Assert<Eq<JavaBridge['sourceVarPut'], (key: string, value: string) => string>>
@@ -186,14 +187,19 @@ describe('invokeJavaMethod 分派（不进 vm 的直测）', () => {
     expect(seen).toEqual(['prev', '<h1>新基</h1>'])
   })
 
-  it('getElements/getElement：nodes → 纯数据元素；空选择集 → []/null', () => {
+  it('getElements/getElement：nodes → 纯数据元素列表；getElement 同样给整个 Elements（空集是 []，null 只给 miss）', () => {
     const $ = load('<h1>标题</h1><p>正文</p>')
-    const deps = depsOf({ evaluateRef: (): EngineValue => ({ kind: 'nodes', nodes: $('h1') }) })
-    expect(invokeJavaMethod(deps, 'getElements', ['@css:h1'])).toEqual([{ html: '<h1>标题</h1>', text: '标题' }])
-    expect(invokeJavaMethod(deps, 'getElement', ['@css:h1'])).toEqual({ html: '<h1>标题</h1>', text: '标题' })
+    const deps = depsOf({ evaluateRef: (): EngineValue => ({ kind: 'nodes', nodes: $('h1, p') }) })
+    expect(invokeJavaMethod(deps, 'getElements', ['@css:h1, p']))
+      .toEqual([{ html: '<h1>标题</h1>', text: '标题' }, { html: '<p>正文</p>', text: '正文' }])
+    // Legado AnalyzeRule.getElement 对 CSS 模式返回 getElements 的 Elements 集合，不是取首项
+    expect(invokeJavaMethod(deps, 'getElement', ['@css:h1, p']))
+      .toEqual([{ html: '<h1>标题</h1>', text: '标题' }, { html: '<p>正文</p>', text: '正文' }])
     const empty = depsOf({ evaluateRef: (): EngineValue => ({ kind: 'nodes', nodes: $('h2') }) })
     expect(invokeJavaMethod(empty, 'getElements', ['@css:h2'])).toEqual([])
-    expect(invokeJavaMethod(empty, 'getElement', ['@css:h2'])).toBeNull()
+    expect(invokeJavaMethod(empty, 'getElement', ['@css:h2'])).toEqual([])
+    const miss = depsOf({ evaluateRef: (): EngineValue => ({ kind: 'miss', detail: 'x' }) })
+    expect(invokeJavaMethod(miss, 'getElement', ['@css:h2'])).toBeNull()
   })
 
   it('子规则求值把用途交给引擎：显式取值尾 value、裸选择 list；getElements/getElement list', () => {

@@ -417,7 +417,10 @@ export function pkgWrapperSource(): string {
               },
               // 登录校验脚本的响应替换形态：new Packages.io.legado.app.help.http.StrResponse(url, body)
               // （输入脚本有这一写法）。两端契约是 login-check 认的 __host:'response' + __data。
-              StrResponse: function (url, body) {
+              // 实源（爱丽丝书屋/聚合书库/3A小说）写的是**免 new** 形态；包路径方法调用时 this 是包对象
+              // 而不是实例，故按命名函数表达式的经典守卫补 new——守卫比较的是 this instanceof 自己。
+              StrResponse: function StrResponse(url, body) {
+                if (!(this instanceof StrResponse)) return new StrResponse(url, body)
                 this.__host = 'response'
                 this.__data = {
                   url: String(url === null || url === undefined ? '' : url),

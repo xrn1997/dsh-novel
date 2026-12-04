@@ -14,13 +14,13 @@ import { compileUserRegex, guardedTest } from './regex-guard.js'
  * 非空集合型末段（`[*]` / `[a:b]` / `..name` / `[?(…)]`）恒产 List。
  */
 
-/** `json:`/裸路径归一：JSONPath 从根起算，无 `$` 视为根相对路径补 `$.`（`.data[*]` 只补 `$`）；
- *  `@` 开头保持原样，由解析器如实拒绝。 */
+/** `json:`/裸路径归一（Jayway `PathCompiler.compile` 口径）：不以 `$`/`@` 开头的路径统一前缀 `"$."`，
+ *  于是 `.BookCard` → `$..BookCard`、`.[?(@.bookName)]` → `$..[?(@.bookName)]`（前导单点 = 递归下降）；
+ *  `@` 开头保持原样，由解析器如实拒绝。显式 `$` 起始的路径一字不动（`$.a.b.[*]` 的尾通配仍按根相对）。 */
 export function normalizeJsonPath(path: string): string {
   const p = path.trim()
   if (p.startsWith('$') || p.startsWith('@')) return p
-  if (p.startsWith('.')) return `$${p}`
-  return p.startsWith('[') ? `$${p}` : `$.${p}`
+  return `$.${p}`
 }
 
 // ── AST 定义 ──────────────────────────────────────────────────────────
