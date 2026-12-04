@@ -81,19 +81,19 @@ describe('插件页配置页', { timeout: SLOW_PAGE }, () => {
     expect(h.registrations.some((r) => r.name === 'sidebar.panellist')).toBe(true)
   })
 
-  it('有设置面：注册在包名 key 上；十二个字段、五分区各有题、单位在框内不单独占行', async () => {
+  it('有设置面：注册在包名 key 上；十三个字段、六分区各有题、单位在框内不单独占行', async () => {
     const { reg, view } = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 5, proxyUrl: '' } }))
     expect(reg.options.key).toBe('@xrn1997/dsh-novel')
     expect(screen.getByText(/dataDir/)).toBeTruthy()
     for (const label of [
       '单源搜索超时', '搜索并发源数', 'JS 沙箱预算',
-      '磁盘缓存上限', '导出章间节流', '本地文件导入上限', '出站代理',
+      '磁盘缓存上限', '导出章间节流', '本地文件导入上限', '出站代理', 'AI 工具暴露',
       '默认朗读引擎', '默认语速', '默认音量', '朗读音频缓存上限', '朗读预取段数',
     ]) {
       expect(screen.getByLabelText(label), label).toBeTruthy()
     }
     // 分区：字段按区归类，不等权排成一条纵列
-    for (const title of ['搜索', '阅读与导出', '存储上限', '网络', '听书']) {
+    for (const title of ['搜索', '阅读与导出', '存储上限', '网络', 'AI 工具', '听书']) {
       expect(screen.getByText(title), title).toBeTruthy()
     }
     // 单位落在框内（框外单位会多占一格宽）
@@ -124,6 +124,36 @@ describe('插件页配置页', { timeout: SLOW_PAGE }, () => {
     expect(readback(view.container, 'localImportMaxBytes')).toBe('70 MB')
     expect(readback(view.container, 'searchTimeoutMs')).toBe('15 秒')
     expect(readback(view.container, 'exportDelayMs')).toBe('300 毫秒')
+  })
+
+  it('枚举位是下拉：三档、回显当前值、选完保存写 set', async () => {
+    const { settings } = await mountConfigPage(fakeRemoteSettings({ value: { agentTools: 'always' } }))
+    const select = screen.getByLabelText<HTMLSelectElement>('AI 工具暴露')
+    expect(select.tagName).toBe('SELECT')
+    expect(select.value).toBe('always')
+    expect([...select.options].map((option) => option.textContent))
+      .toEqual(['常驻', '按需（加载 skill 后出现）', '关闭'])
+    fireEvent.change(select, { target: { value: 'off' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
+    expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'set', path: ['agentTools'], value: 'off' }])
+  })
+
+  it('枚举位的宿主值不在候选里 / 还没设置：先把现状摆出来，不静默改成第一档', async () => {
+    await mountConfigPage(fakeRemoteSettings({ value: { agentTools: '' } }))
+    const unset = screen.getByLabelText<HTMLSelectElement>('AI 工具暴露')
+    expect(unset.value).toBe('')
+    const placeholder = must(unset.options[0], '未设置占位项')
+    expect(placeholder.disabled, '占位项只用来显示现状，不可选').toBe(true)
+    expect(placeholder.textContent).toBe('（未设置）')
+    expect(unset.getAttribute('aria-invalid'), '没设置不是合法候选值：页面如实标红').toBe('true')
+    cleanup()
+    await mountConfigPage(fakeRemoteSettings({ value: { agentTools: 'legacy' } }))
+    const unknown = screen.getByLabelText<HTMLSelectElement>('AI 工具暴露')
+    expect(unknown.value).toBe('legacy')
+    const current = must(unknown.options[0], '未知值占位项')
+    expect(current.disabled, '未知值也不是候选，不许用户再选它').toBe(true)
+    expect(current.textContent, '未知值原样显示，不伪装成「未设置」').toBe('legacy')
   })
 
   it('点预设档写入整字节数，省掉手敲九位', async () => {
@@ -642,7 +672,7 @@ function rowNames(container: HTMLElement): string[] {
 describe('配置页的筛选 / 分区 / 折叠', { timeout: SLOW_PAGE }, () => {
   it('搜索按名称与字段键命中：只剩命中行，其它分区整组消失', async () => {
     const { view } = await mountConfigPage()
-    const box = screen.getByRole('combobox')
+    const box = screen.getByRole('combobox', { name: '筛选配置项' })
     fireEvent.change(box, { target: { value: '预取' } })
     expect(rowNames(view.container)).toEqual(['ttsPrefetchParagraphs'])
     // 空组整组消失：留一个空标题等于告诉用户「这一区什么都没有」
@@ -686,7 +716,7 @@ describe('配置页的筛选 / 分区 / 折叠', { timeout: SLOW_PAGE }, () => {
     const sectionButton = screen.getByRole('button', { name: '按分区筛选' })
     fireEvent.click(sectionButton)
     fireEvent.click(screen.getByRole('menuitem', { name: /搜索/ }))
-    const box = screen.getByRole('combobox')
+    const box = screen.getByRole('combobox', { name: '筛选配置项' })
     fireEvent.change(box, { target: { value: '单源' } })
 
     fireEvent.keyDown(box, { key: 'Enter' })
@@ -697,7 +727,7 @@ describe('配置页的筛选 / 分区 / 折叠', { timeout: SLOW_PAGE }, () => {
     expect(sectionButton.textContent).toContain('全部')
     // 清掉搜索词：此刻没有任何筛选，全部字段行应当都在（复位不是只改了按钮上的字）
     fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
-    await waitFor(() => expect(rowNames(view.container)).toHaveLength(12))
+    await waitFor(() => expect(rowNames(view.container)).toHaveLength(13))
   })
 
   it('折叠一组：字段行消失、aria-expanded 转 false；搜索期间强制展开', async () => {
@@ -712,7 +742,7 @@ describe('配置页的筛选 / 分区 / 折叠', { timeout: SLOW_PAGE }, () => {
     expect(head.getAttribute('aria-expanded')).toBe('false')
     expect(within(view.container).queryByLabelText('单源搜索超时')).toBeNull()
     // 筛选期间一律展开：收起的组里藏着命中行等于把结果又藏起来
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: '单源' } })
+    fireEvent.change(screen.getByRole('combobox', { name: '筛选配置项' }), { target: { value: '单源' } })
     expect(screen.getByLabelText('单源搜索超时')).toBeTruthy()
   })
 })
@@ -720,7 +750,7 @@ describe('配置页的筛选 / 分区 / 折叠', { timeout: SLOW_PAGE }, () => {
 describe('配置页的快捷键与离开提示', { timeout: SLOW_PAGE }, () => {
   it('搜索框是标准 combobox：展开态、受控弹出层与键盘高亮项都有标记', async () => {
     await mountConfigPage()
-    const box = screen.getByRole('combobox')
+    const box = screen.getByRole('combobox', { name: '筛选配置项' })
     expect(box.getAttribute('aria-expanded')).toBe('false')
     const listId = box.getAttribute('aria-controls')
     expect(listId).toBeTruthy()
@@ -746,7 +776,7 @@ describe('配置页的快捷键与离开提示', { timeout: SLOW_PAGE }, () => {
 
     screen.getByLabelText('搜索并发源数').focus()
     expect(fireEvent.keyDown(document, { key: 'k', ctrlKey: true })).toBe(false)
-    expect(document.activeElement).toBe(screen.getByRole('combobox'))
+    expect(document.activeElement).toBe(screen.getByRole('combobox', { name: '筛选配置项' }))
   })
 
   it('⌘/Ctrl+S：条件不满足也先拦浏览器默认，只有合法且脏才真保存', async () => {

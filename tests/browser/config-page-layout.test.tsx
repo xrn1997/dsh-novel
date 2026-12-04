@@ -33,6 +33,7 @@ const fields = {
   cacheMaxBytes: { text: '209715200', overridden: false, invalid: false, dirty: false },
   localImportMaxBytes: { text: '52428800', overridden: true, invalid: false, dirty: false },
   proxyUrl: { text: 'http://127.0.0.1:7897', overridden: false, invalid: false, dirty: false },
+  agentTools: { text: 'on-demand', overridden: false, invalid: false, dirty: false },
   ttsDefaultEngine: { text: 'builtin:baidu', overridden: false, invalid: false, dirty: false },
   ttsDefaultRate: { text: '1.2', overridden: false, invalid: false, dirty: false },
   ttsDefaultVolume: { text: '0.8', overridden: false, invalid: false, dirty: false },
@@ -70,7 +71,8 @@ const probe = `(() => {
     return { left: b.left, right: b.right, top: b.top, width: b.width, height: b.height } }
   const maybe = (el) => el === null ? null : rect(el)
   const rows = [...document.querySelectorAll('.novel-cfg-row')].map((row) => {
-    const input = row.querySelector('input')
+    // 枚举位是 select（同一格的另一种控件）：探针按「这一行里的控件」取，不按标签名写死。
+    const input = row.querySelector('input, select')
     const bubble = row.querySelector('.novel-cfg-bubble')
     return {
       name: input.id.replace('novel-config-', ''),
@@ -188,7 +190,7 @@ describe.skipIf(!ENABLED)('浏览器几何：插件页「运行参数」的行�
 
   it('宽档：一条框装下值 + 单位 + 回读，两列配对且说明默认收起', async () => {
     const r = await measure(1000)
-    expect(r.rows.length).toBe(12)
+    expect(r.rows.length).toBe(13)
 
     for (const x of r.rows) {
       expect.soft(x.rowScroll, `${x.name} 这一行横向溢出 ${x.rowScroll - x.rowClient}px`)
@@ -212,7 +214,7 @@ describe.skipIf(!ENABLED)('浏览器几何：插件页「运行参数」的行�
     expect(lefts.length, `两列配对应当只有两个输入轨左缘，实测 ${lefts.join(' / ')}`).toBe(2)
     const leftCol = r.rows.filter((x) => Math.round(x.field.left) === pick(lefts, 0))
     const rightCol = r.rows.filter((x) => Math.round(x.field.left) === pick(lefts, 1))
-    expect(leftCol.length + rightCol.length).toBe(12)
+    expect(leftCol.length + rightCol.length).toBe(13)
     for (const x of r.rows) {
       const expected = Math.round(x.field.left) === pick(lefts, 0) ? pick(lefts, 0) : pick(lefts, 1)
       expect.soft(Math.round(x.field.left), `${x.name} 的输入框没落在列轨道上`).toBe(expected)
@@ -221,7 +223,7 @@ describe.skipIf(!ENABLED)('浏览器几何：插件页「运行参数」的行�
     const last = row(r, 'ttsPrefetchParagraphs')
     expect.soft(last.field.width, '单数字段占整行，右侧不留半格空位').toBeGreaterThan(pick(lefts, 1) - pick(lefts, 0))
 
-    // 12 行等高：说明不进布局，任何一行都不该比别的行高（行高差超过 1px 就是有东西在撑）
+    // 各行等高：说明不进布局，任何一行都不该比别的行高（行高差超过 1px 就是有东西在撑）
     const heights = r.rows.map((x) => Math.round(x.row.height))
     expect(Math.max(...heights) - Math.min(...heights), `行高不一致：${heights.join(' / ')}`).toBeLessThanOrEqual(1)
 

@@ -648,6 +648,7 @@ describe('配置页挂载槽', () => {
     searchTimeoutMs: field, searchParallel: field, jsTimeoutMs: field, exportDelayMs: field,
     cacheMaxBytes: field, localImportMaxBytes: field, proxyUrl: field, ttsDefaultEngine: field,
     ttsDefaultRate: field, ttsDefaultVolume: field, ttsCacheMaxBytes: field, ttsPrefetchParagraphs: field,
+    agentTools: field,
   }
   const actions = { onEdit: () => {}, onReset: () => {}, onSave: () => {}, onDiscard: () => {} }
 

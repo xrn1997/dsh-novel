@@ -25,15 +25,20 @@ interface FakeConnection {
   admit(request: { headers: IncomingMessage['headers']; url?: string }): unknown
 }
 interface FakeTool { name: string; execute(args: unknown, exec: never): Promise<unknown> }
+/** 工具注册的第二个参数（宿主 `register(def, { when })`）：暴露档按需档靠它逐 step 收放。 */
+interface FakeWhenContext { agent?: unknown }
+interface FakeSkill { name: string; description: string; content: string }
 interface FakeLogger { info(...args: unknown[]): void; warn(...args: unknown[]): void; error(...args: unknown[]): void }
 interface FakeCtx {
   /** 缺成员的两条腿按可缺席建模：tests 里要故意拔掉它们验「响亮失败且不锁死 applied」 */
   logger?: ((name: string) => FakeLogger) | undefined
   on?: ((event: string, listener: (...args: unknown[]) => void) => () => boolean) | undefined
   get?: ((name: string) => unknown) | undefined
+  /** cordis 公开的依赖注入生命周期：服务在时加载回调，服务换掉 / 卸装时卸载并重跑。 */
+  inject: (deps: readonly string[], callback: (scope: unknown) => void) => unknown
   effect: (fn: () => () => void, label?: string) => void
   webServer: { register(route: FakeRoute): () => void }
-  tools: { register(tool: FakeTool): () => void }
+  tools: { register(tool: FakeTool, options?: { when?: (context: FakeWhenContext) => boolean }): () => void }
   jobs: { attachController(name: string): () => void; start(spec: { kind: string }): string }
 }
 
@@ -43,7 +48,7 @@ type Recorded =
   | { kind: 'off-route' | 'off-tool' | 'off-attach' }
   | { kind: 'attach'; label: string }
   | { kind: 'route'; route: FakeRoute }
-  | { kind: 'tool'; tool: FakeTool }
+  | { kind: 'tool'; tool: FakeTool; when?: (context: FakeWhenContext) => boolean }
   | { kind: 'job-start'; route: { kind: string } }
 
 /** 判别键收窄：find/filter 的谓词显式写成类型守卫，取到的就是那一支的形状 */
@@ -72,11 +77,19 @@ function jobOf(body: unknown): { phase?: unknown } | null {
   return job
 }
 
+/** 宿主 Loader 写活值的符号口：热切用例经它改档位，走的是与配置页同一条 ref 语义。 */
+const VOLATILE_WRITE: unique symbol = Symbol.for('cosmokit.volatile.write')
+function ref<T>(value: T): { get(): T; [VOLATILE_WRITE]: (next: T) => void } {
+  let current = value
+  return { get: () => current, [VOLATILE_WRITE]: (next: T) => { current = next } }
+}
+
 /** 装进组合根：cordis 的 `Context` 是宿主的完整面，假面按位置顶替（窄镜像口径，同 ADR-0020） */
 function mount(ctx: FakeCtx, config?: NovelConfig): void { apply(ctx as never, config) }
 
-function fakeCtx(options: { connection?: FakeConnection } = {}) {
+function fakeCtx(options: { connection?: FakeConnection; skills?: boolean } = {}) {
   const calls: Recorded[] = []
+  const skillCalls: FakeSkill[] = []
   const logs: Array<{ name: string; level: string; args: unknown[] }> = []
   /** 宿主日志服务面（官方 Context 成员，入口不再窄镜像它）：`ctx.logger(name)` 返回按级别的
    *  命名 logger，severity 方法收变参（宿主的 printf 口径是「format + rest」）。假面挂本仓
@@ -90,20 +103,57 @@ function fakeCtx(options: { connection?: FakeConnection } = {}) {
    *  假面按事件名收 listener，`emit` 按名分发。disposer 必须真摘 handler——否则「dispose 后
    *  不再留痕」这条性质在假宿主上无从验证（disposer 若返 no-op，监听就会活过卸载）。 */
   const handlers: Array<{ event: string; listener: (...args: unknown[]) => void }> = []
+  const disposers: Array<() => void> = []
+  /** inject 子 fiber 的清理：服务换掉时这些注册 / effect 一起失效。 */
+  let childDisposers: Array<() => void> | null = null
+  /** skills 服务假面：稳定实例（真宿主经 traceable 代理暴露，本仓只经它调 register，不比身份）。 */
+  const skillsService = options.skills === false
+    ? undefined
+    : {
+        register: (skill: FakeSkill): (() => void) => {
+          skillCalls.push(skill)
+          let disposed = false
+          const dispose = (): void => {
+            if (disposed) return
+            disposed = true
+            const i = skillCalls.indexOf(skill)
+            if (i !== -1) skillCalls.splice(i, 1)
+          }
+          childDisposers?.push(dispose)
+          return dispose
+        },
+      }
+  const onEvent = (event: string, listener: (...args: unknown[]) => void): (() => boolean) => {
+    const entry = { event, listener }
+    handlers.push(entry)
+    return () => {
+      const i = handlers.indexOf(entry)
+      if (i !== -1) handlers.splice(i, 1)
+      return true
+    }
+  }
   const ctx: FakeCtx = {
     logger: namedLogger,
     // 宿主服务读取口（cordis 的 `ctx.get`）：准入面按用时重查，`options` 由用例持有——用例中途接上
     // 或摘掉 connection，就是在验「在场按凭据判」与「缺席只留 fence」两条腿。
-    get: (service: string) => (service === 'connection' ? options.connection : undefined),
-    on: (event: string, listener: (...args: unknown[]) => void) => {
-      const entry = { event, listener }
-      handlers.push(entry)
-      return () => {
-        const i = handlers.indexOf(entry)
-        if (i !== -1) handlers.splice(i, 1)
-        return true
-      }
+    get: (service: string) => (service === 'connection' ? options.connection
+      : service === 'skills' ? skillsService : undefined),
+    inject: (deps: readonly string[], callback: (scope: unknown) => void): void => {
+      if (!deps.includes('skills') || skillsService === undefined) return
+      const child: Array<() => void> = []
+      childDisposers = child
+      callback({
+        get: (name: string): unknown => (name === 'skills' ? skillsService : undefined),
+        inject: (): void => {},
+        on: onEvent,
+        effect: (run: () => () => void): void => { child.push(run()) },
+      })
+      disposers.push(() => {
+        childDisposers = null
+        for (const d of child.splice(0)) d()
+      })
     },
+    on: onEvent,
     effect: (fn: () => (() => void), label?: string) => {
       const d = fn()
       // 无标签时不建这个键（缺席与「值是 undefined」在记录里是两件事）
@@ -114,7 +164,10 @@ function fakeCtx(options: { connection?: FakeConnection } = {}) {
       register: (route: FakeRoute) => { calls.push({ kind: 'route', route }); return () => calls.push({ kind: 'off-route' }) },
     },
     tools: {
-      register: (tool: FakeTool) => { calls.push({ kind: 'tool', tool }); return () => calls.push({ kind: 'off-tool' }) },
+      register: (tool: FakeTool, gate?: { when?: (context: FakeWhenContext) => boolean }) => {
+        calls.push(gate?.when === undefined ? { kind: 'tool', tool } : { kind: 'tool', tool, when: gate.when })
+        return () => calls.push({ kind: 'off-tool' })
+      },
     },
     /** 宿主 ctx.jobs 的假面：本入口只碰 attachController（准入闸）与 start（由 SourceJobs 经
      *  ReadingService 调，走同一个 host 对象，故这里也记下以便钉「任务登记到了宿主」）。 */
@@ -123,10 +176,10 @@ function fakeCtx(options: { connection?: FakeConnection } = {}) {
       start: (spec: { kind: string }) => { calls.push({ kind: 'job-start', route: spec }); return `${spec.kind}-1` },
     },
   }
-  const disposers: Array<() => void> = []
   return {
     ctx,
     calls,
+    skillCalls,
     logs,
     emit: (event: string, ...args: unknown[]) => {
       for (const h of handlers) if (h.event === event) h.listener(...args)
@@ -210,6 +263,88 @@ describe('Cordis 插件入口', () => {
       expect(calls.filter((c) => c.kind === 'off-tool')).toHaveLength(6)
       expect(calls.some((c) => c.kind === 'off-attach')).toBe(true)   // controller 随 fiber 摘掉
     } finally { disposeAll() }        // 断言失败也要复位 applied 守卫，别污染后续用例（目录归 setup.ts 登记簿）
+  })
+  it('agentTools=off：工具仍注册但判据恒 false，skill 不挂（判据恒 false 就不进声明）', async () => {
+    const dir = await makeTempDir('novel-tools-off-')
+    const { ctx, calls, skillCalls, disposeAll } = fakeCtx()
+    try {
+      mount(ctx, { dataDir: dir, agentTools: 'off' })
+      await waitFor(() => calls.filter(isTool).length === 6)
+      const gated = calls.filter(isTool)
+      expect(gated.every((c) => typeof c.when === 'function'), '关档必须走判据（页面上要能热切）').toBe(true)
+      expect(gated.every((c) => c.when?.({ agent: {} }) === false), '关档判据不该放行').toBe(true)
+      expect(skillCalls).toHaveLength(0)
+    } finally { disposeAll() }
+  })
+  it('agentTools=on-demand 且宿主没有 skills：退化为常驻并留痕（不制造不可达工具）', async () => {
+    const dir = await makeTempDir('novel-tools-degrade-')
+    const { ctx, calls, skillCalls, logs, disposeAll } = fakeCtx({ skills: false })
+    try {
+      mount(ctx, { dataDir: dir, agentTools: 'on-demand' })
+      await waitFor(() => calls.filter(isTool).length === 6)
+      expect(calls.filter(isTool).every((c) => c.when?.({ agent: {} }) === true), '退化路径仍把工具藏起来').toBe(true)
+      expect(skillCalls).toHaveLength(0)
+      expect(
+        logs.some((l) => l.level === 'warn' && l.args.some((a) => String(a).includes('agentTools=on-demand'))),
+        '退化没有留痕',
+      ).toBe(true)
+    } finally { disposeAll() }
+  })
+  it('agentTools 缺省 = on-demand：工具按需、skill 在场；加载成功后该 agent 才可见', async () => {
+    const dir = await makeTempDir('novel-tools-ondemand-')
+    const { ctx, calls, skillCalls, emit, disposeAll } = fakeCtx()
+    try {
+      mount(ctx, { dataDir: dir })
+      await waitFor(() => calls.filter(isTool).length === 6)
+      expect(skillCalls.map((s) => s.name)).toEqual(['novel-reading'])
+      const gated = calls.filter(isTool)
+      const when = must(mustAt(gated, 0).when, '第一枚工具的 when')
+      const agent = {}
+      expect(when({ agent })).toBe(false)
+      emit('tools/result', { name: 'skill', agent, arguments: { name: 'novel-reading' } }, { isError: false })
+      expect(when({ agent })).toBe(true)
+    } finally { disposeAll() }
+  })
+  it('用户直调 `/novel-reading`：同会话的 agent 看不到「加载前」的 `when` 也放行了', async () => {
+    const dir = await makeTempDir('novel-tools-user-invoke-')
+    const { ctx, calls, emit, disposeAll } = fakeCtx()
+    try {
+      mount(ctx, { dataDir: dir })
+      await waitFor(() => calls.filter(isTool).length === 6)
+      const when = must(mustAt(calls.filter(isTool), 0).when, '第一枚工具的 when')
+      const session = { id: 'session-1' }
+      const agent = { session }
+      expect(when({ agent })).toBe(false)
+      emit('session/event', session, { type: 'user/message', data: { source: { kind: 'skill-invocation', name: 'novel-reading' } } })
+      expect(when({ agent })).toBe(true)
+    } finally { disposeAll() }
+  })
+  it('agentTools 热切：判据当场换答案，skill 跟着挂上 / 摘下（page 活值）', async () => {
+    const dir = await makeTempDir('novel-tools-live-')
+    const { ctx, calls, skillCalls, logs, emit, disposeAll } = fakeCtx()
+    const mode = ref<'always' | 'on-demand' | 'off'>('always')
+    try {
+      mount(ctx, { dataDir: dir, agentTools: mode } as never)
+      await waitFor(() => calls.filter(isTool).length === 6)
+      const when = must(mustAt(calls.filter(isTool), 0).when, '第一枚工具的 when')
+      expect(skillCalls, 'always 档不挂 skill').toHaveLength(0)
+      expect(when({ agent: {} })).toBe(true)
+      mode[VOLATILE_WRITE]('off')
+      emit('loader/volatile-update', [['agentTools']])
+      expect(when({ agent: {} }), '切到 off 判据没当场换').toBe(false)
+      mode[VOLATILE_WRITE]('on-demand')
+      emit('loader/volatile-update', [['agentTools']])
+      expect(skillCalls.map((s) => s.name), '切到按需后 skill 没挂上').toEqual(['novel-reading'])
+      expect(when({ agent: {} })).toBe(false)
+      const agent = {}
+      emit('tools/result', { name: 'skill', agent, arguments: { name: 'novel-reading' } }, { isError: false })
+      expect(when({ agent })).toBe(true)
+      mode[VOLATILE_WRITE]('always')
+      emit('loader/volatile-update', [['agentTools']])
+      expect(skillCalls, '切回常驻后 skill 没摘').toHaveLength(0)
+      expect(when({ agent }), '常驻档应放行所有人').toBe(true)
+      expect(logs.some((l) => l.args.some((a) => String(a).includes('配置热更: agentTools')))).toBe(true)
+    } finally { disposeAll() }
   })
   it('dispose：书架防抖写落地（宿主重启前的最后一条进度不许丢在窗口里）', async () => {
     const dir = await makeTempDir('novel-flush-')

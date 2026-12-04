@@ -20,6 +20,16 @@ import { TTS_DEFAULTS, TTS_RATE, TTS_VOLUME } from './shared/wire.js'
 /** 聚合搜索并发缺省：schema 与直装回退同读这一格。 */
 export const DEFAULT_SEARCH_PARALLEL = 5
 
+/**
+ * AI 工具暴露档的合法取值（`agentTools`）：`always` 六个工具常驻；`on-demand` 由内嵌 skill
+ * `novel-reading` 触发，加载前不进工具表；`off` 判据恒 false（工具在注册表里但不声明、不可调用）。
+ * 取值表是唯一清单：schema 与类型由它派生；三档判据在 `tools/exposure.ts` 按档实现（新增一档要同批改判据），
+ * 配置页候选在浏览器半镜像（`client/sources/config-fields.ts`），由 `tests/client/sources/config-fields.test.ts` 对读
+ * （浏览器半不 import Node 半配置，`ADR-0130`）。
+ */
+export const AGENT_TOOLS_MODES = ['always', 'on-demand', 'off'] as const
+export type AgentToolsMode = (typeof AGENT_TOOLS_MODES)[number]
+
 export const CONFIG_FIELDS = {
   /** 书架 / 缓存 / 本地书的落盘根。刻意不做成活值：运行期换根会让新旧数据分家，改它等价于重启。 */
   dataDir: textField(),
@@ -48,6 +58,9 @@ export const CONFIG_FIELDS = {
   /** `/novel-api` 同源 fence 的本机名单追加项，只有自定义域名打开面板时才需要。刻意不做成活值（同 `dataDir`）：
    *  热改等于运行中让掉一个名字。 */
   apiAllowHosts: hostListField(),
+  /** AI 工具暴露档：活值——判据逐 step 读当前档，配置页下拉改完即生效。缺省按需：
+   *  默认不让六个工具的 schema 常驻每个请求（`ADR-0130`）。 */
+  agentTools: choiceField('on-demand', AGENT_TOOLS_MODES),
 } as const
 
 /** 数值位：整数 + 下界。`.step(1)` 同时钉整数并挡掉 NaN/Infinity（`.min`/`.max` 对 NaN 比较为假）。 */
@@ -103,6 +116,15 @@ function hostListField() {
   }
 }
 
+/** 枚举位（活值）：取值表是唯一清单，schema 由 `values` 逐项生成（非法值在加载期就被拒，
+ *  错误文本由 schemastery 列出全部合法取值）。 */
+function choiceField<T extends string>(defaultValue: T, values: readonly T[]) {
+  return {
+    default: defaultValue, volatile: true as const,
+    schema: () => Schema.union(values.map((value) => Schema.const(value))).default(defaultValue),
+  }
+}
+
 type ConfigTable = typeof CONFIG_FIELDS
 export type ConfigFieldName = keyof ConfigTable
 /** 表里默认值容得下 `undefined` 的那些格 = 可缺席（dataDir / proxyUrl）；其余必有值（缺省由表填）。 */
@@ -127,6 +149,7 @@ export const VOLATILE_CONSUMERS: Record<VolatileConfigFieldName, 'service-live' 
   ttsDefaultVolume: 'service-live',
   ttsCacheMaxBytes: 'service-live',
   ttsPrefetchParagraphs: 'service-live',
+  agentTools: 'service-live',
 }
 
 /** 用户写的原始配置（插件页 / profile / `cordis.patch.yml` 三处同源）：字段全部可选。 */

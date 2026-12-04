@@ -127,6 +127,8 @@ dsh plugin --profile <profile> remove @xrn1997/dsh-novel
 
 六个工具与 UI、探针共用同一个 service 层，不存在第二套实现。工具名全部锁 `dshnovel_` 前缀；命名硬边界的成因见 `ADR-0020`，规则与名字集合的钉法见根 `AGENTS.md`。
 
+常驻与否由配置 `agentTools` 决定（见[配置](#配置)；插件页「运行参数」里可改，保存即生效）。缺省 `on-demand`：六个工具不进工具表，模型在需要读书时加载内嵌 skill `novel-reading`，**下一步**起才出现（多一跳）；你也可以在输入框直接打 `/novel-reading` 预载正文，但它注入的是本步的消息、而本步工具表已定，六个工具从**下一条消息**起可用——日常最省事的方式仍是直接说需求，让模型自己调 `skill`。恢复或 fork 的会话，只要上一份请求的 header 已声明这些工具（native 路线会保留声明）就继续可见，不必重新加载；否则要再加载一次 skill——PTC 路线的 header 只记 `run_code`，恢复后需要重新加载。`always`：六个工具随每次请求常驻（更费上下文）。`off`：判据恒 false，任何请求都不声明、不可调用。这三档都靠宿主的逐 step 工具判据兑现；不支持该判据的旧宿主会忽略它，三档都按常驻落（不报错，也不省上下文）。本插件就绪时宿主的 `skills` 服务缺席，`on-demand` 就退回常驻并在日志里点名（服务出现后会自动挂上，不必重载）——不会留下永远不可达的工具；`skills` 在而模型侧没有加载入口（宿主的 `skill` 工具未挂）时工具同样看不见，请改用 `always` 或 `off`。
+
 ## 配置
 
 插件配置位于 profile 的 `cordis.patch.yml` 里该插件行的 `config` 字段（schemastery 校验，全部可选）：
@@ -151,8 +153,9 @@ dsh plugin --profile <profile> remove @xrn1997/dsh-novel
 | `ttsCacheMaxBytes` | `134217728`（128MB） | 合成音频缓存上限（字节）；低于 1 MiB 会被拒绝——单段音频就可能超过上限。真遇到时本轮临时超限，刚合成的段不被淘汰，下一轮才按 mtime 清 |
 | `ttsPrefetchParagraphs` | `10` | 播放到本章末尾时提前合成的下一章开头段数；`0` = 不预取下一章，预取失败只影响那一段 |
 | `apiAllowHosts` | 不追加 | `/novel-api` 同源 fence 的本机 Host 名单追加项，如 `['dsh.local']`；只有用自定义域名（hosts / 内部 DNS）打开宿主面板时才需要。每项只比主机名，端口只做形状校验、不参与匹配（`dsh.local:8080` 也放行 `dsh.local:9999`）。改它需重启；填进去的每个名字都是把 DNS rebinding 防线在那个域名上让掉，只填自己控制的 |
+| `agentTools` | `on-demand` | AI 工具暴露档：`on-demand` 由内嵌 skill `novel-reading` 触发（加载前不占工具表）；`always` 六个工具常驻；`off` 全关。活值，插件页改完即生效 |
 
-除 `dataDir` 与 `apiAllowHosts` 外，其余 12 项在宿主的「插件」页 → `@xrn1997/dsh-novel` 详情里的「运行参数」中编辑，保存即生效，不重启插件。这一页依赖宿主的设置面（`ctx.remote.settings` 的 `describe` / `mutate`）；设置面缺席时页面不出现，配置仍写 profile 的 `cordis.patch.yml`。`dataDir` 与 `apiAllowHosts` 始终改该文件并重启。
+除 `dataDir` 与 `apiAllowHosts` 外，其余活值项在宿主的「插件」页 → `@xrn1997/dsh-novel` 详情里的「运行参数」中编辑，保存即生效，不重启插件。这一页依赖宿主的设置面（`ctx.remote.settings` 的 `describe` / `mutate`）；设置面缺席时页面不出现，配置仍写 profile 的 `cordis.patch.yml`。`dataDir` 与 `apiAllowHosts` 始终改该文件并重启。
 
 整数项按整数校验；语速与音量按一位小数档校验（语速 0.5–3、音量 0–1）；`proxyUrl` 只接受 `direct`、空串或 http(s) 地址（裸 `host:port` 按 `http://` 补全）；`apiAllowHosts` 每项只接受 `host` 或 `host:port`，且必须是 URL 解析不改写的主机名。非法值（含 `NaN` / `Infinity`）在插件加载期报错，在配置页保存时同样被拒、页面保留草稿。显式 `null` 按未设置处理、取缺省。
 

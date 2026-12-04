@@ -90,6 +90,7 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 架位（书架上的一条记录，凭 `bookKey` 认） | `services/local/shelf.ts` 的 `Shelf`；客户端算式 `client/search/search-view-model.ts` 的 `shelfSeats` / `isSeatLanded` / `newlyLandedSeats` / `addAllReceipt` | 逐源行怎么认（那是 `rowId`）、元数据字段集（`SHELF_META`） |
 | 工具面书架投影（字段、schema、picker） | `tools/shelf-item.ts` 的 `SHELF_ITEM_FIELDS` / `SHELF_ITEM_EXCLUDED` / `pickShelfItem` | 书目字段集、缺键投影（`tools/project.ts`） |
 | 工具声明（一工具一声明、一 action 一行） | `tools/tools.ts` 的 `buildTools`（`shelfRows` / `sourceRows` 派生 enum 与描述）+ `tools/render.ts` 的纯 render | 业务判据、缺键投影、书架字段集 |
+| 工具暴露档（always / on-demand / off）与内嵌 skill 打标 | `tools/exposure.ts` 的 `NOVEL_TOOL_SKILL` / `installExposure` / `headerDeclaresNovelTools` + `config.ts` 的 `AGENT_TOOLS_MODES` / `agentTools`；注册形状 `tools/tools.ts` 的 `registerTools` | 工具声明与 render、skills 服务本身、工具执行（`ADR-0130`） |
 | 工具面搜索回执的三条派生（未答话源逐家点名 / 超上限说明 / AI 候选为 0 的配置指引） | `tools/search-value.ts` 的 `failedSources` / `truncationNotice` + `tools/render.ts` 的 `renderSearch` | 轮级计数与分区（`shared/round-summary.ts`）、按书归并、相关性判据、AI 候选数（`services/reading/reading.ts`）、披露三件套的组装（`dshnovel_search` execute） |
 | 加架动作（路径 + body + 成败形状） | `src/client/shelf/shelf-action.ts` 的 `addShelfSeat`（`ShelfSeatInput` / `ShelfAddOutcome`；路径与 body 由 `paramOps.shelfPut.path` + `bodies.shelfAdd` 给） | 回执位置与措辞（各视图；阅读器的成败泳道归 `client/reader/reader-scene.ts`，`ADR-0045`）、加架排队（`client/search/search-landing.ts`）、落架账（`client/shelf/panel-shelf.ts`）、架位真相与字段集 |
 | 规则编译、OOP 求值分发与三段识别（整条规则模式 / 段识别与切分次序 / 空态裁决） | `engine/compiler.ts` 的 `RuleCompiler`；`engine/evaluator.ts` 的 `RuleEvaluator` / `EvaluationSession` / `SegmentRegistry`（兼容门面 `engine/evaluate.ts`）；`engine/mode.ts` 的 `isJsonRule`；`engine/parse.ts` 的 `classifySegment`；`engine/select.ts` 的 `reducePicked` | 组合符语义（`engine/combine.ts`）、服务层的值收口 |
@@ -226,7 +227,7 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 书源导入 / 两方言展平 / 存量收敛 | 第 4 节的 `RULE_FIELD_SPECS`、`rehydrateStoredSource` 行；`ADR-0044`；`services/sources/normalize.ts`、`services/sources/rule-fields.ts` |
 | 请求组装 / 出站 / cookie / 限速 / webview | 第 4 节的 `assembleRequest`、`fetcher`、`CookieJar`、`RateLimiter`、`WebViewRuntime` 行；`ADR-0015`、`ADR-0016`、`ADR-0039`；矩阵 `b-*` 行 |
 | wire / 路由 / 工具面 | 第 2 节；`ADR-0009`、`ADR-0019`；`shared/wire.ts` |
-| 工具声明 / render | 第 4 节的工具声明行与工具面搜索回执行；`tools/tools.ts`、`tools/render.ts`、`tools/search-value.ts`；`tests/tools/render.test.ts` |
+| 工具声明 / render / 暴露档 | 第 4 节的工具声明行、工具面搜索回执行与工具暴露档行；`ADR-0019`、`ADR-0130`；`tools/tools.ts`、`tools/render.ts`、`tools/search-value.ts`、`tools/exposure.ts`；`tests/tools/render.test.ts`、`tests/tools/exposure.test.ts` |
 | 书架 / 存储 / 缓存 / 本地书 | 第 6 节；`ADR-0010`、`ADR-0011`、`ADR-0012`、`ADR-0013`、`ADR-0014`；`services/local/shelf.ts`、`services/cache/storage.ts`、`services/cache/cache.ts`、`services/local/localbooks.ts` |
 | 书架读取面 / 落架账 / 筛选 | 第 4 节的面板期书架投影行；`ADR-0046`；`client/shelf/panel-shelf.ts`、`client/search/search-landing.ts`、`client/shelf/views/ShelfView.tsx`、`client/search/views/SearchView.tsx` |
 | 聚合搜索 / 相关性 / 按书归并 | 第 4 节的 `services/sources/search-face.ts`、`mergePartitioned`、`relevanceOf` 行；`ADR-0032`、`ADR-0033`；矩阵 `d-*` 行 |

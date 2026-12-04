@@ -485,6 +485,10 @@ _唯一实现_: `tools/render.ts` 的纯 render 函数（投影侧）与 `tools/
 一工具一声明、一 action 一行：action 的说明、缺参清单、执行体与纯 render 同住一行；action enum 与工具描述从行派生。render 是模型唯一读到的文案，纯函数可直接喂规范值测。
 _唯一实现_: `tools/tools.ts` 的 `buildTools` + `tools/render.ts`。 _Avoid_: 工具描述、缺键投影。
 
+**工具暴露档（tool exposure）**:
+六个 `dshnovel_` 工具是否进模型工具表、以及何时进：`always` 常驻；`on-demand`（缺省）由内嵌 skill `novel-reading` 触发（模型加载或用户输入 `/novel-reading`，成功后的下一步起可见，resume / fork 由上一份 request header 兜底）；`off` 判据恒 false（工具在注册表里但不声明、不可调用）。活值：配置页下拉改完即生效；`skills` 服务由宿主的依赖注入生命周期自动挂上 / 重挂，缺席时按需档退化为常驻。
+_唯一实现_: `config.ts` 的 `AGENT_TOOLS_MODES` / `agentTools`；`tools/exposure.ts` 的 `installExposure` / `NOVEL_TOOL_SKILL`；注册面 `tools/tools.ts` 的 `registerTools`（`ADR-0130`）。 _Avoid_: 工具开关、懒加载。
+
 **语义覆盖矩阵（legado coverage matrix）**:
 「本插件对 legado 书源格式做到哪一步」的唯一读数口：一行一条 legado 语义，归属只能是 实现 / 环境不适用 / 待拍板 三态（不设「未知」）。
 _唯一实现_: `tests/legado-coverage/matrix.ts`；面 D 键表 `tests/legado-coverage/demand-keys.ts`（解析面普查读它，不进默认门）。 _Avoid_: 兼容性清单、TODO 表。
@@ -508,7 +512,7 @@ _唯一实现_: `api/wire.ts` 的 `fenceDenialOf` 与 `fenceAllowlist`；403 措
 _唯一实现_: `config.ts` 的 `CONFIG_FIELDS` 与 `resolveConfig`。 _Avoid_: DEFAULTS / assertConfig 抄本、在装配处再写一份缺省字面量。
 
 **运行参数（活配置，runtime config）**:
-可在插件页编辑、保存后立即生效的十二项配置；`dataDir` 不在其中（启动期读一次）。
+可在插件页编辑、保存后立即生效的活配置；`dataDir` 与 `apiAllowHosts` 不在其中（启动期读一次）。
 _唯一实现_: `config.ts` 的 `CONFIG_FIELDS` 里标了 `volatile` 的行（类型面即 `VolatileConfigFieldName`）与 `resolveConfig` 的 getter。 _Avoid_: 设置（宿主设置页是另一处）、热更新。
 
 **插件页配置页（plugin config page）**:

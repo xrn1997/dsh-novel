@@ -11,7 +11,9 @@ import { ReadingService } from './services/reading/reading.js'
 import { novelDir } from './services/cache/storage.js'
 import { normalizeSpeechSynthesis } from './services/tts/tts-cordis.js'
 import { NOVEL_API_PREFIX } from './shared/wire.js'
-import { registerTools } from './tools/tools.js'
+import { installExposure } from './tools/exposure.js'
+import type { InstalledExposure } from './tools/exposure.js'
+import { registerTools, type ToolWhen } from './tools/tools.js'
 
 // 配置口径全住 config.js；入口只 re-export 门面符号，cordis 装载期仍从这里取 `Config`（tests/packaging-build.test.ts 钉 dts）。
 export { Config, type NovelConfig, type ResolvedConfig } from './config.js'
@@ -38,7 +40,7 @@ interface WebServerLike {
     handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
   }): () => void
 }
-interface ToolsRuntimeLike { register(tool: unknown): () => void }
+interface ToolsRuntimeLike { register(tool: unknown, options?: { when?: ToolWhen }): () => void }
 interface JobsRuntimeLike extends JobHost {
   /** 准入闸：`start` 要求有已挂载 controller 服务该 owner；非 scoped 上下文挂的 controller 进 global layer，
    *  对所有 owner 有效——所以这句必须由我们挂。 */
@@ -65,25 +67,29 @@ function hostArgs(args: unknown[]): [unknown, ...unknown[]] {
 }
 
 /** `loader/volatile-update` 载荷：宿主给顶层路径段数组，会捕获监听器错误、不中断配置保存。异形载荷只许
- *  留可读痕迹，不许升级成故障；只有顶层单段 `proxyUrl` 才重算代理。最外层兜底吞掉连字符串化都会抛的极端载荷。 */
-function readVolatilePaths(payload: unknown): { text: string; proxyUrl: boolean } {
+ *  留可读痕迹，不许升级成故障；只有顶层单段 `proxyUrl` 才重算代理、`agentTools` 才重估 skill 的在场。
+ *  最外层兜底吞掉连字符串化都会抛的极端载荷。 */
+function readVolatilePaths(payload: unknown): { text: string; proxyUrl: boolean; agentTools: boolean } {
   try {
     const entries = Array.isArray(payload) ? payload : [payload]
     const parts: string[] = []
     let proxyUrl = false
+    let agentTools = false
     for (const entry of entries) {
       if (Array.isArray(entry)) {
         parts.push(entry.join('.'))
         if (entry.length === 1 && entry[0] === 'proxyUrl') proxyUrl = true
+        if (entry.length === 1 && entry[0] === 'agentTools') agentTools = true
       } else {
         const text = String(entry)
         parts.push(text)
         if (text === 'proxyUrl') proxyUrl = true
+        if (text === 'agentTools') agentTools = true
       }
     }
-    return { text: parts.join(', '), proxyUrl }
+    return { text: parts.join(', '), proxyUrl, agentTools }
   } catch {
-    return { text: '(不可读的变更路径)', proxyUrl: false }
+    return { text: '(不可读的变更路径)', proxyUrl: false, agentTools: false }
   }
 }
 
@@ -140,6 +146,8 @@ export function apply(ctx: Context, config?: NovelConfig): void {
     return
   }
   const c = ctx as unknown as NovelContext
+  /** 暴露面句柄：档位热更要重挂 / 摘掉内嵌 skill（工具判据本就读活值，不用重挂）。 */
+  let exposureRef: InstalledExposure | null = null
 
   // 日志 = console + ctx.logger 双腿：ctx.logger 只进 ring buffer 且缺省闸吞 warn/debug，只走它会让 warn 进不了
   // 宿主面、本机 stdout 也暗。console 腿保本机可见性；Error 原样进 stderr 才保住栈形，logger 腿才成形。
@@ -153,7 +161,8 @@ export function apply(ctx: Context, config?: NovelConfig): void {
   // sink 是模块级单点：不能指向已卸载实例的 logger，复位也归组合根这一处。
   ctx.effect(() => () => { setLogSink(console) }, 'dsh-novel: log sink')
 
-  // volatile 热更只留痕、不重建（消费方用时读当前值）；代理需重算一次，因为 fallback 启动期只取一次。
+  // volatile 热更只留痕、不重建（消费方用时读当前值）；代理需重算一次，因为 fallback 启动期只取一次；
+  // AI 工具暴露档还要重估 skill 的在场（工具判据本就逐 step 读活值，不重挂工具）。
   // 日志过 redactProxyUrl：地址可能带 userinfo 密码。
   let proxyFor: (() => string | null) | null = null
   // 载荷照 unknown 收：事件面形状不由本仓钉死，按窄镜像硬吃会把观测变成运行期 throw。
@@ -164,6 +173,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
     const off = events.on('loader/volatile-update', (payload) => {
       const changed = readVolatilePaths(payload)
       log.info(`配置热更: ${changed.text}`)
+      if (changed.agentTools) exposureRef?.sync()
       if (proxyFor !== null && changed.proxyUrl) {
         const next = proxyFor()
         log.info(`出站代理: ${next === null ? '(直连)' : redactProxyUrl(next)}`)
@@ -285,5 +295,12 @@ export function apply(ctx: Context, config?: NovelConfig): void {
     })
   }, 'dsh-novel: /novel-api routes')
 
-  afterReady(ready, (r) => registerTools({ tools: c.tools }, r.service), 'dsh-novel: agent tools')
+  // 暴露面与工具一起在 ready 后装（skill 与六个工具同一批进入会话）。可选的 `skills` 服务交给
+  // `ctx.inject` 的公开生命周期：晚挂 / 卸装 / 换实例时回调自己卸载重跑，不在这里读服务；判据
+  // 逐 step 读活值档位，配置页热切不用重挂（ADR-0130）。
+  afterReady(ready, (r) => {
+    const exposure = installExposure(ctx, () => resolved.agentTools, (...a) => log.warn(...a))
+    exposureRef = exposure
+    return registerTools({ tools: c.tools }, r.service, exposure.when)
+  }, 'dsh-novel: agent tools')
 }

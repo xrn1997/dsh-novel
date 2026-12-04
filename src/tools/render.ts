@@ -30,7 +30,7 @@ export function renderSearch(v: SearchRenderValue): string {
     lines.length === 0 ? '' : `\n${lines.join('\n')}`}`
     + `\nAI 搜索候选 ${v.eligible} 家（本轮跑了 ${v.searched} 家）`
     + (v.eligible === 0
-      ? '\n本轮没有可搜的 AI 搜索源：请到「书源管理」把要用的源标记为 AI 搜索（缺省搜全部已标记的源；sourceIds 只能收窄这个集合）。'
+      ? '\n本轮没有候选源：还没标记 AI 搜索源，或 sourceIds 收窄到空。前者请到「书源管理」勾选「AI」列；后者检查传入的 id。'
       : '')
     + (v.failed.length === 0 ? '' : `\n${v.failed.length} 家未答话：${fails}`)
     + (v.truncated === undefined ? '' : `\n${v.truncated}`)

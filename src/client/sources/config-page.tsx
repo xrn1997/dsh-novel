@@ -82,7 +82,7 @@ function humanMs(n: number, t: Translate): string | null {
 /** 空框与非法值都没有可回读的数——宁缺毋滥：把 `abc` 换算成 `NaN MB` 或把空框换算成
  *  `0 B`，都是拿一个编出来的数盖住真正该被看见的状态。 */
 function readbackOf(spec: FieldSpec, text: string, t: Translate): string | null {
-  if (spec.kind === 'text' || spec.kind === 'count') return null
+  if (spec.kind === 'text' || spec.kind === 'count' || spec.kind === 'choice') return null
   const parsed = parseField(spec, text)
   if (!parsed.ok || parsed.op.op !== 'set' || typeof parsed.op.value !== 'number') return null
   if (spec.kind === 'number') return scale(parsed.op.value)
@@ -111,7 +111,7 @@ function ConfigRow({ spec, field, disabled, span = false, onEdit, onReset }: {
   const rowRef = useRef<HTMLDivElement | null>(null)
   const id = `novel-config-${spec.name}`
   const read = readbackOf(spec, field.text, t)
-  const numeric = spec.kind !== 'text'
+  const numeric = spec.kind !== 'text' && spec.kind !== 'choice'
   const current = numeric && field.text.trim() !== '' ? Number(field.text) : NaN
   const unitKey = current === 1 && spec.unitOneKey !== undefined ? spec.unitOneKey : spec.unitKey
   const presets = spec.presets
@@ -153,21 +153,45 @@ function ConfigRow({ spec, field, disabled, span = false, onEdit, onReset }: {
         {/* 数值位**不用** type=number：浏览器会把认不出的输入静默清成空串，用户看不到自己
             敲错了什么。「认不认得出」归本页的 parseField；值域（min / step）仍由 schema 在
             保存时把关——本页不重判。文本框 + inputMode 让草稿原样可见。 */}
-        <input
-          id={id}
-          className="novel-cfg-input"
-          type="text"
-          // 小数位用 decimal：numeric 键盘在移动端不给小数点，0.8 这类值会没法敲。
-          inputMode={numeric ? (spec.kind === 'number' ? 'decimal' : 'numeric') : undefined}
-          value={field.text}
-          placeholder={spec.placeholderKey === undefined ? undefined : t(spec.placeholderKey)}
-          disabled={disabled}
-          aria-invalid={field.invalid ? 'true' : undefined}
-          // 单位、回读与报错都是这一格的含义：读屏用户看不到框内后缀，也不该只靠 aria-invalid 猜原因。
-          aria-describedby={[`${id}-meaning`, unitKey === undefined ? null : `${id}-unit`, field.invalid ? `${id}-err` : null]
-            .filter(Boolean).join(' ')}
-          onChange={(event) => onEdit(event.target.value)}
-        />
+        {spec.kind === 'choice' ? (
+          <select
+            id={id}
+            className="novel-cfg-select"
+            value={field.text}
+            disabled={disabled}
+            aria-invalid={field.invalid ? 'true' : undefined}
+            aria-describedby={[`${id}-meaning`, field.invalid ? `${id}-err` : null].filter(Boolean).join(' ')}
+            onChange={(event) => onEdit(event.target.value)}
+          >
+            {/* 生效值不在候选里（首读缺席 / 宿主给了未知档）时先把现状摆出来，不静默显示第一项：
+                空串用「未设置」占位，未知值原样显示（那是盘上的事实，不是候选之一）。 */}
+            {(spec.choices ?? []).some((choice) => choice.value === field.text)
+              ? null
+              : (
+                <option value={field.text} disabled>
+                  {field.text === '' ? t('config.choice.unset') : field.text}
+                </option>
+              )}
+            {(spec.choices ?? []).map((choice) =>
+              <option key={choice.value} value={choice.value}>{t(choice.labelKey)}</option>)}
+          </select>
+        ) : (
+          <input
+            id={id}
+            className="novel-cfg-input"
+            type="text"
+            // 小数位用 decimal：numeric 键盘在移动端不给小数点，0.8 这类值会没法敲。
+            inputMode={numeric ? (spec.kind === 'number' ? 'decimal' : 'numeric') : undefined}
+            value={field.text}
+            placeholder={spec.placeholderKey === undefined ? undefined : t(spec.placeholderKey)}
+            disabled={disabled}
+            aria-invalid={field.invalid ? 'true' : undefined}
+            // 单位、回读与报错都是这一格的含义：读屏用户看不到框内后缀，也不该只靠 aria-invalid 猜原因。
+            aria-describedby={[`${id}-meaning`, unitKey === undefined ? null : `${id}-unit`, field.invalid ? `${id}-err` : null]
+              .filter(Boolean).join(' ')}
+            onChange={(event) => onEdit(event.target.value)}
+          />
+        )}
         {unitKey === undefined
           ? null
           : <span className="novel-cfg-unit" id={`${id}-unit`} data-novel-cfg-unit={spec.name}>{t(unitKey)}</span>}
@@ -386,6 +410,8 @@ export function NovelConfigPageView({
                 ref={filterRef}
                 className="novel-cfg-searchinput"
                 value={index.query}
+                // 占位符不是可访问名：枚举位（select）同样是 combobox，按名字区分这两个框。
+                aria-label={t('config.filter.aria')}
                 placeholder={t('config.filter.placeholder')}
                 // 标准 combobox 三件套：输入框是组合框本体，弹出层是 listbox，
                 // 键盘高亮靠 aria-activedescendant 而不是把 DOM 焦点搬进选项。
@@ -396,7 +422,6 @@ export function NovelConfigPageView({
                 {...(index.resultsOpen && index.q !== '' && index.activeOptionId !== undefined
                   ? { 'aria-activedescendant': index.activeOptionId }
                   : {})}
-                aria-label={t('config.filter.placeholder')}
                 onChange={(event) => { index.search(event.target.value) }}
                 onFocus={index.focusSearch}
                 onKeyDown={index.onFilterKey}

@@ -35,7 +35,8 @@ describe('renderSearch（工具面搜索文案）', () => {
     const empty = renderSearch({ books: [], failed: [], searched: 0, eligible: 0, answered: 0, filtered: 0 })
     expect(empty).toContain('0 本（跑了 0 家、答话 0 家、滤去 0 条不相关）：')
     expect(empty).toContain('AI 搜索候选 0 家（本轮跑了 0 家）')
-    expect(empty).toContain('本轮没有可搜的 AI 搜索源')
+    expect(empty).toContain('本轮没有候选源')
+    expect(empty).toContain('sourceIds 收窄到空')
     const wide = renderSearch({
       books: [{
         title: '甲', sourceCount: 1,

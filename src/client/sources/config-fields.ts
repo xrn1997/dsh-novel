@@ -6,7 +6,13 @@ import type { SettingsPathOp } from './config-settings.js'
 export type FieldName = VolatileConfigFieldName
 
 /** 换算口径决定字段行长什么样，故与字段清单同处一表。`number` = 非负小数位（语速 / 音量）。 */
-type Kind = 'ms' | 'bytes' | 'count' | 'number' | 'text'
+type Kind = 'ms' | 'bytes' | 'count' | 'number' | 'text' | 'choice'
+
+/** 枚举位的候选：值是写进配置的原始串，文案走字典（可见文案不出 `src/client/copy/**`）。 */
+export interface ChoiceOption {
+  readonly value: string
+  readonly labelKey: CopyKey
+}
 
 export interface FieldSpec {
   name: FieldName
@@ -19,6 +25,8 @@ export interface FieldSpec {
   /** 「这个数管什么、调到哪会坏」——原 hint 只报了单位，没报后果。 */
   meaningKey: CopyKey
   presets?: readonly { label: string; value: number }[]
+  /** choice 位的候选（顺序即下拉顺序）；其余 kind 不填。 */
+  choices?: readonly ChoiceOption[]
   placeholderKey?: CopyKey
   invalidKey: CopyKey
 }
@@ -63,6 +71,17 @@ export const FIELDS: Record<FieldName, FieldSpec> = {
     presets: [{ label: '20 MB', value: 20 * MB }, { label: '50 MB', value: 50 * MB },
       { label: '100 MB', value: 100 * MB }, { label: '200 MB', value: 200 * MB }],
     invalidKey: 'config.invalid.number',
+  },
+  agentTools: {
+    name: 'agentTools', labelKey: 'config.field.agentTools.label', kind: 'choice',
+    meaningKey: 'config.field.agentTools.meaning',
+    // 值与 `config.ts` 的 AGENT_TOOLS_MODES 一一对应（消费面在 Node 半，浏览器半不 import 它）。
+    choices: [
+      { value: 'always', labelKey: 'config.field.agentTools.always' },
+      { value: 'on-demand', labelKey: 'config.field.agentTools.on-demand' },
+      { value: 'off', labelKey: 'config.field.agentTools.off' },
+    ],
+    invalidKey: 'config.invalid.choice',
   },
   proxyUrl: {
     name: 'proxyUrl', labelKey: 'config.field.proxyUrl.label', kind: 'text',
@@ -119,6 +138,10 @@ type Parsed =
  */
 export function parseField(spec: FieldSpec, text: string): Parsed {
   const trimmed = text.trim()
+  if (spec.kind === 'choice') {
+    if (!(spec.choices ?? []).some((choice) => choice.value === trimmed)) return { ok: false }
+    return { ok: true, op: { op: 'set', path: [spec.name], value: trimmed } }
+  }
   if (spec.kind === 'text') {
     if (trimmed === '') return { ok: true, op: { op: 'unset', path: [spec.name] } }
     // 代理位只挡「连形状都不像」的输入（含空白）；完整形状归 schema，宿主拒绝时如实显示。

@@ -136,6 +136,13 @@ export const CONFIG_PAGE_CSS = `
 }
 .novel-cfg-input::placeholder { color: var(--novel-text-3); }
 .novel-cfg-input[aria-invalid='true'] { color: var(--novel-err); }
+/* 枚举位：下拉复用同一格的版式，保留浏览器原生箭头（自绘箭头要多一套焦点/禁用态）。 */
+.novel-cfg-select {
+  flex: 1 1 auto; min-width: 0; padding: 0; border: none; outline: none; background: none;
+  font: inherit; font-size: var(--novel-fs-base); color: var(--novel-text); cursor: pointer;
+}
+.novel-cfg-select[aria-invalid='true'] { color: var(--novel-err); }
+.novel-cfg-select:disabled { cursor: default; opacity: .6; }
 .novel-cfg-unit { flex: none; font-size: var(--novel-fs-xs); color: var(--novel-text-3); }
 .novel-cfg-hint, .novel-cfg-read { flex: none; font-size: var(--novel-fs-xs); color: var(--novel-brand-strong); white-space: nowrap; }
 .novel-cfg-preset {
