@@ -2,7 +2,6 @@ import type { Page } from '../bridge.js'
 import type { CookieJar } from '../http/cookies.js'
 import { FetchError } from '../http/errors.js'
 import { decodeBody, fetchTextPage, headerOf, overlayHeaders, splitUserAgent } from '../http/fetcher.js'
-import { firstValue } from '../bridge.js'
 import type { FetchedPage, Fetcher, FetchInit } from '../http/fetcher.js'
 import { applyLoginCheck, loginCheckOf } from './login-check.js'
 import { parseConcurrentRate, RateLimiter } from '../http/rate-limit.js'
@@ -248,8 +247,10 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
       requestUrl: plan.url,
       requestHeaders: live,
     })
-    // 完成值不是串（Miss/空）→ 保留原地址：`?.toString()?.let` 的宿主口径只认「给了新串」。
-    const nextUrl = firstValue(outcome.value, 'rule')
+    // 完成值只认**字符串标量**（本仓 `value` 态）：列表/节点/正则行不是「给了新 URL」，按未给处理。
+    // 不用 `firstValue`——它是给普通取值面的投影，会把 list join 成换行串（URL 位口径是 `firstUrlValue`，本处更窄：
+    // 只收串）。Miss 与空串同样保留原地址：`?.toString()?.let` 的宿主口径只认「给了非空新串」。
+    const nextUrl = outcome.value.kind === 'value' ? outcome.value.text : null
     const url = nextUrl === null || nextUrl === '' ? plan.url : nextUrl
     return { plan: { ...plan, url, headers: {} }, baseHeaders: live }
   }

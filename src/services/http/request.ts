@@ -26,7 +26,7 @@ export interface RequestOption {
 /** 请求计划：模板 + 变量 + baseUrl 的**唯一**可执行形态。选项语义只在 assembleRequest 解释一遍，别处不再写副本。 */
 export interface RequestPlan {
   url: string
-  /** 插值后、绝对化前的规则 URL（供 `loginCheckJs` 的 `java.ruleUrl` 读取） */
+  /** 插值并按请求 charset 编码（GET query 可能已重编码）后、绝对化前的规则 URL（供 `loginCheckJs` 的 `java.ruleUrl` 读取） */
   ruleUrl?: string
   /** 三态：GET（缺省）/ POST（带 body）/ HEAD（只看响应头、不带 body） */
   method: 'GET' | 'POST' | 'HEAD'
@@ -57,9 +57,14 @@ export function parseUrlOption(template: string): { urlPart: string; option: Req
   return { urlPart, option }
 }
 
-/** 选项 JSON 的宽松引号解析归 `normalize.parseObjectJson` 单点。本插件实现的 URL 选项键集（书源格式更大）导出给严格消费面
- *  （朗读引擎请求求值）判「链认不出的键」——书源面按「留痕后忽略」，朗读面不能：method/body 被静默丢掉就是发错请求。 */
+/** 选项 JSON 的宽松引号解析归 `normalize.parseObjectJson` 单点。本插件实现的 URL 选项键集（书源格式更大）——
+ *  书源面按「留痕后忽略未实现键」。**严格消费面不能直接用这一份**：`js` 钩子的执行点只在书源请求缝，
+ *  别的链（朗读引擎）认了它也只会丢掉，见 `STRICT_OPTION_KEYS`。 */
 export const KNOWN_OPTION_KEYS: readonly string[] = ['method', 'body', 'charset', 'headers', 'retry', 'webView', 'webJs', 'js']
+
+/** 严格消费面（不跑 `SourceRequest` 出站缝的请求链，现为朗读引擎）可接受的键集：`js` 去掉——它会在书源链上
+ *  改 URL/头，对不执行它的链就是「静默发错请求」，必须继续当未实现键拒收。 */
+export const STRICT_OPTION_KEYS: readonly string[] = KNOWN_OPTION_KEYS.filter((k) => k !== 'js')
 
 function parseOptionJson(text: string): RequestOption | undefined {
   const obj = parseObjectJson(text)

@@ -7,7 +7,7 @@ import { TtsSynthesisError } from '../http/errors.js'
 import type { Fetcher } from '../http/fetcher.js'
 import { headerOf, overlayHeaders } from '../http/fetcher.js'
 import { parseObjectJson, stringTableOf } from '../sources/normalize.js'
-import { assembleRequest, KNOWN_OPTION_KEYS, parseUrlOption } from '../http/request.js'
+import { assembleRequest, STRICT_OPTION_KEYS, parseUrlOption } from '../http/request.js'
 import type { RequestPlan } from '../http/request.js'
 import { createSourceEval } from '../sources/source-eval.js'
 import type { EvalSource, SourceEval } from '../sources/source-eval.js'
@@ -86,7 +86,7 @@ function checkedOptionText(template: string, evaluated = false): string | null {
   if (obj === undefined) {
     throw reject('朗读引擎 url 的选项不是合法 JSON 对象（不按「无选项」猜）')
   }
-  const unknown = Object.keys(obj).filter((k) => !KNOWN_OPTION_KEYS.includes(k))
+  const unknown = Object.keys(obj).filter((k) => !STRICT_OPTION_KEYS.includes(k))
   if (unknown.length > 0) {
     throw reject(`朗读引擎 url 选项含本链未实现的键：${unknown.join('、')}`)
   }

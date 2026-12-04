@@ -789,9 +789,15 @@ describe('JSONPath 列表进 JS 的 ArrayList 面（result 是数组，toArray/s
     expect(await runJs('var o=[]; result.forEach(function(x){o.push(x.name)}); o.join(",") + "|" + result[1].name + "|" + result.concat([{name:"丙"}]).length'))
       .toBe('甲,乙|乙|3')
   })
-  it('String(result) 保持旧口径（换行 join）：拿列表当串的脚本不回归', async () => {
-    expect(await runJs('String(result).split("\\n").length + "|" + JSON.stringify(result.get(0))'))
-      .toBe('2|{"id":11,"name":"甲"}')
+  it('String(result) 保持旧口径（JSON 文本逐行 join）；数组形态不再带串方法', async () => {
+    // 旧口径就是 result 为「逐项 JSON 文本换行 join」的串：String(result) 逐字节相等才算不回归
+    // （只数行数任何多行串都过，钉不住）。
+    // 注：`String(result)` 单独作为完成值会被「list 上游 + 含换行串 → 拆回 list」的既有规则拆开（刻意保留），
+    // 所以这里用 split/join 钉逐行字节内容，而不是拿 String(result) 本身当断言对象。
+    expect(await runJs('String(result).split("\\n").join("¦")')).toBe('{"id":11,"name":"甲"}¦{"id":22,"name":"乙"}')
+    expect(await runJs('JSON.stringify(result.get(0))')).toBe('{"id":11,"name":"甲"}')
+    // 列表形态是数组：String.prototype 方法不再挂在 result 上（取值用途的串仍带，见上一节）
+    expect(await runJs('typeof result.replace + "|" + Array.isArray(result)')).toBe('undefined|true')
   })
   it('取值用途的列表仍是串（保持既有取值口径，不把标量链包成数组）', async () => {
     expect(await runJs('typeof result + "|" + typeof result.toArray', 'value')).toBe('string|undefined')
@@ -1246,18 +1252,26 @@ describe('host object 形状（Response/Map/Element/UUID）', () => {
   })
 
   it('URL 选项 js 钩子绑定：java.url 是当前地址、java.headerMap 的 put/remove 落回宿主写口', async () => {
-    const sink: Record<string, string> = { 'X-Init': '1', Referer: 'r' }
+    const sink: Record<string, string> = { 'X-Init': '1', referer: 'r' }
     const v = await run(
       'var seen = java.url;'
       + 'var init = java.headerMap.get("X-Init");'
-      + 'java.headerMap.put("Cookie", "is_human=ok");'
-      + 'java.headerMap.remove("Referer");'
-      + 'return seen + "|" + init + "|" + java.headerMap.get("Cookie") + "|" + java.headerMap.containsKey("Referer")',
+      + 'var fresh = java.headerMap.put("Cookie", "is_human=ok");'
+      + 'var replaced = java.headerMap.put("Referer", "https://ref/");'
+      + 'var beforeRemove = java.headerMap.get("referer");'
+      + 'java.headerMap.remove("RERERER");'
+      + 'return [seen, init, fresh === null, replaced, beforeRemove === null,'
+      + ' java.headerMap.get("Referer"), java.headerMap.containsKey("referer")].join("|")',
       hostOf(), ctxOf({ requestUrl: 'https://a.com/x?p=1', requestHeaders: sink }),
     )
-    expect(v.value).toEqual({ kind: 'value', text: 'https://a.com/x?p=1|1|is_human=ok|false' })
+    // put 返回 Java Map 的**旧值**（新键 null）；put('Referer') 摘掉镜像里的 referer 旧拼写，
+    // remove 同一条大小写不敏感口径。返回值轨迹是「末尾副作用调用不冒充 URL」的另一半。
+    expect(v.value).toEqual({
+      kind: 'value',
+      text: 'https://a.com/x?p=1|1|true|r|true|https://ref/|false',
+    })
     // 沙箱改动经 __hmap.put/remove 又回到宿主那张表（出站合并只认宿主侧这张）
-    expect(sink).toEqual({ 'X-Init': '1', Cookie: 'is_human=ok' })
+    expect(sink).toEqual({ 'X-Init': '1', Cookie: 'is_human=ok', Referer: 'https://ref/' })
   })
 
   it('普通求值里 java.url 不给编造值（不是钩子上下文就没有这个绑定）', async () => {

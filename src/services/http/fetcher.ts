@@ -59,7 +59,7 @@ export interface FetchInit {
   webJs?: string
   /** 非 2xx 也返回页面（源请求缝给 loginCheck 看 403/503 正文，或 JS bookList 自行处理 404 正文；未替换/无结果时由调用方补抛） */
   allowError?: boolean
-  /** 本次请求的规则 URL（插值后、绝对化前；供 loginCheckJs 读取 `java.ruleUrl`）。 */
+  /** 本次请求的规则 URL（插值并按请求 charset 编码后、绝对化前；GET query 可能已重编码。供 loginCheckJs 读取 `java.ruleUrl`）。 */
   ruleUrl?: string
   /** 本次检索/浏览链路共享的变量表（透传给 loginCheckJs 写 `java.put`）。 */
   vars?: Record<string, string>

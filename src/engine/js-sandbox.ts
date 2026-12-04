@@ -32,7 +32,7 @@ export interface JsHost {
   resultLive?: { docHtml: string; path: number[]; html: string }
   /** 上一段结果所在的路径：list → 元素集合（forEach/length/下标），value → 仍是字符串对象 */
   resultCtx?: 'list' | 'value'
-  /** list 用途下的**逐项原文**（JSONPath / 正则列表）：沙箱把 result 绑成带 ArrayList 助手的数组，
+  /** list 用途下的**逐项原文**（JSONPath 列表）：沙箱把 result 绑成带 ArrayList 助手的数组，
    *  `String(result)` 仍是换行 join 的旧口径（不回归）。缺省 = 无这一态。 */
   resultItems?: string[]
   baseUrl: string
@@ -44,6 +44,13 @@ export interface JsHost {
   header?: string
   console?: { log: (...a: unknown[]) => void; error: (...a: unknown[]) => void }
 }
+
+/**
+ * URL 选项 js 钩子的请求头表内部桥 op 名册（**唯一登记点**）：沙箱侧 materialize 的 put/remove 与宿主侧
+ * makeHostCall 分派共用这两个名字。不进 `JAVA_PROTOCOL`——它不是 java.* 面，而是与 `__elem.*` / `__pkg.*`
+ * 同族的内部桥；散成两处字面量会让改名只改一边、脚本写头静默丢失。
+ */
+export const HMAP_OPS = { put: '__hmap.put', remove: '__hmap.remove' } as const
 
 /** 脚本形态缺省的唯一主人：`scriptForm` 未给即按脚本形态跑（完成值即结果，见 `EvalJsOptions`）。 */
 const DEFAULT_SCRIPT_FORM = true
@@ -239,16 +246,28 @@ const BOOTSTRAP = `;(function (g) {
       // URL 选项 js 的 java.headerMap：put/remove 必须落回宿主侧（沙箱里的 entries 只是本地镜像），
       // 否则脚本改了头、真正出站看不到。写口是 __hmap.*（与 __elem./__pkg. 同族内部桥，不进协议表）。
       if (v.liveHeaderMap === true) {
+        // 与宿主侧合并同一条大小写不敏感口径：HTTP 头名不分大小写，镜像里不许并存 Cookie/cookie 两格。
+        var sameKeys = function (k) {
+          var out = []
+          for (var ek in entries) if (ek.toLowerCase() === k.toLowerCase()) out.push(ek)
+          return out
+        }
+        // Java Map.put 语义：返回**旧值**（新键为 null），不返回新值——源脚本常把副作用调用写在末尾，
+        // 返回新值会让「末尾 put」冒充 URL 完成值。
         m.put = function (k, val) {
           k = String(k); val = String(val)
+          var old = null
+          var same = sameKeys(k)
+          for (var i = 0; i < same.length; i++) { if (old === null) old = entries[same[i]]; delete entries[same[i]] }
           entries[k] = val
-          callHost('__hmap.put', ser([k, val]))
-          return val
+          callHost(${JSON.stringify(HMAP_OPS.put)}, ser([k, val]))
+          return old
         }
         m.remove = function (k) {
           k = String(k)
-          delete entries[k]
-          callHost('__hmap.remove', ser([k]))
+          var same = sameKeys(k)
+          for (var i = 0; i < same.length; i++) delete entries[same[i]]
+          callHost(${JSON.stringify(HMAP_OPS.remove)}, ser([k]))
         }
       }
       return new Proxy(m, {
@@ -543,7 +562,15 @@ ${asyncMountSource()}
               size: function () { return items.length },
               get: function (i) { return items[i] },
               isEmpty: function () { return items.length === 0 },
-              toString: function () { return items.join('\\n') },
+              // 旧口径是「JSON 文本逐行 join」：对象项回 JSON.stringify（不是 [object Object]），
+              // 字符串项原样。测试面钉住完整串，别只数行数。
+              toString: function () {
+                var parts = []
+                for (var i = 0; i < items.length; i++) {
+                  parts.push(typeof items[i] === 'string' ? items[i] : JSON.stringify(items[i]))
+                }
+                return parts.join('\\n')
+              },
             }
             for (var k in helpers) Object.defineProperty(items, k, { value: helpers[k], enumerable: false, writable: true })
             return items
@@ -1126,7 +1153,7 @@ function makeHostCall(
     }
     // URL 选项 js 的 java.headerMap 写口：结果直接落 EvalContext.requestHeaders（钩子跑完后由
     // SourceRequest 合并回请求计划）。与 __elem./__pkg. 同族内部桥：不是 java.* 面，不进协议表。
-    if (name === '__hmap.put' || name === '__hmap.remove') {
+    if (name === HMAP_OPS.put || name === HMAP_OPS.remove) {
       const parsed: unknown = JSON.parse(argsJson)
       const args: unknown[] = Array.isArray(parsed) ? parsed : []
       const sink = deps.ctx.requestHeaders
@@ -1134,7 +1161,7 @@ function makeHostCall(
       if (sink !== undefined && key !== '') {
         // 大小写不敏感地归并：put 先摘同义键再落新拼写，remove 摘掉所有同义拼写（HTTP 头语义）。
         for (const k of Object.keys(sink)) if (k.toLowerCase() === key.toLowerCase()) Reflect.deleteProperty(sink, k)
-        if (name === '__hmap.put') sink[key] = textOf(args[1])
+        if (name === HMAP_OPS.put) sink[key] = textOf(args[1])
       }
       return 'null'
     }

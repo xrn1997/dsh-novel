@@ -43,7 +43,8 @@ export interface EvalContext {
   /** 变量链的 **source 层**（跨门面调用、按源隔离；由沙箱从 `SourceSession` 接线）。读序
    *  vars→chapter→book→ruleData→source，每级空串继续下找。 */
   sourceVar?: (key: string) => string | undefined
-  /** 当前请求规则 URL（插值后、绝对化前的规则串，供 `loginCheckJs` 的 `java.ruleUrl` 读取）。 */
+  /** 当前请求规则 URL（插值并按请求 charset 编码后、绝对化前的规则串；GET query 可能已按 charset 重编码。
+   *  供 `loginCheckJs` 的 `java.ruleUrl` 读取）。 */
   ruleUrl?: string
   /** `url,{…,"js":"…"}` 请求前钩子执行时的当前请求地址（脚本侧 `java.url`）。**只在钩子上下文给**——
    *  普通规则求值不给，脚本读到 undefined 是真话而不是编一个近似地址。 */

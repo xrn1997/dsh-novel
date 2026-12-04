@@ -152,6 +152,14 @@ describe('planTtsRequest：URL 规则求值', () => {
     expect(err.message).toContain('bodyJs')
   })
 
+  it('URL 选项 js（书源请求缝的钩子）→ 朗读链未实现，解析期拒收（不许静默丢掉改 URL/头的脚本）', async () => {
+    const engine: HttpTtsEngine = {
+      id: 'e5b2', name: 'js 钩子', url: 'http://x.test/tts,{"js":"java.headerMap.put(\'A\',\'b\')"}',
+    }
+    const err = unsupportedOf(await rejectionOf(() => planTtsRequest(engine, { text: 'x', rate: 1 }, deps)))
+    expect(err.message).toContain('js')
+  })
+
   it('URL 选项要求真浏览器（webView/webJs）→ UnsupportedRuleError（本请求面只有 HTTP）', async () => {
     const engine: HttpTtsEngine = {
       id: 'e5c', name: 'webView', url: 'http://x.test/tts,{"webView":true}',

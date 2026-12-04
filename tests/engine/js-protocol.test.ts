@@ -43,7 +43,7 @@ export type _Put = Assert<Eq<JavaBridge['put'], (key: string, value: unknown) =>
 // 非布尔 = 基内容，第三参布尔 = isUrl 绝对化。**没有「取 URL 后再抓」这条**。
 export type _GetString = Assert<Eq<JavaBridge['getString'], (rule: unknown, arg2?: unknown, isUrl?: unknown) => string>>
 // getElement 与 getElements 同形：整个 Elements 集合（Legado AnalyzeRule.getElement 的 CSS 分支），null 只给 miss。
-export type _GetElement = Assert<Eq<JavaBridge['getElement'], (rule: string) => Array<{ html: string; text: string }> | null>>
+export type _GetElement = Assert<Eq<JavaBridge['getElement'], (rule: string) => Array<{ html: string; text: string }> | { html: string; text: string } | null>>
 export type _SetContent = Assert<Eq<JavaBridge['setContent'], (content: unknown) => void>>
 export type _CookieGet = Assert<Eq<JavaBridge['cookieGet'], (name: string) => string | null>>
 export type _SourceVarPut = Assert<Eq<JavaBridge['sourceVarPut'], (key: string, value: string) => string>>
@@ -200,6 +200,13 @@ describe('invokeJavaMethod 分派（不进 vm 的直测）', () => {
     expect(invokeJavaMethod(empty, 'getElement', ['@css:h2'])).toEqual([])
     const miss = depsOf({ evaluateRef: (): EngineValue => ({ kind: 'miss', detail: 'x' }) })
     expect(invokeJavaMethod(miss, 'getElement', ['@css:h2'])).toBeNull()
+    // JSON / 取值面维持单元素包装（上游 getObject 是单值）：不随节点面改成集合
+    const value = depsOf({ evaluateRef: (): EngineValue => ({ kind: 'value', text: 'V' }) })
+    expect(invokeJavaMethod(value, 'getElement', ['$.x'])).toEqual({ html: 'V', text: 'V' })
+    const list = depsOf({ evaluateRef: (): EngineValue => ({ kind: 'list', items: ['a', 'b'] }) })
+    expect(invokeJavaMethod(list, 'getElement', ['$.x[*]'])).toEqual({ html: 'a', text: 'a' })
+    const matches = depsOf({ evaluateRef: (): EngineValue => ({ kind: 'matches', rows: [['m', 't']] }) })
+    expect(invokeJavaMethod(matches, 'getElement', ['##x##'])).toBeNull()
   })
 
   it('子规则求值把用途交给引擎：显式取值尾 value、裸选择 list；getElements/getElement list', () => {

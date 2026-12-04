@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { must } from '../support/fixture.js'
-import { engineFetchGet, engineFetchPost } from '../../src/services/engine-fetch.js'
+import { engineFetch, engineFetchGet, engineFetchPost } from '../../src/services/engine-fetch.js'
 import type { FetchedPage, Fetcher, FetchInit } from '../../src/services/http/fetcher.js'
 
 /** 抓取姿态的直测面：引擎桥只决定 FetchInit 的政策位（method / noFollow），
@@ -33,6 +33,28 @@ describe('engineFetchPost 的抓取姿态', () => {
       method: 'POST', body: 'a=1', noFollow: true,
       headers: { 'X-Source': '1', 'X-Script': '2' },
     })
+  })
+})
+
+describe('URL 选项 js 在引擎桥的处理（只书源请求缝执行）', () => {
+  it('点名 warn 后按原 URL 发出——认了不执行等于把改 URL/头的脚本静默丢掉', async () => {
+    const seen: string[] = []
+    const warns: string[] = []
+    const orig = console.warn
+    console.warn = (...a: unknown[]) => { warns.push(a.join(' ')) }
+    try {
+      const fetcher: Fetcher = {
+        fetchPage: async (url: string): Promise<FetchedPage> => {
+          seen.push(url)
+          return pageOf(url)
+        },
+      }
+      await engineFetch(fetcher, {})('https://plain.test/x,{"js":"java.url"}')
+    } finally {
+      console.warn = orig
+    }
+    expect(warns.join('\n')).toMatch(/js 钩子/)
+    expect(seen).toEqual(['https://plain.test/x'])
   })
 })
 

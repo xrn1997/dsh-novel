@@ -533,18 +533,20 @@ export const JAVA_PROTOCOL = [
     if (v.kind === 'value') return [{ html: v.text, text: v.text }]
     return []
   }),
-  // java.getElement：宿主口径是 **Elements 集合**（Legado AnalyzeRule.getElement 对 CSS 模式走
-  // getElements 分支，不是取首项）——脚本会 `list[0]`、`.size()`、`.get(i)` 或直接当列表返回
-  // （哔哩轻小说 bookList、爱丽丝书屋 `list[0].match`）。零命中给**空集合**（不是 null）；null 只留给
-  // 上游 Miss（JSON getObject 语义）。非节点产物按条目如实映射，matches（正则行）没有元素形态 → null。
-  method('getElement', { obj: 'java' }, (d) => (rule: string): Array<{ html: string; text: string }> | null => {
-    const v = evalRule(d, subRuleOf(textOf(rule), d.facet, 'list'))
-    if (v.kind === 'miss') return null
-    if (v.kind === 'nodes') return v.nodes.toArray().map((_, i) => ({ html: v.nodes.eq(i).toString(), text: v.nodes.eq(i).text() }))
-    if (v.kind === 'list') return v.items.map((it) => ({ html: it, text: it }))
-    if (v.kind === 'value') return [{ html: v.text, text: v.text }]
-    return null
-  }),
+  // java.getElement：**节点面**（CSS/XPath，宿主走 getElements 分支）给完整 **Elements 集合**——脚本会
+  // `list[0]`、`.size()`、`.get(i)` 或直接当列表返回（哔哩轻小说 bookList、爱丽丝书屋 `list[0].match`）；
+  // 零命中给空集合（不是 null）。JSON/取值面维持单元素包装（宿主 `getObject` 是单值；现库无这类
+  // 调用点，非节点产物按条目映射为单元素）。null 留给上游 Miss；matches（正则行）没有元素形态 → null。
+  method('getElement', { obj: 'java' }, (d) =>
+    (rule: string): Array<{ html: string; text: string }> | { html: string; text: string } | null => {
+      const v = evalRule(d, subRuleOf(textOf(rule), d.facet, 'list'))
+      if (v.kind === 'miss') return null
+      if (v.kind === 'nodes') {
+        return v.nodes.toArray().map((_, i) => ({ html: v.nodes.eq(i).toString(), text: v.nodes.eq(i).text() }))
+      }
+      const text = v.kind === 'list' ? v.items.at(0) : v.kind === 'value' ? v.text : undefined
+      return text === undefined ? null : { html: text, text }
+    }),
   method('setContent', { obj: 'java' }, (d) => (content: unknown): void => {
     // 后续 getString* 以设定内容为基，而非上一段 result
     d.contentBase = content === null || content === undefined ? null : textOf(content)

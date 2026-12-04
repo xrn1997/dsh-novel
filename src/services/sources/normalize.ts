@@ -443,8 +443,9 @@ function normalizeHeader(v: unknown, warnings: NormalizeIssue[]): Record<string,
 }
 
 /**
- * 「对象 JSON」的唯一宽松解析（**头与 URL 选项共用这一份**）：严格 JSON 优先，失败再按单引号交换试一次
- * （`{'a':'b'}` → `{"a":"b"}`），两种都不行或形状不是对象才失败。**只宽在引号形态，不猜结构**。
+ * 「对象 JSON」的唯一宽松解析（**头与 URL 选项共用这一份**）：严格 JSON 优先，失败走词法宽松
+ * （单引号含内部双引号与换行、无引号键名、无引号裸值），两种都不行或形状不是对象才失败。**不猜结构**：
+ * 缺逗号/值缺失/引号截断等真语法错仍返回 undefined，宽松只落在引号与裸值这两个词法面上。
  * 为什么必须单点：头 JSON 必须两段解析（矩阵行 `b-header-js` / `b-header-static`），只做一步 `JSON.parse`
  * 会静默丢掉单引号头；`request.ts` 的选项 JSON 与头必须共用这一解析口。
  */
