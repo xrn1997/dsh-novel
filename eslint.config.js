@@ -31,7 +31,7 @@ const flatGlobals = (set) => Object.fromEntries(
  * 加大括号，改完可观察行为不变）。
  */
 export default tseslint.config(
-  { ignores: ['lib/**', 'node_modules/**', '.qoder/**', '.task-scratch/**', '.superpowers/**', 'docs/**'] },
+  { ignores: ['lib/**', 'node_modules/**', '.qoder/**', '.task-scratch/**', '.superpowers/**', '.worktrees/**', 'docs/**'] },
 
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
