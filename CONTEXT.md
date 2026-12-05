@@ -446,6 +446,42 @@ _唯一实现_: `client/tts/follow-controller.ts` 的 `classifyFollow` / `Follow
 宿主 `shell.overlay` 常驻层上的两个完整听书浮窗形态：缺省是身份胶囊（进度环 + 书名 + 段号 + 章内进度细线），展开是能读整段的边栏。位置与尺寸自由：现场记块中心与展开态宽高，松手时离可达区边够近的边才贴齐（可达区 = 视口减窗控带，见「窗控带与安全顶」），尺寸呈现时夹取不回写（`ADR-0100` / `ADR-0080`）。落位样式与 `side` / `flush` 由 `miniBarLayout` 一次给全；没有半隐或抽屉形态。在场判据 = 会话在 ∧ 阅读器在场书键集合里没有会话本书。
 _唯一实现_: `client/tts/TtsMiniBar.tsx` 的 `TtsMiniBar`；展开面 `client/tts/TtsMiniPanel.tsx` 的 `TtsMiniPanel`；现场 `client/tts/mini-bar-state.ts` 的 `miniBarStore` / `miniBarLayout` / `miniBarCenterOf` / `resolvedMiniBarSize` / `setMiniBarCenter` / `snapMiniBarToEdge` / `setMiniBarSize`；共享设置行 `client/tts/TtsSettings.tsx` 的 `TtsSettingsRows`。 _Avoid_: 阅读器听书条、状态泳道、半隐 / 抽屉形态。
 
+**能力分档（capability tier）**:
+朗读源按**可读能力位**分成的三档：T0 只做单声整段（内置端点、`browser:local` 固定在此档）；T1 有同语种至少两枚音色（HTTP 源还要求模板真读音色），可切角色块；T2 在 T1 之上还收语气指令（自由文本或枚举）。分档只看能力位、不看引擎标识；档位与能力指纹进章计划键，能力位一变旧计划自然失效。高亮与播放解耦——三档共用同一条 `[data-pidx]` 段落高亮，播放分片不写第二套 DOM 标记。
+_唯一实现_: `services/tts/profile.ts` 的 `profileOf` / `profileFingerprintOf`（入参 `ProfileInput`）；预置画像与同语音色计数 `services/tts/voice-presets.ts` 的 `lookupVoicePreset` / `inferVoiceLanguage` / `countVoicesForLanguage`。 _Avoid_: 引擎等级、按引擎名硬编码档位。
+
+**跨源书身份（book identity）**:
+同一本书在多个源之间的共同主语：归一书名 + 归一作者（作者缺席 / 占位则不构成身份），Node 侧算 SHA-256 得 `identityKey`。强身份跨源共用一条角色图谱，架位仍以 `bookKey` 认、各记各的阅读与听书进度；弱身份给 `key: null`，按架位的局部哈希建账，宁可不合并也不把同名不同书或佚名书焊在一起。删书只在剩余书架没有任何条目指向同一 `storageKey` 时清图谱与计划。
+_唯一实现_: `shared/book-identity.ts` 的 `normalizeBookIdentityParts` / `isPlaceholderAuthor` / `BOOK_IDENTITY_SCHEMA_VERSION`；Node 侧哈希 `services/tts/book-identity.ts` 的 `identityOf`；落盘键 `services/tts/graph/book-graph-store.ts` 的 `storageKeyOf`；删书清理 `services/reading/reading.ts` 的 `cleanupRemovedBookStorage`。 _Avoid_: 只按书名合并、拿书源 id 当身份。
+
+**角色块片段（plan fragment）**:
+章计划里可单独合成的最小朗读片：一段可切成旁白、对白与内心独白混合的多片，每片带稳定 `id`、所属段号 `paragraphIndex`、字数偏移、说话人、情绪标签、语气指令与前后停顿；T0 计划每段只有一片整段旁白，T1 / T2 才切角色块。片段只服务播放排期，不写进正文 DOM；高亮仍按段。
+_唯一实现_: 规划 `services/tts/planner/chapter-planner.ts` 的 `planChapter` 与 `services/tts/planner/types.ts` 的 `PlanFragmentDraft` / `ChapterPlanDraft`；排期消费 `client/tts/audio-graph.ts` 的 `FragmentSchedule`。 _Avoid_: 句子、字幕、段内高亮。
+
+**实体约束重放（entity constraint replay）**:
+实体消歧的生效方式：每次 `resolveEntities` 都从零重放并查集，而不是维护增量撤销日志。`global:<名>` 与 `ch<章号>:<名>` 命名空间隔离，只有显式 `alias` 才合并；用户约束优先级高于导演（顾问权）与规则，`speaker-override` 可精确钉到片段。重放保证删掉一条约束后连通分量与说话人映射 100% 回到撤销前。
+_唯一实现_: `services/tts/graph/entity-resolver.ts` 的 `resolveEntities` / `namespaceKeyOf`；约束形状 `services/tts/planner/types.ts` 的 `EntityConstraint`；归因入口 `services/tts/planner/constraints.ts` 的 `attributeSpeakers`。 _Avoid_: 撤销日志、增量图谱、按字符串自动合并同名角色。
+
+**单片降级半径（single-fragment fallback）**:
+一条分片因角色音色 / 语气指令被上游拒收时，后果只落在这一片：剥掉角色参数、退回旁白缺省音色重试一次，回执带 `degraded`，界面留黄标；鉴权、额度、断网与 5xx 不降级，降级重试也不记一次连败——坏的是这一片的参数，不是整条源。它是「失败半径 = 判据主语」在听书里的那一格。
+_唯一实现_: `services/tts/tts.ts` 的 `TtsService.synthesize` / `isDegradableSynthesisError` / `canDegrade`；回执形状 `shared/wire.ts` 的 `TtsDegradedReceipt`；连败阈值 `client/tts/listen-session.ts` 的 `TTS_MAX_CONSECUTIVE_FAILURES`。 _Avoid_: 把单片失败算整源不可用、整本停播、静默换回旁白不留痕。
+
+**异步章节导演（async chapter director）**:
+默认关闭的可选后台复核：只把当前章低置信度片段截到上限送宿主 `llm` 服务，超时即中止；回执要过白名单并核对计划版本与片段快照才写回。规则计划先返回、首句起播不等模型；导演失败、坏 JSON、宿主没有 `llm` 服务都 100% 退回规则版，用户约束仍压过导演。三格活配置是开关、单次超时与单批片段上限。
+_唯一实现_: `services/tts/director/director-plugin.ts` 的 `ChapterDirectorPlugin` / `DEFAULT_TTS_DIRECTOR_ENABLED` / `DEFAULT_TTS_DIRECTOR_TIMEOUT_MS` / `DEFAULT_TTS_DIRECTOR_MAX_FRAGMENTS`；回执解析 `services/tts/director/schema.ts` 的 `parseDirectorResponse`；宿主桥 `services/tts/director/llm-bridge.ts` 的 `normalizeDirectorLlm`。 _Avoid_: 首句同步等模型、导演改时间轴、默认开启外送整章。
+
+**演员表与选角（cast view）**:
+用户可见的角色名册与纠错面：朗读模式、当前朗读改派、角色卡片（别名 / 音色锁 / 试听）与可撤销的约束账。选角按静态画像、主角保护与最近 6 条对白的滑窗分配音色；池不够时显式报碰撞预算，不假装每个角色都有独立音色。音色锁按引擎分开存，换引擎不删旧锁；同名章内角色与全局角色按命名空间隔离，只有显式别名才合并。
+_唯一实现_: 界面 `client/tts/TtsCastDrawer.tsx` 的 `TtsCastDrawer`；选角 `services/tts/casting/slot-caster.ts` 的 `SlotCaster` / `ConflictWindowState` / `CAST_WINDOW_SIZE`；相似度匹配 `services/tts/casting/km-matcher.ts` 的 `matchVoicesKm`；写口 `services/reading/reading.ts` 的 `ttsSaveCast` / `ttsSaveCastConstraint`。 _Avoid_: 按登场顺序轮转音色、把碰撞预算藏起来、跨引擎复用一支锁。
+
+**章计划缓存（plan cache）**:
+一章的确定性分片计划：键由身份、章号、正文哈希、能力指纹、图谱版本、模式、引擎、旁白音色与音色池哈希共同决定；内存 LRU 之外可选磁盘投影，删书按 `storageKey` 一并清理。计划是派生缓存——失效只导致重算，不改阅读或听书进度。
+_唯一实现_: `services/tts/plan-store.ts` 的 `PlanStore` / `buildPlanKey` / `TTS_PLANS_DIR`。 _Avoid_: 用「书 + 章」当键、把实体历史写进键、把计划当进度或真相。
+
+**整章有声剧导出（drama export）**:
+离线一次成型的整章音频：按章计划分片、逐片合成、按停顿拼成单个 WAV 并交下载键，带后台进度与取消；它只服务 VoiceDesign 一类没有稳定逐片音色 id 的源，不参与实时播放，逐片即时流式永远不下发提示词。
+_唯一实现_: `services/tts/drama-export.ts` 的 `DramaExporter` / `planDramaSegments` / `assembleDramaAudio` / `buildVoiceDesignPrompt`；界面 `client/tts/TtsDramaExport.tsx` 的 `TtsDramaExport`。 _Avoid_: 把导出提示词发进流式合成、导出当实时播放。
+
 ### 客户端文案
 
 **文案字典（copy dictionary）**:
@@ -508,7 +544,7 @@ _唯一实现_: `api/wire.ts` 的 `fenceDenialOf` 与 `fenceAllowlist`；403 措
 _唯一实现_: `config.ts` 的 `CONFIG_FIELDS` 与 `resolveConfig`。 _Avoid_: DEFAULTS / assertConfig 抄本、在装配处再写一份缺省字面量。
 
 **运行参数（活配置，runtime config）**:
-可在插件页编辑、保存后立即生效的十二项配置；`dataDir` 不在其中（启动期读一次）。
+可在插件页编辑、保存后立即生效的十五项配置；`dataDir` 不在其中（启动期读一次）。
 _唯一实现_: `config.ts` 的 `CONFIG_FIELDS` 里标了 `volatile` 的行（类型面即 `VolatileConfigFieldName`）与 `resolveConfig` 的 getter。 _Avoid_: 设置（宿主设置页是另一处）、热更新。
 
 **插件页配置页（plugin config page）**:

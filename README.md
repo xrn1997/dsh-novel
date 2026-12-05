@@ -74,6 +74,20 @@
 
 引擎源分四类：**内置朗读**开箱即用、只合成中文、没有音色可选；**浏览器本地语音**用设备系统语音直接出声，不走网络合成；**订阅引擎**导入 legado HttpTTS 订阅（粘贴 JSON 或从 URL 拉取），导入回执按条点名坏条，坏条只剪自己；**`dsh-xiaomi-tts`** 只在宿主装有该插件**且已配好供应商**时列出（该插件是独立的第三方插件，装法见 [npm](https://www.npmjs.com/package/dsh-xiaomi-tts)）——装了但没配好时引擎管理里留一行灰显，写明未就绪与原因码，不会让你选到一个每段都失败的口子上。语速与音色按引擎能力分工：能应用服务端语速的源由引擎自己念，念不到的那一截由播放端补，滑杆上写的就是你实际听到的速度；跳段、停止与关页都会让在途合成停下，不再为没人听的内容继续合成。订阅与登录态只留本机：`tts-engines.json` 存订阅，登录态只写不读、导出不带；订阅自带的 `header` 原样保留——若把密钥写进 `header`，导出的 JSON 里就有那把密钥。
 
+朗读能力按源**真实报得出的能力位**分三档，不按引擎品牌硬编码：
+
+| 档位 | 什么样的源 | 能听到什么 |
+| --- | --- | --- |
+| T0 | 内置朗读、浏览器本地语音，以及没有声明足够同语音色的订阅源 | 单声整段；不按角色分音色，也没有语气指令 |
+| T1 | 声明了至少两枚同语音色、且模板真读音色的订阅 HTTP 源；宿主语音服务里只支持多音色的模型 | 按角色分音色（旁白 / 对白 / 内心独白切成角色块），音色可按角色锁定与试听 |
+| T2 | 在 T1 之上还支持语气指令的模型（自由文本或枚举） | 角色音色之外再叠情绪 / 语气指令；枚举型源只发它自己声明的指令 id |
+
+浏览器直出固定 T0：它没有可解码的音频字节，段内换声会吞事件，所以系统语音再多也不进逐片排期；没有稳定同语音色的 VoiceDesign 一类模型同样留在 T0，只在整章有声剧导出里按角色生成声线。T1 / T2 的**演员表与纠错**在听书设置卡内就地打开（还是同一张卡、同一个角落，不新开浮层）：可改派当前句、锁音色、试听、合并别名、逐条撤销已生效的纠错；正在念的句子旁会出现「说话人 · 情绪」胶囊，某一片被上游退回旁白音色时胶囊带黄标。阅读器听书设置卡里还有**导出本章有声剧**：Node 半后台合成整章并给出下载，进度、取消、失败原因与告警（哪一片退回旁白、MP3 为什么省略帧间静音）都逐条上屏。
+
+角色图谱与人工纠错是跨源共享的：同一本（归一书名 + 归一作者）在多个源各有一条架位，但共用一份角色名册、别名与音色锁，阅读 / 听书进度仍各记各的。两份按身份键落的数据在 `dataDir/tts-graph/`（角色图谱与人工纠错）与 `dataDir/tts-plans/`（章计划缓存）：删书时只有书架再没有任何条目指向同一个身份键，才会连带清掉这两处；删掉源上的一条不会误删另一条仍在架的书的图谱。章计划是纯派生数据，删了下次开章自动重建；角色图谱里的人工纠错删了就没了。
+
+**可选章节导演默认关闭**。开启后只把当前章置信度低的几句对白交宿主可选的 `llm` 服务做后台复核，规则版先返回、首句起播不等模型；超时、坏回执或宿主没有 `llm` 服务时 100% 退回规则版。这三格都在插件页的「听书」段。
+
 ### 本地书、AI 与界面
 
 TXT / EPUB 直接进书架，有损导入会留下可回看的「导入说明」（格式与边界见 [本地书格式](#本地书格式txt--epub)）。六个 `dshnovel_` 工具覆盖搜索、读章、目录、书架、书源管理和导入（详见 [AI 助手工具](#ai-助手工具)）；界面中英双语，运行参数在插件页改完即生效。
@@ -131,9 +145,9 @@ dsh plugin --profile <profile> remove @xrn1997/dsh-novel
 
 插件配置位于 profile 的 `cordis.patch.yml` 里该插件行的 `config` 字段（schemastery 校验，全部可选）：
 
-![插件页的运行参数：顶部筛选与分区下拉、两列配对的行、框内回读与预设下拉、底部常驻保存条](docs/screenshots/screenshot-05.png)
+![插件页的运行参数：左侧分区导航、右侧当前分区、框内回读与预设分段、底部常驻保存条](docs/screenshots/screenshot-05.png)
 
-*运行参数：一张卡、一条列表，保存条贴底常驻；每行一条框，单位与人话回读都在框内。*
+*运行参数：左导航选分区，右侧一次只放一屏；每个字段左边是标签与说明，右边是控件区（值 + 人话回读 + 预设档），保存条贴底常驻。*
 
 | 键 | 缺省 | 说明 |
 | --- | --- | --- |
@@ -150,9 +164,12 @@ dsh plugin --profile <profile> remove @xrn1997/dsh-novel
 | `ttsDefaultVolume` | `0.8` | 第一次听一本书时的音量（0–1）；同上 |
 | `ttsCacheMaxBytes` | `134217728`（128MB） | 合成音频缓存上限（字节）；低于 1 MiB 会被拒绝——单段音频就可能超过上限。真遇到时本轮临时超限，刚合成的段不被淘汰，下一轮才按 mtime 清 |
 | `ttsPrefetchParagraphs` | `10` | 播放到本章末尾时提前合成的下一章开头段数；`0` = 不预取下一章，预取失败只影响那一段 |
+| `ttsDirectorEnabled` | `false` | 可选章节导演总开关：开启后只把当前章低置信度对白交宿主可选 `llm` 服务后台复核；默认关闭，不阻塞首句起播 |
+| `ttsDirectorTimeoutMs` | `8000` | 单次后台导演超时（毫秒，2,000–30,000）；到点中止，规则版继续 |
+| `ttsDirectorMaxFragments` | `40` | 单批送审片段上限（1–100）；只截低置信度窗口，避免整章外送 |
 | `apiAllowHosts` | 不追加 | `/novel-api` 同源 fence 的本机 Host 名单追加项，如 `['dsh.local']`；只有用自定义域名（hosts / 内部 DNS）打开宿主面板时才需要。每项只比主机名，端口只做形状校验、不参与匹配（`dsh.local:8080` 也放行 `dsh.local:9999`）。改它需重启；填进去的每个名字都是把 DNS rebinding 防线在那个域名上让掉，只填自己控制的 |
 
-除 `dataDir` 与 `apiAllowHosts` 外，其余 12 项在宿主的「插件」页 → `@xrn1997/dsh-novel` 详情里的「运行参数」中编辑，保存即生效，不重启插件。这一页依赖宿主的设置面（`ctx.remote.settings` 的 `describe` / `mutate`）；设置面缺席时页面不出现，配置仍写 profile 的 `cordis.patch.yml`。`dataDir` 与 `apiAllowHosts` 始终改该文件并重启。
+除 `dataDir` 与 `apiAllowHosts` 外，其余 15 项在宿主的「插件」页 → `@xrn1997/dsh-novel` 详情里的「运行参数」中编辑，保存即生效，不重启插件。这一页依赖宿主的设置面（`ctx.remote.settings` 的 `describe` / `mutate`）；设置面缺席时页面不出现，配置仍写 profile 的 `cordis.patch.yml`。`dataDir` 与 `apiAllowHosts` 始终改该文件并重启。
 
 整数项按整数校验；语速与音量按一位小数档校验（语速 0.5–3、音量 0–1）；`proxyUrl` 只接受 `direct`、空串或 http(s) 地址（裸 `host:port` 按 `http://` 补全）；`apiAllowHosts` 每项只接受 `host` 或 `host:port`，且必须是 URL 解析不改写的主机名。非法值（含 `NaN` / `Infinity`）在插件加载期报错，在配置页保存时同样被拒、页面保留草稿。显式 `null` 按未设置处理、取缺省。
 
@@ -167,7 +184,7 @@ dsh plugin --profile <profile> remove @xrn1997/dsh-novel
 | 搜索与阅读 | `GET /search`、`GET /search/plan`、`POST /search/job`、`GET /search/job-status?since=N`、`GET /search/job-stream?since=N`（SSE，首帧即 baseline）、`POST /search/job-cancel`（保留已搜出的命中）、`GET /book`、`GET /toc`、`GET /navigation`、`GET /chapter`（`?refresh=1` 绕过缓存） |
 | 书城发现面 | `GET /explore/kinds`（按源列分类标题，零网络请求）、`POST /explore/list`（body `{sourceId, kind}`）、`POST /explore/list/more`（续同一轮）、`GET /explore/list/job-status`（全量快照）、`GET /explore/list/job-stream`（SSE） |
 | 书架 | `GET /shelf`、`PUT /shelf/:key`（`title` / `progress` / `listen` / `patch`）、`DELETE /shelf/:key`、`POST /shelf/batch-delete`（本地书连带删副本） |
-| 听书 | `GET /tts/sources`、`POST /tts/synthesize`、`GET /tts/audio?key=…`、`GET /tts/engines`、`POST /tts/engines/import`、`PUT /tts/engines/:id`、`DELETE /tts/engines/:id` |
+| 听书 | `GET /tts/sources`、`POST /tts/synthesize`、`GET /tts/audio?key=…`、`GET /tts/plan`、`GET /tts/cast`、`PUT /tts/cast`、`POST /tts/cast/constraint`、`POST /tts/drama-export`、`GET /tts/drama-export`、`POST /tts/drama-export/cancel`、`GET /tts/drama-export/audio?key=…`、`GET /tts/engines`、`POST /tts/engines/import`、`PUT /tts/engines/:id`、`DELETE /tts/engines/:id` |
 | 导出 | `GET /export`（流式 TXT，`from`/`to` 为 1 基含端区间，缺席 = 全本；响应头 `X-Novel-Total-Chapters` / `X-Novel-Range`；倒置范围 422，连接断开即停止抓取） |
 | 本地书 | `POST /local/import?name=…`、`DELETE /local?id=…`、`GET /local/document?id=&documentId=`、`GET /local/resource?id=&resourceId=`、`GET /local/warnings?id=` |
 
@@ -181,6 +198,9 @@ $DSH_HOME/novel/
 ├── shelf.json     # 书架、阅读进度与听书位置
 ├── tts-engines.json # 朗读引擎订阅（登录态 auth 仅存本机、导出剥除；订阅自带 header 原样保留）
 ├── source-state.json # 脚本可见的按源状态（cookie 垫片 / 变量 / 单串槽 / cache 垫片）
+├── tts-graph/     # 角色图谱与人工纠错（跨源同书共用一条；删书按身份键清理）
+├── tts-plans/     # 章计划缓存（纯派生；删了下次开章重建）
+├── drama-export/  # 整章有声剧导出成品（保留最近 2 份；可删，重导即可）
 ├── cache/         # 目录 / 正文缓存（按 mtime 最旧的近似 LRU；默认上限 200MB）
 │   └── tts/       # 合成音频缓存（按 mtime 最旧的近似 LRU；默认上限 128MB）
 └── local/         # 本地书：TXT 是 <uuid>.txt + <uuid>.json（章节偏移表）
