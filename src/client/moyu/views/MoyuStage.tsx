@@ -99,6 +99,7 @@ import { paragraphSlotOf } from '../../reader/reader-paragraph.js'
 import {
   pauseListening,
   playFromReadingPosition,
+  refreshListenPlan,
   resumeListening,
   setListenRate,
   setListenTimer,
@@ -113,11 +114,15 @@ import {
 } from '../../tts/player.js'
 import type { ListenStartOptions } from '../../tts/player.js'
 import {
-  listenFaceOf, miniSegmentLabel, rateLabel, segmentLabel, timerChoiceLabel,
+  castCapsuleOf, listenFaceOf, miniSegmentLabel, rateLabel, segmentLabel, timerChoiceLabel,
 } from '../../tts/listen-readout.js'
 import { useTimerReadout } from '../../tts/use-timer-readout.js'
 import { SETTINGS_ICON, TtsSettingsNote, TtsSettingsPanel, TtsSettingsRows, cycleRate, nextTimerChoice } from '../../tts/TtsSettings.js'
 import type { TimerChoice, TtsSettingsBinding } from '../../tts/TtsSettings.js'
+import { TtsCastDrawer } from '../../tts/TtsCastDrawer.js'
+import { TtsCastCapsule, activeFragmentOf } from '../../tts/TtsCastCapsule.js'
+import { TtsDramaExport } from '../../tts/TtsDramaExport.js'
+import { engineTierOf } from '../../tts/cast-tier.js'
 import { engineLabelOf, sourceLabel } from '../../tts/engine-rows.js'
 import { panelShelf } from '../../shelf/panel-shelf.js'
 import { classifyFollow } from '../../tts/follow-controller.js'
@@ -1230,6 +1235,8 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   const [trajQuery, setTrajQuery] = useState('')
   const [trajSelected, setTrajSelected] = useState<string | null>(null)
   const [listenPanelOpen, setListenPanelOpen] = useState(false)
+  /** 听书弹层内的视图：控制卡 / 设置 / 演员表——同一张卡切换，ADR-0037 至多一角。 */
+  const [listenSettingsView, setListenSettingsView] = useState<'settings' | 'cast'>('settings')
   const [listenDraft, setListenDraft] = useState<MoyuListenDraft>({})
   const [showToBottom, setShowToBottom] = useState(false)
   const [foldedTurns, setFoldedTurns] = useState<Set<number>>(() => new Set())
@@ -1325,6 +1332,10 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   const listenFace = listenFaceOf(tts)
   const listenTimer = useTimerReadout(tts, t)
   const listenSources = useTtsSources(listenPanelOpen, apiGet, (message: string) => onTtsError(new Error(message)))
+  // 弹层收起即回设置主视图：下一次点开不该还停在上一本书的演员表。
+  useEffect(() => {
+    if (!listenPanelOpen) setListenSettingsView('settings')
+  }, [listenPanelOpen])
   // 工作区会话草稿的服务层：宿主公开面缺席＝选择行隐藏、输入不可用，不炸面板。
   const hostPort = useStore(moyuHostStore).port
   const workspace = useStore(moyuWorkspaceStore)
@@ -1880,7 +1891,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
     else node.parentElement?.scrollIntoView({ block: 'center' })
   }
 
-  /** 听书错误既上报又落 Toast（I18 的 Toast 形态挂真实产者）。 */
+  /** 听书错误既上报又落 Toast（Toast 形态挂真实产者）。 */
   const reportTtsError = (cause: unknown): void => {
     onTtsError(cause)
     setToast(cause instanceof Error ? cause.message : String(cause))
@@ -2103,6 +2114,8 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   const displayedEngineLabel = matchedSource !== null
     ? sourceLabel(t, matchedSource)
     : engineLabelOf(t, displayedEngineId)
+  const moyuCastActiveFragment = listen.showing ? activeFragmentOf(tts) : null
+  const moyuCastCapsule = listen.showing ? castCapsuleOf(tts, t) : null
 
   /* 设置视图铺的是全书章名：引用不稳会让千章书在每个揭示 tick 上重建整批 `<option>`
      （与下面 `chapterFiles` 的「70ms 揭示 tick 不带着千章名重算」同一条理由）。 */
@@ -4585,40 +4598,77 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
         placement="above"
         align="center"
         role="dialog"
-        ariaLabel={listenPanelOpen ? t('tts.settings') : t('reader.moyu.listen.startTitle')}
+        ariaLabel={listenPanelOpen
+          ? (listenSettingsView === 'cast' ? t('tts.cast.drawerTitle') : t('tts.settings'))
+          : t('reader.moyu.listen.startTitle')}
         onClose={() => { setMenu(null); setListenPanelOpen(false) }}
       >
         <div className={`novel-moyu-listen${listenPanelOpen ? ' is-settings' : ''}`}>
           {listenPanelOpen ? (
-            <TtsSettingsPanel label={t('tts.settings')} onClose={() => { setListenPanelOpen(false) }}>
-              <TtsSettingsRows
-                sources={listenSources}
-                surface="bar"
-                {...(listen.showing ? {} : { binding: idleSettingsBinding })}
-              />
-              <div className="novel-tts-group">
-                <div className="novel-tts-actions">
-                  {listen.showing ? (
-                    <>
-                      <button type="button" className="novel-chip" onClick={() => { resumeFollow(); void playFromReadingPosition().catch(reportTtsError) }}>{t('tts.fromReading')}</button>
-                      <button type="button" className="novel-chip" onClick={() => { void skipChapter(-1).catch(reportTtsError) }}>{t('tts.prevChapter')}</button>
-                      <button type="button" className="novel-chip" onClick={() => { void skipChapter(1).catch(reportTtsError) }}>{t('tts.nextChapter')}</button>
-                    </>
-                  ) : (
-                    <>
-                      <button type="button" className="novel-moyu-listen-inline-start" onClick={() => { startMoyuListen(false) }}>
-                        {t('reader.moyu.listen.start')}
-                      </button>
-                      {idleStartMode === 'chapterStart' && (
-                        <button type="button" className="novel-chip" onClick={() => { startMoyuListen(true) }}>
-                          {t('tts.fromReading')}
-                        </button>
+            <TtsSettingsPanel
+              label={listenSettingsView === 'cast' ? t('tts.cast.drawerTitle') : t('tts.settings')}
+              onClose={() => {
+                setListenSettingsView('settings')
+                setListenPanelOpen(false)
+              }}
+              {...(listenSettingsView === 'cast' ? { onBack: () => { setListenSettingsView('settings') }, scrollBody: false } : {})}
+            >
+              {listenSettingsView === 'cast' ? (
+                <TtsCastDrawer
+                  bookKey={bookKey}
+                  engineId={displayedEngineId}
+                  tier={engineTierOf(listenSources, displayedEngineId)}
+                  voices={matchedSource?.voices ?? []}
+                  collisionBudgetExceeded={listen.showing && tts.collisionBudgetExceeded}
+                  activeFragment={moyuCastActiveFragment}
+                  hideBackButton
+                  onBack={() => { setListenSettingsView('settings') }}
+                  onBeforeAudition={pauseListening}
+                  onSaved={() => { void refreshListenPlan().catch(() => undefined) }}
+                />
+              ) : (
+                <>
+                  <TtsSettingsRows
+                    sources={listenSources}
+                    surface="bar"
+                    bookKey={bookKey}
+                    onOpenCast={() => { setListenSettingsView('cast') }}
+                    {...(listen.showing ? {} : { binding: idleSettingsBinding })}
+                  />
+                  <div className="novel-tts-group">
+                    <div className="novel-tts-actions">
+                      {listen.showing ? (
+                        <>
+                          <button type="button" className="novel-chip" onClick={() => { resumeFollow(); void playFromReadingPosition().catch(reportTtsError) }}>{t('tts.fromReading')}</button>
+                          <button type="button" className="novel-chip" onClick={() => { void skipChapter(-1).catch(reportTtsError) }}>{t('tts.prevChapter')}</button>
+                          <button type="button" className="novel-chip" onClick={() => { void skipChapter(1).catch(reportTtsError) }}>{t('tts.nextChapter')}</button>
+                        </>
+                      ) : (
+                        <>
+                          <button type="button" className="novel-moyu-listen-inline-start" onClick={() => { startMoyuListen(false) }}>
+                            {t('reader.moyu.listen.start')}
+                          </button>
+                          {idleStartMode === 'chapterStart' && (
+                            <button type="button" className="novel-chip" onClick={() => { startMoyuListen(true) }}>
+                              {t('tts.fromReading')}
+                            </button>
+                          )}
+                        </>
                       )}
-                    </>
+                    </div>
+                    <TtsSettingsNote />
+                  </div>
+                  {listen.showing && (
+                    <TtsDramaExport
+                      bookKey={bookKey}
+                      chapterIndex={tts.chapterIndex}
+                      engineId={tts.engineId}
+                      mode={tts.activeMode}
+                      voice={tts.voice}
+                    />
                   )}
-                </div>
-                <TtsSettingsNote />
-              </div>
+                </>
+              )}
             </TtsSettingsPanel>
           ) : (
             <>
@@ -4635,6 +4685,14 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                   </span>
                 </span>
               </div>
+              {moyuCastCapsule !== null && (
+                <div className="novel-moyu-listen-cast">
+                  <TtsCastCapsule
+                    capsule={moyuCastCapsule}
+                    onClick={() => { setListenSettingsView('cast'); setListenPanelOpen(true) }}
+                  />
+                </div>
+              )}
               {listen.showing && listenFace.failedHint !== null
                 ? <div className="novel-moyu-listen-hint is-error" role="status">{t('tts.failedHint', { n: listenFace.failedHint })}</div>
                 : listen.showing && !listenFace.hasSegments

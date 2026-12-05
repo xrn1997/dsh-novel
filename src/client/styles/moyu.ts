@@ -1441,6 +1441,11 @@ button.novel-moyu-att-thumb { cursor: pointer; }
 .novel-moyu-listen-dot.is-halted {
   background: var(--novel-err);
 }
+.novel-moyu-listen-cast {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
 /* 异常态（空章 / 连败暂停） */
 .novel-moyu-listen-hint {
   max-width: 100%;

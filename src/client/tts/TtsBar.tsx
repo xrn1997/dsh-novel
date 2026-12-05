@@ -2,15 +2,19 @@ import type { ReactNode, Ref } from 'react'
 import { useEffect, useState } from 'react'
 import { useCopy } from '../copy/index.js'
 import { useStore } from '../app/store.js'
-import { lineOf, listenFaceOf, rateLabel, segmentLabel, timerChoiceLabel } from './listen-readout.js'
+import { castCapsuleOf, lineOf, listenFaceOf, rateLabel, segmentLabel, timerChoiceLabel } from './listen-readout.js'
 import { useTimerReadout } from './use-timer-readout.js'
 import {
-  pauseListening, playFromReadingPosition, resumeListening, setListenRate, setListenTimer,
+  pauseListening, playFromReadingPosition, refreshListenPlan, resumeListening, setListenRate, setListenTimer,
   skipChapter, skipParagraph, stopListening, ttsPlayer,
 } from './player.js'
 import {
   SETTINGS_ICON, TtsSettingsNote, TtsSettingsPanel, TtsSettingsRows, cycleRate, nextTimerChoice,
 } from './TtsSettings.js'
+import { TtsCastDrawer } from './TtsCastDrawer.js'
+import { TtsCastCapsule, activeFragmentOf } from './TtsCastCapsule.js'
+import { engineTierOf } from './cast-tier.js'
+import { TtsDramaExport } from './TtsDramaExport.js'
 import { ttsErrorMessage } from './tts-error.js'
 import { TtsSeekRow } from './TtsSeekRow.js'
 import { useTtsSources } from './use-tts-sources.js'
@@ -43,6 +47,8 @@ export function TtsBar({ darkController, apiGet, pushError, onLocate, rootRef, o
   // 整块上屏投影（能否暂停 / 连败停的读数 / 空章抑制）：判据全住 `listen-readout.ts`，这里不重算。
   const face = listenFaceOf(st)
   const [panelOpen, setPanelOpen] = useState(false)
+  /** 设置卡内的视图：演员表只是同一个角落容器里的一个视图（ADR-0037：至多一角）。 */
+  const [panelView, setPanelView] = useState<'settings' | 'cast'>('settings')
   const sources = useTtsSources(panelOpen, apiGet, pushError)
 
   useEffect(() => {
@@ -61,6 +67,26 @@ export function TtsBar({ darkController, apiGet, pushError, onLocate, rootRef, o
   const report = (error: unknown): void => { pushError(ttsErrorMessage(t, error)) }
   const run = (pending: Promise<void>): void => { void pending.catch(report) }
 
+  // 活片说话人胶囊（T1/T2 才存在）+ 卡内视图切换；不另开角落面板，也不新增进度条。
+  const castCapsule = castCapsuleOf(st, t)
+  const engineVoices = sources?.find((source) => source.id === st.engineId)?.voices ?? []
+  const activeFragment = activeFragmentOf(st)
+  const closePanel = (): void => {
+    setPanelOpen(false)
+    setPanelView('settings')
+  }
+  /** 设置钮与旁白胶囊对称：点开的视图再点一次收起，点另一颗切到那一视图。 */
+  const toggleCast = (): void => {
+    if (panelOpen && panelView === 'cast') { closePanel(); return }
+    setPanelView('cast')
+    setPanelOpen(true)
+  }
+  const toggleSettings = (): void => {
+    if (panelOpen && panelView === 'settings') { closePanel(); return }
+    setPanelView('settings')
+    setPanelOpen(true)
+  }
+
   return (
     <div
       ref={rootRef}
@@ -68,18 +94,50 @@ export function TtsBar({ darkController, apiGet, pushError, onLocate, rootRef, o
       className={darkController ? 'novel-dark novel-tts-bar' : 'novel-tts-bar'}
     >
       {panelOpen && (
-        <TtsSettingsPanel label={t('tts.settings')} onClose={() => { setPanelOpen(false) }}>
-          <TtsSettingsRows sources={sources} surface="bar" />
-          <div className="novel-tts-group">
-            <div className="novel-tts-actions">
-              <button type="button" className="novel-chip" onClick={() => { run(playFromReadingPosition()) }}>
-                {t('tts.fromReading')}
-              </button>
-              <button type="button" className="novel-chip" onClick={() => { run(skipChapter(-1)) }}>{t('tts.prevChapter')}</button>
-              <button type="button" className="novel-chip" onClick={() => { run(skipChapter(1)) }}>{t('tts.nextChapter')}</button>
-            </div>
-            <TtsSettingsNote />
-          </div>
+        <TtsSettingsPanel
+          label={panelView === 'cast' ? t('tts.cast.drawerTitle') : t('tts.settings')}
+          onClose={closePanel}
+          {...(panelView === 'cast' ? { onBack: () => { setPanelView('settings') }, scrollBody: false } : {})}
+        >
+          {panelView === 'cast' && st.bookKey !== null
+            ? (
+              <TtsCastDrawer
+                bookKey={st.bookKey}
+                engineId={st.engineId}
+                tier={engineTierOf(sources, st.engineId)}
+                voices={engineVoices}
+                collisionBudgetExceeded={st.collisionBudgetExceeded}
+                activeFragment={activeFragment}
+                hideBackButton
+                onBack={() => { setPanelView('settings') }}
+                onBeforeAudition={pauseListening}
+                onSaved={() => { void refreshListenPlan().catch(() => undefined) }}
+              />
+            )
+            : (
+              <>
+                <TtsSettingsRows sources={sources} surface="bar" bookKey={st.bookKey} onOpenCast={toggleCast} />
+                <div className="novel-tts-group">
+                  <div className="novel-tts-actions">
+                    <button type="button" className="novel-chip" onClick={() => { run(playFromReadingPosition()) }}>
+                      {t('tts.fromReading')}
+                    </button>
+                    <button type="button" className="novel-chip" onClick={() => { run(skipChapter(-1)) }}>{t('tts.prevChapter')}</button>
+                    <button type="button" className="novel-chip" onClick={() => { run(skipChapter(1)) }}>{t('tts.nextChapter')}</button>
+                  </div>
+                  <TtsSettingsNote />
+                </div>
+                {st.bookKey !== null && (
+                  <TtsDramaExport
+                    bookKey={st.bookKey}
+                    chapterIndex={st.chapterIndex}
+                    engineId={st.engineId}
+                    mode={st.activeMode}
+                    voice={st.voice}
+                  />
+                )}
+              </>
+            )}
         </TtsSettingsPanel>
       )}
       <div className="novel-tts-nav">
@@ -100,9 +158,12 @@ export function TtsBar({ darkController, apiGet, pushError, onLocate, rootRef, o
         </button>
       </div>
       <div className="novel-tts-now">
-        <span className="novel-tts-seg">
-          {segmentLabel(st, t)}
-        </span>
+        <div className="novel-tts-now-meta">
+          <span className="novel-tts-seg">
+            {segmentLabel(st, t)}
+          </span>
+          {castCapsule !== null && <TtsCastCapsule capsule={castCapsule} onClick={toggleCast} />}
+        </div>
         <span className="novel-tts-preview">{lineOf(st)}</span>
       </div>
       <div className="novel-tts-chips">
@@ -125,7 +186,7 @@ export function TtsBar({ darkController, apiGet, pushError, onLocate, rootRef, o
         </button>
         <button className={panelOpen ? 'novel-rdr-ctl novel-tts-on' : 'novel-rdr-ctl'}
           aria-label={t('tts.settings')} title={t('tts.settings')} aria-expanded={panelOpen}
-          onClick={() => { setPanelOpen((open) => !open) }}>
+          onClick={toggleSettings}>
           {SETTINGS_ICON}
         </button>
         <button className="novel-rdr-ctl" aria-label={t('tts.stop')} title={t('tts.stop')}
