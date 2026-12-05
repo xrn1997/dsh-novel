@@ -1,18 +1,21 @@
 import { chapterContentToText, splitParagraphs } from '../../shared/chapter-text.js'
-import { ROUTES, bodies, paramOps, queries } from '../../shared/wire.js'
+import { ROUTES, TTS_RESERVED_ID_PREFIX, bodies, paramOps, queries } from '../../shared/wire.js'
 import type {
-  BookNavigation, ChapterContent, ShelfEntry, SynthesisReceipt,
+  BookNavigation, ChapterContent, ShelfEntry, SynthesisReceipt, TtsChapterPlan,
 } from '../../shared/wire.js'
 import { apiGet, apiSend } from '../app/api.js'
 import { patchPanelShelfListen, patchPanelShelfProgress } from '../shelf/panel-shelf.js'
 import { createStore } from '../app/store.js'
 import { debounce } from '../app/util.js'
+import { AudioGraphPlayer } from './audio-graph.js'
+import type { GraphAudioElement } from './audio-graph.js'
 import { BytesOutput } from './bytes-output.js'
 import type { AudioFace } from './bytes-output.js'
 import { DirectOutput } from './direct-output.js'
 import type { DirectSpeechFace } from './direct-output.js'
 import { ListenSession } from './listen-session.js'
 import { createListenBranches } from './playback-branches.js'
+import { knownTierOf } from './cast-tier.js'
 import { readerPresence } from './reader-presence.js'
 import type {
   ListenPlatform, StartFromReadingPositionInput, StartListeningInput, TtsDefaults,
@@ -130,6 +133,11 @@ export function watchDirectVoices(): () => void {
 /** 音频槽：`new Audio` 只在会话第一次出声 / 预载时发生，构造面本身不碰全局。 */
 const audioFace: AudioFace = { create: () => new Audio() }
 
+/** 分片音频图：AudioContext / 兜底 `<audio>` 都在首次真正使用时才取全局。 */
+const audioGraph = new AudioGraphPlayer({
+  createAudioElement: () => new Audio() as unknown as GraphAudioElement,
+})
+
 /** 直出面：音色、造句、开口、撤队与「还在念吗」都在调用时读全局。 */
 const directFace: DirectSpeechFace = {
   voices: () => browserSpeechVoices(),
@@ -223,10 +231,26 @@ const prodListenPlatform: ListenPlatform = {
   readerPresent: (bookKey) => readerPresence.get().bookKeys.includes(bookKey),
   synthesize: (req, opts) => apiSend<SynthesisReceipt>(
     ROUTES.ttsSynthesize, bodies.ttsSynthesize(req), opts?.signal),
+  /** 内置端点固定 T0（ADR-0130）；其余引擎按最近一份清单的画像判档，未知回 null 放行。 */
+  engineTierOf: (engineId) => engineId.startsWith(TTS_RESERVED_ID_PREFIX) ? 'T0' : knownTierOf(engineId),
+  /** 章计划：T1/T2 引擎起播前拉一次；任何失败都回 null 走逐段，不阻塞起播。 */
+  fetchPlan: async (p) => {
+    try {
+      return await apiGet<TtsChapterPlan>(queries.ttsPlan({
+        bookKey: p.bookKey,
+        chapterIndex: p.chapterIndex,
+        engineId: p.engineId,
+        voice: p.voice,
+        ...(p.mode === undefined ? {} : { mode: p.mode }),
+      }))
+    } catch {
+      return null
+    }
+  },
   get branches(): ListenPlatform['branches'] {
     // 会话构造时要读当前分支的能力初值，故首次访问时组装一次并复用（适配器构造不碰全局）。
     branches ??= createListenBranches(
-      { bytes: new BytesOutput(audioFace), direct: new DirectOutput(directFace, after) },
+      { bytes: new BytesOutput(audioFace, audioGraph), direct: new DirectOutput(directFace, after) },
       () => awaitDirectVoices(),
     )
     return branches
@@ -263,6 +287,9 @@ export function seekParagraph(index: number): void { session.seekParagraph(index
 export function jumpToChapter(index: number): Promise<void> { return session.jumpToChapter(index) }
 
 export function skipChapter(delta: 1 | -1): Promise<void> { return session.skipChapter(delta) }
+
+/** 用户纠错 / 换模式后重取本章计划（不换章不换位）；容器在演员表写成功后调用。 */
+export function refreshListenPlan(): Promise<void> { return session.refreshPlan() }
 
 export function setListenRate(rate: number): void { session.setListenRate(rate) }
 

@@ -13,6 +13,8 @@
 import type { Translate } from '../copy/index.js'
 import { formatClock } from '../app/util.js'
 import type { VoiceTable } from './output-contract.js'
+import type { TtsEmotionTag, TtsEngineTier, TtsMode } from '../../shared/wire.js'
+import { isNarratorSpeaker, isProtagonistSpeaker, isTtsEmotionTag } from '../../shared/wire.js'
 
 /** 读数吃的会话状态面：与 `TtsPlayerState` 逐一同构的子集，播放层改字段时这里当场红。 */
 export interface ListenReadoutState {
@@ -29,6 +31,20 @@ export interface ListenReadoutState {
   segmentProgress: boolean
   /** 当前引擎该露哪张音色表。 */
   voiceTable: VoiceTable
+  /** 分片模式的章内字数加权原料：缺席 = 按段号均分（T0 / 旧的整段路径）。 */
+  totalChars?: number
+  completedChars?: number
+  activeFragmentChars?: number
+  // ── 活分片读数（可选：旧调用方 / 单测只构造自己关心的子集）────────────────
+  activeFragmentId?: string | null
+  activeFragmentText?: string | null
+  activeSpeakerId?: string | null
+  activeSpeakerName?: string | null
+  activeEmotionTag?: TtsEmotionTag | null
+  /** 这一片被降级成旁白音色时的原因码（黄标；不是失败）。 */
+  activeDegradedReason?: string | null
+  effectiveTier?: TtsEngineTier | null
+  activeMode?: TtsMode | null
 }
 
 /** 「此刻按下去是暂停」的唯一判据：**在放 ∨ 准备中**。缺了 loading，屏幕上的环能暂停、Space 却调
@@ -127,13 +143,63 @@ export function chapterProgressOf(
     ? Math.min(1, progress.position / progress.duration)
     : 0
   const value = Math.min(count, st.paragraphIndex + ratio)
-  const pct = count > 0 ? value / count : 0
+  // 分片模式：按章内字数加权（已完成片 + 当前片 × 片内比例）/ 总字数。MP3 流式没有总时长时，
+  // 段号均分会在片间跳变；字数权重让唯一那根章内进度条连续走（ADR-0075：不新增第二条滑杆）。
+  const totalChars = st.totalChars ?? 0
+  const weighted = totalChars > 0
+    ? (Math.max(0, st.completedChars ?? 0) + Math.max(0, st.activeFragmentChars ?? 0) * ratio) / totalChars
+    : 0
+  const pct = count <= 0 ? 0 : totalChars > 0
+    ? Math.min(1, Math.max(0, weighted))
+    : value / count
   return { count, ratio, value, pct, readout: segmentLabel(st, t) }
 }
 
 /** 语速读数：`{rate}x`。 */
 export function rateLabel(st: Pick<ListenReadoutState, 'rate'>, t: Translate): string {
   return t('tts.rateValue', { rate: st.rate })
+}
+
+/** 情绪标签的可读名：十键只住 `copy/tts.ts`，组件不持第二张表；越界值按缺省键取词。 */
+export function emotionLabelOf(tag: TtsEmotionTag | null | undefined, t: Translate): string {
+  return t(`tts.emotion.${isTtsEmotionTag(tag) ? tag : 'neutral'}` as Parameters<Translate>[0])
+}
+
+/** 说话人胶囊的成品读数：只说「谁 · 什么情绪」，黄标只是旁侧一枚小警告。 */
+export interface CastCapsuleReadout {
+  /** 可见字（`苏晴 · 轻声`）。 */
+  text: string
+  /** 紧凑名（`苏晴`）：收起态 208px 迷你胶囊只放人名不挤爆，完整信息留给 `ariaLabel`。 */
+  shortText: string
+  /** 无障碍名（把「点此打开演员表」说全）。 */
+  ariaLabel: string
+  /** 这一片被降级：旁侧黄标（悬停提示，不弹阻塞框）。 */
+  degraded: boolean
+}
+
+/**
+ * 说话人胶囊的唯一判据：有活分片、有说话人、且引擎确实在做分片（T1/T2）。
+ * T0 单声没有角色可报；旁白片在播放层就没写 `activeSpeakerName`，这里不必认识内部 id。
+ */
+export function castCapsuleOf(st: ListenReadoutState, t: Translate): CastCapsuleReadout | null {
+  if (st.effectiveTier === null || st.effectiveTier === undefined || st.effectiveTier === 'T0') return null
+  if (st.activeFragmentId === null || st.activeFragmentId === undefined) return null
+  // 旁白片没有角色名：规划器未归因对白还会把 speakerId 写成 `__narrator__` / 显示名写成
+  // `narrator`。两种都按旁白取字典词，绝不把内部占位符或英文裸名上屏。
+  const speakerName = st.activeSpeakerName ?? ''
+  const narration = isNarratorSpeaker(st.activeSpeakerId) || speakerName === ''
+  const name = narration
+    ? t('tts.cast.narrator')
+    : isProtagonistSpeaker(st.activeSpeakerId) || isProtagonistSpeaker(speakerName)
+      ? t('tts.cast.protagonist')
+      : speakerName
+  const emotion = narration ? t('tts.emotion.neutral') : emotionLabelOf(st.activeEmotionTag, t)
+  return {
+    text: t('tts.cast.capsule', { name, emotion }),
+    shortText: name,
+    ariaLabel: t('tts.cast.capsuleAria', { name, emotion }),
+    degraded: st.activeDegradedReason !== null && st.activeDegradedReason !== undefined,
+  }
 }
 
 /** 当前句：空串语义只此一处判——空串回 null（没有当前句），渲染点据此不出这一行。 */

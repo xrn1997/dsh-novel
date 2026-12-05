@@ -1,12 +1,14 @@
 import { BROWSER_TTS_ENGINE_ID, TTS_DEFAULTS, TTS_RATE, TTS_VOLUME } from '../../shared/wire.js'
 import type {
-  ChapterEntry, ListenState, ShelfEntry, SynthesisReceipt, SynthesisRequest,
+  ChapterEntry, ListenState, ShelfEntry, SynthesisReceipt, SynthesisRequest, TtsChapterPlan,
+  TtsDegradedReceipt, TtsEmotionTag, TtsEngineTier, TtsMode, TtsPlanFragment,
 } from '../../shared/wire.js'
 import type { ReaderRevealTarget } from '../reader/reader-session.js'
 import { createStore } from '../app/store.js'
 import type { Store } from '../app/store.js'
 import type {
-  BranchCapabilities, BranchHost, BranchMode, ListenBranches, OutputHandlers, PlaybackBranch,
+  BranchCapabilities, BranchHost, BranchMode, FragmentPlaybackHandlers,
+  ListenBranches, OutputHandlers, PlaybackBranch,
 } from './output-contract.js'
 import { estimateParagraphIndex, paragraphRatio } from '../reader/progress.js'
 import { readingProbeNow } from '../reader/reading-probe.js'
@@ -66,6 +68,9 @@ const POSITION_SAVE_DEBOUNCE_MS = 2000
  *  原生 range 逐档 change，逐档重合成会把一次拖动打成十几次上游请求。导出给测试引。 */
 export const PARAMS_RESTART_DEBOUNCE_MS = 250
 
+/** 章计划取数的耐心：失败 / 超时都回落逐段，起播不被一次计划请求吊住。 */
+const PLAN_FETCH_TIMEOUT_MS = 2_000
+
 /** 同章预取窗口基线：常规段落只预取后 2 段，兼顾省流与连贯。 */
 const PREFETCH_MIN_AHEAD = 2
 
@@ -116,6 +121,29 @@ export interface TtsPlayerState {
   segmentProgress: boolean
   voiceTable: 'platform' | 'engine'
   chapterNames: string[]
+  /** 最近一次单片降级（非致命黄标）：供界面显示，**不**参与连败计数。 */
+  degraded?: TtsDegradedReceipt | null
+  /** 分片模式的章内字数加权进度原料：只喂现有唯一章内进度条（ADR-0075）。 */
+  totalChars?: number
+  completedChars?: number
+  activeFragmentChars?: number
+  // ── 活分片读数（只读投影；说话人胶囊与一键纠错的目标）──────────────────
+  /** 当前活片 id（用户约束的精确目标；非分片模式恒 null）。 */
+  activeFragmentId: string | null
+  /** 当前活片文本（演员表「当前分片」引用块直接读它，绝不拿整段替代单句）。 */
+  activeFragmentText: string | null
+  /** 当前说话人（旁白片为 null，胶囊据此不渲染）。 */
+  activeSpeakerId: string | null
+  activeSpeakerName: string | null
+  activeEmotionTag: TtsEmotionTag | null
+  /** 这一片降级成旁白音色的原因码（黄标）；真开口后/换片即清。 */
+  activeDegradedReason: string | null
+  /** 当前章计划的引擎档位（null = 没有分片计划 / T0）。 */
+  effectiveTier: TtsEngineTier | null
+  /** 当前章计划实际采用的模式。 */
+  activeMode: TtsMode | null
+  /** 本章活跃角色超过音色数（显式碰撞预算，来自计划）。 */
+  collisionBudgetExceeded: boolean
 }
 
 /** 当前播放单元的出声进度（秒）：字节型由活槽推进，直出型恒 `{0, 0}`。
@@ -160,6 +188,19 @@ function initialState(capabilities: BranchCapabilities): TtsPlayerState {
     segmentProgress: capabilities.segmentProgress,
     voiceTable: capabilities.voiceTable,
     chapterNames: [],
+    degraded: null,
+    totalChars: 0,
+    completedChars: 0,
+    activeFragmentChars: 0,
+    activeFragmentId: null,
+    activeFragmentText: null,
+    activeSpeakerId: null,
+    activeSpeakerName: null,
+    activeEmotionTag: null,
+    activeDegradedReason: null,
+    effectiveTier: null,
+    activeMode: null,
+    collisionBudgetExceeded: false,
   }
 }
 
@@ -228,6 +269,18 @@ export interface ListenPlatform {
   /** opts.signal = 这一发合成所属的取消位：跳段只落当前段那一只（同章预取照跑），
    *  停止 / 换书 / 换参数落整趟。 */
   synthesize(req: SynthesisRequest, opts?: { signal?: AbortSignal }): Promise<SynthesisReceipt>
+  /** 引擎能力档读面（可选）：T0 不拉章计划；null = 未知（按可能多声保守处理）。 */
+  engineTierOf?(engineId: string): TtsEngineTier | null
+  /** 章计划（T1/T2 才有）：失败 / 缺席一律回 null，会话回落逐段，不阻塞起播。 */
+  fetchPlan?(p: {
+    sourceId: string
+    bookKey: string
+    chapterIndex: number
+    engineId: string
+    voice: string | null
+    /** 缺席 = 服务端按本书保存的模式（`preferredMode`）决定；客户端不硬塞一档把用户选择盖掉。 */
+    mode?: 'expressive' | 'multi'
+  }): Promise<TtsChapterPlan | null>
   /** 两条出声分支（策略面）：会话只问分支怎么起这一段 / 能提供什么 / 谁该闭嘴。 */
   branches: ListenBranches
   now(): number
@@ -243,7 +296,13 @@ export interface ListenPlatform {
 
 // ── 会话状态机 ───────────────────────────────────────────────────────────────
 
-interface ReceiptEntry { paramsKey: string; key: string; playbackRate: number }
+interface ReceiptEntry {
+  paramsKey: string
+  key: string
+  playbackRate: number
+  /** 单片降级回执：正常出声 + 非致命黄标，不是失败。 */
+  degraded?: TtsDegradedReceipt
+}
 
 interface InFlightReceipt {
   paramsKey: string
@@ -279,6 +338,19 @@ interface PlayerRun {
   prefetchFailedAt: Map<number, number>
   /** 已因「回执在、字节读不出」重合成过一次的段号（每段一次） */
   retried: Set<number>
+  /** 章计划（T1/T2）：null = 本章走逐段整段出声。 */
+  plan: TtsChapterPlan | null
+  fragments: readonly TtsPlanFragment[] | null
+  /** 初版计划带 `directorPending` 时，等播放推进到第 3 片后复查一次并只换未合成尾部。 */
+  directorRecheck: boolean
+  /** 分片模式下当前活片序号（段落高亮由 fragment.paragraphIndex 驱动）。 */
+  fragmentIndex: number
+  /** 每片最近一次降级原因（片号 → reason）：合成是预取式的，黄标必须等该片真开口才上屏。 */
+  degradedByFragment: Map<number, string>
+  /** 分片模式暂停过：resume 走图的原地续播，否则重起当前片。 */
+  fragmentPaused: boolean
+  /** 分片起播时用户的目标语速倍率：拖动语速滑杆防抖期间，对活图按 `next / fragmentRateBase` 做相对缩放。 */
+  fragmentRateBase: number
   nextChapter: NextChapterPrefetch | null
   /** 章节载入代际：迟到的正文只服务它出发时的那一趟 */
   loadSeq: number
@@ -396,6 +468,12 @@ export class ListenSession {
       if (gen !== this.runSeq) return
       if (!voicesReady) throw new TtsPlayerError('TTS_NO_VOICES')
     }
+    // 章计划失败不阻塞起播：null 直接回落逐段。计划必须在停旧会话之前取（同一条「取数先于停」）。
+    const plan = units.length === 0
+      ? null
+      : await this.loadChapterPlan(p.sourceId, p.bookKey, chapterIndex, engineId, voice)
+    if (gen !== this.runSeq) return
+    const fragments = playableFragmentsOf(plan)
     // 数据到手才停旧会话：stop 会 flush 旧书位置并抬 `runSeq`，此后没有可被打断的 await。
     if (this.state.get().active) this.stopListening()
     this.paramsRestart.cancel()
@@ -411,6 +489,13 @@ export class ListenSession {
       retried: new Set(),
       prefetched: new Set(),
       prefetchFailedAt: new Map(),
+      plan,
+      fragments,
+      directorRecheck: plan?.directorPending === true,
+      fragmentIndex: fragments === null ? 0 : fragmentIndexAtParagraph(fragments, paragraphIndex),
+      degradedByFragment: new Map<number, string>(),
+      fragmentPaused: false,
+      fragmentRateBase: rate,
       nextChapter: null,
       loadSeq: 0,
       playSeq: 0,
@@ -444,10 +529,170 @@ export class ListenSession {
       segmentProgress: branch.capabilities.segmentProgress,
       voiceTable: branch.capabilities.voiceTable,
       chapterNames: chapters.map((chapter_) => chapter_.name),
+      degraded: null,
+      totalChars: 0,
+      completedChars: 0,
+      activeFragmentChars: 0,
+      activeFragmentId: null,
+      activeFragmentText: null,
+      activeSpeakerId: null,
+      activeSpeakerName: null,
+      activeEmotionTag: null,
+      activeDegradedReason: null,
+      effectiveTier: plan?.effectiveTier ?? null,
+      activeMode: plan?.mode ?? null,
+      collisionBudgetExceeded: plan?.collisionBudgetExceeded === true,
     })
     this.schedulePositionSave()
-    if (units.length > 0) await this.playCurrent(run)
-    else this.state.set({ loading: false })
+    if (units.length === 0) {
+      this.state.set({ loading: false })
+      return
+    }
+    if (run.fragments !== null) this.playFragments(run)
+    else await this.playCurrent(run)
+  }
+
+  /** 拉章计划：只有字节分支带分片图、且引擎不是浏览器直出时才问；失败一律 null（不阻塞起播）。 */
+  private async loadChapterPlan(
+    sourceId: string, bookKey: string, chapterIndex: number, engineId: string, voice: string | null,
+  ): Promise<TtsChapterPlan | null> {
+    if (this.platform.fetchPlan === undefined) return null
+    // T0 没有可分片计划：服务端会回一张整段旁白图，客户端拉到也只会丢掉。档位只认清单读数；
+    // 未知（清单未取回 / 源无画像）按「可能多声」放行，别把 T1/T2 的入口锁死。
+    if (this.platform.engineTierOf?.(engineId) === 'T0') return null
+    if (this.branchOf(modeOf(engineId)).fragments === undefined) return null
+    const timeout = { cancel: null as (() => void) | null }
+    const expired = new Promise<TtsChapterPlan | null>((resolve) => {
+      timeout.cancel = this.platform.after(PLAN_FETCH_TIMEOUT_MS, () => { resolve(null) })
+    })
+    try {
+      const plan = await Promise.race([
+        this.platform.fetchPlan({
+          sourceId, bookKey, chapterIndex, engineId, voice,
+        }),
+        expired,
+      ])
+      // T0 计划也留下来：档位与模式是上屏读数与「切回多声」的现场，只是没有可播放的分片。
+      return plan
+    } catch {
+      return null
+    } finally {
+      timeout.cancel?.()
+    }
+  }
+
+  /**
+   * 用户纠错 / 换模式后重取本章计划，并从**当前段**重排后续分片（同书同章，不换位置）。
+   * 播放中会重念当前这一句（旧图已排期，不能半路换片单）；暂停时只换计划，继续时自然按新片单起。
+   * 单声 → 多声与多声 → 单声两个方向都认：T0 计划代表「本章按整段出声」，不是「取不到计划」。
+   */
+  async refreshPlan(): Promise<void> {
+    await this.refreshPlanWithFallback(false)
+  }
+
+  private async refreshPlanWithFallback(restartOnNull: boolean): Promise<void> {
+    const run = this.current
+    const st = this.state.get()
+    if (run === null || !st.active || this.chapterLoading) return
+    const shouldPlay = st.playing || st.loading
+    const expectedEngine = st.engineId
+    const plan = await this.loadChapterPlan(run.sourceId, run.bookKey, st.chapterIndex, st.engineId, st.voice)
+    const now = this.state.get()
+    if (
+      this.current !== run
+      || !now.active
+      || now.chapterIndex !== st.chapterIndex
+      || now.engineId !== expectedEngine
+    ) return
+    // 取不到新计划（网络失败 / 引擎不提供计划）就保持当前现场不动：停掉正在响的图只会制造静音；
+    // 若本次刷新由切旁白音色触发，仍按新旁白音色重排既有片单。
+    if (plan === null || plan.fragments.length === 0) {
+      if (restartOnNull && shouldPlay && (now.playing || now.loading)) {
+        this.branchOf(now.mode).fragments?.stop()
+        run.fragmentPaused = false
+        this.playFragments(run)
+      }
+      return
+    }
+    // 等待期间用户可能已暂停（如点试听触发 pauseListening）：只更新计划不拉起主播放，避免叠音。
+    const wantPlay = shouldPlay && (now.playing || now.loading)
+    const fragments = playableFragmentsOf(plan)
+    const hadFragments = run.fragments !== null
+    run.plan = plan
+    run.fragments = fragments
+    run.directorRecheck = plan.directorPending === true
+    run.degradedByFragment.clear()
+    run.fragmentPaused = false
+    this.branchOf(now.mode).fragments?.stop()
+    // 旧计划的回执是按片号缓存的：片单换了（文本 / 音色 / 指令 / 说话人）就必须整份作废，
+    // 否则同号的新片会复用旧计划的音频（改派后仍念旧声线）。
+    this.cancelInFlight(run)
+    run.receipts.clear()
+    run.prefetched.clear()
+    run.prefetchFailedAt.clear()
+    this.branchOf(now.mode).dropPreload()
+    this.state.set({
+      effectiveTier: plan.effectiveTier,
+      activeMode: plan.mode,
+      collisionBudgetExceeded: plan.collisionBudgetExceeded === true,
+      // 换回单声：分片现场（活片 / 黄标 / 字数原料）一并落下，不把旧片读数留在逐段路径上。
+      ...(fragments === null
+        ? {
+          degraded: null,
+          totalChars: 0,
+          completedChars: 0,
+          activeFragmentChars: 0,
+          activeFragmentId: null,
+          activeFragmentText: null,
+          activeSpeakerId: null,
+          activeSpeakerName: null,
+          activeEmotionTag: null,
+          activeDegradedReason: null,
+        }
+        : {}),
+    })
+    if (fragments === null) {
+      run.fragmentIndex = 0
+      // 本来就是单声（例如 T0 引擎改旁白偏好）：现场没换，不重念当前句。
+      if (hadFragments && wantPlay) void this.playCurrent(run)
+      return
+    }
+    run.fragmentIndex = fragmentIndexAtParagraph(fragments, now.paragraphIndex)
+    // 切到分片前把整条分支收口：单声模式正在响的是 `<audio>` 槽，只停分片图会让旧槽继续念（双声）。
+    this.branchOf(now.mode).stop()
+    if (wantPlay) this.playFragments(run)
+  }
+
+  /**
+   * 导演渐进吸纳：只在**未发起合成的队列尾部**换新片单。已合成、在途合成、已排期的片
+   * 一律不动（不重复合成、不重排时间轴）；`replacePending` 返回 false（长度/身份不兼容）就
+   * 保持原计划，等用户下一次显式刷新。失败 / 超时 / 旧 planKey 都只是「这次没换成」。
+   */
+  private async refreshDirectorTail(run: PlayerRun): Promise<void> {
+    const before = run.plan
+    const beforeFragments = run.fragments
+    const st = this.state.get()
+    if (before === null || beforeFragments === null || before.directorPending !== true) return
+    if (this.current !== run || !st.active) return
+    const plan = await this.loadChapterPlan(
+      run.sourceId, run.bookKey, st.chapterIndex, st.engineId, st.voice,
+    )
+    const now = this.state.get()
+    if (this.current !== run || !now.active) return
+    if (now.chapterIndex !== st.chapterIndex || now.engineId !== st.engineId) return
+    if (plan === null || plan.planKey !== before.planKey) return
+    if (plan.planVersion <= before.planVersion) return
+    if (plan.fragments.length !== beforeFragments.length) return
+    const player = this.branchOf(now.mode).fragments
+    if (player?.replacePending === undefined) return
+    if (!player.replacePending(plan.fragments)) return
+    run.plan = plan
+    run.fragments = plan.fragments
+    this.state.set({
+      effectiveTier: plan.effectiveTier,
+      activeMode: plan.mode,
+      collisionBudgetExceeded: plan.collisionBudgetExceeded === true,
+    })
   }
 
   /** 停止听书：flush 当前位置、清定时、复位播放面（用户选的引擎/音色/语速/音量留着）。 */
@@ -462,6 +707,7 @@ export class ListenSession {
       run.playSeq += 1
       this.clearRunTimer(run)
       this.cancelInFlight(run)
+      if (run.fragments !== null) this.branchOf(modeOf(st.engineId)).fragments?.stop()
     }
     this.current = null
     this.chapterLoading = false
@@ -508,10 +754,20 @@ export class ListenSession {
     if (!st.active) return
     const run = this.current
     if (run !== null) {
-      run.playSeq += 1
-      // 暂停住分支：字节型停元素保留现场，直出型撤平台队列（本层播放单位是整段，半句续播与段号对不上）。
-      // 收口到**两条**分支：切引擎窗口里旧介质可能还在响。
-      this.platform.branches.pauseAll()
+      const branch = this.branchOf(st.mode)
+      if (this.chapterLoading) {
+        // 章正文在途：暂停必须抬播放代际，否则新章载入完成后会按 resumeToken 自动起播。
+        // 旧图已被换章入口 stop，这里不必再 pause 它。
+        run.playSeq += 1
+      } else if (run.fragments !== null && branch.fragments !== undefined) {
+        // 分片模式：图自己记 (fragmentIndex, offsetSec)，暂停不抬播放代际（续播要接同一份现场）。
+        run.fragmentPaused = branch.fragments.pause()
+      } else {
+        run.playSeq += 1
+        // 暂停住分支：字节型停元素保留现场，直出型撤平台队列（本层播放单位是整段，半句续播与段号对不上）。
+        // 收口到**两条**分支：切引擎窗口里旧介质可能还在响。
+        this.platform.branches.pauseAll()
+      }
     }
     // 立刻让「暂停」可见（`loading` 一并落下）；章正文在途时 `resume` 由 `chapterLoading` 挡住。
     this.state.set({ playing: false, loading: false })
@@ -527,6 +783,14 @@ export class ListenSession {
     if (!st.active || run === null || st.playing || st.loading || this.chapterLoading) return
     this.ensurePagehide()
     const branch = this.branchOf(st.mode)
+    if (run.fragments !== null && branch.fragments !== undefined) {
+      // 分片模式：有暂停游标就原地续，否则从当前片重排（例如首片还没开口就暂停）。
+      if (run.fragmentPaused) branch.fragments.resume()
+      else this.playFragments(run)
+      run.fragmentPaused = false
+      this.state.set({ loading: false })
+      return
+    }
     if (branch.capabilities.receiptResume) {
       const cached = run.receipts.get(st.paragraphIndex)
       const entry = cached !== undefined && cached.paramsKey === this.paramsKeyOf(st) ? cached : null
@@ -584,6 +848,26 @@ export class ListenSession {
     if (run === null || !st.active || this.chapterLoading || st.paragraphCount === 0) return
     const target = clampIndex(index, st.paragraphCount - 1)
     if (target === st.paragraphIndex) return
+    if (run.fragments !== null) {
+      // 分片模式：段落落点换成分片游标，整图从该片重排（旧节点与在途合成一并作废）。
+      this.branchOf(st.mode).fragments?.stop()
+      run.playSeq += 1
+      run.fragmentPaused = false
+      run.fragmentIndex = fragmentIndexAtParagraph(run.fragments, target)
+      this.state.set({
+        paragraphIndex: target,
+        paragraphText: run.units[target] ?? '',
+        activeFragmentId: null,
+        activeFragmentText: null,
+        activeSpeakerId: null,
+        activeSpeakerName: null,
+        activeEmotionTag: null,
+        activeDegradedReason: null,
+      })
+      this.schedulePositionSave()
+      this.playFragments(run)
+      return
+    }
     // 跳走之后没人再听的那一发要停在上游（`ADR-0082`）：只掐当前段那一发，同章预取仍归整趟 run。
     this.cancelCurrentSegment(run)
     run.playSeq += 1
@@ -624,6 +908,8 @@ export class ListenSession {
     // 换章决定落下，在途合成（本章预取）当场掐掉；目标正好是已在预取的下一章时先保住它，等正文对上再交接。
     const keepNext = run.nextChapter !== null && run.nextChapter.chapterIndex === target
     this.cancelInFlight(run, { keepNextChapter: keepNext })
+    // 分片模式：旧图的节点 / 在途合成当场作废（换章不该让上一章的片继续响）。
+    if (run.fragments !== null) this.branchOf(this.state.get().mode).fragments?.stop()
     // 旧声音让不让位归分支：直出型当场撤队，字节型载入期间继续放（用户不会在等待里听见静音）。
     this.branchOf(this.state.get().mode).yieldForLoad()
     this.chapterLoading = true
@@ -631,6 +917,12 @@ export class ListenSession {
     try {
       const units = await this.platform.fetchUnits(run.sourceId, run.bookKey, target)
       if (this.current !== run || loadToken !== run.loadSeq) return 'superseded'
+      const current = this.state.get()
+      const plan = units.length === 0
+        ? null
+        : await this.loadChapterPlan(run.sourceId, run.bookKey, target, current.engineId, current.voice)
+      if (this.current !== run || loadToken !== run.loadSeq) return 'superseded'
+      const fragments = playableFragmentsOf(plan)
       const candidate = run.nextChapter
       run.nextChapter = null
       const paramsKey = this.paramsKeyOf(this.state.get())
@@ -665,6 +957,18 @@ export class ListenSession {
         run.prefetchFailedAt.clear()
         this.branchOf(this.state.get().mode).dropPreload()
       }
+      run.plan = plan
+      run.fragments = fragments
+      run.directorRecheck = plan?.directorPending === true
+      // 片号在新章从 0 重排：旧的降级账必须清掉，否则同号的另一片会继承黄标。
+      run.degradedByFragment.clear()
+      run.fragmentIndex = fragments === null ? 0 : fragmentIndexAtParagraph(fragments, index)
+      run.fragmentPaused = false
+      if (fragments !== null) {
+        // 分片模式的回执按片号另存；上一章 / 下一章交过来的逐段回执照旧不用（负键不会撞）。
+        run.receipts.clear()
+        run.inFlight.clear()
+      }
       // 逐段失败留痕随章归零，连败计数不动：死引擎必须跨章累计到阈值才暂停，否则会空走到书末。
       this.chapterLoading = false
       this.state.set({
@@ -673,12 +977,28 @@ export class ListenSession {
         paragraphIndex: index,
         paragraphText: units[index] ?? '',
         loading: false,
+        degraded: null,
+        totalChars: 0,
+        completedChars: 0,
+        activeFragmentChars: 0,
+        activeFragmentId: null,
+        activeFragmentText: null,
+        activeSpeakerId: null,
+        activeSpeakerName: null,
+        activeEmotionTag: null,
+        activeDegradedReason: null,
+        effectiveTier: plan?.effectiveTier ?? null,
+        activeMode: plan?.mode ?? null,
+        collisionBudgetExceeded: plan?.collisionBudgetExceeded === true,
       })
       this.schedulePositionSave()
       // 载入期间用户按了暂停 / 跳段（playSeq 被抬过）就不再自动起播——新章停在段首等 resume。
       const stillCurrent = this.current === run && run.playSeq === resumeToken
       if (units.length > 0) {
-        if (stillCurrent) await this.playCurrent(run)
+        if (stillCurrent) {
+          if (run.fragments !== null) this.playFragments(run)
+          else await this.playCurrent(run)
+        }
         return 'moved'
       }
       // 空章没有「播完」事件，自动推进会连续跨过；但载入期间被暂停 / 跳段就必须停住，回 superseded 交 finishChapter 收口。
@@ -736,6 +1056,136 @@ export class ListenSession {
 
   // ── 播放一段（准备与出声都经分支：合成 → 缓存键 / utterance 直出）──────────────
 
+  /** 分片模式：把整章片单交给 WebAudio 图，图按低水位自行合成与排期；回调只推进段落读数。 */
+  private playFragments(run: PlayerRun): void {
+    const fragments = run.fragments
+    const st = this.state.get()
+    if (fragments === null) {
+      void this.playCurrent(run)
+      return
+    }
+    const player = this.branchOf(st.mode).fragments
+    if (player === undefined) {
+      void this.playCurrent(run)
+      return
+    }
+    this.paramsRestart.cancel()
+    const token = ++run.playSeq
+    run.fragmentPaused = false
+    run.fragmentRateBase = st.rate
+    this.state.set({ loading: true })
+    this.progress.set({ position: 0, duration: 0 })
+    this.updateFragmentChars(run, run.fragmentIndex)
+    const alive = (): boolean => this.current === run && token === run.playSeq
+    const handlers: FragmentPlaybackHandlers = {
+      onFragmentActive: (fragmentIndex, paragraphIndex) => {
+        if (!alive()) return
+        run.fragmentIndex = fragmentIndex
+        // 高亮与播放解耦：只推进现有 paragraphIndex，正文的 [data-pidx] 跟读自动生效。
+        // 真开口同时收口 loading / 清零连败（与直出 / 字节分支同一语义）。
+        const fragment = run.fragments?.[fragmentIndex]
+        const dialogueFragment = fragment !== undefined && fragment.kind !== 'narration' ? fragment : null
+        this.state.set({
+          paragraphIndex,
+          paragraphText: run.units[paragraphIndex] ?? '',
+          playing: true,
+          loading: false,
+          consecutiveFailures: 0,
+          halt: null,
+          activeFragmentId: fragment?.id ?? null,
+          activeFragmentText: fragment?.text ?? null,
+          activeSpeakerId: dialogueFragment?.speakerId ?? null,
+          activeSpeakerName: dialogueFragment?.speakerName ?? null,
+          activeEmotionTag: dialogueFragment?.emotionTag ?? null,
+          activeDegradedReason: run.degradedByFragment.get(fragmentIndex) ?? null,
+          effectiveTier: run.plan?.effectiveTier ?? null,
+          activeMode: run.plan?.mode ?? null,
+          collisionBudgetExceeded: run.plan?.collisionBudgetExceeded === true,
+        })
+        this.updateFragmentChars(run, fragmentIndex)
+        this.schedulePositionSave()
+        // 导演回执是一发后台请求，等播放推进到第 3 片才复查——此时后面通常还有没发起
+        // 合成的尾部可换；已经排期 / 在途 / 已合成的片一行不动（`replacePending` 只换尾部）。
+        if (run.directorRecheck && fragmentIndex >= 2) {
+          run.directorRecheck = false
+          void this.refreshDirectorTail(run)
+        }
+      },
+      onProgress: (position, duration) => {
+        if (!alive()) return
+        this.progress.set({ position, duration })
+      },
+      onDegraded: (fragmentIndex, degraded) => {
+        if (!alive()) return
+        // 非致命黄标：正常出声，绝不递增 consecutiveFailures（不变量 7）。
+        // 预取合成可能先于该片开口：原因按片号记账，只有它真是当前活片时才上屏。
+        run.degradedByFragment.set(fragmentIndex, degraded.reason)
+        this.state.set({
+          degraded,
+          ...(fragmentIndex === run.fragmentIndex ? { activeDegradedReason: degraded.reason } : {}),
+        })
+      },
+      onEnded: () => {
+        if (!alive()) return
+        void this.finishChapter(run)
+      },
+      onError: (fragmentIndex) => {
+        if (!alive()) return
+        // 预取片失败只剪那一片（图内 `failed` 集合已跳过它并继续排后续），不为它停掉正在响的码流、
+        // 也不把预取失败算进连败；只有当前活片失败才走段失败径（计数 + 从下一片重排）。
+        if (fragmentIndex !== run.fragmentIndex) return
+        // 暂停 / 收口中迟到的失败不许替用户把播放拉起来（分片暂停不抬 playSeq，`alive` 仍为真）。
+        const paused = this.state.get()
+        if (!paused.playing && !paused.loading) return
+        this.segmentFailed(run)
+      },
+    }
+    try {
+      player.play(
+        fragments,
+        run.fragmentIndex,
+        (fragment, fragmentIndex, signal) => this.fragmentReceipt(run, fragment, fragmentIndex, signal, token),
+        handlers,
+        {
+          volume: clampNumber(st.volume, TTS_VOLUME.min, TTS_VOLUME.max, TTS_DEFAULTS.volume),
+          // 残差补速由每片合成回执的 `playbackRate` 驱动（`ADR-0081`），不再把用户倍率直接压给播放器。
+          playbackRate: 1,
+        },
+      )
+    } catch {
+      // 分片图起不来（环境缺 WebAudio 且没有兜底元素等）：退回逐段，不留一个假装在放的状态。
+      void this.playCurrent(run)
+    }
+  }
+
+  /** 分片合成：回执按「负片号」另存（不撞 T0 的段号键），请求带 speaker / instruction / fallbackVoice。
+ *  片号必须是**计划数组下标**：`fragment.fragmentIndex` 是段内序号，常见计划每段只有一片、全是 0，
+ *  拿它当回执键会把整章的合成折成同一份回执（听同一句、换段不换音）。 */
+  private fragmentReceipt(
+    run: PlayerRun, fragment: TtsPlanFragment, fragmentIndex: number, signal: AbortSignal, token: number,
+  ): Promise<ReceiptEntry> {
+    return this.receiptFor(
+      run, -1 - fragmentIndex, fragment.text, signal, 'segment',
+      () => this.current === run && token === run.playSeq, fragment,
+    )
+  }
+
+  /** 字数加权进度的原料：总字数 / 已完成片字数 / 当前片字数；只喂现有唯一章内进度条（ADR-0075）。 */
+  private updateFragmentChars(run: PlayerRun, fragmentIndex: number): void {
+    const fragments = run.fragments
+    if (fragments === null) return
+    let total = 0
+    let completed = 0
+    let active = 0
+    fragments.forEach((fragment, index) => {
+      const chars = Array.from(fragment.text).length
+      total += chars
+      if (index < fragmentIndex) completed += chars
+      else if (index === fragmentIndex) active = chars
+    })
+    this.state.set({ totalChars: total, completedChars: completed, activeFragmentChars: active })
+  }
+
   private async playCurrent(run: PlayerRun): Promise<void> {
     // 这一发本身就是「按当前参数起播」：取消排队的同义重取，免得它两拍后打断新段。
     this.paramsRestart.cancel()
@@ -750,7 +1200,16 @@ export class ListenSession {
       return
     }
     const branch = this.branchOf(st.mode)
-    this.state.set({ loading: true, paragraphText: text })
+    this.state.set({
+      loading: true,
+      paragraphText: text,
+      // 逐段路径没有片身份：把上一章的活片读数收干净，胶囊不拿旧说话人冒充当前。
+      activeFragmentId: null,
+      activeSpeakerId: null,
+      activeSpeakerName: null,
+      activeEmotionTag: null,
+      activeDegradedReason: null,
+    })
     this.schedulePositionSave()
     // 换段即归零（直出 / 字节同口径）：读数只认活槽计时，不等合成落地才清。
     this.progress.set({ position: 0, duration: 0 })
@@ -765,7 +1224,11 @@ export class ListenSession {
           run, job.index, job.text, job.signal, 'segment', this.stillHereGuard(run, paramsKey),
         )
         return this.current === run && token === run.playSeq
-          ? { key: entry.key, playbackRate: entry.playbackRate }
+          ? {
+              key: entry.key,
+              playbackRate: entry.playbackRate,
+              ...(entry.degraded === undefined ? {} : { degraded: entry.degraded }),
+            }
           : null
       },
       // 音量在准备之后活读：合成在途的窗口里音量条还能动，入口快照会把用户刚拖到的值盖回去
@@ -843,6 +1306,11 @@ export class ListenSession {
         if (!alive()) return
         this.progress.set({ position, duration })
       },
+      degraded: (degraded) => {
+        if (!alive()) return
+        // 单片降级不是失败：黄标只记读数，不碰 consecutiveFailures（不变量 7）。
+        this.state.set({ degraded, activeDegradedReason: degraded.reason })
+      },
     }
   }
 
@@ -865,6 +1333,18 @@ export class ListenSession {
       this.pauseListening()
       return
     }
+    if (run.fragments !== null) {
+      // 单片失败只剪这一片：停图后从下一片续排；没有下一片就把本章收口（不退回 T0 念整段）。
+      this.branchOf(st.mode).fragments?.stop()
+      const next = run.fragmentIndex + 1
+      if (next < run.fragments.length) {
+        run.fragmentIndex = next
+        this.playFragments(run)
+      } else {
+        void this.finishChapter(run)
+      }
+      return
+    }
     this.advance(run)
   }
 
@@ -872,6 +1352,8 @@ export class ListenSession {
 
   /** 每次起播后同步下一段音频槽预载、推进同章自适应预取窗；进末 3 段再预热下一章开头 N 段。 */
   private prefetchAround(run: PlayerRun): void {
+    // 分片模式的低水位合成由图自己管（并发 2 / 15s 缓冲），会话不再叠一层逐段预取。
+    if (run.fragments !== null) return
     this.syncNextAudioPreload(run)
     this.pumpPrefetch(run)
     const st = this.state.get()
@@ -928,6 +1410,7 @@ export class ListenSession {
 
   /** 按升序填满同章预取并发槽：常规段看后 2 段，短句对话延至最多 4 段且受并发上限节制。 */
   private pumpPrefetch(run: PlayerRun): void {
+    if (run.fragments !== null) return
     const st = this.state.get()
     const branch = this.branchOf(st.mode)
     // 分支没有预取面：在途的预取链到此为止（直出不出字节，合成请求会拿浏览器引擎 id 打空）。
@@ -985,6 +1468,8 @@ export class ListenSession {
 
   /** 下一章开头 N 段：持独立取消位，跨入该章时把正文、已就绪回执与在途合成原样交接给新章。 */
   private prefetchNextChapter(run: PlayerRun): void {
+    // 分片模式的下一章预热归后续章节；播放层只保证本章低水位排期。
+    if (run.fragments !== null) return
     // 分支没有预取面：字节预取链到此为止（直出不出字节，合成请求会拿浏览器引擎 id 打空）。
     const st = this.state.get()
     if (!this.branchOf(st.mode).capabilities.prefetch) return
@@ -1063,7 +1548,12 @@ export class ListenSession {
         const promise = this.platform.synthesize(this.synthesisRequest(text), { signal }).then(
           (receipt) => {
             if (nextCh.inFlight.get(i) === inFlightEntry) nextCh.inFlight.delete(i)
-            const entry: ReceiptEntry = { paramsKey, key: receipt.key, playbackRate: receipt.playbackRate }
+            const entry: ReceiptEntry = {
+              paramsKey,
+              key: receipt.key,
+              playbackRate: receipt.playbackRate,
+              ...(receipt.degraded === undefined ? {} : { degraded: receipt.degraded }),
+            }
             if (stillLive()) {
               nextCh.receipts.set(i, entry)
               this.syncNextAudioPreload(run)
@@ -1098,7 +1588,15 @@ export class ListenSession {
   // ── 播放参数（按书记忆：随下一笔位置落盘写回 listen）──────────────────────────
 
   setListenRate(rate: number): void {
-    this.state.set({ rate: clampNumber(rate, TTS_RATE.min, TTS_RATE.max, this.state.get().rate) })
+    const st = this.state.get()
+    const next = clampNumber(rate, TTS_RATE.min, TTS_RATE.max, st.rate)
+    this.state.set({ rate: next })
+    // 分片模式的活节点即时按比例缩放倍率；回执缓存仍按参数键作废（重合成只在手停后）。
+    const run = this.current
+    if (run !== null && run.fragments !== null) {
+      const base = run.fragmentRateBase > 0 ? run.fragmentRateBase : 1
+      this.branchOf(st.mode).fragments?.setPlaybackRate(next / base)
+    }
     // 滑杆是逐档 change：状态即时、回执即时清，重取当前段等手停下来（见 PARAMS_RESTART_DEBOUNCE_MS）。
     this.synthesisParamsChanged(true)
   }
@@ -1109,11 +1607,25 @@ export class ListenSession {
     this.state.set({ volume: next })
     // 音量落到当前分支的活介质；直出型没有可调的活介质（改动从下一段起生效，分支自己消化）。
     this.branchOf(st.mode).setVolume(next)
+    this.branchOf(st.mode).fragments?.setVolume(next)
     this.schedulePositionSave()
   }
 
   setListenVoice(voice: string | null): void {
+    const prev = this.state.get()
     this.state.set({ voice })
+    const run = this.current
+    if (run !== null && run.fragments !== null && this.platform.fetchPlan !== undefined) {
+      // 分片模式下旁白音色进计划缓存键（排除同音色）：异步重拉本章计划，保留既有容错语义。
+      this.cancelInFlight(run)
+      run.receipts.clear()
+      run.prefetched.clear()
+      run.prefetchFailedAt.clear()
+      this.branchOf(prev.mode).dropPreload()
+      this.schedulePositionSave()
+      void this.refreshPlanWithFallback(true).catch(() => undefined)
+      return
+    }
     this.synthesisParamsChanged()
   }
 
@@ -1121,6 +1633,7 @@ export class ListenSession {
    * 换朗读源。音色 id 不跨引擎互通：换源时清掉本书记住的旧 id，不把上一家的 id 送进新引擎。
    * **换到直出源要先等语音表**（Chromium 首读常是空表，当场拒会把「还在加载」误报成「设备没有语音」）；
    * 等不到才按 `TTS_NO_VOICES` 拒——与 `startSession` 同一条判据、同一个半径。
+   * 跨档切换（T0 ↔ T1/T2 或切向直出）先停旧分片图并清空计划读数，再按新引擎重拉本章计划。
    */
   async setListenEngine(engineId: string): Promise<void> {
     const st = this.state.get()
@@ -1133,20 +1646,106 @@ export class ListenSession {
     // 等待窗口里会话可能已经变了：按落地时现场收口；换了书则整笔作废（切源是点给这本书的参数）。
     const latest = this.state.get()
     if (latest.bookKey !== st.bookKey) return
+    const prevMode = latest.mode
+    const run = this.current
+    const engineChanged = latest.engineId !== engineId
+    if (!engineChanged || run === null || !latest.active) {
+      this.state.set({
+        engineId,
+        mode,
+        segmentProgress: branch.capabilities.segmentProgress,
+        voiceTable: branch.capabilities.voiceTable,
+      })
+      this.synthesisParamsChanged()
+      return
+    }
+
+    const shouldPlay = this.shouldRestart(run)
+    this.branchOf(prevMode).fragments?.stop()
+    this.branchOf(prevMode).pause()
+    this.branchOf(prevMode).dropPreload()
+    run.fragmentPaused = false
+    run.plan = null
+    run.fragments = null
+    run.directorRecheck = false
+    run.degradedByFragment.clear()
+    run.fragmentIndex = 0
+    run.receipts.clear()
+    run.prefetched.clear()
+    run.prefetchFailedAt.clear()
+    this.cancelInFlight(run)
+    this.paramsRestart.cancel()
+
     this.state.set({
       engineId,
       mode,
       segmentProgress: branch.capabilities.segmentProgress,
       voiceTable: branch.capabilities.voiceTable,
-      ...(latest.engineId === engineId ? {} : { voice: null }),
+      voice: null,
+      degraded: null,
+      totalChars: 0,
+      completedChars: 0,
+      activeFragmentChars: 0,
+      activeFragmentId: null,
+      activeFragmentText: null,
+      activeSpeakerId: null,
+      activeSpeakerName: null,
+      activeEmotionTag: null,
+      activeDegradedReason: null,
+      effectiveTier: null,
+      activeMode: null,
+      collisionBudgetExceeded: false,
+      ...(shouldPlay ? { playing: false, loading: true } : {}),
     })
-    this.synthesisParamsChanged()
+    this.schedulePositionSave()
+
+    if (mode === 'direct' || this.branchOf(mode).fragments === undefined || this.platform.fetchPlan === undefined) {
+      if (shouldPlay) {
+        run.playSeq += 1
+        void this.playCurrent(run)
+      }
+      return
+    }
+
+    const token = ++run.playSeq
+    const targetChapter = latest.chapterIndex
+    const plan = run.units.length === 0
+      ? null
+      : await this.loadChapterPlan(run.sourceId, run.bookKey, targetChapter, engineId, null)
+    const nowState = this.state.get()
+    if (
+      this.current !== run
+      || !nowState.active
+      || nowState.engineId !== engineId
+      || nowState.chapterIndex !== targetChapter
+    ) return
+    const fragments = playableFragmentsOf(plan)
+    run.plan = plan
+    run.fragments = fragments
+    run.directorRecheck = plan?.directorPending === true
+    run.fragmentIndex = fragments === null ? 0 : fragmentIndexAtParagraph(fragments, nowState.paragraphIndex)
+    this.state.set({
+      effectiveTier: plan?.effectiveTier ?? null,
+      activeMode: plan?.mode ?? null,
+      collisionBudgetExceeded: plan?.collisionBudgetExceeded === true,
+    })
+    // 等待计划期间被暂停（playSeq 已被抬或 loading 已落下）则不自动拉起播放。
+    const stillWantPlay = shouldPlay && run.playSeq === token && (nowState.playing || nowState.loading)
+    if (!stillWantPlay) return
+    if (fragments !== null) this.playFragments(run)
+    else void this.playCurrent(run)
   }
 
   /** 引擎/音色/语速变了：旧回执与预载作废；正在放就按新参数重取当前段（`deferred` 走防抖，别逐档打断）。 */
   private synthesisParamsChanged(deferred = false): void {
     const run = this.current
+    const willRestart = run !== null && this.shouldRestart(run)
     if (run !== null) {
+      if (run.fragments !== null && (!deferred || !willRestart)) {
+        this.branchOf(this.state.get().mode).fragments?.stop()
+        // 图的暂停现场随 stop 一起没了：不把标志复位，续播会去 resume 一个已空的图（第一下无声）。
+        run.fragmentPaused = false
+      }
       run.receipts.clear()
       run.prefetched.clear()
       run.prefetchFailedAt.clear()
@@ -1155,7 +1754,7 @@ export class ListenSession {
       this.cancelInFlight(run)
     }
     this.schedulePositionSave()
-    if (run === null || !this.shouldRestart(run)) return
+    if (run === null || !willRestart) return
     if (deferred) {
       this.paramsRestart()
       return
@@ -1170,13 +1769,21 @@ export class ListenSession {
     // 直出型在 `onstart` 之前 playing 还是假，但 utterance 已进平台队列，`held()` 补上这一段。
     // 字节型合成在途时 playing 也还是假：`synthToken` 在且 loading 而**不是**章正文在途，同样要重取。
     const synthInFlight = run.synthToken !== null && st.loading && !this.chapterLoading
-    return st.playing || this.platform.branches.held() || synthInFlight
+    const fragmentInFlight = run.fragments !== null && st.loading && !this.chapterLoading
+    return st.playing || this.platform.branches.held() || synthInFlight || fragmentInFlight
   }
 
   /** 按新参数重取当前段：判据与 `playCurrent` 同一份现场，判决已过期（暂停/停止）就不动。 */
   private restartForParams(): void {
     const run = this.current
     if (run === null || !this.state.get().active || !this.shouldRestart(run)) return
+    if (run.fragments !== null) {
+      // 延迟防抖结束：此时才把活图停掉并从当前片按新参数重排（拖动滑杆期间声音不中断）。
+      this.branchOf(this.state.get().mode).fragments?.stop()
+      run.fragmentPaused = false
+      this.playFragments(run)
+      return
+    }
     run.playSeq += 1
     void this.playCurrent(run)
   }
@@ -1383,6 +1990,7 @@ export class ListenSession {
       run.playSeq += 1
       this.clearRunTimer(run)
       this.cancelInFlight(run)
+      if (run.fragments !== null) this.branchOf(modeOf(this.state.get().engineId)).fragments?.stop()
     }
     this.current = null
     this.chapterLoading = false
@@ -1423,13 +2031,18 @@ export class ListenSession {
     }
   }
 
-  private synthesisRequest(text: string): SynthesisRequest {
+  private synthesisRequest(text: string, fragment?: TtsPlanFragment): SynthesisRequest {
     const st = this.state.get()
+    const voice = fragment?.voiceId ?? st.voice
+    const fallbackVoice = fragment !== undefined && voice !== st.voice ? st.voice : null
     return {
       engineId: st.engineId,
       text,
       rate: st.rate,
-      ...(st.voice === null ? {} : { voice: st.voice }),
+      ...(voice === null ? {} : { voice }),
+      ...(fragment?.instruction === undefined ? {} : { instruction: fragment.instruction }),
+      ...(fallbackVoice === null ? {} : { fallbackVoice }),
+      ...(fragment === undefined ? {} : { speakerId: fragment.speakerId }),
     }
   }
 
@@ -1437,6 +2050,7 @@ export class ListenSession {
   private async receiptFor(
     run: PlayerRun, index: number, text: string, signal: AbortSignal,
     scope: 'run' | 'segment', stillValid: () => boolean = () => true,
+    fragment?: TtsPlanFragment,
   ): Promise<ReceiptEntry> {
     const st = this.state.get()
     const paramsKey = this.paramsKeyOf(st)
@@ -1454,10 +2068,15 @@ export class ListenSession {
       signal,
       promise: Promise.resolve({ paramsKey, key: '', playbackRate: 1 }),
     }
-    const promise = this.platform.synthesize(this.synthesisRequest(text), { signal }).then(
+    const promise = this.platform.synthesize(this.synthesisRequest(text, fragment), { signal }).then(
       (receipt) => {
         if (run.inFlight.get(index) === inFlightEntry) run.inFlight.delete(index)
-        const entry: ReceiptEntry = { paramsKey, key: receipt.key, playbackRate: receipt.playbackRate }
+        const entry: ReceiptEntry = {
+          paramsKey,
+          key: receipt.key,
+          playbackRate: receipt.playbackRate,
+          ...(receipt.degraded === undefined ? {} : { degraded: receipt.degraded }),
+        }
         // 预取 fire-and-forget：请求在途时可能已跳章，旧章段号不能写进新章 receipts。
         if (stillValid()) run.receipts.set(index, entry)
         return entry
@@ -1495,6 +2114,21 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
       },
     )
   })
+}
+
+/** 从当前阅读段找起播片：取第一个落在该段或之后的片；本章没有更后的片则回第一片。 */
+function fragmentIndexAtParagraph(
+  fragments: readonly TtsPlanFragment[], paragraphIndex: number,
+): number {
+  const found = fragments.findIndex((fragment) => fragment.paragraphIndex >= paragraphIndex)
+  return found >= 0 ? found : 0
+}
+
+/** 计划里可交给分片图的那一份：T0 计划（引擎只有单声或用户选了单声）没有可播放的分片，
+ *  只用来恢复档位 / 模式读数；播放退回整段。 */
+function playableFragmentsOf(plan: TtsChapterPlan | null): readonly TtsPlanFragment[] | null {
+  if (plan === null || plan.effectiveTier === 'T0' || plan.fragments.length === 0) return null
+  return plan.fragments
 }
 
 function prefetchTargets(units: readonly string[], currentIndex: number): number[] {

@@ -1,6 +1,6 @@
 import type {
   BranchCapabilities, BranchHost, BranchMode, BranchStartOutcome, BytesListenOutput, DirectListenOutput,
-  ListenBranches, OutputHandlers, PlaybackBranch, ResumeSegment, SegmentJob,
+  FragmentPlayback, ListenBranches, OutputHandlers, PlaybackBranch, ResumeSegment, SegmentJob,
 } from './output-contract.js'
 
 /**
@@ -40,12 +40,15 @@ export function capabilitiesOfMode(mode: BranchMode): BranchCapabilities {
 /** 字节型分支：准备 = 求合成回执（缓存与代际归会话）+ 把键 / 补速 / 音量交给两槽适配器。 */
 export class BytesBranch implements PlaybackBranch {
   readonly capabilities = BYTES_CAPABILITIES
+  /** 分片播放图：会话在有章计划时走它；缺席则退回逐段整段出声（T0）。 */
+  readonly fragments: FragmentPlayback | undefined
   private readonly output: BytesListenOutput
   private readonly peer: () => PlaybackBranch
 
-  constructor(output: BytesListenOutput, peer: () => PlaybackBranch) {
+  constructor(output: BytesListenOutput, peer: () => PlaybackBranch, fragments?: FragmentPlayback) {
     this.output = output
     this.peer = peer
+    this.fragments = fragments ?? output.fragments
   }
 
   /** 字节型没有源级前置条件：合成请求成不成在逐段准备时说（失败半径是那一段）。 */
@@ -65,6 +68,8 @@ export class BytesBranch implements PlaybackBranch {
     }
     // 会话在回执落地后告诉我们「这一发已作废」（跳章 / 换参数 / 停止）——晚到的字节不交给介质。
     if (receipt === null) return 'cancelled'
+    // 单片降级不是失败：回执仍指向可播放字节，先记非致命黄标再正常出声；绝不计入连败。
+    if (receipt.degraded !== undefined) handlers.degraded?.(receipt.degraded)
     // 出字节的声音之前先让另一条分支闭嘴：从直出切回字节时它可能还在念。
     this.peer().pause()
     try {
@@ -98,11 +103,20 @@ export class BytesBranch implements PlaybackBranch {
   /** 字节型的旧音频由起播时换槽接替，载入期间继续放（用户不会在一次跳章的等待里听见静音）。 */
   yieldForLoad(): void { /* 不打断在播音频 */ }
 
-  pause(): void { this.output.pause() }
+  pause(): void {
+    this.output.pause()
+    this.fragments?.pause()
+  }
 
-  stop(): void { this.output.stop() }
+  stop(): void {
+    this.output.stop()
+    this.fragments?.stop()
+  }
 
-  release(): void { this.output.release() }
+  release(): void {
+    this.output.release()
+    this.fragments?.dispose()
+  }
 
   setVolume(volume: number): void { this.output.setVolume(volume) }
 

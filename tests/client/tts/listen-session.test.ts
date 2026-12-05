@@ -1,0 +1,641 @@
+import { describe, expect, it, vi } from 'vitest'
+import { ListenSession } from '../../../src/client/tts/listen-session.js'
+import type { Debounced, ListenPlatform, TtsDefaults } from '../../../src/client/tts/listen-session.js'
+import type {
+  FragmentPlayback, FragmentPlaybackHandlers, FragmentPlaybackOptions, FragmentSynthesizer,
+  PlaybackBranch,
+} from '../../../src/client/tts/output-contract.js'
+import type {
+  ChapterEntry, ShelfEntry, SynthesisReceipt, SynthesisRequest, TtsChapterPlan, TtsEngineTier, TtsPlanFragment,
+} from '../../../src/shared/wire.js'
+
+/**
+ * 会话集成：章计划在场时走分片图；活片只推进 paragraphIndex（正文高亮零改动）；
+ * 单片降级回执记黄标但**不**递增连败计数（不变量 7）。
+ */
+
+function fragment(patch: Partial<TtsPlanFragment> = {}): TtsPlanFragment {
+  return {
+    id: 'ch0:p0:f0',
+    paragraphIndex: 0,
+    fragmentIndex: 0,
+    charStart: 0,
+    charEnd: 4,
+    text: '第一段。',
+    kind: 'narration',
+    speakerId: 'narrator',
+    speakerName: 'narrator',
+    emotionTag: 'neutral',
+    pauseBeforeMs: 0,
+    pauseAfterMs: 150,
+    confidence: 1,
+    ...patch,
+  }
+}
+
+class FakeFragmentPlayer implements FragmentPlayback {
+  handlers: FragmentPlaybackHandlers | null = null
+  synthesize: FragmentSynthesizer | null = null
+  options: FragmentPlaybackOptions | null = null
+  starts: { fragments: readonly TtsPlanFragment[]; startIndex: number }[] = []
+  pauses = 0
+  stops = 0
+  replaced: (readonly TtsPlanFragment[])[] = []
+
+  play(
+    fragments: readonly TtsPlanFragment[], startIndex: number, synthesize: FragmentSynthesizer,
+    handlers: FragmentPlaybackHandlers, options: FragmentPlaybackOptions,
+  ): void {
+    this.starts.push({ fragments, startIndex })
+    this.synthesize = synthesize
+    this.handlers = handlers
+    this.options = options
+  }
+
+  replacePending(fragments: readonly TtsPlanFragment[]): boolean {
+    this.replaced.push(fragments)
+    return true
+  }
+
+  pause(): boolean { this.pauses += 1; return true }
+  resume(): void { /* 记录用 */ }
+  stop(): void { this.stops += 1 }
+  dispose(): void { /* 记录用 */ }
+  setVolume(): void { /* 记录用 */ }
+  setPlaybackRate(rate: number): void { this.rateChanges.push(rate) }
+  readonly rateChanges: number[] = []
+}
+
+class FakeBytesBranch implements PlaybackBranch {
+  readonly capabilities = {
+    segmentProgress: true, prefetch: true, receiptResume: true, selfHeal: true, voiceTable: 'engine' as const,
+  }
+  readonly fragments: FragmentPlayback
+  readonly starts: Array<{ index: number; text: string }> = []
+  stops = 0
+
+  constructor(fragments: FragmentPlayback) { this.fragments = fragments }
+
+  ready(): true { return true }
+
+  start(job: { index: number; text: string }): 'started' {
+    this.starts.push({ index: job.index, text: job.text })
+    return 'started'
+  }
+
+  resume(): boolean { return false }
+  yieldForLoad(): void { /* 无介质 */ }
+  pause(): void { /* 无介质 */ }
+  stop(): void { this.stops += 1 }
+  release(): void { /* 无介质 */ }
+  setVolume(): void { /* 无介质 */ }
+  invalidate(): void { /* 无介质 */ }
+  preload(): void { /* 无介质 */ }
+  dropPreload(): void { /* 无介质 */ }
+  held(): boolean { return false }
+}
+
+function debounce<A extends unknown[]>(fn: (...args: A) => void): Debounced<A> {
+  return Object.assign((...args: A) => { fn(...args) }, { flush: () => undefined, cancel: () => undefined })
+}
+
+function planOf(): TtsChapterPlan {
+  const fragments = [
+    fragment(),
+    fragment({
+      id: 'ch0:p1:f0', paragraphIndex: 1, fragmentIndex: 1, charStart: 0, charEnd: 4,
+      text: '第二段。', kind: 'dialogue', speakerId: 's1', speakerName: '林三',
+      voiceId: 'v2', instruction: 'angry',
+    }),
+  ]
+  return {
+    planKey: 'plan-1',
+    planVersion: 1,
+    bookKey: 'book-1',
+    identityKey: 'identity-1',
+    chapterIndex: 0,
+    effectiveTier: 'T1',
+    mode: 'multi',
+    profileFingerprint: 'fp',
+    fragments,
+    castSummary: [],
+    generatedAt: 1,
+  }
+}
+
+function setup(
+  planQueue: TtsChapterPlan[] = [],
+  overrides: {
+    fetchUnits?: (sourceId: string, bookKey: string, chapterIndex: number) => Promise<string[]>
+    engineTierOf?: (engineId: string) => TtsEngineTier | null
+  } = {},
+): {
+  session: ListenSession
+  player: FakeFragmentPlayer
+  branch: FakeBytesBranch
+  synthCalls: SynthesisRequest[]
+  plans: () => number
+} {
+  const player = new FakeFragmentPlayer()
+  const branch = new FakeBytesBranch(player)
+  const synthCalls: SynthesisRequest[] = []
+  let planCalls = 0
+  const chapters: ChapterEntry[] = [
+    { name: '第一章', url: 'u1' }, { name: '第二章', url: 'u2' }, { name: '第三章', url: 'u3' },
+  ]
+  const defaults: TtsDefaults = {
+    engineId: 'http:plan', rate: 1, volume: 0.8, prefetchParagraphs: 0,
+  }
+  const platform: ListenPlatform = {
+    fetchChapters: async () => chapters,
+    fetchUnits: overrides.fetchUnits ?? (async () => ['第一段。', '第二段。']),
+    ...(overrides.engineTierOf === undefined ? {} : { engineTierOf: overrides.engineTierOf }),
+    shelfEntryOf: async (): Promise<ShelfEntry | null> => null,
+    saveListen: async () => undefined,
+    saveProgress: async () => undefined,
+    synthesize: async (req): Promise<SynthesisReceipt> => {
+      synthCalls.push(req)
+      // 每发一个唯一键：同文同参的复用归回执缓存，测试要能看见「真的合成过几发」。
+      return { key: `k${synthCalls.length}`, playbackRate: 1 }
+    },
+    fetchPlan: async () => {
+      planCalls += 1
+      return planQueue.shift() ?? planOf()
+    },
+    branches: {
+      branch: () => branch,
+      held: () => false,
+      pauseAll: () => undefined,
+      stopAll: () => undefined,
+      releaseAll: () => undefined,
+    },
+    now: () => 1_700_000_000_000,
+    after: () => () => undefined,
+    watchPageHide: () => () => undefined,
+    debounce,
+    defaults: () => defaults,
+  }
+  return { session: new ListenSession(platform), player, branch, synthCalls, plans: () => planCalls }
+}
+
+function directorPlan(version: number, pending: boolean, lastSpeaker: string): TtsChapterPlan {
+  const base = planOf()
+  const fragments = Array.from({ length: 5 }, (_, index) => fragment({
+    id: `ch0:p${index}:f0`, paragraphIndex: index, fragmentIndex: index,
+    text: `第${index + 1}段。`, speakerId: index === 4 ? lastSpeaker : 'narrator',
+    speakerName: index === 4 ? lastSpeaker : 'narrator',
+    confidence: index === 4 ? 0.5 : 1, isLowConfidence: index === 4,
+  }))
+  return { ...base, planVersion: version, directorPending: pending, fragments }
+}
+
+/** 单声模式的计划：服务端按档位钳成 T0（每段一条整段旁白），会话应退回逐段而不是丢掉计划。 */
+function singlePlan(): TtsChapterPlan {
+  return {
+    ...planOf(),
+    effectiveTier: 'T0',
+    mode: 'single',
+    fragments: [
+      fragment(),
+      fragment({ id: 'ch0:p1:f0', paragraphIndex: 1, fragmentIndex: 1, text: '第二段。' }),
+    ],
+  }
+}
+
+const tick = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0) })
+
+describe('ListenSession × 章计划：分片推进与不变量 7', () => {
+  it('清单档位为 T0 时不拉章计划，按整段路径出声', async () => {
+    const h = setup([], { engineTierOf: () => 'T0' })
+    await h.session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    expect(h.plans(), 'T0 无可分片计划：请求本身就不该发').toBe(0)
+    expect(h.player.starts, '不交给分片图').toHaveLength(0)
+    expect(h.branch.starts.length, '按整段路径合成').toBeGreaterThan(0)
+  })
+
+  it('计划在场时把片单交给分片图，并从阅读段落对应的片起播', async () => {
+    const h = setup()
+    await h.session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 1,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    expect(h.plans()).toBe(1)
+    expect(h.player.starts).toHaveLength(1)
+    expect(h.player.starts[0]?.startIndex).toBe(1)   // 第一个 paragraphIndex >= 1 的片
+    expect(h.player.starts[0]?.fragments).toHaveLength(2)
+    expect(h.branch.starts, '计划在场时不再逐段整段合成').toHaveLength(0)
+    expect(h.player.options?.playbackRate).toBe(1)
+  })
+
+  it('活片只推进 paragraphIndex/字数原料；degraded 记黄标且 consecutiveFailures 保持 0', async () => {
+    const h = setup()
+    await h.session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    const handlers = h.player.handlers
+    if (handlers === null) throw new Error('分片图未接到回调')
+    handlers.onFragmentActive(1, 1)
+    expect(h.session.state.get().paragraphIndex).toBe(1)
+    expect(h.session.state.get().completedChars).toBeGreaterThan(0)
+    expect(h.session.state.get().totalChars).toBeGreaterThan(0)
+
+    handlers.onDegraded(1, { reason: 'HTTP 400: invalid voice', fellBackToNarrator: true, usedVoice: 'narrator' })
+    const st = h.session.state.get()
+    expect(st.degraded?.fellBackToNarrator).toBe(true)
+    expect(st.activeDegradedReason, '当前活片的黄标可见').toBe('HTTP 400: invalid voice')
+    expect(st.consecutiveFailures, '降级绝不递增连败').toBe(0)
+    expect(st.halt, '降级不触发停机').toBeNull()
+
+    // 预取先到的降级不算当前片：换到该片开口时才上屏
+    handlers.onFragmentActive(0, 0)
+    expect(h.session.state.get().activeDegradedReason, '切回未降级的片：黄标落下').toBeNull()
+    handlers.onDegraded(0, { reason: 'future', fellBackToNarrator: true })
+    expect(h.session.state.get().activeDegradedReason, '当前片自己的降级才上屏').toBe('future')
+  })
+
+  it('refreshPlan：重取本章计划、从当前段重排，不换章也不丢位置', async () => {
+    const h = setup()
+    await h.session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    const handlers = h.player.handlers
+    if (handlers === null) throw new Error('分片图未接到回调')
+    handlers.onFragmentActive(1, 1)
+    const before = h.plans()
+    await h.session.refreshPlan()
+    expect(h.plans(), '重取了本章计划').toBe(before + 1)
+    expect(h.player.starts.at(-1)?.startIndex, '从当前段对应片重排').toBe(1)
+    expect(h.session.state.get()).toMatchObject({ chapterIndex: 0, paragraphIndex: 1, active: true })
+  })
+
+  it('分片合成请求带 speakerId / instruction / fallbackVoice（角色音色与旁白兜底）', async () => {
+    const h = setup()
+    await h.session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    const synth = h.player.synthesize
+    if (synth === null) throw new Error('分片合成面未接到')
+    const fragments = h.player.starts[0]?.fragments
+    if (fragments === undefined) throw new Error('片单未交给图')
+    await synth(fragments[1] as TtsPlanFragment, 1, new AbortController().signal)
+    expect(h.synthCalls).toHaveLength(1)
+    expect(h.synthCalls[0]).toMatchObject({
+      engineId: 'http:plan',
+      text: '第二段。',
+      voice: 'v2',
+      instruction: 'angry',
+      fallbackVoice: 'narrator',
+      speakerId: 's1',
+    })
+  })
+
+  it('directorPending：播到第 3 片复查一次，把更高版本的新片单交给 replacePending', async () => {
+    const initial = directorPlan(1, true, 'narrator')
+    const patched = directorPlan(2, false, 's1')
+    const h = setup([initial, patched])
+    await h.session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    const handlers = h.player.handlers
+    if (handlers === null) throw new Error('分片图未接到回调')
+    handlers.onFragmentActive(0, 0)
+    handlers.onFragmentActive(1, 1)
+    expect(h.plans(), '第 1/2 片时还没到复查窗口').toBe(1)
+    handlers.onFragmentActive(2, 1)
+    await tick()
+    expect(h.plans(), '第 3 片起播后才复查一次').toBe(2)
+    expect(h.player.replaced).toHaveLength(1)
+    expect(h.player.replaced[0]?.[4]).toMatchObject({ speakerId: 's1' })
+    handlers.onFragmentActive(3, 1)
+    await tick()
+    expect(h.plans(), '同章只复查一次，不刷接口').toBe(2)
+  })
+
+  it('directorPending：回执没抬 planVersion 就不换队列（旧回执不覆盖在播片单）', async () => {
+    const initial = directorPlan(1, true, 'narrator')
+    const stale = directorPlan(1, false, 's1')
+    const h = setup([initial, stale])
+    await h.session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    const handlers = h.player.handlers
+    if (handlers === null) throw new Error('分片图未接到回调')
+    handlers.onFragmentActive(2, 1)
+    await tick()
+    expect(h.plans()).toBe(2)
+    expect(h.player.replaced, '版本没变 = 同一份规则版，不碰队列').toHaveLength(0)
+  })
+})
+
+describe('ListenSession × 模式切换：单声 / 多声双向都生效', () => {
+  it('T2 引擎选单声：当前会话退回整段；再选多声从整段升回分片', async () => {
+    const h = setup([planOf(), singlePlan(), planOf()])
+    await h.session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    const handlers = h.player.handlers
+    if (handlers === null) throw new Error('分片图未接到回调')
+    handlers.onFragmentActive(1, 1)
+    expect(h.player.starts, '起播走分片').toHaveLength(1)
+
+    await h.session.refreshPlan()
+    expect(h.session.state.get()).toMatchObject({ effectiveTier: 'T0', activeMode: 'single' })
+    expect(h.player.stops, '当前图被停掉').toBeGreaterThan(0)
+    expect(h.branch.starts.at(-1), '当前段按整段念（逐段）').toMatchObject({ index: 1 })
+
+    await h.session.refreshPlan()
+    expect(h.session.state.get()).toMatchObject({ effectiveTier: 'T1', activeMode: 'multi' })
+    expect(h.player.starts, '升回多声：重新交给分片图').toHaveLength(2)
+    expect(h.branch.stops, '旧的 介质先收口，不能与分片图叠音').toBeGreaterThan(0)
+  })
+
+  it('首播计划就是单声：不交给分片图，直接走 整段', async () => {
+    const h = setup([singlePlan()])
+    await h.session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    expect(h.player.starts, 'T0 计划没有可播放分片').toHaveLength(0)
+    expect(h.branch.starts.at(-1)).toMatchObject({ index: 0 })
+    expect(h.session.state.get()).toMatchObject({ effectiveTier: 'T0', activeMode: 'single' })
+  })
+})
+
+describe('ListenSession × 分片回执身份：段内片序不参与键', () => {
+  it('每段只有 f0 的典型计划逐片各合成一发，不把整章折成同一句', async () => {
+    const h = setup()
+    await h.session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    const synth = h.player.synthesize
+    if (synth === null) throw new Error('分片图未接到合成面')
+    const signal = new AbortController().signal
+    // 真实计划的 `fragmentIndex` 是段内序号：每段只有一片时全是 0，回执键必须用数组下标。
+    const first = fragment({ id: 'ch0:p0:f0', paragraphIndex: 0, fragmentIndex: 0, text: '甲句。' })
+    const second = fragment({ id: 'ch0:p1:f0', paragraphIndex: 1, fragmentIndex: 0, text: '乙句。' })
+    const firstReceipt = await synth(first, 0, signal)
+    const secondReceipt = await synth(second, 1, signal)
+
+    expect(h.synthCalls.map((call) => call.text), '两段都真的发去合成').toEqual(['甲句。', '乙句。'])
+    expect(secondReceipt.key).not.toBe(firstReceipt.key)
+  })
+})
+
+describe('ListenSession × 分片暂停：参数变更后不可哑火', () => {
+  it('暂停中改语速：续听按新参数重新排片（不会第一下无声）', async () => {
+    const h = setup()
+    await h.session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    const handlers = h.player.handlers
+    if (handlers === null) throw new Error('分片图未接到回调')
+    handlers.onFragmentActive(0, 0)
+    h.session.pauseListening()
+    h.session.setListenRate(1.5)
+    const startsBefore = h.player.starts.length
+
+    h.session.resumeListening()
+    expect(h.player.starts, '续听重新交给分片图（而不是 resume 一个已 stop 的空图）').toHaveLength(startsBefore + 1)
+  })
+})
+
+describe('ListenSession × 单片失败半径：预取失败不打断在播片', () => {
+  it('预取片失败只剪那一片：不重排、不计连败；当前片失败才走段失败径', async () => {
+    const h = setup()
+    await h.session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    const handlers = h.player.handlers
+    if (handlers === null) throw new Error('分片图未接到回调')
+    handlers.onFragmentActive(0, 0)
+    const stopsBefore = h.player.stops
+
+    handlers.onError(1, new Error('prefetch synth failed'))
+    expect(h.session.state.get().consecutiveFailures, '预取失败不计连败').toBe(0)
+    expect(h.player.stops, '不为预取失败停正在响的图').toBe(stopsBefore)
+    expect(h.session.state.get().playing, '当前片照常在放').toBe(true)
+
+    handlers.onError(0, new Error('current synth failed'))
+    expect(h.session.state.get().consecutiveFailures).toBe(1)
+    expect(h.player.stops).toBe(stopsBefore + 1)
+    expect(h.player.starts, '从下一片重排').toHaveLength(2)
+  })
+})
+
+describe('ListenSession 回归：分片倍率基线 / 引擎切换清理 / 暂停竞态 / activeFragmentText', () => {
+  it('1.5x 起播仍传 options.playbackRate=1，防抖期间改语速实时缩放且不切断正在播的分片', async () => {
+    const player = new FakeFragmentPlayer()
+    const branch = new FakeBytesBranch(player)
+    const pendingFlushes: Array<() => void> = []
+    const deferredDebounce = <A extends unknown[]>(fn: (...args: A) => void): Debounced<A> => {
+      let lastArgs: A | null = null
+      return Object.assign(
+        (...args: A) => {
+          lastArgs = args
+          pendingFlushes.push(() => { if (lastArgs !== null) fn(...lastArgs) })
+        },
+        { flush: () => { if (lastArgs !== null) fn(...lastArgs) }, cancel: () => { lastArgs = null } },
+      )
+    }
+    const defaults: TtsDefaults = { engineId: 'http:plan', rate: 1.5, volume: 0.8, prefetchParagraphs: 0 }
+    const session = new ListenSession({
+      fetchChapters: async () => [{ name: '第一章', url: 'u1' }],
+      fetchUnits: async () => ['第一段。', '第二段。'],
+      shelfEntryOf: async () => null,
+      saveListen: async () => undefined,
+      saveProgress: async () => undefined,
+      synthesize: async () => ({ key: 'k1', playbackRate: 1 }),
+      fetchPlan: async () => planOf(),
+      branches: { branch: () => branch, held: () => false, pauseAll: () => undefined, stopAll: () => undefined, releaseAll: () => undefined },
+      now: () => 1_700_000_000_000,
+      after: () => () => undefined,
+      watchPageHide: () => () => undefined,
+      debounce: deferredDebounce,
+      defaults: () => defaults,
+    })
+
+    await session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    expect(player.options?.playbackRate).toBe(1)
+
+    player.handlers?.onFragmentActive(0, 0)
+    expect(session.state.get().activeFragmentText).toBe('第一段。')
+
+    const stopsBefore = player.stops
+    session.setListenRate(1.8)
+    expect(player.stops, '防抖尚未落地，不直接 stop 正在响的分片').toBe(stopsBefore)
+    expect(player.rateChanges.at(-1)).toBeCloseTo(1.8 / 1.5, 5)
+  })
+
+  it('setListenEngine 切换引擎停掉旧分支、清空活片文本，并按新引擎重取计划或退回整段/直出', async () => {
+    const h = setup([planOf(), { ...planOf(), effectiveTier: 'T0', fragments: [] }])
+    await h.session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    h.player.handlers?.onFragmentActive(0, 0)
+    expect(h.session.state.get().activeFragmentText).toBe('第一段。')
+
+    const stopsBefore = h.player.stops
+    await h.session.setListenEngine('http:other')
+    await vi.waitFor(() => expect(h.branch.starts.length).toBeGreaterThan(0))
+    expect(h.player.stops).toBeGreaterThan(stopsBefore)
+    expect(h.plans()).toBe(2)
+
+    await h.session.setListenEngine('browser:local')
+    expect(h.session.state.get().activeFragmentId).toBeNull()
+    expect(h.session.state.get().activeFragmentText).toBeNull()
+    expect(h.session.state.get().mode).toBe('direct')
+  })
+
+  it('refreshPlan 等待期间用户暂停：计划返回后不再起播', async () => {
+    const player = new FakeFragmentPlayer()
+    const branch = new FakeBytesBranch(player)
+    const enteredSecondFetch: { fire: () => void } = { fire: () => undefined }
+    const waitSecondFetch = new Promise<void>((resolve) => { enteredSecondFetch.fire = resolve })
+    const gate: { release: (p: TtsChapterPlan) => void } = { release: () => undefined }
+    const defaults: TtsDefaults = { engineId: 'http:plan', rate: 1, volume: 0.8, prefetchParagraphs: 0 }
+    let fetchCount = 0
+    const session = new ListenSession({
+      fetchChapters: async () => [{ name: '第一章', url: 'u1' }],
+      fetchUnits: async () => ['第一段。', '第二段。'],
+      shelfEntryOf: async () => null,
+      saveListen: async () => undefined,
+      saveProgress: async () => undefined,
+      synthesize: async () => ({ key: 'k1', playbackRate: 1 }),
+      fetchPlan: () => {
+        fetchCount += 1
+        if (fetchCount === 1) return Promise.resolve(planOf())
+        enteredSecondFetch.fire()
+        return new Promise<TtsChapterPlan>((resolve) => { gate.release = resolve })
+      },
+      branches: { branch: () => branch, held: () => false, pauseAll: () => undefined, stopAll: () => undefined, releaseAll: () => undefined },
+      now: () => 1_700_000_000_000,
+      after: () => () => undefined,
+      watchPageHide: () => () => undefined,
+      debounce,
+      defaults: () => defaults,
+    })
+
+    await session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    expect(player.starts).toHaveLength(1)
+
+    const refreshing = session.refreshPlan()
+    await waitSecondFetch
+    session.pauseListening()
+    gate.release(planOf())
+    await refreshing
+    expect(session.state.get().playing).toBe(false)
+    expect(player.starts).toHaveLength(1)
+  })
+})
+describe('ListenSession × 分片模式跳段 / 换章（T11）', () => {
+  const start = (session: ListenSession): Promise<void> => session.startListening({
+    sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+    engineId: 'http:plan', voice: 'narrator',
+  })
+
+  it('seekParagraph：停旧图、抬播放代际、从目标段对应的片重排', async () => {
+    const h = setup()
+    await start(h.session)
+    const stops = h.player.stops
+    h.session.seekParagraph(1)
+    await tick()
+    expect(h.player.stops, '旧图当场停').toBe(stops + 1)
+    expect(h.player.starts.at(-1)?.startIndex, '从目标段对应的片重排').toBe(1)
+    const st = h.session.state.get()
+    expect(st.paragraphIndex).toBe(1)
+    expect(st.activeFragmentId).toBeNull()
+    expect(st.activeSpeakerId).toBeNull()
+    expect(st.activeSpeakerName).toBeNull()
+  })
+
+  it('seekParagraph：落点夹紧到本章段域；同段落不重复重排', async () => {
+    const h = setup()
+    await start(h.session)
+    const plays = h.player.starts.length
+
+    h.session.seekParagraph(99)
+    expect(h.session.state.get().paragraphIndex, '越界夹到末段').toBe(1)
+    expect(h.player.starts).toHaveLength(plays + 1)
+
+    h.session.seekParagraph(1)
+    expect(h.player.starts, '同一段不重复重排').toHaveLength(plays + 1)
+
+    h.session.seekParagraph(-3)
+    expect(h.session.state.get().paragraphIndex, '负落点夹回首段').toBe(0)
+    expect(h.player.starts).toHaveLength(plays + 2)
+  })
+
+  it('换章载入期间暂停：新章停在段首，不自动起播', async () => {
+    const gate: { release: ((units: string[]) => void) | null } = { release: null }
+    const h = setup([planOf(), planOf()], {
+      fetchUnits: (_sourceId, _bookKey, chapter) => chapter === 1
+        ? new Promise<string[]>((resolve) => { gate.release = resolve })
+        : Promise.resolve(['第一段。', '第二段。']),
+    })
+    await start(h.session)
+    const jumping = h.session.jumpToChapter(1)
+    await tick()
+    h.session.pauseListening()
+    const plays = h.player.starts.length
+    if (gate.release === null) throw new Error('换章没有进入载入')
+    gate.release(['新章一。', '新章二。'])
+    await jumping
+    expect(h.session.state.get()).toMatchObject({
+      chapterIndex: 1, paragraphIndex: 0, active: true, playing: false, loading: false,
+    })
+    expect(h.player.starts, '载入期暂停后不自动起播').toHaveLength(plays)
+  })
+
+  it('连续换章：旧章晚到的载入不回写新章（loadSeq 作废）', async () => {
+    const gates = new Map<number, (units: string[]) => void>()
+    const h = setup([planOf(), planOf(), planOf()], {
+      fetchUnits: (_sourceId, _bookKey, chapter) => new Promise<string[]>((resolve) => { gates.set(chapter, resolve) }),
+    })
+    const starting = start(h.session)
+    await tick()
+    gates.get(0)?.(['第一段。', '第二段。'])
+    await starting
+
+    const first = h.session.jumpToChapter(1)
+    await tick()
+    const second = h.session.jumpToChapter(2)
+    await tick()
+    gates.get(2)?.(['新章一。', '新章二。'])
+    await second
+    expect(h.session.state.get().chapterIndex).toBe(2)
+
+    gates.get(1)?.(['旧章一。', '旧章二。'])
+    await first
+    expect(h.session.state.get().chapterIndex, '晚到的旧章不回写').toBe(2)
+  })
+
+  it('载入失败：手动换章上抛，状态落回不在放且章节不前进', async () => {
+    const h = setup([], {
+      fetchUnits: (_sourceId, _bookKey, chapter) => chapter === 1
+        ? Promise.reject(new Error('boom'))
+        : Promise.resolve(['第一段。']),
+    })
+    await start(h.session)
+    await expect(h.session.jumpToChapter(1)).rejects.toThrow()
+    expect(h.session.state.get()).toMatchObject({ chapterIndex: 0, loading: false, playing: false })
+  })
+})

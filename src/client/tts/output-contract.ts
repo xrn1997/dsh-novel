@@ -7,7 +7,7 @@
  * 实现住 `bytes-output.ts` / `direct-output.ts` 与 `playback-branches.ts`；本文件只有类型。
  */
 
-import type { SynthesisReceipt } from '../../shared/wire.js'
+import type { SynthesisReceipt, TtsDegradedReceipt, TtsPlanFragment } from '../../shared/wire.js'
 
 /** 出声的两条分支（引擎分流的两种出声形态）。 */
 export type BranchMode = 'bytes' | 'direct'
@@ -69,6 +69,8 @@ export interface OutputHandlers {
   /** 这一段没成（起播被拦、平台报错、开口兜底落空）：留痕跳过。 */
   fail: () => void
   progress?: (position: number, duration: number) => void
+  /** 单片降级（自定义音色 / 指令被上游拒收后按旁白重试成功）：非致命，绝不计入连败。 */
+  degraded?: (degraded: TtsDegradedReceipt) => void
 }
 
 /** 字节型起一段：缓存键 + 音量 + **播放倍率**（回执报的那一格：引擎没做到的那一截由这里补）；
@@ -98,9 +100,60 @@ export interface BytesListenOutput extends ListenOutput<BytesSegment> {
   dropPreload(): void
   holds(key: string): boolean
   invalidate(): void
+  /** 分片播放器（字节型专属）：缺席 = 只会整段出声，T0 路径照旧。 */
+  readonly fragments?: FragmentPlayback | undefined
 }
 
 export type DirectListenOutput = ListenOutput<DirectSegment>
+
+// ── 分片播放（WebAudio 无缝排期）────────────────────────────────────
+
+export interface FragmentPlaybackHandlers {
+  /** 活片切换：`paragraphIndex` 变化才驱动正文高亮（会话侧负责去重）。 */
+  onFragmentActive(fragmentIndex: number, paragraphIndex: number): void
+  onProgress(position: number, duration: number, fragmentIndex: number): void
+  /** 单片降级回执：正常出声 + 非致命黄标，绝不递增连续失败计数。 */
+  onDegraded(fragmentIndex: number, degraded: TtsDegradedReceipt): void
+  onEnded(): void
+  onError(fragmentIndex: number, error: unknown): void
+}
+
+export interface FragmentPlaybackOptions {
+  volume: number
+  /** 播放端补速倍率（默认 1；实际每片回执的残差补速随片传入，仅在实时拖动滑杆时按比例缩放）。 */
+  playbackRate: number
+}
+
+/**
+ * 一片的合成面：会话给取消位与请求参数（speaker / instruction / fallbackVoice 都在里面）。
+ * `fragmentIndex` 是**片在计划数组里的下标**（不是 `TtsPlanFragment.fragmentIndex` 的段内序号）：
+ * 回执按它去重 / 复用，拿段内序号会把同一段里的 f0 全折成同一片。
+ */
+export type FragmentSynthesizer =
+  (fragment: TtsPlanFragment, fragmentIndex: number, signal: AbortSignal) => Promise<SynthesisReceipt>
+
+/** 分片播放器：低水位合成 + WebAudio 排期 + 单段 `<audio>` 降级。 */
+export interface FragmentPlayback {
+  play(
+    fragments: readonly TtsPlanFragment[],
+    startIndex: number,
+    synthesize: FragmentSynthesizer,
+    handlers: FragmentPlaybackHandlers,
+    options: FragmentPlaybackOptions,
+  ): void
+  /** 返回 true = 确实记下了内存游标（resume 可原地续）；false = 还没起播，resume 应重排当前片。 */
+  pause(): boolean
+  resume(): void
+  stop(): void
+  dispose(): void
+  setVolume(volume: number): void
+  setPlaybackRate(rate: number): void
+  /**
+   * 导演渐进修补：只替换「尚未发起合成」的队列尾部（已排期 / 在途 / 已合成的片一律不动）。
+   * 返回 false = 新片单与当前章不兼容（长度 / 身份不对），调用方保持原计划。
+   */
+  replacePending?(fragments: readonly TtsPlanFragment[]): boolean
+}
 
 /**
  * 一条出声分支：介质之外，这条分支的**起播策略**也住实现里。会话只问四件事——准备这一段
@@ -109,6 +162,8 @@ export type DirectListenOutput = ListenOutput<DirectSegment>
  */
 export interface PlaybackBranch {
   readonly capabilities: BranchCapabilities
+  /** 分片播放器（字节型才有）；缺席 = 这条分支只能整段出声。 */
+  readonly fragments?: FragmentPlayback | undefined
   /** 源级闸门：true = 立刻可用；Promise = 要等平台交能力（直出型等语音表），解出 false = 此刻不可用。 */
   ready(): true | Promise<boolean>
   /** 起一段：自己静音另一条分支、过音色、求合成、交介质。准备期没成用结局回报；介质失败走 `handlers.fail`。 */

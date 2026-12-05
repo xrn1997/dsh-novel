@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { zhTranslate } from '../../../src/client/copy/index.js'
 import {
-  chapterProgressOf, isPlayBusy, lineOf, listenFaceOf, miniSegmentLabel, rateLabel, segmentLabel,
-  timerReadout,
+  chapterProgressOf, castCapsuleOf, emotionLabelOf, isPlayBusy, lineOf, listenFaceOf,
+  miniSegmentLabel, rateLabel, segmentLabel, timerReadout,
 } from '../../../src/client/tts/listen-readout.js'
 import type { TtsPlayerState } from '../../../src/client/tts/player.js'
 import type { TtsProgressState } from '../../../src/client/tts/player.js'
@@ -39,6 +39,19 @@ function state(patch: Partial<TtsPlayerState> = {}): TtsPlayerState {
     segmentProgress: true,
     voiceTable: 'engine',
     chapterNames: ['第一章'],
+    degraded: null,
+    totalChars: 0,
+    completedChars: 0,
+    activeFragmentChars: 0,
+    activeFragmentId: null,
+    activeFragmentText: null,
+    activeSpeakerId: null,
+    activeSpeakerName: null,
+    activeEmotionTag: null,
+    activeDegradedReason: null,
+    effectiveTier: null,
+    activeMode: null,
+    collisionBudgetExceeded: false,
     ...patch,
   }
 }
@@ -171,5 +184,52 @@ describe('语速读数与当前句', () => {
   it('当前句空串语义一处判：空串回 null，有句回原文', () => {
     expect(lineOf(state({ paragraphText: '风起了。' }))).toBe('风起了。')
     expect(lineOf(state({ paragraphText: '' }))).toBeNull()
+  })
+})
+
+describe('说话人胶囊：只在真正分片且不是旁白时出现', () => {
+  it('T0 / 没有档位 / 没有活片 → 不渲染胶囊（单声不冒充角色）', () => {
+    expect(castCapsuleOf(state({ effectiveTier: 'T0', activeSpeakerName: '苏晴', activeFragmentId: 'f0' }), zhTranslate)).toBeNull()
+    expect(castCapsuleOf(state(), zhTranslate)).toBeNull()
+    expect(castCapsuleOf(state({ effectiveTier: 'T1', activeSpeakerName: null }), zhTranslate)).toBeNull()
+  })
+
+  it('旁白片用字典补名（旁白 · 平静），不把内部 id 上屏', () => {
+    const capsule = castCapsuleOf(state({
+      effectiveTier: 'T1', activeFragmentId: 'ch0:p0:f0', activeSpeakerId: '__narrator__',
+      activeSpeakerName: null, activeEmotionTag: null, activeDegradedReason: null,
+    }), zhTranslate)
+    expect(capsule?.text).toBe('旁白 · 平静')
+  })
+
+  it('未归因对白（speakerId=__narrator__ / name=narrator）同样按旁白取词，不上屏裸名', () => {
+    const capsule = castCapsuleOf(state({
+      effectiveTier: 'T1', activeFragmentId: 'ch0:p0:f1', activeSpeakerId: '__narrator__',
+      activeSpeakerName: 'narrator', activeEmotionTag: 'neutral', activeDegradedReason: null,
+    }), zhTranslate)
+    expect(capsule?.text).toBe('旁白 · 平静')
+  })
+
+  it('T1 活片：`名字 · 情绪`，黄标只作旁侧读数；无障碍名说清点它打开演员表', () => {
+    const capsule = castCapsuleOf(state({
+      effectiveTier: 'T1', activeFragmentId: 'ch0:p1:f0', activeSpeakerId: 'global:苏晴',
+      activeSpeakerName: '苏晴', activeEmotionTag: 'whisper', activeDegradedReason: null,
+    }), zhTranslate)
+    expect(capsule).toEqual({
+      text: '苏晴 · 轻声',
+      shortText: '苏晴',
+      ariaLabel: '当前说话人 苏晴，情绪 轻声；点此打开演员表',
+      degraded: false,
+    })
+    const degraded = castCapsuleOf(state({
+      effectiveTier: 'T2', activeFragmentId: 'ch0:p2:f0', activeSpeakerName: '林远',
+      activeEmotionTag: 'angry', activeDegradedReason: 'engine-rejected-voice',
+    }), zhTranslate)
+    expect(degraded?.degraded).toBe(true)
+  })
+
+  it('情绪可读名十键全覆盖（缺省回平静）', () => {
+    expect(emotionLabelOf('tender', zhTranslate)).toBe('温柔')
+    expect(emotionLabelOf(null, zhTranslate)).toBe('平静')
   })
 })
