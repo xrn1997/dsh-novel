@@ -1,8 +1,12 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { useEffect, useId, useMemo, useRef } from 'react'
-import type { TtsSourceInfo } from '../../shared/wire.js'
-import { TTS_RATE, TTS_VOLUME } from '../../shared/wire.js'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { TtsBookCastView, TtsMode, TtsSourceInfo } from '../../shared/wire.js'
+import {
+  ROUTES, TTS_MODES, TTS_RATE, TTS_VOLUME, bodies, defaultTtsModeForTier, queries, ttsModesForTier,
+} from '../../shared/wire.js'
+import { apiGet, apiSend } from '../app/api.js'
 import { useCopy } from '../copy/index.js'
+import type { Translate } from '../copy/index.js'
 import { useStore } from '../app/store.js'
 import { rangePercent } from '../app/util.js'
 import {
@@ -10,12 +14,13 @@ import {
 } from './mini-bar-state.js'
 import { pushError } from '../app/transient.js'
 import { useDialogContract } from '../ui/dialog.js'
+import { engineTierOf } from './cast-tier.js'
 import { sourceLabel, engineLabelOf } from './engine-rows.js'
 import { listenFaceOf, rateLabel, timerChoiceLabel } from './listen-readout.js'
 import { ttsErrorMessage } from './tts-error.js'
 import {
-  directVoicesStore, jumpToChapter, setListenEngine, setListenRate, setListenTimer, setListenVoice,
-  setListenVolume, ttsPlayer, watchDirectVoices,
+  directVoicesStore, jumpToChapter, refreshListenPlan, setListenEngine, setListenRate, setListenTimer,
+  setListenVoice, setListenVolume, ttsPlayer, watchDirectVoices,
 } from './player.js'
 import type { DirectVoice } from './player.js'
 
@@ -61,22 +66,48 @@ export const SETTINGS_ICON = (
 
 /** 设置卡片：非模态（没有遮罩），但键盘与焦点走 `useDialogContract` 的同一份契约。头行左边是卡名
  *  （`aria-labelledby` 落点），右边是**中性**关闭钮：原来的第一颗是定时档的「关闭」chip，
- *  按 Enter 会静默取消定时；它同时补上非模态卡缺的可见出口。 */
-export function TtsSettingsPanel({ label, onClose, children }: {
+ *  按 Enter 会静默取消定时；它同时补上非模态卡缺的可见出口。
+ *  顶栏的两颗钮职责不同：左侧「←」只退一级（演员表 → 设置主视图），右侧「✕」始终收整张卡；
+ *  `Esc` 跟左侧同义（有二级视图先退，没有才收卡）。 */
+export function TtsSettingsPanel({ label, onClose, onBack, backLabel, scrollBody = true, children }: {
   label: string
+  /** 收整张卡（顶栏 ✕，以及没有二级视图时的 Esc）。 */
   onClose: () => void
+  /** 二级子视图（如演员表）传入时：顶栏左端挂返回图标按钮，同时作为 Esc 的逐层退回。 */
+  onBack?: () => void
+  backLabel?: string
+  /** 默认整卡滚动；演员表把滚动收到角色列表一层，模式与「当前朗读」固定不动。 */
+  scrollBody?: boolean
   children: ReactNode
 }): ReactNode {
   const t = useCopy()
   const panelRef = useRef<HTMLDivElement | null>(null)
   const titleId = useId()
-  useDialogContract({ panelRef, onClose })
+  useDialogContract({ panelRef, onClose: onBack ?? onClose })
   return (
-    <div ref={panelRef} className="novel-tts-panel" role="dialog" aria-labelledby={titleId}>
+    <div
+      ref={panelRef}
+      className="novel-tts-panel"
+      role="dialog"
+      aria-labelledby={titleId}
+      {...(scrollBody ? {} : { 'data-scroll': 'inner' })}
+    >
       <div className="novel-tts-panel-head">
+        {onBack !== undefined && (
+          <button
+            type="button"
+            className="novel-tts-panel-back"
+            aria-label={backLabel ?? t('tts.cast.backToSettings')}
+            title={backLabel ?? t('tts.cast.backToSettings')}
+            onClick={onBack}
+          >
+            <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M10 3 5 8l5 5" /></svg>
+          </button>
+        )}
         <span className="novel-tts-panel-title" id={titleId}>{label}</span>
         <button
           type="button" className="novel-tts-panel-close"
+          data-dialog-initial={onBack === undefined ? undefined : ''}
           aria-label={t('tts.settingsClose')} title={t('tts.settingsClose')}
           onClick={onClose}
         >
@@ -146,13 +177,17 @@ export interface TtsSettingsBinding {
   onChapter: (index: number) => Promise<void> | void
 }
 
-/** 六行设置（语速 / 音量 / 音色 / 定时 / 引擎 / 起播章）。音色行按「不可用入口不渲染」与「有这项
- *  能力但当前没有音色」两案分开。引擎清单未到 / 现值不在清单里时仍摆出现值，不静默换源。 */
-export function TtsSettingsRows({ sources, surface, binding }: {
+/** 六行设置（语速 / 音量 / 音色 / 定时 / 引擎 / 起播章）+ T1/T2 朗读模式与演员表入口。
+ *  T0 引擎不渲染模式切换与演员表死入口（`ADR-0130` / `docs/ui-spec.md` §2）。 */
+export function TtsSettingsRows({ sources, surface, binding, bookKey, onOpenCast }: {
   sources: TtsSourceInfo[] | null
   /** 哪一份设置面在摆这张卡：浮窗尺寸是浮窗自己的现场，只投影给 `float`（`ADR-0080`）。 */
   surface: 'float' | 'bar'
   binding?: TtsSettingsBinding
+  /** 当前书键：供在设置首页就地切换朗读模式（缺席时读取正在播的 `ttsPlayer.bookKey`）。 */
+  bookKey?: string | null
+  /** 切到卡内的演员表视图（同一个角落容器；`ADR-0037` 不许另开第二角）。 */
+  onOpenCast?: () => void
 }): ReactNode {
   const t = useCopy()
   const st = useStore(ttsPlayer)
@@ -168,6 +203,61 @@ export function TtsSettingsRows({ sources, surface, binding }: {
   const activeTimerChoice = binding === undefined ? st.timerChoice : binding.timerChoice
   const activeChapterIndex = binding === undefined ? st.chapterIndex : binding.chapterIndex
   const activeChapterNames = binding === undefined ? st.chapterNames : binding.chapterNames
+
+  const effectiveBookKey = bookKey ?? st.bookKey
+  const hasBinding = binding !== undefined
+  // 清单未到时按最宽档放行（与 `cast-tier.ts` 的 engineTierOf 同一判据）：别让网络读面把入口锁死。
+  const tier = engineTierOf(sources, activeEngineId)
+  const showCastSection = tier !== 'T0' && onOpenCast !== undefined
+
+  const [fetchedMode, setFetchedMode] = useState<TtsMode | null>(null)
+  const [optimisticMode, setOptimisticMode] = useState<TtsMode | null>(null)
+  const [modeBusy, setModeBusy] = useState(false)
+
+  useEffect(() => {
+    setFetchedMode(null)
+    setOptimisticMode(null)
+    if (!showCastSection || effectiveBookKey === null) return
+    if (!hasBinding && st.activeMode !== null) return
+    let alive = true
+    void apiGet<TtsBookCastView>(queries.ttsCast({ bookKey: effectiveBookKey, engineId: activeEngineId }))
+      .then((view) => { if (alive) setFetchedMode(view.mode) })
+      .catch(() => undefined)
+    return () => { alive = false }
+  }, [showCastSection, effectiveBookKey, activeEngineId, hasBinding, st.activeMode])
+
+  const currentMode: TtsMode | null = tier === 'T0'
+    ? null
+    : (optimisticMode ?? (binding === undefined ? st.activeMode : null) ?? fetchedMode ?? defaultTtsModeForTier(tier))
+
+  const switchMode = (nextMode: TtsMode): void => {
+    if (effectiveBookKey === null || modeBusy) return
+    if (tier === 'T1' && nextMode === 'expressive') return
+    setOptimisticMode(nextMode)
+    setModeBusy(true)
+    void apiSend<TtsBookCastView>(ROUTES.ttsCastPut, bodies.ttsCastPut({
+      bookKey: effectiveBookKey,
+      engine: activeEngineId,
+      mode: nextMode,
+    })).then(
+      (view) => {
+        setFetchedMode(view.mode)
+        setOptimisticMode(null)
+        setModeBusy(false)
+        if (binding === undefined) {
+          void refreshListenPlan().catch((error: unknown) => {
+            // 模式已落库，但这一章仍会按旧计划播放：不许静默，给下次起播留一句可行动提示
+            pushError(t('tts.mode.savedNoRefresh', { detail: ttsErrorMessage(t, error) }))
+          })
+        }
+      },
+      (error: unknown) => {
+        setOptimisticMode(null)
+        setModeBusy(false)
+        pushError(ttsErrorMessage(t, error))
+      },
+    )
+  }
 
   const platformVoices: VoiceRow[] = useDirectVoices()
   const voices: VoiceRow[] | null = activeVoiceTable === 'platform'
@@ -378,6 +468,44 @@ export function TtsSettingsRows({ sources, surface, binding }: {
           )
           : null}
       </div>
+      {showCastSection && (
+        <div className="novel-tts-group">
+          {effectiveBookKey !== null && (
+            <div className="novel-tts-row">
+              <span className="novel-tts-label">{t('tts.mode.label')}</span>
+              <div className="novel-tts-mode-grid">
+                {TTS_MODES.map((mode) => {
+                  const allowed = ttsModesForTier(tier).includes(mode)
+                  const label = t(`tts.mode.${mode}` as Parameters<Translate>[0])
+                  const active = currentMode === mode
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={active ? 'novel-chip on' : 'novel-chip'}
+                      aria-pressed={active}
+                      disabled={!allowed || modeBusy}
+                      title={allowed ? label : t('tts.mode.tierLocked', { mode: label })}
+                      onClick={() => { switchMode(mode) }}
+                    >
+                      {label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+          <button type="button" className="novel-tts-cast-entry" onClick={onOpenCast}>
+            <span className="novel-tts-cast-entry-text">
+              <span className="novel-tts-cast-entry-title">{t('tts.cast.open')}</span>
+              <span className="novel-tts-cast-entry-hint">{t('tts.cast.entryHint')}</span>
+            </span>
+            <svg className="novel-tts-cast-entry-chev" aria-hidden="true" viewBox="0 0 16 16">
+              <path d="M6 3l5 5-5 5" />
+            </svg>
+          </button>
+        </div>
+      )}
     </>
   )
 }

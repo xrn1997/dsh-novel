@@ -1,15 +1,15 @@
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
-import type { TtsSourceInfo } from '../../shared/wire.js'
 import { useCopy } from '../copy/index.js'
 import { useStore } from '../app/store.js'
-import { lineOf, listenFaceOf, miniSegmentLabel, rateLabel } from './listen-readout.js'
+import { castCapsuleOf, lineOf, listenFaceOf, miniSegmentLabel, rateLabel } from './listen-readout.js'
 import { ChapterSeek, MINI_ICON, RingPlay } from './mini-parts.js'
 import { useTimerReadout } from './use-timer-readout.js'
 import { pushError } from '../app/transient.js'
 import { skipParagraph, stopListening, ttsPlayer } from './player.js'
 import { ttsErrorMessage } from './tts-error.js'
-import { SETTINGS_ICON, TtsSettingsNote, TtsSettingsPanel, TtsSettingsRows } from './TtsSettings.js'
+import { SETTINGS_ICON } from './TtsSettings.js'
+import { TtsCastCapsule } from './TtsCastCapsule.js'
 
 /**
  * 展开形态：顶行身份钮 + 设置钮 / 正文区 / 运输行 / 底行读数（`ADR-0079` / `ADR-0080`）。
@@ -20,22 +20,19 @@ import { SETTINGS_ICON, TtsSettingsNote, TtsSettingsPanel, TtsSettingsRows } fro
  * 浮窗仍不滚动、不翻页（`ADR-0079` 的边界）。
  */
 export interface TtsMiniPanelProps {
-  sources: TtsSourceInfo[] | null
+  /** 设置卡（设置主视图 / 演员表）是否开着：只决定设置钮的回显，卡片本身由浮窗根层居中渲染。 */
   settingsOpen: boolean
+  onOpenCast: () => void
   onToggleSettings: () => void
-  onCloseSettings: () => void
   onCollapse: () => void
   onBackToReader: () => void
   onDragPointerDown: (event: ReactPointerEvent<HTMLElement>) => void
   onHeaderKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void
-  /** 设置弹层的内容实测高（`null` = 量不到，调用方回退常量）：翻转判据要吃真占位，
-   *  拿固定档会在六行卡与一行卡之间两头撒谎。 */
-  onSettingsContentHeight?: (height: number | null) => void
 }
 
 export function TtsMiniPanel({
-  sources, settingsOpen, onToggleSettings, onCloseSettings, onCollapse, onBackToReader,
-  onDragPointerDown, onHeaderKeyDown, onSettingsContentHeight,
+  settingsOpen, onOpenCast, onToggleSettings,
+  onCollapse, onBackToReader, onDragPointerDown, onHeaderKeyDown,
 }: TtsMiniPanelProps): ReactNode {
   const t = useCopy()
   const st = useStore(ttsPlayer)
@@ -43,13 +40,13 @@ export function TtsMiniPanel({
   const line = lineOf(st)
   const timer = useTimerReadout(st, t)
   const bodyRef = useRef<HTMLDivElement | null>(null)
-  const rootRef = useRef<HTMLDivElement | null>(null)
   const [truncated, setTruncated] = useState(false)
   const skip = (delta: 1 | -1): void => {
     void skipParagraph(delta).catch((error: unknown) => { pushError(ttsErrorMessage(t, error)) })
   }
   const sub = `${st.title} · ${t('tts.mini.chapter', { n: st.chapterIndex + 1 })}`
   const showFoot = face.hasSegments || st.rate !== 1 || timer.counting
+  const castCapsule = castCapsuleOf(st, t)
 
   // 截断判据取实际几何（字数估算会撒谎）：换段、换尺寸都会重跑；没有 ResizeObserver 的宿主只量一次。
   useEffect(() => {
@@ -63,29 +60,8 @@ export function TtsMiniPanel({
     return () => { observer.disconnect() }
   }, [line])
 
-  // 设置弹层的内容实测高：量不到（无布局宿主 / 还没挂上）就报 null，翻转判据回退常量。
-  // 弹层自身有 `max-height: 60vh`，量的是自然内容高（scrollHeight），取小那一档由判据做。
-  useEffect(() => {
-    if (onSettingsContentHeight === undefined) return
-    if (!settingsOpen) {
-      onSettingsContentHeight(null)
-      return
-    }
-    const panel = rootRef.current?.querySelector<HTMLElement>('.novel-tts-panel') ?? null
-    if (panel === null) return
-    const measure = (): void => {
-      const height = panel.scrollHeight
-      onSettingsContentHeight(Number.isFinite(height) && height > 0 ? height : null)
-    }
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(measure)
-    observer.observe(panel)
-    return () => { observer.disconnect() }
-  }, [settingsOpen, onSettingsContentHeight])
-
   return (
-    <div className="novel-tts-mini-panel" ref={rootRef}>
+    <div className="novel-tts-mini-panel">
       <div className="novel-tts-mini-head">
         <button
           type="button"
@@ -100,6 +76,7 @@ export function TtsMiniPanel({
           <span className="novel-tts-mini-title">{sub}</span>
           <span className="novel-tts-mini-chev" aria-hidden="true">{MINI_ICON.chevDown}</span>
         </button>
+        {castCapsule !== null && <TtsCastCapsule capsule={castCapsule} compact onClick={onOpenCast} />}
         <button
           type="button"
           className={settingsOpen ? 'novel-tts-ictl sm novel-tts-on' : 'novel-tts-ictl sm'}
@@ -179,12 +156,6 @@ export function TtsMiniPanel({
           </div>
         )
         : null}
-      {settingsOpen && (
-        <TtsSettingsPanel label={t('tts.settings')} onClose={onCloseSettings}>
-          <TtsSettingsRows sources={sources} surface="float" />
-          <TtsSettingsNote />
-        </TtsSettingsPanel>
-      )}
     </div>
   )
 }

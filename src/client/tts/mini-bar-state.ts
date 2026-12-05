@@ -171,56 +171,6 @@ export function miniBarLayout(state: MiniBarState, view: Viewport, size: Size): 
   }
 }
 
-/** 设置弹层内容高的回退档（无布局宿主 / 弹层还没挂上）：真判据是「实测高与 60vh 取小」。 */
-const POPOVER_CONTENT_MAX = 320
-
-/** 弹层与边栏之间的那条间距（样式层的 `--novel-sp-2`）：够不够地方要把它一起算。 */
-const POPOVER_GAP = 6
-
-/** 弹层与视口边的留白：留一条缝才读作「卡片到边了，里面可滚」。 */
-const POPOVER_VIEWPORT_GAP = 8
-
-/**
- * 弹层落位的唯一算式：往哪边开（`below`）与那一侧的可用余量（`room`）。
- *
- * 方向判据：上方优先；上方放不下才翻下方，且**下方得真的更有地方才翻**——只写「放不下就翻」
- * 会在块贴近底部时翻进更窄甚至为负的缝。两侧一样大时留在上方。
- *
- * 余量是弹层 `max-height` 的上界（值槽已扣与视口边的留白），放不下时卡片内部滚动；
- * `contentHeight` 是实测高，真占位取它与 60vh 的较小者，判据跟着现场走而不是开层那一刻算一次。
- */
-function popoverPlacement(
-  state: MiniBarState, view: Viewport, size: Size, contentHeight?: number,
-): { below: boolean; room: number } {
-  const center = miniBarCenterOf(state, size, view)
-  const { y } = reachableEdges(size, view)
-  // 上方余量从安全顶（窗控带下沿）起算：带里那条不进余量，否则弹层开进带里照旧被吃掉。
-  const above = Math.max(0, center.y - y.low - POPOVER_GAP)
-  const below = Math.max(0, y.high - center.y - POPOVER_GAP)
-  const measured = contentHeight !== undefined && Number.isFinite(contentHeight) && contentHeight > 0
-    ? contentHeight
-    : POPOVER_CONTENT_MAX
-  const needed = Math.min(measured, view.height * 0.6)
-  // 相等时留在上方（缺省纵向居中）：只有下方真的更大才值得翻过去。
-  const flip = needed > above && below > above
-  const band = flip ? below : above
-  return { below: flip, room: Math.max(0, band - POPOVER_VIEWPORT_GAP) }
-}
-
-/** 设置弹层往哪边开：`true` = 翻到下方（`data-flip`）。 */
-export function miniBarPopoverFlip(
-  state: MiniBarState, view: Viewport, size: Size, contentHeight?: number,
-): boolean {
-  return popoverPlacement(state, view, size, contentHeight).below
-}
-
-/** 选中那一侧的可用余量（px，已扣间距）：设置弹层 `max-height` 的上界，由视图写进 dock 的值槽。 */
-export function miniBarPopoverRoom(
-  state: MiniBarState, view: Viewport, size: Size, contentHeight?: number,
-): number {
-  return popoverPlacement(state, view, size, contentHeight).room
-}
-
 function commit(next: MiniBarState, persist = true): void {
   const current = miniBarStore.get()
   if (current.cx === next.cx && current.cy === next.cy && current.w === next.w

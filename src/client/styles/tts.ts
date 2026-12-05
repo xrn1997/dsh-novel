@@ -61,7 +61,8 @@ export const TTS_CSS = `
 }
 /* 段读数与预览：读数是听书自己的位置（与顶条的章进度互不相干），预览只露一行 */
 .novel-tts-now { flex: 1 1 120px; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.novel-tts-seg { font-size: var(--novel-fs-xs); opacity: .62; font-variant-numeric: tabular-nums; }
+.novel-tts-now-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.novel-tts-seg { font-size: var(--novel-fs-xs); opacity: .62; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .novel-tts-preview {
   font-size: var(--novel-fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -72,8 +73,8 @@ export const TTS_CSS = `
 .novel-tts-bar.novel-dark .novel-rdr-ctl.novel-tts-on { color: var(--novel-brand); }
 /* 浮窗边栏同一判据：设置弹层开着，设置钮才亮 brand——开关要有回显 */
 .novel-tts-mini-dock .novel-tts-ictl.novel-tts-on { color: var(--novel-brand); }
-/* ── 设置面板（浮在条上方；毛玻璃卡片 + 三段式分组）──────────────────────── */
-/* max-height 收两档：60vh 与现量余量（miniBarPopoverRoom）；后者是次要浮层的高度上界。 */
+/* ── 设置面板（阅读器条 / 摸鱼贴在承载面上；迷你浮窗是宿主居中的兄弟层）──────── */
+/* max-height 60vh：设置卡的内容高上限；迷你浮窗的居中卡在 .novel-tts-mini-card-layer 里再放宽。 */
 @keyframes novel-tts-pop {
   from { opacity: 0; transform: translate3d(0, 8px, 0) scale(.96); }
   to { opacity: 1; transform: none; }
@@ -82,7 +83,7 @@ export const TTS_CSS = `
   position: absolute; right: var(--novel-sp-3); bottom: calc(100% + var(--novel-sp-2));
   z-index: var(--novel-z-panel);
   display: flex; flex-direction: column; gap: 0;
-  width: min(388px, calc(100vw - 32px)); max-height: min(60vh, var(--novel-tts-popover-room)); overflow-y: auto; overscroll-behavior: contain;
+  width: min(388px, calc(100vw - 32px)); max-height: 60vh; overflow-y: auto; overscroll-behavior: contain;
   /* 弹层自己可滚：外层浮窗是拖面（touch-action: none），这一层必须把触屏滚动还回来，
      否则设置卡在触屏上滑不动。 */
   touch-action: auto;
@@ -94,6 +95,23 @@ export const TTS_CSS = `
   box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 12%, transparent), var(--novel-shadow-2);
   transform-origin: bottom right;
   animation: novel-tts-pop var(--novel-dur-mid) var(--novel-ease-out);
+}
+/* 演员表视图：整卡不滚，滚动只落在角色列表；模式与「当前朗读」固定在上面。 */
+.novel-tts-panel[data-scroll="inner"] { overflow: hidden; }
+.novel-tts-panel[data-scroll="inner"] > .novel-tts-cast { flex: 1 1 auto; min-height: 0; }
+/* 迷你浮窗的设置卡：dock 的兄弟固定层，视口居中；不随浮窗拖动 / 缩放，也不按余量翻转。
+   fixed 必须挂在没有 transform 的祖先下——dock 自己带 translate，留着卡片在里面会回到块内。 */
+.novel-tts-mini-card-layer {
+  position: fixed; inset: 0; z-index: var(--novel-z-panel);
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px; box-sizing: border-box;
+  pointer-events: none;
+}
+.novel-tts-mini-card-layer > .novel-tts-panel {
+  position: relative; right: auto; bottom: auto;
+  max-height: min(80vh, calc(100vh - 32px));
+  pointer-events: auto;
+  transform-origin: center;
 }
 .novel-tts-group {
   display: flex; flex-direction: column; gap: 9px; padding: 10px 0;
@@ -116,14 +134,18 @@ export const TTS_CSS = `
   font-size: var(--novel-fs-md); font-weight: 600; color: var(--novel-text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.novel-tts-panel-back,
 .novel-tts-panel-close {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 26px; height: 26px; padding: 0; border: none; border-radius: var(--novel-r-sm);
   background: none; color: var(--novel-text-3); cursor: pointer;
   transition: background var(--novel-dur-fast) ease, color var(--novel-dur-fast) ease;
 }
+.novel-tts-panel-back:hover,
 .novel-tts-panel-close:hover { background: var(--novel-hover); color: var(--novel-text); }
+.novel-tts-panel-back:focus-visible,
 .novel-tts-panel-close:focus-visible { outline: 2px solid var(--novel-ring); outline-offset: 2px; }
+.novel-tts-panel-back svg,
 .novel-tts-panel-close svg {
   width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8;
   stroke-linecap: round; stroke-linejoin: round;
@@ -192,7 +214,137 @@ export const TTS_CSS = `
 }
 .novel-tts-actions { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; }
 .novel-tts-float-sizes { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.novel-tts-mode-grid {
+  grid-column: 2 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
+}
+.novel-tts-mode-grid .novel-chip {
+  min-height: 30px; padding: 0 6px; border-radius: 7px; justify-content: center;
+  font-size: var(--novel-fs-xs); white-space: nowrap;
+}
+.novel-tts-cast-entry {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; border: 1px solid var(--novel-border); border-radius: var(--novel-r-md);
+  background: var(--novel-layer-1); color: var(--novel-text); text-align: left;
+  cursor: pointer; font: inherit;
+  transition: border-color var(--novel-dur-fast) ease, background var(--novel-dur-fast) ease;
+}
+.novel-tts-cast-entry:hover { border-color: var(--novel-border-strong); background: var(--novel-layer-3); }
+.novel-tts-cast-entry:focus-visible { outline: 2px solid var(--novel-ring); outline-offset: 2px; }
+.novel-tts-cast-entry-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.novel-tts-cast-entry-title { font-size: var(--novel-fs-sm); font-weight: 500; color: var(--novel-text); }
+.novel-tts-cast-entry-hint {
+  font-size: var(--novel-fs-xs); color: var(--novel-text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.novel-tts-cast-entry-chev {
+  flex: none; width: 14px; height: 14px; color: var(--novel-text-3);
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
 .novel-tts-note { font-size: var(--novel-fs-xs); color: var(--novel-text-3); line-height: 1.5; padding-top: 6px; }
+/* ── 说话人胶囊 / 演员表（设置卡内的视图；不新增角落浮层，ADR-0037）────────── */
+.novel-tts-cast { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+/* 固定区：模式、当前朗读、错误条都不参与列表滚动 */
+.novel-tts-cast > .novel-tts-group:not(.novel-tts-cast-list),
+.novel-tts-cast > .novel-tts-note,
+.novel-tts-cast > .novel-tts-fail { flex: none; }
+.novel-tts-cast-list { flex: 1 1 auto; min-height: 0; }
+.novel-tts-cast-scroll {
+  display: flex; flex-direction: column; gap: 9px;
+  flex: 1 1 auto; min-height: 0;
+  overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  padding-right: 2px;
+}
+.novel-tts-cast-history { padding-top: 9px; border-top: 1px solid var(--novel-border-faint); }
+.novel-tts-cast-capsule {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  max-width: 13em; min-width: 0; padding: 1px 7px;
+  border: 1px solid var(--novel-border-faint); border-radius: 999px;
+  background: var(--novel-hover); color: var(--novel-text-2);
+  font: inherit; font-size: var(--novel-fs-xs); cursor: pointer;
+}
+.novel-tts-cast-capsule:hover { color: var(--novel-text); border-color: var(--novel-border); }
+.novel-tts-cast-capsule:focus-visible { outline: 2px solid var(--novel-ring); outline-offset: 2px; }
+.novel-tts-cast-capsule.sm { max-width: 9em; }
+.novel-tts-cast-capsule-text {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 单片降级黄标：旁侧一枚可悬停的小感叹号，不弹阻塞框 */
+.novel-tts-cast-warn { flex: none; color: var(--novel-warn); font-weight: 700; }
+.novel-tts-cast-head { display: flex; align-items: center; gap: 8px; padding-bottom: 4px; }
+.novel-tts-cast-fix-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.novel-tts-cast-badge {
+  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px;
+  font-size: 11px; font-weight: 500;
+  background: var(--novel-brand-soft); color: var(--novel-brand-strong);
+  border: 1px solid var(--novel-brand-line);
+}
+.novel-tts-cast-warn-badge {
+  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px;
+  font-size: 11px; color: var(--novel-warn); background: var(--novel-tag-tool-bg);
+}
+.novel-tts-cast-quote {
+  margin-top: 6px; padding-left: 8px; border-left: 2px solid var(--novel-border-strong);
+  font-size: var(--novel-fs-sm); color: var(--novel-text-2); line-height: 1.5;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.novel-tts-cast-fix-bar { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.novel-tts-cast-fix .novel-tts-actions { padding-top: 0; }
+.novel-tts-cast-list-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.novel-tts-cast-search {
+  flex: 1 1 130px; min-width: 0; height: 28px; padding: 0 8px; font-size: var(--novel-fs-xs);
+}
+.novel-tts-cast-card {
+  display: flex; flex-direction: column; gap: 8px; padding: 8px 10px;
+  border: 1px solid var(--novel-border-faint); border-radius: var(--novel-r-md);
+  background: var(--novel-layer-1);
+}
+.novel-tts-cast-card-head { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.novel-tts-cast-id {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; min-width: 0;
+}
+.novel-tts-cast-name { font-size: var(--novel-fs-sm); font-weight: 600; color: var(--novel-text); }
+.novel-tts-cast-aliases,
+.novel-tts-cast-meta { font-size: var(--novel-fs-xs); color: var(--novel-text-3); }
+.novel-tts-cast-aliases { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.novel-tts-cast-warn-line { font-size: var(--novel-fs-xs); color: var(--novel-warn); }
+.novel-tts-cast-card-ops {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0;
+}
+.novel-tts-cast-voice { flex: 1 1 140px; min-width: 0; grid-column: auto; }
+.novel-tts-cast-merge {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding-top: 6px; border-top: 1px solid var(--novel-border-faint);
+}
+.novel-tts-cast-merge .novel-tts-select { flex: 1 1 120px; min-width: 0; }
+.novel-tts-cast-history-sum {
+  cursor: pointer; font-size: var(--novel-fs-xs); font-weight: 500; color: var(--novel-text-2);
+}
+.novel-tts-cast-history-list { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; }
+.novel-tts-cast-history-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: var(--novel-fs-xs);
+}
+.novel-tts-ro { flex: 1 1 auto; min-width: 0; color: var(--novel-text-2); }
+/* ── 整章有声剧导出 ───────────────────────────────────────────────── */
+.novel-tts-drama-export { display: flex; flex-direction: column; gap: 6px; }
+.novel-tts-drama-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.novel-tts-drama-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.novel-tts-drama-progress { display: flex; flex-direction: column; gap: 4px; }
+.novel-tts-drama-bar {
+  height: 4px; width: 100%; border-radius: 999px; background: var(--novel-border-faint); overflow: hidden;
+}
+.novel-tts-drama-bar > i {
+  display: block; height: 100%; width: calc(var(--novel-pct, 0) * 100%);
+  background: var(--novel-accent); border-radius: inherit; transition: width var(--novel-dur-fast) ease;
+}
+.novel-tts-drama-warnings-box { display: flex; flex-direction: column; gap: 2px; }
+.novel-tts-drama-warnings {
+  margin: 0; padding-left: 16px; font-size: var(--novel-fs-xs); color: var(--novel-warn); line-height: 1.5;
+}
 /* 连败暂停的提示（两个表面同一句读数）：用错误色——它是「为什么停了」，不是装饰。 */
 .novel-tts-fail { font-size: var(--novel-fs-xs); color: var(--novel-err); line-height: 1.5; }
 .novel-tts-bar > .novel-tts-fail { flex-basis: 100%; }
@@ -495,9 +647,6 @@ export const TTS_CSS = `
 .novel-tts-mini-chapseek:focus-within .novel-tts-mini-chapseek-track {
   outline: 2px solid var(--novel-ring); outline-offset: 3px;
 }
-/* 设置弹层是次要浮层：相对边栏定位，左缘镜像，卡在上半时翻到下方。 */
-.novel-tts-mini-dock[data-side='left'] .novel-tts-panel { right: auto; left: var(--novel-sp-3); }
-.novel-tts-mini-dock[data-flip='true'] .novel-tts-panel { bottom: auto; top: calc(100% + var(--novel-sp-2)); }
 /* 进度环包播放钮：环读段进度 store（组件自订阅），主钮读 primary fill + 配对前景口 */
 .novel-tts-ringplay {
   position: relative; flex: none; display: grid; place-items: center;
@@ -555,6 +704,19 @@ export const TTS_CSS = `
 .novel-tts-engine-desc {
   font-size: var(--novel-fs-xs); color: var(--novel-text-3); line-height: 1.5;
   overflow: hidden; text-overflow: ellipsis;
+}
+.novel-tts-engine-tier {
+  flex: none; padding: 1px 6px; border-radius: 999px; font-size: var(--novel-fs-xs);
+  white-space: nowrap; border: 1px solid var(--novel-border);
+  color: var(--novel-text-3); background: var(--novel-layer-2);
+}
+.novel-tts-engine-tier.tier-T2 {
+  color: var(--novel-brand-strong); border-color: var(--novel-brand-line);
+  background: var(--novel-brand-soft);
+}
+.novel-tts-engine-tier.tier-T1 {
+  color: var(--novel-ok); border-color: color-mix(in srgb, var(--novel-ok) 35%, transparent);
+  background: color-mix(in srgb, var(--novel-ok) 10%, transparent);
 }
 .novel-tts-engine-badge { flex: none; font-size: var(--novel-fs-xs); white-space: nowrap; color: var(--novel-text-3); }
 .novel-tts-engine-badge.ok { color: var(--novel-ok); }

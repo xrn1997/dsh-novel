@@ -1,5 +1,5 @@
 import type {
-  CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode,
+  KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode,
 } from 'react'
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { apiGet } from '../app/api.js'
@@ -8,18 +8,23 @@ import { navigate, useStore } from '../app/store.js'
 import { NovelStyles } from '../styles.js'
 import { pushError } from '../app/transient.js'
 import {
-  isPlayBusy, lineOf, listenFaceOf, miniSegmentLabel, segmentLabel,
+  isPlayBusy, castCapsuleOf, lineOf, listenFaceOf, miniSegmentLabel, segmentLabel,
 } from './listen-readout.js'
 import {
-  CAPSULE_SIZE, createMiniBarController, MINI_BAR_EDGES, miniBarLayout, miniBarPopoverFlip,
-  miniBarPopoverRoom, miniBarStore, resetMiniBarPosition, resolvedMiniBarSize, setMiniBarCollapsed,
+  CAPSULE_SIZE, createMiniBarController, MINI_BAR_EDGES, miniBarLayout,
+  miniBarStore, resetMiniBarPosition, resolvedMiniBarSize, setMiniBarCollapsed,
 } from './mini-bar-state.js'
 import { MiniProgressLine, RingPlay } from './mini-parts.js'
 import {
-  pauseListening, requestReaderRelocation, resumeListening, skipParagraph, ttsPlayer,
+  pauseListening, refreshListenPlan, requestReaderRelocation, resumeListening, skipParagraph, ttsPlayer,
 } from './player.js'
 import { readerPresence } from './reader-presence.js'
 import { TtsMiniPanel } from './TtsMiniPanel.js'
+import { TtsCastDrawer } from './TtsCastDrawer.js'
+import type { TtsCastDrawerProps } from './TtsCastDrawer.js'
+import { TtsCastCapsule, activeFragmentOf } from './TtsCastCapsule.js'
+import { TtsSettingsNote, TtsSettingsPanel, TtsSettingsRows } from './TtsSettings.js'
+import { engineTierOf } from './cast-tier.js'
 import { ttsErrorMessage } from './tts-error.js'
 import { useTtsSources } from './use-tts-sources.js'
 import { keyLayerActive } from '../ui/dialog.js'
@@ -69,8 +74,8 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
   )
   const attachRoot = useCallback((el: HTMLDivElement | null) => { controller.attach(el) }, [controller])
   const [settingsOpen, setSettingsOpen] = useState(false)
-  /** 设置弹层的内容实测高（`null` = 量不到 → 翻转判据回退常量）。 */
-  const [settingsHeight, setSettingsHeight] = useState<number | null>(null)
+  /** 弹层内的视图：设置 / 演员表（同一张卡里切换，ADR-0037 至多一角）。 */
+  const [settingsView, setSettingsView] = useState<'settings' | 'cast'>('settings')
   const sources = useTtsSources(settingsOpen, apiGet, pushError)
 
   // 视口监听、尺寸观察与换形态后的重夹共用一条生命周期：窗口尺寸只在控制器里读，
@@ -83,7 +88,10 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
 
   // 会话结束 / 被阅读器就地条接管时，别把设置弹层留到下一轮再冒出来
   useEffect(() => {
-    if (!st.active || hiddenByReader) setSettingsOpen(false)
+    if (!st.active || hiddenByReader) {
+      setSettingsOpen(false)
+      setSettingsView('settings')
+    }
   }, [st.active, hiddenByReader])
 
   // 快捷键只在**画面里真有这颗浮窗**时装：组件常驻 shell.overlay，渲染返回 null 时 effect 仍会跑——
@@ -134,19 +142,27 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
   // 空章不摆徽标（摆「0/0」或空章句都不是段号）；有段才给紧凑段号。
   const badge = face.hasSegments ? miniSegmentLabel(st, t) : null
   const line = lineOf(st)
+  /** 活片说话人胶囊与卡内演员表视图的绑定（与阅读器条同一份读数）。 */
+  const castCapsule = castCapsuleOf(st, t)
+  const castActiveFragment = activeFragmentOf(st)
+  const castBinding: Omit<TtsCastDrawerProps, 'onBack' | 'onBeforeAudition'> | null = st.bookKey === null
+    ? null
+    : {
+        bookKey: st.bookKey,
+        engineId: st.engineId,
+        tier: engineTierOf(sources, st.engineId),
+        voices: sources?.find((source) => source.id === st.engineId)?.voices ?? [],
+        collisionBudgetExceeded: st.collisionBudgetExceeded,
+        activeFragment: castActiveFragment,
+      }
   // 连败到阈值且没在放 = 会话已收口成暂停：收起态用 title / data-failed 给同一读数。
   const failureCount = face.failedHint
   const failed = failureCount !== null
   const failedHint = failureCount === null ? '' : t('tts.failedHint', { n: failureCount })
   /** 宽度与高度由现场给（样式层读 `--novel-tts-panel-w/-h` 值槽），形态尺寸按呈现尺寸算。 */
   const form = bar.collapsed ? CAPSULE_SIZE : resolvedMiniBarSize(bar, viewport)
-  /** 落位样式与两个派生读数一次给全：`flush` 只管贴边形态，`side` 只管设置弹层往哪边开；
-   *  两者在贴边时同向，块悬在屏内时必须分家——按 `side` 收边框等于在悬空的边上留敞口。 */
+  /** 浮窗本体落位：`flush` 只管贴边形态，`side` 只管贴边那侧的圆角。 */
   const layout = miniBarLayout(bar, viewport, form)
-  // 翻转判据吃**实测**内容高（量不到回退常量）：内容高与 60vh 取小，固定档在六行卡与一行卡之间都会算错方向。
-  const flip = miniBarPopoverFlip(bar, viewport, form, settingsHeight ?? undefined)
-  /** 选中那一侧的余量：弹层 max-height 上界；只判方向不收高度，卡片会整块探出视口。 */
-  const popoverRoom = miniBarPopoverRoom(bar, viewport, form, settingsHeight ?? undefined)
 
   /** 回阅读器：读**调用那一刻**的会话读数（渲染快照可能已落后一段），记现场再切路由。 */
   const backToReader = (): void => {
@@ -159,17 +175,34 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
 
   const collapse = (): void => {
     setSettingsOpen(false)
+    setSettingsView('settings')
     setMiniBarCollapsed(true)
   }
 
   /** 弹层开着时 Esc 只收弹层（dialog 契约自己会收并还焦；这里挡的是浮窗别跟着收起）。 */
-  const closeSettings = (): void => { setSettingsOpen(false) }
+  const closeSettings = (): void => {
+    setSettingsOpen(false)
+    setSettingsView('settings')
+  }
 
   const toggleSettings = (): void => {
-    if (settingsOpen) {
+    // 已在设置主视图 → 再点收起；在演员表 → 切回设置主视图，不把卡关掉。
+    if (settingsOpen && settingsView === 'settings') {
       closeSettings()
       return
     }
+    setSettingsView('settings')
+    setSettingsOpen(true)
+  }
+
+  const toggleCast = (): void => {
+    setMiniBarCollapsed(false)
+    // 已在演员表 → 再点收起；在设置主视图 → 切到演员表。
+    if (settingsOpen && settingsView === 'cast') {
+      closeSettings()
+      return
+    }
+    setSettingsView('cast')
     setSettingsOpen(true)
   }
 
@@ -209,6 +242,7 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
   }
 
   return (
+    <>
     <div
       ref={attachRoot}
       data-novel-tts-mini
@@ -219,10 +253,9 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
       data-dragging={dragging}
       data-resizing={resizing !== null}
       data-resize-edge={resizing ?? undefined}
-      data-flip={flip}
       data-failed={failed ? 'true' : 'false'}
       className="novel-tts-mini-dock"
-      style={{ ...layout.style, '--novel-tts-popover-room': `${popoverRoom}px` } as CSSProperties}
+      style={{ ...layout.style }}
       // 按下即清零脏标记：只让同一次指针序列里的补发 click 生效。
       onPointerDownCapture={() => { controller.clearMoved() }}
       // 拖动松手后浏览器还会补发一次 click：在根上统一吞掉（detail > 0），键盘激活照常。
@@ -257,19 +290,18 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
               {badge === null ? null : <span className="novel-tts-mini-badge">{badge}</span>}
             </span>
           </button>
+          {castCapsule !== null && <TtsCastCapsule capsule={castCapsule} compact onClick={toggleCast} />}
           <MiniProgressLine />
         </div>
       ) : (
         <TtsMiniPanel
-          sources={sources}
           settingsOpen={settingsOpen}
+          onOpenCast={toggleCast}
           onToggleSettings={toggleSettings}
-          onCloseSettings={closeSettings}
           onCollapse={collapse}
           onBackToReader={backToReader}
           onDragPointerDown={beginDrag}
           onHeaderKeyDown={moveByKey}
-          onSettingsContentHeight={setSettingsHeight}
         />
       )}
       {/* resize 命中带画在面板 padding 圈里（左右 12 / 底 10 ≥ 8）：任何尺寸下都不压控件 */}
@@ -289,5 +321,34 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
           </>
         )}
     </div>
+      {settingsOpen && (
+        // 设置卡不跟浮窗走：渲染成 dock 的兄弟固定层，坐标系是宿主视口；
+        // 浮窗自身的 transform 会把 fixed 后代拉回块内，所以卡片不能留在 dock 里。
+        <div className="novel-tts-mini-card-layer" data-novel-scope>
+          <TtsSettingsPanel
+            label={settingsView === 'cast' ? t('tts.cast.drawerTitle') : t('tts.settings')}
+            onClose={closeSettings}
+            {...(settingsView === 'cast' ? { onBack: () => { setSettingsView('settings') }, scrollBody: false } : {})}
+          >
+            {settingsView === 'cast' && castBinding !== null
+              ? (
+                <TtsCastDrawer
+                  {...castBinding}
+                  hideBackButton
+                  onBack={() => { setSettingsView('settings') }}
+                  onBeforeAudition={pauseListening}
+                  onSaved={() => { void refreshListenPlan().catch(() => undefined) }}
+                />
+              )
+              : (
+                <>
+                  <TtsSettingsRows sources={sources} surface="float" bookKey={st.bookKey} onOpenCast={toggleCast} />
+                  <TtsSettingsNote />
+                </>
+              )}
+          </TtsSettingsPanel>
+        </div>
+      )}
+    </>
   )
 }

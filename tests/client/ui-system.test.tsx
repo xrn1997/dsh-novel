@@ -113,9 +113,10 @@ describe('token 层自足守卫（引用未定义的本层 token 即红）', () 
     }
   })
 
-  it('设置弹层高度收进值槽：max-height 取 60vh 与现量余量的小者', () => {
-    expect(ruleBody('.novel-tts-panel')).toMatch(/max-height:\s*min\(60vh,\s*var\(--novel-tts-popover-room\)\)/)
-    expect(NOVEL_CSS).toMatch(/--novel-tts-popover-room:\s*60vh/)
+  it('设置卡高度：承载面上的卡 60vh；迷你浮窗的居中卡放宽到 80vh', () => {
+    expect(ruleBody('.novel-tts-panel')).toMatch(/max-height:\s*60vh/)
+    expect(ruleBody('.novel-tts-mini-card-layer > .novel-tts-panel'))
+      .toMatch(/max-height:\s*min\(80vh,\s*calc\(100vh - 32px\)\)/)
   })
 
   it('负断言：守卫自身别空转——假 token 引用必须被抓出来', () => {
@@ -340,7 +341,7 @@ describe('呈现层的单点（两处抄同一串东西必漂移）', () => {
       const docked = ruleBody(`.novel-tts-mini-dock[data-flush='${side}'] .novel-tts-mini-panel`)
       expect(docked, `贴${side}缘该收掉靠屏幕那一条边框`).toMatch(new RegExp(`border-${side}:\\s*0`))
     }
-    expect(strip(NOVEL_CSS), '贴边形态不再由 data-side 代答：side 只管设置弹层往哪边开')
+    expect(strip(NOVEL_CSS), 'data-side 只是呈现方向读数，不再参与定位 / 弹层开向')
       .not.toMatch(/\.novel-tts-mini-dock\[data-side='[a-z]+'\]\s+\.novel-tts-mini-panel/)
   })
 })

@@ -168,8 +168,6 @@ export const TOKENS_CSS = `
      这里的缺省只为「值槽必须在词表里在册」的自足守卫。 */
   --novel-tts-capsule-w: 208px;
   --novel-tts-capsule-h: 44px;
-  /* 设置弹层 max-height 的上界（px）：由 miniBarPopoverRoom 按选中那一侧的余量算出。 */
-  --novel-tts-popover-room: 60vh;
   /* --novel-paper / --novel-paper-ink：正文那一层的纸与墨（prefs.paperColor 与 paperInk 的结果）。 */
   --novel-paper: #f7f3e8;
   --novel-paper-ink: #222;

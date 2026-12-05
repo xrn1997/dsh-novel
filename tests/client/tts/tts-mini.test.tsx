@@ -877,22 +877,21 @@ describe('两态浮窗：收起胶囊 / 展开边栏（位置与形态规则现�
     expect(miniBarStore.get().collapsed).toBe(true)
   })
 
-  /** 弹层方向是**读数**不是快照：开层那一刻量一次，之后拖头行 / 方向键挪块 / 缩窗口都留着旧方向，
-   *  夹取只管浮窗本体，弹层就被视口裁掉半截。 */
-  it('设置弹层方向跟着现场走：块挪上挪下，data-flip 当场改口，余量跟着换', async () => {
+  /** 设置卡与演员表都住 dock 的兄弟固定层：fixed 只有在没有 transform 的祖先下才以视口为坐标系，
+ *  所以拖动浮窗只动 dock，卡片留在宿主中央。 */
+  it('设置卡渲染在 dock 之外的视口层：拖动浮窗不改卡片宿主，也不再翻转', async () => {
     const bar = await listening()
     const view = { width: window.innerWidth, height: window.innerHeight, chromeTopInset: 0 }
-    const room = (): string => bar.style.getPropertyValue('--novel-tts-popover-room')
     fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
-    await act(async () => { setMiniBarCenter(864, 600, DEFAULT_MINI_BAR_SIZE, view) })   // 中下：上方地方够
-    expect(bar.getAttribute('data-flip')).toBe('false')
-    expect(room(), '上方展开：余量 = 块顶 − 间距 − 视口留白').toBe('486px')
-    await act(async () => { setMiniBarCenter(864, 100, DEFAULT_MINI_BAR_SIZE, view) })   // 块顶到上沿：翻到下方
-    expect(bar.getAttribute('data-flip')).toBe('true')
-    expect(room(), '下方展开：余量 = 视口高 − 块底 − 间距 − 视口留白').toBe('554px')
-    await act(async () => { setMiniBarCenter(864, 500, DEFAULT_MINI_BAR_SIZE, view) })   // 回到中下：上方又够了
-    expect(bar.getAttribute('data-flip')).toBe('false')
-    expect(room(), '回到上方：余量重新按上方算').toBe('386px')
+    const layer = must(document.querySelector<HTMLElement>('.novel-tts-mini-card-layer'), '设置卡宿主层')
+    expect(bar.contains(layer), '卡片不在 dock 内，fixed 才以视口为坐标系').toBe(false)
+    expect(layer.parentElement).toBe(bar.parentElement)
+    expect(layer.querySelector('.novel-tts-panel')).not.toBeNull()
+    expect(bar.hasAttribute('data-flip')).toBe(false)
+    expect(bar.style.getPropertyValue('--novel-tts-popover-room')).toBe('')
+
+    await act(async () => { setMiniBarCenter(864, 600, DEFAULT_MINI_BAR_SIZE, view) })
+    expect(document.querySelector('.novel-tts-mini-card-layer'), '挪浮窗不换卡片宿主层').toBe(layer)
   })
 
   it('音色行不闪：重开设置时旧清单留着，等新清单回来再替换（失败才清空）', async () => {
@@ -971,27 +970,6 @@ describe('两态浮窗：收起胶囊 / 展开边栏（位置与形态规则现�
     expect(ttsPlayer.get().timerChoice).toBe(30)
     expect(thirty.getAttribute('aria-pressed')).toBe('true')
     expect(off.getAttribute('aria-pressed')).toBe('false')
-  })
-
-  it('设置弹层翻转吃内容实测高：矮卡上方装得下就不翻（固定档会误翻）', async () => {
-    const bar = await listening()
-    const view = { width: window.innerWidth, height: window.innerHeight, chromeTopInset: 0 }
-    const descriptor = must(
-      Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight'), 'scrollHeight 访问器',
-    )
-    // jsdom 不做布局：给设置卡造一个 120 的内容实测高（回退常量是 320），两者翻转方向相反
-    Object.defineProperty(Element.prototype, 'scrollHeight', {
-      configurable: true,
-      get(this: Element): number { return this.classList.contains('novel-tts-panel') ? 120 : 0 },
-    })
-    try {
-      await act(async () => { setMiniBarCenter(864, 300, DEFAULT_MINI_BAR_SIZE, view) })
-      fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
-      // 中心 300 − 半高 100 = 顶 200；扣 6px 间距后上方余量 194 ≥ 120 → 不翻
-      await waitFor(() => expect(bar.getAttribute('data-flip')).toBe('false'))
-    } finally {
-      Object.defineProperty(Element.prototype, 'scrollHeight', descriptor)
-    }
   })
 
   it('连败到阈值且暂停：边栏给 role=status 一行，胶囊用 title / data-failed 给同一读数', async () => {
@@ -1075,6 +1053,40 @@ describe('两态浮窗：收起胶囊 / 展开边栏（位置与形态规则现�
     expect(screen.queryByRole('dialog', { name: '听书设置' })).not.toBeNull()
     fireEvent.click(gear)
     expect(screen.queryByRole('dialog', { name: '听书设置' })).toBeNull()
+  })
+
+  it('旁白胶囊与设置钮对称：点开的视图再点一次收起，点另一颗切视图', async () => {
+    await listening()
+    await act(async () => {
+      ttsPlayer.set({
+        ...ttsPlayer.get(),
+        effectiveTier: 'T1',
+        activeFragmentId: 'ch0:p0:f0',
+        activeSpeakerId: 'global:苏晴',
+        activeSpeakerName: '苏晴',
+        activeEmotionTag: 'neutral',
+      })
+    })
+    const gear = screen.getByRole('button', { name: '听书设置' })
+    fireEvent.click(gear)
+    expect(screen.getByRole('dialog', { name: '听书设置' })).toBeTruthy()
+
+    // 设置 → 演员表：点设置卡里的入口
+    fireEvent.click(screen.getByRole('button', { name: /演员表与纠错/ }))
+    expect(screen.getByRole('dialog', { name: '演员表与纠错' })).toBeTruthy()
+
+    // 在演员表里点设置钮：切回设置主视图，不关整张卡
+    fireEvent.click(gear)
+    expect(screen.getByRole('dialog', { name: '听书设置' })).toBeTruthy()
+
+    // 旁白胶囊：设置 → 演员表
+    const capsule = must(document.querySelector<HTMLElement>('.novel-tts-cast-capsule'), '说话人胶囊')
+    fireEvent.click(capsule)
+    expect(screen.getByRole('dialog', { name: '演员表与纠错' })).toBeTruthy()
+
+    // 再点胶囊：收起整张卡
+    fireEvent.click(capsule)
+    expect(document.querySelector('.novel-tts-mini-card-layer')).toBeNull()
   })
 
   it('设置卡入场焦点落在中性关闭钮：定时在走时 Enter 不会静默取消定时', async () => {

@@ -70,6 +70,8 @@ interface Read {
     /** 设置卡自己的 touch-action：外层浮窗是拖面（none），卡里的触屏滚动必须还回来 */
     touchAction: string
   } | null
+  /** 迷你浮窗的居中设置卡（只在 centered 页出现）：宿主视口居中，不跟 dock 走。 */
+  centered: Rect | null
   scrollerScrollbarWidth: string
   scrollerScrollbarColor: string
   /** 伪元素路的实读（`::-webkit-scrollbar` / `-thumb`）：Chromium 走这一路，标准属性必须留 auto。 */
@@ -161,6 +163,10 @@ const probe = `(() => {
         touchAction: getComputedStyle(panel).touchAction,
       }
     })(),
+    centered: (() => {
+      const panel = document.querySelector('.novel-tts-mini-card-layer .novel-tts-panel')
+      return panel === null ? null : rect(panel)
+    })(),
     scrollerScrollbarWidth: scrollerStyle.scrollbarWidth,
     scrollerScrollbarColor: scrollerStyle.scrollbarColor,
     scrollerThumbWidth: getComputedStyle(scroller, '::-webkit-scrollbar').width,
@@ -201,7 +207,7 @@ const probe = `(() => {
  *  = 无遮挡），量真排版仍靠后面的浏览器 context。 */
 const PAGE_VIEW = { width: 1280, height: 800 }
 
-function markup(listening = true, view = PAGE_VIEW): string {
+function markup(listening = true, view = PAGE_VIEW, centered = false): string {
   const host = globalThis as { window?: { innerWidth: number; innerHeight: number } | undefined }
   const prev = host.window
   host.window = { innerWidth: view.width, innerHeight: view.height }
@@ -227,6 +233,13 @@ function markup(listening = true, view = PAGE_VIEW): string {
           </div>
         </div>
         <TtsMiniBar withStyles={false} focusPanel={() => {}} />
+        {centered && (
+          <div className="novel-tts-mini-card-layer" data-novel-scope>
+            <TtsSettingsPanel label="居中设置卡" onClose={() => {}}>
+              <div style={{ height: 200 }} />
+            </TtsSettingsPanel>
+          </div>
+        )}
       </div>,
     )
   } finally {
@@ -234,9 +247,9 @@ function markup(listening = true, view = PAGE_VIEW): string {
   }
 }
 
-const pageHtml = (listening = true, view = PAGE_VIEW): string =>
+const pageHtml = (listening = true, view = PAGE_VIEW, centered = false): string =>
   '<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">'
-  + markup(listening, view) + '</body></html>'
+  + markup(listening, view, centered) + '</body></html>'
 
 describe.skipIf(!ENABLED)('浏览器几何：听书条 / 迷你条 / 跟读高亮', () => {
   let browser: Browser
@@ -255,9 +268,11 @@ describe.skipIf(!ENABLED)('浏览器几何：听书条 / 迷你条 / 跟读高�
   // 冷启动的 Chromium 收尾可超过缺省 10s 钩子时限：只延这一颗，判据不动
   afterAll(async () => { await browser.close() }, 90_000)
 
-  async function measure(listening = true, view = PAGE_VIEW): Promise<Read> {
+  async function measure(listening = true, view = PAGE_VIEW, centered = false): Promise<Read> {
     const page = await (await browser.newContext({ viewport: { ...view } })).newPage()
-    await page.setContent(pageHtml(listening, view))
+    await page.setContent(pageHtml(listening, view, centered))
+    // 居中卡有入场动画（scale .96 → 1）：等它落定再量，否则几何读到动画中间帧
+    if (centered) await page.waitForTimeout(400)
     const out = JSON.parse(await page.evaluate(probe)) as Read
     await page.context().close()
     return out
@@ -300,6 +315,16 @@ describe.skipIf(!ENABLED)('浏览器几何：听书条 / 迷你条 / 跟读高�
     expect(s.title.left, '卡名在卡内').toBeGreaterThanOrEqual(s.panel.left)
     // 外层浮窗是拖面（touch-action: none）：设置卡自己必须能滚，否则触屏上六行卡滑不动
     expect(s.touchAction, '设置卡恢复触屏滚动').toBe('auto')
+  })
+
+  it('迷你浮窗的设置卡在宿主视口居中：卡片中心与视口中心重合', async () => {
+    const r = await measure(true, PAGE_VIEW, true)
+    const c = must(r.centered, '居中设置卡')
+    expect(c.width, '卡宽 388（视口够宽）').toBeCloseTo(388, 0)
+    expect(c.left + c.width / 2, '水平居中').toBeCloseTo(r.viewport.width / 2, 0)
+    expect(c.top + c.height / 2, '垂直居中').toBeCloseTo(r.viewport.height / 2, 0)
+    expect(c.left).toBeGreaterThanOrEqual(0)
+    expect(c.bottom).toBeLessThanOrEqual(r.viewport.height)
   })
 
   it('直出型不改行高：没有段内滑杆，底行与章内进度条仍在', async () => {

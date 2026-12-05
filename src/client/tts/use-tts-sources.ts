@@ -3,6 +3,7 @@ import { ROUTES } from '../../shared/wire.js'
 import type { TtsSourceInfo, TtsSourcesView } from '../../shared/wire.js'
 import { describeError } from '../app/api.js'
 import { useCopy } from '../copy/index.js'
+import { noteTtsSources } from './cast-tier.js'
 
 /**
  * 引擎清单读面（听书条与迷你条共用）：只在面板打开时取（面板才需要它；直出模式的音色表
@@ -29,9 +30,14 @@ export function useTtsSources(
     if (!open) return
     let alive = true
     void apiGet<TtsSourcesView>(ROUTES.ttsSources.path).then(
-      (view) => { if (alive) setSources(view.sources) },
+      (view) => {
+        if (!alive) return
+        noteTtsSources(view.sources)
+        setSources(view.sources)
+      },
       (error: unknown) => {
         if (!alive) return
+        noteTtsSources(null)                   // 判档快照同失败语义：不留上一轮清单
         setSources(null)                       // 失败不留旧清单：按「不知道音色」渲染，下次重试
         pushError(t('tts.sourcesFailed', { detail: describeError(error, t) }))
       },
