@@ -89,7 +89,7 @@ async function makeRig(opts: {
   let beforeFetch: ((url: string) => Promise<void> | void) | undefined
   const fetches: string[] = []
   const request: SourceRequest = {
-    // 脚本求值面（S6）：本 rig 只驱动读面，脚本出站与浏览器入口都点名不可用
+    // 脚本求值面：本 rig 只驱动读面，脚本出站与浏览器入口都点名不可用
     fetcherFor: () => ({
       fetchPage: async () => { throw new Error('no raw fetch') },
       webview: { fetch: async () => { throw new Error('no webview') } },

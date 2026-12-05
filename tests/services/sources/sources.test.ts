@@ -81,6 +81,8 @@ describe('SourceRegistry', () => {
     const reg = await SourceRegistry.load(dir)
     const src = await reg.edit((tx) => tx.add(normalizeSource(raw)))
     await primeThreshold(reg, src.id)
+    // 先把防抖尾巴收干净：计数跨 flush 累计，阈值仍停在第 N 发；否则负载下挂起的计时器会先吃掉这枚 mock
+    await reg.flush()
     const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(
       Object.assign(new Error('denied'), { code: 'EACCES' }),
     )
@@ -95,6 +97,8 @@ describe('SourceRegistry', () => {
     const reg = await SourceRegistry.load(dir)
     const src = await reg.edit((tx) => tx.add(normalizeSource(raw)))
     await primeThreshold(reg, src.id)
+    // 同上一例：先把挂起的防抖写落地，再装一次性拒绝，阈值那次写才必然吃到 EACCES
+    await reg.flush()
     vi.spyOn(fs, 'rename').mockRejectedValueOnce(
       Object.assign(new Error('denied'), { code: 'EACCES' }),
     )
