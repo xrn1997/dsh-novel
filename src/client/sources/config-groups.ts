@@ -10,19 +10,39 @@ import type { CopyKey } from '../copy/index.js'
  * 第 12 项在首屏之外，而最常调的两个（超时、并发）和最不敢调的两个（字节数）占一样的地方。
  * 听书组排最后：它只在开了听书之后才会来调，平时不进首屏视线。
  */
-export const GROUPS: {
+export interface ConfigSubgroup {
   titleKey: CopyKey
   names: readonly VolatileConfigFieldName[]
-  /** 整行宽 + 组尾挂对象数据管理区（听书组）；视图不按文案键反查分区身份。 */
-  wide?: boolean
-}[] = [
+}
+
+export interface ConfigGroup {
+  titleKey: CopyKey
+  names: readonly VolatileConfigFieldName[]
+  /** 组内的子页（章节导演）：导航上是这一分区下的缩进子项，字段仍归本组。 */
+  subgroups?: readonly ConfigSubgroup[]
+  /** 组内的对象数据管理区（听书组的引擎清单）：导航上同样是一个子页，标题键住这里。 */
+  manager?: CopyKey
+}
+
+/** 非空元组：导航要有第一个分区可落，空表在类型上就不成立（不必在视图里抛运行时断言）。 */
+export const GROUPS: readonly [ConfigGroup, ...ConfigGroup[]] = [
   { titleKey: 'config.group.search', names: ['searchTimeoutMs', 'searchParallel'] },
   { titleKey: 'config.group.reading', names: ['jsTimeoutMs', 'exportDelayMs'] },
   { titleKey: 'config.group.storage', names: ['cacheMaxBytes', 'localImportMaxBytes'] },
   { titleKey: 'config.group.network', names: ['proxyUrl'] },
   {
     titleKey: 'config.group.tts',
-    names: ['ttsDefaultEngine', 'ttsDefaultRate', 'ttsDefaultVolume', 'ttsCacheMaxBytes', 'ttsPrefetchParagraphs'],
-    wide: true,
+    names: [
+      'ttsDefaultEngine', 'ttsDefaultRate', 'ttsDefaultVolume', 'ttsCacheMaxBytes', 'ttsPrefetchParagraphs',
+      'ttsDirectorEnabled', 'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments',
+    ],
+    // 可选能力、默认关闭、宿主没接 llm 时整段无效：与五个标量缺省不是一类东西，各占一个子页。
+    // 字段仍归听书组（分区表按字段认领，搜索与计数按子页认）。
+    subgroups: [{
+      titleKey: 'config.group.ttsDirector',
+      names: ['ttsDirectorEnabled', 'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments'],
+    }],
+    // 引擎清单是网络读面：切到这个子页才挂载，不进这一屏就一笔都不发。
+    manager: 'config.engines',
   },
 ]

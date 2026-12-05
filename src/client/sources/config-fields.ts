@@ -6,7 +6,7 @@ import type { SettingsPathOp } from './config-settings.js'
 export type FieldName = VolatileConfigFieldName
 
 /** 换算口径决定字段行长什么样，故与字段清单同处一表。`number` = 非负小数位（语速 / 音量）。 */
-type Kind = 'ms' | 'bytes' | 'count' | 'number' | 'text'
+type Kind = 'ms' | 'bytes' | 'count' | 'number' | 'text' | 'boolean'
 
 export interface FieldSpec {
   name: FieldName
@@ -102,6 +102,22 @@ export const FIELDS: Record<FieldName, FieldSpec> = {
     meaningKey: 'config.field.ttsPrefetchParagraphs.meaning',
     invalidKey: 'config.invalid.number',
   },
+  ttsDirectorEnabled: {
+    name: 'ttsDirectorEnabled', labelKey: 'config.field.ttsDirectorEnabled.label', kind: 'boolean',
+    meaningKey: 'config.field.ttsDirectorEnabled.meaning',
+    invalidKey: 'config.invalid.boolean',
+  },
+  ttsDirectorTimeoutMs: {
+    name: 'ttsDirectorTimeoutMs', labelKey: 'config.field.ttsDirectorTimeoutMs.label', kind: 'ms',
+    unitKey: 'config.unit.ms', meaningKey: 'config.field.ttsDirectorTimeoutMs.meaning',
+    invalidKey: 'config.invalid.number',
+  },
+  ttsDirectorMaxFragments: {
+    name: 'ttsDirectorMaxFragments', labelKey: 'config.field.ttsDirectorMaxFragments.label', kind: 'count',
+    unitKey: 'config.unit.fragments', unitOneKey: 'config.unit.fragments.one',
+    meaningKey: 'config.field.ttsDirectorMaxFragments.meaning',
+    invalidKey: 'config.invalid.number',
+  },
 }
 
 /** 字段序即分区、保存批次的遍历序：一份表，不在各处再抄 `Object.keys`。 */
@@ -119,6 +135,11 @@ type Parsed =
  */
 export function parseField(spec: FieldSpec, text: string): Parsed {
   const trimmed = text.trim()
+  if (spec.kind === 'boolean') {
+    if (trimmed === 'true') return { ok: true, op: { op: 'set', path: [spec.name], value: true } }
+    if (trimmed === 'false') return { ok: true, op: { op: 'set', path: [spec.name], value: false } }
+    return { ok: false }
+  }
   if (spec.kind === 'text') {
     if (trimmed === '') return { ok: true, op: { op: 'unset', path: [spec.name] } }
     // 代理位只挡「连形状都不像」的输入（含空白）；完整形状归 schema，宿主拒绝时如实显示。

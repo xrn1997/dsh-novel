@@ -1,198 +1,190 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
-import { GROUPS } from './config-groups.js'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
+import { GROUPS, type ConfigGroup } from './config-groups.js'
 import type { FieldState } from './config-draft.js'
 import { FIELDS, FIELD_NAMES, type FieldName } from './config-fields.js'
 import type { CopyKey, Translate } from '../copy/index.js'
 import { createStore, useStore } from '../app/store.js'
 
-/** 分区选择器的值：`all` 是「不过分区」这一档，不是某个分区名。 */
-export type ConfigSection = 'all' | CopyKey
+/** 导航项的值：就是页标题的文案键（分区表 `GROUPS` 是唯一来源，导航不另起一套 id）。 */
+export type ConfigSection = CopyKey
+
+/** 导航上的一页：分区页，或它下面的子页（章节导演 / 引擎管理）。 */
+export interface ConfigPage {
+  key: CopyKey
+  names: readonly FieldName[]
+  /** 有父项的是子页：导航上缩进显示。 */
+  parent?: CopyKey
+  /** 对象数据管理区：没有字段，切到这一页才挂载（引擎清单是网络读面）。 */
+  manager?: boolean
+}
+
+export interface ConfigNavItem {
+  key: CopyKey
+  label: string
+  parent?: CopyKey
+  manager?: boolean
+  /** 这一页的字段总数（平时导航右侧显示的数；管理区页没有字段，不显示）。 */
+  count: number
+  /** 搜索期间这一页的命中数：搜索是跨页的，导航此时报命中而不是字段数。 */
+  hits: number
+  /** 未保存的草稿数（导航上的圆点）：找改动不用再开一个筛选面。 */
+  changed: number
+}
 
 interface IndexState {
   query: string
   section: ConfigSection
   onlyChanged: boolean
-  secOpen: boolean
-  resultsOpen: boolean
-  /** 键盘高亮项在结果里的下标；结果变短后由派生夹回第一项，状态本身不追。 */
-  activeResult: number
-  collapsed: ReadonlySet<CopyKey>
-  managerOpen: boolean
+  /** 已请求跳转、但那一行还没渲染出来的字段：渲染落地后由 effect 滚动并聚焦。 */
+  pendingJump: FieldName | null
 }
 
 export interface ConfigIndexBinding {
   cardRef: RefObject<HTMLDivElement>
   filterRef: RefObject<HTMLInputElement>
-  filterBoxRef: RefObject<HTMLDivElement>
   query: string
+  q: string
+  /** 搜索词非空 = 右侧跨页列命中项，导航只报命中数。 */
+  searching: boolean
   section: ConfigSection
   onlyChanged: boolean
-  secOpen: boolean
-  resultsOpen: boolean
-  activeResult: number
-  managerOpen: boolean
-  q: string
-  results: readonly FieldName[]
-  activeOptionId: string | undefined
-  resultsId: string
-  sectionItems: readonly { key: ConfigSection; label: string; count: number }[]
-  labelOf: (name: FieldName) => string
-  sectionLabelOf: (name: FieldName) => string
+  navItems: readonly ConfigNavItem[]
+  /** 当前页（找不到时回落第一页；分区表非空，所以只剩「传进来的种子键已失效」这一种）。 */
+  page: ConfigPage | undefined
   visibleOf: (name: FieldName) => boolean
   anyVisible: boolean
-  collapsedOf: (key: CopyKey) => boolean
   search: (value: string) => void
-  focusSearch: () => void
   clearSearch: () => void
-  toggleSections: () => void
   selectSection: (key: ConfigSection) => void
   toggleOnlyChanged: () => void
   onFilterKey: (event: ReactKeyboardEvent<HTMLInputElement>) => void
   jumpTo: (name: FieldName) => void
-  toggleGroup: (key: CopyKey) => void
-  toggleManager: () => void
 }
 
-/** 字段 → 所属分区：GROUPS 是分区的唯一表，这里只是按字段反查一次。 */
-const GROUP_OF = new Map<FieldName, (typeof GROUPS)[number]>()
-for (const group of GROUPS) for (const name of group.names) GROUP_OF.set(name, group)
+/** 分区 → 导航页：分区的标量字段自成一页（父页），每个子块与对象数据管理区各是一页（子页）。 */
+function pagesOf(group: ConfigGroup): ConfigPage[] {
+  const subNames = new Set((group.subgroups ?? []).flatMap((sub) => sub.names))
+  const pages: ConfigPage[] = [{
+    key: group.titleKey,
+    names: group.names.filter((name) => !subNames.has(name)),
+  }]
+  for (const sub of group.subgroups ?? []) {
+    pages.push({ key: sub.titleKey, names: sub.names, parent: group.titleKey })
+  }
+  if (group.manager !== undefined) {
+    pages.push({ key: group.manager, names: [], parent: group.titleKey, manager: true })
+  }
+  return pages
+}
+
+/** 导航页表：分区表派生一次，视图与索引现场都读这一份（不再各算一遍父子关系）。 */
+export const CONFIG_PAGES: readonly ConfigPage[] = GROUPS.flatMap(pagesOf)
+
+/** 字段 → 所属页：跳到某一格要落在哪一页，由这一张表说了算。 */
+const PAGE_OF = new Map<FieldName, CopyKey>()
+for (const page of CONFIG_PAGES) for (const name of page.names) PAGE_OF.set(name, page.key)
+
+/** 导航的缺省落点：分区表的第一项（表是非空元组，没有「空表」这一档要兜）。 */
+const DEFAULT_SECTION: ConfigSection = GROUPS[0].titleKey
 
 export interface ConfigIndexOptions {
   t: Translate
   fields: Record<FieldName, FieldState>
   onSave: () => void
-}
-
-const INITIAL: IndexState = {
-  query: '',
-  section: 'all',
-  onlyChanged: false,
-  secOpen: false,
-  resultsOpen: false,
-  activeResult: 0,
-  collapsed: new Set(),
-  managerOpen: false,
+  /** 静态渲染 / 几何门的导航种子：生产不传，落在第一个分区。 */
+  initialSection?: ConfigSection
 }
 
 /**
- * 配置索引现场：搜索词、分区、仅看已改、结果与高亮项、折叠集合、引擎管理区的开合。
+ * 配置索引现场：导航停在哪一页、搜索词、仅看已改，以及跳转的落地。
  *
- * 筛选的每个 setter 都自带「页码/结果复位」的同一组副作用（输入即开结果并清高亮、换分区收起
- * 结果、跳转前松开所有会藏住目标的筛选），这些组合只在这里写一份。键盘（⌘K / ⌘S / Esc）也归
- * 这里：焦点在卡内才接 ⌘K；⌘S 一律拦浏览器默认、是否真写由草稿机判；配置页不是阅读浮层，
- * 不接宿主键盘层。
+ * 导航是这一页的主轴（一次只看一屏），搜索是跨页的临时视图：搜索词非空时右侧列全部命中项，
+ * 导航项改报命中数；点导航或回车跳转即回到某一页的完整内容。
+ *
+ * 键盘（⌘K / ⌘S / Esc）也归这里：焦点在卡内才接 ⌘K，否则等于替宿主改写同名命令的语义；
+ * ⌘S 一律拦浏览器默认、是否真写由草稿机判；配置页不是阅读浮层，不接宿主键盘层。
  */
 export function useConfigIndex(options: ConfigIndexOptions): ConfigIndexBinding {
   const { t, fields, onSave } = options
-  const [store] = useState(() => createStore<IndexState>(INITIAL))
+  const [store] = useState(() => createStore<IndexState>({
+    query: '',
+    section: options.initialSection ?? DEFAULT_SECTION,
+    onlyChanged: false,
+    pendingJump: null,
+  }))
   const state = useStore(store)
   const cardRef = useRef<HTMLDivElement | null>(null)
   const filterRef = useRef<HTMLInputElement | null>(null)
-  const filterBoxRef = useRef<HTMLDivElement | null>(null)
-  const resultsId = useId()
 
   const q = state.query.trim().toLowerCase()
-  const labelOf = (name: FieldName): string => t(FIELDS[name].labelKey)
-  const sectionLabelOf = (name: FieldName): string => {
-    const group = GROUP_OF.get(name)
-    return group === undefined ? '' : t(group.titleKey)
-  }
+  const searching = q !== ''
   // 匹配面三处：显示名、说明，以及字段键本身（`ttsDefaultRate` 这类）——占位符承诺「名称」，
   // 而使用者手里最容易拿到的恰恰是键名（配置表 / 日志 / 文档里写的都是它）。
   const matchOf = (name: FieldName): boolean => q === ''
     || name.toLowerCase().includes(q)
-    || labelOf(name).toLowerCase().includes(q)
+    || t(FIELDS[name].labelKey).toLowerCase().includes(q)
     || t(FIELDS[name].meaningKey).toLowerCase().includes(q)
-  const visibleOf = (name: FieldName): boolean =>
-    (state.section === 'all' || GROUP_OF.get(name)?.titleKey === state.section)
-    && matchOf(name)
-    && (!state.onlyChanged || fields[name].dirty)
-  const results = q === '' ? [] : FIELD_NAMES.filter(visibleOf)
-  /** 键盘高亮那一项（越界时回落到第一项）：combobox 的 aria-activedescendant 指向它。 */
-  const activeName = results[state.activeResult] ?? results[0]
-  const activeIndex = activeName === undefined ? undefined : results.indexOf(activeName)
-  const activeOptionId = activeIndex === undefined ? undefined : `${resultsId}-opt-${activeIndex}`
+  const visibleOf = (name: FieldName): boolean => {
+    if (!matchOf(name)) return false
+    if (state.onlyChanged && !fields[name].dirty) return false
+    return searching || PAGE_OF.get(name) === state.section
+  }
   const anyVisible = FIELD_NAMES.some(visibleOf)
-  const collapsedOf = (key: CopyKey): boolean =>
-    q === '' && !state.onlyChanged && state.collapsed.has(key)
-  const sectionItems = [
-    { key: 'all' as const, label: t('config.filter.all'), count: FIELD_NAMES.length },
-    ...GROUPS.map((group) => ({ key: group.titleKey, label: t(group.titleKey), count: group.names.length })),
-  ]
+  const navItems: ConfigNavItem[] = CONFIG_PAGES.map((page) => ({
+    key: page.key,
+    label: t(page.key),
+    ...(page.parent === undefined ? {} : { parent: page.parent }),
+    ...(page.manager === true ? { manager: true } : {}),
+    count: page.names.length,
+    hits: page.names.filter(visibleOf).length,
+    changed: page.names.filter((name) => fields[name].dirty).length,
+  }))
+  const page = CONFIG_PAGES.find((candidate) => candidate.key === state.section) ?? CONFIG_PAGES[0]
 
-  const closeMenus = (): void => { store.set({ secOpen: false, resultsOpen: false }) }
-  const search = (value: string): void => {
-    store.set({ query: value, resultsOpen: true, secOpen: false, activeResult: 0 })
+  const search = (value: string): void => { store.set({ query: value, pendingJump: null }) }
+  const clearSearch = (): void => { store.set({ query: '' }) }
+  const selectSection = (key: ConfigSection): void => {
+    store.set({ section: key, query: '', pendingJump: null })
   }
-  const focusSearch = (): void => { store.set({ resultsOpen: store.get().query.trim() !== '' }) }
-  const clearSearch = (): void => { store.set({ query: '', resultsOpen: false }) }
-  const toggleSections = (): void => {
-    store.set({ secOpen: !store.get().secOpen, resultsOpen: false })
-  }
-  const selectSection = (key: ConfigSection): void => { store.set({ section: key, secOpen: false }) }
   const toggleOnlyChanged = (): void => { store.set({ onlyChanged: !store.get().onlyChanged }) }
-  const stepActive = (delta: number, count: number): void => {
-    const current = store.get().activeResult
+
+  /** 跳到某一格：先切到它所属的那一页，渲染落地后再由 effect 滚动并聚焦。 */
+  const jumpTo = (name: FieldName): void => {
+    const target = PAGE_OF.get(name)
     store.set({
-      resultsOpen: true,
-      activeResult: delta > 0 ? Math.min(current + 1, count - 1) : Math.max(current - 1, 0),
+      ...(target === undefined ? {} : { section: target }),
+      query: '',
+      pendingJump: name,
     })
   }
 
-  const jumpTo = (name: FieldName): void => {
-    // 跳过去之前先松开会藏住它的筛选（只看已改 / 分区）：目标已经在结果里，说明它过搜索这一关。
-    store.set({ onlyChanged: false, section: 'all', resultsOpen: false })
+  const onFilterKey = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'Enter') {
+      const first = FIELD_NAMES.find(visibleOf)
+      if (first === undefined) return
+      event.preventDefault()
+      jumpTo(first)
+      return
+    }
+    if (event.key === 'Escape' && store.get().query !== '') {
+      event.preventDefault()
+      clearSearch()
+    }
+  }
+
+  // 跳转落地：目标行渲染出来之后才滚动并聚焦（切页要等下一帧的 DOM）。
+  useEffect(() => {
+    const name = state.pendingJump
+    if (name === null) return
     const target = document.getElementById(`novel-config-${name}`)
     if (target === null) return
     target.scrollIntoView({ block: 'center' })
     target.focus({ preventScroll: true })
-  }
+    store.set({ pendingJump: null })
+  }, [state.pendingJump, store])
 
-  const onFilterKey = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
-    if (event.key === 'ArrowDown' && results.length > 0) {
-      event.preventDefault()
-      stepActive(1, results.length)
-      return
-    }
-    if (event.key === 'ArrowUp' && results.length > 0) {
-      event.preventDefault()
-      stepActive(-1, results.length)
-      return
-    }
-    if (event.key === 'Enter') {
-      const target = results[state.activeResult] ?? results[0]
-      if (target !== undefined) {
-        event.preventDefault()
-        jumpTo(target)
-      }
-      return
-    }
-    if (event.key === 'Escape') closeMenus()
-  }
-
-  const toggleGroup = (key: CopyKey): void => {
-    const next = new Set(store.get().collapsed)
-    if (next.has(key)) next.delete(key)
-    else next.add(key)
-    store.set({ collapsed: next })
-  }
-  const toggleManager = (): void => { store.set({ managerOpen: !store.get().managerOpen }) }
-
-  // 筛选区的两枚浮层要有统一的出口：点别处收起来（Esc 走键盘那一条）。
-  useEffect(() => {
-    if (!state.secOpen && !state.resultsOpen) return
-    const onDown = (event: MouseEvent): void => {
-      if (filterBoxRef.current !== null && !filterBoxRef.current.contains(event.target as Node)) {
-        store.set({ secOpen: false, resultsOpen: false })
-      }
-    }
-    document.addEventListener('mousedown', onDown)
-    return () => { document.removeEventListener('mousedown', onDown) }
-  }, [state.secOpen, state.resultsOpen, store])
-
-  // 快捷键：⌘/Ctrl+K 聚焦筛选、⌘/Ctrl+S 保存、Esc 收浮层（输入法打开时 Esc 归输入法）。
-  //  · K 是宿主也会用的全局命令（命令面板一类）：焦点不在本卡时一律不接管，否则等于替宿主
-  //    改写同名键的语义。落在卡内任何位置（含筛选框自己）才把焦点交回筛选框。
+  // 快捷键：⌘/Ctrl+K 聚焦筛选、⌘/Ctrl+S 保存。
+  //  · K 是宿主也会用的全局命令（命令面板一类）：焦点不在本卡时一律不接管。
   //  · S 先 preventDefault 再判条件：只在真保存时拦，浏览器「另存网页」就会在只读 / 非法 /
   //    无改动这三档里弹出来——那也是用户没要的意外。条件判在草稿机里（它知道此时此刻的脏值）。
   useEffect(() => {
@@ -210,26 +202,23 @@ export function useConfigIndex(options: ConfigIndexOptions): ConfigIndexBinding 
       if (meta && event.key.toLowerCase() === 's') {
         event.preventDefault()
         onSave()
-        return
       }
-      if (event.key === 'Escape') store.set({ secOpen: false, resultsOpen: false })
     }
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('keydown', onKey) }
   }, [store, onSave])
 
   return {
-    cardRef, filterRef, filterBoxRef,
+    cardRef, filterRef,
     query: state.query,
+    q,
+    searching,
     section: state.section,
     onlyChanged: state.onlyChanged,
-    secOpen: state.secOpen,
-    resultsOpen: state.resultsOpen,
-    activeResult: state.activeResult,
-    managerOpen: state.managerOpen,
-    q, results, activeOptionId, resultsId, sectionItems,
-    labelOf, sectionLabelOf, visibleOf, anyVisible, collapsedOf,
-    search, focusSearch, clearSearch, toggleSections, selectSection, toggleOnlyChanged,
-    onFilterKey, jumpTo, toggleGroup, toggleManager,
+    navItems,
+    page,
+    visibleOf,
+    anyVisible,
+    search, clearSearch, selectSection, toggleOnlyChanged, onFilterKey, jumpTo,
   }
 }

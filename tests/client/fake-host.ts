@@ -115,6 +115,9 @@ export function fakeRemoteSettings(options: FakeRemoteSettingsOptions = {}): Fak
     ttsDefaultVolume: 0.8,
     ttsCacheMaxBytes: 134217728,
     ttsPrefetchParagraphs: 10,
+    ttsDirectorEnabled: false,
+    ttsDirectorTimeoutMs: 8000,
+    ttsDirectorMaxFragments: 40,
   }
   const defaults: Record<string, unknown> = { ...factoryDefaults, ...(options.defaults ?? {}) }
   const value: Record<string, unknown> = { ...defaults, ...(options.value ?? {}) }

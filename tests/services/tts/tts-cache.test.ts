@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { buffer } from 'node:stream/consumers'
-import { DEFAULT_TTS_CACHE_MAX_BYTES, TtsAudioCache, ttsCacheKey } from '../../../src/services/tts/tts-cache.js'
+import {
+  DEFAULT_TTS_CACHE_MAX_BYTES, TTS_CACHE_PIN_TTL_MS, TtsAudioCache, ttsCacheKey,
+} from '../../../src/services/tts/tts-cache.js'
 import { SizeLedger } from '../../../src/services/cache/size-ledger.js'
 import { makeTempDir } from '../../temp-dir.js'
 import { gateNextReaddir } from '../../support/fs-gate.js'
@@ -63,6 +65,26 @@ describe('TtsAudioCache', () => {
 
     const sidecar: unknown = JSON.parse(await fs.readFile(path.join(dir, `${KEY_A}.json`), 'utf8'))
     expect(sidecar).toEqual({ mediaType: 'audio/mpeg', appliedRate: 1 })
+  })
+
+  it('degraded 黄标随侧车持久：put 时写入、markDegraded 补写，坏形状不拖垮整条缓存', async () => {
+    const dir = await tmp()
+    const cache = new TtsAudioCache(dir, 10_000)
+    const degraded = { reason: 'HTTP 400: voice', fellBackToNarrator: true, usedVoice: 'narrator-v' }
+    await cache.put(KEY_A, Buffer.from([1]), 'audio/mpeg', 1, degraded)
+    expect(await cache.meta(KEY_A)).toEqual({ mediaType: 'audio/mpeg', appliedRate: 1, degraded })
+
+    await cache.put(KEY_B, Buffer.from([2]), 'audio/mpeg', 1)
+    await cache.markDegraded(KEY_B, degraded)
+    expect((await cache.meta(KEY_B))?.degraded).toEqual(degraded)
+
+    // 坏 degraded 形状只丢这一格，不把整条缓存读成 miss
+    await fs.writeFile(
+      path.join(dir, `${KEY_A}.json`),
+      '{"mediaType":"audio/mpeg","appliedRate":1,"degraded":{"reason":3}}',
+      'utf8',
+    )
+    expect(await cache.meta(KEY_A)).toEqual({ mediaType: 'audio/mpeg', appliedRate: 1 })
   })
 
   it('应用语速随条目定版：缺这一格或坏值一律读作 miss（不知道就不猜）', async () => {
@@ -233,6 +255,52 @@ describe('TtsAudioCache', () => {
     const res = must(await cache.open(KEY_A), '重建后的缓存条目')
     expect(res.mediaType).toBe('audio/ogg')
     expect(await buffer(res.stream)).toEqual(Buffer.from([7]))
+  })
+
+  it('pin 保护预排待播分片：淘汰窗口里不删 pinned 键，unpin 后恢复普通 LRU', async () => {
+    let max = 10_000
+    const dir = await tmp()
+    const cache = new TtsAudioCache(dir, () => max)
+    await cache.put(KEY_A, Buffer.alloc(100, 1), 'audio/wav', 1)
+    await cache.put(KEY_B, Buffer.alloc(100, 2), 'audio/wav', 1)
+    const old = new Date(Date.now() - 10_000)
+    await fs.utimes(path.join(dir, `${KEY_A}.bin`), old, old)
+    await fs.utimes(path.join(dir, `${KEY_A}.json`), old, old)
+
+    const release = cache.pin(KEY_A)
+    max = 150
+    await cache.prune()
+    expect(await cache.has(KEY_A), '预排中的键不被淘汰').toBe(true)
+    expect(await cache.has(KEY_B), '未 pin 的旧条目照常让位').toBe(false)
+
+    release()
+    release()   // 释放幂等：重复调用不会把 pin 计数减成负数
+    max = 50
+    await cache.prune()
+    expect(await cache.has(KEY_A), 'unpin 之后回到普通 LRU').toBe(false)
+  })
+
+  it('pin 有安全 TTL：调用方忘了 unpin 也不会永久占住容量', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+      let max = 10_000
+      const dir = await tmp()
+      const cache = new TtsAudioCache(dir, () => max)
+      await cache.put(KEY_A, Buffer.alloc(100, 1), 'audio/wav', 1)
+      await cache.put(KEY_B, Buffer.alloc(100, 2), 'audio/wav', 1)
+      const old = new Date(Date.now() - 10_000)
+      await fs.utimes(path.join(dir, `${KEY_A}.bin`), old, old)
+      await fs.utimes(path.join(dir, `${KEY_A}.json`), old, old)
+      cache.pin(KEY_A)
+
+      vi.setSystemTime(Date.now() + TTS_CACHE_PIN_TTL_MS + 1)
+      max = 150
+      await cache.prune()
+      expect(await cache.has(KEY_A), '过期 pin 自动释放，不让泄漏的 pin 永久护住旧条目').toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('缺省上限是 128 MiB（单点常量，配置表引它）', () => {

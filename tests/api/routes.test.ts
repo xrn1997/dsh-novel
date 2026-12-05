@@ -6,12 +6,14 @@ import { PageCache } from '../../src/services/cache/cache.js'
 import { createFetcher } from '../../src/services/http/fetcher.js'
 import { CookieJar } from '../../src/services/http/cookies.js'
 import { makeTempDir, trackService } from '../temp-dir.js'
-import type { ApiEnvelope, SearchPlan } from '../../src/shared/wire.js'
-import { NOVEL_API_PREFIX, paramOps, ROUTES, SEG } from '../../src/shared/wire.js'
+import type { ApiEnvelope, SearchPlan, TtsBookCastView } from '../../src/shared/wire.js'
+import { BODY, NOVEL_API_PREFIX, PARAMS, bodies, paramOps, queries, ROUTES, SEG } from '../../src/shared/wire.js'
 import { matchRoute, PARAM_PATTERN_PATHS } from '../../src/api/routes.js'
 import type { ParamRouteName } from '../../src/api/routes.js'
 import { must } from '../support/fixture.js'
-import { envelopeOf, errorOf, startServer } from './helpers.js'
+import { envelopeOf, errorOf, startServer, valueOf } from './helpers.js'
+import { BookGraphStore, storageKeyOf } from '../../src/services/tts/graph/book-graph-store.js'
+import { identityOf } from '../../src/services/tts/book-identity.js'
 
 /**
  * 路由契约测试。身份对齐（表与分发）已由派生匹配 + 穷尽 Record 在编译期保证（ADR-0051），
@@ -87,11 +89,27 @@ describe('matchRoute 单元', () => {
       expect(paramOps[name].at(PARAM_SAMPLES[name]).path, name).toBe(pattern.replace(/:\w+/, PARAM_SAMPLES[name]))
     }
   })
+
+  it('⑨ 同路径多静态方法（tts/cast：GET + PUT）各按方法命中；方法全不中报**先声明**的那条', () => {
+    expect(matchRoute('GET', ['tts', 'cast'])).toMatchObject({ kind: 'hit', route: 'ttsCastGet' })
+    expect(matchRoute('PUT', ['tts', 'cast'])).toMatchObject({ kind: 'hit', route: 'ttsCastPut' })
+    expect(matchRoute('DELETE', ['tts', 'cast']))
+      .toEqual({ kind: 'method-mismatch', expectedMethod: 'GET', pathForMessage: 'tts/cast' })
+  })
+
+  it('⑩ 同路径多方法的另一种声明序（tts/drama-export：POST 在前、GET 在后）→ mismatch 报 POST', () => {
+    expect(matchRoute('POST', ['tts', 'drama-export'])).toMatchObject({ kind: 'hit', route: 'ttsDramaExport' })
+    expect(matchRoute('GET', ['tts', 'drama-export'])).toMatchObject({ kind: 'hit', route: 'ttsDramaExportStatus' })
+    expect(matchRoute('DELETE', ['tts', 'drama-export']))
+      .toEqual({ kind: 'method-mismatch', expectedMethod: 'POST', pathForMessage: 'tts/drama-export' })
+  })
 })
 
 let svc: ReadingService, base: string, close: () => Promise<void>
+let dataDir: string
 beforeAll(async () => {
   const dir = await makeTempDir('novel-routes-')
+  dataDir = dir
   svc = trackService(await ReadingService.create({
     dir,
     fetchImpl: async () => new Response('<html></html>', { headers: { 'content-type': 'text/html; charset=utf-8' } }),
@@ -310,5 +328,133 @@ describe('负对照', () => {
     for (const [name, seg] of Object.entries(SEG)) {
       expect(used.has(seg), `SEG.${name}（${seg}）未被任何路由使用`).toBe(true)
     }
+  })
+})
+
+describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账', () => {
+  const bookKey = 'https://cast.example/book/1'
+  const engineId = 'http:cast'
+  const entityId = 'global:苏晴'
+  const storageKey = storageKeyOf(identityOf('选角之书', '某作者'), bookKey)
+
+  beforeAll(async () => {
+    svc.shelfAdd(bookKey, { sourceId: 'cast-source', title: '选角之书', author: '某作者' })
+    const store = new BookGraphStore(dataDir)
+    await store.loadOrCreate(identityOf('选角之书', '某作者'), bookKey)
+    await store.recordChapterEntities(storageKey, [{
+      entityId, displayName: '苏晴', aliases: ['苏晴', '晴儿'], namespace: 'global',
+      mentionCount: 7, dialogueCount: 4, genderScore: 1, ageHint: 'adult',
+    }])
+    // 同名改写候选：只提示、不合并
+    const sequelKey = storageKeyOf(identityOf('选角之书 番外', '某作者'), 'https://cast.example/book/2')
+    await store.loadOrCreate(identityOf('选角之书 番外', '某作者'), 'https://cast.example/book/2')
+    await store.recordChapterEntities(sequelKey, [])
+  })
+
+  it('GET → 图谱写真：entity / lock 投影 / 改名候选；不在架的书 400', async () => {
+    const view = await valueOf<TtsBookCastView>(await fetch(
+      `${base}${NOVEL_API_PREFIX}/${queries.ttsCast({ bookKey, engineId })}`,
+    ))
+    expect(view.storageKey).toBe(storageKey)
+    expect(view.identity.title).toBe('选角之书')
+    expect(view.mode).toBe('expressive')
+    expect(view.narratorVoiceId).toBeNull()
+    expect(view.titleRewriteSuggestions.map((suggestion) => suggestion.title)).toEqual(['选角之书 番外'])
+    const entity = must(view.entities.find((row) => row.entityId === entityId), 'entity')
+    expect(entity).toMatchObject({
+      displayName: '苏晴', mentionCount: 7, roleTier: 'main', genderScore: 1,
+      ageHint: 'adult', voiceId: null, locked: false, lockMissingOnEngine: false,
+    })
+
+    const missing = await fetch(`${base}${NOVEL_API_PREFIX}/${queries.ttsCast({ bookKey: 'https://nope/1', engineId })}`)
+    expect(missing.status).toBe(400)
+    expect((await errorOf(missing)).message).toContain('书架里没有这本书')
+  })
+
+  it('PUT → 递增 graphRevision、保存旁白/模式与分引擎锁；切引擎标缺锁但不抹旧锁', async () => {
+    const before = await valueOf<TtsBookCastView>(await fetch(
+      `${base}${NOVEL_API_PREFIX}/${queries.ttsCast({ bookKey, engineId })}`,
+    ))
+    const put = await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastPut.path}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastPut({
+        bookKey, engine: engineId, narratorVoiceId: 'v-narrator', mode: 'multi',
+        voiceLock: { entityId, voiceId: 'v-suhang' },
+      })),
+    })
+    const view = await valueOf<TtsBookCastView>(put)
+    expect(put.status).toBe(200)
+    expect(view.graphRevision).toBeGreaterThan(before.graphRevision)
+    expect(view.narratorVoiceId).toBe('v-narrator')
+    expect(view.mode).toBe('multi')
+    const entity = must(view.entities.find((row) => row.entityId === entityId), 'entity')
+    expect(entity).toMatchObject({ voiceId: 'v-suhang', locked: true, lockMissingOnEngine: false })
+
+    // 换引擎读：没有这把锁 → lockMissingOnEngine；旧引擎的锁仍在
+    const other = await valueOf<TtsBookCastView>(await fetch(
+      `${base}${NOVEL_API_PREFIX}/${queries.ttsCast({ bookKey, engineId: 'http:other' })}`,
+    ))
+    expect(must(other.entities.find((row) => row.entityId === entityId), 'other entity').lockMissingOnEngine).toBe(true)
+    const back = await valueOf<TtsBookCastView>(await fetch(
+      `${base}${NOVEL_API_PREFIX}/${queries.ttsCast({ bookKey, engineId })}`,
+    ))
+    expect(must(back.entities.find((row) => row.entityId === entityId), 'back entity').voiceId).toBe('v-suhang')
+
+    // 解锁：显式 null 删掉当前引擎的锁
+    const unlocked = await valueOf<TtsBookCastView>(await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastPut.path}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastPut({ bookKey, engine: engineId, voiceLock: { entityId, voiceId: null } })),
+    }))
+    expect(must(unlocked.entities.find((row) => row.entityId === entityId), 'unlocked').locked).toBe(false)
+  })
+
+  it('POST /tts/cast/constraint：add 落 user 约束，remove 精确撤销；revision 只增不减', async () => {
+    const added = await valueOf<TtsBookCastView>(await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastConstraint.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastConstraint({
+        bookKey, engine: engineId, action: 'add',
+        constraint: {
+          kind: 'speaker-override', a: entityId, value: entityId,
+          chapterIndex: 0, fragmentId: 'ch0:p1:f0',
+        },
+      })),
+    }))
+    const constraint = must(added.constraints.find((row) => row.kind === 'speaker-override'), 'constraint')
+    expect(constraint).toMatchObject({ source: 'user', a: entityId, chapterIndex: 0, fragmentId: 'ch0:p1:f0' })
+
+    const removed = await valueOf<TtsBookCastView>(await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastConstraint.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastConstraint({
+        bookKey, engine: engineId, action: 'remove', constraintId: constraint.id,
+      })),
+    }))
+    expect(removed.constraints.some((row) => row.id === constraint.id)).toBe(false)
+    expect(removed.graphRevision).toBeGreaterThan(added.graphRevision)
+  })
+
+  it('坏 body / 缺 query → 400，且错误点名具体字段', async () => {
+    const noBook = await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastGet.path}?engine=${encodeURIComponent(engineId)}`)
+    expect(noBook.status).toBe(400)
+    expect((await errorOf(noBook)).message).toContain(PARAMS.bookKey)
+
+    const badMode = await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastPut.path}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ bookKey, engine: engineId, mode: 'calm' }),
+    })
+    expect(badMode.status).toBe(400)
+    expect((await errorOf(badMode)).message).toContain('single / multi / expressive')
+
+    const badAction = await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastConstraint.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ bookKey, engine: engineId, action: 'rewrite' }),
+    })
+    expect(badAction.status).toBe(400)
+    expect((await errorOf(badAction)).message).toContain(BODY.action)
   })
 })

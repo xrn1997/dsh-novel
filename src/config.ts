@@ -5,6 +5,11 @@ import { DEFAULT_EXPORT_DELAY_MS } from './services/local/export.js'
 import { DEFAULT_TIMEOUT_MS } from './services/http/fetcher.js'
 import { DEFAULT_MAX_IMPORT_BYTES } from './services/local/localbooks.js'
 import { DEFAULT_JS_BUDGET_MS } from './services/sources/source-eval.js'
+import {
+  DEFAULT_TTS_DIRECTOR_ENABLED,
+  DEFAULT_TTS_DIRECTOR_MAX_FRAGMENTS,
+  DEFAULT_TTS_DIRECTOR_TIMEOUT_MS,
+} from './services/tts/director/director-plugin.js'
 import { DEFAULT_TTS_CACHE_MAX_BYTES } from './services/tts/tts-cache.js'
 import { TTS_DEFAULTS, TTS_RATE, TTS_VOLUME } from './shared/wire.js'
 
@@ -48,13 +53,31 @@ export const CONFIG_FIELDS = {
   /** `/novel-api` 同源 fence 的本机名单追加项，只有自定义域名打开面板时才需要。刻意不做成活值（同 `dataDir`）：
    *  热改等于运行中让掉一个名字。 */
   apiAllowHosts: hostListField(),
+  /** 可选章节导演：默认关闭；开启后只把当前章低置信度对白窗口交给宿主可选 `llm` 服务复核。
+   *  三格都是活值，每次开章读当前值；宿主没有 `llm` 服务时整条路径不可用，绝不进 `inject`。 */
+  ttsDirectorEnabled: booleanField(DEFAULT_TTS_DIRECTOR_ENABLED),
+  /** 后台导演单次超时：到点 AbortController 立即中止，规则版 100% 照常。 */
+  ttsDirectorTimeoutMs: numberField(DEFAULT_TTS_DIRECTOR_TIMEOUT_MS, 2000, 30000),
+  /** 单批送审片段上限：只截低置信度窗口，避免整章文本与 token 成本。 */
+  ttsDirectorMaxFragments: numberField(DEFAULT_TTS_DIRECTOR_MAX_FRAGMENTS, 1, 100),
 } as const
 
-/** 数值位：整数 + 下界。`.step(1)` 同时钉整数并挡掉 NaN/Infinity（`.min`/`.max` 对 NaN 比较为假）。 */
-function numberField(defaultValue: number, min: number) {
+/** 布尔位（活值）：开关类字段只收 true / false，缺省值由消费模块给。 */
+function booleanField(defaultValue: boolean) {
   return {
     default: defaultValue, volatile: true as const,
-    schema: () => Schema.number().default(defaultValue).min(min).step(1),
+    schema: () => Schema.boolean().default(defaultValue),
+  }
+}
+
+/** 数值位：整数 + 下界。`.step(1)` 同时钉整数并挡掉 NaN/Infinity（`.min`/`.max` 对 NaN 比较为假）。 */
+function numberField(defaultValue: number, min: number, max?: number) {
+  return {
+    default: defaultValue, volatile: true as const,
+    schema: () => {
+      const base = Schema.number().default(defaultValue).min(min).step(1)
+      return max === undefined ? base : base.max(max)
+    },
   }
 }
 
@@ -127,6 +150,9 @@ export const VOLATILE_CONSUMERS: Record<VolatileConfigFieldName, 'service-live' 
   ttsDefaultVolume: 'service-live',
   ttsCacheMaxBytes: 'service-live',
   ttsPrefetchParagraphs: 'service-live',
+  ttsDirectorEnabled: 'service-live',
+  ttsDirectorTimeoutMs: 'service-live',
+  ttsDirectorMaxFragments: 'service-live',
 }
 
 /** 用户写的原始配置（插件页 / profile / `cordis.patch.yml` 三处同源）：字段全部可选。 */

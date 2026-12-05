@@ -176,6 +176,54 @@ describe('引擎清单', () => {
     expect(pick(rows, 0).className).not.toContain('dim')
   })
 
+  it('可用行带 profile.tier 时显示对应能力档位徽章（单声 / 多声 / 入戏）', async () => {
+    sources = [
+      builtin,
+      {
+        id: BROWSER_TTS_ENGINE_ID,
+        kind: 'browser',
+        profile: {
+          tier: 'T0',
+          voiceCountSameLang: 0,
+          instructionKind: 'none',
+          hasAudioTags: false,
+          hasServerRate: false,
+          hasVoiceDesign: false,
+          profileFingerprint: 't0',
+        },
+      },
+      {
+        ...httpSource(httpEngine()),
+        profile: {
+          tier: 'T1',
+          voiceCountSameLang: 4,
+          instructionKind: 'none',
+          hasAudioTags: false,
+          hasServerRate: false,
+          hasVoiceDesign: false,
+          profileFingerprint: 't1',
+        },
+      },
+      {
+        id: 'cordis:speech',
+        kind: 'cordis',
+        profile: {
+          tier: 'T2',
+          voiceCountSameLang: 6,
+          instructionKind: 'free',
+          hasAudioTags: true,
+          hasServerRate: true,
+          hasVoiceDesign: true,
+          profileFingerprint: 't2',
+        },
+      },
+    ]
+    const { container } = await renderManager()
+    expect(within(rowOf(container, BROWSER_TTS_ENGINE_ID)).getByText('单声')).toBeTruthy()
+    expect(within(rowOf(container, 'http:edge')).getByText('多声')).toBeTruthy()
+    expect(within(rowOf(container, 'cordis:speech')).getByText('入戏')).toBeTruthy()
+  })
+
   it('装了但没配好：灰行说「未就绪」并带上服务方的原因码，不冒充「未检测到」', async () => {
     hostSpeech = { state: 'not-ready', reason: 'api-key-not-configured' }
     const { container } = await renderManager()
@@ -628,7 +676,7 @@ describe('模态契约与只读部署', () => {
     )
     const props = (reg.options.inject as () => Record<string, unknown>)()
     const view = render(createElement(reg.component as never, props))
-    // 对象数据管理区默认收起：点开才挂载（引擎清单是网络读面）
+    // 引擎管理是导航上的一页：切过去才挂载（引擎清单是网络读面）
     fireEvent.click(await screen.findByRole('button', { name: /朗读引擎与订阅/ }))
     await screen.findByText('内置朗读')
 
@@ -648,10 +696,11 @@ describe('配置页挂载槽', () => {
     searchTimeoutMs: field, searchParallel: field, jsTimeoutMs: field, exportDelayMs: field,
     cacheMaxBytes: field, localImportMaxBytes: field, proxyUrl: field, ttsDefaultEngine: field,
     ttsDefaultRate: field, ttsDefaultVolume: field, ttsCacheMaxBytes: field, ttsPrefetchParagraphs: field,
+    ttsDirectorEnabled: field, ttsDirectorTimeoutMs: field, ttsDirectorMaxFragments: field,
   }
   const actions = { onEdit: () => {}, onReset: () => {}, onSave: () => {}, onDiscard: () => {} }
 
-  it('管理区落在听书组内；静态渲染（不传槽）不挂任何管理器', () => {
+  it('引擎管理是导航上的一页：切过去才挂载槽里的节点', () => {
     const props = {
       t: zhTranslate, writable: true, fields, dirty: false, invalid: false,
       saving: false, failure: null, ...actions,
@@ -659,14 +708,17 @@ describe('配置页挂载槽', () => {
     const withSlot = render(
       <NovelConfigPageView {...props} engineManager={<div data-testid="engine-manager" />} />,
     )
-    const tts = must(
-      withSlot.container.querySelector<HTMLElement>('.novel-cfg-group:last-child'),
-      '听书组',
+    // 不在这一页就不挂载（引擎清单是网络读面）：缺省落在第一个分区
+    expect(withSlot.queryByTestId('engine-manager')).toBeNull()
+    fireEvent.click(must(
+      withSlot.container.querySelector<HTMLElement>('[data-novel-cfg-nav="config.engines"]'),
+      '引擎管理导航项',
+    ))
+    const page = must(
+      withSlot.container.querySelector<HTMLElement>('[data-novel-cfg-group="config.engines"]'),
+      '引擎管理页',
     )
-    // 管理区默认收成一行（引擎清单是网络读面）：点开这一行才挂载槽里的节点。
-    fireEvent.click(within(tts).getByRole('button', { name: /朗读引擎与订阅/ }))
-    expect(within(tts).getByTestId('engine-manager')).toBeTruthy()
-    expect(tts.textContent).toContain('听书')
+    expect(within(page).getByTestId('engine-manager')).toBeTruthy()
     withSlot.unmount()
 
     const plain = render(<NovelConfigPageView {...props} />)

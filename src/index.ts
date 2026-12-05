@@ -9,6 +9,7 @@ import { log, setLogSink } from './services/http/log.js'
 import { readSystemProxy, redactProxyUrl, resolveProxyUrl } from './services/http/proxy.js'
 import { ReadingService } from './services/reading/reading.js'
 import { novelDir } from './services/cache/storage.js'
+import { normalizeDirectorLlm, type DirectorLlmClient } from './services/tts/director/llm-bridge.js'
 import { normalizeSpeechSynthesis } from './services/tts/tts-cordis.js'
 import { NOVEL_API_PREFIX } from './shared/wire.js'
 import { registerTools } from './tools/tools.js'
@@ -129,6 +130,22 @@ function connectionOf(ctx: Context): ConnectionLike | undefined {
 }
 
 /**
+ * 可选宿主 `llm` 服务的每次用时现查：**绝不进 `inject`**——没装 LLM 插件的宿主
+ * 里把 `'llm'` 写进 inject 会让整个小说插件拒绝挂载。服务缺席 / 形状不认识 → `undefined`
+ * （导演明确报不可用，规则版照常）。`ctx.get` 本身不抛；桥的归一化若遇到怪形状也只 warn 后缺席。
+ */
+function llmOf(ctx: Context): DirectorLlmClient | undefined {
+  const read = (ctx as unknown as { get?: (name: string) => unknown }).get
+  if (typeof read !== 'function') return undefined
+  try {
+    return normalizeDirectorLlm(read.call(ctx, 'llm'))
+  } catch (error: unknown) {
+    log.warn('宿主 llm 服务读取失败（章节导演本次不可用，规则版照常）：', error)
+    return undefined
+  }
+}
+
+/**
  * Cordis 插件入口：ReadingService 异步初始化，routes/tools 两 effect 等 ready 后注册；
  * ready 失败不炸整树，路由/工具不挂载并留痕。
  */
@@ -239,6 +256,8 @@ export function apply(ctx: Context, config?: NovelConfig): void {
           return service ? normalizeSpeechSynthesis(service) : undefined
         },
       },
+      // 章节导演：可选宿主 LLM 面每次排任务时现查；缺席 = 导演不可用，起播路径完全不碰它。
+      directorLlm: () => llmOf(ctx),
     })
     return { service }
   })().catch((e: unknown) => {

@@ -1,0 +1,534 @@
+import { describe, expect, it, vi } from 'vitest'
+import {
+  ChapterDirectorPlugin,
+  DEFAULT_TTS_DIRECTOR_ENABLED,
+  DEFAULT_TTS_DIRECTOR_MAX_FRAGMENTS,
+  DEFAULT_TTS_DIRECTOR_TIMEOUT_MS,
+  type DirectorLiveConfig,
+} from '../../../../src/services/tts/director/director-plugin.js'
+import type { DirectorLlmClient } from '../../../../src/services/tts/director/llm-bridge.js'
+import type { DirectorPromptEntity } from '../../../../src/services/tts/director/prompt.js'
+import { BookGraphStore, storageKeyOf } from '../../../../src/services/tts/graph/book-graph-store.js'
+import { PlanStore } from '../../../../src/services/tts/plan-store.js'
+import { identityOf } from '../../../../src/services/tts/book-identity.js'
+import type { EntityConstraint } from '../../../../src/services/tts/planner/types.js'
+import { PROTAGONIST_I_ENTITY_ID } from '../../../../src/shared/wire.js'
+import type { TtsChapterPlan, TtsPlanFragment } from '../../../../src/shared/wire.js'
+import { must } from '../../../support/fixture.js'
+
+/**
+ * 零阻塞导演插件的机器面：默认关闭、缺席宿主 llm 不炸、后台异步补丁、严格 Schema、
+ * 超时/非法 JSON 100% 回退规则版、用户约束永久胜过导演、旧 planKey 迟到丢弃、并发去重。
+ */
+
+const identity = identityOf('导演之书', '某作者')
+const BOOK_KEY = 'https://director.example/book/1'
+const STORAGE_KEY = storageKeyOf(identity, BOOK_KEY)
+
+function fragment(patch: Partial<TtsPlanFragment> & { id: string; fragmentIndex: number }): TtsPlanFragment {
+  return {
+    paragraphIndex: 0,
+    charStart: 0,
+    charEnd: 4,
+    text: '“你来了。”',
+    kind: 'dialogue',
+    speakerId: 'global:苏晴',
+    speakerName: '苏晴',
+    emotionTag: 'neutral',
+    pauseBeforeMs: 0,
+    pauseAfterMs: 120,
+    confidence: 0.4,
+    isLowConfidence: true,
+    ...patch,
+  }
+}
+
+function planOf(fragments: TtsPlanFragment[]): TtsChapterPlan {
+  return {
+    planKey: 'plan-director',
+    planVersion: 1,
+    bookKey: BOOK_KEY,
+    identityKey: identity.key,
+    storageKey: STORAGE_KEY,
+    chapterIndex: 2,
+    effectiveTier: 'T2',
+    mode: 'expressive',
+    profileFingerprint: 'fp',
+    fragments,
+    castSummary: [
+      { speakerId: 'global:林三', speakerName: '林三', mentionCount: 4, dialogueCount: 2, voiceId: 'v-lin' },
+      { speakerId: 'global:苏晴', speakerName: '苏晴', mentionCount: 3, dialogueCount: 1, voiceId: 'v-su' },
+    ],
+    generatedAt: 1,
+  }
+}
+
+function basePlan(): TtsChapterPlan {
+  return planOf([
+    fragment({ id: 'ch2:p0:f0', fragmentIndex: 0 }),
+    fragment({
+      id: 'ch2:p1:f0', fragmentIndex: 1, paragraphIndex: 1, kind: 'narration', text: '他抬起头。',
+      speakerId: '__narrator__', speakerName: 'narrator', confidence: 1, isLowConfidence: false,
+    }),
+    fragment({
+      id: 'ch2:p2:f0', fragmentIndex: 2, paragraphIndex: 2, text: '“嗯。”', speakerId: 'global:林三',
+      speakerName: '林三', confidence: 0.9, isLowConfidence: false,
+    }),
+  ])
+}
+
+const entities: readonly DirectorPromptEntity[] = [
+  { speakerId: 'global:林三', displayName: '林三', aliases: ['三哥'], gender: 'male' },
+  { speakerId: 'global:苏晴', displayName: '苏晴', aliases: [], gender: 'female' },
+]
+
+const live: DirectorLiveConfig = {
+  enabled: true,
+  timeoutMs: DEFAULT_TTS_DIRECTOR_TIMEOUT_MS,
+  maxFragments: DEFAULT_TTS_DIRECTOR_MAX_FRAGMENTS,
+}
+
+function setup(options: {
+  llm?: () => DirectorLlmClient | undefined
+  after?: (ms: number, cb: () => void) => () => void
+  warn?: (...args: unknown[]) => void
+} = {}) {
+  const planStore = new PlanStore()
+  const graphStore = new BookGraphStore(null)
+  const warnings: unknown[][] = []
+  const plugin = new ChapterDirectorPlugin({
+    planStore,
+    graphStore,
+    ...(options.llm === undefined ? {} : { llm: options.llm }),
+    ...(options.after === undefined ? {} : { after: options.after }),
+    now: () => 1000,
+    warn: options.warn ?? ((...args: unknown[]) => { warnings.push(args) }),
+  })
+  return { planStore, graphStore, plugin, warnings }
+}
+
+function answerOf(...patches: unknown[]): string {
+  return JSON.stringify({ fragmentPatches: patches })
+}
+
+function userConstraint(patch: Partial<EntityConstraint> = {}): EntityConstraint {
+  return {
+    id: 'user-1',
+    kind: 'speaker-override',
+    a: 'global:苏晴',
+    value: 'global:苏晴',
+    fragmentId: 'ch2:p0:f0',
+    chapterIndex: 2,
+    source: 'user',
+    weight: Number.POSITIVE_INFINITY,
+    createdAt: 1,
+    ...patch,
+  }
+}
+
+function controlledClient(): {
+  client: DirectorLlmClient
+  calls: { prompt: string; signal: AbortSignal }[]
+  resolve: (value: string) => void
+  reject: (error: unknown) => void
+} {
+  const calls: { prompt: string; signal: AbortSignal }[] = []
+  let resolveFn: ((value: string) => void) | null = null
+  let rejectFn: ((error: unknown) => void) | null = null
+  const client: DirectorLlmClient = {
+    complete(prompt, opts) {
+      calls.push({ prompt, signal: opts.signal })
+      return new Promise<string>((resolve, reject) => {
+        resolveFn = resolve
+        rejectFn = reject
+      })
+    },
+  }
+  return {
+    client,
+    calls,
+    resolve: (value: string) => { resolveFn?.(value) },
+    reject: (error: unknown) => { rejectFn?.(error) },
+  }
+}
+
+describe('默认关闭 / 宿主缺席 / 无候选：零请求', () => {
+  it('缺省常量就是关闭：ADR-0132 的隐私姿态不靠调用方自觉', () => {
+    expect(DEFAULT_TTS_DIRECTOR_ENABLED).toBe(false)
+  })
+
+  it('enabled=false 直接返回 false，连 prompt 都不组', () => {
+    // 观测面必须是真挂上的 llm 客户端：拿一个没人写过的数组断言，等于没测「连 prompt 都不组」。
+    const controlled = controlledClient()
+    const { planStore, plugin } = setup({ llm: () => controlled.client })
+    planStore.set(basePlan())
+    expect(plugin.schedule(basePlan(), ['“你来了。”'], { ...live, enabled: false }, { entities, constraints: [] })).toBe(false)
+    expect(controlled.calls).toHaveLength(0)
+  })
+
+  it('宿主没有 llm 服务：返回 false，不抛、不排任务', () => {
+    const { planStore, plugin } = setup({ llm: () => undefined })
+    planStore.set(basePlan())
+    expect(plugin.schedule(basePlan(), ['“你来了。”'], live, { entities, constraints: [] })).toBe(false)
+  })
+
+  it('没有低置信度候选：返回 false 且连 prompt 都不组；maxFragments=0 同样不送', () => {
+    const plan = planOf([fragment({
+      id: 'ch2:p0:f0', fragmentIndex: 0, confidence: 0.95, isLowConfidence: false,
+    })])
+    const llm = controlledClient()
+    const { planStore, plugin } = setup({ llm: () => llm.client })
+    planStore.set(plan)
+    expect(plugin.schedule(plan, ['x'], live, { entities, constraints: [] })).toBe(false)
+    planStore.set(basePlan())
+    expect(plugin.schedule(basePlan(), ['x'], { ...live, maxFragments: 0 }, { entities, constraints: [] })).toBe(false)
+    expect(llm.calls, '候选闸先于任何模型调用').toHaveLength(0)
+  })
+})
+
+describe('零阻塞 + 成功补丁', () => {
+  it('schedule 同步返回 true，模型未回执时计划仍是 v1；回执后 v2 + 字段修补', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const { planStore, graphStore, plugin } = setup({ llm: () => llm.client })
+    planStore.set(plan)
+
+    const pending = plugin.schedule(plan, ['“你来了。”', '他抬起头。', '“嗯。”'], live, { entities, constraints: [] })
+    expect(pending, '规则计划算完就该交给后台，不 await 模型').toBe(true)
+    expect(planStore.get(plan.planKey)?.planVersion).toBe(1)
+    expect(llm.calls).toHaveLength(1)
+
+    llm.resolve(answerOf({
+      fragmentId: 'ch2:p0:f0', speakerId: 'global:林三', speakerName: '林三',
+      emotionTag: 'angry', confidence: 0.93,
+    }))
+    await plugin.settle()
+
+    const patched = must(planStore.get(plan.planKey), '计划仍在')
+    expect(patched.planVersion).toBe(2)
+    expect(patched.directorPending).toBe(false)
+    const first = must(patched.fragments[0], '首片')
+    expect(first).toMatchObject({
+      id: 'ch2:p0:f0', speakerId: 'global:林三', speakerName: '林三', emotionTag: 'angry',
+      text: '“你来了。”', paragraphIndex: 0, charStart: 0, charEnd: 4, pauseBeforeMs: 0, pauseAfterMs: 120,
+    })
+    expect(first.confidence).toBeGreaterThanOrEqual(0.8)
+    expect(first.isLowConfidence).toBeUndefined()
+    expect(patched.fragments.map((item) => item.id)).toEqual(plan.fragments.map((item) => item.id))
+
+    const record = await graphStore.loadOrCreate(identity, BOOK_KEY)
+    const speaker = must(record.constraints.find((item) => item.kind === 'speaker-override'), '导演说话人约束')
+    expect(speaker).toMatchObject({ source: 'director', weight: 10, fragmentId: 'ch2:p0:f0' })
+    expect(record.graphRevision, '导演写约束不递增 revision').toBe(0)
+  })
+
+  it('导演只给裸说话人名时：落盘约束写解析后的命名空间键，章内角色不被折成 global', async () => {
+    const chapterEntity: DirectorPromptEntity = {
+      speakerId: 'ch2:黑衣人', displayName: '黑衣人', aliases: [], gender: 'unknown',
+    }
+    const plan = planOf([
+      fragment({ id: 'ch2:p0:f0', fragmentIndex: 0, speakerId: 'ch2:黑衣人', speakerName: '黑衣人' }),
+    ])
+    const llm = controlledClient()
+    const { planStore, graphStore, plugin } = setup({ llm: () => llm.client })
+    planStore.set(plan)
+
+    expect(plugin.schedule(plan, ['“你来了。”'], live, { entities: [chapterEntity], constraints: [] })).toBe(true)
+    llm.resolve(answerOf({ fragmentId: 'ch2:p0:f0', speakerName: '黑衣人', confidence: 0.95 }))
+    await plugin.settle()
+
+    const record = await graphStore.loadOrCreate(identity, BOOK_KEY)
+    const speaker = must(record.constraints.find((item) => item.kind === 'speaker-override'), '导演说话人约束')
+    expect(speaker, '落盘的是规范实体键，不是模型原始裸名').toMatchObject({
+      a: 'ch2:黑衣人', value: 'ch2:黑衣人',
+    })
+  })
+
+  it('改派说话人同时换成目标角色的音色（不沿用原说话人的占位指派）', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const { planStore, plugin } = setup({ llm: () => llm.client })
+    planStore.set(plan)
+    plugin.schedule(plan, ['x'], live, { entities, constraints: [] })
+    llm.resolve(answerOf({
+      fragmentId: 'ch2:p0:f0', speakerId: 'global:林三', speakerName: '林三', confidence: 0.95,
+    }))
+    await plugin.settle()
+    const patched = must(planStore.get(plan.planKey), '计划')
+    expect(patched.fragments[0]).toMatchObject({ speakerId: 'global:林三', voiceId: 'v-lin' })
+  })
+
+  it('别名建议落 director/10；用户 not-same 时整条静默丢弃', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const { planStore, graphStore, plugin } = setup({ llm: () => llm.client })
+    planStore.set(plan)
+    const notSame = userConstraint({
+      id: 'not-same-1', kind: 'not-same', a: 'global:林三', b: 'global:三哥',
+    })
+    await graphStore.appendConstraint(STORAGE_KEY, notSame)
+
+    plugin.schedule(plan, ['x'], live, { entities, constraints: [notSame] })
+    llm.resolve(JSON.stringify({ aliasSuggestions: [{ a: 'global:林三', b: 'global:三哥' }] }))
+    await plugin.settle()
+
+    const record = await graphStore.loadOrCreate(identity, BOOK_KEY)
+    expect(record.constraints.map((item) => item.id)).toEqual(['not-same-1'])
+    expect(planStore.get(plan.planKey)?.planVersion, '没有可落地的补丁就不抬版本').toBe(1)
+  })
+})
+
+describe('用户约束永久胜过导演', () => {
+  it('同一片已有 user speaker-override：导演不改说话人，图谱里 user 权重原样', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const { planStore, graphStore, plugin } = setup({ llm: () => llm.client })
+    planStore.set(plan)
+    const user = userConstraint()
+    await graphStore.appendConstraint(STORAGE_KEY, user)
+
+    plugin.schedule(plan, ['x'], live, { entities, constraints: [user] })
+    llm.resolve(answerOf({
+      fragmentId: 'ch2:p0:f0', speakerId: 'global:林三', speakerName: '林三',
+      emotionTag: 'sad', confidence: 0.95,
+    }))
+    await plugin.settle()
+
+    const patched = must(planStore.get(plan.planKey), '计划')
+    expect(patched.fragments[0]?.speakerId, '用户锁住的说话人不变').toBe('global:苏晴')
+    expect(patched.fragments[0]?.emotionTag, '情绪不是用户锁，可以补').toBe('sad')
+    const record = await graphStore.loadOrCreate(identity, BOOK_KEY)
+    const kept = must(record.constraints.find((item) => item.id === user.id), '用户约束')
+    expect(kept.weight).toBe(Number.POSITIVE_INFINITY)
+    expect(kept.source).toBe('user')
+  })
+})
+
+describe('100% 回退规则版：异常 / 超时 / 非法 JSON / 幻觉', () => {
+  it('非法 JSON：warn 一次、计划版本与分片不动、pending 落回 false', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const { planStore, plugin, warnings } = setup({ llm: () => llm.client })
+    planStore.set(plan)
+    plugin.schedule(plan, ['x'], live, { entities, constraints: [] })
+    llm.resolve('这不是 JSON')
+    await plugin.settle()
+    const after = must(planStore.get(plan.planKey), '计划')
+    expect(after.planVersion).toBe(1)
+    expect(after.fragments).toEqual(plan.fragments)
+    expect(after.directorPending).toBe(false)
+    expect(warnings.length).toBeGreaterThan(0)
+  })
+
+  it('模型抛错：只 warn，计划原样，绝不变成 unhandled rejection', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const { planStore, plugin } = setup({ llm: () => llm.client })
+    planStore.set(plan)
+    plugin.schedule(plan, ['x'], live, { entities, constraints: [] })
+    llm.reject(new Error('upstream down'))
+    await plugin.settle()
+    expect(planStore.get(plan.planKey)).toEqual({ ...plan, directorPending: false })
+  })
+
+  it('超时：AbortController 在阈值处立刻 abort，补丁一条不落', async () => {
+    const plan = basePlan()
+    const timer: { fire: (() => void) | null } = { fire: null }
+    const seen: { signal: AbortSignal | null } = { signal: null }
+    const llm: DirectorLlmClient = {
+      complete: (_prompt, opts) => {
+        seen.signal = opts.signal
+        return new Promise<string>((_resolve, reject) => {
+          opts.signal.addEventListener('abort', () => { reject(new Error('aborted')) }, { once: true })
+        })
+      },
+    }
+    const { planStore, plugin } = setup({
+      llm: () => llm,
+      after: (_ms, cb) => { timer.fire = cb; return () => undefined },
+    })
+    planStore.set(plan)
+    expect(plugin.schedule(plan, ['x'], { ...live, timeoutMs: 25 }, { entities, constraints: [] })).toBe(true)
+    timer.fire?.()
+    await plugin.settle()
+    const signal = seen.signal
+    if (signal === null) throw new Error('请求未带 signal')
+    expect(signal.aborted).toBe(true)
+    const after = must(planStore.get(plan.planKey), '计划')
+    expect(after.planVersion).toBe(1)
+    expect(after.fragments).toEqual(plan.fragments)
+    expect(after.directorPending).toBe(false)
+  })
+
+  it('幻觉 fragmentId / 枚举外情绪：单条丢弃，计划不动', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const { planStore, graphStore, plugin } = setup({ llm: () => llm.client })
+    planStore.set(plan)
+    plugin.schedule(plan, ['x'], live, { entities, constraints: [] })
+    llm.resolve(answerOf(
+      { fragmentId: 'ch9:p9:f9', speakerName: '霍去病', confidence: 0.99 },
+      { fragmentId: 'ch2:p0:f0', emotionTag: 'smug', confidence: 0.95 },
+    ))
+    await plugin.settle()
+    const after = must(planStore.get(plan.planKey), '计划')
+    expect(after.planVersion).toBe(1)
+    expect(after.fragments).toEqual(plan.fragments)
+    expect((await graphStore.loadOrCreate(identity, BOOK_KEY)).constraints).toEqual([])
+  })
+})
+
+describe('并发去重与旧 planKey 迟到丢弃', () => {
+  it('同 planKey 在途时再 schedule：返回 true 但不发第二发请求', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const { planStore, plugin } = setup({ llm: () => llm.client })
+    planStore.set(plan)
+    expect(plugin.schedule(plan, ['x'], live, { entities, constraints: [] })).toBe(true)
+    expect(plugin.schedule(plan, ['x'], live, { entities, constraints: [] })).toBe(true)
+    expect(llm.calls).toHaveLength(1)
+    llm.resolve('{"fragmentPatches":[]}')
+    await plugin.settle()
+  })
+
+  it('期间用户纠错把整本计划失效：晚到回执静默丢弃，不写图、不复活计划', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const { planStore, graphStore, plugin } = setup({ llm: () => llm.client })
+    planStore.set(plan)
+    plugin.schedule(plan, ['x'], live, { entities, constraints: [] })
+    planStore.invalidateBook(STORAGE_KEY)
+    llm.resolve(answerOf({ fragmentId: 'ch2:p0:f0', speakerName: '林三', confidence: 0.95 }))
+    await plugin.settle()
+    expect(planStore.get(plan.planKey)).toBeNull()
+    expect((await graphStore.loadOrCreate(identity, BOOK_KEY)).constraints).toEqual([])
+  })
+
+  it('期间计划已被更高版本替换：不拿旧回执覆盖新计划', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const { planStore, plugin } = setup({ llm: () => llm.client })
+    planStore.set(plan)
+    plugin.schedule(plan, ['x'], live, { entities, constraints: [] })
+    const newer = { ...plan, planVersion: 2, fragments: plan.fragments.map((item) => ({ ...item })) }
+    planStore.set(newer)
+    llm.resolve(answerOf({ fragmentId: 'ch2:p0:f0', speakerName: '林三', confidence: 0.95 }))
+    await plugin.settle()
+    const after = must(planStore.get(plan.planKey), '计划')
+    expect(after.planVersion).toBe(2)
+    expect(after.fragments).toEqual(newer.fragments)
+  })
+
+  it('约束写入期间计划作废：已写导演约束回滚，不留长期噪音', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const { planStore, graphStore, plugin } = setup({ llm: () => llm.client })
+    planStore.set(plan)
+    const original = graphStore.appendDirectorConstraints.bind(graphStore)
+    vi.spyOn(graphStore, 'appendDirectorConstraints').mockImplementation(async (storageKey, constraints) => {
+      const result = await original(storageKey, constraints)
+      // 写图窗口里用户纠错 / 换参：计划版本已变，约束不该留下来
+      planStore.patch(plan.planKey, (live) => ({ ...live, planVersion: 2 }))
+      return result
+    })
+    plugin.schedule(plan, ['x'], live, { entities, constraints: [] })
+    llm.resolve(answerOf({
+      fragmentId: 'ch2:p0:f0', speakerId: 'global:林三', speakerName: '林三', confidence: 0.95,
+    }))
+    await plugin.settle()
+    const graph = await graphStore.loadOrCreate(identity, BOOK_KEY)
+    expect(graph.constraints.filter((constraint) => constraint.source === 'director')).toEqual([])
+    expect(planStore.get(plan.planKey)?.planVersion).toBe(2)
+  })
+
+  it('dispose 清掉在途计划的 directorPending：「复核中」不跨生命周期挂着', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const { planStore, plugin } = setup({ llm: () => llm.client })
+    planStore.set({ ...plan, directorPending: true })
+    plugin.schedule({ ...plan, directorPending: true }, ['x'], live, { entities, constraints: [] })
+    plugin.dispose()
+    expect(planStore.get(plan.planKey)?.directorPending).toBe(false)
+    llm.resolve('{}')
+    await plugin.settle()
+  })
+
+  it('插件卸载后迟到回执只丢弃：不写图、不改计划', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const { planStore, graphStore, plugin } = setup({ llm: () => llm.client })
+    planStore.set(plan)
+    plugin.schedule(plan, ['x'], live, { entities, constraints: [] })
+    plugin.dispose()
+    llm.resolve(answerOf({
+      fragmentId: 'ch2:p0:f0', speakerId: 'global:林三', speakerName: '林三', confidence: 0.95,
+    }))
+    await plugin.settle()
+    expect(planStore.get(plan.planKey), '计划原样').toEqual(plan)
+    expect((await graphStore.loadOrCreate(identity, BOOK_KEY)).constraints).toEqual([])
+  })
+
+  it('dispose 会 abort 在途 LLM 请求，并按 cast / fragments / 主角占位 回退解析 speakerId', async () => {
+    let aborted = false
+    const llm: DirectorLlmClient = {
+      complete: (_prompt, opts) => new Promise<string>((_resolve, reject) => {
+        opts.signal.addEventListener('abort', () => {
+          aborted = true
+          reject(new Error('aborted'))
+        }, { once: true })
+      }),
+    }
+    const base = basePlan()
+    const plan = {
+      ...base,
+      fragments: [
+        ...base.fragments,
+        {
+          id: 'ch2:p3:f0',
+          paragraphIndex: 3,
+          fragmentIndex: 3,
+          charStart: 0,
+          charEnd: 4,
+          text: '“是我。”',
+          kind: 'inner-monologue' as const,
+          speakerId: PROTAGONIST_I_ENTITY_ID,
+          speakerName: '我',
+          emotionTag: 'neutral' as const,
+          pauseBeforeMs: 0,
+          pauseAfterMs: 0,
+          confidence: 0.4,
+        },
+      ],
+      castSummary: [
+        ...base.castSummary,
+        {
+          speakerId: 'global:未知主角',
+          speakerName: '未知主角',
+          voiceId: 'v-hero',
+          mentionCount: 3,
+          dialogueCount: 2,
+        },
+      ],
+    }
+
+    const first = setup({ llm: () => llm })
+    first.planStore.set(plan)
+    first.plugin.schedule(plan, ['x', '他抬起头。', '“嗯。”', '“是我。”'], live, { entities, constraints: [] })
+    first.plugin.dispose()
+    await first.plugin.settle()
+    expect(aborted).toBe(true)
+
+    const ctrl = controlledClient()
+    const second = setup({ llm: () => ctrl.client })
+    second.planStore.set(plan)
+    second.plugin.schedule(plan, ['x', '他抬起头。', '“嗯。”', '“是我。”'], live, { entities, constraints: [] })
+    ctrl.resolve(answerOf(
+      { fragmentId: 'ch2:p0:f0', speakerId: 'global:未知主角', speakerName: '其他名', confidence: 0.9 },
+      { fragmentId: 'ch2:p3:f0', speakerId: PROTAGONIST_I_ENTITY_ID, speakerName: '主角本人', confidence: 0.9 },
+    ))
+    await second.plugin.settle()
+    const patched = must(second.planStore.get(plan.planKey), '计划')
+    expect(patched.fragments[0]?.voiceId).toBe('v-hero')
+    expect(patched.fragments[3]?.speakerId).toBe(PROTAGONIST_I_ENTITY_ID)
+  })
+})

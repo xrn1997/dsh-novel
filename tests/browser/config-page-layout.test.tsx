@@ -3,8 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
 import { NovelConfigPageView, watchSavebarPin } from '../../src/client/sources/config-page.js'
-import { zhTranslate } from '../../src/client/copy/index.js'
-import { must, pick } from '../support/fixture.js'
+import { zhTranslate, type CopyKey } from '../../src/client/copy/index.js'
+import { must } from '../support/fixture.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { launchBrowser } from './epub-host.js'
 
@@ -12,10 +12,10 @@ import { launchBrowser } from './epub-host.js'
  * 配置页几何门（`DSH_BROWSER_GATE=1` 打开，旧名 `DSH_EPUB_BROWSER` 仍认；默认整门跳过，`pnpm test` 不跑它）。
  *
  * 为什么这道门非开不可：这一页的行是本仓自绘的，几条主张在 jsdom 里都只是**字符串在场**——
- *   · 每个字段只有一条 30px 的框，单位与回读在框内（不占第二行、不跑到框右）；
- *   · 两列配对、行行同轴，最后一个单数字段占整行（不留半格空位）；
- *   · 说明挂在标签后的问号上、默认 `display:none`，悬浮才浮出来——不参与布局，行高不变；
- *   · 工具条贴卡片顶边、保存条贴卡片底边——保存钮只在列表末尾的话，长列表就得滚回去找它。
+ *   · 左导航在左、内容在右，右侧一次只放当前分区（别的分区的行不占版面）；
+ *   · 字段行两条轴：左「标签 + 常显说明」，右「控件区（一条框 + 一行预设分段）」；
+ *   · 单位与人话回读在框内（不占第二行、不跑到框右）；预设分段不越出控件列；
+ *   · 保存条贴卡片底边——保存钮只在列表末尾的话，长列表就得滚回去找它。
  *
  * markup 由 `renderToStaticMarkup(NovelConfigPageView)` 出，CSS 是发布用的那一份
  * （组件自带 `<NovelStyles/>`，不在这里手抄样式）。不起服务、不读站点。
@@ -38,65 +38,115 @@ const fields = {
   ttsDefaultVolume: { text: '0.8', overridden: false, invalid: false, dirty: false },
   ttsCacheMaxBytes: { text: '134217728', overridden: false, invalid: false, dirty: false },
   ttsPrefetchParagraphs: { text: '10', overridden: false, invalid: false, dirty: false },
+  ttsDirectorEnabled: { text: 'false', overridden: false, invalid: false, dirty: false },
+  ttsDirectorTimeoutMs: { text: '8000', overridden: false, invalid: false, dirty: false },
+  ttsDirectorMaxFragments: { text: '40', overridden: false, invalid: false, dirty: false },
 }
 const actions = { onEdit: () => {}, onReset: () => {}, onSave: () => {}, onDiscard: () => {} }
 
-interface Rect { left: number; right: number; top: number; width: number; height: number }
+/** 各页的行数：分区表改了而这一格没跟上，就是「字段在界面上隐身」的那一类漂移。
+ *  引擎管理页没有字段（对象数据管理区），不在这一张表里。 */
+const PAGE_ROWS: readonly (readonly [CopyKey, number])[] = [
+  ['config.group.search', 2],
+  ['config.group.reading', 2],
+  ['config.group.storage', 2],
+  ['config.group.network', 1],
+  ['config.group.tts', 5],
+  ['config.group.ttsDirector', 3],
+]
+
+interface Rect { left: number; right: number; top: number; bottom: number; width: number; height: number }
 interface RowRead {
   name: string
   row: Rect
   input: Rect
   label: Rect
   field: Rect
+  control: Rect
   unit: Rect | null
   read: Rect | null
-  preset: Rect | null
-  tip: Rect | null
-  bubble: Rect | null
-  bubbleShown: boolean
+  presets: Rect | null
+  segs: Rect[]
+  meaning: Rect | null
+  meaningShown: boolean
   rowScroll: number
   rowClient: number
 }
+interface NavItemRead { rect: Rect; current: string | null; text: string; child: boolean }
 interface Read {
   rows: RowRead[]
-  groups: Rect[]
-  toolbar: Rect
+  nav: Rect
+  navItems: NavItemRead[]
+  main: Rect
+  head: Rect
   savebar: Rect
   card: Rect
+  manager: boolean
 }
 
 const probe = `(() => {
   const rect = (el) => { const b = el.getBoundingClientRect()
-    return { left: b.left, right: b.right, top: b.top, width: b.width, height: b.height } }
+    return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height } }
   const maybe = (el) => el === null ? null : rect(el)
   const rows = [...document.querySelectorAll('.novel-cfg-row')].map((row) => {
     const input = row.querySelector('input')
-    const bubble = row.querySelector('.novel-cfg-bubble')
+    const meaning = row.querySelector('.novel-cfg-meaning')
+    const presets = row.querySelector('.novel-cfg-presets')
     return {
       name: input.id.replace('novel-config-', ''),
       row: rect(row),
       input: rect(input),
       label: rect(row.querySelector('.novel-cfg-label')),
       field: rect(row.querySelector('.novel-cfg-field')),
+      control: rect(row.querySelector('.novel-cfg-control')),
       unit: maybe(row.querySelector('.novel-cfg-unit')),
       read: maybe(row.querySelector('.novel-cfg-read')),
-      preset: maybe(row.querySelector('.novel-cfg-preset')),
-      tip: maybe(row.querySelector('.novel-cfg-q')),
-      bubble: bubble === null ? null : rect(bubble),
-      bubbleShown: bubble !== null && getComputedStyle(bubble).display !== 'none',
+      presets: maybe(presets),
+      segs: presets === null ? [] : [...presets.querySelectorAll('button')].map(rect),
+      meaning: maybe(meaning),
+      meaningShown: meaning !== null && getComputedStyle(meaning).display !== 'none',
       rowScroll: row.scrollWidth, rowClient: row.clientWidth,
     }
   })
   return JSON.stringify({
     rows,
-    groups: [...document.querySelectorAll('.novel-cfg-group')].map(rect),
-    toolbar: rect(document.querySelector('.novel-cfg-toolbar')),
+    nav: rect(document.querySelector('.novel-cfg-nav')),
+    navItems: [...document.querySelectorAll('.novel-cfg-navitem')].map((el) => ({
+      rect: rect(el), current: el.getAttribute('aria-current'), text: el.textContent,
+      child: el.classList.contains('is-child'),
+    })),
+    main: rect(document.querySelector('.novel-cfg-main')),
+    head: rect(document.querySelector('.novel-cfg-head')),
     savebar: rect(document.querySelector('.novel-cfg-savebar')),
     card: rect(document.querySelector('.novel-cfg-card')),
+    manager: document.querySelector('[data-testid="engine-manager"]') !== null,
   })
 })()`
 
-describe.skipIf(!ENABLED)('浏览器几何：插件页「运行参数」的行与工具条', () => {
+interface MeasureOptions {
+  section?: CopyKey
+  /** 引擎管理页：传一个占位节点，证明「切到这一页才挂载」（这一层不取数）。 */
+  manager?: boolean
+}
+
+function markupOf(options: MeasureOptions): string {
+  return renderToStaticMarkup(
+    <NovelConfigPageView
+      t={zhTranslate}
+      writable
+      fields={fields}
+      dirty={false}
+      invalid={false}
+      saving={false}
+      failure={null}
+      {...(options.section === undefined ? {} : { initialSection: options.section })}
+      {...(options.manager === true ? { engineManager: <div data-testid="engine-manager" /> } : {})}
+      {...actions}
+    />,
+  )
+}
+
+describe.skipIf(!ENABLED)('浏览器几何：插件页「运行参数」的导航、字段行与保存条', () => {
   let browser: Browser
 
   beforeAll(async () => { browser = await launchBrowser() }, 90_000)
@@ -104,33 +154,18 @@ describe.skipIf(!ENABLED)('浏览器几何：插件页「运行参数」的行�
   afterAll(async () => { await browser.close() }, 90_000)
 
   /** 在给定容器宽度下量一次：配置页的退档按 `.novel-cfg` 自身宽度判定，所以限宽即限档。 */
-  async function measure(px: number, hoverTip = false): Promise<Read> {
-    const markup = renderToStaticMarkup(
-      <NovelConfigPageView
-        t={zhTranslate}
-        writable
-        fields={fields}
-        dirty={false}
-        invalid={false}
-        saving={false}
-        failure={null}
-        {...actions}
-      />,
-    )
+  async function measure(px: number, options: MeasureOptions = {}): Promise<Read> {
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
     await page.setContent(
       '<!doctype html><html><head><meta charset="utf-8"></head><body>'
-      + `<div style="width:${px}px;margin:0 auto">${markup}</div></body></html>`,
+      + `<div style="width:${px}px;margin:0 auto">${markupOf(options)}</div></body></html>`,
     )
-    if (hoverTip) await page.locator('.novel-cfg-q').first().hover()
     const out = JSON.parse(await page.evaluate(probe)) as Read
     await page.context().close()
     return out
   }
 
   const row = (r: Read, name: string): RowRead => must(r.rows.find((x) => x.name === name), `行「${name}」`)
-  /** 输入框左缘的取值集合：两列配对时应当恰好两个（每列一个）。 */
-  const fieldLefts = (r: Read): number[] => [...new Set(r.rows.map((x) => Math.round(x.field.left)))].sort((a, b) => a - b)
 
   /**
    * 保存条吸底的位置：宿主的插件详情页把页面底部留白做成滚动容器的 `padding-bottom`（48px），
@@ -142,26 +177,14 @@ describe.skipIf(!ENABLED)('浏览器几何：插件页「运行参数」的行�
    * 吸住现场，再注入函数，前后各读一次缝。
    */
   async function measurePinnedSavebar(): Promise<{ before: number; after: number; stickyBottom: string }> {
-    const markup = renderToStaticMarkup(
-      <NovelConfigPageView
-        t={zhTranslate}
-        writable
-        fields={fields}
-        dirty={false}
-        invalid={false}
-        saving={false}
-        failure={null}
-        {...actions}
-      />,
-    )
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
     await page.setContent(
-      '<!doctype html><html><head><meta charset="utf-8"><style>'
+      '<!doctype html><html><head><meta charset="utf-8"></head><style>'
       + 'html, body { height: 100%; margin: 0 }'
       // 宿主插件详情页滚动区的形状：整页滚动，底部 48px 内边距
       + '.host-scroll { height: 100%; overflow-y: auto; box-sizing: border-box; padding: 0 48px 48px }'
       + '.before { height: 900px } .after { height: 600px }'
-      + `</style></head><body><div class="host-scroll"><div class="before"></div>${markup}`
+      + `</style></head><body><div class="host-scroll"><div class="before"></div>${markupOf({})}`
       + '<div class="after"></div></div></body></html>',
     )
     await page.evaluate(`(() => { const host = document.querySelector('.host-scroll')
@@ -186,78 +209,98 @@ describe.skipIf(!ENABLED)('浏览器几何：插件页「运行参数」的行�
     expect(r.stickyBottom, '补的量写在 --novel-cfg-pin 上').toBe('-48px')
   })
 
-  it('宽档：一条框装下值 + 单位 + 回读，两列配对且说明默认收起', async () => {
+  it('宽档：左导航右内容，一屏只放当前页，说明常显且框内后缀不越界', async () => {
     const r = await measure(1000)
-    expect(r.rows.length).toBe(12)
+    expect(r.navItems.length, '导航列出全部页（五个分区 + 两个子页）').toBe(7)
+    expect(r.navItems.filter((item) => item.current === 'true'), '当前页恰有一个').toHaveLength(1)
+    // 导航在左、内容在右，两栏不叠
+    expect(r.nav.right, '导航压到内容上').toBeLessThanOrEqual(r.main.left + 0.5)
+    // 右侧只放当前页（缺省第一个分区）的行
+    expect(r.rows.length, '一屏只放当前页')
+      .toBe(must(PAGE_ROWS.find(([key]) => key === 'config.group.search')?.[1], '搜索页的行数'))
 
     for (const x of r.rows) {
       expect.soft(x.rowScroll, `${x.name} 这一行横向溢出 ${x.rowScroll - x.rowClient}px`)
         .toBeLessThanOrEqual(x.rowClient)
-      // 值、单位、回读、预设钮全在同一条框内：不越出框右缘，也不压住户（input 的右缘之前）
-      for (const [what, part] of [['单位', x.unit], ['回读', x.read], ['预设钮', x.preset]] as const) {
+      // 两条轴：标签列在左、控件列在右，不叠
+      expect.soft(x.label.right, `${x.name} 的标签列压到控件列上`).toBeLessThanOrEqual(x.control.left + 0.5)
+      // 说明常显（这一格管什么，不点也看得见）
+      expect.soft(x.meaningShown, `${x.name} 的说明没有常显`).toBe(true)
+      expect.soft(x.meaning?.top ?? 0, `${x.name} 的说明不在标签下方`)
+        .toBeGreaterThanOrEqual(x.label.top - 0.5)
+      // 值、单位、回读全在同一条框内：不越出框右缘，也不压住户（input 的右缘之前）
+      for (const [what, part] of [['单位', x.unit], ['回读', x.read]] as const) {
         if (part === null) continue
         expect.soft(part.right, `${x.name} 的${what}跑出了框外`).toBeLessThanOrEqual(x.field.right + 0.5)
         expect.soft(part.left, `${x.name} 的${what}压在输入区里`).toBeGreaterThanOrEqual(x.input.right - 0.5)
         expect.soft(part.top, `${x.name} 的${what}不在框的垂直范围内`).toBeGreaterThanOrEqual(x.field.top - 0.5)
-        expect.soft(part.top + part.height, `${x.name} 的${what}不在框的垂直范围内`)
-          .toBeLessThanOrEqual(x.field.top + x.field.height + 0.5)
+        expect.soft(part.bottom, `${x.name} 的${what}不在框的垂直范围内`)
+          .toBeLessThanOrEqual(x.field.bottom + 0.5)
       }
-      // 说明挂在问号上：每行都有问号，默认不收任何一行的气泡（已覆盖的行也一样）
-      expect.soft(x.tip, `${x.name} 没有说明入口（问号）`).not.toBeNull()
-      expect.soft(x.bubbleShown, `${x.name} 的说明气泡默认是展开的`).toBe(false)
     }
 
-    // 两列配对：输入框左缘恰好两个位置，且每一列内部同轴
-    const lefts = fieldLefts(r)
-    expect(lefts.length, `两列配对应当只有两个输入轨左缘，实测 ${lefts.join(' / ')}`).toBe(2)
-    const leftCol = r.rows.filter((x) => Math.round(x.field.left) === pick(lefts, 0))
-    const rightCol = r.rows.filter((x) => Math.round(x.field.left) === pick(lefts, 1))
-    expect(leftCol.length + rightCol.length).toBe(12)
-    for (const x of r.rows) {
-      const expected = Math.round(x.field.left) === pick(lefts, 0) ? pick(lefts, 0) : pick(lefts, 1)
-      expect.soft(Math.round(x.field.left), `${x.name} 的输入框没落在列轨道上`).toBe(expected)
-    }
-    // 最后一个单数字段（朗读预取段数）占整行：它的框比半列宽得多
-    const last = row(r, 'ttsPrefetchParagraphs')
-    expect.soft(last.field.width, '单数字段占整行，右侧不留半格空位').toBeGreaterThan(pick(lefts, 1) - pick(lefts, 0))
-
-    // 12 行等高：说明不进布局，任何一行都不该比别的行高（行高差超过 1px 就是有东西在撑）
-    const heights = r.rows.map((x) => Math.round(x.row.height))
-    expect(Math.max(...heights) - Math.min(...heights), `行高不一致：${heights.join(' / ')}`).toBeLessThanOrEqual(1)
-
-    // 卡片的上下两条常驻件：工具条在列表之上，保存条在列表之下（且都在卡片内）
-    expect(r.toolbar.top, '工具条不在卡片顶部').toBeLessThan(row(r, 'searchTimeoutMs').field.top)
-    expect(r.savebar.top, '保存条不在列表末尾').toBeGreaterThan(row(r, 'ttsPrefetchParagraphs').field.top)
-    for (const part of [r.toolbar, r.savebar]) {
-      expect.soft(part.left, '常驻件越出卡片左缘').toBeGreaterThanOrEqual(r.card.left - 0.5)
-      expect.soft(part.right, '常驻件越出卡片右缘').toBeLessThanOrEqual(r.card.right + 0.5)
+    // 卡片的上下两条常驻件：页头在卡片之上，保存条在内容之下、且横跨两列贴卡片底边
+    expect(r.head.bottom, '页头不在卡片之上').toBeLessThanOrEqual(r.card.top + 0.5)
+    expect(r.savebar.top, '保存条不在内容之下').toBeGreaterThanOrEqual(r.main.bottom - 0.5)
+    for (const part of [r.savebar]) {
+      expect.soft(part.left, '保存条越出卡片左缘').toBeGreaterThanOrEqual(r.card.left - 0.5)
+      expect.soft(part.right, '保存条越出卡片右缘').toBeLessThanOrEqual(r.card.right + 0.5)
     }
   })
 
-  it('说明气泡：悬浮问号才出现，且不改变任何一行的高度', async () => {
-    const before = await measure(1000)
-    const after = await measure(1000, true)
-    const shown = after.rows.filter((x) => x.bubbleShown)
-    expect(shown.length, '悬浮一行只该浮出一枚气泡').toBe(1)
-    const hovered = must(shown[0], '悬浮行的气泡')
-    expect(hovered.bubble, '气泡没有可量的位置').not.toBeNull()
-    const bubble = must(hovered.bubble, '气泡')
-    // 气泡在卡片内、盖在下方内容上（absolute），而不是把行撑开
-    expect(bubble.left, '气泡越出卡片左缘').toBeGreaterThanOrEqual(after.card.left - 0.5)
-    expect(bubble.right, '气泡越出卡片右缘').toBeLessThanOrEqual(after.card.right + 0.5)
-    expect(bubble.top, '气泡没落在问号下方').toBeGreaterThanOrEqual(hovered.row.top)
-    for (const x of before.rows) {
-      const same = after.rows.find((y) => y.name === x.name)
-      expect.soft(same?.row.height, `悬浮气泡后 ${x.name} 的行高变了（说明又挤进布局了）`)
-        .toBeCloseTo(x.row.height, 1)
+  it('每一页各放各的行：切页只换内容，不改导航', async () => {
+    for (const [section, count] of PAGE_ROWS) {
+      const r = await measure(1000, { section })
+      expect(r.rows.length, `${section} 的行数`).toBe(count)
+      expect(r.navItems.length, '导航不随页变').toBe(7)
+      expect(r.navItems.filter((item) => item.current === 'true'), `${section} 的当前项`).toHaveLength(1)
     }
   })
 
-  it('窄档：两列折成一列，标签在上、输入在下，且谁都不溢出', async () => {
+  it('子页在导航上缩进一档：章节导演与引擎管理挂在听书下面', async () => {
+    const r = await measure(1000)
+    const parent = must(r.navItems.find((item) => item.text.includes('听书')), '听书导航项')
+    const children = r.navItems.filter((item) => item.child)
+    expect(children.length, '两个子页').toBe(2)
+    for (const child of children) {
+      expect.soft(child.rect.left, '子页没有比父项缩进').toBeGreaterThanOrEqual(parent.rect.left)
+      expect.soft(child.rect.top, '子页不在父项下方').toBeGreaterThan(parent.rect.top)
+    }
+    // 管理区页没有字段：导航右侧不报数
+    const manager = must(r.navItems.find((item) => item.text.includes('朗读引擎与订阅')), '引擎管理导航项')
+    expect(manager.text.replace('朗读引擎与订阅', '').trim(), '管理区页不报字段数').toBe('')
+  })
+
+  it('引擎管理是一页：切过去才挂载，不进这一页就一个节点都不挂', async () => {
+    const away = await measure(1000, { section: 'config.group.tts', manager: true })
+    expect(away.manager, '不在引擎页却挂载了管理区').toBe(false)
+    expect(away.rows.length, '听书页只放五个标量').toBe(5)
+
+    const there = await measure(1000, { section: 'config.engines', manager: true })
+    expect(there.manager, '切到引擎页仍不挂载管理区').toBe(true)
+    expect(there.rows.length, '管理区页没有字段行').toBe(0)
+  })
+
+  it('预设档铺成一行分段：与框同列、在框下方，且不越出控件列', async () => {
+    const r = await measure(1000, { section: 'config.group.storage' })
+    const cache = row(r, 'cacheMaxBytes')
+    expect(cache.presets, '字节位没有预设分段').not.toBeNull()
+    expect(cache.segs.length, '磁盘缓存上限四档').toBe(4)
+    for (const seg of cache.segs) {
+      expect.soft(seg.right, '预设档越出控件列右缘').toBeLessThanOrEqual(cache.control.right + 0.5)
+      expect.soft(seg.left, '预设档越出控件列左缘').toBeGreaterThanOrEqual(cache.control.left - 0.5)
+      expect.soft(seg.top, '预设档压在输入框上').toBeGreaterThanOrEqual(cache.field.bottom - 0.5)
+    }
+    // 没有预设的位不占这一行
+    expect(row(r, 'localImportMaxBytes').presets, '本地导入上限有预设').not.toBeNull()
+    expect(r.rows.every((x) => x.presets === null || x.segs.length > 0)).toBe(true)
+  })
+
+  it('窄档：导航折到内容上方，行内标签在上、控件在下，且谁都不溢出', async () => {
     const r = await measure(420)
-    expect(fieldLefts(r).length, '窄档只剩一列').toBe(1)
+    expect(r.nav.bottom, '窄档导航没折到内容上方').toBeLessThanOrEqual(r.main.top + 0.5)
     for (const x of r.rows) {
-      expect.soft(x.label.top, `${x.name} 在窄档没有折到输入上面`).toBeLessThanOrEqual(x.field.top)
+      expect.soft(x.label.bottom, `${x.name} 在窄档没有折到控件上面`).toBeLessThanOrEqual(x.field.top + 0.5)
       expect.soft(x.rowScroll, `${x.name} 在窄档溢出 ${x.rowScroll - x.rowClient}px`)
         .toBeLessThanOrEqual(x.rowClient)
       expect.soft(x.input.width, `${x.name} 在窄档被压扁`).toBeGreaterThanOrEqual(120)
@@ -265,6 +308,96 @@ describe.skipIf(!ENABLED)('浏览器几何：插件页「运行参数」的行�
         expect(x.unit.right, `${x.name} 的单位后缀在窄档跑出框外`).toBeLessThanOrEqual(x.field.right + 0.5)
       }
     }
-    expect(row(r, 'cacheMaxBytes').read?.left ?? 0).not.toBe(0)
+  })
+
+  it('章节导演自成一页：三格齐、开关无框、标签完整', async () => {
+    const open = await measure(1000, { section: 'config.group.ttsDirector' })
+    expect(open.rows.length, '这一页只放三格').toBe(3)
+
+    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
+    await page.setContent(
+      '<!doctype html><html><head><meta charset="utf-8"></head><body>'
+      + markupOf({ section: 'config.group.ttsDirector' }) + '</body></html>',
+    )
+    const style = await page.evaluate(() => {
+      const row = document.querySelector('[data-novel-cfg-row="ttsDirectorEnabled"]')
+      const field = row?.querySelector('.novel-cfg-field')
+      const label = row?.querySelector('.novel-cfg-label-text')
+      const computed = field instanceof HTMLElement ? getComputedStyle(field) : null
+      return {
+        borderTopWidth: computed?.borderTopWidth ?? '',
+        borderTopStyle: computed?.borderTopStyle ?? '',
+        background: computed?.backgroundColor ?? '',
+        labelOverflow: label instanceof HTMLElement ? label.scrollWidth - label.clientWidth : -1,
+      }
+    })
+    await page.context().close()
+    expect(style.borderTopWidth, '开关行不该有输入框边框').toBe('0px')
+    expect(style.borderTopStyle, '开关行不该有输入框边框').toBe('none')
+    expect(['rgba(0, 0, 0, 0)', 'transparent'], '开关行不该有输入框底色').toContain(style.background)
+    expect(style.labelOverflow, '标签被截断').toBeLessThanOrEqual(1)
+  })
+
+  it('排版层级：分区标题 > 字段标签 > 说明', async () => {
+    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
+    await page.setContent(
+      '<!doctype html><html><head><meta charset="utf-8"></head><body>'
+      + markupOf({ section: 'config.group.storage' }) + '</body></html>',
+    )
+    const out = await page.evaluate(() => {
+      const size = (el: Element | null): number =>
+        el instanceof HTMLElement ? Number.parseFloat(getComputedStyle(el).fontSize) : -1
+      return {
+        groupHead: size(document.querySelector('.novel-cfg-grouphead')),
+        label: size(document.querySelector('[data-novel-cfg-row="cacheMaxBytes"] .novel-cfg-label-text')),
+        meaning: size(document.querySelector('[data-novel-cfg-row="cacheMaxBytes"] .novel-cfg-meaning')),
+      }
+    })
+    await page.context().close()
+
+    expect(out.groupHead, '分区标题应明显大于字段标签').toBeGreaterThan(out.label)
+    expect(out.meaning, '说明不该与标签同大').toBeLessThan(out.label)
+  })
+
+  it('布尔开关的视觉状态跟随勾选：true 时滑块位移、轨道变绿，false 时不动', async () => {
+    async function styleOf(enabled: boolean): Promise<{ transform: string; background: string }> {
+      const markup = renderToStaticMarkup(
+        <NovelConfigPageView
+          t={zhTranslate}
+          writable
+          fields={{
+            ...fields,
+            ttsDirectorEnabled: { ...fields.ttsDirectorEnabled, text: enabled ? 'true' : 'false' },
+          }}
+          dirty={false}
+          invalid={false}
+          saving={false}
+          failure={null}
+          initialSection={'config.group.ttsDirector'}
+          {...actions}
+        />,
+      )
+      const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
+      await page.setContent(
+        '<!doctype html><html><head><meta charset="utf-8"></head><body>' + markup + '</body></html>',
+      )
+      const out = await page.evaluate(() => {
+        const el = document.querySelector('[data-novel-cfg-row="ttsDirectorEnabled"] .novel-switch')
+        const knob = el?.querySelector('i')
+        if (!(el instanceof HTMLElement) || !(knob instanceof HTMLElement)) return null
+        return {
+          transform: getComputedStyle(knob).transform,
+          background: getComputedStyle(el).backgroundColor,
+        }
+      })
+      await page.context().close()
+      return must(out, '章节导演开关的样式读数')
+    }
+
+    const off = await styleOf(false)
+    const on = await styleOf(true)
+    expect(['none', 'matrix(1, 0, 0, 1, 0, 0)'], '关闭态滑块不位移').toContain(off.transform)
+    expect(on.transform, '开启态滑块必须位移——data-checked 与 aria-checked 任何一边丢了都会退回关闭态').not.toBe(off.transform)
+    expect(on.background, '开启态轨道必须换成成功色').not.toBe(off.background)
   })
 })

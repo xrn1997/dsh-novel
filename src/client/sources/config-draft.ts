@@ -18,10 +18,11 @@ function isRecord(value: JsonValue | undefined): value is { [key: string]: JsonV
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** 宿主值 → 框内文本。数字原样；字符串原样；缺席（未设置）给空串。 */
+/** 宿主值 → 框内文本。数字原样；字符串原样；布尔按开关位的文本协议；缺席（未设置）给空串。 */
 function textOf(value: JsonValue | undefined): string {
   if (typeof value === 'number') return String(value)
   if (typeof value === 'string') return value
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
   return ''
 }
 

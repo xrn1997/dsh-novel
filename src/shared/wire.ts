@@ -408,6 +408,25 @@ export const TTS_DEFAULTS = {
 export const TTS_RATE = { min: 0.5, max: 3, step: 0.1 } as const
 export const TTS_VOLUME = { min: 0, max: 1, step: 0.05 } as const
 
+/** 旁白不是角色：实体 ID 与显示名各只有一个拼写。Node 半、浏览器半与导演回执都从这里认。 */
+export const NARRATOR_ENTITY_ID = '__narrator__'
+export const NARRATOR_DISPLAY_NAME = 'narrator'
+
+/** 第一人称主角的稳定占位键：书级实体图谱建立前，叙述里的「我」都用它。 */
+export const PROTAGONIST_I_ENTITY_ID = '__protagonist_i__'
+/** 主角占位的缺省显示串；界面按语言换词，不直接上屏。 */
+export const PROTAGONIST_DISPLAY_NAME = '我'
+
+/** 旁白判据：实体键或显示名任一命中。两半共用，别在各自模块再抄一份 Set。 */
+export function isNarratorSpeaker(idOrName: string | null | undefined): boolean {
+  return idOrName === NARRATOR_ENTITY_ID || idOrName === NARRATOR_DISPLAY_NAME
+}
+
+/** 主角占位判据：实体键或显示名任一命中。 */
+export function isProtagonistSpeaker(idOrName: string | null | undefined): boolean {
+  return idOrName === PROTAGONIST_I_ENTITY_ID || idOrName === PROTAGONIST_DISPLAY_NAME
+}
+
 /** 浏览器直出源的身份字面量主人（跨半共享）：不产字节、不经合成服务；浏览器半据它切分支。 */
 export const BROWSER_TTS_ENGINE_ID = 'browser:local'
 
@@ -424,21 +443,42 @@ export function isReservedTtsEngineId(id: string): boolean {
     || id === BROWSER_TTS_ENGINE_ID
 }
 
-/** 一段合成的请求：`text` 是一个播放单元；`rate` 是播放语速倍率；`voice` 缺省 = 该源不用音色（缺省音色由源决定，wire 不编 id）。 */
+/** 一段合成的请求：`text` 是一个播放单元；`rate` 是播放语速倍率；`voice` 缺省 = 该源不用音色（缺省音色由源决定，wire 不编 id）。
+ *  分片合成追加的三格：`instruction` 是语气指令（是否真发给上游由适配器按能力画像裁决），
+ *  `fallbackVoice` 是单片降级时切回的旁白音色，`speakerId` 只用于日志 / 审计（不参与缓存键的源身份）。
+ *  整章导出追加 `voiceDesignPrompt`：**只由整章有声剧导出（`services/tts/drama-export.ts`）填**，逐片流式合成
+ *  的 body 读口刻意不认这一格——T0 隔离红线不在 HTTP 面开口子。 */
 export interface SynthesisRequest {
   engineId: string
   text: string
   rate: number
   voice?: string
+  instruction?: string
+  fallbackVoice?: string
+  speakerId?: string
+  voiceDesignPrompt?: string
+  /** **仅整章导出内部使用**：要求宿主返回的容器格式。导出要按片插真实静音并重算头，
+   *  MP3 做不到可移植的静音帧，故导出固定请求 WAV；逐片合成不填（HTTP body 读口也不认这一格）。 */
+  format?: 'wav' | 'mp3'
+}
+
+/** 单片降级回执：上游拒收角色音色 / 指令后，服务内剥离参数并按旁白音色重试成功才会出现。
+ *  客户端拿它正常出声、记非致命黄标，**不**计入连续失败（不变量 7）。 */
+export interface TtsDegradedReceipt {
+  reason: string
+  fellBackToNarrator: boolean
+  usedVoice?: string
 }
 
 /** 合成回执：音频已落缓存，浏览器拿 `key` 去音频读口取字节；响应类型由读口按缓存侧车报出。
  *  `playbackRate` = 拿到字节后播放端还要乘的倍率（1 = 引擎已按用户语速念过）：服务端念不到的那截由播放端补。
  *  值随字节进缓存侧车，命中时不许按「此刻引擎能力」重算。
+ *  `degraded` 在场 = 这一份字节是服务内降级重试的产物（仍可正常播放）。
  */
 export interface SynthesisReceipt {
   key: string
   playbackRate: number
+  degraded?: TtsDegradedReceipt
 }
 
 /** 宿主朗读服务此刻的健康读数：专为「这一行为什么不在清单里」而设；`reason` 是服务方稳定原因码，原样带过。 */
@@ -464,6 +504,243 @@ export interface TtsSourceInfo {
   name?: string
   kind: 'builtin' | 'http' | 'cordis' | 'browser'
   voices?: TtsVoice[]
+  /** 引擎能力分档（`services/tts/profile.ts` 的 `profileOf` 唯一产出）；缺席 = 未知 → 消费方按 T0 处理。 */
+  profile?: TtsSourceProfile
+}
+
+/**
+ * 引擎能力分档：T0 单声 / T1 多声 / T2 指令。判据是**可读能力位**的纯函数（Node 半 `profileOf`），
+ * 浏览器半只消费、不重算。分档是闸门：T0 不许出角色块，T2 才允许逐片指令。
+ */
+export type TtsEngineTier = 'T0' | 'T1' | 'T2'
+
+/** 语气指令形态：`none` 不收指令；`free` 收自由文本；`enum` 只收 `instructionEnumIds` 里的枚举 id
+ *  （外部适配器传枚举外文本会 400，故必须与自由文本分开）。 */
+export type TtsInstructionKind = 'none' | 'free' | 'enum'
+
+/** 静态画像的来源标记：预置表 / 用户纠错 / 未知（未知不等于中性，选角面按未知处理）。 */
+export type TtsFeatureSource = 'builtin-preset' | 'user' | 'unknown'
+
+/** 一个朗读源此刻的能力画像（`profileOf` 的唯一产出形状）。 */
+export interface TtsSourceProfile {
+  tier: TtsEngineTier
+  /** 同语种音色数（`V_zh`）：如小米 8 个音色里中文 4 个。未知语种按保守保留计入（不误杀自定义音色）。 */
+  voiceCountSameLang: number
+  instructionKind: TtsInstructionKind
+  /** `instructionKind === 'enum'` 时合法枚举清单（进指纹时排序拷贝：集合相同 → 指纹相同）。 */
+  instructionEnumIds?: string[]
+  hasAudioTags: boolean
+  hasServerRate: boolean
+  /** 音色设计（VoiceDesign）：无稳定音色 id，只进整章导出，不进逐片合成。 */
+  hasVoiceDesign: boolean
+  /** 进章计划缓存键的确定性指纹（能力位变 → 指纹变）。 */
+  profileFingerprint: string
+}
+
+// ── 有声剧章计划（分片播放的跨半契约）──────────────────────────────────
+
+/** 有声剧播放模式：单声整段 / 多声分片 / 逐片指令；引擎档位低于请求档位时由服务端钳位。 */
+export type TtsMode = 'single' | 'multi' | 'expressive'
+
+/** 模式的完整值集合：query / body 校验与界面枚举都从这里取，别各写一份字面量。 */
+export const TTS_MODES: readonly TtsMode[] = ['single', 'multi', 'expressive']
+
+/** 认不出的模式值不是「猜一档」，是非法输入。 */
+export function isTtsMode(value: unknown): value is TtsMode {
+  return value === 'single' || value === 'multi' || value === 'expressive'
+}
+
+/** 档位对模式的硬上限：T0 只有单声，T1 到多声，T2 全开。 */
+export function ttsModesForTier(tier: TtsEngineTier): readonly TtsMode[] {
+  if (tier === 'T0') return ['single']
+  if (tier === 'T1') return ['single', 'multi']
+  return TTS_MODES
+}
+
+/** 新书的缺省模式：T0 单声、T1 多声、T2 逐片指令。 */
+export function defaultTtsModeForTier(tier: TtsEngineTier): TtsMode {
+  if (tier === 'T0') return 'single'
+  return tier === 'T1' ? 'multi' : 'expressive'
+}
+
+/** 十种固定情绪标签：与规划器 `EmotionTag` 同一张表，线上值不得临时造词。 */
+export type TtsEmotionTag =
+  | 'neutral' | 'happy' | 'sad' | 'angry' | 'fear'
+  | 'whisper' | 'serious' | 'sarcastic' | 'excited' | 'tender'
+
+/** 情绪标签的完整值集合：磁盘计划校验与界面字典查键都从这里认，别各写一份字面量。 */
+export const TTS_EMOTION_TAGS: readonly TtsEmotionTag[] = [
+  'neutral', 'happy', 'sad', 'angry', 'fear', 'whisper', 'serious', 'sarcastic', 'excited', 'tender',
+]
+
+/** 认不出的情绪标签不是「按中性显示」：磁盘计划按坏形状处理，界面按缺省键取词。 */
+export function isTtsEmotionTag(value: unknown): value is TtsEmotionTag {
+  return typeof value === 'string' && (TTS_EMOTION_TAGS as readonly string[]).includes(value)
+}
+
+/** 一章里的一个播放分片：`paragraphIndex` 是正文段号（高亮与持久化只认它），`fragmentIndex` 是**段内**片序（与 `RawFragment` 同义）。 */
+export interface TtsPlanFragment {
+  id: string
+  paragraphIndex: number
+  fragmentIndex: number
+  charStart: number
+  charEnd: number
+  text: string
+  kind: 'narration' | 'dialogue' | 'inner-monologue'
+  speakerId: string
+  speakerName: string
+  voiceId?: string
+  emotionTag: TtsEmotionTag
+  instruction?: string
+  pauseBeforeMs: number
+  pauseAfterMs: number
+  confidence: number
+  isLowConfidence?: boolean
+}
+
+/** 章计划里的角色摘要：`voiceId` 是本次确定性占位指派的结果（选角会替换整份指派）。 */
+export interface TtsChapterCastItem {
+  speakerId: string
+  speakerName: string
+  mentionCount: number
+  dialogueCount: number
+  voiceId?: string
+  locked?: boolean
+  /** 当前引擎没有命中已存的分引擎锁定（临时按画像规则分配）；旧引擎的锁仍在。 */
+  lockMissingOnEngine?: boolean
+}
+
+/** `GET /tts/plan` 的完整值：一章的分片清单 + 选角摘要 + 缓存身份。 */
+export interface TtsChapterPlan {
+  planKey: string
+  planVersion: number
+  bookKey: string
+  identityKey: string | null
+  /** 角色图谱的存储键（强身份 = identityKey；弱身份 = `book-<hash>`）。计划磁盘缓存与删书清理
+   *  以它为根，和 `tts-graph/<storageKey>.json` 同键；缺席 = 旧调用方（按 identityKey/bookKey 回退）。 */
+  storageKey?: string
+  chapterIndex: number
+  effectiveTier: TtsEngineTier
+  mode: TtsMode
+  profileFingerprint: string
+  fragments: TtsPlanFragment[]
+  castSummary: TtsChapterCastItem[]
+  collisionBudgetExceeded?: boolean
+  directorPending?: boolean
+  generatedAt: number
+}
+
+/** 音色特征向量：选角面按语种池内的性别/年龄/温度/能量拟合（`featureSource` 标记来源）。 */
+export interface TtsVoiceFeatureVector {
+  gender: number
+  age: number
+  warmth: number
+  energy: number
+  featureSource: TtsFeatureSource
+}
+
+// ── 有声剧选角面（/tts/cast 与用户纠错账）──────────────────────────────
+
+/** 图谱里的角色层级（选角保护 MAIN、章内临时角色恒 EXTRA）。 */
+export type TtsCastRoleTier = 'main' | 'supporting' | 'extra'
+
+/** 年龄线索（与 Node 半规划器 `EntityAgeHint` 同一张表；wire 独立声明，浏览器半不 import 服务层）。 */
+export type TtsCastAgeHint = 'child' | 'teen' | 'adult' | 'elder' | 'unknown'
+
+/** 一条可持久化的用户约束种类（`age` 只由规则 / 导演产生，不给用户写口）。 */
+export type TtsCastWritableConstraintKind = 'speaker-override' | 'alias' | 'not-same' | 'gender'
+/** 图谱里可能出现的约束种类（读面比写口宽：规则 / 导演产生的 age 也要如实投影）。 */
+export type TtsCastConstraintKind = TtsCastWritableConstraintKind | 'age'
+
+/** 选角视图里的一个角色（book 级图谱投影 + 当前引擎的音色/锁定状态）。 */
+export interface TtsCastEntityView {
+  entityId: string
+  displayName: string
+  aliases: string[]
+  mentionCount: number
+  dialogueCount: number
+  genderScore: number
+  ageHint: TtsCastAgeHint
+  roleTier: TtsCastRoleTier
+  /** 当前引擎上的锁定音色；null = 没有锁。 */
+  voiceId: string | null
+  locked: boolean
+  /** 本书在别的引擎上锁过，但当前引擎没命中（切回旧引擎原锁仍在）。 */
+  lockMissingOnEngine: boolean
+}
+
+/** 用户纠错账的一行（weight 不投：JSON 装不下 Infinity，且界面按 source 说话）。 */
+export interface TtsCastConstraintView {
+  id: string
+  kind: TtsCastConstraintKind
+  a: string
+  b: string | null
+  value: string | null
+  chapterIndex: number | null
+  fragmentId: string | null
+  source: 'rule' | 'user' | 'director'
+}
+
+/** 一本疑似「同一本书改了书名」的只读候选：只提示，不合并，不参与身份键。 */
+export interface TtsTitleRewriteSuggestion {
+  storageKey: string
+  title: string
+  author: string
+}
+
+/** `GET/PUT /tts/cast` 与 `POST /tts/cast/constraint` 的完整值（写完返回最新视图）。 */
+export interface TtsBookCastView {
+  identity: BookIdentity
+  storageKey: string
+  graphRevision: number
+  mode: TtsMode
+  narratorVoiceId: string | null
+  entities: TtsCastEntityView[]
+  constraints: TtsCastConstraintView[]
+  /** 同作者下书名存在前缀 / 包含关系的其它图谱；只供改名提示，绝不静默合并。 */
+  titleRewriteSuggestions: TtsTitleRewriteSuggestion[]
+}
+
+// ── 整章有声剧导出（后台任务读面）──────────────────────────────────────
+
+/** 一次整章导出的快照：进度、告警、结构化失败码与下载键都在这一份里。`dl` 不另开第二个读口。 */
+export interface TtsDramaExportView {
+  id: string
+  bookKey: string
+  chapterIndex: number
+  engineId: string
+  phase: 'running' | 'done' | 'failed' | 'cancelled'
+  done: number
+  total: number
+  /** 导出告警（单片旁白兜底、MP3 静音省略等）：失败半径 = 那一片，不阻断整章。 */
+  warnings: string[]
+  /** `phase === 'failed'` 时的可行动原因与稳定错误码（混编 / 格式不一致 / 空章等）。 */
+  error?: string
+  errorCode?: string
+  /** 完成后的下载键（= 任务 id）与文件名；失败 / 取消缺席。 */
+  downloadKey?: string
+  fileName?: string
+  mediaType?: string
+  byteLength?: number
+  startedAt: number
+  finishedAt?: number
+}
+
+/** `POST /tts/drama-export` 的请求体：整章定位 + 可选旁白音色 / 模式。 */
+export interface TtsDramaExportStartBody {
+  bookKey: string
+  chapterIndex: number
+  engineId: string
+  voice?: string
+  mode?: TtsMode
+}
+
+/** 跨源书身份：规范化书名 + 作者。弱身份（占位作者/空书名）`key = null`，退回条目身份、不跨源合并。 */
+export interface BookIdentity {
+  key: string | null
+  title: string
+  author: string
+  schemaVersion: number
 }
 
 // ── 本地图文面（EPUB 导入；身份锚在保留源 id LOCAL_SOURCE_ID）──────────────────────
@@ -641,6 +918,8 @@ export const SEG = {
   aiSearch: 'ai-search',
   search: 'search',
   plan: 'plan',
+  cast: 'cast',
+  constraint: 'constraint',
   job: 'job',
   jobCancel: 'job-cancel',
   jobStream: 'job-stream',
@@ -667,6 +946,9 @@ export const SEG = {
   synthesize: 'synthesize',
   engines: 'engines',
   audio: 'audio',
+  /** 整章有声剧导出：启动 / 状态 / 取消 / 下载四段；取消与下载是 `drama-export` 的子段。 */
+  dramaExport: 'drama-export',
+  cancel: 'cancel',
 } as const
 
 /** HTTP 方法：路由身份的第二条腿。与 path 同源，别再散到 dispatch 与客户端调用点两处。 */
@@ -738,12 +1020,29 @@ export const ROUTES = {
   ttsSources: route('GET', SEG.tts, SEG.sources),
   /** 段合成：回执带缓存键（`SynthesisReceipt`），字节另走 ttsAudio 读口 */
   ttsSynthesize: route('POST', SEG.tts, SEG.synthesize),
+  /** 章计划：按书/章/引擎能力出一份可分片播放的清单（选角与导演补丁在同一读口上扩展） */
+  ttsPlan: route('GET', SEG.tts, SEG.plan),
+  /** 选角视图（读）：query `bookKey` + `engine`；写完也回同一份视图。 */
+  ttsCastGet: route('GET', SEG.tts, SEG.cast),
+  /** 选角写口（旁白音色 / 模式 / 分引擎音色锁）：体形状见 `bodies.ttsCastPut`。 */
+  ttsCastPut: route('PUT', SEG.tts, SEG.cast),
+  /** 用户纠错账的写口：追加/精确撤销一条约束，写后递增 graphRevision 并失效整本计划。 */
+  ttsCastConstraint: route('POST', SEG.tts, SEG.cast, SEG.constraint),
   /** 引擎订阅清单（管理面）：公共投影已剥凭据；导出 JSON 由 client 自组，不设后端导出路由（导出是呈现动作）。 */
   ttsEngines: route('GET', SEG.tts, SEG.engines),
   /** 引擎订阅导入：body 恰带 `json` 或 `url` 之一（url 支经组合根同一 fetcher 拉取） */
   ttsEnginesImport: route('POST', SEG.tts, SEG.engines, SEG.import),
   /** 音频读口：query 键 `key`（32 位 hex，不走路径段）；未知/过期 key 在发头前 404，不是空音频。 */
   ttsAudio: route('GET', SEG.tts, SEG.audio),
+  // ── 整章有声剧导出（后台任务；VoiceDesign 的唯一解锁通路）──────────
+  /** 启动导出：body `TtsDramaExportStartBody`（书/章/引擎 + 可选旁白音色与模式）。 */
+  ttsDramaExport: route('POST', SEG.tts, SEG.dramaExport),
+  /** 导出任务快照（`TtsDramaExportView | null`，任务信封） */
+  ttsDramaExportStatus: route('GET', SEG.tts, SEG.dramaExport),
+  /** 取消运行中的导出：在途合成经 AbortSignal 立即停，取消后不产下载键。 */
+  ttsDramaExportCancel: route('POST', SEG.tts, SEG.dramaExport, SEG.cancel),
+  /** 完成品下载：query 键 `key`（= 任务 id）；未知/过期 key 在发头前 404。 */
+  ttsDramaExportAudio: route('GET', SEG.tts, SEG.dramaExport, SEG.audio),
 } as const
 
 /** 参数操作：方法与路径构造同住一行；id 是注册表 uuid（无需编码），bookKey 是 URL / local:<uuid>，必须编码。 */
@@ -806,6 +1105,12 @@ export const PARAMS = {
   kind: 'kind',
   /** 合成音频读口的缓存键（合成回执的 `key`；32 位 hex，照本地读口用 query 不走路径段） */
   key: 'key',
+  /** 听书章计划的入参：书身份（bookKey）、章号、引擎、旁白音色与请求模式；参数名只住这里。 */
+  bookKey: 'bookKey',
+  chapter: 'chapter',
+  engine: 'engine',
+  voice: 'voice',
+  mode: 'mode',
 } as const
 
 /** query 序列化：编码 + 去 undefined/null（null = 键缺席，与 wire 可空口径一致） */
@@ -859,6 +1164,30 @@ export const queries = {
   /** 合成音频读口：`key` 是合成回执里那枚缓存键（不透明串，编码后当查询参数） */
   ttsAudio: (p: { key: string }): string =>
     `${ROUTES.ttsAudio.path}?${encodeQuery({ [PARAMS.key]: p.key })}`,
+  /** 整章导出完成品的下载读口：`key` = 导出任务 id（不透明串，与 ttsAudio 同一套编码口径）。 */
+  ttsDramaExportAudio: (p: { key: string }): string =>
+    `${ROUTES.ttsDramaExportAudio.path}?${encodeQuery({ [PARAMS.key]: p.key })}`,
+  /** 章计划读口：书身份走 `bookKey`（URL / local:<uuid>）；可选位缺席即不出现。 */
+  ttsPlan: (p: {
+    bookKey: string
+    chapterIndex: number
+    engineId: string
+    voice?: string | null
+    mode?: TtsMode
+  }): string =>
+    `${ROUTES.ttsPlan.path}?${encodeQuery({
+      [PARAMS.bookKey]: p.bookKey,
+      [PARAMS.chapter]: p.chapterIndex,
+      [PARAMS.engine]: p.engineId,
+      [PARAMS.voice]: p.voice,
+      [PARAMS.mode]: p.mode,
+    })}`,
+  /** 选角视图读口：书身份 + 引擎（音色锁定按引擎分账）。 */
+  ttsCast: (p: { bookKey: string; engineId: string }): string =>
+    `${ROUTES.ttsCastGet.path}?${encodeQuery({
+      [PARAMS.bookKey]: p.bookKey,
+      [PARAMS.engine]: p.engineId,
+    })}`,
 } as const
 
 /**
@@ -875,6 +1204,11 @@ export function resourceUrl(bookKey: string, resourceId: string): string {
  */
 export function ttsAudioUrl(key: string): string {
   return `${NOVEL_API_PREFIX}/${queries.ttsAudio({ key })}`
+}
+
+/** 整章导出完成品的下载 URL（`<a download>` 直接用）：key 经 `encodeQuery`，拼不出第二个参数。 */
+export function ttsDramaExportAudioUrl(key: string): string {
+  return `${NOVEL_API_PREFIX}/${queries.ttsDramaExportAudio({ key })}`
 }
 
 // ── 写路由的 body：字段名、构造器、读口同源 ────────────────────────────
@@ -907,6 +1241,23 @@ export const BODY = {
   voice: 'voice',
   rate: 'rate',
   volume: 'volume',
+  /** 分片合成的可选三格：语气指令 / 旁白兜底音色 / 说话人审计身份（都不进缓存键的源身份） */
+  instruction: 'instruction',
+  fallbackVoice: 'fallbackVoice',
+  speakerId: 'speakerId',
+  /** 选角写口：旁白音色 / 模式沿用 `PARAMS.mode`；音色锁是 `{ entityId, voiceId }` 单条。 */
+  narratorVoiceId: 'narratorVoiceId',
+  voiceLock: 'voiceLock',
+  entityId: 'entityId',
+  voiceId: 'voiceId',
+  /** 纠错账写口：动作 + 可选 constraintId / constraint 体。 */
+  action: 'action',
+  constraintId: 'constraintId',
+  constraint: 'constraint',
+  a: 'a',
+  b: 'b',
+  value: 'value',
+  fragmentId: 'fragmentId',
   runLogin: 'runLogin',
   loginAction: 'loginAction',
   cookies: 'cookies',
@@ -954,6 +1305,34 @@ function readOptionalText(body: Record<string, unknown> | null, field: string): 
 
 /** 一条导入文件：`name` 是上传文件名（粘贴那路给标签），坏文件由导入任务在 `fileErrors` 点名；`text` 是原文，解析归服务端。 */
 export interface ImportFileBody { name: string; text: string }
+
+/** `PUT /tts/cast` 的形状：书 + 引擎定位，可选旁白音色 / 模式 / 单条音色锁。 */
+export interface TtsCastPutBody {
+  bookKey: string
+  engine: string
+  narratorVoiceId?: string
+  mode?: TtsMode
+  voiceLock?: { entityId: string; voiceId: string | null }
+}
+
+/** 纠错账写口的一条约束（只收用户可写的四种；`age` 不给写口）。 */
+export interface TtsCastConstraintInput {
+  kind: TtsCastWritableConstraintKind
+  a: string
+  b?: string
+  value?: string
+  chapterIndex?: number
+  fragmentId?: string
+}
+
+/** `POST /tts/cast/constraint` 的形状：`add` 带 constraint（可选固定 id），`remove` 带 constraintId。 */
+export interface TtsCastConstraintBody {
+  bookKey: string
+  engine: string
+  action: 'add' | 'remove'
+  constraintId?: string
+  constraint?: TtsCastConstraintInput
+}
 
 /** 写路由 body 的构造器（浏览器半唯一出口）与读口（Node 半唯一入口），成对读：`readBodies.x(bodies.x(v))` 必须原样回 v
  *  （wire-builders 测试逐条钉）。 */
@@ -1010,12 +1389,16 @@ export const bodies = {
   /** ④ patch 形态=对在架书打补丁：字段缺省/null 一律不出现在 body（缺席键保值——回写 totalChapters 只发一个字段）。取舍同走 `pickShelfMeta`。 */
   shelfPatch: (p: ShelfMetaPatch): Record<string, unknown> =>
     ({ [BODY.patch]: pickShelfMeta(p) }),
-  /** ⑤ 段合成：一段正文 + 引擎/音色/语速；`voice` 缺席 = 该源不用音色（不编「默认音色」替身）。 */
+  /** ⑤ 段合成：一段正文 + 引擎/音色/语速；`voice` 缺席 = 该源不用音色（不编「默认音色」替身）。
+   *  三格只在调用方真给了时才落键（缺席即缺席，旧调用方与旧缓存键不受影响）。 */
   ttsSynthesize: (p: SynthesisRequest): Record<string, unknown> => ({
     [BODY.engineId]: p.engineId,
     [BODY.text]: p.text,
     [BODY.rate]: p.rate,
     ...(p.voice === undefined ? {} : { [BODY.voice]: p.voice }),
+    ...(p.instruction === undefined ? {} : { [BODY.instruction]: p.instruction }),
+    ...(p.fallbackVoice === undefined ? {} : { [BODY.fallbackVoice]: p.fallbackVoice }),
+    ...(p.speakerId === undefined ? {} : { [BODY.speakerId]: p.speakerId }),
   }),
   /** ⑥ 引擎订阅导入：两条来路恰写一位；「恰一」的裁决归读口，构造器只落位在场的那位。 */
   ttsEnginesImport: (p: { json?: string; url?: string }): Record<string, unknown> => ({
@@ -1038,6 +1421,40 @@ export const bodies = {
       ...(p.auth.headers === undefined ? {} : { [BODY.headers]: p.auth.headers }),
       ...(p.auth.loginInfo === undefined ? {} : { [BODY.loginInfo]: p.auth.loginInfo }),
     } }),
+  }),
+  /** ⑧ 选角写口：书/引擎必填；其余可空位缺席即不落键（PUT 只改给了的字段）。 */
+  ttsCastPut: (p: TtsCastPutBody): Record<string, unknown> => ({
+    [PARAMS.bookKey]: p.bookKey,
+    [PARAMS.engine]: p.engine,
+    ...(p.narratorVoiceId === undefined ? {} : { [BODY.narratorVoiceId]: p.narratorVoiceId }),
+    ...(p.mode === undefined ? {} : { [PARAMS.mode]: p.mode }),
+    ...(p.voiceLock === undefined ? {} : { [BODY.voiceLock]: {
+      [BODY.entityId]: p.voiceLock.entityId,
+      [BODY.voiceId]: p.voiceLock.voiceId,
+    } }),
+  }),
+  /** ⑨ 纠错账写口：add / remove 各落各的键；`constraint` 内部的键名只住 `BODY`。 */
+  ttsCastConstraint: (p: TtsCastConstraintBody): Record<string, unknown> => ({
+    [PARAMS.bookKey]: p.bookKey,
+    [PARAMS.engine]: p.engine,
+    [BODY.action]: p.action,
+    ...(p.constraintId === undefined ? {} : { [BODY.constraintId]: p.constraintId }),
+    ...(p.constraint === undefined ? {} : { [BODY.constraint]: {
+      [PARAMS.kind]: p.constraint.kind,
+      [BODY.a]: p.constraint.a,
+      ...(p.constraint.b === undefined ? {} : { [BODY.b]: p.constraint.b }),
+      ...(p.constraint.value === undefined ? {} : { [BODY.value]: p.constraint.value }),
+      ...(p.constraint.chapterIndex === undefined ? {} : { [BODY.chapterIndex]: p.constraint.chapterIndex }),
+      ...(p.constraint.fragmentId === undefined ? {} : { [BODY.fragmentId]: p.constraint.fragmentId }),
+    } }),
+  }),
+/** ⑩ 整章有声剧导出：书/章/引擎必填；旁白音色与模式缺席即不落键（由门面取书级偏好/缺省）。 */
+  ttsDramaExport: (p: TtsDramaExportStartBody): Record<string, unknown> => ({
+    [PARAMS.bookKey]: p.bookKey,
+    [PARAMS.chapter]: p.chapterIndex,
+    [PARAMS.engine]: p.engineId,
+    ...(p.voice === undefined ? {} : { [PARAMS.voice]: p.voice }),
+    ...(p.mode === undefined ? {} : { [PARAMS.mode]: p.mode }),
   }),
 } as const
 
@@ -1200,14 +1617,29 @@ export const readBodies = {
         : null,
     }
   },
-  /** 段合成：三必填位（engineId/text/rate）+ 可选音色。`rate` 只过有限数——范围是播放侧与引擎的事。 */
+  /** 段合成：三必填位（engineId/text/rate）+ 可选音色与三格。`rate` 只过有限数——范围是播放侧与引擎的事；
+   *  可选串位限长 500（参数错误在契约边界报 400，不把超长指令带进上游请求）。 */
   ttsSynthesize: (body: Record<string, unknown> | null): SynthesisRequest => {
     const engineId = readRequiredText(body, BODY.engineId)
     const text = readRequiredText(body, BODY.text)
     const rate = body?.[BODY.rate]
     if (typeof rate !== 'number' || !Number.isFinite(rate)) bodyBad(`body.${BODY.rate} 需为有限 number`)
-    const voice = readOptionalText(body, BODY.voice)
-    return { engineId, text, rate, ...(voice === undefined ? {} : { voice }) }
+    const optional = (field: string): string | undefined => {
+      const value = readOptionalText(body, field)
+      if (value !== undefined && value.length > 500) bodyBad(`body.${field} 超过 500 字符上限`)
+      return value
+    }
+    const voice = optional(BODY.voice)
+    const instruction = optional(BODY.instruction)
+    const fallbackVoice = optional(BODY.fallbackVoice)
+    const speakerId = optional(BODY.speakerId)
+    return {
+      engineId, text, rate,
+      ...(voice === undefined ? {} : { voice }),
+      ...(instruction === undefined ? {} : { instruction }),
+      ...(fallbackVoice === undefined ? {} : { fallbackVoice }),
+      ...(speakerId === undefined ? {} : { speakerId }),
+    }
   },
   /** 引擎订阅导入：恰带一条来路；两条都给或都没有都不替调用方挑（URL 支必须是 http(s)，file:/data: 不是订阅）。 */
   ttsEnginesImport: (body: Record<string, unknown> | null): { json: string } | { url: string } => {
@@ -1258,6 +1690,111 @@ export const readBodies = {
       ...textFields,
       ...(voices === undefined ? {} : { voices }),
       ...(auth === undefined ? {} : { auth }),
+    }
+  },
+  /** 选角写口：书与引擎必填；`mode` 三档；音色锁的 `voiceId` 必须显式在场（null = 删锁），不许缺键冒充。
+   *  空串旁白 = 清掉书级偏好（读口保留空串，清空判据归门面）。 */
+  ttsCastPut: (body: Record<string, unknown> | null): TtsCastPutBody => {
+    const bookKey = readRequiredText(body, PARAMS.bookKey)
+    const engine = readRequiredText(body, PARAMS.engine)
+    const narratorVoiceId = readOptionalText(body, BODY.narratorVoiceId)
+    const modeRaw = readOptionalText(body, PARAMS.mode)
+    if (modeRaw !== undefined && modeRaw !== '' && !isTtsMode(modeRaw)) {
+      bodyBad(`body.${PARAMS.mode} 需为 single / multi / expressive`)
+    }
+    const lockRaw = body?.[BODY.voiceLock]
+    let voiceLock: TtsCastPutBody['voiceLock']
+    if (lockRaw !== undefined) {
+      if (typeof lockRaw !== 'object' || lockRaw === null || Array.isArray(lockRaw)) {
+        bodyBad(`body.${BODY.voiceLock} 需为 { ${BODY.entityId}: string, ${BODY.voiceId}: string|null }`)
+      }
+      const lock = lockRaw as Record<string, unknown>
+      const entityId = lock[BODY.entityId]
+      if (typeof entityId !== 'string' || entityId.trim() === ''
+        || entityId === '__proto__' || entityId === 'constructor' || entityId === 'prototype') {
+        bodyBad(`body.${BODY.voiceLock}.${BODY.entityId} 需为非空合法 string`)
+      }
+      const voiceId = lock[BODY.voiceId]
+      if (voiceId !== null && typeof voiceId !== 'string') {
+        bodyBad(`body.${BODY.voiceLock}.${BODY.voiceId} 需为 string|null`)
+      }
+      voiceLock = { entityId, voiceId }
+    }
+    const mode = modeRaw === undefined || modeRaw === '' ? undefined : modeRaw
+    return {
+      bookKey, engine,
+      ...(narratorVoiceId === undefined ? {} : { narratorVoiceId }),
+      ...(mode === undefined ? {} : { mode }),
+      ...(voiceLock === undefined ? {} : { voiceLock }),
+    }
+  },
+  /** 纠错账写口：add 必须带一条四类内的约束，remove 必须点名 constraintId；两种动作都不替调用方猜。 */
+  ttsCastConstraint: (body: Record<string, unknown> | null): TtsCastConstraintBody => {
+    const bookKey = readRequiredText(body, PARAMS.bookKey)
+    const engine = readRequiredText(body, PARAMS.engine)
+    const action = body?.[BODY.action]
+    if (action !== 'add' && action !== 'remove') {
+      bodyBad(`body.${BODY.action} 需为 add / remove`)
+    }
+    if (action === 'remove') {
+      const constraintId = readRequiredText(body, BODY.constraintId)
+      return { bookKey, engine, action, constraintId }
+    }
+    const raw = body?.[BODY.constraint]
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      bodyBad(`body.${BODY.constraint} 需为 { ${PARAMS.kind}, ${BODY.a}, … }`)
+    }
+    const constraint = raw as Record<string, unknown>
+    const kind = constraint[PARAMS.kind]
+    if (kind !== 'speaker-override' && kind !== 'alias' && kind !== 'not-same' && kind !== 'gender') {
+      bodyBad(`body.${BODY.constraint}.${PARAMS.kind} 需为 speaker-override / alias / not-same / gender`)
+    }
+    const a = readRequiredText(constraint, BODY.a)
+    const b = readOptionalText(constraint, BODY.b)
+    const value = readOptionalText(constraint, BODY.value)
+    for (const [field, val] of [[BODY.a, a], [BODY.b, b], [BODY.value, value]] as const) {
+      if (val === '__proto__' || val === 'constructor' || val === 'prototype') {
+        bodyBad(`body.${BODY.constraint}.${field} 含非法键名`)
+      }
+    }
+    const fragmentId = readOptionalText(constraint, BODY.fragmentId)
+    const chapterRaw = constraint[BODY.chapterIndex]
+    if (chapterRaw !== undefined && (typeof chapterRaw !== 'number' || !Number.isInteger(chapterRaw) || chapterRaw < 0)) {
+      bodyBad(`body.${BODY.constraint}.${BODY.chapterIndex} 需为非负整数`)
+    }
+    const constraintId = readOptionalText(body, BODY.constraintId)
+    return {
+      bookKey, engine, action,
+      ...(constraintId === undefined || constraintId.trim() === '' ? {} : { constraintId }),
+      constraint: {
+        kind, a,
+        ...(b === undefined ? {} : { b }),
+        ...(value === undefined ? {} : { value }),
+        ...(chapterRaw === undefined ? {} : { chapterIndex: chapterRaw }),
+        ...(fragmentId === undefined ? {} : { fragmentId }),
+      },
+    }
+  },
+  /** 整章有声剧导出：书/章/引擎必填；章号非负整数、模式三档（与 `GET /tts/plan` 同一张表）。 */
+  ttsDramaExport: (body: Record<string, unknown> | null): TtsDramaExportStartBody => {
+    const bookKey = readRequiredText(body, PARAMS.bookKey)
+    const chapterRaw = body?.[PARAMS.chapter]
+    if (typeof chapterRaw !== 'number' || !Number.isInteger(chapterRaw) || chapterRaw < 0) {
+      bodyBad(`body.${PARAMS.chapter} 需为非负整数`)
+    }
+    const engineId = readRequiredText(body, PARAMS.engine)
+    const voice = readOptionalText(body, PARAMS.voice)
+    const modeRaw = readOptionalText(body, PARAMS.mode)
+    if (modeRaw !== undefined && modeRaw !== '' && !isTtsMode(modeRaw)) {
+      bodyBad(`body.${PARAMS.mode} 需为 single / multi / expressive`)
+    }
+    const mode = modeRaw === undefined || modeRaw === '' ? undefined : modeRaw
+    return {
+      bookKey,
+      chapterIndex: chapterRaw,
+      engineId,
+      ...(voice === undefined ? {} : { voice }),
+      ...(mode === undefined ? {} : { mode }),
     }
   },
 } as const

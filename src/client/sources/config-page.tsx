@@ -1,17 +1,17 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { dirtyCountOf, useConfigDraft, type FieldState } from './config-draft.js'
 import { FIELDS, parseField, type FieldName, type FieldSpec } from './config-fields.js'
 import type { JsonValue, RemoteSettingsLike } from './config-settings.js'
-import { useConfigIndex } from './config-index.js'
+import { useConfigIndex, CONFIG_PAGES } from './config-index.js'
 import {
   CopyProvider,
   plural,
   useCopy,
   zhTranslate,
+  type CopyKey,
   type Translate,
 } from '../copy/index.js'
-import { GROUPS } from './config-groups.js'
 import { NovelStyles } from '../styles.js'
 import { EngineManager } from '../tts/EngineManager.js'
 
@@ -28,9 +28,9 @@ export type OnEffectiveValue = (value: Record<string, JsonValue>) => void
  * 跨插件协作一律走 cordis 服务（见 `ADR-0067`）。原语只是这层服务之上的表单状态包装，所以本页
  * 自己持有字段表（`config-fields`）、草稿（`config-draft`）与索引现场（`config-index`），写协议仍归宿主。
  *
- * 本页只拥有：字段清单的呈现（哪个字段、叫什么、单位与人话换算）与卡片版式。**值域归 schema**：
+ * 本页只拥有：字段清单的呈现（哪个字段、叫什么、单位与人话换算）与版式。**值域归 schema**：
  * 本地只判「是不是合法数字」这类类型错；上下界、代理形状由宿主在写入时裁决，拒绝即原样显示
- * 宿主给的失败原因，草稿保留。
+ * 宿主给的失败原因，草稿保留。所以控件不自带 min / max / step——那等于在本页抄第二份值域。
  *
  * 职责边界：宿主壳（标题、可用/只读、保存中/失败）由本页自绘；`dataDir` 等非活值不进表单
  * （改它等价于重启，见 `ADR-0035`）。宿主没有设置面（`remote.settings` 缺席）时不注册这一页，
@@ -82,7 +82,7 @@ function humanMs(n: number, t: Translate): string | null {
 /** 空框与非法值都没有可回读的数——宁缺毋滥：把 `abc` 换算成 `NaN MB` 或把空框换算成
  *  `0 B`，都是拿一个编出来的数盖住真正该被看见的状态。 */
 function readbackOf(spec: FieldSpec, text: string, t: Translate): string | null {
-  if (spec.kind === 'text' || spec.kind === 'count') return null
+  if (spec.kind === 'text' || spec.kind === 'count' || spec.kind === 'boolean') return null
   const parsed = parseField(spec, text)
   if (!parsed.ok || parsed.op.op !== 'set' || typeof parsed.op.value !== 'number') return null
   if (spec.kind === 'number') return scale(parsed.op.value)
@@ -90,128 +90,126 @@ function readbackOf(spec: FieldSpec, text: string, t: Translate): string | null 
 }
 
 /**
- * 一个字段：`标签 | 输入框（值 + 框内后缀）`，说明与「恢复默认」按需展开。
+ * 一个字段：左「标签 + 说明」，右「控件区」。
  *
- * 框内后缀三态：单位（灰，`字节`）、人话回读（蓝，`≈ 15 秒`）、预设下拉（回读值 + 箭头）。
- * 预设**不铺一排 chip**：chip 占一整行高度、预设一多就换行，而这一页要的是密度；收进框内下拉后
- * 一行只有 30px，且「当前生效值」与「可选档位」是同一个入口。值仍是原始数（字节 / 倍），
- * 下拉只负责填值。
+ * 说明常显而不是挂在问号上：这一页的每个数都管着会坏掉的东西（调到哪会让书源直接失败、
+ * 填 0 意味着什么），藏在悬浮气泡里等于只给已经知道的人看。分区一次只放一屏，常显说明的
+ * 行高成本由「不再两列铺 15 行」换回来。
+ *
+ * 控件区两件：一条框（值 + 框内后缀：单位灰、人话回读蓝）与一行预设分段按钮。预设**不再收进
+ * 框内下拉**：档位是这一格最常用的入口，铺成一行才点得到，且当前档高亮后「现在在哪一档」
+ * 一眼可读。值仍是原始数（字节 / 倍），分段只负责填值。
  */
-function ConfigRow({ spec, field, disabled, span = false, onEdit, onReset }: {
+function ConfigRow({ spec, field, disabled, onEdit, onReset }: {
   spec: FieldSpec
   field: FieldState
   disabled: boolean
-  /** 这一行独占两列（该分组可见字段是奇数时，最后一个用它补位，不留半格空位）。 */
-  span?: boolean
   onEdit: (text: string) => void
   onReset: () => void
 }) {
   const t = useCopy()
-  const [open, setOpen] = useState(false)
-  const rowRef = useRef<HTMLDivElement | null>(null)
   const id = `novel-config-${spec.name}`
   const read = readbackOf(spec, field.text, t)
-  const numeric = spec.kind !== 'text'
+  const numeric = spec.kind !== 'text' && spec.kind !== 'boolean'
   const current = numeric && field.text.trim() !== '' ? Number(field.text) : NaN
   const unitKey = current === 1 && spec.unitOneKey !== undefined ? spec.unitOneKey : spec.unitKey
   const presets = spec.presets
-  // 浮层要有统一的出口：点别处 / Esc 都收起来，而不是只能再点一次按钮。
-  useEffect(() => {
-    if (!open) return
-    const onDown = (event: MouseEvent): void => {
-      if (rowRef.current !== null && !rowRef.current.contains(event.target as Node)) setOpen(false)
-    }
-    const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
   return (
-    <div className={span ? "novel-cfg-row span2" : "novel-cfg-row"} data-novel-cfg-row={spec.name} ref={rowRef}>
+    <div className="novel-cfg-row" data-novel-cfg-row={spec.name}>
       <div className="novel-cfg-label">
-        <label className="novel-cfg-label-text" htmlFor={id}>{t(spec.labelKey)}</label>
-        {/* 说明挂在问号上：悬浮 / 聚焦才浮出来。挂在行下方会撑开行高，把整页往下推一节。 */}
-        <span className="novel-cfg-tipwrap">
-          <button type="button" className="novel-cfg-q" aria-label={t('config.help')}
-            aria-describedby={`${id}-meaning`}>?</button>
-          <span className="novel-cfg-bubble" role="tooltip" id={`${id}-meaning`}>{t(spec.meaningKey)}</span>
-        </span>
-        {field.overridden ? (
-          <span className="novel-cfg-od" role="img" data-novel-cfg-overridden={spec.name}
-            title={t('config.overridden')} aria-label={t('config.overridden')} />
-        ) : null}
-        {field.dirty ? <span className="novel-cfg-dot" role="img" title={t('config.dirty')} aria-label={t('config.dirty')} /> : null}
-        {field.overridden ? (
-          <button type="button" className="novel-cfg-reset" onClick={onReset} disabled={disabled}
-            title={t('config.reset')} aria-label={t('config.reset')}>↺</button>
-        ) : null}
+        <div className="novel-cfg-label-line">
+          <label className="novel-cfg-label-text" htmlFor={id}>{t(spec.labelKey)}</label>
+          {/* 已覆盖 = 空心点（盘上的用户层）；有未保存草稿 = 实心点。两者都只占一个点，不挤标签。 */}
+          {field.overridden ? (
+            <span className="novel-cfg-od" role="img" data-novel-cfg-overridden={spec.name}
+              title={t('config.overridden')} aria-label={t('config.overridden')} />
+          ) : null}
+          {field.dirty ? (
+            <span className="novel-cfg-dot" role="img" title={t('config.dirty')} aria-label={t('config.dirty')} />
+          ) : null}
+          {field.overridden ? (
+            <button type="button" className="novel-cfg-reset" onClick={onReset} disabled={disabled}>
+              {t('config.reset')}
+            </button>
+          ) : null}
+        </div>
+        <p className="novel-cfg-meaning" id={`${id}-meaning`}>{t(spec.meaningKey)}</p>
       </div>
-      <div className="novel-cfg-field">
-        {/* 数值位**不用** type=number：浏览器会把认不出的输入静默清成空串，用户看不到自己
-            敲错了什么。「认不认得出」归本页的 parseField；值域（min / step）仍由 schema 在
-            保存时把关——本页不重判。文本框 + inputMode 让草稿原样可见。 */}
-        <input
-          id={id}
-          className="novel-cfg-input"
-          type="text"
-          // 小数位用 decimal：numeric 键盘在移动端不给小数点，0.8 这类值会没法敲。
-          inputMode={numeric ? (spec.kind === 'number' ? 'decimal' : 'numeric') : undefined}
-          value={field.text}
-          placeholder={spec.placeholderKey === undefined ? undefined : t(spec.placeholderKey)}
-          disabled={disabled}
-          aria-invalid={field.invalid ? 'true' : undefined}
-          // 单位、回读与报错都是这一格的含义：读屏用户看不到框内后缀，也不该只靠 aria-invalid 猜原因。
-          aria-describedby={[`${id}-meaning`, unitKey === undefined ? null : `${id}-unit`, field.invalid ? `${id}-err` : null]
-            .filter(Boolean).join(' ')}
-          onChange={(event) => onEdit(event.target.value)}
-        />
-        {unitKey === undefined
-          ? null
-          : <span className="novel-cfg-unit" id={`${id}-unit`} data-novel-cfg-unit={spec.name}>{t(unitKey)}</span>}
-        {presets === undefined ? (
-          read === null ? null : (
+      <div className="novel-cfg-control">
+        <div className={spec.kind === 'boolean' ? 'novel-cfg-field is-bool' : 'novel-cfg-field'}>
+          {spec.kind === 'boolean' ? (
+            // 开关位不让人手敲 true/false：用全宽透明 checkbox 配视觉开关与状态字，既保持读屏 /
+            // label htmlFor 契约，又让点击整格即可开关。
+            <>
+              <input
+                id={id}
+                className="novel-cfg-bool-input"
+                type="checkbox"
+                checked={field.text === 'true'}
+                disabled={disabled}
+                aria-invalid={field.invalid ? 'true' : undefined}
+                aria-describedby={[`${id}-meaning`, field.invalid ? `${id}-err` : null]
+                  .filter(Boolean).join(' ')}
+                onChange={(event) => onEdit(event.target.checked ? 'true' : 'false')}
+              />
+              <span
+                className="novel-switch"
+                aria-hidden="true"
+                data-checked={field.text === 'true' ? 'true' : 'false'}
+              >
+                <i />
+              </span>
+              <span className="novel-cfg-bool-state" aria-hidden="true">
+                {field.text === 'true' ? t('config.bool.on') : t('config.bool.off')}
+              </span>
+            </>
+          ) : (
+            // 数值位**不用** type=number：浏览器会把认不出的输入静默清成空串，用户看不到自己
+            // 敲错了什么。「认不认得出」归本页的 parseField；值域（min / step）仍由 schema 在
+            // 保存时把关——本页不重判。文本框 + inputMode 让草稿原样可见。
+            <input
+              id={id}
+              className="novel-cfg-input"
+              type="text"
+              // 小数位用 decimal：numeric 键盘在移动端不给小数点，0.8 这类值会没法敲。
+              inputMode={numeric ? (spec.kind === 'number' ? 'decimal' : 'numeric') : undefined}
+              value={field.text}
+              placeholder={spec.placeholderKey === undefined ? undefined : t(spec.placeholderKey)}
+              disabled={disabled}
+              aria-invalid={field.invalid ? 'true' : undefined}
+              // 单位、回读与报错都是这一格的含义：读屏用户看不到框内后缀，也不该只靠 aria-invalid 猜原因。
+              aria-describedby={[`${id}-meaning`, unitKey === undefined ? null : `${id}-unit`, field.invalid ? `${id}-err` : null]
+                .filter(Boolean).join(' ')}
+              onChange={(event) => onEdit(event.target.value)}
+            />
+          )}
+          {unitKey === undefined
+            ? null
+            : <span className="novel-cfg-unit" id={`${id}-unit`} data-novel-cfg-unit={spec.name}>{t(unitKey)}</span>}
+          {read === null ? null : (
             <span className="novel-cfg-hint">
               <span aria-hidden="true">≈ </span>
               <span className="novel-cfg-read" data-novel-cfg-read={spec.name}>{read}</span>
             </span>
-          )
-        ) : (
-          <>
-            <button
-              type="button" className="novel-cfg-preset" disabled={disabled}
-              aria-haspopup="menu" aria-expanded={open}
-              aria-label={t('config.preset.aria', { value: read ?? t('config.preset.label') })}
-              onClick={() => { setOpen((value) => !value) }}
-            >
-              <span className="novel-cfg-read" data-novel-cfg-read={read === null ? undefined : spec.name}>
-                {read ?? t('config.preset.label')}
-              </span>
-              <span className="novel-cfg-caret" aria-hidden="true">▾</span>
-            </button>
-            {open ? (
-              <div className="novel-cfg-menu novel-cfg-menu-preset" role="menu">
-                {presets.map((preset) => (
-                  <button
-                    key={preset.label} type="button" role="menuitem"
-                    className={`novel-cfg-menu-item${current === preset.value ? ' on' : ''}`}
-                    onClick={() => { onEdit(String(preset.value)); setOpen(false) }}
-                  >
-                    <span>{preset.label}</span>
-                    {current === preset.value ? <span className="novel-cfg-check" aria-hidden="true">✓</span> : null}
-                  </button>
-                ))}
-                <div className="novel-cfg-menu-note">
-                  {t('config.preset.custom')}<span>{t('config.preset.customHint')}</span>
-                </div>
-              </div>
-            ) : null}
-          </>
+          )}
+        </div>
+        {presets === undefined ? null : (
+          <div className="novel-seg novel-cfg-presets" role="group"
+            aria-label={t('config.preset.group', { label: t(spec.labelKey) })}>
+            {presets.map((preset) => (
+              <button
+                key={preset.label} type="button" disabled={disabled}
+                className={current === preset.value ? 'on' : undefined}
+                aria-pressed={current === preset.value}
+                onClick={() => { onEdit(String(preset.value)) }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
         )}
+        {field.invalid ? <p className="novel-cfg-err" id={`${id}-err`}>{t(spec.invalidKey)}</p> : null}
       </div>
-      {field.invalid ? <p className="novel-cfg-err" id={`${id}-err`}>{t(spec.invalidKey)}</p> : null}
     </div>
   )
 }
@@ -287,6 +285,8 @@ export interface ConfigPageViewProps {
   onDiscard: () => void
   /** 听书组的对象数据管理区（引擎清单）。静态渲染（几何门）不传：那一层不取数。 */
   engineManager?: ReactNode
+  /** 静态渲染 / 几何门的导航种子：生产不传，落在第一个分区。 */
+  initialSection?: CopyKey
 }
 
 /** 保存条吸底时，把宿主滚动区底部的那段留白补进吸附位移（返回清理函数）。
@@ -342,21 +342,24 @@ export function watchSavebarPin(bar: HTMLElement, card: HTMLElement): () => void
 
 /** 纯呈现层（导出以便几何门静态渲染）：状态与动作都由调用方给，不碰宿主服务。
  *
- * 版式：一张卡、一条列表。工具条（筛选 + 分区下拉 + 仅看已改 + 改动计数）常驻顶部，保存条
- * **sticky 贴卡片底边**——一个保存钮不再意味着「必须滚回列表底部」。字段两列配对，每行只有一条
- * 30px 的框（值 + 框内单位/回读/预设下拉），说明在聚焦、已覆盖或非法时展开。
+ * 版式：**左导航 + 右内容**。导航是分区（带字段数与未保存圆点），分区下的子页（章节导演、朗读引擎
+ * 与订阅）缩进挂在它下面；右侧一次只放当前这一页——15 个字段等权铺成一条纵列时，最常调的两个与
+ * 最不敢调的两个占一样的地方，而一次一屏换来了每个字段整行的横向空间与常显说明。页头只留筛选框与
+ * 「仅看已改」，保存条贴卡片底边，改动计数只在这里出现一次。
  *
- * 筛选与分区是同一个面的两个入口：分区分组粗筛，搜索词按名称/说明细筛；搜索框打字后它的下拉
- * 变成**命中的配置项**（带所属分区与当前值），回车直接跳到并聚焦那一行——配置项继续增长时，
- * 这是唯一还找得到东西的方式。
+ * 搜索是跨页的临时视图：搜索词非空时右侧按页列出全部命中项、导航改报命中数；回车跳到第一条命中
+ * （切到它所属的那一页、滚动并聚焦那一行）。
  */
 export function NovelConfigPageView({
   t, writable, fields, dirty, invalid, saving, failure, onEdit, onReset, onSave, onDiscard,
-  engineManager,
+  engineManager, initialSection,
 }: ConfigPageViewProps): ReactNode {
   const disabled = !writable || saving
-  const index = useConfigIndex({ t, fields, onSave })
-  const { cardRef, filterRef, filterBoxRef } = index
+  const index = useConfigIndex({
+    t, fields, onSave,
+    ...(initialSection === undefined ? {} : { initialSection }),
+  })
+  const { cardRef, filterRef, page } = index
   const savebarRef = useRef<HTMLDivElement | null>(null)
   const changed = dirtyCountOf(fields)
 
@@ -368,148 +371,111 @@ export function NovelConfigPageView({
     return watchSavebarPin(bar, card)
   }, [cardRef])
 
+  const row = (name: FieldName): ReactNode => (
+    <ConfigRow
+      key={name}
+      spec={FIELDS[name]}
+      field={fields[name]}
+      disabled={disabled}
+      onEdit={(text) => onEdit(name, text)}
+      onReset={() => onReset(name)}
+    />
+  )
+  const pageRows = (names: readonly FieldName[]): ReactNode => (
+    <div className="novel-cfg-rows">{names.filter(index.visibleOf).map(row)}</div>
+  )
+
   return (
     <CopyProvider value={t}>
       <section data-novel-scope className="novel-cfg">
         {/* 本页不在 NovelView 树下，拿不到它注入的样式层：与 SettingsSection 单飞同一口径，自带。 */}
         <NovelStyles />
-        <div className="novel-cfg-title">
-          <h3>{t('config.title')}</h3>
-          <p>{t('config.subtitle')}</p>
-        </div>
+        <header className="novel-cfg-head">
+          <div className="novel-cfg-title">
+            <h3>{t('config.title')}</h3>
+            <p>{t('config.subtitle')}</p>
+          </div>
+          <div className="novel-cfg-filter">
+            <span className="novel-cfg-search" aria-hidden="true">⌕</span>
+            <input
+              ref={filterRef}
+              className="novel-cfg-searchinput"
+              value={index.query}
+              placeholder={t('config.filter.placeholder')}
+              aria-label={t('config.filter.placeholder')}
+              onChange={(event) => { index.search(event.target.value) }}
+              onKeyDown={index.onFilterKey}
+            />
+            {index.query === '' ? <kbd className="novel-cfg-kbd">{t('config.filter.shortcut')}</kbd> : (
+              <button type="button" className="novel-cfg-clear" aria-label={t('config.filter.clear')}
+                onClick={index.clearSearch}>×</button>
+            )}
+          </div>
+          {index.searching ? (
+            <span className="novel-cfg-hits">
+              {plural(t, index.navItems.reduce((sum, item) => sum + item.hits, 0),
+                'config.filter.hits.one', 'config.filter.hits.other')}
+            </span>
+          ) : null}
+          <button type="button" className={`novel-cfg-only${index.onlyChanged ? ' on' : ''}`}
+            aria-pressed={index.onlyChanged} onClick={index.toggleOnlyChanged}>
+            {t('config.filter.onlyChanged')}
+          </button>
+        </header>
         {writable ? null : <p className="novel-cfg-note">{t('config.readOnly')}</p>}
         <div className="novel-cfg-card" ref={cardRef}>
-          <div className="novel-cfg-toolbar">
-            <div className="novel-cfg-filter" ref={filterBoxRef}>
-              <span className="novel-cfg-search" aria-hidden="true">⌕</span>
-              <input
-                ref={filterRef}
-                className="novel-cfg-searchinput"
-                value={index.query}
-                placeholder={t('config.filter.placeholder')}
-                // 标准 combobox 三件套：输入框是组合框本体，弹出层是 listbox，
-                // 键盘高亮靠 aria-activedescendant 而不是把 DOM 焦点搬进选项。
-                role="combobox"
-                aria-expanded={index.resultsOpen && index.q !== ''}
-                aria-controls={index.resultsId}
-                aria-autocomplete="list"
-                {...(index.resultsOpen && index.q !== '' && index.activeOptionId !== undefined
-                  ? { 'aria-activedescendant': index.activeOptionId }
-                  : {})}
-                aria-label={t('config.filter.placeholder')}
-                onChange={(event) => { index.search(event.target.value) }}
-                onFocus={index.focusSearch}
-                onKeyDown={index.onFilterKey}
-              />
-              {index.query === '' ? <kbd className="novel-cfg-kbd">{t('config.filter.shortcut')}</kbd> : (
-                <button type="button" className="novel-cfg-clear" aria-label={t('config.filter.clear')}
-                  onClick={index.clearSearch}>×</button>
-              )}
-              <button
-                type="button" className="novel-cfg-section" disabled={disabled}
-                aria-haspopup="menu" aria-expanded={index.secOpen} aria-label={t('config.filter.sections')}
-                onClick={index.toggleSections}
-              >
-                {index.section === 'all' ? t('config.filter.all') : t(index.section)}
-                <span className="novel-cfg-caret" aria-hidden="true">▾</span>
-              </button>
-              {index.secOpen ? (
-                <div className="novel-cfg-menu novel-cfg-menu-section" role="menu">
-                  {index.sectionItems.map((item) => (
-                    <button
-                      key={item.key} type="button" role="menuitem"
-                      className={`novel-cfg-menu-item${index.section === item.key ? ' on' : ''}`}
-                      onClick={() => { index.selectSection(item.key) }}
-                    >
-                      <span>{item.label}</span>
-                      <span className="novel-cfg-menu-count">{item.count}</span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-              {index.resultsOpen && index.q !== '' ? (
-                <div className="novel-cfg-menu novel-cfg-menu-results" role="listbox" id={index.resultsId}
-                  aria-label={t('config.filter.placeholder')}>
-                  {index.results.length === 0
-                    ? <div className="novel-cfg-menu-note">{t('config.filter.noMatch')}</div>
-                    : index.results.map((name, position) => (
-                      <button
-                        key={name} type="button" role="option" aria-selected={position === index.activeResult}
-                        id={`${index.resultsId}-opt-${position}`}
-                        className={`novel-cfg-menu-item${position === index.activeResult ? ' on' : ''}`}
-                        onMouseDown={(event) => { event.preventDefault() }}
-                        onClick={() => { index.jumpTo(name) }}
-                      >
-                        <span className="novel-cfg-menu-label">{index.labelOf(name)}</span>
-                        <span className="novel-cfg-menu-count">{index.sectionLabelOf(name)}</span>
-                        <span className="novel-cfg-menu-value">{fields[name].text}</span>
-                      </button>
-                    ))}
-                  <div className="novel-cfg-menu-note">
-                    {t('config.filter.jump')}
-                    <span>{plural(t, index.results.length, 'config.filter.hits.one', 'config.filter.hits.other')}</span>
-                  </div>
-                </div>
-              ) : null}
-            </div>
-            <button type="button" className={`novel-cfg-only${index.onlyChanged ? ' on' : ''}`}
-              aria-pressed={index.onlyChanged} onClick={index.toggleOnlyChanged}>
-              {t('config.filter.onlyChanged')}
-            </button>
-            <span className={`novel-cfg-changed${changed > 0 ? ' on' : ''}`}>
-              {changed > 0
-                ? plural(t, changed, 'config.filter.changed.one', 'config.filter.changed.other')
-                : t('config.filter.noChanges')}
-            </span>
-          </div>
-          <div className="novel-cfg-list">
-            {GROUPS.map((group) => {
-              const shown = group.names.filter(index.visibleOf)
-              if (shown.length === 0) return null
-              // 筛选期间一律展开：收起的组里藏着命中的行，等于把搜索结果又藏起来。
-              const isCollapsed = index.collapsedOf(group.titleKey)
+          <nav className="novel-cfg-nav" aria-label={t('config.nav.aria')}>
+            {index.navItems.map((item) => {
+              const active = !index.searching && item.key === index.section
               return (
-                <section key={group.titleKey} className="novel-cfg-group" data-novel-cfg-group={group.titleKey}>
-                  <button type="button" className="novel-cfg-grouphead" aria-expanded={!isCollapsed}
-                    onClick={() => { index.toggleGroup(group.titleKey) }}>
-                    <span className="novel-cfg-chev" aria-hidden="true">{isCollapsed ? '▸' : '▾'}</span>
-                    <span className="novel-cfg-groupname">{t(group.titleKey)}</span>
-                  </button>
-                  {isCollapsed ? null : (
-                    <div className="novel-cfg-cols">
-                      {shown.map((name, position) => (
-                        <ConfigRow
-                          key={name}
-                          spec={FIELDS[name]}
-                          field={fields[name]}
-                          disabled={disabled}
-                          onEdit={(text) => onEdit(name, text)}
-                          onReset={() => onReset(name)}
-                          span={shown.length % 2 === 1 && position === shown.length - 1}
-                        />
-                      ))}
-                    </div>
-                  )}
-                  {/* 听书段多一块对象数据管理区：默认收成一行，展开才取数（引擎清单是网络读面）。 */}
-                  {group.wide === true && !isCollapsed && engineManager !== undefined ? (
-                    <div className="novel-cfg-manager">
-                      <button type="button" className="novel-cfg-grouphead novel-cfg-managerhead"
-                        aria-expanded={index.managerOpen} onClick={index.toggleManager}>
-                        <span className="novel-cfg-chev" aria-hidden="true">{index.managerOpen ? '▾' : '▸'}</span>
-                        <span className="novel-cfg-groupname">{t('config.engines')}</span>
-                      </button>
-                      {index.managerOpen ? engineManager : null}
-                    </div>
-                  ) : null}
-                </section>
+                <button
+                  key={item.key} type="button" data-novel-cfg-nav={item.key}
+                  className={`novel-cfg-navitem${item.parent === undefined ? '' : ' is-child'}${active ? ' on' : ''}`}
+                  aria-current={active ? 'true' : undefined}
+                  onClick={() => { index.selectSection(item.key) }}
+                >
+                  <span className="novel-cfg-navname">{item.label}</span>
+                  <span className="novel-cfg-navmeta">
+                    {item.changed > 0 ? (
+                      <span className="novel-cfg-navdot" role="img"
+                        aria-label={plural(t, item.changed, 'config.filter.changed.one', 'config.filter.changed.other')} />
+                    ) : null}
+                    {item.manager === true ? null : (
+                      <span className="novel-cfg-navcount">{index.searching ? item.hits : item.count}</span>
+                    )}
+                  </span>
+                </button>
               )
             })}
-            {index.anyVisible ? null : <p className="novel-cfg-note novel-cfg-empty">{t('config.filter.noMatch')}</p>}
+          </nav>
+          <div className="novel-cfg-main">
+            {index.searching ? (
+              // 搜索：跨页列命中项（按页分组），子页里的命中行也直接摊开（藏起来等于把结果又藏一遍）。
+              CONFIG_PAGES.map((candidate) => {
+                const shown = candidate.names.filter(index.visibleOf)
+                if (shown.length === 0) return null
+                return (
+                  <section key={candidate.key} className="novel-cfg-group" data-novel-cfg-group={candidate.key}>
+                    <h4 className="novel-cfg-grouphead">{t(candidate.key)}</h4>
+                    {pageRows(candidate.names)}
+                  </section>
+                )
+              })
+            ) : page === undefined ? null : (
+              <section className="novel-cfg-group" data-novel-cfg-group={page.key}>
+                <h4 className="novel-cfg-grouphead">{t(page.key)}</h4>
+                {/* 对象数据管理区（引擎清单）：切到这一页才挂载，不进这一屏就一笔网络读都不发。 */}
+                {page.manager === true ? engineManager : pageRows(page.names)}
+              </section>
+            )}
+            {index.anyVisible || page?.manager === true
+              ? null
+              : <p className="novel-cfg-note novel-cfg-empty">{t('config.filter.noMatch')}</p>}
+            <p className="novel-cfg-foot">
+              {t('config.footer.before')}<code>dataDir</code>{t('config.footer.between')}<code>cordis.patch.yml</code>{t('config.footer.after')}
+            </p>
+            {failure === null ? null : <p className="novel-cfg-note" role="alert">{t('config.saveFailed')}<span className="novel-cfg-mono">{failure}</span></p>}
           </div>
-          <p className="novel-cfg-foot">
-            {t('config.footer.before')}<code>dataDir</code>{t('config.footer.between')}<code>cordis.patch.yml</code>{t('config.footer.after')}
-          </p>
-          {failure === null ? null : <p className="novel-cfg-note" role="alert">{t('config.saveFailed')}<span className="novel-cfg-mono">{failure}</span></p>}
           <div className="novel-cfg-savebar" ref={savebarRef}>
             <span className={`novel-cfg-savedirty${changed > 0 ? ' on' : ''}`}>
               {changed > 0
@@ -557,5 +523,3 @@ export function registerConfigPage(
     inject: () => ({ t, remote, onEffectiveValue }),
   }, NovelConfigCard)), 'dsh-novel: config page')
 }
-
-

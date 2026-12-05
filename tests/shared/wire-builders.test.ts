@@ -65,9 +65,17 @@ const ROUTE_IDENTITIES = {
   localWarnings: { method: 'GET', path: 'local/warnings' },
   ttsSources: { method: 'GET', path: 'tts/sources' },
   ttsSynthesize: { method: 'POST', path: 'tts/synthesize' },
+  ttsPlan: { method: 'GET', path: 'tts/plan' },
+  ttsCastGet: { method: 'GET', path: 'tts/cast' },
+  ttsCastPut: { method: 'PUT', path: 'tts/cast' },
+  ttsCastConstraint: { method: 'POST', path: 'tts/cast/constraint' },
   ttsEngines: { method: 'GET', path: 'tts/engines' },
   ttsEnginesImport: { method: 'POST', path: 'tts/engines/import' },
   ttsAudio: { method: 'GET', path: 'tts/audio' },
+  ttsDramaExport: { method: 'POST', path: 'tts/drama-export' },
+  ttsDramaExportStatus: { method: 'GET', path: 'tts/drama-export' },
+  ttsDramaExportCancel: { method: 'POST', path: 'tts/drama-export/cancel' },
+  ttsDramaExportAudio: { method: 'GET', path: 'tts/drama-export/audio' },
 } as const
 
 const PARAM_IDENTITIES = {
@@ -84,8 +92,8 @@ const PARAM_IDENTITIES = {
 } as const
 
 describe('路由表计数钉死（总数只有一个家，别处不许手写）', () => {
-  it('静态路由 36 条、参数操作 9 条', () => {
-    expect(Object.keys(ROUTES)).toHaveLength(36)
+  it('静态路由 44 条、参数操作 9 条', () => {
+    expect(Object.keys(ROUTES)).toHaveLength(44)
     expect(Object.keys(paramOps)).toHaveLength(9)
   })
 
@@ -139,6 +147,12 @@ describe('路由表计数钉死（总数只有一个家，别处不许手写）'
     expect(ROUTES.ttsEnginesImport).toEqual({ method: 'POST', path: 'tts/engines/import', segs: ['tts', 'engines', 'import'] })
     expect(ROUTES.ttsAudio).toEqual({ method: 'GET', path: 'tts/audio', segs: ['tts', 'audio'] })
     expect(PARAMS.key).toBe('key')
+  })
+  it('整章有声剧导出：启动 / 状态 / 取消 / 下载四条静态路由，方法与路径各自钉死', () => {
+    expect(ROUTES.ttsDramaExport).toEqual({ method: 'POST', path: 'tts/drama-export', segs: ['tts', 'drama-export'] })
+    expect(ROUTES.ttsDramaExportStatus).toEqual({ method: 'GET', path: 'tts/drama-export', segs: ['tts', 'drama-export'] })
+    expect(ROUTES.ttsDramaExportCancel).toEqual({ method: 'POST', path: 'tts/drama-export/cancel', segs: ['tts', 'drama-export', 'cancel'] })
+    expect(ROUTES.ttsDramaExportAudio).toEqual({ method: 'GET', path: 'tts/drama-export/audio', segs: ['tts', 'drama-export', 'audio'] })
   })
 })
 
@@ -335,9 +349,9 @@ describe('漂移守卫', () => {
 })
 
 describe('写路由 body：构造器与读口同源（wire 单点承诺的另一半）', () => {
-  it('body 构造器计数钉死：20 个构造器对 14 条 shape（书架四形态共一条判别读口），加路由必须加一对', () => {
-    expect(Object.keys(bodies)).toHaveLength(20)
-    expect(Object.keys(readBodies)).toHaveLength(14)
+  it('body 构造器计数钉死：23 个构造器对 17 条 shape（书架四形态共一条判别读口），加路由必须加一对', () => {
+    expect(Object.keys(bodies)).toHaveLength(23)
+    expect(Object.keys(readBodies)).toHaveLength(17)
   })
 
   it('每条 shape 都能 round-trip：构造器产的东西，读口原样收回来', () => {
@@ -404,6 +418,71 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
     }
     // 空数组是合法值（put 的整组替换语义 = 清掉音色表），不是「形状不符」
     expect(readBodies.ttsEnginePut({ ...base, voices: [] })).toEqual({ ...base, voices: [] })
+  })
+
+  it('选角写口 round-trip：偏好 / 模式 / 音色锁，以及 add / remove 两条约束来路', () => {
+    const plain = { bookKey: 'k', engine: 'http:e' }
+    expect(readBodies.ttsCastPut(bodies.ttsCastPut(plain))).toEqual(plain)
+
+    const full = {
+      bookKey: 'k', engine: 'http:e', narratorVoiceId: '白桦', mode: 'multi' as const,
+      voiceLock: { entityId: 'global:苏晴', voiceId: '冰糖' },
+    }
+    expect(readBodies.ttsCastPut(bodies.ttsCastPut(full))).toEqual(full)
+    // null 是在场的值：解锁不是缺键
+    const unlock = { ...full, voiceLock: { entityId: 'global:苏晴', voiceId: null } }
+    expect(readBodies.ttsCastPut(bodies.ttsCastPut(unlock))).toEqual(unlock)
+    // 缺席 = body 不带该键
+    expect(Object.hasOwn(bodies.ttsCastPut(plain), BODY.narratorVoiceId)).toBe(false)
+    expect(Object.hasOwn(bodies.ttsCastPut(plain), BODY.voiceLock)).toBe(false)
+
+    const add = {
+      bookKey: 'k', engine: 'http:e', action: 'add' as const,
+      constraint: {
+        kind: 'speaker-override' as const, a: 'global:林远', value: 'global:苏晴',
+        chapterIndex: 3, fragmentId: 'ch3:p1:f0',
+      },
+    }
+    expect(readBodies.ttsCastConstraint(bodies.ttsCastConstraint(add))).toEqual(add)
+    const remove = { bookKey: 'k', engine: 'http:e', action: 'remove' as const, constraintId: 'c1' }
+    expect(readBodies.ttsCastConstraint(bodies.ttsCastConstraint(remove))).toEqual(remove)
+  })
+
+  it('选角写口读口拒得如实：缺定位 / 非法 mode / 锁缺键 / 未知约束种类 / remove 缺 id', () => {
+    expect(() => readBodies.ttsCastPut({ engine: 'e' })).toThrow(PARAMS.bookKey)
+    expect(() => readBodies.ttsCastPut({ bookKey: 'k' })).toThrow(PARAMS.engine)
+    expect(() => readBodies.ttsCastPut({ bookKey: 'k', engine: 'e', mode: 'calm' })).toThrow(/single \/ multi \/ expressive/)
+    expect(() => readBodies.ttsCastPut({ bookKey: 'k', engine: 'e', voiceLock: { entityId: 'x' } })).toThrow(BODY.voiceId)
+    expect(() => readBodies.ttsCastPut({ bookKey: 'k', engine: 'e', voiceLock: 'x' })).toThrow(BODY.voiceLock)
+    expect(() => readBodies.ttsCastConstraint({ bookKey: 'k', engine: 'e', action: 'add' })).toThrow(BODY.constraint)
+    expect(() => readBodies.ttsCastConstraint({
+      bookKey: 'k', engine: 'e', action: 'add', constraint: { kind: 'age', a: 'x' },
+    })).toThrow(/speaker-override/)
+    expect(() => readBodies.ttsCastConstraint({
+      bookKey: 'k', engine: 'e', action: 'add', constraint: { kind: 'alias', a: '' },
+    })).toThrow(BODY.a)
+    expect(() => readBodies.ttsCastConstraint({ bookKey: 'k', engine: 'e', action: 'remove' })).toThrow(BODY.constraintId)
+    expect(() => readBodies.ttsCastConstraint({ bookKey: 'k', engine: 'e', action: 'rewrite' })).toThrow(BODY.action)
+  })
+
+  it('整章导出启动体 round-trip：定位必填、可选位缺席即缺键；非法 mode / 章号拒收', () => {
+    const plain = { bookKey: 'k', chapterIndex: 3, engineId: 'cordis:speechSynthesis' }
+    expect(readBodies.ttsDramaExport(bodies.ttsDramaExport(plain))).toEqual(plain)
+    const full = { ...plain, voice: '白桦', mode: 'multi' as const }
+    expect(readBodies.ttsDramaExport(bodies.ttsDramaExport(full))).toEqual(full)
+    expect(Object.hasOwn(bodies.ttsDramaExport(plain), PARAMS.voice)).toBe(false)
+    expect(Object.hasOwn(bodies.ttsDramaExport(plain), PARAMS.mode)).toBe(false)
+    expect(() => readBodies.ttsDramaExport({ chapterIndex: 0, engine: 'e' })).toThrow(PARAMS.bookKey)
+    expect(() => readBodies.ttsDramaExport({ bookKey: 'k', chapter: -1, engine: 'e' })).toThrow(PARAMS.chapter)
+    expect(() => readBodies.ttsDramaExport({ bookKey: 'k', chapter: 0, engine: 'e', mode: 'calm' })).toThrow(/single/)
+  })
+
+  it('逐片合成 body 读口刻意不认 voiceDesignPrompt：VoiceDesign 只住整章导出（T0 隔离不开 HTTP 口子）', () => {
+    const request = readBodies.ttsSynthesize({
+      engineId: 'e', text: 'x', rate: 1, voiceDesignPrompt: 'a deep male voice',
+    })
+    expect(request.voiceDesignPrompt).toBeUndefined()
+    expect('voiceDesignPrompt' in request).toBe(false)
   })
 
   it('键名只有一处字面量：构造器写的键就是读口认的键（改名不会两边各自漂移）', () => {

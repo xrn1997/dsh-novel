@@ -119,9 +119,16 @@ function evalSourceOf(engine: HttpTtsEngine, headers: Record<string, string>): E
 }
 
 /** 这条朗读规则**是否把语速带进请求**：legado 的 `speakSpeed` 绑定只在规则文本里出现才算被消费——求值时它恒有值，但模板
- *  不引用它，发出去的就是原速一段。合成面据此决定语速归谁。判据是规则文本而不是「比两次求值」：JS 段可能有副作用。 */
-export function ruleCarriesSpeechRate(engine: HttpTtsEngine): boolean {
+ *  不引用它，发出去的就是原速一段。合成面据此决定语速归谁。判据是规则文本而不是「比两次求值」：JS 段可能有副作用。
+ *  参数收窄到 `Pick<'url'>`：能力分档（`profile.ts`）只拿得到订阅投影的 URL，判据仍只有这一份。 */
+export function ruleCarriesSpeechRate(engine: Pick<HttpTtsEngine, 'url'>): boolean {
   return engine.url.includes('speakSpeed')
+}
+
+/** 这条朗读规则**是否把音色带进请求**：与 `speakSpeed` 同一把尺（模板文本里出现 `speakVoice` 才算消费）。
+ *  没消费它的引擎即便订阅声明了 2+ 音色也发不出去——那种多声是假控件，分档不许升到 T1。 */
+export function ruleCarriesSpeechVoice(engine: Pick<HttpTtsEngine, 'url'>): boolean {
+  return engine.url.includes('speakVoice')
 }
 
 /** 一段 `{{expr}}` 的沙箱求值。绑定用函数参数而不是沙箱全局：`speakText`/`speakSpeed`/`speakVoice` 是朗读面专属输入，

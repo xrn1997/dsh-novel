@@ -1,7 +1,7 @@
 import {
   BROWSER_TTS_ENGINE_ID, CORDIS_TTS_ENGINE_ID, TTS_RESERVED_ID_PREFIX,
 } from '../../shared/wire.js'
-import type { HostSpeechHealth, TtsEnginePublic, TtsSourceInfo } from '../../shared/wire.js'
+import type { HostSpeechHealth, TtsEnginePublic, TtsEngineTier, TtsSourceInfo } from '../../shared/wire.js'
 import type { Translate } from '../copy/index.js'
 
 /** 合成行的 id：只用于列表键与测试锚，不落到任何写路由。「未安装」与「未就绪」共用这一行。 */
@@ -14,6 +14,7 @@ export interface EngineRow {
   id: string
   kind: TtsSourceInfo['kind']
   available: boolean
+  tier?: TtsEngineTier
   name?: string
   engine?: TtsEnginePublic
   host?: HostSpeechHealth
@@ -43,6 +44,7 @@ export function rowsOf(
       id: source.id,
       kind: source.kind,
       available: true,
+      ...(source.profile === undefined ? {} : { tier: source.profile.tier }),
       ...(source.name === undefined ? {} : { name: source.name }),
       ...(engine === undefined ? {} : { engine }),
     }

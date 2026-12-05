@@ -113,7 +113,9 @@ select.novel-input option, select.novel-input optgroup {
 .novel-td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .novel-td.name { display: flex; align-items: center; gap: var(--novel-sp-3); min-width: 0; }
 .novel-actions { display: flex; gap: var(--novel-sp-2); justify-content: flex-end; position: relative; }
-/* ── 启停开关（设置区）：状态由 aria-checked 表达，位移用 transform 而非 left
+/* ── 启停开关（设置区）：状态由 aria-checked 表达；配置页那个开关外面已经有真 checkbox，
+   装饰层是 aria-hidden 的 span，状态改写 data-checked（aria-hidden 上挂 aria-checked 不会
+   被读屏读出，却会让样式与语义各说一套）。两种状态位都认，位移用 transform 而非 left
    （left 改的是布局位置，每切一次都要重排一行；transform 只走合成层）。
    不要把尺寸写在行内 style 上——每行每次渲染都会新建 style 对象。 */
 .novel-switch {
@@ -122,13 +124,17 @@ select.novel-input option, select.novel-input optgroup {
   background: var(--novel-skeleton); border: 1px solid var(--novel-border-strong);
   transition: background var(--novel-dur) var(--novel-ease), border-color var(--novel-dur) var(--novel-ease);
 }
-.novel-switch[aria-checked="true"] { background: var(--novel-ok); border-color: var(--novel-ok); }
+.novel-switch[aria-checked="true"], .novel-switch[data-checked="true"] {
+  background: var(--novel-ok); border-color: var(--novel-ok);
+}
 .novel-switch > i {
   position: absolute; top: 1px; left: 1px; width: 13px; height: 13px; border-radius: 50%;
   background: var(--novel-text-3);
   transition: transform var(--novel-dur) var(--novel-ease), background var(--novel-dur) var(--novel-ease);
 }
-.novel-switch[aria-checked="true"] > i { transform: translateX(13px); background: var(--novel-on-solid); }
+.novel-switch[aria-checked="true"] > i, .novel-switch[data-checked="true"] > i {
+  transform: translateX(13px); background: var(--novel-on-solid);
+}
 .novel-switch[data-busy="true"] { opacity: .55; cursor: wait; }
 /* AI 搜索勾选（方形火花勾）：与右侧启停开关同场但不同形——勾 = 集合成员（加入 AI
    搜索集），开关 = 当前状态（源可不可用）。停用但仍标记时勾保留、整格灰化，不用品牌

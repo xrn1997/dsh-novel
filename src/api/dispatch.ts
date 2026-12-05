@@ -9,11 +9,11 @@ import { formatByteLimit } from '../services/cache/size.js'
 import { readValue, type ValueSource } from '../services/sources/value-source.js'
 import { ApiError, fenceAllowlist, fenceDenialOf, readCappedBody, readJsonBody, writeError, writeOk } from './wire.js'
 import type { FenceDenial } from './wire.js'
-import { BODY, NOVEL_API_PREFIX, PARAMS, readBodies } from '../shared/wire.js'
+import { BODY, isTtsMode, NOVEL_API_PREFIX, PARAMS, readBodies } from '../shared/wire.js'
 import { BodyShapeError } from '../shared/wire.js'
 import type {
   AiSearchReceipt, AuthSavedReceipt, BatchRemoved, BatchUpdated, EnabledReceipt, ExploreSnapshot,
-  HealthReport, JobEnvelope, JobState, RemoveReceipt, RunLoginReceipt, SearchJobSnapshot,
+  HealthReport, JobEnvelope, JobState, RemoveReceipt, RunLoginReceipt, SearchJobSnapshot, TtsDramaExportView, TtsMode,
 } from '../shared/wire.js'
 import { matchRoute } from './routes.js'
 import type { ParamRouteName, RouteName } from './routes.js'
@@ -117,7 +117,7 @@ type HandlerCtx = {
   params: readonly string[]
 }
 
-/** 35 条静态路由的穷尽分发表：漏接/多接 tsc 红；传输机械已下沉（`pipeBinary` / `openJobStream`），
+/** 44 条静态路由的穷尽分发表：漏接/多接 tsc 红；传输机械已下沉（`pipeBinary` / `openJobStream`），
  *  臂体只留分流与错误落点。臂体可回 Promise，分派点一律 await。 */
 const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } = {
   health: ({ res }) => {
@@ -344,6 +344,40 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     // 引擎源清单 + 宿主服务健康；展示名只属于订阅数据，「为什么不在」由 hostSpeech 回答。
     writeOk(res, service.ttsSourcesView())
   },
+  ttsPlan: async ({ url, res, service }) => {
+    // 章计划：query 形状是本层传输关注点；计划生成与档位钳位归门面 `ttsPlanChapter`。
+    const bookKey = requireQuery(url, PARAMS.bookKey)
+    const chapterRaw = url.searchParams.get(PARAMS.chapter)
+    if (chapterRaw === null || !/^\d+$/.test(chapterRaw)) {
+      throw new ApiError(`缺或非法 query 参数 ${PARAMS.chapter}（需非负整数）`, 400, 'BadRequest')
+    }
+    const engineId = requireQuery(url, PARAMS.engine)
+    const voice = url.searchParams.get(PARAMS.voice)?.trim() || undefined
+    const mode = ttsModeOf(url.searchParams.get(PARAMS.mode))
+    writeOk(res, await service.ttsPlanChapter({
+      bookKey,
+      chapterIndex: Number(chapterRaw),
+      engineId,
+      ...(voice === undefined ? {} : { voice }),
+      ...(mode === undefined ? {} : { mode }),
+    }))
+  },
+  ttsCastGet: async ({ url, res, service }) => {
+    // 选角视图：bookKey/engine 是 query；图谱读不依赖合成服务（直装缝没挂 tts 也能看）。
+    const bookKey = requireQuery(url, PARAMS.bookKey)
+    const engineId = requireQuery(url, PARAMS.engine)
+    writeOk(res, await service.ttsBookCast({ bookKey, engineId }))
+  },
+  ttsCastPut: async ({ req, res, service }) => {
+    // 写口：旁白音色 / 模式 / 单条音色锁；写完回最新视图（graphRevision 已递增）。
+    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    writeOk(res, await service.ttsSaveCast(readBodies.ttsCastPut(body)))
+  },
+  ttsCastConstraint: async ({ req, res, service }) => {
+    // 纠错账：add / remove 各一条；写后整本计划失效（下一次 /tts/plan 重放约束）。
+    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    writeOk(res, await service.ttsSaveCastConstraint(readBodies.ttsCastConstraint(body)))
+  },
   ttsSynthesize: async ({ req, res, service }) => {
     // 段合成：回执带缓存键（字节另走 ttsAudio）；失败经 classify 落 400/502/503，不泄漏堆栈
     const body = await readJsonBody<Record<string, unknown> | null>(req, null)
@@ -382,6 +416,32 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     const audio = await service.ttsOpenAudio(key)
     if (audio === null) throw new ApiError('音频不存在或已过期', 404, 'NotFound')
     pipeBinary(res, audio, `合成音频（${key}）`)
+  },
+  ttsDramaExport: async ({ req, res, service }) => {
+    // 整章导出是后台任务：本臂只交启动快照，进度走 ttsDramaExportStatus / 取消走 ttsDramaExportCancel。
+    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    writeOk(res, await service.ttsDramaExportStart(readBodies.ttsDramaExport(body)))
+  },
+  ttsDramaExportStatus: ({ res, service }) => {
+    // 任务信封与搜索/发现同形：`{ job: view | null }`；null = 从未提交过，不是「失败」。
+    writeOk(res, { job: service.ttsDramaExportStatus() } satisfies JobEnvelope<TtsDramaExportView>)
+  },
+  ttsDramaExportCancel: ({ res, service }) => {
+    writeOk(res, service.ttsDramaExportCancel())
+  },
+  ttsDramaExportAudio: async ({ res, service, url }) => {
+    const key = requireQuery(url, PARAMS.key)
+    // 未知/过期键在发头前 404；完成品是附件下载，不套 `<audio>` 的缓存头。
+    const audio = await service.ttsDramaExportAudio(key)
+    if (audio === null) throw new ApiError('导出音频不存在或已过期', 404, 'NotFound')
+    res.writeHead(200, {
+      'content-type': audio.mediaType,
+      'content-length': String(audio.bytes.length),
+      'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(audio.fileName)}`,
+      'x-content-type-options': 'nosniff',
+      'cache-control': 'private, no-store',
+    })
+    res.end(audio.bytes)
   },
 }
 
@@ -453,6 +513,13 @@ function requireSourceUrl(url: URL): { sourceId: string; url: string } {
   const sourceId = requireQuery(url, PARAMS.sourceId)
   const bookUrl = requireQuery(url, PARAMS.url)
   return { sourceId, url: bookUrl }
+}
+
+/** 章计划的模式 query：缺席 = 门面缺省；在场但不在枚举里 → 400（不替调用方猜一档）。 */
+function ttsModeOf(raw: string | null): TtsMode | undefined {
+  if (raw === null || raw === '') return undefined
+  if (isTtsMode(raw)) return raw
+  throw new ApiError(`非法 query 参数 ${PARAMS.mode}（需 single / multi / expressive）`, 400, 'BadRequest')
 }
 
 /** 必填 query 的唯一尺与措辞：trim 后非空才算在场，缺席点名缺哪一个。 */

@@ -46,11 +46,20 @@ function unit(container: HTMLElement, name: string) {
 function overridden(container: HTMLElement, name: string): boolean {
   return container.querySelector(`[data-novel-cfg-overridden="${name}"]`) !== null
 }
-/** 预设收在框内下拉里：先点这一格的预设钮，再点人话档位。 */
+/** 预设铺成一行分段按钮：直接点那一档（值仍是原始数，档位是人话量纲）。 */
 function pickPreset(view: { container: HTMLElement }, name: string, option: string): void {
   const row = must(view.container.querySelector<HTMLElement>(`[data-novel-cfg-row="${name}"]`), `字段行 ${name}`)
-  fireEvent.click(within(row).getByRole('button', { name: /选择预设/ }))
-  fireEvent.click(within(row).getByRole('menuitem', { name: option }))
+  fireEvent.click(within(row).getByRole('button', { name: option }))
+}
+
+/** 切到某个分区：导航项按分区文案键锚。一次只放当前分区，字段不在这一屏就不可见。 */
+function gotoSection(container: HTMLElement, key: string): void {
+  fireEvent.click(must(container.querySelector<HTMLElement>(`[data-novel-cfg-nav="${key}"]`), `导航项 ${key}`))
+}
+
+/** 筛选框：搜索是跨分区的临时视图，这一格是它的入口。 */
+function filterBox(container: HTMLElement): HTMLInputElement {
+  return must(container.querySelector<HTMLInputElement>('.novel-cfg-searchinput'), '筛选框')
 }
 
 function registration(h: ReturnType<typeof fakeHost>): Registration {
@@ -81,28 +90,36 @@ describe('插件页配置页', { timeout: SLOW_PAGE }, () => {
     expect(h.registrations.some((r) => r.name === 'sidebar.panellist')).toBe(true)
   })
 
-  it('有设置面：注册在包名 key 上；十二个字段、五分区各有题、单位在框内不单独占行', async () => {
+  it('有设置面：注册在包名 key 上；十五个字段各归其页、单位在框内不单独占行', async () => {
     const { reg, view } = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 5, proxyUrl: '' } }))
     expect(reg.options.key).toBe('@xrn1997/dsh-novel')
     expect(screen.getByText(/dataDir/)).toBeTruthy()
-    for (const label of [
-      '单源搜索超时', '搜索并发源数', 'JS 沙箱预算',
-      '磁盘缓存上限', '导出章间节流', '本地文件导入上限', '出站代理',
-      '默认朗读引擎', '默认语速', '默认音量', '朗读音频缓存上限', '朗读预取段数',
-    ]) {
-      expect(screen.getByLabelText(label), label).toBeTruthy()
+    // 一次只放当前页：逐页切过去点名字段，别的页的行不在这屏里。
+    const pages: Record<string, string[]> = {
+      'config.group.search': ['单源搜索超时', '搜索并发源数'],
+      'config.group.reading': ['JS 沙箱预算', '导出章间节流'],
+      'config.group.storage': ['磁盘缓存上限', '本地文件导入上限'],
+      'config.group.network': ['出站代理'],
+      'config.group.tts': ['默认朗读引擎', '默认语速', '默认音量', '朗读音频缓存上限', '朗读预取段数'],
+      'config.group.ttsDirector': ['启用章节导演', '单次超时', '单批片段上限'],
     }
-    // 分区：字段按区归类，不等权排成一条纵列
-    for (const title of ['搜索', '阅读与导出', '存储上限', '网络', '听书']) {
-      expect(screen.getByText(title), title).toBeTruthy()
+    for (const [key, labels] of Object.entries(pages)) {
+      gotoSection(view.container, key)
+      for (const label of labels) expect(screen.getByLabelText(label), `${key} / ${label}`).toBeTruthy()
+      expect(rowNames(view.container), `${key} 这一屏的行数`).toHaveLength(labels.length)
     }
     // 单位落在框内（框外单位会多占一格宽）
+    gotoSection(view.container, 'config.group.search')
     expect(unit(view.container, 'searchTimeoutMs')).toBe('毫秒')
     expect(unit(view.container, 'searchParallel')).toBe('个源')
+    gotoSection(view.container, 'config.group.reading')
     expect(unit(view.container, 'jsTimeoutMs')).toBe('毫秒')
     expect(unit(view.container, 'exportDelayMs')).toBe('毫秒')
+    gotoSection(view.container, 'config.group.storage')
     expect(unit(view.container, 'cacheMaxBytes')).toBe('字节')
     expect(unit(view.container, 'localImportMaxBytes')).toBe('字节')
+    gotoSection(view.container, 'config.group.ttsDirector')
+    expect(unit(view.container, 'ttsDirectorMaxFragments')).toBe('片')
   })
 
   it('读的是本插件的条目：describe 被调用，写入带同一个条目 id', async () => {
@@ -120,14 +137,17 @@ describe('插件页配置页', { timeout: SLOW_PAGE }, () => {
     const { view } = await mountConfigPage(fakeRemoteSettings({
       value: { cacheMaxBytes: 209715200, localImportMaxBytes: 73400320, searchTimeoutMs: 15000, exportDelayMs: 300 },
     }))
+    expect(readback(view.container, 'searchTimeoutMs')).toBe('15 秒')
+    gotoSection(view.container, 'config.group.reading')
+    expect(readback(view.container, 'exportDelayMs')).toBe('300 毫秒')
+    gotoSection(view.container, 'config.group.storage')
     expect(readback(view.container, 'cacheMaxBytes')).toBe('200 MB')
     expect(readback(view.container, 'localImportMaxBytes')).toBe('70 MB')
-    expect(readback(view.container, 'searchTimeoutMs')).toBe('15 秒')
-    expect(readback(view.container, 'exportDelayMs')).toBe('300 毫秒')
   })
 
   it('点预设档写入整字节数，省掉手敲九位', async () => {
     const { view, settings } = await mountConfigPage(fakeRemoteSettings({ value: { cacheMaxBytes: 209715200 } }))
+    gotoSection(view.container, 'config.group.storage')
     pickPreset(view, 'cacheMaxBytes', '500 MB')
     expect(screen.getByLabelText<HTMLInputElement>('磁盘缓存上限').value).toBe('524288000')
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
@@ -136,6 +156,24 @@ describe('插件页配置页', { timeout: SLOW_PAGE }, () => {
       { op: 'set', path: ['cacheMaxBytes'], value: 524288000 },
     ])
     expect(settings.mutateCalls[0]?.revision).toBe(0)
+  })
+
+  it('章节导演开关默认关闭：勾选一次即写布尔 true，交宿主 schema 裁决', async () => {
+    const { view, settings } = await mountConfigPage(fakeRemoteSettings())
+    gotoSection(view.container, 'config.group.ttsDirector')
+    const row = must(view.container.querySelector<HTMLElement>('[data-novel-cfg-row="ttsDirectorEnabled"]'), '章节导演行')
+    const box = screen.getByLabelText<HTMLInputElement>('启用章节导演')
+    expect(box.type).toBe('checkbox')
+    expect(box.checked).toBe(false)
+    expect(within(row).getByText('已关闭')).toBeTruthy()
+    fireEvent.click(box)
+    expect(box.checked).toBe(true)
+    expect(within(row).getByText('已开启')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
+    expect(settings.mutateCalls[0]?.ops).toEqual([
+      { op: 'set', path: ['ttsDirectorEnabled'], value: true },
+    ])
   })
 
   it('改动过的字段标出「已覆盖」', async () => {
@@ -272,7 +310,8 @@ describe('插件页配置页', { timeout: SLOW_PAGE }, () => {
       value: { proxyUrl: 'http://127.0.0.1:7897' },
       user: { proxyUrl: 'http://127.0.0.1:7897' },
     })
-    await mountConfigPage(settings)
+    const { view } = await mountConfigPage(settings)
+    gotoSection(view.container, 'config.group.network')
     fireEvent.change(screen.getByLabelText('出站代理'), { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
@@ -295,6 +334,7 @@ describe('配置页的非法值呈现', { timeout: SLOW_PAGE }, () => {
     const { view, settings } = await mountConfigPage(fakeRemoteSettings({
       value: { cacheMaxBytes: 209715200, proxyUrl: 'http://127.0.0.1:7897' },
     }))
+    gotoSection(view.container, 'config.group.storage')
     const numeric = screen.getByLabelText('磁盘缓存上限')
     fireEvent.change(numeric, { target: { value: 'abc' } })
     expect(numeric.getAttribute('aria-invalid')).toBe('true')
@@ -304,20 +344,25 @@ describe('配置页的非法值呈现', { timeout: SLOW_PAGE }, () => {
     // 没有换算可给就不编数：回读位留空
     expect(readback(view.container, 'cacheMaxBytes')).toBeNull()
 
+    gotoSection(view.container, 'config.group.network')
     const proxy = screen.getByLabelText('出站代理')
     fireEvent.change(proxy, { target: { value: 'not a url!' } })
     expect(proxy.getAttribute('aria-invalid')).toBe('true')
     expect(screen.getByText(/代理地址不合法/)).toBeTruthy()
     expect(settings.mutateCalls).toHaveLength(0)
+    // 切回存储区：草稿原样还在（非法值不因换分区丢）
+    gotoSection(view.container, 'config.group.storage')
+    expect(screen.getByLabelText<HTMLInputElement>('磁盘缓存上限').value).toBe('abc')
     // `Number('1e3')` 认得出 1000，但这一页的数字语法只认十进制整数；回读不能比判据更宽。
-    fireEvent.change(numeric, { target: { value: '1e3' } })
+    fireEvent.change(screen.getByLabelText('磁盘缓存上限'), { target: { value: '1e3' } })
     expect(readback(view.container, 'cacheMaxBytes')).toBeNull()
   })
 })
 
 describe('配置页的小数位（语速 / 音量）', { timeout: SLOW_PAGE }, () => {
   it('0.8 合法：保存写 number，不写字符串', async () => {
-    const { settings } = await mountConfigPage(fakeRemoteSettings({ value: { ttsDefaultRate: 1 } }))
+    const { view, settings } = await mountConfigPage(fakeRemoteSettings({ value: { ttsDefaultRate: 1 } }))
+    gotoSection(view.container, 'config.group.tts')
     const input = screen.getByLabelText<HTMLInputElement>('默认语速')
     fireEvent.change(input, { target: { value: '0.8' } })
     expect(input.getAttribute('aria-invalid')).toBeNull()
@@ -328,7 +373,8 @@ describe('配置页的小数位（语速 / 音量）', { timeout: SLOW_PAGE }, (
   })
 
   it('abc / 负数 / 多个小数点都拒绝：原地报错、草稿保留、保存不可点', async () => {
-    const { settings } = await mountConfigPage(fakeRemoteSettings({ value: { ttsDefaultVolume: 0.8 } }))
+    const { view, settings } = await mountConfigPage(fakeRemoteSettings({ value: { ttsDefaultVolume: 0.8 } }))
+    gotoSection(view.container, 'config.group.tts')
     const input = screen.getByLabelText<HTMLInputElement>('默认音量')
     for (const bad of ['abc', '-0.5', '1.2.3']) {
       fireEvent.change(input, { target: { value: bad } })
@@ -344,12 +390,14 @@ describe('配置页的小数位（语速 / 音量）', { timeout: SLOW_PAGE }, (
     const { view } = await mountConfigPage(fakeRemoteSettings({
       value: { ttsDefaultRate: 1.2, ttsDefaultVolume: 1 },
     }))
+    gotoSection(view.container, 'config.group.tts')
     expect(readback(view.container, 'ttsDefaultRate')).toBe('1.2')
     expect(readback(view.container, 'ttsDefaultVolume')).toBe('1')
   })
 
   it('语速预设档写小数倍率', async () => {
     const { view, settings } = await mountConfigPage(fakeRemoteSettings({ value: { ttsDefaultRate: 1 } }))
+    gotoSection(view.container, 'config.group.tts')
     pickPreset(view, 'ttsDefaultRate', '1.2')
     expect(screen.getByLabelText<HTMLInputElement>('默认语速').value).toBe('1.2')
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
@@ -359,6 +407,7 @@ describe('配置页的小数位（语速 / 音量）', { timeout: SLOW_PAGE }, (
 
   it('朗读缓存上限的预设档也写整字节数', async () => {
     const { view, settings } = await mountConfigPage(fakeRemoteSettings({ value: { ttsCacheMaxBytes: 134217728 } }))
+    gotoSection(view.container, 'config.group.tts')
     pickPreset(view, 'ttsCacheMaxBytes', '256 MB')
     expect(screen.getByLabelText<HTMLInputElement>('朗读音频缓存上限').value).toBe('268435456')
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
@@ -371,14 +420,17 @@ describe('英文渲染：配置页', { timeout: SLOW_PAGE }, () => {
   it('英文：标题 / 字段 / 分区 / 代理说明，量词随框内数值变单数（中文同字）', async () => {
     const en = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 1, cacheMaxBytes: 1 } }), enTranslate)
     expect(screen.getByLabelText('Search timeout')).toBeTruthy()
-    expect(screen.getByText('Search')).toBeTruthy()
+    // 分区名在导航与当前分区标题各出现一次
+    expect(screen.getAllByText('Search').length).toBeGreaterThan(0)
+    expect(unit(en.view.container, 'searchParallel')).toBe('source')
+    gotoSection(en.view.container, 'config.group.storage')
+    expect(unit(en.view.container, 'cacheMaxBytes')).toBe('byte')
+    gotoSection(en.view.container, 'config.group.network')
     // 说明的主语必须是代理：原文把站点写成被填对象，会教用户往代理框里填站点 URL。
     expect(screen.getByText(/enter the proxy here explicitly/)).toBeTruthy()
-    expect(unit(en.view.container, 'searchParallel')).toBe('source')
-    expect(unit(en.view.container, 'cacheMaxBytes')).toBe('byte')
     // 中文同字：量词不随数值变形
     cleanup()
-    const zh = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 1, cacheMaxBytes: 1 } }))
+    const zh = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 1 } }))
     expect(unit(zh.view.container, 'searchParallel')).toBe('个源')
   })
 })
@@ -518,8 +570,9 @@ describe('接入层读听书缺省', { timeout: SLOW_PAGE }, () => {
 
   it('配置页保存后的有效值也推进播放层：下一次起播不必等面板重载', async () => {
     resetTtsPlayerForTests()
-    await mountConfigPage(fakeRemoteSettings({ value: { ttsDefaultRate: 1.6 } }))
+    const { view } = await mountConfigPage(fakeRemoteSettings({ value: { ttsDefaultRate: 1.6 } }))
     expect(ttsPlayer.get().rate, '页面读到的有效值先落一次').toBe(1.6)
+    gotoSection(view.container, 'config.group.tts')
     fireEvent.change(screen.getByLabelText('默认语速'), { target: { value: '2' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     // 保存回包带新的有效值：播放层当场拿到，不靠接入时那一发快照
@@ -542,11 +595,12 @@ describe('接入层读听书缺省', { timeout: SLOW_PAGE }, () => {
       apply(ctx as never, partialSynced)
       const reg = registration(h)
       const props = (reg.options.inject as () => Record<string, unknown>)()
-      render(createElement(reg.component as never, props))
+      const view = render(createElement(reg.component as never, props))
       await waitFor(() => expect(screen.queryByText('加载中…')).toBeNull())
       expect(ttsPlayer.get()).toMatchObject({ engineId: BROWSER_TTS_ENGINE_ID, rate: 1.2 })
 
       // 配置页保存默认语速为 1.9
+      gotoSection(view.container, 'config.group.tts')
       fireEvent.change(screen.getByLabelText('默认语速'), { target: { value: '1.9' } })
       fireEvent.click(screen.getByRole('button', { name: '保存' }))
       await waitFor(() => expect(ttsPlayer.get().rate).toBe(1.9), { timeout: 5_000 })
@@ -587,9 +641,10 @@ describe('接入层读听书缺省', { timeout: SLOW_PAGE }, () => {
       apply(ctx as never)
       const reg = registration(h)
       const props = (reg.options.inject as () => Record<string, unknown>)()
-      render(createElement(reg.component as never, props))
+      const view = render(createElement(reg.component as never, props))
       await waitFor(() => expect(screen.queryByText('加载中…')).toBeNull())
 
+      gotoSection(view.container, 'config.group.tts')
       fireEvent.change(screen.getByLabelText('默认语速'), { target: { value: '2.2' } })
       fireEvent.click(screen.getByRole('button', { name: '保存' }))
       await waitFor(() => expect(ttsPlayer.get().rate).toBe(2.2), { timeout: 5_000 })
@@ -639,15 +694,47 @@ function rowNames(container: HTMLElement): string[] {
     .map((row) => row.getAttribute('data-novel-cfg-row') ?? '')
 }
 
-describe('配置页的筛选 / 分区 / 折叠', { timeout: SLOW_PAGE }, () => {
-  it('搜索按名称与字段键命中：只剩命中行，其它分区整组消失', async () => {
+describe('配置页的导航 / 搜索 / 仅看已改', { timeout: SLOW_PAGE }, () => {
+  it('导航切页：一次只放当前页的行，导航项报字段数', async () => {
     const { view } = await mountConfigPage()
-    const box = screen.getByRole('combobox')
+    // 缺省落在第一个分区
+    expect(rowNames(view.container)).toEqual(['searchTimeoutMs', 'searchParallel'])
+    gotoSection(view.container, 'config.group.storage')
+    expect(rowNames(view.container)).toEqual(['cacheMaxBytes', 'localImportMaxBytes'])
+    // 别的页的字段不在这屏里
+    expect(within(view.container).queryByLabelText('单源搜索超时')).toBeNull()
+    const nav = must(view.container.querySelector('[data-novel-cfg-nav="config.group.storage"]'), '存储上限导航项')
+    expect(nav.getAttribute('aria-current')).toBe('true')
+    expect(nav.textContent).toContain('2')
+  })
+
+  it('子页挂在听书下面：章节导演与引擎管理各占一页，不挤进听书那一屏', async () => {
+    const { view } = await mountConfigPage()
+    const children = [...view.container.querySelectorAll('.novel-cfg-navitem.is-child')]
+    expect(children.map((item) => item.getAttribute('data-novel-cfg-nav')))
+      .toEqual(['config.group.ttsDirector', 'config.engines'])
+    // 听书页只有五个标量；章节导演的三格在它自己的页里
+    gotoSection(view.container, 'config.group.tts')
+    expect(rowNames(view.container)).toHaveLength(5)
+    gotoSection(view.container, 'config.group.ttsDirector')
+    expect(rowNames(view.container)).toEqual([
+      'ttsDirectorEnabled', 'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments',
+    ])
+  })
+
+  it('搜索按名称与字段键命中：跨分区列命中项，导航改报命中数', async () => {
+    const { view } = await mountConfigPage()
+    const box = filterBox(view.container)
     fireEvent.change(box, { target: { value: '预取' } })
     expect(rowNames(view.container)).toEqual(['ttsPrefetchParagraphs'])
-    // 空组整组消失：留一个空标题等于告诉用户「这一区什么都没有」
-    expect(view.container.querySelectorAll('[data-novel-cfg-group]')).toHaveLength(1)
-    expect(screen.queryByText('存储上限')).toBeNull()
+    // 命中项按分区分组，没命中的分区整组不出现（留一个空标题等于告诉用户「这一区什么都没有」）
+    expect(view.container.querySelectorAll('.novel-cfg-main [data-novel-cfg-group]')).toHaveLength(1)
+    expect(view.container.querySelector('.novel-cfg-main [data-novel-cfg-group="config.group.storage"]')).toBeNull()
+    // 导航仍列全部分区，但此刻报的是命中数
+    const tts = must(view.container.querySelector('[data-novel-cfg-nav="config.group.tts"]'), '听书导航项')
+    expect(tts.textContent).toContain('1')
+    expect(must(view.container.querySelector('[data-novel-cfg-nav="config.group.storage"]'), '存储上限导航项')
+      .textContent).toContain('0')
 
     // 键名也进匹配面：配置表 / 日志里拿到的是键名，不是显示名
     fireEvent.change(box, { target: { value: 'ttsDefaultRate' } })
@@ -663,78 +750,54 @@ describe('配置页的筛选 / 分区 / 折叠', { timeout: SLOW_PAGE }, () => {
     expect(only.getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(only)
     expect(only.getAttribute('aria-pressed')).toBe('false')
-    expect(rowNames(view.container)).toContain('cacheMaxBytes')
+    expect(rowNames(view.container)).toEqual(['searchTimeoutMs', 'searchParallel'])
   })
 
-  it('分区下拉选「网络」：只剩 proxyUrl 一行', async () => {
+  it('导航圆点报未保存：改动落在哪个分区一眼可见', async () => {
     const { view } = await mountConfigPage()
-    fireEvent.click(screen.getByRole('button', { name: '按分区筛选' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: /网络/ }))
-    expect(rowNames(view.container)).toEqual(['proxyUrl'])
+    expect(view.container.querySelector('.novel-cfg-navdot')).toBeNull()
+    fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
+    const dot = must(
+      view.container.querySelector('[data-novel-cfg-nav="config.group.search"] .novel-cfg-navdot'),
+      '搜索分区的未保存圆点',
+    )
+    expect(dot.getAttribute('aria-label')).toBe('已改 1 项')
+    expect(view.container.querySelector('[data-novel-cfg-nav="config.group.storage"] .novel-cfg-navdot')).toBeNull()
   })
 
-  it('回车跳到命中行：聚焦那一格，并撤下分区与仅看已改', async () => {
+  it('回车跳到第一条命中：切到它所属的那一页并聚焦那一格', async () => {
     // jsdom 没实现 scrollIntoView：显式 stub，别让「跳转」在无事发生的环境里蒙混过关
     const scroll = vi.fn()
     Object.defineProperty(window.HTMLElement.prototype, 'scrollIntoView', {
       value: scroll, configurable: true,
     })
     const { view } = await mountConfigPage()
-    fireEvent.change(screen.getByLabelText('单源搜索超时'), { target: { value: '20000' } })
-    fireEvent.click(screen.getByRole('button', { name: '仅看已改' }))
-    // 分区切到目标所属的组：跳转后要复位成「全部」，否则下一次跳转还会被旧分区挡住
-    const sectionButton = screen.getByRole('button', { name: '按分区筛选' })
-    fireEvent.click(sectionButton)
-    fireEvent.click(screen.getByRole('menuitem', { name: /搜索/ }))
-    const box = screen.getByRole('combobox')
-    fireEvent.change(box, { target: { value: '单源' } })
-
+    const box = filterBox(view.container)
+    fireEvent.change(box, { target: { value: '单批片段' } })
     fireEvent.keyDown(box, { key: 'Enter' })
-    await waitFor(() => expect(document.activeElement?.id).toBe('novel-config-searchTimeoutMs'))
+    await waitFor(() => expect(document.activeElement?.id).toBe('novel-config-ttsDirectorMaxFragments'))
     expect(scroll).toHaveBeenCalled()
-    // 筛选与分区都复位了：仅看已改撤下、分区回到全部
-    expect(screen.getByRole('button', { name: '仅看已改' }).getAttribute('aria-pressed')).toBe('false')
-    expect(sectionButton.textContent).toContain('全部')
-    // 清掉搜索词：此刻没有任何筛选，全部字段行应当都在（复位不是只改了按钮上的字）
-    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
-    await waitFor(() => expect(rowNames(view.container)).toHaveLength(12))
+    // 搜索词撤下：落在章节导演那一页（三格）
+    expect(box.value).toBe('')
+    expect(rowNames(view.container)).toHaveLength(3)
+    expect(must(view.container.querySelector('[data-novel-cfg-nav="config.group.ttsDirector"]'), '章节导演导航项')
+      .getAttribute('aria-current')).toBe('true')
   })
 
-  it('折叠一组：字段行消失、aria-expanded 转 false；搜索期间强制展开', async () => {
+  it('Esc 清空搜索词，回到当前分区的完整一屏', async () => {
     const { view } = await mountConfigPage()
-    const group = must(
-      view.container.querySelector<HTMLElement>('[data-novel-cfg-group="config.group.search"]'),
-      '搜索组',
-    )
-    const head = within(group).getByRole('button', { name: '搜索' })
-    expect(head.getAttribute('aria-expanded')).toBe('true')
-    fireEvent.click(head)
-    expect(head.getAttribute('aria-expanded')).toBe('false')
-    expect(within(view.container).queryByLabelText('单源搜索超时')).toBeNull()
-    // 筛选期间一律展开：收起的组里藏着命中行等于把结果又藏起来
-    fireEvent.change(screen.getByRole('combobox'), { target: { value: '单源' } })
-    expect(screen.getByLabelText('单源搜索超时')).toBeTruthy()
+    const box = filterBox(view.container)
+    fireEvent.change(box, { target: { value: '语速' } })
+    expect(rowNames(view.container)).toEqual(['ttsDefaultRate'])
+    fireEvent.keyDown(box, { key: 'Escape' })
+    expect(box.value).toBe('')
+    expect(rowNames(view.container)).toEqual(['searchTimeoutMs', 'searchParallel'])
   })
 })
 
 describe('配置页的快捷键与离开提示', { timeout: SLOW_PAGE }, () => {
-  it('搜索框是标准 combobox：展开态、受控弹出层与键盘高亮项都有标记', async () => {
-    await mountConfigPage()
-    const box = screen.getByRole('combobox')
-    expect(box.getAttribute('aria-expanded')).toBe('false')
-    const listId = box.getAttribute('aria-controls')
-    expect(listId).toBeTruthy()
-    fireEvent.change(box, { target: { value: '语速' } })
-    expect(box.getAttribute('aria-expanded')).toBe('true')
-    const list = screen.getByRole('listbox')
-    expect(list.id).toBe(listId)
-    const active = box.getAttribute('aria-activedescendant')
-    expect(active).toBeTruthy()
-    expect(screen.getByRole('option', { name: /默认语速/ }).id).toBe(active)
-  })
-
   it('⌘/Ctrl+K：焦点在卡内才接管，卡外不抢宿主的同名命令', async () => {
-    await mountConfigPage()
+    const { view } = await mountConfigPage()
     const outside = document.createElement('button')
     outside.textContent = 'host'
     document.body.appendChild(outside)
@@ -746,7 +809,7 @@ describe('配置页的快捷键与离开提示', { timeout: SLOW_PAGE }, () => {
 
     screen.getByLabelText('搜索并发源数').focus()
     expect(fireEvent.keyDown(document, { key: 'k', ctrlKey: true })).toBe(false)
-    expect(document.activeElement).toBe(screen.getByRole('combobox'))
+    expect(document.activeElement).toBe(filterBox(view.container))
   })
 
   it('⌘/Ctrl+S：条件不满足也先拦浏览器默认，只有合法且脏才真保存', async () => {

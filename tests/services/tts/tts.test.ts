@@ -5,6 +5,7 @@ import { buffer } from 'node:stream/consumers'
 import { FetchError } from '../../../src/services/http/errors.js'
 import type { FetchedPage, FetchInit, Fetcher } from '../../../src/services/http/fetcher.js'
 import { UnsupportedRuleError } from '../../../src/engine/errors.js'
+import { setLogSink } from '../../../src/services/http/log.js'
 import { TtsAudioCache } from '../../../src/services/tts/tts-cache.js'
 import { TtsEngineRegistry } from '../../../src/services/tts/tts-engines.js'
 import { TtsSynthesisError } from '../../../src/services/http/errors.js'
@@ -104,6 +105,12 @@ describe('TtsService 合成与缓存', () => {
     expect(res.mediaType).toBe('audio/mpeg')
     expect(res.bytes).toBe(WAV.length)
     expect(await buffer(res.stream)).toEqual(WAV)
+
+    // 整章导出要一次性拿全字节（拼接不能边读边拼）：readAudio 与 openAudio 同一份缓存
+    const whole = await svc.readAudio(first.key)
+    expect(whole?.mediaType).toBe('audio/mpeg')
+    expect(whole?.bytes).toEqual(WAV)
+    expect(await svc.readAudio('0'.repeat(32))).toBeNull()
   })
 
   it('百度口：换 rate 是另一段请求（spd 是键材料，只收 1–7 整数档）', async () => {
@@ -545,6 +552,236 @@ describe('TtsService 合成与缓存', () => {
   })
 })
 
+describe('不变量 7：单片降级半径（自定义音色/指令被拒 → 剥参切旁白重试恰好一次）', () => {
+  interface ScriptedSpeech {
+    speech: NormalizedSpeechSynthesis
+    calls: Array<{ text: string; voice?: string; instruction?: string; rate?: number; voiceDesignPrompt?: string }>
+  }
+
+  function scriptedSpeech(
+    onCall: (
+      request: { text: string; voice?: string; instruction?: string; rate?: number; voiceDesignPrompt?: string },
+      index: number,
+    ) => Promise<{ data: Buffer; contentType?: string; appliedRate: number }>,
+  ): ScriptedSpeech {
+    const calls: ScriptedSpeech['calls'] = []
+    const speech: NormalizedSpeechSynthesis = {
+      ready: true,
+      async synthesize(req) {
+        calls.push(req)
+        return onCall(req, calls.length)
+      },
+    }
+    return { speech, calls }
+  }
+
+  const degradedRequest = {
+    engineId: 'cordis:speechSynthesis',
+    text: '“别走。”',
+    rate: 1,
+    voice: 'character-v',
+    instruction: '压低声音，带一点恳求',
+    fallbackVoice: 'narrator-v',
+    speakerId: 'ch1:林三',
+  }
+
+  it('首次被 400 拒收 → 服务内剥 instruction、切 fallbackVoice 重试成功，回执带 degraded', async () => {
+    const warnings: string[] = []
+    setLogSink({
+      info: () => undefined,
+      warn: (...args: unknown[]) => { warnings.push(args.map(String).join(' ')) },
+      error: () => undefined,
+    })
+    try {
+      const scripted = scriptedSpeech(async (_request, index) => {
+        if (index === 1) throw new Error('HTTP 400: external-option-unsupported (voice / speechInstruction)')
+        return { data: Buffer.from([9, 9]), contentType: 'audio/mpeg', appliedRate: 1 }
+      })
+      const { svc } = await setup({
+        fetcher: mockFetcher(() => pageOf(WAV, 'audio/mpeg')).fetcher,
+        speechSynthesis: () => scripted.speech,
+      })
+
+      const receipt = await svc.synthesize(degradedRequest)
+      expect(receipt.key).toMatch(/^[0-9a-f]{32}$/)
+      expect(receipt.degraded?.reason).toContain('400')
+      expect(receipt.degraded).toMatchObject({
+        fellBackToNarrator: true,
+        usedVoice: 'narrator-v',
+      })
+      expect(scripted.calls, '恰好重试一次').toHaveLength(2)
+      expect(scripted.calls[1]).toEqual({
+        text: '“别走。”', voice: 'narrator-v', rate: 1,
+      })
+      expect(warnings.some((line) => line.includes('降级') && line.includes('ch1:林三'))).toBe(true)
+    } finally {
+      setLogSink(console)
+    }
+  })
+
+  it('降级产物重听仍带黄标：剥参字节的侧车记住 degraded，重试命中不再打上游', async () => {
+    const scripted = scriptedSpeech(async (request) => {
+      if (request.instruction !== undefined || request.voice === 'character-v') {
+        throw new Error('HTTP 400: external-option-unsupported (voice / speechInstruction)')
+      }
+      return { data: Buffer.from([9, 9]), contentType: 'audio/mpeg', appliedRate: 1 }
+    })
+    const { svc } = await setup({
+      fetcher: mockFetcher(() => pageOf(WAV, 'audio/mpeg')).fetcher,
+      speechSynthesis: () => scripted.speech,
+    })
+
+    const first = await svc.synthesize(degradedRequest)
+    expect(first.degraded?.fellBackToNarrator).toBe(true)
+
+    const second = await svc.synthesize(degradedRequest)
+    expect(second.key).toBe(first.key)
+    expect(second.degraded, '重听命中缓存也要带黄标').toMatchObject({
+      fellBackToNarrator: true,
+      usedVoice: 'narrator-v',
+    })
+    // 第 2 次角色请求仍被拒，但剥参重试命中缓存：上游只见过两次失败 + 第一次重试成功
+    expect(scripted.calls).toHaveLength(3)
+  })
+
+  it('只有指令没有自定义音色：重试只剥 instruction，不凭空改旁白音色', async () => {
+    const scripted = scriptedSpeech(async (request, index) => {
+      if (index === 1) throw new Error('HTTP 422: speechInstruction not supported')
+      expect(request.voice).toBe('narrator-v')
+      return { data: Buffer.from([1]), contentType: 'audio/wav', appliedRate: 1 }
+    })
+    const { svc } = await setup({
+      fetcher: mockFetcher(() => pageOf(WAV, 'audio/mpeg')).fetcher,
+      speechSynthesis: () => scripted.speech,
+    })
+    const receipt = await svc.synthesize({
+      engineId: 'cordis:speechSynthesis', text: '一段', rate: 1,
+      voice: 'narrator-v', instruction: '开心', fallbackVoice: 'narrator-v',
+    })
+    expect(receipt.degraded?.fellBackToNarrator).toBe(true)
+    expect(scripted.calls).toHaveLength(2)
+    expect(scripted.calls[1]).toEqual({ text: '一段', voice: 'narrator-v', rate: 1 })
+  })
+
+  it('未选旁白音色时角色音色被拒：剥掉角色 voice 按引擎缺省音色重试一次', async () => {
+    const scripted = scriptedSpeech(async (request, index) => {
+      if (index === 1) throw new Error('HTTP 400: invalid voice')
+      expect(request.voice, '角色 voice 必须剥掉，不能拿同一个参数再撞一次').toBeUndefined()
+      return { data: Buffer.from([1]), contentType: 'audio/wav', appliedRate: 1 }
+    })
+    const { svc } = await setup({
+      fetcher: mockFetcher(() => pageOf(WAV, 'audio/mpeg')).fetcher,
+      speechSynthesis: () => scripted.speech,
+    })
+    const receipt = await svc.synthesize({
+      engineId: 'cordis:speechSynthesis', text: '“别走。”', rate: 1,
+      voice: 'character-v', speakerId: 'ch1:林三',
+    })
+    expect(receipt.degraded?.fellBackToNarrator).toBe(true)
+    expect(scripted.calls).toHaveLength(2)
+    expect(scripted.calls[1]).toEqual({ text: '“别走。”', rate: 1 })
+  })
+
+  it('5xx 是整源不可用，不冒充参数拒收：一次都不重试', async () => {
+    const scripted = scriptedSpeech(async () => {
+      throw new Error('HTTP 503: voice service unavailable')
+    })
+    const { svc } = await setup({
+      fetcher: mockFetcher(() => pageOf(WAV, 'audio/mpeg')).fetcher,
+      speechSynthesis: () => scripted.speech,
+    })
+    await expect(svc.synthesize({
+      engineId: 'cordis:speechSynthesis', text: '“别走。”', rate: 1,
+      voice: 'character-v', speakerId: 'ch1:林三',
+    })).rejects.toMatchObject({ code: 'TTS_UPSTREAM' })
+    expect(scripted.calls, '整源不可用不该白打一次降级重试').toHaveLength(1)
+  })
+
+  it('VoiceDesign 提示词被拒：剥提示词并按旁白音色重试（导出也守不变量 7）', async () => {
+    const scripted = scriptedSpeech(async (request, index) => {
+      if (index === 1) throw new Error('HTTP 400: voiceDesignPrompt not supported')
+      expect(request.voiceDesignPrompt).toBeUndefined()
+      expect(request.voice).toBe('narrator-v')
+      return { data: Buffer.from([1]), contentType: 'audio/wav', appliedRate: 1 }
+    })
+    const { svc } = await setup({
+      fetcher: mockFetcher(() => pageOf(WAV, 'audio/mpeg')).fetcher,
+      speechSynthesis: () => scripted.speech,
+    })
+    const receipt = await svc.synthesize({
+      engineId: 'cordis:speechSynthesis', text: '一段', rate: 1,
+      voiceDesignPrompt: 'A deep male voice for a leading character',
+      fallbackVoice: 'narrator-v',
+    })
+    expect(receipt.degraded?.fellBackToNarrator).toBe(true)
+    expect(scripted.calls).toHaveLength(2)
+    expect(scripted.calls[1]?.voiceDesignPrompt).toBeUndefined()
+  })
+
+  it('连旁白兜底也失败 → 抛兜底失败进入正常错误计数（只重试一次，不无限降级）', async () => {
+    const scripted = scriptedSpeech(async (_request, index) => {
+      throw new Error(index === 1 ? 'HTTP 400: invalid voice' : 'HTTP 500: narrator upstream down')
+    })
+    const { svc } = await setup({
+      fetcher: mockFetcher(() => pageOf(WAV, 'audio/mpeg')).fetcher,
+      speechSynthesis: () => scripted.speech,
+    })
+    const err = await rejectionOf(() => svc.synthesize(degradedRequest))
+    expect(err.code).toBe('TTS_UPSTREAM')
+    expect(err.message).toContain('narrator upstream down')
+    expect(scripted.calls).toHaveLength(2)
+  })
+
+  it('鉴权 / 额度 / 5xx 不是单片参数问题：不降级、不剥旁白', async () => {
+    for (const message of ['HTTP 401: unauthorized', 'HTTP 429: quota exceeded', 'HTTP 500: upstream exploded']) {
+      const scripted = scriptedSpeech(async () => { throw new Error(message) })
+      const { svc } = await setup({
+        fetcher: mockFetcher(() => pageOf(WAV, 'audio/mpeg')).fetcher,
+        speechSynthesis: () => scripted.speech,
+      })
+      await rejectionOf(() => svc.synthesize(degradedRequest))
+      expect(scripted.calls, message).toHaveLength(1)
+    }
+  })
+
+  it('取消不是降级：取消后不重试，原样交回取消理由', async () => {
+    const reason = new Error('这一段不要了')
+    const gate: { release: (() => void) | null } = { release: null }
+    const scripted = scriptedSpeech(async (_request, index) => {
+      expect(index).toBe(1)
+      return new Promise((_resolve, reject) => {
+        gate.release = () => { reject(reason) }
+      })
+    })
+    const { svc } = await setup({
+      fetcher: mockFetcher(() => pageOf(WAV, 'audio/mpeg')).fetcher,
+      speechSynthesis: () => scripted.speech,
+    })
+    const caller = new AbortController()
+    const pending = svc.synthesize(degradedRequest, { signal: caller.signal })
+    await vi.waitFor(() => { expect(gate.release).not.toBeNull() })
+    caller.abort(reason)
+    const release = gate.release
+    if (release === null) throw new Error('取消闸未就绪')
+    release()
+    await expect(pending).rejects.toBe(reason)
+    expect(scripted.calls).toHaveLength(1)
+  })
+
+  it('没有可剥离的前提（无 instruction 且音色就是旁白）→ 首次失败不重试', async () => {
+    const scripted = scriptedSpeech(async () => { throw new Error('HTTP 400: invalid voice') })
+    const { svc } = await setup({
+      fetcher: mockFetcher(() => pageOf(WAV, 'audio/mpeg')).fetcher,
+      speechSynthesis: () => scripted.speech,
+    })
+    await rejectionOf(() => svc.synthesize({
+      engineId: 'cordis:speechSynthesis', text: '一段', rate: 1,
+      voice: 'narrator-v', fallbackVoice: 'narrator-v',
+    }))
+    expect(scripted.calls).toHaveLength(1)
+  })
+})
+
 describe('TtsService sources()', () => {
   it('内置 + 浏览器直出 + 注册表引擎；cordis 缺席不列', async () => {
     const { engines, svc } = await setup({ fetcher: mockFetcher(() => pageOf(WAV, 'audio/wav')).fetcher })
@@ -553,9 +790,49 @@ describe('TtsService sources()', () => {
     // 展示名只属于订阅数据：http 行带订阅名；插件自有源（内置/浏览器）不带 name（归 client 文案）。
     // 内置行也不带 voices：端点不读音色（见 `BUILTIN_TTS_ENGINES` 的实测注），界面因此不渲染音色行。
     expect(sources).toStrictEqual([
-      { id: 'builtin:baidu', kind: 'builtin' },
-      { id: 'browser:local', kind: 'browser' },
-      { id: 'http:1', name: '甲', kind: 'http' },
+      {
+        id: 'builtin:baidu',
+        kind: 'builtin',
+        // 内置百度：单缺省音色、无指令/标签/语速/音色设计位（`profileOf` 的唯一判据）
+        profile: {
+          tier: 'T0',
+          voiceCountSameLang: 1,
+          instructionKind: 'none',
+          hasAudioTags: false,
+          hasServerRate: false,
+          hasVoiceDesign: false,
+          profileFingerprint: '867e431003a8bfb1',
+        },
+      },
+      {
+        id: 'browser:local',
+        kind: 'browser',
+        // 浏览器直出固定 T0；清单这层拿不到系统语音表，故同语种计数是 0（分档不依赖它）
+        profile: {
+          tier: 'T0',
+          voiceCountSameLang: 0,
+          instructionKind: 'none',
+          hasAudioTags: false,
+          hasServerRate: false,
+          hasVoiceDesign: false,
+          profileFingerprint: '02a2fc08b0245eea',
+        },
+      },
+      {
+        id: 'http:1',
+        name: '甲',
+        kind: 'http',
+        // 订阅没声明音色、URL 不消费 speakVoice/speakSpeed → T0
+        profile: {
+          tier: 'T0',
+          voiceCountSameLang: 0,
+          instructionKind: 'none',
+          hasAudioTags: false,
+          hasServerRate: false,
+          hasVoiceDesign: false,
+          profileFingerprint: '02a2fc08b0245eea',
+        },
+      },
     ])
     expect(sources.filter((s) => s.kind !== 'http').every((s) => !('name' in s))).toBe(true)
   })
@@ -596,5 +873,35 @@ describe('TtsService sources()', () => {
     expect(svc.sources().some((s) => s.kind === 'cordis')).toBe(false)
     const err = await rejectionOf(() => svc.synthesize({ engineId: 'cordis:speechSynthesis', text: '另一段', rate: 1 }))
     expect(err.code).toBe('TTS_ENGINE_MISSING')
+  })
+
+  it('缓存保护跟随音频读取：synthesize 不 pin，openAudio 读期间 pin、流结束即释放', async () => {
+    const dir = await makeTempDir('novel-tts-pin-')
+    const cache = new TtsAudioCache(path.join(dir, 'cache', 'tts'), 10_000_000)
+    let released = 0
+    const originalPin = cache.pin.bind(cache)
+    const pinSpy = vi.spyOn(cache, 'pin').mockImplementation((key: string) => {
+      const release = originalPin(key)
+      return () => { release(); released += 1 }
+    })
+    const engines = trackService(await TtsEngineRegistry.load(dir))
+    const svc = new TtsService({
+      cache,
+      engines,
+      fetcher: mockFetcher(() => pageOf(WAV, 'audio/mpeg')).fetcher,
+      jsTimeoutMs: 2_000,
+      speechSynthesis: () => undefined,
+    })
+
+    const first = await svc.synthesize({ engineId: 'builtin:baidu', text: '保活片段', rate: 1 })
+    const second = await svc.synthesize({ engineId: 'builtin:baidu', text: '保活片段', rate: 1 })
+    expect(second.key).toBe(first.key)
+    expect(pinSpy, '合成（含命中）不自己 pin：否则每次命中续期 TTL，淘汰永远轮不到它').not.toHaveBeenCalled()
+
+    const resource = must(await svc.openAudio(second.key), '音频读口')
+    expect(pinSpy, '读取期间 pin 住这一条').toHaveBeenCalledTimes(1)
+    expect(released, '流未结束前不释放').toBe(0)
+    for await (const chunk of resource.stream) void chunk
+    expect(released, '流结束（end/close）即释放').toBe(1)
   })
 })

@@ -1,12 +1,18 @@
 import { Readable } from 'node:stream'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AddBookInput } from '../../../src/services/local/shelf.js'
 import { LocalNotMountedError } from '../../../src/services/http/errors.js'
 import { LocalLifecycle } from '../../../src/services/local/local-lifecycle.js'
 import type { LocalLifecycleCopies, LocalLifecycleShelf } from '../../../src/services/local/local-lifecycle.js'
 import type { LocalImportResult, LocalResource } from '../../../src/services/local/localbooks.js'
-import type { ChapterContent, LocalImportWarning, ShelfBook, ShelfMetaField, ShelfMetaPatch } from '../../../src/shared/wire.js'
 import { LOCAL_SOURCE_ID } from '../../../src/shared/wire.js'
+import type { ChapterContent, LocalImportWarning, ShelfBook, ShelfMetaField, ShelfMetaPatch } from '../../../src/shared/wire.js'
+import { BookGraphStore, storageKeyOf } from '../../../src/services/tts/graph/book-graph-store.js'
+import { identityOf } from '../../../src/services/tts/book-identity.js'
+import { ReadingService } from '../../../src/services/reading/reading.js'
+import { makeTempDir, trackService } from '../../temp-dir.js'
 import { must } from '../../support/fixture.js'
 
 /**
@@ -243,6 +249,149 @@ describe('LocalLifecycle · 三个删入口共用「先副本、失败则架位�
     const offShelf = 'local:dddddddd-dddd-4ddd-8ddd-dddddddddddd'
     expect(await lifecycle.removeLocalBook(offShelf)).toEqual({ removed: true })
     expect(removed).toEqual([offShelf])
+  })
+})
+
+describe('LocalLifecycle · 删书后的连带清理钩子', () => {
+  it('三个删入口都把「被删条目 + 剩余书架」交给 onBooksRemoved', async () => {
+    const shelf = new FakeShelf()
+    const localA = localRow('local:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    const onlineB: ShelfBook = {
+      sourceId: 's1', bookKey: 'https://s.com/book/1', title: '在线书', addedAt: 1,
+      progress: { chapterIndex: 0, offsetRatio: 0, updatedAt: 1 },
+    }
+    shelf.books = [localA, onlineB]
+    const calls: Array<{ removed: readonly ShelfBook[]; remaining: readonly ShelfBook[] }> = []
+    const lifecycle = new LocalLifecycle({
+      copies: makeCopies().copies,
+      shelf,
+      onBooksRemoved: async (removed, remaining) => {
+        calls.push({ removed, remaining })
+      },
+    })
+
+    expect(await lifecycle.removeBook(localA.bookKey)).toEqual({ removed: true })
+    expect(calls[0]?.removed.map((b) => b.bookKey)).toEqual([localA.bookKey])
+    expect(calls[0]?.remaining.map((b) => b.bookKey)).toEqual([onlineB.bookKey])
+
+    expect(await lifecycle.removeBooks([onlineB.bookKey])).toEqual({ removed: 1 })
+    expect(calls[1]?.removed.map((b) => b.bookKey)).toEqual([onlineB.bookKey])
+    expect(calls[1]?.remaining).toEqual([])
+
+    // 本地删：点名磁盘上的书，架位在就一并移走并通知
+    const localC = localRow('local:cccccccc-cccc-4ccc-8ccc-cccccccccccc')
+    shelf.books = [localC]
+    expect(await lifecycle.removeLocalBook(localC.bookKey)).toEqual({ removed: true })
+    expect(calls[2]?.removed.map((b) => b.bookKey)).toEqual([localC.bookKey])
+    expect(calls[2]?.remaining).toEqual([])
+  })
+
+  it('钩子失败只留痕：删书本身照常完成（磁盘清理不该把书架回滚）', async () => {
+    const shelf = new FakeShelf()
+    const row = localRow('local:dddddddd-dddd-4ddd-8ddd-dddddddddddd')
+    shelf.books = [row]
+    const lifecycle = new LocalLifecycle({
+      copies: makeCopies().copies,
+      shelf,
+      onBooksRemoved: async () => { throw new Error('模拟清理失败') },
+    })
+    expect(await lifecycle.removeBook(row.bookKey)).toEqual({ removed: true })
+    expect(shelf.list()).toEqual([])
+  })
+})
+
+/** 在数据根写一张图谱 + 一份章计划文件：删书钩子的「连带删」以这两个路径为证据。 */
+async function seedTtsStorage(
+  dir: string, identity: ReturnType<typeof identityOf>, bookKey: string,
+): Promise<{ storageKey: string; graphFile: string; planDir: string; planFile: string }> {
+  const storageKey = storageKeyOf(identity, bookKey)
+  const store = new BookGraphStore(dir)
+  await store.loadOrCreate(identity, bookKey)
+  await store.recordChapterEntities(storageKey, [{
+    entityId: 'global:苏晴', displayName: '苏晴', aliases: ['苏晴'], namespace: 'global',
+    mentionCount: 3, dialogueCount: 2, genderScore: 1, ageHint: 'adult',
+  }])
+  const graphFile = path.join(dir, 'tts-graph', `${storageKey}.json`)
+  const planDir = path.join(dir, 'tts-plans', storageKey)
+  const planFile = path.join(planDir, 'plan-1.json')
+  await fs.mkdir(planDir, { recursive: true })
+  await fs.writeFile(planFile, '{}', 'utf8')
+  return { storageKey, graphFile, planDir, planFile }
+}
+
+const exists = async (file: string): Promise<boolean> => fs.access(file).then(() => true, () => false)
+
+describe('删书最后引用：多源同书删 1 条留共享图谱，删最后 1 条连带清 tts-graph 与 tts-plans', () => {
+  /** 两个来源的同名同作者书：identityKey 相同、bookKey 不同。 */
+  async function shelfWithTwoSources(svc: ReadingService): Promise<{ first: string; second: string }> {
+    const first = 'https://a.example/book/1'
+    const second = 'https://b.example/book/1'
+    svc.shelfAdd(first, { sourceId: 'source-a', title: '共享之书', author: '某作者' })
+    svc.shelfAdd(second, { sourceId: 'source-b', title: '共享之书', author: '某作者' })
+    return { first, second }
+  }
+
+  it('单删第一条：图谱与计划原地保留；单删最后一条：两棵目录一并清掉', async () => {
+    const dir = await makeTempDir('novel-last-ref-')
+    const svc = trackService(await ReadingService.create({ dir }))
+    const { first, second } = await shelfWithTwoSources(svc)
+    const seeded = await seedTtsStorage(dir, identityOf('共享之书', '某作者'), first)
+
+    expect(await svc.removeBook(first)).toEqual({ removed: true })
+    expect(await exists(seeded.graphFile), '另一来源还在架：共享图谱必须保留').toBe(true)
+    expect(await exists(seeded.planFile), '计划缓存同根：也必须保留').toBe(true)
+
+    expect(await svc.removeBook(second)).toEqual({ removed: true })
+    expect(await exists(seeded.graphFile), '书架已无引用：图谱连删').toBe(false)
+    expect(await exists(seeded.planDir), '书架已无引用：计划目录连删').toBe(false)
+    await svc.flush()
+  })
+
+  it('批量删同样按「删完之后的剩余书架」判：还剩一条就留，删到最后才清', async () => {
+    const dir = await makeTempDir('novel-last-ref-')
+    const svc = trackService(await ReadingService.create({ dir }))
+    const { first, second } = await shelfWithTwoSources(svc)
+    const seeded = await seedTtsStorage(dir, identityOf('共享之书', '某作者'), first)
+
+    expect(await svc.removeBooks([first])).toEqual({ removed: 1 })
+    expect(await exists(seeded.graphFile)).toBe(true)
+    expect(await svc.removeBooks([second])).toEqual({ removed: 1 })
+    expect(await exists(seeded.graphFile)).toBe(false)
+    expect(await exists(seeded.planDir)).toBe(false)
+    await svc.flush()
+  })
+
+  it('本地删 bookKey 也走同一判据：引用清零才清图谱', async () => {
+    const dir = await makeTempDir('novel-last-ref-')
+    const svc = trackService(await ReadingService.create({ dir }))
+    const localKey = 'local:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+    svc.shelfAdd(localKey, { sourceId: LOCAL_SOURCE_ID, title: '共享之书', author: '某作者' })
+    const seeded = await seedTtsStorage(dir, identityOf('共享之书', '某作者'), localKey)
+
+    expect(await svc.removeLocalBook(localKey)).toEqual({ removed: true })
+    expect(await exists(seeded.graphFile)).toBe(false)
+    await svc.flush()
+  })
+
+  it('弱身份同书不同源：各自 book-<hash> 建账，删一本不碰另一本的图', async () => {
+    const dir = await makeTempDir('novel-last-ref-')
+    const svc = trackService(await ReadingService.create({ dir }))
+    const first = 'https://a.example/book/weak'
+    const second = 'https://b.example/book/weak'
+    svc.shelfAdd(first, { sourceId: 'source-a', title: '无主之书', author: '佚名' })
+    svc.shelfAdd(second, { sourceId: 'source-b', title: '无主之书', author: '佚名' })
+    const weak = identityOf('无主之书', '佚名')
+    const firstKey = storageKeyOf(weak, first)
+    const secondKey = storageKeyOf(weak, second)
+    expect(firstKey).not.toBe(secondKey)
+    const seeded = await seedTtsStorage(dir, weak, first)
+    const other = await seedTtsStorage(dir, weak, second)
+    const secondFile = other.graphFile
+
+    expect(await svc.removeBook(first)).toEqual({ removed: true })
+    expect(await exists(seeded.graphFile)).toBe(false)
+    expect(await exists(secondFile), '弱身份按 bookKey 建账：另一源的图不在半径里').toBe(true)
+    await svc.flush()
   })
 })
 

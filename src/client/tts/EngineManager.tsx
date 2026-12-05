@@ -4,6 +4,7 @@ import { ROUTES, paramOps } from '../../shared/wire.js'
 import type { RemoveReceipt, TtsEnginePublic, TtsSourcesView } from '../../shared/wire.js'
 import { apiGet, apiSend, describeError } from '../app/api.js'
 import { plural, useCopy } from '../copy/index.js'
+import type { Translate } from '../copy/index.js'
 import { Dialog } from '../ui/dialog.js'
 import { EngineEditDialog } from './EngineEditDialog.js'
 import { useEngineImportExport } from './EngineImportExport.js'
@@ -170,6 +171,17 @@ export function EngineManager({ writable }: { writable: boolean }): ReactNode {
                     <div className="novel-tts-engine-name">{labelOf(t, row)}</div>
                     <div className="novel-tts-engine-desc">{descOf(t, row)}</div>
                   </div>
+                  {row.available && row.tier !== undefined && (() => {
+                    const tierLabel = t(`tts.engines.tier.${row.tier}` as Parameters<Translate>[0])
+                    return (
+                      <span
+                        className={`novel-tts-engine-tier tier-${row.tier}`}
+                        title={t('tts.engines.tierTitle', { tier: tierLabel })}
+                      >
+                        {tierLabel}
+                      </span>
+                    )
+                  })()}
                   <span className={row.available ? 'novel-tts-engine-badge ok' : 'novel-tts-engine-badge'}>
                     {statusLabelOf(t, row)}
                   </span>

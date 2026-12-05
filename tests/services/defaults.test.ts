@@ -60,7 +60,11 @@ describe('可调参数的缺省值单点化', () => {
     expect(constantFirstArgs('numberField'), 'numberField 的缺省常量名单').toEqual([
       'DEFAULT_CACHE_MAX_BYTES', 'DEFAULT_EXPORT_DELAY_MS', 'DEFAULT_JS_BUDGET_MS',
       'DEFAULT_MAX_IMPORT_BYTES', 'DEFAULT_SEARCH_PARALLEL', 'DEFAULT_TIMEOUT_MS',
-      'DEFAULT_TTS_CACHE_MAX_BYTES', 'TTS_DEFAULTS.prefetchParagraphs',
+      'DEFAULT_TTS_CACHE_MAX_BYTES', 'DEFAULT_TTS_DIRECTOR_MAX_FRAGMENTS',
+      'DEFAULT_TTS_DIRECTOR_TIMEOUT_MS', 'TTS_DEFAULTS.prefetchParagraphs',
+    ])
+    expect(constantFirstArgs('booleanField'), 'booleanField 的缺省常量名单').toEqual([
+      'DEFAULT_TTS_DIRECTOR_ENABLED',
     ])
     expect(constantFirstArgs('decimalField')).toEqual(['TTS_DEFAULTS.rate', 'TTS_DEFAULTS.volume'])
     // 第二参允许一枚正则字面量（形状闸，如引擎标识不许含空白）：它不是缺省值的主人，

@@ -1,6 +1,7 @@
 import { LOCAL_SOURCE_ID } from '../../shared/wire.js'
 import type { BatchRemoved, ChapterContent, LocalImportResponse, LocalImportWarning, RemoveReceipt, ShelfBook, ShelfMetaPatch } from '../../shared/wire.js'
 import { LocalNotMountedError } from '../http/errors.js'
+import { log } from '../http/log.js'
 import { isLocalBookKey } from './localbooks.js'
 import type { LocalImportResult, LocalResource } from './localbooks.js'
 import type { AddBookInput } from './shelf.js'
@@ -50,6 +51,14 @@ export interface LocalLifecycleParts {
   /** 副本库缺席（门面直装缝没给 `LocalBooks`）时给 null：本地书动词按既有错误语义落 `LocalNotMountedError` */
   copies: LocalLifecycleCopies | null
   shelf: LocalLifecycleShelf
+  /**
+   * 删完架位后的连带清理（删书最后引用 → 清 `tts-graph` / `tts-plans`）。
+   *
+   * 为什么是回调：`local/` 不认识听书域（方向守卫与子域整洁都要求），「哪些架位还在引用同一个
+   * identityKey」的判据归门面；本层只负责在三个删入口把**被删条目 + 剩余书架**如实交出。
+   * 失败半径 = 那本书的派生缓存：钩子抛错只 warn，删书本身仍算完成。
+   */
+  onBooksRemoved?: (removed: readonly ShelfBook[], remaining: readonly ShelfBook[]) => Promise<void>
 }
 
 export class LocalLifecycle {
@@ -96,7 +105,9 @@ export class LocalLifecycle {
   /** 批量删：与单删同一条顺序；副本删失败即抛出、架位整批保留可重试，未知键静默跳过。 */
   async removeBooks(bookKeys: readonly string[]): Promise<BatchRemoved> {
     await this.removeCopies(bookKeys, false)
-    return { removed: this.parts.shelf.removeMany(bookKeys).length }
+    const removed = this.parts.shelf.removeMany(bookKeys)
+    await this.notifyRemoved(removed)
+    return { removed: removed.length }
   }
 
   /** 删本地书：点名的是磁盘上的本地书，**即使不在架也要清副本**；架位有就一并移走。 */
@@ -159,10 +170,24 @@ export class LocalLifecycle {
     return removed
   }
 
-  /** 单个删入口的合成：副本先走完，再移架位；任一命中即算删过（回执口径与单删/本地删一致）。 */
+  /** 单个删入口的合成：副本先走完，再移架位；任一命中即算删过（回执口径与单删/本地删一致）。
+   *  架位真被移走后把**那一条**与剩余书架交给连带清理钩子。 */
   private async removeShelfAndCopies(bookKey: string, localEvenIfOffShelf: boolean): Promise<boolean> {
+    const entry = this.parts.shelf.get(bookKey)
     const localRemoved = await this.removeCopies([bookKey], localEvenIfOffShelf) > 0
     const shelfRemoved = this.parts.shelf.remove(bookKey)
+    if (shelfRemoved && entry !== undefined) await this.notifyRemoved([entry])
     return shelfRemoved || localRemoved
+  }
+
+  /** 连带清理的单一出口：钩子缺席 / 没删到架位都不调用；失败只留痕，不影响删书回执。 */
+  private async notifyRemoved(removed: readonly ShelfBook[]): Promise<void> {
+    const hook = this.parts.onBooksRemoved
+    if (hook === undefined || removed.length === 0) return
+    try {
+      await hook(removed, this.parts.shelf.list())
+    } catch (e) {
+      log.warn('删书后的听书数据清理失败（删书本身已完成，可稍后重试）：', e)
+    }
   }
 }

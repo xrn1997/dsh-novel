@@ -32,19 +32,25 @@ export const PARAM_PATTERN_PATHS: Record<ParamRouteName, string> = {
 const NO_PARAMS: readonly string[] = []
 
 /** 匹配次序（判据；改这里先改本注释与 `tests/api/routes.test.ts`）：
- *  ① 静态表精确匹配，路径对上即定案：方法对 → hit，不对 → method-mismatch，不再看参数表；
+ *  ① 静态表精确匹配，路径对上即定案：方法对 → hit；同路径多方法（如 `tts/cast` 的 GET + PUT）按
+ *     声明序找方法命中，全不中才用第一条做 method-mismatch，不再看参数表；
  *  ② 才走参数模式：段数相等 + 字面段全等 + `:` 段收任意值，按声明序；同路径多方法变体按方法匹配，
  *     全不中时取先出现的变体做 method-mismatch；
  *  ③ 静态优先于参数（`DELETE sources/import` 报「需 POST」而非当成删源）；都没认出 → null。 */
 export function matchRoute(method: string, segs: readonly string[]): Match {
   const path = segs.join('/')
-  // ① 静态：路径对上即定案（方法不符也不落到参数表）
+  // ① 静态：路径对上即定案（方法不符也不落到参数表）。同路径可有多方法，先找方法真命中的那一条。
+  let staticMismatch: Match = null
   for (const [name, target] of Object.entries(ROUTES)) {
     if (target.path !== path) continue
-    return target.method === method
-      ? { kind: 'hit', route: name as RouteName, params: NO_PARAMS }
-      : { kind: 'method-mismatch', expectedMethod: target.method, pathForMessage: target.path }
+    if (target.method === method) {
+      return { kind: 'hit', route: name as RouteName, params: NO_PARAMS }
+    }
+    if (staticMismatch === null) {
+      staticMismatch = { kind: 'method-mismatch', expectedMethod: target.method, pathForMessage: target.path }
+    }
   }
+  if (staticMismatch !== null) return staticMismatch
   // ② 参数模式：按声明序逐一试，同模式路径的多个方法变体各自按方法匹配
   let mismatch: Match = null
   for (const name of Object.keys(paramOps) as ParamRouteName[]) {

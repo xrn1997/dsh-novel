@@ -15,7 +15,7 @@ import { TtsAudioCache } from '../../../src/services/tts/tts-cache.js'
 import { TtsEngineRegistry } from '../../../src/services/tts/tts-engines.js'
 import { TtsService } from '../../../src/services/tts/tts.js'
 import type { NormalizedSpeechSynthesis } from '../../../src/services/tts/tts.js'
-import { CORDIS_SYNTHESIS_TIMEOUT_MS, normalizeSpeechSynthesis } from '../../../src/services/tts/tts-cordis.js'
+import { CORDIS_SYNTHESIS_TIMEOUT_MS, cordisCacheIdentity, normalizeSpeechSynthesis } from '../../../src/services/tts/tts-cordis.js'
 import { TtsSynthesisError } from '../../../src/services/http/errors.js'
 import { setLogSink } from '../../../src/services/http/log.js'
 import { must, pick } from '../../support/fixture.js'
@@ -177,11 +177,14 @@ async function rejectionOf(fn: () => Promise<unknown>): Promise<TtsSynthesisErro
 /** 请求里除取消位之外的那几格，显式投影：`signal` 每次现造且只问「在不在」，混进
  *  `toStrictEqual` 会逼着用例写 `expect.any`（那会带上 `any` 类型，把断言变成不设防的）。
  *  字段缺席与 `undefined` 是两回事，投影也照这个口径只收在场的那几格。 */
-function spokenOf(request: SpeechRequest): { text: string; voice?: string; voiceRate?: number } {
+function spokenOf(request: SpeechRequest): {
+  text: string; voice?: string; voiceRate?: number; speechInstruction?: string
+} {
   return {
     text: request.text,
     ...(request.voice === undefined ? {} : { voice: request.voice }),
     ...(request.voiceRate === undefined ? {} : { voiceRate: request.voiceRate }),
+    ...(request.speechInstruction === undefined ? {} : { speechInstruction: request.speechInstruction }),
   }
 }
 
@@ -411,6 +414,16 @@ describe('cordis 源经 TtsService：源清单与合成分流', () => {
       id: CORDIS_ENGINE_ID,
       kind: 'cordis',
       voices: VOICES,
+      // 两个中文音色 + 模型声明 speechInstruction → T2 / free（分档随音色表同一份 capabilities 快照）
+      profile: {
+        tier: 'T2',
+        voiceCountSameLang: 2,
+        instructionKind: 'free',
+        hasAudioTags: false,
+        hasServerRate: false,
+        hasVoiceDesign: false,
+        profileFingerprint: '2030e5f0138cfcb4',
+      },
     })
 
     const receipt = await svc.synthesize({
@@ -463,6 +476,133 @@ describe('cordis 源经 TtsService：源清单与合成分流', () => {
     // 缓存是既定事实：服务缺席不影响已合成过的段（播放层续播的腿）
     expect(await svc.synthesize({ engineId: CORDIS_ENGINE_ID, text: '已缓存的一段', rate: 1 })).toEqual(first)
     expect(mock.requests).toHaveLength(1)
+  })
+})
+
+/** 外部适配器：`capabilities.engine` 声明模型枚举指令，provider 侧仍有音色表（T2 / enum）。 */
+function externalEnumCapabilities(): SpeechCapabilities {
+  return {
+    provider: 'external:test',
+    formats: ['wav'],
+    providers: [providerCapabilities({
+      id: 'external:test', model: 'ext-model', voiceRate: false, voices: VOICES,
+    })],
+    engine: {
+      provider: 'external:test',
+      revision: 1,
+      name: '外部适配器',
+      ready: true,
+      formats: ['wav'],
+      maxTextLength: 1000,
+      streaming: false,
+      selection: { model: 'ext-model', voice: 'female_0033_b' },
+      models: [{
+        id: 'ext-model',
+        name: '外部模型',
+        voices: VOICES,
+        instructions: [{ id: 'angry', name: '愤怒' }, { id: 'happy', name: '开心' }],
+      }],
+    },
+  }
+}
+
+/** 模型声明「不收指令」：`instructionKind === 'none'`。 */
+function noInstructionCapabilities(): SpeechCapabilities {
+  const caps = capabilitiesWith(VOICES)
+  return {
+    ...caps,
+    providers: caps.providers.map((provider) => ({
+      ...provider,
+      models: provider.models.map((model) => ({ ...model, speechInstruction: false })),
+    })),
+  }
+}
+
+describe('speechInstruction：严格按 profile.instructionKind 透传（枚举只发命中 id）', () => {
+  it('free：原样透传', async () => {
+    const mock = mockSpeechService()
+    const normalized = normalizeSpeechSynthesis(mock.service)
+    await normalized.synthesize({ text: '开心一点', instruction: '开心，语速轻快' })
+    expect(spokenOf(must(mock.requests[0], '宿主请求')).speechInstruction).toBe('开心，语速轻快')
+  })
+
+  it('enum：只发 instructionEnumIds 命中的 id，枚举外文本忽略（避免外部适配器 400）', async () => {
+    const mock = mockSpeechService({ capabilities: externalEnumCapabilities() })
+    const normalized = normalizeSpeechSynthesis(mock.service)
+    expect(normalized.profile?.instructionKind).toBe('enum')
+    expect(normalized.profile?.instructionEnumIds).toEqual(['angry', 'happy'])
+
+    await normalized.synthesize({ text: '第一段', instruction: 'angry' })
+    await normalized.synthesize({ text: '第二段', instruction: '自由文本不在枚举里' })
+    await normalized.synthesize({ text: '第三段', instruction: 'happy' })
+    expect(mock.requests.map((r) => spokenOf(r).speechInstruction)).toEqual(['angry', undefined, 'happy'])
+  })
+
+  it('none：不传 speechInstruction（即使调用方给了自由文本）', async () => {
+    const mock = mockSpeechService({ capabilities: noInstructionCapabilities() })
+    const normalized = normalizeSpeechSynthesis(mock.service)
+    await normalized.synthesize({ text: '不传指令', instruction: '这条不该发出' })
+    expect(spokenOf(must(mock.requests[0], '宿主请求')).speechInstruction).toBeUndefined()
+  })
+
+  it('缓存身份带 instruction / model / provider：任一变化即换键（ADR-0069）', () => {
+    const base = cordisCacheIdentity({ voice: 'v1', rate: 1, instruction: '开心', model: 'm1', provider: 'p1' })
+    expect(base).not.toBe(cordisCacheIdentity({ voice: 'v1', rate: 1, model: 'm1', provider: 'p1' }))
+    expect(base).not.toBe(cordisCacheIdentity({ voice: 'v1', rate: 1, instruction: '开心', model: 'm2', provider: 'p1' }))
+    expect(base).not.toBe(cordisCacheIdentity({ voice: 'v1', rate: 1, instruction: '开心', model: 'm1', provider: 'p2' }))
+    // 容器格式也是键的一部分：同一段文字要 WAV 与要 MP3 是两份不同字节。
+    expect(base).not.toBe(cordisCacheIdentity({
+      voice: 'v1', rate: 1, instruction: '开心', model: 'm1', provider: 'p1', format: 'wav',
+    }))
+    expect(cordisCacheIdentity({ voice: 'v1', rate: 1, format: 'wav' }))
+      .not.toBe(cordisCacheIdentity({ voice: 'v1', rate: 1, format: 'mp3' }))
+    // 旧调用（无这三格）等价于 null，不制造第三种空态
+    expect(cordisCacheIdentity({ voice: 'v1', rate: 1 }))
+      .toBe(JSON.stringify(['cordis:speechSynthesis', 'v1', 1, null, null, null]))
+  })
+
+  it('归一形状透出 model / provider：服务层据此算缓存身份', () => {
+    const mock = mockSpeechService({ capabilities: doubaoCapabilities() })
+    const normalized = normalizeSpeechSynthesis(mock.service)
+    expect(normalized.provider).toBe('doubao')
+    expect(normalized.model).toBe('doubao-tts')
+  })
+})
+
+/** 模型声明 VoiceDesign（`voiceDesign: true` 且没有稳定音色）：能力分档 T0，只进整章导出。 */
+function voiceDesignCapabilities(): SpeechCapabilities {
+  const caps = capabilitiesWith(VOICES)
+  return {
+    ...caps,
+    providers: caps.providers.map((provider) => ({
+      ...provider,
+      models: provider.models.map((model) => ({ ...model, voiceDesign: true, voices: [] })),
+    })),
+  }
+}
+
+describe('voiceDesignPrompt：只随 VoiceDesign 画像下发（整章导出专用）', () => {
+  it('hasVoiceDesign 源的提示词原样交给宿主服务', async () => {
+    const mock = mockSpeechService({ capabilities: voiceDesignCapabilities() })
+    const normalized = normalizeSpeechSynthesis(mock.service)
+    expect(normalized.profile?.hasVoiceDesign).toBe(true)
+    await normalized.synthesize({ text: '设计一个声音', voiceDesignPrompt: 'A deep male voice' })
+    expect(must(mock.requests[0], '宿主请求').voiceDesignPrompt).toBe('A deep male voice')
+  })
+
+  it('非 VoiceDesign 源即使调用方递了提示词也丢掉（逐片流式保持 T0 隔离）', async () => {
+    const mock = mockSpeechService()
+    const normalized = normalizeSpeechSynthesis(mock.service)
+    expect(normalized.profile?.hasVoiceDesign).toBe(false)
+    await normalized.synthesize({ text: '不该带提示词', voiceDesignPrompt: 'A deep male voice' })
+    expect(must(mock.requests[0], '宿主请求').voiceDesignPrompt).toBeUndefined()
+  })
+
+  it('缓存身份带 voiceDesignPrompt；缺席不追加字段（旧缓存键保持稳定）', () => {
+    expect(cordisCacheIdentity({ voice: 'v1', rate: 1, voiceDesignPrompt: 'a' }))
+      .not.toBe(cordisCacheIdentity({ voice: 'v1', rate: 1, voiceDesignPrompt: 'b' }))
+    expect(cordisCacheIdentity({ voice: 'v1', rate: 1 }))
+      .toBe(JSON.stringify(['cordis:speechSynthesis', 'v1', 1, null, null, null]))
   })
 })
 

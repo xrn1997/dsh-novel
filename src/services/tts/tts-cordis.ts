@@ -1,7 +1,8 @@
 import type { SpeechCapabilities, SpeechSynthesisService } from 'dsh-xiaomi-tts/host-api'
 import { CORDIS_TTS_ENGINE_ID } from '../../shared/wire.js'
-import type { TtsVoice } from '../../shared/wire.js'
+import type { TtsSourceProfile, TtsVoice } from '../../shared/wire.js'
 import { TtsSynthesisError } from '../http/errors.js'
+import { profileOf } from './profile.js'
 import { abortReasonOf } from './tts-cancel.js'
 import type { NormalizedSpeechSynthesis } from './tts.js'
 
@@ -16,6 +17,7 @@ import type { NormalizedSpeechSynthesis } from './tts.js'
  * 字段映射（以服务包 `SpeechRequest` 为准）：`text`→`text`；`voice`→`voice`（缺席 = 用服务保存的选择）；
  * `rate`→`voiceRate`：**只发当前有效供应商所选模型声明支持的那一档**——能力位为 false 或读不出 provider/模型时
  * 整字段缺席（不发 1 冒充），支持时按宿主契约夹到 0.5–2；`format` 不传（服务按配置给 WAV/MP3）；
+ * `voiceDesignPrompt`→同名：**只有当前画像 `hasVoiceDesign === true` 才发**（整章导出的唯一解锁点）；
  * `signal` 每次现造一只（见 `guardSynthesis`），调用方的取消位与本地死线汇成一条。
  */
 
@@ -129,13 +131,53 @@ function voiceRateOf(
  * cordis 支的缓存键材料（`TtsSynthesisPlan.identity` 的那一位）。**键材料与 rate→voiceRate 映射同侧**：取的是映射的
  * 输入（原始音色与语速），服务换口径时这里必须跟着看。本支没有 URL，用服务身份串当哨兵顶上（它不可能是 http(s) 地址）。
  *
- * 键只收**原始 rate + voice + 服务身份，不掺 capabilities**：能力位是服务端此刻的能力，不是这次请求的内容；服务缺席时
- * 已缓存段仍必须命中（缓存先于 getter，`ADR-0077` 的半径）。代价是键可能比实际请求多算——多算只多占缓存、不改变正确性。
+ * 键收**原始 rate + voice + instruction + model/provider + 服务身份，不掺 capabilities**：能力位是服务端此刻的能力，
+ * 不是这次请求的内容；服务缺席时已缓存段仍必须命中（缓存先于 getter，`ADR-0077` 的半径）。代价是键可能比实际请求
+ * 多算——多算只多占缓存、不改变正确性。键从 3 元扩到 6 元时，存量段缓存会整体 miss 一次，这是换键的正常代价。
  *
  * 取参数不取结果（`ADR-0069`）；headers 与本支无关，HTTP 支那一位同样不收 headers。
  */
-export function cordisCacheIdentity(req: { voice?: string; rate: number }): string {
-  return JSON.stringify([CORDIS_TTS_ENGINE_ID, req.voice ?? null, req.rate])
+export function cordisCacheIdentity(req: {
+  voice?: string
+  rate: number
+  instruction?: string
+  voiceDesignPrompt?: string
+  format?: 'wav' | 'mp3'
+  model?: string
+  provider?: string
+}): string {
+  const base: unknown[] = [
+    CORDIS_TTS_ENGINE_ID,
+    req.voice ?? null,
+    req.rate,
+    req.instruction ?? null,
+    req.model ?? null,
+    req.provider ?? null,
+  ]
+  // 只有真带提示词的请求才追加这一格：不带提示词的请求键保持原样，不会因为这次扩展多出一格
+  if (req.voiceDesignPrompt !== undefined) base.push(req.voiceDesignPrompt)
+  // 容器格式进键：同一段文字要 WAV 与要 MP3 是两份不同字节，混用会让拼接读到另一种容器。
+  if (req.format !== undefined) base.push(req.format)
+  return JSON.stringify(base)
+}
+
+/** 有效供应商的所选模型 id：缓存身份里的 `model` 取它；读不出就缺席（不猜第一个模型）。 */
+function effectiveModelId(caps: SpeechCapabilities, providerId: string): string | undefined {
+  const provider = caps.providers.find((p) => p.id === providerId)
+  return provider?.selectedModel ?? caps.engine?.selection?.model
+}
+
+/**
+ * 语气指令的**唯一闸门**：`none` 永不发；`free` 原样发；`enum` 只发命中 `instructionEnumIds` 的 id。
+ * 外部适配器对枚举外文本会整条 400，这层丢掉比让上游拒收更接近用户意图（不变量 7 的前置防线）。
+ */
+function speechInstructionOf(profile: TtsSourceProfile, instruction: string | undefined): string | undefined {
+  if (instruction === undefined || instruction.trim() === '') return undefined
+  if (profile.instructionKind === 'free') return instruction
+  if (profile.instructionKind === 'enum') {
+    return profile.instructionEnumIds?.includes(instruction) === true ? instruction : undefined
+  }
+  return undefined
 }
 
 /** 服务 → 归一形状。`voices` 在归一化时读一次 `capabilities()`（本地读数，不发上游请求）；服务对象本身不被缓存——
@@ -145,17 +187,40 @@ export function normalizeSpeechSynthesis(svc: SpeechSynthesisService): Normalize
   const caps = svc.capabilities()
   const voices = voicesOf(svc, caps)
   const readiness = readinessOf(svc, caps)
+  // 能力分档与音色表同一份读数（`capabilities()` 的这次快照）：分档不许与清单各说一套。
+  const profile = profileOf({
+    kind: 'cordis',
+    capabilities: caps,
+    effectiveProviderId: effectiveProviderId(svc, caps),
+  })
+  const provider = effectiveProviderId(svc, caps)
+  const model = effectiveModelId(caps, provider)
   return {
     ...readiness,
     ...(voices.length === 0 ? {} : { voices }),
+    profile,
+    provider,
+    ...(model === undefined ? {} : { model }),
     async synthesize(req, opts) {
       // 能力位每次现读：服务可能在播放中途切供应商 / 被外部接管；不缓存服务对象，这一份读数同样不缓存。
       const live = svc.capabilities()
+      const liveProvider = effectiveProviderId(svc, live)
+      const liveProfile = profileOf({
+        kind: 'cordis',
+        capabilities: live,
+        effectiveProviderId: liveProvider,
+      })
       const voiceRate = voiceRateOf(svc, live, req.rate)
+      const instruction = speechInstructionOf(liveProfile, req.instruction)
+      // VoiceDesign 是能力闸：只有当前模型真的声明了 voiceDesign 才发；逐片流式从不填这一格。
+      const voiceDesignPrompt = liveProfile.hasVoiceDesign ? req.voiceDesignPrompt : undefined
       const audio = await guardSynthesis(opts?.signal, (signal) => svc.synthesize({
         text: req.text,
         ...(req.voice === undefined ? {} : { voice: req.voice }),
         ...(voiceRate === undefined ? {} : { voiceRate }),
+        ...(instruction === undefined ? {} : { speechInstruction: instruction }),
+        ...(voiceDesignPrompt === undefined ? {} : { voiceDesignPrompt }),
+        ...(req.format === undefined ? {} : { format: req.format }),
         signal,
       }))
       return {

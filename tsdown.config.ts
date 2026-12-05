@@ -18,6 +18,9 @@ const PLATFORM_MODULES = [
 const isRequested = (s: string): boolean => PLATFORM_MODULES.includes(s)
 const NODE_BUILTINS = new Set([...builtinModules, ...builtinModules.map((id) => `node:${id}`)])
 const NODE_ENV = process.env.NODE_ENV ?? 'production'
+/** 本机评测入口门控：`DSH_TTS_EVAL=1 pnpm build` 才把规划器单独出到本机评测目录。
+ *  普通构建（含 `prepack`）不产这份产物——它不属于插件公开面，也不该随 npm 包发布。 */
+const TTS_EVAL = process.env.DSH_TTS_EVAL === '1'
 
 export default defineConfig([
   {
@@ -103,4 +106,23 @@ export default defineConfig([
       footer: 'return module.exports; } });',
     },
   },
+  ...(TTS_EVAL
+    ? [{
+        // 本机评测专用入口：纯逻辑、无宿主依赖。
+        // 出到过程目录而不是 `lib/`——插件公开面与 npm 包都不认识它。
+        entry: { 'tts-planner': 'src/services/tts/planner/chapter-planner.ts' },
+        outDir: '.superpowers/tts-eval/lib',
+        format: ['esm'] as const,
+        platform: 'node' as const,
+        target: 'es2024',
+        fixedExtension: false,
+        dts: false,
+        clean: false,
+        deps: {
+          onlyBundle: false,
+          neverBundle: (s: string) => s.startsWith('@deepseek-ai/') || s === 'playwright-core',
+          alwaysBundle: (s: string) => !s.startsWith('@deepseek-ai/') && s !== 'playwright-core',
+        },
+      }]
+    : []),
 ])
