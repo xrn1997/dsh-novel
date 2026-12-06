@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
-import path from 'node:path'
+import path, { join } from 'node:path'
 import { PERSIST_EVERY, SourceRegistry } from '../../../src/services/sources/sources.js'
 import { normalizeSource } from '../../../src/services/sources/normalize.js'
 import { makeTempDir } from '../../temp-dir.js'
@@ -29,7 +29,6 @@ function failRenameTo(file: string) {
 function writesTo(spy: ReturnType<typeof failRenameTo>, file: string): number {
   return spy.mock.calls.filter(([, to]) => String(to) === file).length
 }
-
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('SourceRegistry', () => {
@@ -88,7 +87,8 @@ describe('SourceRegistry', () => {
     const bytes = await fs.readFile(file, 'utf8')
     const writes = vi.spyOn(fs, 'rename')
     await SourceRegistry.load(dir)
-    expect(writes, '二次 load 已是新形状，不该再写').not.toHaveBeenCalled()
+    // 只认打到本文件的那次 rename：全局 spy 会把别的临时目录迟到的防抖写也数进来（跨用例时序）。
+    expect(writes, '二次 load 已是新形状，不该再写').not.toHaveBeenCalledWith(expect.any(String), file)
     expect(await fs.readFile(file, 'utf8')).toBe(bytes)
   })
 
@@ -97,7 +97,7 @@ describe('SourceRegistry', () => {
     const reg = await SourceRegistry.load(dir)
     const src = await reg.edit((tx) => tx.add(normalizeSource(raw)))
     await primeThreshold(reg, src.id)
-    // 先把防抖尾巴收干净：计数跨 flush 累计，阈值仍停在第 N 发；下一发才是本用例要的那次阈值写
+// 先把防抖尾巴收干净：计数跨 flush 累计，阈值仍停在第 N 发；下一发才是本用例要的那次阈值写
     await reg.flush()
     const file = path.join(dir, 'sources.json')
     const rename = failRenameTo(file)
@@ -112,7 +112,7 @@ describe('SourceRegistry', () => {
     const reg = await SourceRegistry.load(dir)
     const src = await reg.edit((tx) => tx.add(normalizeSource(raw)))
     await primeThreshold(reg, src.id)
-    // 同上一例：先落地挂起的防抖写；拒绝只拦「写向本文件」的那几次，野写不参与
+// 同上一例：先落地挂起的防抖写；拒绝只拦「写向本文件」的那几次，野写不参与
     await reg.flush()
     failRenameTo(path.join(dir, 'sources.json'))
     let failure: unknown
@@ -131,7 +131,7 @@ describe('SourceRegistry', () => {
     const dir = await tmp()
     const reg = await SourceRegistry.load(dir)
     await reg.edit((tx) => tx.add(normalizeSource(raw)))
-    failRenameTo(path.join(dir, 'sources.json'))
+failRenameTo(path.join(dir, 'sources.json'))
     await expect(reg.flush()).rejects.toMatchObject({ code: 'EACCES' })
   })
   it('edit(setStatus) 持久化 detail', async () => {
@@ -174,10 +174,12 @@ describe('SourceRegistry', () => {
     const dir = await tmp()
     const reg = await SourceRegistry.load(dir)
     const src = await reg.edit((tx) => tx.add(normalizeSource(raw)))
-    const pub = reg.toPublic({ ...src, auth: { cookies: { secret: '1' }, expired: true } })
+    const pub = reg.toPublic({ ...src, auth: { cookies: { secret: '1' }, expired: true }, probeReview: { attempts: 1, nextAt: 0 } })
     expect(pub).not.toHaveProperty('raw')
     expect(pub).not.toHaveProperty('auth')
     expect(pub).not.toHaveProperty('rules')
+    // 复核排期是 sources.json 的持久字段，wire 不投影：key 级钉死，客户端只消费五态与 detail。
+    expect(pub).not.toHaveProperty('probeReview')
     expect(pub).toMatchObject({ hasHeader: true, hasAuth: true, authExpired: true, hasLoginUrl: false, aiSearch: false })
   })
   it('toPublic 投影 loginUi 的 text/password/button 行（button 只给 name/type，不交 action 脚本）', async () => {
@@ -288,6 +290,60 @@ describe('SourceRegistry', () => {
     await fs.writeFile(file, JSON.stringify(legacy), 'utf8')
     const reloaded = await SourceRegistry.load(dir)
     expect(must(reloaded.get(a.id), 'reloaded 里查到的那一条').enabled).toBe(true)          // 缺省即启用
+  })
+})
+
+describe('load 探针状态迁移（陈旧 probing 归一）', () => {
+  it('load 把盘上陈旧的 probing 归一为 review（nextAt=0）并立即落盘', async () => {
+    const dir = await makeTempDir('novel-probing-stale-')
+    // 先造一份合法 sources.json，再手改成「探针中」残留
+    const reg = await SourceRegistry.load(dir)
+    await reg.edit((tx) => tx.add(normalizeSource({ bookSourceName: 'S', bookSourceUrl: 'https://s.com', ruleContent: '@css:#c@text' })))
+    await reg.flush()
+    const id = must(reg.list()[0], 'reg 首条').id
+    const file = join(dir, 'sources.json')
+    const rows = JSON.parse(await fs.readFile(file, 'utf8')) as Array<Record<string, unknown>>
+    pick(rows, 0).status = 'probing'
+    await fs.writeFile(file, JSON.stringify(rows))
+    const reloaded = await SourceRegistry.load(dir)
+    expect(reloaded.get(id)).toMatchObject({ status: 'review', probeReview: { attempts: 0, nextAt: 0 } })
+    expect(must(reloaded.get(id), 'reload 该条').statusDetail).toBe('上次探针中断，待复核')
+    const persisted = JSON.parse(await fs.readFile(file, 'utf8')) as Array<Record<string, unknown>>
+    expect(pick(persisted, 0).status).toBe('review')   // 归一即落盘，不是只在内存
+    expect(pick(persisted, 0).probeReview).toEqual({ attempts: 0, nextAt: 0 })   // 排期随 sources.json 落盘（wire 不投影）
+  })
+  it('归一保留旧 attempts（崩溃不重置已用复核轮数），只把 nextAt 置 0', async () => {
+    const dir = await makeTempDir('novel-probing-attempts-')
+    const reg = await SourceRegistry.load(dir)
+    await reg.edit((tx) => tx.add(normalizeSource({ bookSourceName: 'S', bookSourceUrl: 'https://s.com', ruleContent: '@css:#c@text' })))
+    await reg.flush()
+    const id = must(reg.list()[0], 'reg 首条').id
+    const file = join(dir, 'sources.json')
+    const rows = JSON.parse(await fs.readFile(file, 'utf8')) as Array<Record<string, unknown>>
+    const stale = pick(rows, 0)
+    stale.status = 'probing'
+    stale.probeReview = { attempts: 1, nextAt: 12345 }
+    await fs.writeFile(file, JSON.stringify(rows))
+    const reloaded = await SourceRegistry.load(dir)
+    expect(reloaded.get(id)?.probeReview).toEqual({ attempts: 1, nextAt: 0 })   // 轮数不因崩溃清零；排期立即
+  })
+  it('probing 归一即落盘；二次 load 不再写（归一幂等，不是每次都标脏）', async () => {
+    const dir = await makeTempDir('novel-probing-idempotent-')
+    const reg = await SourceRegistry.load(dir)
+    await reg.edit((tx) => tx.add(normalizeSource({ bookSourceName: 'S', bookSourceUrl: 'https://s.com', ruleContent: '@css:#c@text' })))
+    await reg.flush()
+    const file = join(dir, 'sources.json')
+    const rows = JSON.parse(await fs.readFile(file, 'utf8')) as Array<Record<string, unknown>>
+    pick(rows, 0).status = 'probing'
+    await fs.writeFile(file, JSON.stringify(rows))
+    await SourceRegistry.load(dir)                              // 第一次：归一为 review 并落盘
+    expect(pick(JSON.parse(await fs.readFile(file, 'utf8')) as Array<Record<string, unknown>>, 0).status).toBe('review')
+    const bytes = await fs.readFile(file, 'utf8')
+    const writes = vi.spyOn(fs, 'rename')
+    await SourceRegistry.load(dir)                              // 第二次：已是新形状，不该再写
+    // 与上面那条收敛用例同口径：只认打到本文件的 rename（全局 spy 会数进其它临时目录的迟到写）。
+    expect(writes, '二次 load 已是新形状，不该再写').not.toHaveBeenCalledWith(expect.any(String), file)
+    expect(await fs.readFile(file, 'utf8')).toBe(bytes)
   })
 })
 

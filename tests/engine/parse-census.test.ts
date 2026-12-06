@@ -2,19 +2,20 @@ import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { parseRule } from '../../src/engine/parse.js'
+import { compileRulePlan } from '../../src/engine/compiler.js'
 import { probeJavaSurface } from '../java-surface.js'
 import { messageSkeleton } from '../content-audit-classify.js'
 import { BRIDGE_GAP_NAMES } from '../legado-coverage/bridge-gaps.js'
-import { DEMAND_KEYS, KITCHEN_SINK, allStrings, isRecord, type RawSource } from '../legado-coverage/demand-keys.js'
+import { DEMAND_KEYS, KITCHEN_SINK, allStrings, isRecord } from '../legado-coverage/demand-keys.js'
 import { COVERAGE } from '../legado-coverage/matrix.js'
+import { collectRules, errMessageOf, errNameOf, rawOf, sourceNameOf } from '../support/rule-sites.js'
 import { must } from '../support/fixture.js'
 
 /**
  * **解析面全库普查（`DSH_PARSE_CENSUS=1` 才跑；离线、秒级）**——「书源里写下的规则形态，本插件
  * 都能正确解析」这条目标的**进度读数口**：
  * - **面 A · 规则语法**：现库每条规则串（`raw` 的 rule 容器全集，含本仓字段映射没接的）过真实入口
- *   `parseRule`，收抛错骨架。
+ *   `compileRulePlan`，收抛错骨架。
  * - **面 B · js 宿主调用**：静态抽 `java.<m>(` / `Packages.<a.b.C>` 调用名比对桥表。静态抽名连注释、
  *   死分支也采到，所以**读数给数量与样例、由人判**，断言只对「抽到且不在已知集合」的形态开火。
  * - **面 D · 需求读数表**：登记册那些「N 源带值」的复数入口一条命令全出，判据跟着数字印。**读数本身
@@ -35,87 +36,6 @@ import { must } from '../support/fixture.js'
  */
 const ON = process.env.DSH_PARSE_CENSUS === '1'
 
-/** 书源的 rule 容器：本仓只映射其中一部分，这里取全集（含未映射字段） */
-const RULE_CONTAINERS = ['rules', 'ruleSearch', 'ruleBookInfo', 'ruleToc', 'ruleContent', 'ruleExplore']
-
-/**
- * **字段 → 实际由哪条消费者读它**。只有进规则引擎求值的字段才该过 `parseRule`，硬塞进来的都是
- * 假阳性（词表字段 `checkKeyWord` 不进 `parseRule`，否则被报成「本仓拒绝的语法」）。取值语义写在值里：
- * `rule-list`/`rule-value` 过 getElements/getString；`js` 进沙箱（面 B 管）；`regex`/`words`/`flag`
- * 各有消费者。未列出的按 `rule-value`（新字段冒出来靠普查的拒绝读数与矩阵行发现，不再设字段分母）。
- */
-const FIELD_CONSUMERS: Record<string, 'rule-list' | 'rule-value' | 'js' | 'regex' | 'words' | 'flag'> = {
-  bookList: 'rule-list', chapterList: 'rule-list', ruleBookList: 'rule-list', ruleChapterList: 'rule-list',
-  downloadUrls: 'rule-list', relatedBooks: 'rule-list', ruleContentList: 'rule-list',
-  nextContentUrl: 'rule-value', nextTocUrl: 'rule-value', ruleNextContentUrl: 'rule-value', ruleNextTocUrl: 'rule-value',
-  formatJs: 'js', preUpdateJs: 'js', webJs: 'js', callBackJs: 'js', coverDecodeJs: 'js',
-  ruleContentDecode: 'js', imageDecode: 'js', payAction: 'js', ruleReview: 'js',
-  sourceRegex: 'regex', replaceRegex: 'regex', ruleReplaceRegex: 'regex', ruleSourceRegex: 'regex',
-  checkKeyWord: 'words', ruleCheckKeyWord: 'words',
-  canReName: 'flag', isVolume: 'flag', isVip: 'flag', isPay: 'flag', imageStyle: 'flag', ruleImageStyle: 'flag',
-  // authorPrefix / authorPattern / ruleBookAuthor 这类是**字面量前后缀**，直接拼接，不过规则引擎
-  authorPrefix: 'flag', ruleBookAuthor: 'flag', authorPattern: 'flag', bookListUrl: 'flag',
-  init: 'rule-value', ruleInit: 'rule-value',
-}
-
-/** 非规则字段不计入 parseRule 分母，但要报出来：它们是「书源读得出、本仓字段都没取」的候选面 */
-const isRuleField = (field: string) => {
-  const kind = FIELD_CONSUMERS[field]
-  return !kind || kind.startsWith('rule-')
-}
-
-interface RuleSite { src: string; where: string; rule: string; usage: 'list' | 'value' }
-
-/** 条目 → raw 容器（`raw` 缺席时条目本身就是 raw 层，与导入前的旧库形态同口径） */
-const rawOf = (entry: unknown): RawSource => {
-  if (!isRecord(entry)) return {}
-  return isRecord(entry.raw) ? entry.raw : entry
-}
-
-/** 报告里的源名（条目名优先，其次 raw.bookSourceName；都没有才用兜底串） */
-const sourceNameOf = (entry: unknown, fallback: string): string => {
-  if (!isRecord(entry)) return fallback
-  if (typeof entry.name === 'string') return entry.name
-  const rawName = rawOf(entry).bookSourceName
-  return typeof rawName === 'string' ? rawName : fallback
-}
-
-/** 抛错骨架的两半（`parseRule` 抛的是 Error 子类；外来抛出物按有 name/message 串的对象读） */
-const errNameOf = (e: unknown): string => (isRecord(e) && typeof e.name === 'string' ? e.name : 'Error')
-const errMessageOf = (e: unknown): string => (isRecord(e) && typeof e.message === 'string' ? e.message : '')
-
-/** 收集一个源里所有「会当规则求值」的字符串（数组元素逐个收，如 nextContentUrl: [..]） */
-function collectRules(entry: unknown): RuleSite[] {
-  const raw = rawOf(entry)
-  const src = sourceNameOf(entry, '?')
-  const out: RuleSite[] = []
-  for (const container of RULE_CONTAINERS) {
-    const box = raw[container]
-    if (typeof box === 'string') {
-      // 字符串化容器（本仓导入时二次 parse；容器本身也可能是 JSON 文本，两种形态都要接）
-      try {
-        const parsed: unknown = JSON.parse(box)
-        if (isRecord(parsed)) collectBox(container, parsed, src, out)
-      } catch { /* 坏 JSON 由导入面点名，不在这里重复判 */ }
-      continue
-    }
-    if (isRecord(box)) collectBox(container, box, src, out)
-  }
-  return out
-}
-
-function collectBox(container: string, box: RawSource, src: string, out: RuleSite[]) {
-  for (const [field, value] of Object.entries(box)) {
-    if (!isRuleField(field)) continue
-    const usage = FIELD_CONSUMERS[field] === 'rule-list' ? 'list' : 'value'
-    // Json 数组元素在运行时是任意 JSON；逐个判形，元素不是串就不进规则面。
-    const vals: unknown[] = Array.isArray(value) ? value as unknown[] : [value]
-    for (const v of vals) {
-      if (typeof v === 'string' && v.trim() !== '') out.push({ src, where: `${container}.${field}`, rule: v, usage })
-    }
-  }
-}
-
 /**
  * 在册已知形态（**按族**登记，不是按整条骨架——骨架被 messageSkeleton 归一成长度类，逐条登记会把门
  * 变成天天改的白名单）。代价如实：**同族内的新样例不报红**，所以每次跑要看「N× M源」读数变化，
@@ -131,6 +51,8 @@ const KNOWN_RULE_SHAPES: Record<string, string> = {
     '语法级不可解析、本仓解析期拒的段：`{baseUrl}` / `java.refreshBookUrl()` / `category_tag.*.*` 解析直抛；`href\\n书名h4` 可解析但零命中——双侧盲区非欠账；矩阵 `a-reject-double-blind`',
   '无法识别的段类型（default 段白名单之外）（规则片段: "<"':
     '`<<js>` 双尖括号笔误：同样解析期直抛——矩阵 `a-reject-double-blind`',
+  '无法识别的段类型（default 段白名单之外）（规则片段: "text："':
+    '`.author.1@text：` 尾部误写中文全角冒号：语法不可解析，解析期直抛——矩阵 `a-reject-double-blind`',
 }
 
 /** 本仓 `java` 挂载面：**问沙箱本体**，探针单点在 `tests/java-surface.ts`；为什么只能问沙箱本体
@@ -140,7 +62,7 @@ describe.skipIf(!ON)('解析面全库普查（DSH_PARSE_CENSUS=1）', () => {
   const sj = process.env.DSH_PARSE_CENSUS_FILE
     ?? path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'novel', 'sources.json')
 
-  it('现库全部规则串过 parseRule + 全部脚本的桥调用名比对桥表', async () => {
+  it('现库全部规则串过编译入口 + 全部脚本的桥调用名比对桥表', async () => {
     if (!fs.existsSync(sj)) {
       throw new Error(
         `解析面普查读不到书源库：${sj}\n` +
@@ -159,7 +81,7 @@ describe.skipIf(!ON)('解析面全库普查（DSH_PARSE_CENSUS=1）', () => {
     const ruleRejects = new Map<string, { n: number; srcs: Set<string>; sample: string }>()
     for (const s of sites) {
       try {
-        parseRule(s.rule, 'rule', s.usage)
+        compileRulePlan(s.rule, 'rule', s.usage)
       } catch (e) {
         const sk = `${errNameOf(e)} | ${messageSkeleton(errMessageOf(e))}`
         const hit = ruleRejects.get(sk) ?? { n: 0, srcs: new Set<string>(), sample: s.rule.slice(0, 160) }

@@ -32,9 +32,19 @@ describe('ProbePane：失败显式呈现（缺 rejection handler 就永久停在
   })
 
   it('成功路径不受影响：结果卡照常渲染', async () => {
-    const deps = probeDeps(vi.fn(async () => ({ ok: true, itemCount: 3, firstTitle: '斗罗', probedAt: 1 })))
+    const deps = probeDeps(vi.fn(async () => ({ ok: true, status: 'verified', itemCount: 3, firstTitle: '斗罗', probedAt: 1 })))
     render(createElement(ProbePane, { sourceId: 's1', onBack: () => {}, deps }))
     await waitFor(() => expect(screen.getByText(/命中 3 条/)).toBeTruthy())
+  })
+
+  it('徽章读服务端落定状态：ok=false + status=verified 仍显示沿用上次可用结论', async () => {
+    const deps = probeDeps(vi.fn(async () => ({
+      ok: false, status: 'verified', itemCount: 0, firstTitle: null, probedAt: 1,
+      error: { code: 'FetchError', message: '超时' },
+    })))
+    render(createElement(ProbePane, { sourceId: 's1', onBack: () => {}, deps }))
+    await waitFor(() => expect(screen.getByText(/沿用上次可用结论/)).toBeTruthy())
+    expect(screen.queryByText(/不可用/)).toBeNull()
   })
 })
 

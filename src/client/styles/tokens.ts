@@ -118,10 +118,13 @@ export const TOKENS_CSS = `
   --novel-warn: var(--dsw-alias-state-warn-primary, #d29922);
   --novel-err-weak: var(--dsw-alias-interactive-bg-hover-danger, rgba(248,81,73,.08));
   --novel-err-line: color-mix(in srgb, var(--novel-err) 35%, transparent);      /* 危险钮描边 */
-  /* 源状态三色（徽标内联用）：可用/不可用/未验证——未验证=次要文字色，不是自造灰 */
+  /* 源状态五色（徽标内联用）：可用/不可用/未验证/待复核/验证中——未验证=次要文字色，不是自造灰；
+     待复核走警告色（网络类未通过），验证中沿用未验证色（瞬态静默，不抢眼）。 */
   --novel-status-verified: var(--dsw-alias-state-success-primary, #3fb950);
   --novel-status-broken: var(--dsw-alias-state-error-primary, #f85149);
   --novel-status-unverified: var(--dsw-alias-label-tertiary, #8b949e);
+  --novel-status-review: var(--novel-warn);
+  --novel-status-probing: var(--novel-status-unverified);
   /* 焦点环：宿主焦点环的真口径——business 蓝（brand-primary 在宿主词表里是黑白反色主色，
      不是环色）+ 标准 2px 宽；宽度/颜色如宿主可被 --dsw-focus-ring-* 覆写。 */
   --novel-ring: var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #7aaaff));

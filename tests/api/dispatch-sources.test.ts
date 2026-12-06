@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ReadingService } from '../../src/services/reading/reading.js'
-import type { ImportFileBody, JobState, ProbeResult, SourcePublic } from '../../src/shared/wire.js'
+import type { ImportFileBody, JobState, SourceProbeReply, SourcePublic } from '../../src/shared/wire.js'
 import { must, pick } from '../support/fixture.js'
 import { makeTempDir, trackService } from '../temp-dir.js'
 import { errorOf, startServer, valueOf } from './helpers.js'
@@ -77,8 +77,8 @@ describe('sources 面（后台任务版）', () => {
   it('POST /sources/:id/probe → ProbeResult 并落状态', async () => {
     const list = await valueOf<SourcePublic[]>(await fetch(`${base}/novel-api/sources`))
     const r = await fetch(`${base}/novel-api/sources/${pick(list, 0).id}/probe`, { method: 'POST' })
-    const probe = await valueOf<ProbeResult>(r)
-    expect(probe).toMatchObject({ ok: true, itemCount: 1, firstTitle: '斗罗' })
+    const probe = await valueOf<SourceProbeReply>(r)
+    expect(probe).toMatchObject({ ok: true, itemCount: 1, firstTitle: '斗罗', status: 'verified' })
     const after = await valueOf<SourcePublic[]>(await fetch(`${base}/novel-api/sources`))
     expect(must(after.find((s) => s.id === pick(list, 0).id), '探针后的源').status).toBe('verified')
   })

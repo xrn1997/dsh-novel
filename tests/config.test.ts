@@ -90,7 +90,7 @@ describe('配置收缝', () => {
     expect(volatileOf(cfg, 'ttsCacheMaxBytes')).toBe(DEFAULT_TTS_CACHE_MAX_BYTES)
     expect(volatileOf(cfg, 'ttsPrefetchParagraphs')).toBe(TTS_DEFAULTS.prefetchParagraphs)
   })
-  it('volatile 字段的消费桶恰为现状地图（service-live 十五格 / composition-root 两格）', () => {
+it('volatile 字段的消费桶恰为现状地图（service-live 十六格 / composition-root 两格）', () => {
     expect(VOLATILE_CONSUMERS).toEqual({
       searchTimeoutMs: 'service-live',
       searchParallel: 'service-live',
@@ -104,11 +104,12 @@ describe('配置收缝', () => {
       ttsDefaultVolume: 'service-live',
       ttsCacheMaxBytes: 'service-live',
       ttsPrefetchParagraphs: 'service-live',
-      ttsDirectorEnabled: 'service-live',
+ttsDirectorEnabled: 'service-live',
       ttsDirectorProvider: 'service-live',
       ttsDirectorModel: 'service-live',
       ttsDirectorTimeoutMs: 'service-live',
       ttsDirectorMaxFragments: 'service-live',
+      agentTools: 'service-live',
     })
   })
   it('导演五格缺省：默认关闭 / 模型未选 / 8000ms / 40 片；值域越界在加载期拒绝', () => {
@@ -208,6 +209,22 @@ describe('配置收缝', () => {
     const cfg = Config(undefined)
     expect(typeof staticOf(cfg, 'apiAllowHosts'), '静态位不该是 ref').not.toBe('function')
     expect(memberOf(staticOf(cfg, 'apiAllowHosts'), 'get')).toBeUndefined()
+  })
+  it('agentTools：三档取值 + 缺省按需；非法值加载期拒；它是活值（配置页下拉改完即生效）', () => {
+    expect(resolveConfig({}).agentTools).toBe('on-demand')
+    expect(resolveConfig({ agentTools: null }).agentTools).toBe('on-demand')
+    for (const mode of ['always', 'on-demand', 'off'] as const) {
+      expect(resolveConfig({ agentTools: mode }).agentTools).toBe(mode)
+    }
+    for (const bad of ['none', '', 'ON-DEMAND', 'on demand', 1, true]) {
+      expect(() => resolveConfig({ agentTools: bad as never }), JSON.stringify(bad)).toThrow(/配置非法/)
+    }
+    // 活值：判据逐 step 读当前 ref，档位热切不用重启（页面的下拉写的就是这一格）
+    const live = ref<'always' | 'on-demand' | 'off'>('on-demand')
+    const resolved = resolveConfig({ agentTools: live })
+    expect(resolved.agentTools).toBe('on-demand')
+    live[VOLATILE_WRITE]('off')
+    expect(resolved.agentTools).toBe('off')
   })
   it('apiAllowHosts：URL 解析会改写的主机名写法加载期拒绝（fence 侧静默丢弃 = 配置合法却毫无效果）', () => {
     for (const bad of [['2130706433'], ['0x7f000001'], ['0177.0.0.1'], ['2130706433:8080']]) {

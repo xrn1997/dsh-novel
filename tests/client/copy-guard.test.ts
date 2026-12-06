@@ -60,6 +60,10 @@ const LITERAL_ALLOW = new Map<string, Map<string, string>>([
   ['ui/bits.tsx', new Map([
     ['书', 'rendered decorative cover fallback glyph, deliberately not localized'],
   ])],
+  ['sources/config-fields.ts', new Map([
+    ['choice 字段 ', '开发期合同错误模板：choice 位缺 choices 是字段表写坏，不上屏'],
+    [' 缺 choices', '同上：模板在 ${spec.name} 处被切成两段，两个片段各登记一次'],
+  ])],
 ])
 
 type LiteralKind = 'string' | 'template' | 'jsx'

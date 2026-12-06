@@ -25,6 +25,10 @@ export interface ListPageRequest {
   timeoutMs?: number
   jsTimeoutMs?: number
   signal?: AbortSignal
+  /** 允许 4xx/5xx 正文流向列表规则（仅 JS 形态 bookList 消费） */
+  allowError?: boolean
+  /** 跨阶段共享的可变变量表（searchUrl → loginCheckJs → list/item） */
+  sharedVars?: Record<string, string>
 }
 
 /** 抓取半段：求值器与整段原文都交给面，列表规则求值与否由面按自己的判据定。 */
@@ -33,6 +37,8 @@ export interface ListPageFetch {
   landedUrl: string
   /** 请求地址（未跟随重定向）：判「跳转过」比的是这一格 */
   requestUrl: string
+  /** HTTP 响应状态码（透传自 `fetchText`；模拟桩可缺省） */
+  status?: number
   /** 整段响应原文（详情形态与字段求值用） */
   text: string
   evalr: SourceEval
@@ -57,12 +63,17 @@ export async function fetchListPage(
     page.jsTimeoutMs === undefined ? undefined : { jsTimeoutMs: page.jsTimeoutMs })
   const plan = buildSearchRequest(page.template, page.vars, source.baseUrl,
     { trimFirstPage: page.trimFirstPage })
-  const { text, landedUrl } = await request.fetchText(source, plan, {
+  const { text, landedUrl, status } = await request.fetchText(source, plan, {
     ...(page.timeoutMs === undefined ? {} : { timeoutMs: page.timeoutMs }),
     ...(page.signal === undefined ? {} : { signal: page.signal }),
+    ...(page.allowError === undefined ? {} : { allowError: page.allowError }),
+    ...(page.sharedVars === undefined ? {} : { vars: page.sharedVars }),
   })
-  const subEval = evalr.subEval()
-  return { landedUrl, requestUrl: plan.url, text, evalr, subEval }
+  const subEval = evalr.subEval(page.sharedVars === undefined ? undefined : { vars: page.sharedVars })
+  return {
+    landedUrl, requestUrl: plan.url, text, evalr, subEval,
+    ...(status === undefined ? {} : { status }),
+  }
 }
 
 /** 列表规则求值（`fetchListPage` 的下游）：空规则求值即空列表，不是失败。 */

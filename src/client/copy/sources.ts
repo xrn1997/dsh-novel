@@ -1,3 +1,5 @@
+import type { SourceStatus } from '../../shared/wire.js'
+
 /** 书源管理 / 导入 / 后台任务 / 状态条文案的唯一住址。键前缀 `sources.` / `import.` / `job.` / `status.`；
  *  zh 逐字照录现有屏上文案（测试钉子在 source-list-batch / import-pane / run-card / wiring-settings），
  *  en 只镜像同一批键；需要单复数的数量句一律走 `plural`，中文两侧同文、英文按 one/other 变单复数。 */
@@ -22,6 +24,7 @@ export const SOURCES_ZH = {
   'sources.stats.disabled': '已停用 {n}',
   'sources.stats.ai': 'AI 搜索 {n}',
   'sources.stats.unverified': '未验证 {n}',
+  'sources.stats.review': '待复核 {n}',
   'sources.stats.broken': '坏源 {n}',
   'sources.stats.filtered': '当前过滤 {n}',
   'sources.filter.placeholder': '过滤名称 / 地址',
@@ -31,6 +34,8 @@ export const SOURCES_ZH = {
   'sources.filter.all': '全部状态',
   'sources.filter.available': '可用',
   'sources.filter.unverified': '未验证',
+  'sources.filter.review': '待复核',
+  'sources.filter.probing': '验证中',
   'sources.filter.broken': '坏源',
   'sources.filter.disabled': '停用',
   'sources.filter.ai': 'AI 搜索源',
@@ -142,12 +147,17 @@ export const SOURCES_ZH = {
   'sources.probe.hits.one': '命中 {n} 条，首条「{title}」',
   'sources.probe.hits.other': '命中 {n} 条，首条「{title}」',
   'sources.probe.unavailable': '不可用',
+  'sources.probe.retained': '沿用上次可用结论（本次网络类失败）',
+  'sources.probe.stale': '结果不适用：源规则已在试跑途中被替换',
   'sources.probe.concurrency': '· 并发 5 路',
   'sources.probe.ok': '已验证 {n}',
   'sources.probe.failed': '· 未通过 {n}',
+  'sources.probe.recheck': '· 待复核 {n}',
   'sources.status.verified': '可用',
   'sources.status.broken': '不可用',
   'sources.status.unverified': '未验证',
+  'sources.status.probing': '验证中',
+  'sources.status.review': '待复核',
   'sources.run.canClose': '可以关掉页面，任务在服务端继续',
   // ── 导入 ──
   'import.title': '导入书源',
@@ -207,6 +217,7 @@ export const SOURCES_EN: Record<keyof typeof SOURCES_ZH, string> = {
   'sources.stats.disabled': '{n} disabled',
   'sources.stats.ai': 'AI search {n}',
   'sources.stats.unverified': '{n} unverified',
+  'sources.stats.review': 'Recheck pending: {n}',
   'sources.stats.broken': '{n} broken',
   'sources.stats.filtered': 'Showing {n}',
   'sources.filter.placeholder': 'Filter name / URL',
@@ -216,6 +227,8 @@ export const SOURCES_EN: Record<keyof typeof SOURCES_ZH, string> = {
   'sources.filter.all': 'All statuses',
   'sources.filter.available': 'Available',
   'sources.filter.unverified': 'Unverified',
+  'sources.filter.review': 'Needs recheck',
+  'sources.filter.probing': 'Verifying',
   'sources.filter.broken': 'Broken',
   'sources.filter.disabled': 'Disabled',
   'sources.filter.ai': 'AI search sources',
@@ -322,12 +335,17 @@ export const SOURCES_EN: Record<keyof typeof SOURCES_ZH, string> = {
   'sources.probe.hits.one': '{n} hit, first “{title}”',
   'sources.probe.hits.other': '{n} hits, first “{title}”',
   'sources.probe.unavailable': 'Unavailable',
+  'sources.probe.retained': 'Keeping the last known working verdict (this attempt failed at the network layer)',
+  'sources.probe.stale': 'Result not applicable: the source rules were replaced while the test was running',
   'sources.probe.concurrency': ' · 5 concurrent sources',
   'sources.probe.ok': '{n} verified',
   'sources.probe.failed': '· {n} failed',
+  'sources.probe.recheck': '· Recheck pending: {n}',
   'sources.status.verified': 'Available',
   'sources.status.broken': 'Unavailable',
   'sources.status.unverified': 'Unverified',
+  'sources.status.probing': 'Verifying',
+  'sources.status.review': 'Needs recheck',
   'sources.run.canClose': 'You can close this page; the task continues on the server',
   'import.title': 'Import sources',
   'import.dropLead': 'Choose or drop legado source files (.json, multiple allowed)',
@@ -365,3 +383,13 @@ export const SOURCES_EN: Record<keyof typeof SOURCES_ZH, string> = {
   'import.fileError': '{file}: {detail}',
   'import.run.added': '{n} added',
 }
+
+/** 源状态 → 文案键的**唯一投影**：`Record<SourceStatus, …>` 穷尽五态（缺一态 tsc 红、加一态也要表态）。
+ *  徽标（`bits.StatusBadge`）直接读它，不要在各视图里再写一遍 `status === … ? 键 : 键` 的三态兜底。 */
+export const SOURCE_STATUS_LABEL = {
+  unverified: 'sources.status.unverified',
+  verified: 'sources.status.verified',
+  probing: 'sources.status.probing',
+  review: 'sources.status.review',
+  broken: 'sources.status.broken',
+} as const satisfies Record<SourceStatus, keyof typeof SOURCES_ZH>

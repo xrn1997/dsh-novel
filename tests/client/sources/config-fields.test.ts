@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { CONFIG_FIELDS, VOLATILE_CONSUMERS } from '../../../src/config.js'
+import { AGENT_TOOLS_MODES, CONFIG_FIELDS, VOLATILE_CONSUMERS } from '../../../src/config.js'
+import { FIELDS } from '../../../src/client/sources/config-fields.js'
 import { GROUPS } from '../../../src/client/sources/config-groups.js'
 import { SETTINGS_EN, SETTINGS_ZH } from '../../../src/client/copy/settings.js'
 import { must } from '../../support/fixture.js'
@@ -17,6 +18,12 @@ const VOLATILE_NAMES = Object.entries(CONFIG_FIELDS)
 describe('volatile 字段的文案与分区交叉校验', () => {
   it('字段表里有 volatile 字段（交叉校验不对着空集报绿）', () => {
     expect(VOLATILE_NAMES.length).toBeGreaterThan(0)
+  })
+
+  it('AI 工具暴露的下拉候选与取值表同源：三档、顺序一致（页面不可能漏档或多档）', () => {
+    const spec = FIELDS.agentTools
+    expect(spec.kind).toBe('choice')
+    expect((spec.choices ?? []).map((choice) => choice.value)).toEqual([...AGENT_TOOLS_MODES])
   })
 
   it('每个 volatile 字段在中文文案里都有 label 与 meaning', () => {

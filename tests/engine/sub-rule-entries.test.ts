@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { evaluate } from '../../src/engine/evaluate.js'
-import { subRuleOf } from '../../src/engine/sub-rule.js'
+import { subRuleOf } from '../../src/engine/compiler.js'
 
 const HTML = '<div class="a"><span>甲</span></div>'
 

@@ -244,6 +244,25 @@ describe('SourceList 行内验证入口与启停正交（编排收进 jobs.ts �
     expect(screen.getByRole('menuitem', { name: '重验' })).toBeTruthy()
     expect(screen.queryByRole('menuitem', { name: '验证' })).toBeNull()
   })
+
+  it('review 源的行内「重验」走显式单源探针（批量验证按复核退避会跳过，不能是死按钮）；落定后重取源列表', async () => {
+    const { node, deps, onChanged } = panel({ status: 'review' })
+    render(node)
+    openRowMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: '重验' }))
+    await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(paramOps.sourceProbe.at('s1')))
+    expect(deps.startBatchProbeJob).not.toHaveBeenCalled()
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))   // 单源探针不经任务，自己重取列表
+  })
+
+  it('非 review 源的行内「重验」仍提交批量验证任务（同一领域动作，不走单源探针）', async () => {
+    const { node, deps } = panel({ status: 'broken' })
+    render(node)
+    openRowMenu()
+    fireEvent.click(screen.getByRole('menuitem', { name: '重验' }))
+    await waitFor(() => expect(deps.startBatchProbeJob).toHaveBeenCalledWith(['s1']))
+    expect(deps.apiSend).not.toHaveBeenCalled()
+  })
 })
 
 /** 分组下拉「未分组」伪选项：无分组源不属于任何真实组——没有这个入口就定位不到 */

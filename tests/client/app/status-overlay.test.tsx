@@ -29,7 +29,7 @@ import type { JobState, SourcePublic } from '../../../src/shared/wire.js'
 
 const runningImport: JobState = {
   id: 'imp1', kind: 'import', phase: 'running', total: 642, done: 100,
-  counts: { ok: 90, failed: 5, dupSkipped: 4, replaced: 1 },
+  counts: { ok: 90, failed: 5, dupSkipped: 4, replaced: 1, review: 0 },
   issues: [], fileErrors: [], startedAt: 0,
 }
 const runningProbe: JobState = { ...runningImport, id: 'prb1', kind: 'batch-probe' }

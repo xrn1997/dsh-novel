@@ -8,7 +8,8 @@ import { SHELF_ZH } from '../../src/client/copy/shelf.js'
 import { CITY_ZH } from '../../src/client/copy/city.js'
 import { SEARCH_ZH } from '../../src/client/copy/search.js'
 import { READER_ZH } from '../../src/client/copy/reader.js'
-import { SOURCES_ZH } from '../../src/client/copy/sources.js'
+import { SOURCES_ZH, SOURCES_EN, SOURCE_STATUS_LABEL } from '../../src/client/copy/sources.js'
+import { SOURCE_STATUSES } from '../../src/shared/wire.js'
 import { SETTINGS_ZH } from '../../src/client/copy/settings.js'
 import { TTS_ZH } from '../../src/client/copy/tts.js'
 import { MOYU_ZH } from '../../src/client/copy/moyu.js'
@@ -103,5 +104,19 @@ describe('文案字典', () => {
     expect(plural(enTranslate, 1, 'count.books.one', 'count.books.other')).toBe('1 book')
     expect(plural(enTranslate, 2, 'count.books.one', 'count.books.other')).toBe('2 books')
     expect(plural(zhTranslate, 2, 'count.books.one', 'count.books.other')).toBe('2 本')
+  })
+})
+
+describe('源状态文案映射（五态收口）', () => {
+  it('SOURCE_STATUS_LABEL 覆盖五态、指向存在的 zh/en 文案键且 en 不是空壳', () => {
+    expect(Object.keys(SOURCE_STATUS_LABEL).sort()).toEqual([...SOURCE_STATUSES].sort())
+    for (const key of Object.values(SOURCE_STATUS_LABEL)) {
+      expect(key in SOURCES_ZH).toBe(true)
+      expect(key in SOURCES_EN).toBe(true)
+      expect(SOURCES_ZH[key], `zh 文案为空：${key}`).not.toBe('')
+      expect(SOURCES_EN[key], `en 文案为空：${key}`).not.toBe('')      // 逐键镜像不许留空壳
+    }
+    expect(SOURCE_STATUS_LABEL.review).toBe('sources.status.review')
+    expect(SOURCE_STATUS_LABEL.probing).toBe('sources.status.probing')
   })
 })

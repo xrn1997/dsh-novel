@@ -7,8 +7,15 @@ export type FieldName = VolatileConfigFieldName
 
 /** 换算口径决定字段行长什么样，故与字段清单同处一表。`number` = 非负小数位（语速 / 音量）。
  *  `provider` / `model` 是目录驱动的下拉（章节导演的两格）：值与文本位同一套「空 = 未选」语义，
- *  只是控件换成了 select、选项来自宿主 llm 的实时目录。 */
-type Kind = 'ms' | 'bytes' | 'count' | 'number' | 'text' | 'boolean' | 'provider' | 'model'
+ *  只是控件换成了 select、选项来自宿主 llm 的实时目录。`choice` 是静态候选位（AI 工具暴露档），
+ *  候选与文案同住本表，不与宿主目录相干。 */
+type Kind = 'ms' | 'bytes' | 'count' | 'number' | 'text' | 'boolean' | 'provider' | 'model' | 'choice'
+
+/** 枚举位的候选：值是写进配置的原始串，文案走字典（可见文案不出 `src/client/copy/**`）。 */
+export interface ChoiceOption {
+  readonly value: string
+  readonly labelKey: CopyKey
+}
 
 export interface FieldSpec {
   name: FieldName
@@ -21,8 +28,16 @@ export interface FieldSpec {
   /** 「这个数管什么、调到哪会坏」——原 hint 只报了单位，没报后果。 */
   meaningKey: CopyKey
   presets?: readonly { label: string; value: number }[]
+  /** choice 位的候选（顺序即下拉顺序）；其余 kind 不填。 */
+  choices?: readonly ChoiceOption[]
   placeholderKey?: CopyKey
   invalidKey: CopyKey
+}
+
+/** choice 位的候选读取口：缺 choices = 字段表写坏，如实炸，不折成空候选（取值不折叠）。 */
+export function choicesOf(spec: FieldSpec): readonly ChoiceOption[] {
+  if (spec.choices === undefined) throw new Error(`choice 字段 ${spec.name} 缺 choices`)
+  return spec.choices
 }
 
 const MB = 1024 * 1024
@@ -65,6 +80,17 @@ export const FIELDS: Record<FieldName, FieldSpec> = {
     presets: [{ label: '20 MB', value: 20 * MB }, { label: '50 MB', value: 50 * MB },
       { label: '100 MB', value: 100 * MB }, { label: '200 MB', value: 200 * MB }],
     invalidKey: 'config.invalid.number',
+  },
+  agentTools: {
+    name: 'agentTools', labelKey: 'config.field.agentTools.label', kind: 'choice',
+    meaningKey: 'config.field.agentTools.meaning',
+    // 值与 `config.ts` 的 AGENT_TOOLS_MODES 一一对应（消费面在 Node 半，浏览器半不 import 它）。
+    choices: [
+      { value: 'always', labelKey: 'config.field.agentTools.always' },
+      { value: 'on-demand', labelKey: 'config.field.agentTools.on-demand' },
+      { value: 'off', labelKey: 'config.field.agentTools.off' },
+    ],
+    invalidKey: 'config.invalid.choice',
   },
   proxyUrl: {
     name: 'proxyUrl', labelKey: 'config.field.proxyUrl.label', kind: 'text',
@@ -151,6 +177,10 @@ export function parseField(spec: FieldSpec, text: string): Parsed {
     if (trimmed === 'true') return { ok: true, op: { op: 'set', path: [spec.name], value: true } }
     if (trimmed === 'false') return { ok: true, op: { op: 'set', path: [spec.name], value: false } }
     return { ok: false }
+  }
+  if (spec.kind === 'choice') {
+    if (!choicesOf(spec).some((choice) => choice.value === trimmed)) return { ok: false }
+    return { ok: true, op: { op: 'set', path: [spec.name], value: trimmed } }
   }
   if (spec.kind === 'text' || spec.kind === 'provider' || spec.kind === 'model') {
     if (trimmed === '') return { ok: true, op: { op: 'unset', path: [spec.name] } }

@@ -33,6 +33,10 @@ const srcOf = (ctx: EvalContext): string => {
 export const SCRIPT_FIELDS: Readonly<Record<keyof EvalContext, ScriptFieldSpec>> = {
   html: { init: 'visible', key: 'src', global: 'src', value: srcOf },
   json: { init: 'visible', key: 'src', value: srcOf },
+  live: {
+    init: 'excluded',
+    why: '求值层内部：条目在原文档里的定位，经 host.resultLive 交给元素桥，脚本只通过 result.parent() 等节点导航间接受益',
+  },
   baseUrl: { init: 'visible', key: 'baseUrl', global: 'baseUrl', value: (c) => c.baseUrl ?? '' },
   source: {
     init: 'visible', key: 'source', global: 'source', materialize: true,
@@ -40,13 +44,34 @@ export const SCRIPT_FIELDS: Readonly<Record<keyof EvalContext, ScriptFieldSpec>>
   },
   sourceComment: { init: 'visible', key: 'sourceComment', value: (c) => c.sourceComment ?? '' },
   sourceName: { init: 'visible', key: 'sourceName', value: (c) => c.sourceName ?? '' },
+  sourceLoginUrl: { init: 'visible', key: 'sourceLoginUrl', value: (c) => c.sourceLoginUrl ?? '' },
   vars: {
     init: 'excluded',
     why: '求值层内部：@get/@put 的本次调用表，脚本经 g.__d__.vars 不可见',
   },
+  ruleVar: {
+    init: 'excluded',
+    why: '宿主能力：沙箱从 SourceSession.ruleVars 派生跨调用作用域读口，不走 init',
+  },
+  putRuleVar: {
+    init: 'excluded',
+    why: '宿主能力：沙箱从 SourceSession.ruleVars 派生跨调用作用域写口，不走 init',
+  },
   sourceVar: {
     init: 'excluded',
     why: '宿主能力：沙箱从 SourceSession 派生 sourceVar，按源隔离的读链不走 init',
+  },
+  ruleUrl: {
+    init: 'visible', key: 'ruleUrl',
+    value: (c) => c.ruleUrl ?? '',
+  },
+  requestUrl: {
+    init: 'excluded',
+    why: '求值层内部：URL 选项 js 钩子的当前地址（java.url 的 init 键由 evalJs 显式注入，不占可见字段表）',
+  },
+  requestHeaders: {
+    init: 'excluded',
+    why: '宿主能力：URL 选项 js 钩子的可变头表（java.headerMap 经 __hmap.* 写回），不走可见字段表',
   },
   fetch: { init: 'excluded', why: '宿主能力：经 java.ajax / java.get 同步桥出站' },
   userAgent: { init: 'excluded', why: '宿主能力：经 java.userAgent() 读取' },
@@ -72,7 +97,7 @@ export const SCRIPT_FIELDS: Readonly<Record<keyof EvalContext, ScriptFieldSpec>>
   webView: { init: 'excluded', why: '宿主能力：java.webView 经真浏览器执行' },
   session: { init: 'excluded', why: '宿主能力：源状态会话由沙箱持有，不经 init' },
   httpCookies: { init: 'excluded', why: '宿主能力：cookie jar 读口经协议表挂载' },
-  regexRow: { init: 'excluded', why: '解析期数据：AllInOne 行在 parseRule 之前绑定，不进脚本 init' },
+  regexRow: { init: 'excluded', why: '解析期数据：AllInOne 行在编译入口之前绑定，不进脚本 init' },
 }
 
 /** 可见字段的 init 键：BOOTSTRAP 的复杂物化也从这张表取键。 */

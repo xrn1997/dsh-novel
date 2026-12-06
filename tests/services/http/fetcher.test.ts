@@ -370,6 +370,24 @@ describe('fetchPage', () => {
     expect(Object.keys(headers).filter((k) => k.toLowerCase() === 'user-agent')).toHaveLength(1)
   })
 
+  it('书源写死的 Content-Length 在出站前剥离（undici 按实测 body 重算；长度不符直接 fetch failed）', async () => {
+    let seen: Record<string, unknown> | undefined
+    const f = createFetcher({
+      fetchImpl: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        seen = init as unknown as Record<string, unknown>
+        return new Response('ok', { status: 200 })
+      }),
+    })
+    await f.fetchPage('https://a.com/x', {
+      method: 'POST', body: '{"keywords":"书"}',
+      headers: { 'Content-Length': '33', 'content-length': '33', 'X-A': '1' },
+    })
+    const headers = (seen as { headers: Record<string, string> }).headers
+    // 大小写不敏感：两种拼写都不许活到出站（undici 只看 Content-Length 的大小写归一值）
+    expect(Object.keys(headers).filter((k) => k.toLowerCase() === 'content-length')).toHaveLength(0)
+    expect(headers['X-A']).toBe('1')
+  })
+
   it('effectiveUserAgent 认小写声明（它的承诺是「我们真发出去的那条」）', () => {
     const src = (header: Record<string, string>) => ({ rules: { header }, auth: undefined }) as unknown as NovelSource
     expect(effectiveUserAgent(src({ 'user-agent': 'SrcBot/1.0' }))).toBe('SrcBot/1.0')

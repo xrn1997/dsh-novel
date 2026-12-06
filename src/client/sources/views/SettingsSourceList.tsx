@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { bodies, paramOps, ROUTES, type BatchRemoved, type BatchUpdated } from '../../../shared/wire.js'
+import { bodies, paramOps, ROUTES, type BatchRemoved, type BatchUpdated, type ProbeResult } from '../../../shared/wire.js'
 import { describeError } from '../../app/api.js'
 import { plural, useCopy, type CopyKey } from '../../copy/index.js'
 import { prodDeps } from '../../app/deps.js'
@@ -76,16 +76,19 @@ const BATCH_COMMANDS = {
   },
 } satisfies Record<string, BatchCommand>
 
-/** 状态下拉：六维单选（'disabled' 维是 enabled 布尔、'ai' 维是 AI 标记，两者与 status 正交）。
- *  不带计数：全库读数唯一住址是列表头**状态带**，下拉只过滤。 */
-const STATUS_OPTIONS: Array<{ key: StatusFilter; labelKey: CopyKey }> = [
-  { key: 'all', labelKey: 'sources.filter.all' },
-  { key: 'verified', labelKey: 'sources.filter.available' },
-  { key: 'unverified', labelKey: 'sources.filter.unverified' },
-  { key: 'broken', labelKey: 'sources.filter.broken' },
-  { key: 'disabled', labelKey: 'sources.filter.disabled' },
-  { key: 'ai', labelKey: 'sources.filter.ai' },
-]
+/** 状态下拉：八维单选（状态维取 `SourceStatus` 五态全集；'disabled' 维是 enabled 布尔、'ai' 维是 AI 标记，
+ *  两者与 status 正交）。不带计数：全库读数唯一住址是列表头**状态带**，下拉只过滤。
+ *  `Record<StatusFilter, …>` 穷尽 → 过滤器加一维 tsc 就逼这里补选项（键插入序即渲染序）。 */
+const STATUS_OPTIONS: Record<StatusFilter, CopyKey> = {
+  all: 'sources.filter.all',
+  verified: 'sources.filter.available',
+  unverified: 'sources.filter.unverified',
+  review: 'sources.filter.review',
+  probing: 'sources.filter.probing',
+  broken: 'sources.filter.broken',
+  disabled: 'sources.filter.disabled',
+  ai: 'sources.filter.ai',
+}
 
 export function SourceList({ sources, job, onChanged, onProbe, onImport, loadError = null, deps = prodDeps }: {
   sources: SourcePublic[] | null; job: JobState | null
@@ -181,6 +184,7 @@ export function SourceList({ sources, job, onChanged, onProbe, onImport, loadErr
             <span className="slim">{t('sources.stats.disabled', { n: stats.disabled })}</span>
             <span className="slim">{t('sources.stats.ai', { n: stats.ai })}</span>
             <span className={stats.unverified > 0 ? 'slim warn' : 'slim'}>{t('sources.stats.unverified', { n: stats.unverified })}</span>
+            <span className={stats.review > 0 ? 'slim warn' : 'slim'}>{t('sources.stats.review', { n: stats.review })}</span>
             <span className={stats.broken > 0 ? 'slim err' : 'slim'}>{t('sources.stats.broken', { n: stats.broken })}</span>
             {filtered.length === stats.total ? null : <span>{t('sources.stats.filtered', { n: filtered.length })}</span>}
           </span>
@@ -201,7 +205,7 @@ export function SourceList({ sources, job, onChanged, onProbe, onImport, loadErr
           aria-label={t('sources.filter.statusLabel')}
           onChange={(e) => filters.status(e.target.value as StatusFilter)}
         >
-          {STATUS_OPTIONS.map((o) => <option key={o.key} value={o.key}>{t(o.labelKey)}</option>)}
+          {Object.entries(STATUS_OPTIONS).map(([key, labelKey]) => <option key={key} value={key}>{t(labelKey)}</option>)}
         </select>
         {/* 分组下拉：组名是用户数据、不可枚举，不配 chips——下拉单选收敛宽度，与状态/文本过滤叠加；
             选项集按**全库**聚合计数，不随状态/文本过滤缩水（可组合过滤，语义钉在 view-model） */}
@@ -387,8 +391,23 @@ function SourceRow({ source: s, editMode, selected, probing, onChanged, onProbe,
   const aiInactive = aiSearch && !enabled
   const saving = enabledCell.saving
   const savingAi = aiCell.saving
-  /** 行内「验证/重验」：与待办箱、批量条同一条领域动作；提交后的编排归 `jobs.ts`，源列表随任务终态整体刷新。 */
+  /** 行内「验证/重验」：与待办箱、批量条同一条领域动作；提交后的编排归 `jobs.ts`，源列表随任务终态整体刷新。
+   *  但 `review` 源**不走批量验证任务**：批量验证尊重复核退避门（服务端 `reviewDueOf`），未到点的 review 源
+   *  会被整批跳过——这个按钮就变成死按钮。走显式单源探针（人工重试天然绕过退避门），落定后自己重取源列表。 */
+  const probingReviewRef = useRef(false)
   const verifyThis = (): void => {
+    if (s.status === 'review') {
+      if (probingReviewRef.current) return
+      probingReviewRef.current = true
+      void deps.apiSend<ProbeResult>(paramOps.sourceProbe.at(s.id)).then(() => {
+        probingReviewRef.current = false
+        onChanged()                                  // 单源探针不经任务，落定状态要自己重取源列表
+      }, (e: unknown) => {
+        probingReviewRef.current = false
+        deps.pushError(t('sources.probe.requestFailed', { detail: describeError(e, t) }))
+      })
+      return
+    }
     void startSourceVerification([s.id], deps, t)
   }
   return (

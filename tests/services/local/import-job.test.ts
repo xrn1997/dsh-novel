@@ -2,8 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import { PERSIST_EVERY, SourceRegistry } from '../../../src/services/sources/sources.js'
 import type { ProbeResult } from '../../../src/services/sources/probe.js'
+import { REVIEW_MAX_ROUNDS } from '../../../src/services/sources/probe.js'
+import type { NovelSource } from '../../../src/services/types.js'
 import { JobRunningError, SourceJobs } from '../../../src/services/local/import-job.js'
 import type { JobState } from '../../../src/services/local/import-job.js'
+import { SourceIntake } from '../../../src/services/local/intake.js'
 import { DEFAULT_JOB_OUTPUT_BYTES } from '../../../src/services/jobs/job-tail.js'
 import { makeTempDir } from '../../temp-dir.js'
 import { must, pick } from '../../support/fixture.js'
@@ -14,9 +17,10 @@ const raw = (n: string, url: string) => ({
   bookSourceName: n, bookSourceUrl: url, ruleContent: '@css:#c@text',
 })
 const okProbe: ProbeResult = { ok: true, itemCount: 1, firstTitle: 'x', probedAt: 0 }
+const netFailProbe: ProbeResult = { ok: false, itemCount: 0, firstTitle: null, probedAt: 0, error: { code: 'FetchError', message: '请求失败' } }
 
 async function mkJobs(
-  probe = async (): Promise<ProbeResult> => okProbe,
+  probe: (source: NovelSource) => Promise<ProbeResult> = async () => okProbe,
 ): Promise<{ jobs: SourceJobs; registry: SourceRegistry }> {
   const dir = await makeTempDir('novel-job-')
   const registry = await SourceRegistry.load(dir)
@@ -174,23 +178,32 @@ describe('批量验证任务', () => {
     expect(j.counts).toMatchObject({ ok: 2, failed: 1 })
     expect(j.issues.some((i) => i.kind === 'failed' && i.detail.includes('boom'))).toBe(true)
     expect(j.phase).toBe('done')                                // 单条异常不炸整任务
+    expect(registry.list().every((s) => s.status !== 'probing')).toBe(true)   // 抛错路径 abort 已退回，不留瞬态
   })
   it('状态落盘失败不折进站点判据：counts 全由探针答复决定，磁盘侧另记一条 warning', async () => {
-    const { jobs, registry } = await mkJobs()
+    // 探针先被 gate 挂起：等 beginProbe 全部落定后，按**实测**消费掉的 edit 数补 prime，把第 PERSIST_EVERY 次
+    // 变更对齐到某家 applyProbeResult 那次写——不写死源数/begin 数（探针路径每源一枚 beginProbe edit 是实测出来的）。
+    const gates: Array<() => void> = []
+    const { jobs, registry } = await mkJobs(async () => {
+      await new Promise<void>((r) => gates.push(r))
+      return okProbe
+    })
     jobs.startImport([{ name: 'a.json', text: JSON.stringify([
       raw('A', 'https://a.com'), raw('B', 'https://b.com'), raw('C', 'https://c.com'),
     ]) }])
     const imported = await waitDone(jobs)
     await registry.flush()                                     // 排到静默：挂起写归零；阈值计数按 ADR-0011 跨写累计
-    const id = pick(registry.list(), 0).id
-    // 导入的每条 added/replaced 各算一次 edit（这里 3 条）；把第 PERSIST_EVERY 次变更正好对齐到
-    // 「某家探针写回状态」那一格——阈值那次等写落地并如实抛。
-    const importedEdits = imported.counts.ok + imported.counts.replaced
-    for (let i = 0; i < PERSIST_EVERY - 1 - importedEdits; i++) await registry.edit((tx) => tx.setStatus(id, 'unverified'))
+    jobs.startBatchProbe(registry.list().map((s) => s.id))
+    // 探针被调用 = 该源的 beginProbe 已落定；等 3 路到齐，实际 begin edit 数 = gates.length。
+    for (let i = 0; i < 200 && gates.length < 3; i++) await new Promise((r) => setTimeout(r, 5))
+    expect(gates).toHaveLength(3)
+    const firstId = pick(registry.list(), 0).id
+    const consumed = imported.counts.ok + imported.counts.replaced + gates.length
+    for (let i = 0; i < PERSIST_EVERY - 1 - consumed; i++) await registry.edit((tx) => tx.setStatus(firstId, 'unverified'))
     vi.spyOn(fs, 'rename').mockRejectedValueOnce(
       Object.assign(new Error('denied'), { code: 'EACCES' }),
     )
-    jobs.startBatchProbe(registry.list().map((s) => s.id))
+    for (const release of gates) release()
     const j = await waitDone(jobs)
     expect(j.counts).toMatchObject({ ok: 3, failed: 0 })        // 三家都答了话，一家也没被记成 broken
     const warn = j.issues.find((i) => i.kind === 'warning')
@@ -200,31 +213,123 @@ describe('批量验证任务', () => {
     expect(registry.list().every((s) => s.status === 'verified')).toBe(true)
   })
   it('唯一的写回失败留给收尾 flush：任务失败，站点计数仍不被污染', async () => {
-    const { jobs, registry } = await mkJobs()
+    const gates: Array<() => void> = []
+    const { jobs, registry } = await mkJobs(async () => {
+      await new Promise<void>((r) => gates.push(r))
+      return okProbe
+    })
     jobs.startImport([{ name: 'a.json', text: JSON.stringify([raw('A', 'https://a.com')]) }])
     const imported = await waitDone(jobs)
     await registry.flush()
-    const id = pick(registry.list(), 0).id
-    const importedEdits = imported.counts.ok + imported.counts.replaced
-    for (let i = 0; i < PERSIST_EVERY - 1 - importedEdits; i++) await registry.edit((tx) => tx.setStatus(id, 'unverified'))
+    jobs.startBatchProbe([must(registry.list()[0], 'registry 首条').id])
+    for (let i = 0; i < 200 && gates.length < 1; i++) await new Promise((r) => setTimeout(r, 5))
+    expect(gates).toHaveLength(1)
+    const id = must(registry.list()[0], 'registry 首条').id
+    const consumed = imported.counts.ok + imported.counts.replaced + gates.length
+    for (let i = 0; i < PERSIST_EVERY - 1 - consumed; i++) await registry.edit((tx) => tx.setStatus(id, 'unverified'))
     vi.spyOn(fs, 'rename').mockRejectedValueOnce(
       Object.assign(new Error('EACCES'), { code: 'EACCES' }),
     )
-    jobs.startBatchProbe([id])
+    for (const release of gates) release()
     const j = await waitDone(jobs)
     expect(j.counts).toMatchObject({ ok: 1, failed: 0 })        // 站点判据仍只看探针答复
     expect(j.issues.some((i) => i.kind === 'warning' && i.detail.includes('EACCES'))).toBe(true)
     expect(j.phase).toBe('failed')                             // 磁盘失败走自己的道：收尾 flush 如实抛
     expect(j.error).toContain('EACCES')
   })
-  it('探针返回 not ok → 记 failed 并置 broken', async () => {
-    const { jobs, registry } = await mkJobs(async () => ({ ok: false, itemCount: 0, firstTitle: null, error: { code: 'FetchError', message: '连接拒绝' }, probedAt: 0 }))
+  it('探针返回规则类失败 → 记 failed 并置 broken（网络类另走待复核，见后条）', async () => {
+    const { jobs, registry } = await mkJobs(async () => ({ ok: false, itemCount: 0, firstTitle: null, error: { code: 'RuleEvalError', message: '连接拒绝' }, probedAt: 0 }))
     jobs.startImport([{ name: 'a.json', text: JSON.stringify(raw('A', 'https://a.com')) }])
     await waitDone(jobs)
     jobs.startBatchProbe(registry.list().map((s) => s.id))
     const j = await waitDone(jobs)
     expect(j.counts).toMatchObject({ failed: 1, ok: 0 })
     expect(pick(registry.list(), 0).status).toBe('broken')
+    expect(registry.list().every((s) => s.status !== 'probing')).toBe(true)
+  })
+  it('网络类失败 → review 记 warning（不算 failed），并排出首轮 10 分钟复核', async () => {
+    const { jobs, registry } = await mkJobs(async () => netFailProbe)
+    jobs.startImport([{ name: 'a.json', text: JSON.stringify(raw('A', 'https://a.com')) }])
+    await waitDone(jobs)
+    jobs.startBatchProbe(registry.list().map((s) => s.id))
+    const j = await waitDone(jobs)
+    expect(j.counts).toMatchObject({ failed: 0, ok: 0, review: 1 })   // 待复核不是失败，但必须计数
+    expect(pick(j.issues, 0)).toMatchObject({ kind: 'warning' })
+    expect(pick(j.issues, 0).detail).toContain('待复核')
+    expect(pick(registry.list(), 0).status).toBe('review')
+    // netFailProbe.probedAt = 0 ⇒ 首轮排期 = 10 分钟后（非 review 源首次失败 attempts=0）
+    expect(pick(registry.list(), 0).probeReview).toEqual({ attempts: 0, nextAt: 10 * 60_000 })
+  })
+  it('批量验证尊重复核退避：未到期的 review 源跳过并记 warning，不写状态', async () => {
+    const probe = vi.fn(async () => netFailProbe)
+    const { jobs, registry } = await mkJobs(probe)
+    jobs.startImport([{ name: 'a.json', text: JSON.stringify([raw('A', 'https://a.com')]) }])
+    await waitDone(jobs)
+    const id = must(registry.list()[0], 'registry 首条').id
+    await registry.edit((tx) => tx.setStatus(id, 'review', '待复核', 1, { attempts: 1, nextAt: Date.now() + 60_000 }))
+    jobs.startBatchProbe([id])
+    const j = await waitDone(jobs)
+    expect(probe).not.toHaveBeenCalled()
+    expect(pick(j.issues, 0)).toMatchObject({ kind: 'warning' })
+    expect(pick(j.issues, 0).detail).toContain('复核退避未到')
+    expect(j.counts.failed).toBe(0)                              // 跳过不计失败
+    expect(j.counts.review).toBe(1)                              // 跳过那格也进 review 槽（done=ok+failed+review+余量）
+    expect(registry.get(id)?.status).toBe('review')
+  })
+  it('退避已停排期（nextAt=null）→ 跳过并提示用显式单源探针恢复', async () => {
+    const probe = vi.fn(async () => netFailProbe)
+    const { jobs, registry } = await mkJobs(probe)
+    jobs.startImport([{ name: 'a.json', text: JSON.stringify([raw('A', 'https://a.com')]) }])
+    await waitDone(jobs)
+    const id = must(registry.list()[0], 'registry 首条').id
+    await registry.edit((tx) => tx.setStatus(id, 'review', '待复核', 1, { attempts: REVIEW_MAX_ROUNDS, nextAt: null }))
+    jobs.startBatchProbe([id])
+    const j = await waitDone(jobs)
+    expect(probe).not.toHaveBeenCalled()
+    expect(pick(j.issues, 0)).toMatchObject({ kind: 'warning' })
+    expect(pick(j.issues, 0).detail).toContain('已停自动排期')
+    expect(registry.get(id)?.status).toBe('review')
+    expect(j.counts.review).toBe(1)                              // 已停排期而跳过，同样进 review 槽
+  })
+  it('批量验证反序完成：每源状态只由自己的 verdict 与上次结论决定（无跨源串味）', async () => {
+    const held: Array<() => void> = []
+    // B/C 未验证 + 网络类失败 → review；D 已 verified + 网络类失败 → 保留结论；A/E 探针通过。
+    const probe = (s: NovelSource): Promise<ProbeResult> => new Promise((resolve) => {
+      held.push(() => resolve(s.name === 'B' || s.name === 'C' || s.name === 'D' ? netFailProbe : okProbe))
+    })
+    const { jobs, registry } = await mkJobs(probe)
+    jobs.startImport([{ name: 'a.json', text: JSON.stringify([
+      raw('A', 'https://a.com'), raw('B', 'https://b.com'), raw('C', 'https://c.com'),
+      raw('D', 'https://d.com'), raw('E', 'https://e.com'),
+    ]) }])
+    await waitDone(jobs)
+    const idOf = (name: string): string => must(registry.list().find((s) => s.name === name), `${name} 源`).id
+    await registry.edit((tx) => {
+      tx.setStatus(idOf('D'), 'verified')
+      tx.setStatus(idOf('E'), 'broken', '旧规则坏了')
+    })
+    const ids = registry.list().map((s) => ({ id: s.id, name: s.name }))
+    jobs.startBatchProbe(ids.map((s) => s.id))
+    // 先等 5 路探针都发出（beginProbe 是 async，探测到 held 满再反序释放）
+    for (let i = 0; i < 200 && held.length < ids.length; i++) await new Promise((r) => setTimeout(r, 5))
+    expect(held).toHaveLength(ids.length)
+    // 反序释放：最后被释放的先结束
+    while (held.length > 0) {
+      const release = held.pop()
+      if (release === undefined) break
+      release()
+    }
+    const j = await waitDone(jobs)
+    expect(registry.get(idOf('A'))?.status).toBe('verified')
+    expect(registry.get(idOf('B'))?.status).toBe('review')
+    expect(registry.get(idOf('C'))?.status).toBe('review')
+    // 已 verified 遇网络类失败：结论保留、detail 留痕（批量真实链上可达，不是单测绕过 begin 的假绿）
+    expect(registry.get(idOf('D'))?.status).toBe('verified')
+    expect(registry.get(idOf('D'))?.statusDetail).toContain('沿用上次可用结论')
+    // 已 broken 遇探针通过：新判据覆盖坏源
+    expect(registry.get(idOf('E'))?.status).toBe('verified')
+    expect(registry.list().every((s) => s.status !== 'probing')).toBe(true)
+    expect(j.counts).toMatchObject({ ok: 2, failed: 0, review: 2 })   // D=verified 沿用结论不进 review（留余量）
   })
   it('未知 id：issues 点名「源不存在」，total 只计有效 id', async () => {
     const { jobs } = await mkJobs()
@@ -232,6 +337,35 @@ describe('批量验证任务', () => {
     const j = await waitDone(jobs)
     expect(j.total).toBe(0)
     expect(j.issues.some((i) => i.detail.includes('源不存在'))).toBe(true)
+  })
+  it('探针在途同址重导入替换源：旧 verdict 不改写新规则状态，只记 warning 不计数', async () => {
+    const gates: Array<() => void> = []
+    const { jobs, registry } = await mkJobs(async () => {
+      await new Promise<void>((r) => gates.push(r))
+      return netFailProbe
+    })
+    jobs.startImport([{ name: 'a.json', text: JSON.stringify(raw('Old', 'https://dup.com')) }])
+    await waitDone(jobs)
+    const oldId = pick(registry.list(), 0).id
+    jobs.startBatchProbe([oldId])
+    // 探针被调用 = beginProbe 已把旧源写成 probing；此刻同步导入同址新条（`ReadingService.importSource`
+    // 与任务导入共用 `SourceIntake`）→ 复用旧 id 替换，刷新一代 `importedAt`
+    for (let i = 0; i < 200 && gates.length < 1; i++) await new Promise((r) => setTimeout(r, 5))
+    expect(gates).toHaveLength(1)
+    const d = await new SourceIntake(registry).intake(raw('New', 'https://dup.com/'))
+    expect(d.kind).toBe('replaced')
+    for (const release of gates) release()
+    const j = await waitDone(jobs)
+    // 旧 verdict（网络类失败）不许落到新规则上：新源维持导入态、不排复核、不写失败原因
+    expect(registry.list()).toHaveLength(1)
+    expect(pick(registry.list(), 0)).toMatchObject({ id: oldId, name: 'New', status: 'unverified' })
+    expect(registry.get(oldId)?.probeReview).toBeUndefined()
+    expect(registry.get(oldId)?.statusDetail).toBeUndefined()
+    // 任务只留一条可观测 warning：这一发不适用，不计 ok / failed，也不算漏跑
+    expect(j.counts).toMatchObject({ ok: 0, failed: 0 })
+    expect(j.issues.some((i) => i.kind === 'warning' && i.detail.includes('源已被替换'))).toBe(true)
+    expect(j.done).toBe(1)
+    expect(j.phase).toBe('done')
   })
   it('并发上限 5：同时在飞 ≤5 且确实并发', async () => {
     let flying = 0, peak = 0
@@ -250,19 +384,21 @@ describe('批量验证任务', () => {
     expect(peak).toBeLessThanOrEqual(5)
   })
   it('运行中删源：worker 重查不到 → 记「运行中被删除」跳过，不计失败', async () => {
+    // 6 源 > PROBE_CONCURRENCY(5)：探针前还有一次 beginProbe 的 await（写 probing），首发的删除落地时
+    // 第 6 源还没被任何 worker 重查过——这才构造得出「重查不到」那一格；<=5 源时全员已过重查。
     let n = 0
     let victimId = ''
     const { jobs, registry } = await mkJobs(async () => {
       n++
-      if (n === 1) void registry.edit((tx) => tx.remove(victimId))   // 第一发探针期间把第二个源删掉（edit 同步生效）
+      if (n === 1) void registry.edit((tx) => tx.remove(victimId))   // 第一发探针期间把末源删掉（edit 同步生效）
       await new Promise((r) => setTimeout(r, 5))
       return okProbe
     })
-    jobs.startImport([{ name: 'a.json', text: JSON.stringify([
-      raw('A', 'https://a.com'), raw('B', 'https://b.com'),
-    ]) }])
+    jobs.startImport([{ name: 'a.json', text: JSON.stringify(
+      Array.from({ length: 6 }, (_, i) => raw(`S${i}`, `https://s${i}.com`)),
+    ) }])
     await waitDone(jobs)
-    victimId = pick(registry.list(), 1).id
+    victimId = pick(registry.list(), 5).id
     jobs.startBatchProbe(registry.list().map((s) => s.id))
     const j = await waitDone(jobs)
     expect(j.phase).toBe('done')
@@ -393,6 +529,43 @@ describe('任务生命周期归 ctx.jobs（生产方接线 + 协作式取消）'
     const jobs = new SourceJobs({ registry, probe: async () => { throw boom }, uuid: () => 'probe', host: h.host })
     jobs.startBatchProbe([id])
     await waitDone(jobs)
-    expect(h.last().read()).toContain('broken（ECONNRESET）')
+    // 探针抛错 → abort 已把源退回上次结论；过程行写「回退到哪」而不是写死 broken。
+    expect(h.last().read()).toContain('回退为 unverified（ECONNRESET）')
+    expect(registry.get(id)?.status).toBe('unverified')
+  })
+
+  it('startBatchProbe 自动去重重复源 id（不会并发重入同一源）', async () => {
+    const probe = vi.fn(async () => okProbe)
+    const { jobs, registry } = await mkJobs(probe)
+    jobs.startImport([{ name: 'a.json', text: JSON.stringify([raw('A', 'https://a.com')]) }])
+    await waitDone(jobs)
+    const id = pick(registry.list(), 0).id
+    jobs.startBatchProbe([id, id, id])
+    const j = await waitDone(jobs)
+    expect(j.total).toBe(1)
+    expect(probe).toHaveBeenCalledTimes(1)
+  })
+
+  it('探针落盘失败且源在途被删（回退为 unverified）时，不误报「沿用上次可用结论」', async () => {
+    const gates: Array<() => void> = []
+    const { jobs, registry } = await mkJobs(async () => {
+      await new Promise<void>((r) => gates.push(r))
+      return netFailProbe
+    })
+    jobs.startImport([{ name: 'a.json', text: JSON.stringify([raw('A', 'https://a.com')]) }])
+    const imported = await waitDone(jobs)
+    await registry.flush()
+    const id = pick(registry.list(), 0).id
+    jobs.startBatchProbe([id])
+    for (let i = 0; i < 200 && gates.length < 1; i++) await new Promise((r) => setTimeout(r, 5))
+    expect(gates).toHaveLength(1)
+    const consumed = imported.counts.ok + imported.counts.replaced + gates.length
+    for (let i = 0; i < PERSIST_EVERY - 2 - consumed; i++) await registry.edit((tx) => tx.setStatus(id, 'unverified'))
+    await registry.edit((tx) => tx.remove(id))
+    vi.spyOn(fs, 'rename').mockRejectedValueOnce(Object.assign(new Error('EACCES'), { code: 'EACCES' }))
+    for (const release of gates) release()
+    const j = await waitDone(jobs)
+    expect(j.issues.some((i) => i.detail.includes('沿用上次可用结论'))).toBe(false)
+    expect(j.issues.some((i) => i.detail.includes('探针未落定'))).toBe(true)
   })
 })

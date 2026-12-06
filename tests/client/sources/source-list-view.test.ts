@@ -117,20 +117,34 @@ describe('deriveSourceListView：登录态计数（删除确认模态的点名�
 /** 列表头**状态带**：读数的唯一住址——卡可被忽略，读数不能跟着消失。
  *  启用/停用是 enabled 维、未验证/坏源是 status 维，两个正交维并列显示，不做合计约束。 */
 describe('deriveSourceListView：stats（状态带计数）', () => {
-  it('六个读数为真：共 5 · 已启用 3 · 已停用 2 · AI 搜索 1 · 未验证 1 · 坏源 2', () => {
-    expect(deriveSourceListView(ALL, ui0, 100).stats).toEqual({ total: 5, enabled: 3, disabled: 2, ai: 1, unverified: 1, broken: 2 })
+  it('七个读数为真：共 5 · 已启用 3 · 已停用 2 · AI 搜索 1 · 未验证 1 · 坏源 2 · 待复核 0', () => {
+    expect(deriveSourceListView(ALL, ui0, 100).stats).toEqual({ total: 5, enabled: 3, disabled: 2, ai: 1, unverified: 1, broken: 2, review: 0 })
   })
 
   it('算**全库**不算过滤结果：状态/分组/文本过滤都不改状态带（它是资产总读数，「当前过滤」另有其位）', () => {
     for (const over of [{ statusFilter: 'broken' as const }, { groupFilter: '小说' }, { query: 'a' }]) {
-      expect(deriveSourceListView(ALL, ui(over), 100).stats).toEqual({ total: 5, enabled: 3, disabled: 2, ai: 1, unverified: 1, broken: 2 })
+      expect(deriveSourceListView(ALL, ui(over), 100).stats).toEqual({ total: 5, enabled: 3, disabled: 2, ai: 1, unverified: 1, broken: 2, review: 0 })
     }
   })
 
   it('停用 ≠ 免验：停用的坏源/未验证照样计入（与待办集合同一口径）；AI 标记也不随启停清空', () => {
     const onlyOff = [src({ id: 'z', status: 'broken', enabled: false }), src({ id: 'w', status: 'unverified', enabled: false })]
-    expect(deriveSourceListView(onlyOff, ui0, 100).stats).toEqual({ total: 2, enabled: 0, disabled: 2, ai: 0, unverified: 1, broken: 1 })
+    expect(deriveSourceListView(onlyOff, ui0, 100).stats).toEqual({ total: 2, enabled: 0, disabled: 2, ai: 0, unverified: 1, broken: 1, review: 0 })
     const offAi = [src({ id: 'x', enabled: false, aiSearch: true })]
-    expect(deriveSourceListView(offAi, ui0, 100).stats).toEqual({ total: 1, enabled: 0, disabled: 1, ai: 1, unverified: 0, broken: 0 })
+    expect(deriveSourceListView(offAi, ui0, 100).stats).toEqual({ total: 1, enabled: 0, disabled: 1, ai: 1, unverified: 0, broken: 0, review: 0 })
+  })
+})
+
+describe('deriveSourceListView：新状态（待复核 / 验证中）', () => {
+  const withNew = [...ALL, src({ id: 'f', status: 'review', enabled: false }), src({ id: 'g', status: 'probing', enabled: false })]
+  it('七读数：review 计数在全库口径（不看过滤）', () => {
+    expect(deriveSourceListView(withNew, ui0, 100).stats).toEqual(
+      { total: 7, enabled: 3, disabled: 4, ai: 1, unverified: 1, broken: 2, review: 1 },
+    )
+    expect(deriveSourceListView(withNew, ui({ statusFilter: 'broken' }), 100).stats.review).toBe(1)
+  })
+  it('review 维过滤待复核源；probing 维同理（状态维取 SourceStatus 全集）', () => {
+    expect(deriveSourceListView(withNew, ui({ statusFilter: 'review' }), 100).filtered.map((s) => s.id)).toEqual(['f'])
+    expect(deriveSourceListView(withNew, ui({ statusFilter: 'probing' }), 100).filtered.map((s) => s.id)).toEqual(['g'])
   })
 })

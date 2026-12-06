@@ -110,6 +110,7 @@ export function fakeRemoteSettings(options: FakeRemoteSettingsOptions = {}): Fak
     cacheMaxBytes: 209715200,
     localImportMaxBytes: 52428800,
     proxyUrl: '',
+    agentTools: 'on-demand',
     ttsDefaultEngine: 'builtin:baidu',
     ttsDefaultRate: 1,
     ttsDefaultVolume: 0.8,

@@ -152,6 +152,14 @@ describe('planTtsRequest：URL 规则求值', () => {
     expect(err.message).toContain('bodyJs')
   })
 
+  it('URL 选项 js（书源请求缝的钩子）→ 朗读链未实现，解析期拒收（不许静默丢掉改 URL/头的脚本）', async () => {
+    const engine: HttpTtsEngine = {
+      id: 'e5b2', name: 'js 钩子', url: 'http://x.test/tts,{"js":"java.headerMap.put(\'A\',\'b\')"}',
+    }
+    const err = unsupportedOf(await rejectionOf(() => planTtsRequest(engine, { text: 'x', rate: 1 }, deps)))
+    expect(err.message).toContain('js')
+  })
+
   it('URL 选项要求真浏览器（webView/webJs）→ UnsupportedRuleError（本请求面只有 HTTP）', async () => {
     const engine: HttpTtsEngine = {
       id: 'e5c', name: 'webView', url: 'http://x.test/tts,{"webView":true}',
@@ -217,6 +225,15 @@ describe('assertAudioContentType：响应必须是音频', () => {
       assertAudioContentType(Buffer.from([1, 2]), 'audio/wav', 'audio/('))
     expect(err.code).toBe('TTS_BAD_RESPONSE')
     expect(err.message).toContain('audio/(')
+  })
+
+  it('引擎声明的版首 Java 行内标志经唯一构造口归一化（(?i) 放宽大小写）', () => {
+    expect(assertAudioContentType(Buffer.from([1, 2, 3]), 'audio/wav', '(?i)AUDIO/WAV')).toBe('audio/wav')
+  })
+
+  it('引擎声明只剩行内标志组（归一化后为空）→ BAD_RESPONSE（不拿空正则接受一切）', () => {
+    const err = synthesisErrorOf(() => assertAudioContentType(Buffer.from([1, 2]), 'audio/wav', '(?i)'))
+    expect(err.code).toBe('TTS_BAD_RESPONSE')
   })
 
   it('引擎声明是病态正则 → 死线守卫收口成 TTS_BAD_RESPONSE（不钉住主线程）', () => {

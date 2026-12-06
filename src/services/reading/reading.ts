@@ -31,7 +31,7 @@ import { OnlineReading } from './online-reading.js'
 import { exploreParticipates } from './participation.js'
 import { SearchRunner } from './search-run.js'
 import { CorruptJsonError, writeFileAtomic } from '../cache/storage.js'
-import { applyProbeResult, probeSource } from '../sources/probe.js'
+import { abortProbe, applyProbeResult, beginProbe, probeSource } from '../sources/probe.js'
 import type { ProbeOutcome, ProbeResult } from '../sources/probe.js'
 import { fetchSearchPage } from '../sources/search-face.js'
 import { failureReceiptOf } from '../sources/failure.js'
@@ -588,13 +588,23 @@ export class ReadingService {
    *  交 `ProbeOutcome`：verdict→status 的判定在门内只算一次，HTTP 面只写 `result`、工具面只投影 `status`。 */
   async probe(id: string, opts?: { signal?: AbortSignal }): Promise<ProbeOutcome> {
     const s = this.requireSource(id)
-    const r = await probeSource(s, this.sourceRequest, {
-      timeoutMs: this.live.searchTimeoutMs, jsTimeoutMs: this.live.jsTimeoutMs, ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
-    })
-    // 取消不该把「跑了一半的探针」写成源的终态：那一半是被我们掐掉的，不是站点给的结论。
-    // probeSource 的 catch 已先查取消并抛出；这里再查一次，保证写终态前信号仍然有效。
-    opts?.signal?.throwIfAborted()
-    return await applyProbeResult(this.registry, id, r)
+    // 显式单源探针**不**受复核退避门约束（手动重试是人工裁决）；只把 surface 瞬态先落成 probing。
+    const prev = await beginProbe(this.registry, id)
+    let r: ProbeResult
+    try {
+      r = await probeSource(s, this.sourceRequest, {
+        timeoutMs: this.live.searchTimeoutMs, jsTimeoutMs: this.live.jsTimeoutMs, ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
+      })
+      // 取消不该把「跑了一半的探针」写成源的终态：那一半是被我们掐掉的，不是站点给的结论。
+      // probeSource 的 catch 已先查取消并抛出；这里再查一次，保证写终态前信号仍然有效。
+      opts?.signal?.throwIfAborted()
+    } catch (e) {
+      // 取消是例外路径：先把源退回启动前那次结论（不留 probing），再原样抛；回退写失败只移交 flush。
+      await abortProbe(this.registry, id, prev)
+      throw e
+    }
+    // 分档读的是启动快照（此时注册表里只剩 probing）：不传 prev 会把每次都当首次失败，verified 保留分支消失。
+    return await applyProbeResult(this.registry, id, r, prev)
   }
 
   // ── 写侧动词：变更知识归门面，HTTP 面不再手写 edit 配方 ────────────────────

@@ -162,4 +162,48 @@ describe.skipIf(process.env.DSH_WEBVIEW !== '1')('WebViewRuntime（真浏览器�
       await new Promise((resolve) => echo.close(resolve))
     }
   }, 60_000)
+
+  it('支持 POST 导航并提交表单 body', async () => {
+    let seenMethod = ''
+    let seenBody = ''
+    const postSrv = http.createServer((req, res) => {
+      seenMethod = req.method ?? ''
+      const chunks: Buffer[] = []
+      req.on('data', (c: Buffer) => chunks.push(c))
+      req.on('end', () => {
+        seenBody = Buffer.concat(chunks).toString('utf8')
+        res.setHeader('content-type', 'text/html; charset=utf-8')
+        res.end(`<html><body><div id="m">${seenMethod}:${seenBody}</div></body></html>`)
+      })
+    })
+    await new Promise<void>((resolve) => postSrv.listen(0, '127.0.0.1', resolve))
+    const url = `http://127.0.0.1:${(postSrv.address() as AddressInfo).port}/search`
+    const wv = new WebViewRuntime()
+    try {
+      const page = await wv.fetch(url, {
+        method: 'POST',
+        body: 'searchkey=test',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      })
+      expect(seenMethod).toBe('POST')
+      expect(seenBody).toBe('searchkey=test')
+      expect(page.html).toContain('POST:searchkey=test')
+    } finally {
+      await wv.dispose()
+      await new Promise((resolve) => postSrv.close(resolve))
+    }
+  }, 60_000)
+
+  it('支持内联 html 预载入（setContent）并执行 webJs', async () => {
+    const wv = new WebViewRuntime()
+    try {
+      const page = await wv.fetch(`${base}/virtual`, {
+        html: '<html><body><span id="v">inline-ok</span></body></html>',
+        webJs: 'return document.getElementById("v").textContent',
+      })
+      expect(page.html).toBe('inline-ok')
+    } finally {
+      await wv.dispose()
+    }
+  }, 60_000)
 })

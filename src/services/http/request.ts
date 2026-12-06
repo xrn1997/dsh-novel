@@ -9,6 +9,7 @@ import { absUrl, splitUrlOption } from './url.js'
 export interface RequestOption {
   method?: string
   body?: string
+  jsonBody?: boolean
   charset?: string
   headers?: Record<string, string>
   /** 非 2xx 的额外重试次数（URL 选项的 `retry` 键；连接层异常不重） */
@@ -17,11 +18,16 @@ export interface RequestOption {
   webView?: boolean
   /** 在页面里执行的 JS，返回值作为正文（与 webView 一起用） */
   webJs?: string
+  /** 请求前脚本钩子（Legado `UrlOption.js`）：编排完 URL/头之后、发出之前执行；脚本侧有 `java.url`
+   *  与可变 `java.headerMap`，完成值（非空串）替换请求地址。 */
+  js?: string
 }
 
 /** 请求计划：模板 + 变量 + baseUrl 的**唯一**可执行形态。选项语义只在 assembleRequest 解释一遍，别处不再写副本。 */
 export interface RequestPlan {
   url: string
+  /** 插值并按请求 charset 编码（GET query 可能已重编码）后、绝对化前的规则 URL（供 `loginCheckJs` 的 `java.ruleUrl` 读取） */
+  ruleUrl?: string
   /** 三态：GET（缺省）/ POST（带 body）/ HEAD（只看响应头、不带 body） */
   method: 'GET' | 'POST' | 'HEAD'
   headers: Record<string, string>
@@ -32,6 +38,8 @@ export interface RequestPlan {
   retry?: number
   webView: boolean
   webJs?: string
+  /** 请求前脚本钩子（执行点在 `services/sources/source-request.ts` 的出站装配缝） */
+  js?: string
 }
 
 /** searchUrl → { URL 部分, 选项 }（不含 `,{` → undefined）。切分单点在 `engine/template.ts` 的 `URL_OPTION_SPLIT`，本文件与 js-protocol 共用。 */
@@ -49,9 +57,14 @@ export function parseUrlOption(template: string): { urlPart: string; option: Req
   return { urlPart, option }
 }
 
-/** 选项 JSON 的宽松引号解析归 `normalize.parseObjectJson` 单点。本插件实现的 URL 选项键集（书源格式更大）导出给严格消费面
- *  （朗读引擎请求求值）判「链认不出的键」——书源面按「留痕后忽略」，朗读面不能：method/body 被静默丢掉就是发错请求。 */
-export const KNOWN_OPTION_KEYS: readonly string[] = ['method', 'body', 'charset', 'headers', 'retry', 'webView', 'webJs']
+/** 选项 JSON 的宽松引号解析归 `normalize.parseObjectJson` 单点。本插件实现的 URL 选项键集（书源格式更大）——
+ *  书源面按「留痕后忽略未实现键」。**严格消费面不能直接用这一份**：`js` 钩子的执行点只在书源请求缝，
+ *  别的链（朗读引擎）认了它也只会丢掉，见 `STRICT_OPTION_KEYS`。 */
+export const KNOWN_OPTION_KEYS: readonly string[] = ['method', 'body', 'charset', 'headers', 'retry', 'webView', 'webJs', 'js']
+
+/** 严格消费面（不跑 `SourceRequest` 出站缝的请求链，现为朗读引擎）可接受的键集：`js` 去掉——它会在书源链上
+ *  改 URL/头，对不执行它的链就是「静默发错请求」，必须继续当未实现键拒收。 */
+export const STRICT_OPTION_KEYS: readonly string[] = KNOWN_OPTION_KEYS.filter((k) => k !== 'js')
 
 function parseOptionJson(text: string): RequestOption | undefined {
   const obj = parseObjectJson(text)
@@ -63,11 +76,17 @@ function parseOptionJson(text: string): RequestOption | undefined {
   }
   const option: RequestOption = {}
   if (typeof obj.method === 'string') option.method = obj.method
-  if (typeof obj.body === 'string') option.body = obj.body
+  if (typeof obj.body === 'string') {
+    option.body = obj.body
+  } else if (obj.body !== null && typeof obj.body === 'object') {
+    option.body = JSON.stringify(obj.body)
+    option.jsonBody = true
+  }
   if (typeof obj.charset === 'string') option.charset = obj.charset.toLowerCase()
   if (typeof obj.retry === 'number' || typeof obj.retry === 'string') option.retry = obj.retry
   if (obj.webView === true) option.webView = true
   if (typeof obj.webJs === 'string') option.webJs = obj.webJs
+  if (typeof obj.js === 'string' && obj.js.trim() !== '') option.js = obj.js
   const headers = parseHeaders(obj.headers)
   if (headers !== undefined) option.headers = headers
   return option
@@ -97,6 +116,20 @@ function encodeFormCharset(body: string, charset: string): string {
   })
 }
 
+/**
+ * GET 的 query 按声明 charset 重编码（与表单体共用 `encodeFormCharset` 的「转义段解码后重编码」口径）：
+ * 只动 `?` 之后、`#` 之前的 query 段，scheme/host/path 与 fragment 一字不改。POST/HEAD 不在此改——
+ * 宿主的 `<charset>` GET 口径只覆盖 query，POST 参数在体里，由 `encodeFormCharset` 处理。
+ */
+function encodeQueryCharset(url: string, charset: string): string {
+  if (!iconv.encodingExists(charset) || /^utf-?8$/i.test(charset.replace(/_/g, '-'))) return url
+  const hash = url.indexOf('#')
+  const end = hash === -1 ? url.length : hash
+  const q = url.indexOf('?')
+  if (q === -1 || q >= end) return url
+  return `${url.slice(0, q + 1)}${encodeFormCharset(url.slice(q + 1, end), charset)}${url.slice(end)}`
+}
+
 /** 转义段按 UTF-8 解码；不是合法 UTF-8（早已被别的编码器编过的字节）→ null，调用方原样保留 */
 function decodePercentRun(run: string): string | null {
   const hex = run.match(/%[0-9A-Fa-f]{2}/g) ?? []
@@ -104,6 +137,22 @@ function decodePercentRun(run: string): string | null {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   } catch { return null }
+}
+
+function isJsonBodyText(option: RequestOption, headers: Record<string, string>): boolean {
+  if (option.jsonBody === true) return true
+  if (Object.entries(headers).some(([k, v]) => k.toLowerCase() === 'content-type' && /application\/json/i.test(v))) {
+    return true
+  }
+  return option.body !== undefined && /^\s*[[{]/.test(option.body) && option.charset === undefined
+}
+
+function interpolateJsonBody(template: string, vars: Record<string, string | number>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (match, name: string) => {
+    if (!Object.prototype.hasOwnProperty.call(vars, name)) return match
+    const val = vars[name]
+    return val === undefined ? match : JSON.stringify(String(val)).slice(1, -1)
+  })
 }
 
 /**
@@ -116,31 +165,49 @@ export function assembleRequest(
   opts?: { trimFirstPage?: boolean },
 ): RequestPlan {
   const { urlPart, option } = parseUrlOption(template)
-  const effective = opts?.trimFirstPage === true && vars.page === 1 && urlPart.endsWith('/{{page}}')
-    ? urlPart.slice(0, -'/{{page}}'.length)
-    : urlPart
+  // 书源作者常把长 URL 写成多行排版（如 `/s.php?\naction=search&...`），仅剥模板字面自身换行；
+  // 多值拼接结果的换行仍由 `url.ts` 的 `absUrl` 拒绝（不把两条路径粘成假 URL）。
+  const cleanUrlPart = urlPart.replace(/[\r\n]+/g, '')
+  const effective = opts?.trimFirstPage === true && vars.page === 1 && cleanUrlPart.endsWith('/{{page}}')
+    ? cleanUrlPart.slice(0, -'/{{page}}'.length)
+    : cleanUrlPart
   const interpolated = interpolateUrl(effective, vars)
   // 页码角列表 `<a,b,c>`：在 key/js 求值之后、选项切分之前替换，只对 URL 段生效（矩阵行 `b-page-angle-list`）。
   const withPageList = expandPageAngleList(interpolated, typeof vars.page === 'number' ? vars.page : null)
-  const url = baseUrl === null ? withPageList : (absUrl(withPageList, baseUrl) ?? withPageList)
   // method 三态：POST/HEAD 各占一支、其余落 GET；HEAD 不能被并进「不是 POST 就 GET」那条路，否则声明 HEAD 的源会实际发 GET。
   const rawMethod = (option?.method ?? 'GET').toUpperCase()
   const method: RequestPlan['method'] = rawMethod === 'POST' ? 'POST' : rawMethod === 'HEAD' ? 'HEAD' : 'GET'
+  // 声明 charset 的 GET：query 段按该 charset 重编码（杰奇等 GBK 站，矩阵行 `b-opt-charset`）。
+  // 先于绝对化：absUrl 的 new URL 会把中文百分号编码回 UTF-8，晚一步就覆盖掉目标字节。
+  const urlRulePart = option?.charset !== undefined && method === 'GET'
+    ? encodeQueryCharset(withPageList, option.charset)
+    : withPageList
+  const url = baseUrl === null ? urlRulePart : (absUrl(urlRulePart, baseUrl) ?? urlRulePart)
   const plan: RequestPlan = {
-    url, method, headers: { ...(option?.headers ?? {}) }, webView: option?.webView === true,
+    url, ruleUrl: urlRulePart, method, headers: { ...(option?.headers ?? {}) }, webView: option?.webView === true,
     ...(option?.webJs === undefined ? {} : { webJs: option.webJs }),
+    ...(option?.js === undefined ? {} : { js: option.js }),
   }
+  // 体形状判据只算一次：走 JSON 插值就必须补 JSON 默认头，否则站点把 JSON 当表单解（签名/关键字为空）。
+  // 布尔体（`body:{…}`）由 `jsonBody` 标记、字符串体由 `isJsonBodyText` 认——两者共用同一个字面判据。
+  const jsonBody = option?.body !== undefined && isJsonBodyText(option, plan.headers)
   // HEAD 是「只看响应头」的方法，**不发 body**：免得把表单体连同 urlencoded 头一起发出去，把元数据探测变成真的写请求。
   if (option?.body !== undefined && method !== 'HEAD') {
-    const raw = interpolateUrl(option.body, vars)
-    plan.body = option.charset === undefined ? raw : encodeFormCharset(raw, option.charset)
+    if (jsonBody) {
+      plan.body = interpolateJsonBody(option.body, vars)
+    } else {
+      const raw = interpolateUrl(option.body, vars)
+      plan.body = option.charset === undefined ? raw : encodeFormCharset(raw, option.charset)
+    }
   }
   if (option?.charset !== undefined) plan.charset = option.charset
   const retry = typeof option?.retry === 'number' ? option.retry : Number(option?.retry ?? 0)
   if (Number.isFinite(retry) && retry > 0) plan.retry = Math.floor(retry)
-  // POST 表单体默认 urlencoded：不补的话 Node fetch 发 text/plain，PHP 等表单端点 $_POST 解析不到字段。
+  // POST 体默认 Content-Type：JSON 体（对象或字符串形态）补 application/json，字符串表单体补 urlencoded。
   if (plan.body !== undefined && !Object.keys(plan.headers).some((k) => k.toLowerCase() === 'content-type')) {
-    plan.headers['Content-Type'] = 'application/x-www-form-urlencoded'
+    plan.headers['Content-Type'] = jsonBody
+      ? 'application/json; charset=utf-8'
+      : 'application/x-www-form-urlencoded'
   }
   return plan
 }

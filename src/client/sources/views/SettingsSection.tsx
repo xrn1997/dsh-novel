@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { paramOps, ROUTES } from '../../../shared/wire.js'
 import { describeError } from '../../app/api.js'
 import { plural, useCopy, type CopyKey } from '../../copy/index.js'
@@ -17,7 +17,7 @@ import { ProbeRunCard } from './ProbeRunCard.js'
 import { SourceList } from './SettingsSourceList.js'
 import { ErrorBanner, StatusBadge } from '../../ui/bits.js'
 import { Dialog } from '../../ui/dialog.js'
-import type { JobState, ProbeResult, SourcePublic } from '../../../shared/wire.js'
+import type { JobState, SourceProbeReply, SourcePublic } from '../../../shared/wire.js'
 
 /**
  * 书源管理 tab 壳：**待办收件箱 + 任务槽 + 源列表 + 导入弹层**——按「用户带什么任务来」组织。
@@ -225,37 +225,66 @@ export function ProbePane({ sourceId, onBack, deps = prodDeps }: {
   sourceId: string; onBack: () => void; deps?: Pick<ClientCoreDeps, 'apiSend'>
 }): ReactNode {
   const t = useCopy()
-  const [result, setResult] = useState<ProbeResult | null>(null)
+  const [result, setResult] = useState<SourceProbeReply | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
+  const [probing, setProbing] = useState(false)
+  const runIdRef = useRef(0)
   const run = useCallback((): void => {
+    const seq = ++runIdRef.current
     setFailed(null)
-    void deps.apiSend<ProbeResult>(paramOps.sourceProbe.at(sourceId))
-      .then(setResult, (e: unknown) => setFailed(describeError(e, t)))
+    setProbing(true)
+    void deps.apiSend<SourceProbeReply>(paramOps.sourceProbe.at(sourceId))
+      .then((res) => {
+        if (seq !== runIdRef.current) return
+        setResult(res)
+        setProbing(false)
+      }, (e: unknown) => {
+        if (seq !== runIdRef.current) return
+        setFailed(describeError(e, t))
+        setProbing(false)
+      })
     // deps 与 t 身份稳定（见上方 reload 同款口径），故 run 只随 sourceId 换。
   }, [deps, t, sourceId])
-  useEffect(() => { run() }, [run])
+  useEffect(() => {
+    run()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- cleanup 只递增可变 run token（不指向渲染节点）；必须读最新 current 才能作废在途请求
+    return () => { runIdRef.current++ }
+  }, [run])
   return (
     <div className="novel-group">
       <div className="novel-toolbar">
         <button className="novel-btn" onClick={onBack}>{t('sources.probe.back')}</button>
-        <button className="novel-btn" onClick={run}>{t('sources.probe.rerun')}</button>
+        <button className="novel-btn" disabled={probing} onClick={run}>{t('sources.probe.rerun')}</button>
         <span className="novel-muted">{t('sources.probe.subtitle')}</span>
       </div>
       {failed !== null
         ? <div className="novel-err novel-note-md">{t('sources.probe.requestFailed', { detail: failed })}</div>
         : result === null
           ? <div className="novel-muted">{t('sources.probe.running')}</div>
-          : (
-            <div className="novel-panel novel-group">
-              <div>
-                <StatusBadge status={result.ok ? 'verified' : 'broken'} />
-                {' '}{result.ok
-                  ? plural(t, result.itemCount, 'sources.probe.hits.one', 'sources.probe.hits.other', { title: result.firstTitle ?? '' })
-                  : t('sources.probe.unavailable')}
+          : (() => {
+            // 徽章与结论句读服务端落定的 status（verdict→status 的唯一判定在 probe.ts）：
+            // 客户端不按 verdict 再推一遍，否则「verified 源网络类失败」会被自己说成待复核。
+            const status = result.status
+            return (
+              <div className="novel-panel novel-group">
+                <div>
+                  {status === null
+                    ? <span className="novel-muted">{t('sources.probe.stale')}</span>
+                    : (
+                      <>
+                        <StatusBadge status={status} />
+                        {' '}{status === 'verified'
+                          ? (result.ok
+                            ? plural(t, result.itemCount, 'sources.probe.hits.one', 'sources.probe.hits.other', { title: result.firstTitle ?? '' })
+                            : t('sources.probe.retained'))
+                          : status === 'broken' ? t('sources.probe.unavailable') : null}
+                      </>
+                    )}
+                </div>
+                {result.error === undefined ? null : <ErrorBanner error={{ code: result.error.code, message: result.error.message }} />}
               </div>
-              {result.error === undefined ? null : <ErrorBanner error={{ code: result.error.code, message: result.error.message }} />}
-            </div>
-          )}
+            )
+          })()}
     </div>
   )
 }

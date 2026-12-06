@@ -98,6 +98,7 @@
     "entities": "^8.1.0",
     "iconv-lite": "^0.7.3",
     "image-size": "2.0.4",
+    "opencc-js": "^1.4.2",
     "undici": "7.29.1",
     "yauzl": "3.4.0"
   },

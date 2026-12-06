@@ -8,8 +8,10 @@ import type { ErrorCategory } from '../http/errors.js'
  * 自己截。码表放在本 module 而不是搜索面：消费它的三个面里有两个不认识搜索。
  */
 
-/** 类目 → ProbeErrorCode 的表在此一处。引擎三类与抓取两类用类名；缺规则用 'RuleMissing'；其余 → 'Error' 兜底（出现即分类漏了）。 */
-const PROBE_CODE_OF: Record<ErrorCategory, string> = {
+/** 类目 → ProbeErrorCode 的表在此一处。引擎三类与抓取两类用类名；缺规则用 'RuleMissing'；其余 → 'Error' 兜底（出现即分类漏了）。
+ *  码 → 归因（rule / network）的投影**不在这里**：单一出处是 wire 的 `PROBE_ERROR_KINDS`，状态分档只读那一份——
+ *  本表管「哪个类目给哪个码」，那张表管「哪个码算哪档失败」，两段拼接成完整归因，没有第二份 verdict→status。 */
+const PROBE_CODE_OF: Record<ErrorCategory, ProbeErrorCode | ''> = {
   'rule-eval': '',                    // e.name（UnsupportedRuleError/RuleEvalError/JsSandboxError）
   'rule-missing': 'RuleMissing',
   fetch: '',                          // e.name（FetchError/DecodeError）

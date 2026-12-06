@@ -36,6 +36,8 @@ export async function applyLoginCheck(
   const body = decodeBody(page, init?.declaredCharset)
   const outcome = await createSourceEval(fetcher, source, { jsTimeoutMs }).runScript(code, {
     baseUrl: page.finalUrl,
+    ruleUrl: init?.ruleUrl ?? page.finalUrl,
+    ...(init?.vars === undefined ? {} : { vars: init.vars }),
     facet: 'rule',
     resultHost: responseOf({
       url: page.finalUrl,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { subRuleOf } from '../../src/engine/sub-rule.js'
+import { subRuleOf } from '../../src/engine/compiler.js'
 
 describe('subRuleOf（子规则用途判据与求值体）', () => {
   it('显式取值尾 → value，裸选择/混合分支 → list', () => {
@@ -24,6 +24,12 @@ describe('subRuleOf（子规则用途判据与求值体）', () => {
       ['a@text||b@text', 'value'],
       ['a@text||b', 'list'],
       ['@text||@html', 'list'],         // 多分支里的单段 @ 头不单独升级（ADR-0007）
+      ['div.item##a##b<js>result</js>', 'value'],
+      ['##a##b<js>result</js>', 'value'],
+      ['div.item##a##b<js>result</js>##c##d', 'value'],
+      ['div.a@text@put:{k:div.b@text}', 'value'],
+      ['b@put:{k:div.b@text}', 'list'],
+      ['@b@put:{k:div.b@text}', 'value'],
     ] as const
     for (const [rule, usage] of cases) expect(subRuleOf(rule, 'rule').usage, rule).toBe(usage)
   })

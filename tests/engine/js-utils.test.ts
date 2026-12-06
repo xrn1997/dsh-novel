@@ -34,9 +34,23 @@ describe('js-utils 纯工具', () => {
     expect(base64Encode('')).toBe('')
   })
 
-  it('uriEncode：encodeURIComponent 语义（中文/空格/斜杠全转义）', () => {
+  it('uriEncode：URLEncoder 表单编码语义（空格→+，~ ! \' ( ) 百分号转义）', () => {
     expect(uriEncode('书')).toBe('%E4%B9%A6')
-    expect(uriEncode('a b/c')).toBe('a%20b%2Fc')
+    expect(uriEncode('a b/c')).toBe('a+b%2Fc')
+    expect(uriEncode("a b~!*'()")).toBe('a+b%7E%21*%27%28%29')
+    expect(uriEncode('a/b&c=d')).toBe('a%2Fb%26c%3Dd')
+    expect(uriEncode('-_.*')).toBe('-_.*')
+    expect(uriEncode('%')).toBe('%25')
+    expect(uriEncode('书', 'utf-8')).toBe('%E4%B9%A6')
+    expect(uriEncode('书', '')).toBe('%E4%B9%A6')
+  })
+  it('uriEncode：第二参 charset 把多字节字符按目标编码转义（GBK 老站形态；空格与非保留字符同口径）', () => {
+    expect(uriEncode('小说', 'gbk')).toBe('%D0%A1%CB%B5')
+    expect(uriEncode('书', 'GB2312')).toBe('%CA%E9')
+    expect(uriEncode("a b/c-_.!~*'()", 'gbk')).toBe('a+b%2Fc-_.%21%7E*%27%28%29')
+    // 目标编码装不下的字符按替换符（0x3F）逐字节转义：iconv 给替换符、不抛错（与宿主同向）
+    expect(uriEncode('书', 'latin1')).toBe('%3F')
+    expect(() => uriEncode('书', 'no-such-charset')).toThrow(/charset/)
   })
 
   it('hexDecodeToString：合法 hex → UTF-8；空/奇数长/非 hex → 空串（宁空不猜）', () => {

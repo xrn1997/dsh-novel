@@ -7,6 +7,7 @@ import { ReadingService } from '../src/services/reading/reading.js'
 import { readSystemProxy, resolveProxyUrl } from '../src/services/http/proxy.js'
 import { makeTempDir, trackService } from './temp-dir.js'
 import { classifyAudits, messageSkeleton, searchFaceStageOf } from './content-audit-classify.js'
+import type { ClassifiedReport } from './content-audit-classify.js'
 
 // 正文链路全量审计（DSH_CONTENT_AUDIT=1 才跑——全量真打网络，十几分钟量级；不进常规集）。
 // 探针（DSH_REPROBE）只验搜索面：「verified」≠ 正文可读。本审计补后半条链：每源「搜索 → 目录 →
@@ -17,6 +18,12 @@ import { classifyAudits, messageSkeleton, searchFaceStageOf } from './content-au
 //
 // 出站姿态与生产同口径（resolveProxyUrl），否则代理源会被误报成规则失败。
 // 旋钮：DSH_AUDIT_KEYWORDS / WORKERS / CHAPTERS / ONLY（`DSH_AUDIT_ONLY='名字1,名字2'` 桶级复跑）。
+// **fail-open 口子在这里**：`DSH_AUDIT_ONLY` 拼错/零匹配时 `selected` 为空，先断言 `selected.length>0`，
+// 不许拿「审了 0 条」当完整审计。
+
+function sourcesPath(): string {
+  return path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'novel', 'sources.json')
+}
 
 interface ErrInfo {
   name: string
@@ -49,6 +56,16 @@ interface SourceAudit {
   fields?: { hits: number; withKind: number; withWordCount: number; declaresKind: boolean; declaresWordCount: boolean }
 }
 
+/** 审计源（从用户书源库直读的注册表条目 + 声明位）；`id` 未落盘的老条目为 null。 */
+interface AuditSource {
+  id: string | null
+  name: string
+  baseUrl: string
+  raw: unknown
+  declaresKind: boolean
+  declaresWordCount: boolean
+}
+
 function errInfo(e: unknown): ErrInfo {
   const info = e as { name?: string; message?: string; facet?: string; segmentIndex?: number; segmentRaw?: string; url?: string; status?: number }
   return {
@@ -68,121 +85,175 @@ function bucketKey(stage: string, err?: ErrInfo): string {
   return `${stage} | ${err.name} | ${messageSkeleton(err.message)}`
 }
 
+const ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
+
+/** 读用户书源库（拷真实 sources.json，enabled 全置 true——审计问「链路通不通」，启停不参与判定）。 */
+async function prepareSources(sj: string): Promise<{ raws: Array<Record<string, unknown>>; ids: AuditSource[] }> {
+  const raws = JSON.parse(await fs.readFile(sj, 'utf8')) as Array<Record<string, unknown>>
+  for (const s of raws) s.enabled = true
+  // 注册表直读（生产同口径）。声明位按**两处**算：对象方言 `ruleSearch.kind` 与平铺顶层 `ruleKind`
+  // ——分母漏一处会让到货率虚高，instrument 不能跟着本库形状走
+  const nonEmpty = (v: unknown) => typeof v === 'string' && v.trim() !== ''
+  const declares = (raw: unknown, nested: string, flat: string) => {
+    const o = raw as Record<string, unknown> | undefined
+    const box = o?.ruleSearch as Record<string, unknown> | undefined
+    return nonEmpty(box?.[nested]) || nonEmpty(o?.[flat])
+  }
+  const ids = raws.map((s) => ({
+    id: typeof s.id === 'string' ? s.id : null,
+    name: typeof s.name === 'string' ? s.name : '(未命名)',
+    baseUrl: typeof s.baseUrl === 'string' ? s.baseUrl : '',
+    raw: s.raw,
+    declaresKind: declares(s.raw, 'kind', 'ruleKind'),
+    declaresWordCount: declares(s.raw, 'wordCount', 'ruleWordCount'),
+  }))
+  return { raws, ids }
+}
+
+/** 桶级复跑：DSH_AUDIT_ONLY 只审名字含任一子串的源——没有过滤口就只能整轮重打，
+ * 网络噪声还会把复跑读数冲掉。 */
+function selectSources(ids: readonly AuditSource[]): AuditSource[] {
+  const only = (process.env.DSH_AUDIT_ONLY ?? '').split(',').map((s) => s.trim()).filter((s) => s !== '')
+  return only.length === 0 ? [...ids] : ids.filter((s) => only.some((o) => s.name.includes(o)))
+}
+
+/** 单臂：新数据根 + ReadingService，逐源「搜索 → 目录 → 正文」审计（生产同口径）。 */
+async function auditArm(
+  raws: readonly Record<string, unknown>[],
+  proxyUrl: string | null,
+  selected: readonly AuditSource[],
+  keywords: readonly string[],
+  chapterIdxs: readonly string[],
+  progressTotal: number,
+): Promise<SourceAudit[]> {
+  const dir = await makeTempDir('novel-audit-')
+  // 审计口径：拷真实 sources.json 进临时数据根直接加载（生产同口径，不重导 normalize）
+  await fs.writeFile(path.join(dir, 'sources.json'), JSON.stringify(raws), 'utf8')
+  const svc = trackService(await ReadingService.create({ dir, proxyUrl }))
+  await svc.flush()
+  const audits: SourceAudit[] = []
+  const workers = Number(process.env.DSH_AUDIT_WORKERS ?? '5')
+  const queue = [...selected.entries()]
+  let done = 0
+  await Promise.all(Array.from({ length: workers }, async () => {
+    for (;;) {
+      const entry = queue.shift()
+      if (entry === undefined) return
+      const [, src] = entry
+      const audit = await auditOne(svc, src, keywords, chapterIdxs)
+      audits.push(audit)
+      done++
+      // 进度分母用**库总数**：桶级复跑时也要看得出全局走了多少（与原口径一致）。
+      if (done % 20 === 0 || done === progressTotal) console.log(`[audit] 进度 ${done}/${progressTotal}`)
+    }
+  }))
+  await svc.flush()
+  return audits
+}
+
+/** 分桶汇总 + 书目字段到货读数（报告口径；只读、不判红）。 */
+interface AuditSummary {
+  stageCount: Map<string, number>
+  buckets: Map<string, number>
+  classified: ClassifiedReport
+  fieldArrival: Record<'kind' | 'wordCount', {
+    declares: number; searchedWithHits: number; arrivedSources: number; hitRatio: string
+  }>
+}
+
+function summarizeAudits(audits: SourceAudit[]): AuditSummary {
+  const buckets = new Map<string, number>()
+  const stageCount = new Map<string, number>()
+  for (const a of audits) {
+    stageCount.set(a.stage, (stageCount.get(a.stage) ?? 0) + 1)
+    if (a.stage === 'ok') continue
+    const key = bucketKey(a.stage, a.error)
+    buckets.set(key, (buckets.get(key) ?? 0) + 1)
+  }
+  // 归因单点在 content-audit-classify：residual = host-gap + unattributed，兼容目标判据读这个数
+  // 而不是三种 error name 混着的大数（混读会把「页面没这结构」算成本仓欠账）
+  const classified = classifyAudits(audits)
+  // 书目字段到货读数（只算搜索面）：字段级异常被吞成 null，失败分桶看不见——量的是「值真的到了」
+  // 而非「接进了链路」；分母用 `ruleSearch.kind` 非空（详情面的 kind 不在这条链路）。
+  const arrival = (field: 'withKind' | 'withWordCount', declares: 'declaresKind' | 'declaresWordCount') => {
+    const withHits = audits.filter(a => a.fields?.[declares] === true && a.fields.hits > 0)
+    const arrived = withHits.filter(a => (a.fields?.[field] ?? 0) > 0)
+    const declaredTotal = audits.filter(a => a.fields?.[declares] === true).length
+    return {
+      declares: declaredTotal,
+      searchedWithHits: withHits.length,
+      arrivedSources: arrived.length,
+      hitRatio: `${withHits.reduce((n, a) => n + (a.fields?.[field] ?? 0), 0)}`
+        + `/${withHits.reduce((n, a) => n + (a.fields?.hits ?? 0), 0)}`,
+    }
+  }
+  return {
+    stageCount, buckets, classified,
+    fieldArrival: { kind: arrival('withKind', 'declaresKind'), wordCount: arrival('withWordCount', 'declaresWordCount') },
+  }
+}
+
+/** 单臂报告（单臂路径的落盘形状不动：字段与顺序照旧）。 */
+function buildAuditReport(
+  audits: SourceAudit[],
+  summary: AuditSummary,
+  proxyUrl: string | null,
+  keywords: readonly string[],
+): Record<string, unknown> {
+  return {
+    generatedAt: new Date().toISOString(),
+    proxy: proxyUrl,
+    keywords,
+    total: audits.length,
+    stageCount: Object.fromEntries(summary.stageCount),
+    attribution: { byKind: summary.classified.byAttribution, residual: summary.classified.residual },
+    fieldArrival: summary.fieldArrival,
+    residualItems: summary.classified.items.filter((i) => i.attribution === 'host-gap' || i.attribution === 'unattributed'),
+    buckets: Object.fromEntries([...summary.buckets].sort((a, b) => b[1] - a[1])),
+    audits: audits.sort((a, b) => a.stage.localeCompare(b.stage) || a.name.localeCompare(b.name)),
+  }
+}
+
 describe.skipIf(process.env.DSH_CONTENT_AUDIT !== '1')('正文链路全量审计（search → toc → content）', () => {
   it('sources.json 全量正文审计 → 逐段失败分桶 + 报告落盘', { timeout: 7_200_000 }, async () => {
-    const sj = path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'novel', 'sources.json')
-    const dir = await makeTempDir('novel-audit-')
-    // 审计口径：拷真实 sources.json 进临时数据根直接加载（生产同口径，不重导 normalize），
-    // enabled 全置 true——审计问「链路通不通」，启停状态不参与判定
-    const raws = JSON.parse(await fs.readFile(sj, 'utf8')) as Array<Record<string, unknown>>
-    for (const s of raws) s.enabled = true
-    await fs.writeFile(path.join(dir, 'sources.json'), JSON.stringify(raws), 'utf8')
+    const sj = sourcesPath()
+    const { raws, ids } = await prepareSources(sj)
     const systemProxy = await readSystemProxy()
     const proxyUrl = resolveProxyUrl({ env: process.env, systemProxy })
-    const svc = trackService(await ReadingService.create({ dir, proxyUrl }))
     console.log(`[audit] 源总数 ${raws.length}；出站代理 ${proxyUrl ?? '(直连)'}`)
 
-    // 注册表直读（生产同口径）。声明位按**两处**算：对象方言 `ruleSearch.kind` 与平铺顶层 `ruleKind`
-    // ——分母漏一处会让到货率虚高，instrument 不能跟着本库形状走
-    const nonEmpty = (v: unknown) => typeof v === 'string' && v.trim() !== ''
-    const declares = (raw: unknown, nested: string, flat: string) => {
-      const o = raw as Record<string, unknown> | undefined
-      const box = o?.ruleSearch as Record<string, unknown> | undefined
-      return nonEmpty(box?.[nested]) || nonEmpty(o?.[flat])
-    }
-    const ids: Array<{ id: string | null; name: string; baseUrl: string; raw: unknown; declaresKind: boolean; declaresWordCount: boolean }> =
-      raws.map((s) => ({
-        id: typeof s.id === 'string' ? s.id : null,
-        name: typeof s.name === 'string' ? s.name : '(未命名)',
-        baseUrl: typeof s.baseUrl === 'string' ? s.baseUrl : '',
-        raw: s.raw,
-        declaresKind: declares(s.raw, 'kind', 'ruleKind'),
-        declaresWordCount: declares(s.raw, 'wordCount', 'ruleWordCount'),
-      }))
-    await svc.flush()
-
-    const audits: SourceAudit[] = []
     const keywords = process.env.DSH_AUDIT_KEYWORDS?.split(',').filter((s) => s !== '') ?? ['小说', '完本', '的']
-    const workers = Number(process.env.DSH_AUDIT_WORKERS ?? '5')
     const chapterIdxs = (process.env.DSH_AUDIT_CHAPTERS ?? '0,2,5,mid')
       .split(',').map((s) => s.trim()).filter((s) => s !== '')
-
-    // 桶级复跑：DSH_AUDIT_ONLY 只审名字含任一子串的源——没有过滤口就只能整轮重打，
-    // 网络噪声还会把复跑读数冲掉。
+    const selected = selectSources(ids)
     const only = (process.env.DSH_AUDIT_ONLY ?? '').split(',').map((s) => s.trim()).filter((s) => s !== '')
-    const selected = only.length === 0 ? ids : ids.filter((s) => only.some((o) => s.name.includes(o)))
     console.log(`[audit] 待审源 ${selected.length}/${ids.length}${only.length === 0 ? '' : `（DSH_AUDIT_ONLY=${only.join('|')}）`}`)
+    // fail-open：DSH_AUDIT_ONLY 拼错/零匹配时 selected 为空，不许拿「审了 0 条」当完整审计。
+    expect(selected.length).toBeGreaterThan(0)
 
-    const queue = [...selected.entries()]
-    let done = 0
-    await Promise.all(Array.from({ length: workers }, async () => {
-      for (;;) {
-        const entry = queue.shift()
-        if (entry === undefined) return
-        const [, src] = entry
-        const audit = await auditOne(svc, src, keywords, chapterIdxs)
-        audits.push(audit)
-        done++
-        if (done % 20 === 0 || done === ids.length) console.log(`[audit] 进度 ${done}/${ids.length}`)
-      }
-    }))
+    const audits = await auditArm(raws, proxyUrl, selected, keywords, chapterIdxs, ids.length)
 
     // ── 分桶汇总 + 报告落盘 ────────────────────────────────────────────────
-    const buckets = new Map<string, number>()
-    const stageCount = new Map<string, number>()
-    for (const a of audits) {
-      stageCount.set(a.stage, (stageCount.get(a.stage) ?? 0) + 1)
-      if (a.stage === 'ok') continue
-      const key = bucketKey(a.stage, a.error)
-      buckets.set(key, (buckets.get(key) ?? 0) + 1)
-    }
-    const outDir = path.resolve(fileURLToPath(new URL('..', import.meta.url)), '.superpowers', 'content-audit')
+    const summary = summarizeAudits(audits)
+    const outDir = path.join(ROOT, '.superpowers', 'content-audit')
     await fs.mkdir(outDir, { recursive: true })
     const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-    // 归因单点在 content-audit-classify：residual = host-gap + unattributed，兼容目标判据读这个数
-    // 而不是三种 error name 混着的大数（混读会把「页面没这结构」算成本仓欠账）
-    const classified = classifyAudits(audits)
-    // 书目字段到货读数（只算搜索面）：字段级异常被吞成 null，失败分桶看不见——量的是「值真的到了」
-    // 而非「接进了链路」；分母用 `ruleSearch.kind` 非空（详情面的 kind 不在这条链路）。
-    const arrival = (field: 'withKind' | 'withWordCount', declares: 'declaresKind' | 'declaresWordCount') => {
-      const withHits = audits.filter(a => a.fields?.[declares] === true && a.fields.hits > 0)
-      const arrived = withHits.filter(a => (a.fields?.[field] ?? 0) > 0)
-      const declaredTotal = audits.filter(a => a.fields?.[declares] === true).length
-      return {
-        declares: declaredTotal,
-        searchedWithHits: withHits.length,
-        arrivedSources: arrived.length,
-        hitRatio: `${withHits.reduce((n, a) => n + (a.fields?.[field] ?? 0), 0)}`
-          + `/${withHits.reduce((n, a) => n + (a.fields?.hits ?? 0), 0)}`,
-      }
-    }
-    const report = {
-      generatedAt: new Date().toISOString(),
-      proxy: proxyUrl,
-      keywords,
-      total: audits.length,
-      stageCount: Object.fromEntries(stageCount),
-      attribution: { byKind: classified.byAttribution, residual: classified.residual },
-      fieldArrival: { kind: arrival('withKind', 'declaresKind'), wordCount: arrival('withWordCount', 'declaresWordCount') },
-      residualItems: classified.items.filter((i) => i.attribution === 'host-gap' || i.attribution === 'unattributed'),
-      buckets: Object.fromEntries([...buckets].sort((a, b) => b[1] - a[1])),
-      audits: audits.sort((a, b) => a.stage.localeCompare(b.stage) || a.name.localeCompare(b.name)),
-    }
+    const report = buildAuditReport(audits, summary, proxyUrl, keywords)
     const reportPath = path.join(outDir, `report-${stamp}.json`)
     await fs.writeFile(reportPath, JSON.stringify(report, null, 2), 'utf8')
     await fs.writeFile(path.join(outDir, 'latest.json'), JSON.stringify(report, null, 2), 'utf8')
 
     console.log('\n=== 正文链路审计 ===')
     console.log(`总计 ${audits.length}`)
-    console.log(`阶段分布：${[...stageCount].map(([k, v]) => `${k}=${v}`).join('  ')}`)
+    console.log(`阶段分布：${[...summary.stageCount].map(([k, v]) => `${k}=${v}`).join('  ')}`)
     console.log('失败分桶（前 40）：')
-    for (const [k, v] of [...buckets].sort((a, b) => b[1] - a[1]).slice(0, 40)) console.log(`  [${v}] ${k}`)
-    console.log(`引擎类归因：${Object.entries(classified.byAttribution).map(([k, v]) => `${k}=${v}`).join('  ')}`)
-    console.log(`residual（host-gap + unattributed，兼容目标判据读这一条）：${classified.residual}`)
-    for (const [k, v] of Object.entries(report.fieldArrival)) {
+    for (const [k, v] of [...summary.buckets].sort((a, b) => b[1] - a[1]).slice(0, 40)) console.log(`  [${v}] ${k}`)
+    console.log(`引擎类归因：${Object.entries(summary.classified.byAttribution).map(([k, v]) => `${k}=${v}`).join('  ')}`)
+    console.log(`residual（host-gap + unattributed，兼容目标判据读这一条）：${summary.classified.residual}`)
+    for (const [k, v] of Object.entries(summary.fieldArrival)) {
       console.log(`字段到货率[${k}]：声明 ${v.declares} 源 → 本轮出条目 ${v.searchedWithHits} 源，其中取到值的 ${v.arrivedSources} 源；逐条 ${v.hitRatio}`)
     }
-    for (const i of classified.items.filter((x) => x.attribution === 'host-gap' || x.attribution === 'unattributed')) {
+    for (const i of summary.classified.items.filter((x) => x.attribution === 'host-gap' || x.attribution === 'unattributed')) {
       console.log(`  ! ${i.name} [${i.attribution}] ${messageSkeleton(i.message)}`)
     }
     console.log(`报告：${reportPath}`)
@@ -192,11 +263,12 @@ describe.skipIf(process.env.DSH_CONTENT_AUDIT !== '1')('正文链路全量审计
   })
 })
 
+
 async function auditOne(
   svc: ReadingService,
-  src: { id: string | null; name: string; baseUrl: string; declaresKind: boolean; declaresWordCount: boolean },
-  keywords: string[],
-  chapterIdxs: string[],
+  src: AuditSource,
+  keywords: readonly string[],
+  chapterIdxs: readonly string[],
 ): Promise<SourceAudit> {
   const base: SourceAudit = { id: src.id, name: src.name, baseUrl: src.baseUrl, stage: 'ok' }
   if (src.id === null) return { ...base, stage: 'import', error: { name: 'ImportFailed', message: '导入失败（normalize 不 ok）' } }

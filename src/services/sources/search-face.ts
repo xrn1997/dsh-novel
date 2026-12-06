@@ -1,8 +1,10 @@
 import { interpolateUrl } from '../../engine/index.js'
+import { isJsForm } from '../../engine/grammar.js'
 // 死线守卫与它的中继错误按子模块直取：RegexDeadlineError 不在引擎公开面上（归属裁决见 engine/errors.ts）
 import { RegexDeadlineError } from '../../engine/errors.js'
-import { guardedTest } from '../../engine/regex-guard.js'
+import { compileFullMatchUserRegex, guardedTest } from '../../engine/regex-guard.js'
 import type { ItemContext, SubRuleEval } from '../bridge.js'
+import { FetchError } from '../http/errors.js'
 import { log } from '../http/log.js'
 import { isNativeSource } from './normalize.js'
 import { absUrlKeepOption, canonUrl } from '../http/request.js'
@@ -64,14 +66,18 @@ export async function fetchSearchPage(
     ].filter((x): x is string => x !== null)
     return { ok: false, code: 'RuleMissing', message: `搜索规则缺失或形态不支持：缺 ${missing.join('、')}` }
   }
+  const sharedVars: Record<string, string> = { key: keyword, page: '1' }
   // 模板里的 js 脚本出站也走源级外观：拿基础 fetcher 会让脚本请求绕过限速（见 source-request 的头条裁决）
   const template = await resolveSearchTemplate(source, searchUrl, keyword, 1,
-    (s, opts) => request.evalFor(s, opts), jsTimeoutMs)
+    (s, opts) => request.evalFor(s, opts), jsTimeoutMs, sharedVars)
   const vars = { key: keyword, page: 1 }
   // 读页与发现面同一份（`list-page.ts`）：本面只多两件——JS 形态模板与详情嗅探（嗅探判要抢在列表
   // 求值之前，故这里只取抓取半段，列表规则求值挪到嗅探判之后）
+  const allowError = ruleBookList !== null && isJsForm(ruleBookList)
   const page = await fetchListPage(source, request, {
     template, vars, trimFirstPage: isNativeSource(source.raw),
+    sharedVars,
+    ...(allowError ? { allowError: true } : {}),
     // 取消与超时是两个轴：超时由 fetcher 自己的预算收口，signal 只表达「调用方不要了」
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(jsTimeoutMs === undefined ? {} : { jsTimeoutMs }),
@@ -85,18 +91,22 @@ export async function fetchSearchPage(
     // 详情形态的求值上下文自带 `book` 绑定（详情规则常引用 `book.bookUrl`）：两个 adapter 都拿这一份 subEval，不再各自决定绑什么
     return {
       ok: true, shape: 'info', via, body: page.text, landedUrl: page.landedUrl, bookUrl,
-      subEval: page.evalr.subEval({ vars: {}, book: { bookUrl, origin: source.baseUrl } }),
+      subEval: page.evalr.subEval({ vars: sharedVars, book: { bookUrl, origin: source.baseUrl } }),
     }
   }
   const sniff = patternOf(bookUrlPattern, source.name)
   // 详情形态只对**声明了 ruleBookInfo.name** 的源开放：详情字段对平铺方言会回退搜索条目规则——不这么闸，一次「零结果」的搜索
   // 就会被按 `tag.a@text` 展开成「以页面第一个链接当书名」的假书目。
   const canInfo = (source.rules.ruleDetailName ?? null) !== null
-  // 嗅探判必须在列表规则求值**之前**：命中即详情页，列表规则根本不参与（先求值再丢结果会让列表
-  // 规则的炸点与 @js 外呼泄漏到详情之路上——列表规则出错不该废掉一次嗅探命中的搜索）
-  if (canInfo && startsDetail(sniff, page.landedUrl, source.name)) return info('pattern')
+  const isHttpError = page.status !== undefined && page.status >= 400
+  // 嗅探判必须在列表规则求值**之前**（但 HTTP 错误页不走详情抽取，防止瞬态 5xx 误归因为规则坏）：
+  // 命中即详情页，列表规则根本不参与（先求值再丢结果会让列表规则的炸点与 @js 外呼泄漏到详情之路上）
+  if (!isHttpError && canInfo && startsDetail(sniff, page.landedUrl, source.name)) return info('pattern')
   // 缺列表规则不是缺规则：空规则求值即得空列表，然后走②那条详情回落；书名规则仍是硬要求（空规则返回整页文本）。
   const contexts = await evalListRule(page, ruleBookList)
+  if (page.status !== undefined && page.status >= 400 && contexts.length === 0) {
+    throw new FetchError(`请求失败 ${page.status}: ${page.requestUrl}`, { url: page.requestUrl, status: page.status })
+  }
   if (canInfo && contexts.length === 0 && (bookUrlPattern === null || bookUrlPattern.trim() === '')) {
     return info('empty-list')
   }
@@ -116,11 +126,13 @@ function startsDetail(sniff: RegExp | null, url: string, sourceName: string): bo
 }
 
 /** `bookUrlPattern` → 整串匹配正则（空/缺 → null）。匹配须是**全串**语义而 JS `test` 是子串语义——不锚定就会把 `\/novel\/[0-9]+\.html`
- *  这类写法判成命中，把搜索结果页当详情页解析。编译不了 → warn 点名 + 按未声明处理（不让坏正则废掉本来能用的搜索）。 */
+ *  这类写法判成命中，把搜索结果页当详情页解析。构造走 `regex-guard` 的唯一用户正则口：版首 Java 行内标志
+ *  先归一化并入 flags，再包全串锚（先包后归一化会把 `(?i)` 留在 `(?:` 之后、当场编译失败）。
+ *  编译不了 → warn 点名 + 按未声明处理（不让坏正则废掉本来能用的搜索）。 */
 function patternOf(raw: string | null, sourceName: string): RegExp | null {
   if (raw === null || raw.trim() === '') return null
   try {
-    return new RegExp(`^(?:${raw})$`)
+    return compileFullMatchUserRegex(raw, '')
   } catch {
     log.warn(`源「${sourceName}」的 bookUrlPattern 不是合法正则，已忽略详情页嗅探：${raw}`)
     return null

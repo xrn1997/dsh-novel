@@ -57,8 +57,12 @@ export interface FetchInit {
   /** 真浏览器抓取（由源级 fetcher 外观消费；基础 fetcher 忽略） */
   webView?: boolean
   webJs?: string
-  /** 非 2xx 也返回页面（源请求缝给 loginCheck 看 403/503 正文；未替换时由该缝补抛） */
+  /** 非 2xx 也返回页面（源请求缝给 loginCheck 看 403/503 正文，或 JS bookList 自行处理 404 正文；未替换/无结果时由调用方补抛） */
   allowError?: boolean
+  /** 本次请求的规则 URL（插值并按请求 charset 编码后、绝对化前；GET query 可能已重编码。供 loginCheckJs 读取 `java.ruleUrl`）。 */
+  ruleUrl?: string
+  /** 本次检索/浏览链路共享的变量表（透传给 loginCheckJs 写 `java.put`）。 */
+  vars?: Record<string, string>
   /** 调用方的取消信号。中止时**不**当超时归类：抛出 signal.reason，让上层把「用户取消」与「站点慢」分开（宿主工具面据此判 ABORTED）。 */
   signal?: AbortSignal
   /** 响应体上限（字节）：超过即取消流并抛 FetchError。缺省不设限；订阅/清单这类「应当很小」的读口显式给上限。 */
@@ -66,9 +70,12 @@ export interface FetchInit {
 }
 
 export interface Fetcher {
-  /** 真浏览器能力（源级外观/组合根可挂；引擎 `@webjs:` 从它取 evalWebJs） */
+  /** 真浏览器能力（源级外观/组合根可挂；引擎 `@webjs:` / `java.webView` 从它取） */
   webview?: {
-    fetch(url: string, opts?: { webJs?: string }): Promise<{ html: string }>
+    fetch(
+      url: string,
+      opts?: { webJs?: string; html?: string; method?: 'GET' | 'POST'; body?: string },
+    ): Promise<{ html: string }>
   }
   /** 宿主设备 ID（androidId 的稳定替代；数据根 device-id 生成一次） */
   deviceId?: string
@@ -211,6 +218,13 @@ export function createFetcher(opts?: FetcherOptions): Fetcher {
         })
         try {
           const outHeaders = mergeHeaders(init?.headers)
+          // 出站头卫生：书源把 Content-Length 写死在 header 里（纵横中文形态），而 undici 会按实测 body
+          // 重算长度，两者不符直接抛 RequestContentLengthMismatchError（Android OkHttp 则会重算）。
+          // 长度是传输层事实、不是规则可声明的东西，一律剥离；大小写不敏感地摘掉所有拼写。
+          for (const key of Object.keys(outHeaders)) {
+            // Reflect.deleteProperty 而不是 `delete obj[key]`：类型感知 lint 的 no-dynamic-delete 只看后者。
+            if (key.toLowerCase() === 'content-length') Reflect.deleteProperty(outHeaders, key)
+          }
           if (api.cookieJar !== undefined && !Object.keys(outHeaders).some(k => k.toLowerCase() === 'cookie')) {
             const cookie = api.cookieJar.headerFor(url)
             if (cookie !== '') outHeaders.Cookie = cookie

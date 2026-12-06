@@ -121,13 +121,36 @@ node scripts/tts-live.mjs [--engine http:<id> --data-dir <dataDir>]
 - **`DSH_BROWSER_GATE` 允许带按应有口径写的「诚实红」**：已知缺陷的读数不削成绿，缺陷与读数登记在该测试文件自己的注释里；修好时按那条记录一起撤下。这门同时量配置页 / 浮层 / 听书面几何，名字按「真浏览器门」取。
 - **`DSH_EPUB_CORPUS` 是审计报告，不是通过率门**：唯一断言是审计自洽（每本都得出结局、被拒的每本都带得出原因骨架）；通过率与分桶靠人判。语料的合法来路：公版书、外部反馈者裁到最小的样本（只落本机、不入库）、转换工具自转的同族写法；要把真实形状钉进默认门，提炼进 `tests/fixtures/epub.ts` 的合成表。
 
-**解析面普查（离线，读本地书源库）**——「legado 能解析的书源本插件也能解析」这条目标的进度读数口：把现库**每一条规则串**过 `parseRule`、把**每一个脚本里的 `java.*` 调用**与沙箱实际挂载面对账，输出「本仓拒绝的语法族」「脚本在调而桥没挂的方法」两张清单，并断言**未在册的新形态 = 0**；同时印一张**需求读数表**。
+**解析面普查（离线，读本地书源库）**——「legado 能解析的书源本插件也能解析」这条目标的进度读数口：把现库**每一条规则串**过编译入口、把**每一个脚本里的 `java.*` 调用**与沙箱实际挂载面对账，输出「本仓拒绝的语法族」「脚本在调而桥没挂的方法」两张清单，并断言**未在册的新形态 = 0**；同时印一张**需求读数表**。
 
 ```powershell
 $env:DSH_PARSE_CENSUS='1'; pnpm vitest run tests/engine/parse-census.test.ts
 ```
 
 数不一致只打印漂移、不判红；判红的是**绑定落空**与**零读数空转**。**分母要定期换**：把另一批独立公开合集灌进同一个门（`DSH_PARSE_CENSUS_FILE` 指过去即可）。
+
+**规则前端的本机审计门（离线，读本机数据）**——默认集不跑；两门都是「问现库才算得出的读数」，缺数据即红、不静默 skip，产物与报告住本机过程目录（`.superpowers/`，整棵树 gitignore）、不入库：
+
+```powershell
+# 语料 A 快照与记分板：把本机书源库的每个规则站点过一遍编译入口，
+# 落站点清单、conformance 回放与四读数，供覆盖门与差分工具消费
+# 数据源 = 用户书源库，与解析面普查同口径（DSH_HOME 指数据根；分母文件可经 DSH_PARSE_CENSUS_FILE 换）
+$env:DSH_RULE_CORPUS='1'; pnpm exec vitest run tests/engine/rule-corpus-snapshot.test.ts
+
+# 覆盖闭环：语料 A 全量 site 上，解析覆盖（CST 无 error 节点）与语义覆盖（受理成 Plan）两比值各 ≥ 0.99
+# 分母 = 快照 site 集；分母/分子打印且可复算，缺失即红、不 skip、不换 sources.json
+$env:DSH_RULE_COVERAGE='1'; pnpm exec vitest run tests/engine/rule-coverage.test.ts
+
+# 轮次旋钮（可省；缺省 0/3 = 机制就位冒烟；只认 0/3–3/3 四个逐字值，非法值首用即抛、不 trim）：
+# 由控制器逐轮点名，覆盖门的记账与报告都带这个轮次
+$env:DSH_RULE_ROUND='1/3'
+```
+
+- **快照门是记分板，不是通过率门**：硬断言只有「分母 > 0」与 `rules ≥ uniqueRuleUsage ≥ uniqueRules` 的方向；非引擎抛出物当场红（那是解析器 bug，不许兜成拒收）。同口径现算与冻锚的差异只打印漂移（分母随用户增删源漂，钉死等于天天改测试）。
+- **oracle 三件套（`build` / `ask` / `diff`）住本机过程目录、整棵不入库**：许可隔离——oracle 的对照侧按 GPL 分发，只 spawn 独立进程、按快照比对，代码与构建产物都不进仓。差分报告是审计读数、靠人判。
+- **覆盖闭环是编译入口的覆盖判据**：分母 = 语料 A 普查面 A 的 site 集（`collectRules` 口径）；两指标分开报——解析覆盖 = CST 无 error 节点、语义覆盖 = 受理成 Plan，阈值各 ≥ 0.99；非 `EngineError` 抛出物记 panic 且须为 0，不折算成拒收。门内写人读报告与逐次记账到本机过程目录的 oracle 子目录（`round` + `runDay` + 数据源 `asOf` 三锚，轮次由控制器点名）；**不进 CI**，缺快照即红。口径、逐桶处置与现量读数住矩阵行 `a-frontend-coverage-closure`。
+
+**规则编译入口（唯一入口，无档位开关）**——规则串只经 `src/engine/compiler.ts` 的 `compileRulePlan` / `RuleCompiler` 编译，子规则用途、put-only 判据与 `SubRule` 同住这一入口；没有运行期前端档位，也没有 `DSH_RULE_FRONTEND`。回退通道是回到删旧前的提交（`git revert`），不改代码、不留开关。缓存键只保留共享键（用途 / 模式提示 / 方言 / 产物版本四维）；解析期拒收不占缓存。验证编译面改动 = 语料 A 快照 + 覆盖门 + `pnpm test` 的 conformance/fitness 两枚。
 
 ### 兼容判据与桥面自证
 
@@ -146,7 +169,7 @@ $env:DSH_PARSE_CENSUS='1'; pnpm vitest run tests/engine/parse-census.test.ts
 
 1. **前置**：先 `pnpm build`。宿主 profile 必须**可由 CLI 写**——保留名 `desktop` 归宿主应用独占；写不了就改用 CLI 自建的一次性 profile。
 2. **装载与挂载**：`dsh plugin --profile <名> add link:<本仓目录>`（本包没有 `prepare`：`github:` 直装不会自动构建、缺 `lib/` 会被宿主拒挂）→ `dsh --profile <名> --dump-config` 的组合树里出现本插件 → 起 `dsh --profile <名>`，看组合树里没有 `plugin tree failed to load`。Release 资产那一格（`add <tarball>`）由同一道门的第二格量。
-3. **工具面与一条真路径**：六个 `dshnovel_` 工具各真调一次；再走一条真实业务：搜 → 详情 → 目录 → 正文并翻一页（顺带覆盖出站代理与解码链）。
+3. **工具面与一条真路径**：缺省 `on-demand` 下六个工具不在新会话的工具表里是预期——先让模型加载 `novel-reading`（或把 `agentTools` 设为 `always`），再各真调一次；然后走一条真实业务：搜 → 详情 → 目录 → 正文并翻一页（顺带覆盖出站代理与解码链）。
 4. **听书面**：在同一台真宿主上听一次——阅读器顶条起播 → 暂停 / 继续 / 跳段 / 拖章内滑杆 → 改语速与定时 → 离开阅读器后浮窗仍在并续听 → 重开这本书按共用进度续上。宿主装了语音合成服务插件时引擎清单应多出它那一行；没装就不列。
 5. **桌面版的浮窗可达区**（`ADR-0100`，只有桌面壳在场才有这一格）：把浮窗往宿主窗控带那条里拖、松手，再看展开态——整块要停在带的下沿之下、拖面任何时候都抓得到。门的读数由用例自己种属性，那条带真不真按这份读数出现，只有桌面壳里看得见。
 

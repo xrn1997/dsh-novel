@@ -1,6 +1,6 @@
 import type { EngineValue, Facet, ReplaceStep } from './types.js'
 import { RegexDeadlineError, RuleEvalError } from './errors.js'
-import { guardedOnlyOneReplace, guardedReplace } from './regex-guard.js'
+import { compileUserRegex, guardedOnlyOneReplace, guardedReplace, normalizeUserRegex } from './regex-guard.js'
 
 /**
  * `##` 替换求值（净化 + OnlyOne，语义钉死）：净化对 `Value.text` 与 `List.items` 逐项、按 `replaces`
@@ -37,7 +37,12 @@ export function applyReplaces(
     if (pattern === '') continue
     const replacement = interpolate(step.replacement, interp)
     try {
-      compiled.push({ re: new RegExp(pattern, flags), replacement, index: i, raw: `${step.pattern}##${step.replacement}` })
+      // 版首 Java 行内标志（`(?m)` 等）只在 regex-guard 的唯一构造口剥除并入 flags，这里不另剥一份
+      const normalized = normalizeUserRegex(pattern, flags)
+      // 归一化后才为空（整条模式只有 `(?i)`）→ 与空 pattern 同口径整步跳过：空正则配 `g` 会在每个字符位
+      // 都匹配，把整页灌成插串的超长文本（与上面 raw 为空那条是同一颗雷，只是晚一步显形）
+      if (normalized.pattern === '') continue
+      compiled.push({ re: compileUserRegex(pattern, flags), replacement, index: i, raw: `${step.pattern}##${step.replacement}` })
     } catch {
       throw new RuleEvalError(`## 替换正则非法: ${pattern}`, {
         facet: loc?.facet ?? 'rule',

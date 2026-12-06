@@ -16,7 +16,7 @@ import type { JobState } from '../../../src/shared/wire.js'
 
 const probeJob = (done: number): JobState => ({
   id: `j${done}`, kind: 'batch-probe', phase: 'running', total: 10, done,
-  counts: { ok: done, failed: 0, dupSkipped: 0, replaced: 0 },
+  counts: { ok: done, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
   issues: [], fileErrors: [], startedAt: 0,
 })
 

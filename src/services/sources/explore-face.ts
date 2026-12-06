@@ -59,8 +59,10 @@ export async function fetchKindPage(
   // 多带一个用不到的变量在黑盒上没有签名，故不为它另立用例。
   // 列表规则缺失（发现面整套覆盖里 list 恒非空，故只可能来自回落那一侧）：空规则求值即空列表，
   // 是「这个分类没条目」不是「规则没了」——与搜索面同一条口径，不折叠成失败。
+  const sharedVars: Record<string, string> = { kind: kindUrl, page: String(page) }
   const read = await readListPage(source, request, {
     template, vars: { kind: kindUrl, page }, trimFirstPage: sourceTemplate !== null,
+    sharedVars,
     listRule: hitRuleOf(source, 'explore', 'ruleBookList'),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(jsTimeoutMs === undefined ? {} : { jsTimeoutMs }),

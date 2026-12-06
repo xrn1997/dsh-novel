@@ -34,9 +34,53 @@ _Avoid_: 选择器链（选择器只是链的一段）。
 取值链尾部的 `##pattern##replacement` 文本净化段。
 _Avoid_: 替换规则。
 
+**片级尾（piece tail）**:
+`##` 净化尾之后出现的 JS 区（`<js>…</js>` / `@js:`）不并入前一段替换 pattern，而是独立成「片」：片 = 段序列 + 该片自己的尾；求值按片序，片 n 的种子是片 n-1 的收口结果。
+_唯一实现_: `src/engine/grammar.ts` 的 `splitRulePieces`（切分）+ `src/engine/evaluator.ts` 的 `RuleEvaluator`（逐片求值：`ruleGen` / `extendedGen` 的片循环）。 _Avoid_: 尾后 JS、分段替换（片是求值单位，不是字符串分段）。
+
 **规则文法（rule grammar）**:
 规则串的构词法——分支、终端、净化尾、占位符如何组合成一条规则；构词与解析同属一处，方言拼串走 round-trip 自校验，越界当场进 warning。
 _唯一实现_: `engine/grammar.ts`（`appendTail`/`withImplicitText` + `parseTails` + `isJsForm`/`splitVarExpr`）。 _Avoid_: 规则格式。
+
+**IR（规则中间表示）**:
+规则编译前端的类型化中间表示：现状 `ParsedRule` 的逐字段镜像——分支、段、净化尾与现状 AST 同名同形，分支与段各带 span（镜像入口由调用方给同一整串区间），另记方言与文法模式。compat 下只做平面镜像，不预先嵌套组合符；它不是对外产物，对外仍是 lowering 后的 `ParsedRule`。
+_唯一实现_: `src/engine/rule/ir.ts` 的 `RuleIR` / `SegmentIR` / `irOfParsed` / `wholeSpan`。 _Avoid_: 中间代码（IR 是类型化镜像，不求可执行）、语法树（那是无损 CST 与现状 AST 的称呼）。
+
+**CST（无损语法树）**:
+规则串的**无损语法树**：叶的 `text` 顺序拼接逐字节等于原串，全量 `span` 覆盖原文，trivia 与受保护区原样保留。树只记**结构事实**——链体/分支/段与 `##` 尾子树的形状、组合符与段界 `@` 的落点、链首位移前缀、`@@` 折叠；段 kind 与模式判定不在这层（归语义分析）。lexer 看不见的上下文（引号/方括号深度、XPath 头、模板态、链内联 `js:`）由它从 token 流重建；解析期错误落成 `kind:'error'` 节点、保留原 span 且不吞兄弟，换算成拒收抛错归语义分析。
+_唯一实现_: `src/engine/rule/parser.ts` 的 `parseCst`（叶的 `text` 与 `span` 都取自无损 token 流）。 _Avoid_: 语义树、AST（现状 `ParsedRule` 是 lowering 产物；IR 是它的类型化镜像）。
+
+**compat（兼容文法模式）**:
+IR 的缺省文法模式：照现状文法收规则——全链单一组合符、混用解析期拒收、组合符不嵌套；拒收集与 conformance 冻结基线逐条对齐（同一错误类与段级定位）。
+_唯一实现_: `src/engine/rule/ir.ts` 的 `RuleIR`（`RuleIR.mode` 取 `'compat'`；拒收集归编译入口 `compileRulePlan`）。 _Avoid_: 旧模式、legacy（legacy 指已退役的旧前端，不是文法模式）。
+
+**扩展方言（extended mode）**:
+规则编译前端的显式 opt-in 文法档：只接受 `||` 与 `&&`（`&&` 紧于 `||`、同 op 左结合并展平），`%%` 不进优先级表；与 compat 共用 IR v1 类型、另有独立产物 `ExtendedPlan`，不接缓存 / 环境变量 / 产品路径。
+_唯一实现_: `src/engine/rule/extended.ts` 的 `parseExtended` / `lowerExtended` / `printExtended` / `COMBINE_PRECEDENCE`；入口 `src/engine/compiler.ts` 的 `compileExtendedRule`。 _Avoid_: 新方言（方言是输入格式）、第五档 frontend（extended 不是档位，是独立入口）、扩展语法（太泛）。
+
+**混用组合符优先级（combine precedence）**:
+同一规则链出现多于一种组合符时的裁决序：compat 在解析期一律拒收；extended 只收 `||` 与 `&&`，`&&` 紧于 `||`、同 op 左结合并展平成同一节点，`%%` 任何位置点名拒。优先级是本仓自造方言，不是既有语法的兼容补齐。
+_唯一实现_: `src/engine/rule/extended.ts` 的 `COMBINE_PRECEDENCE`；compat 的拒收归编译入口的 `compileRulePlan`。 _Avoid_: 运算符优先级表（只有这一条方言）、兼容修复。
+
+**Printer（双模式打印）**:
+规则编译前端的出口，两个方向：**无损回写**从 CST 出发，先序遍历叶的 `text` 顺序拼接逐字节等于原串（trivia、受保护区、`@@` 折叠都原样保留）；**规范打印**从 IR 出发，逐节点构词成一条可重读串——组合符、反序 `-`、`##` 尾两两配对、OnlyOne 尾 `###`、顶层字面 `@` 折叠重编码、模板态 / JSON 模式按原文重读——判据是「重读 IR 去 span 投影深等 + 幂等」而非字节等价；span 不参与等价，最终等价判据由 lowering 后的 Plan 门给出。JSON 模式的重读要由调用方给与 analyze 同一 `modeHint`（IR 不携带模式，compat 的 `@@` 折叠与 JSON 支原文在 `raws` 上同形）。两模式都从原文形（CST 叶 / IR 的 `raws`）出发，段文本取 raw 原样、不按语义字段重排（`raws` 是错误定位合同、进等价判据）。
+_唯一实现_: `src/engine/rule/printer.ts` 的 `printLossless` / `printCanonical`（尾构词复用 `src/engine/grammar.ts` 的 `appendTail`）。 _Avoid_: 排版器、格式化（打印是规则串的正/反两向出口，不是展示样式）。
+
+**Lowering（IR → Plan）**:
+规则编译前端的收口一步：把 IR 逐字段反向投影成对外 AST `ParsedRule`——分支、段、`raws`、组合符、用途、反序、净化尾与 `onlyOne` 照名字搬回；span 与方言/文法模式不进入产物（前者只服务定位，后者只服务前端内部）。它不做语义判断、也不重新解析；判据是 `lower(ir)` 与冻结基线（conformance 语料 C）的期望产物深相等，`raws` 随产物原样保留并参与等价。
+_唯一实现_: `src/engine/rule/lowering.ts` 的 `lower`。 _Avoid_: 编译前端（含词法/CST/语义三层）、降级（lowering 是纯反向投影，不改语义）。
+
+**规则编译入口（rule compile entry）**:
+规则串 → `ParsedRule` 的唯一入口：`lex → parseCst → analyze → lower` 四步由一处串起来，外部只经它拿计划；产物落有界 LRU（键含用途、模式提示、方言与产物版本），解析期拒收不占缓存。子规则用途判据、put-only 判据与 `SubRule` 构造同住这一入口——与解析同一个家，不另起一份重扫。回退通道是回到删旧前的提交，不做运行期档位开关。
+_唯一实现_: `src/engine/compiler.ts` 的 `compileRulePlan` / `RuleCompiler` / `subRuleOf` / `usageOfChain` / `isPutOnlyRule`；extended 的独立入口 `compileExtendedRule`。 _Avoid_: 前端档位、legacy 切换、第二套解析器。
+
+**conformance 语料 C（characterization 基线）**:
+规则前端对照冻结基线的语料：`tests/engine/rule-conformance/cases.ts` 的 CASES 表（每条记规则串、用途、期望 plan 深等或拒收的 name/facet/segmentIndex）；消费方 `tests/engine/rule-conformance.test.ts`。它是「前端换代前等不等价」的对照物，不是「应有」规格。
+_唯一实现_: `tests/engine/rule-conformance/cases.ts` 的 CASES 表。 _Avoid_: 测试夹具（语料是冻结的现量基线，不是随手搭的夹具）。
+
+**诊断名册（DIAG_CODES）**:
+规则前端词法/语法层 code 与语义层启发式的登记表：每条只登记 severity 与失败半径（`field-drop` / `entry-skip` / `throw`）；拒收集归编译入口，不另立一份名册。
+_唯一实现_: `src/engine/rule/diagnostics.ts` 的 `DIAG_CODES`。 _Avoid_: 错误码表（名册只登记半径，不复述判据）。
 
 **搜索面（search face）**:
 「书源搜索规则 + 关键词」到「命中条目 + 首条书名」的完整请求语义，聚合搜索与探针共用；参与集是**启用 ∧ 文本源**。
@@ -111,6 +155,10 @@ _Avoid_: 场景、模式；也别与「影响面」（`EpochImpact`）混称。
 **段（segment）**:
 取值链的一段。失败定位以「面 + 段序 + 段原文」表达，即段级定位。 _唯一实现_: `engine/types.ts` 的 `Segment` 与 `SegmentLoc`。 _Avoid_: 步骤。
 
+**区间排除（exclude range）**:
+段上 `!` 排除条目的区间变体：整数仍是 `number`，区间是 `{kind:'range'}` 且与取位同一个闭区间口径（负数从尾数、端点钳边界）；字母形态不是索引语法、仍回落隐式 CSS。
+_唯一实现_: `src/engine/types.ts` 的 `ExcludeSpec`；`src/engine/select.ts` 的 `applyExclude` / `rangePositions`。 _Avoid_: 切片、半开区间、位置过滤。
+
 **取值规约（reduction）**:
 链上空态的裁决口径（判据句只住根 `AGENTS.md` 的「硬约束」，此处不抄第二份）。
 _唯一实现_: `engine/select.ts` 的 `reducePicked`（选择段与取值段共用）；JSONPath 侧 `engine/jsonpath.ts` 同口径。 _Avoid_: 空结果（太泛）。
@@ -132,25 +180,33 @@ _唯一实现_: `services/bridge.ts` 的 `firstValue` / `firstUrlValue` / `listV
 _唯一实现_: `services/bridge.ts` 的 `hitFieldsOf`（来源档 `HitRuleSource` 与字段位由 `services/sources/rule-fields.ts` 的表派生；面恒 `'search'`、用途恒 `'value'`）。 _Avoid_: 逐字段解析、搜索面装配、命中构造器。
 
 **取值用途（rule usage）**:
-同一条规则串在两种用途下链尾未知词的语义不同，调用方显式声明：`'value'` → 未知词按 HTML 属性名；`'list'` → 未知词按 CSS。递归求值口的用途同样由调用方交。 _唯一实现_: `engine/parse.ts` 的 `classifyDefault`；子规则判据 `engine/sub-rule.ts` 的 `subRuleOf`。 _Avoid_: 模式、场景（这是「链尾未知词」的裁决轴）。
+同一条规则串在两种用途下链尾未知词的语义不同，调用方显式声明：`'value'` → 未知词按 HTML 属性名；`'list'` → 未知词按 CSS。递归求值口的用途同样由调用方交。 _唯一实现_: `src/engine/rule/semantic.ts` 的 `classifyDefault`；子规则判据 `src/engine/compiler.ts` 的 `subRuleOf`。 _Avoid_: 模式、场景（这是「链尾未知词」的裁决轴）。
+
+**取值终端（get terminal）**:
+链尾不再向下选的取值指令；`html` = 元素外层且剥 `script`/`style`，`all` = 外层不剥，两者整组多元素在取值用途下无分隔符拼成**一个** value（list 用途仍 List）；终端提取本身不按 usage 分叉。
+_唯一实现_: 提取在 `src/engine/select.ts` 的 `isValueTerminal` / `extract`；整组多元素收口折成单串在 `src/engine/evaluator.ts` 的 `joinHtmlAllTail`。 _Avoid_: 内层 HTML、outerHTML（外层就是外层，不要用英文别名造第二套叫法）、HTML 净化链（那是 `services/reading/content.ts` 的 `contentToText`）。
 
 **属性终端（attr terminal）**:
 取值用途下链尾的未知提取指令按 HTML 属性名取值：自身为空向下兜底第一个含该属性的后代。 _唯一实现_: `engine/select.ts` 的 `getValue`（`mode === 'attr'` 分支）。 _Avoid_: 自定义属性。
 
 **模板字面段（literal segment）**:
-规则段含 `{{expr}}`、`{$.path}` 或 URL 模板时整段按字面模板插值求值，产出 Value 而不报「认不出」。 _唯一实现_: `engine/literal.ts` 的 `isLiteralForm`/`splitLiteral`；求值 `engine/evaluate.ts` 的 `branchGen` literal 分支；模板态兜底口 `engine/parse.ts` 的 `classifyDefault`。 _Avoid_: URL 规则（任何含插值的字面段都是）。
+规则段含 `{{expr}}`、`{$.path}` 或 URL 模板时整段按字面模板插值求值，产出 Value 而不报「认不出」。 _唯一实现_: `engine/literal.ts` 的 `isLiteralForm`/`splitLiteral`；求值 `src/engine/evaluator.ts` 的 `branchGen` literal 分支；模板态兜底口 `src/engine/rule/semantic.ts` 的 `classifyDefault`。 _Avoid_: URL 规则（任何含插值的字面段都是）。
 
 **受保护区（protected region）**:
 规则串里三处「区内字符不属于本层文法」的区域：`<js>…</js>` 块、`{{…}}` 区、`@put:{…}` 值区。三处都不参与本层切分：本仓的做法是**就地跳过**——切 `##` 替换尾、切连接符、判 `$n` 行模板、判模板态，四处都只看区外字符。
-_唯一实现_: 三区探测 `engine/grammar.ts`（`jsBlockEnd` / `putRegionEnd` / `braceRegion`；`jsRegionEnd` 另含 `@js:` 吃到串尾），消费点 `grammar.parseTails` 与 `parse.splitTop` / `splitElements` / `maskRegions`。 _Avoid_: 转义、豁免区；也别把它读成「先摘出去」——跳过与摘出对 `##` 之外那几轴等价，对「尾在前、js 块在后」的形状不等价（残留登记在矩阵 `a-js-block-after-tail`）。
+_唯一实现_: 三区探测 `engine/grammar.ts`（`jsBlockEnd` / `putRegionEnd` / `braceRegion`；`jsRegionEnd` 另含 `@js:` 吃到串尾），消费点 `grammar.parseTails` 与前端 `engine/rule/parser.ts` 的组合/段扫描、`engine/rule/constants.ts` 的 `maskRegions`。 _Avoid_: 转义、豁免区；也别把它读成「先摘出去」——跳过与摘出对 `##` 之外那几轴等价，对「尾在前、js 块在后」的形状不等价（残留登记在矩阵 `a-js-block-after-tail`）。
 
 **模板态（template mode）**:
 支文本在受保护区**之外**含 `{{…}}` 或 `@get:{…}` 时的文法翻转：文本段按字面产出、`@` 不再是段界——插值先于切分。
-_唯一实现_: `engine/parse.ts` 的 `ParseCtx.template`（`parseBranch` 设、`splitElements` 与 `classifyDefault` 消费）。 _Avoid_: 与「模板字面段」混称（本词是**整支的文法状态**，那个词是**一段的产物形态**）；也别叫「正则模式」——本形态不按正则求值，说的是插值先于切分。
+_唯一实现_: 前端 `src/engine/rule/parser.ts` 的 `branchNode`（判模板态）与 `src/engine/rule/semantic.ts` 的段分类（消费）。 _Avoid_: 与「模板字面段」混称（本词是**整支的文法状态**，那个词是**一段的产物形态**）；也别叫「正则模式」——本形态不按正则求值，说的是插值先于切分。
 
 **AllInOne 行模板（row template）**:
 AllInOne 条目下字段规则的形态：支文本在受保护区**之外**出现 `$\d{1,2}` 时整支是行组引用模板，值 = 用当前行把 `$n` 绑好后的原文，不再按规则解析。
-_唯一实现_: 判定 `engine/parse.ts`（`GROUP_TOKEN` 测 `maskRegions` 的结果），绑定 `engine/regex-row.ts` 的 `bindRegexRow`，求值 `engine/evaluate.ts` 的 regexRow 分支。 _Avoid_: 变量替换、`$n` 展开；与「模板字面段」按触发形态分家（矩阵 `a-allinone-group-zero`）。
+_唯一实现_: 判定 `src/engine/rule/semantic.ts`（`compatBranchOf` 内用 `GROUP_TOKEN` 测 `maskRegions` 的结果），绑定 `engine/regex-row.ts` 的 `bindRegexRow`，求值 `src/engine/evaluator.ts` 的 regexRow 分支。 _Avoid_: 变量替换、`$n` 展开；与「模板字面段」按触发形态分家（矩阵 `a-allinone-group-zero`）。
+
+**AllInOne 用法门控（allinone usage gate）**:
+`:` 开头的整链 AllInOne **只属 list 用途**；value 用途按选择器/属性读（前导伪类进隐式 CSS），认不出的伪类在求值层如实报错。多阶段 `&&` 是**裸切**递归：非末段拼 group(0)、末段每匹配一行。
+_唯一实现_: `src/engine/compiler.ts` 的 `compileRulePlan`、`src/engine/rule/semantic.ts` 的 `analyze`、`src/engine/allinone.ts` 的 `evalAllInOne`。 _Avoid_: 整页正则（AllInOne 是规则形态，不是引擎模式）、阶段链、正则叠加。
 
 **按文本选元素（text selection）**:
 默认方言 `text.<串>`（带参数）是选择段：命中「直系文本包含该串」的元素；不带参数的 `text` 才是取值终端。 _唯一实现_: `engine/select.ts` 的 `evalDefault`（textContaining 分支）。 _Avoid_: 文本过滤。
@@ -161,17 +217,17 @@ _唯一实现_: `services/bridge.ts` 的 `detailContextOf`；七字段取值段 
 
 **纯 `@put` 的 init**:
 整条规则只设变量时**不换根**——判据归引擎。
-_唯一实现_: `engine/parse.ts` 的 `isPutOnlyRule`。
+_唯一实现_: `src/engine/compiler.ts` 的 `isPutOnlyRule`。
 
-**规则变量表（`ctx.vars`）**:
-`@put` / `@get` 与沙箱 `java.put`/`java.get` 共用的键值表；引擎零内部状态，表由调用方持有并跨规则共享。作用域主人是门面：一次详情调用一张表，跨面不传。
-_读写实现_: `engine/variables.ts` 的 `evalPut`/`evalGetVar`。 _Avoid_: 变量池、缓存（`cache` 是另一套按源表）。
+**规则变量表（`ctx.vars` / 四级作用域链）**:
+`@put` / `@get` 与沙箱 `java.put`/`java.get` 共用的键值表与内存四级作用域链（`vars → chapter → book → ruleData → source`）：`ctx.vars` 为单次求值共享表，`createRuleVarStore` 以进程内有界 LRU 承担 `chapter` / `book` / `ruleData` 三层（不落盘），`source` 层经只读访问器接向 `SourceSession`（`source-state.json`）。
+_读写实现_: `engine/variables.ts` 的 `evalPut`/`evalGetVar`/`setRuleVar`/`getScopedVar`、`engine/stores.ts` 的 `createRuleVarStore`/`ruleScopeKeys`/`wireSessionVars`。 _Avoid_: 变量池、缓存（`cache` 是另一套按源表）。
 
 **源求值（source eval）**:
 一条书源上的**一次**脚本 / 规则求值：能力位（fetch 族 / 浏览器 / cookie / device / 源实体字段）、动态头求值、非递归与回退、脚本可见的 `book` 镜像都从这一处装配；调用方只交规则与上下文（`chapter` 原样透传）。逐面 `book` 字段集由调用方给的 shelf 上下文塑形，不在这里统一成全集。**书源 fetcher 与活预算的配对只经 `SourceRequest.evalFor`**：调用方不自己选 fetcher、不自己拼预算。 _唯一实现_: 配对 `services/sources/source-request.ts` 的 `SourceRequest.evalFor`；能力面 `services/sources/source-eval.ts` 的 `createSourceEval` / `engineContextOf` / `resolveHeaders` / `bookMirrorOf`。 _Avoid_: 规则引擎、求值上下文、各面自拼 `createSourceEval(fetcherFor(...))`。
 
 **脚本可见面（script surface）**:
-`EvalContext` 的每个字段在脚本里能看到什么、以什么 init 键与全局名出现，收在一张 `Record<keyof EvalContext, …>` 清单里；宿主能力与求值层内部字段显式标 `excluded`。BOOTSTRAP 的简单全局由清单生成，book/chapter/source 的自定义物化仍留在沙箱。 _唯一实现_: `engine/script-surface.ts` 的 `SCRIPT_FIELDS` / `scriptInitOf` / `scriptGlobals`（消费点 `engine/js-sandbox.ts`）。 _Avoid_: 能力清单、白名单。
+`EvalContext` 的每个字段在脚本里能看到什么、以什么 init 键与全局名出现，收在一张 `Record<keyof EvalContext, …>` 清单里；宿主能力与求值层内部字段显式标 `excluded`。BOOTSTRAP 的简单全局由清单生成，book/chapter/source 的自定义物化与 `result` / `key` / `page` / `title` / `nextChapterUrl` 等**求值期派生全局**仍留在沙箱。 _唯一实现_: `engine/script-surface.ts` 的 `SCRIPT_FIELDS` / `scriptInitOf` / `scriptGlobals`（消费点 `engine/js-sandbox.ts`）。 _Avoid_: 能力清单、白名单。
 
 **动态请求头（headerRule）**:
 legado `header` 字段的 `@js:`/`<js>` 规则形态的内部名（与静态 JSON 形态互斥同源）。求值失败 → warn 后回退静态头，不吞请求也不炸整链。 _唯一实现_: `services/sources/normalize.ts` 的 `jsHeaderCodeOf`；`services/sources/source-eval.ts` 的 `resolveHeaders`。 _Avoid_: header 规则、动态 header。
@@ -181,7 +237,7 @@ legado `header` 字段的 `@js:`/`<js>` 规则形态的内部名（与静态 JSO
 搜索 / 发现 / 探针失败时跨面携带的 `{code, message}`：message 保留完整段级定位，数据层不截；显示层需要一行时用 `shared/message.ts` 的 `firstLineOf`。_唯一实现_: `services/sources/failure.ts` 的 `searchErrorCodeOf` / `failureMessageOf` / `failureReceiptOf`。 _Avoid_: 各面自己拼 `{code, message}`、在数据层截首行。
 
 **探针（probe）**:
-对一个书源真发一次搜索请求，得出可用性实测结论。关键词序列第一位是源自带的校验词，其后才是通用词。list 形态的条目判据与搜索面同一份（`bridge.hitsOfContexts`）：空书名行不算命中，换下一个校验词；全部词都装不出书目才判 broken，`itemCount` 是装成书目的条数而不是列表行数。 _唯一实现_: `services/sources/probe.ts` 的 `probeSource`（校验词来自 `rules.probeKeyword`；info 形态交 `detailFieldsOf`）。 _Avoid_: 自测、健康检查、在探针里自己读首条标题。
+对一个书源真发一次搜索请求，得出可用性实测结论。关键词序列第一位是源自带的校验词，其后才是通用词。list 形态的条目判据与搜索面同一份（`bridge.hitsOfContexts`）：空书名行不算命中，换下一个校验词；全部词都装不出书目才判 broken，`itemCount` 是装成书目的条数而不是列表行数。 _唯一实现_: `services/sources/probe.ts` 的 `probeSource`（校验词来自 `rules.probeKeyword`；info 形态交 `detailFieldsOf`）。 _Avoid_: 自测、健康检查、在探针里自己读首条标题。探针 verdict 的 `ok=false` 不等于源状态 `broken`：网络类失败进 `review`（已 `verified` 保留结论）、规则类才判坏，分档归 `applyProbeResult`。
 
 ### 身份与状态
 
@@ -193,6 +249,10 @@ legado `header` 字段的 `@js:`/`<js>` 规则形态的内部名（与静态 JSO
 
 **启停（enable / disable）**:
 停用的书源不参与聚合搜索；探针与试跑不受影响。停用 ≠ 删除，也 ≠ 免验。停用对界面搜索与 AI 工具搜索同时生效；「哪些源给 AI 用」是另一维标记。 _唯一实现_: `services/sources/sources.ts` 的 `setEnabled`。 _Avoid_: 删除、隐藏。
+
+**源状态机（source status machine）**:
+书源持久状态的迁移单点：五态 `unverified` / `probing` / `review` / `verified` / `broken`。`ok` → `verified`；规则/站点类失败 → `broken`；网络类（含未知 `Error` 兜底）→ `review`，按 10 分钟 / 60 分钟两档退避、两轮用尽停排期；已 `verified` 的源遇网络类失败保留结论并留痕。`probing` 是持久化的瞬态，加载期归一为 `review`。
+_唯一实现_: `src/shared/wire.ts` 的 `SOURCE_STATUSES`；`src/services/sources/probe.ts` 的 `applyProbeResult` / `beginProbe` / `reviewDueOf`。 _Avoid_: 探针结论（那是 verdict，不是持久状态）。
 
 **AI 搜索源（AI search source）**:
 书源上的用户偏好标记，与启停正交：AI 工具面的聚合搜索只问「启用 + 文本 + 已标记」的源；界面搜索与发现面不吃这一位。导入缺省关闭、重导入保留、存量缺键收敛为关闭；显式 `sourceIds` 只能在已标记集合内收窄，空集合零请求并回报候选数。
@@ -525,6 +585,10 @@ _唯一实现_: `tools/render.ts` 的纯 render 函数（投影侧）与 `tools/
 一工具一声明、一 action 一行：action 的说明、缺参清单、执行体与纯 render 同住一行；action enum 与工具描述从行派生。render 是模型唯一读到的文案，纯函数可直接喂规范值测。
 _唯一实现_: `tools/tools.ts` 的 `buildTools` + `tools/render.ts`。 _Avoid_: 工具描述、缺键投影。
 
+**工具暴露档（tool exposure）**:
+六个 `dshnovel_` 工具是否进模型工具表、以及何时进：`always` 常驻；`on-demand`（缺省）由内嵌 skill `novel-reading` 触发（模型加载或用户输入 `/novel-reading`，成功后的下一步起可见，resume / fork 由上一份 request header 兜底）；`off` 判据恒 false（工具在注册表里但不声明、不可调用）。活值：配置页下拉改完即生效；`skills` 服务由宿主的依赖注入生命周期自动挂上 / 重挂，缺席时按需档退化为常驻。
+_唯一实现_: `config.ts` 的 `AGENT_TOOLS_MODES` / `agentTools`；`tools/exposure.ts` 的 `installExposure` / `NOVEL_TOOL_SKILL`；注册面 `tools/tools.ts` 的 `registerTools`（`ADR-0144`）。 _Avoid_: 工具开关、懒加载。
+
 **语义覆盖矩阵（legado coverage matrix）**:
 「本插件对 legado 书源格式做到哪一步」的唯一读数口：一行一条 legado 语义，归属只能是 实现 / 环境不适用 / 待拍板 三态（不设「未知」）。
 _唯一实现_: `tests/legado-coverage/matrix.ts`；面 D 键表 `tests/legado-coverage/demand-keys.ts`（解析面普查读它，不进默认门）。 _Avoid_: 兼容性清单、TODO 表。
@@ -548,7 +612,7 @@ _唯一实现_: `api/wire.ts` 的 `fenceDenialOf` 与 `fenceAllowlist`；403 措
 _唯一实现_: `config.ts` 的 `CONFIG_FIELDS` 与 `resolveConfig`。 _Avoid_: DEFAULTS / assertConfig 抄本、在装配处再写一份缺省字面量。
 
 **运行参数（活配置，runtime config）**:
-可在小说面板「设置」tab 编辑、保存后立即生效的十七项配置；`dataDir` 不在其中（启动期读一次）。
+可在小说面板「设置」tab 编辑、保存后立即生效的十八项配置；`dataDir` 不在其中（启动期读一次）。
 _唯一实现_: `config.ts` 的 `CONFIG_FIELDS` 里标了 `volatile` 的行（类型面即 `VolatileConfigFieldName`）与 `resolveConfig` 的 getter。 _Avoid_: 阅读偏好（按书 / 按读者，住阅读设置）、热更新。
 
 **小说设置页（settings tab）**:

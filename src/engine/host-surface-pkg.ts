@@ -5,6 +5,7 @@
  */
 import crypto from 'node:crypto'
 import type { EvalContext } from './types.js'
+import { SymmetricCryptoEngine } from './crypto.js'
 import { decodePngToArgb, javaDecode, textOf } from './js-utils.js'
 
 /** op 名册：**唯一来源**。宿主分派按它收窄（漏分支 = 编译错），沙箱侧 wrapper 片段里的 op 字面量由测试
@@ -39,17 +40,12 @@ export function pkgHostOp(op: string, payload: Record<string, unknown>, deps: Pk
       return decodePngToArgb(toBytes(payload.bytes), MAX_PNG_PIXELS)
     }
     case 'aes': {
+      const trans = typeof payload.trans === 'string' && payload.trans !== '' ? payload.trans : 'AES/CBC/PKCS5Padding'
       const key = toBytes(payload.key)
-      const iv = toBytes(payload.iv)
+      const iv = payload.iv === null || payload.iv === undefined ? undefined : toBytes(payload.iv)
       const data = toBytes(payload.data)
-      if (![16, 24, 32].includes(key.length)) throw new Error(`AES 密钥长度不合法（${key.length} 字节）`)
-      if (iv.length !== 16) throw new Error(`AES-CBC IV 长度不合法（${iv.length} 字节，需 16）`)
-      try {
-        const d = crypto.createDecipheriv(`aes-${key.length * 8}-cbc`, Buffer.from(key), Buffer.from(iv))
-        return Array.from(Buffer.concat([d.update(Buffer.from(data)), d.final()])) // PKCS7 自动校验（=PKCS5）
-      } catch (e) {
-        throw new Error(`AES-CBC 解密失败（${e instanceof Error ? e.message : textOf(e)}）`, { cause: e })
-      }
+      const engine = new SymmetricCryptoEngine(trans, key, iv)
+      return Array.from(payload.encrypt === true ? engine.encrypt(data) : engine.decrypt(data))
     }
     case 'hmac': {
       const algoOf: Record<string, string> = { HmacSHA1: 'sha1', HmacSHA256: 'sha256', HmacSHA512: 'sha512' }
@@ -106,6 +102,17 @@ export function pkgWrapperSource(): string {
   }
   const cookieJarSet = function (u, c) {
     pkgCall('cookieSet', { url: String(u), cookie: String(c) })
+  }
+  const androidB64Encode = function (input, flags) {
+    var b64 = Array.isArray(input) ? sync('base64EncodeBytes')(input) : sync('base64Encode')(String(input))
+    var f = flags | 0
+    if ((f & 8) !== 0) {
+      b64 = b64.split('+').join('-').split('/').join('_')
+    }
+    if ((f & 1) !== 0) {
+      while (b64.endsWith('=')) b64 = b64.slice(0, -1)
+    }
+    return b64
   }
   const cookieManager = {
     getCookie: cookieJarGet,
@@ -204,10 +211,29 @@ export function pkgWrapperSource(): string {
         },
       },
       lang: {
-        // new Packages.java.lang.String(bytes, 'UTF-8') → String(obj) 走 valueOf/toString 还原文本
-        String: function (bytes, charset) {
-          const s = JSON.parse(callHost('__pkg.b2s', ser({ bytes: bytes, charset: charset || 'UTF-8' })))
-          return { toString: function () { return s }, valueOf: function () { return s } }
+        // new Packages.java.lang.String(bytes | str, 'UTF-8') 与无 new 的 String(...) 同支持
+        String: function (input, charset) {
+          const s = Array.isArray(input)
+            ? JSON.parse(callHost('__pkg.b2s', ser({ bytes: input, charset: charset || 'UTF-8' })))
+            : (input === null || input === undefined ? '' : String(input))
+          const wrap = {
+            getBytes: function (cs) { return sync('strToBytes')(s, cs || 'UTF-8') },
+            length: function () { return s.length },
+            trim: function () { return s.trim() },
+            substring: function (start, end) { return end === undefined ? s.substring(start) : s.substring(start, end) },
+            replace: function (a, b) { return s.replace(a, b) },
+            toLowerCase: function () { return s.toLowerCase() },
+            toUpperCase: function () { return s.toUpperCase() },
+            equals: function (o) { return s === String(o) },
+            indexOf: function (sub, from) { return s.indexOf(String(sub), from) },
+            startsWith: function (p) { return s.startsWith(String(p)) },
+            endsWith: function (p) { return s.endsWith(String(p)) },
+            charAt: function (i) { return s.charAt(i | 0) },
+            split: function (sep) { return s.split(sep) },
+            toString: function () { return s },
+            valueOf: function () { return s },
+          }
+          return wrap
         },
         // 登录面脚本的延迟检测形态用它取时间戳；vm 内 Date 与宿主时钟同源
         System: { currentTimeMillis: function () { return Date.now() } },
@@ -227,6 +253,18 @@ export function pkgWrapperSource(): string {
             return out
           },
         },
+        HashMap: function () {
+          return materialize({ __host: 'map', entries: {} })
+        },
+        ArrayList: function () {
+          var arr = []
+          Object.defineProperty(arr, 'add', { value: function (v) { arr.push(v); return true }, enumerable: false, writable: true })
+          Object.defineProperty(arr, 'get', { value: function (i) { return arr[i] }, enumerable: false, writable: true })
+          Object.defineProperty(arr, 'size', { value: function () { return arr.length }, enumerable: false, writable: true })
+          Object.defineProperty(arr, 'isEmpty', { value: function () { return arr.length === 0 }, enumerable: false, writable: true })
+          Object.defineProperty(arr, 'clear', { value: function () { arr.length = 0 }, enumerable: false, writable: true })
+          return arr
+        },
       },
     },
     javax: {
@@ -237,8 +275,9 @@ export function pkgWrapperSource(): string {
           getInstance: function (trans) {
             // 注意：BOOTSTRAP 是模板字符串，正则字面量里的斜杠转义会被模板层吃掉成 / 截断正则——
             // 用 new RegExp 构造（同理此处任何含 / 的模式都不得用字面量）
-            if (!new RegExp('^AES/CBC/PKCS[57]Padding$', 'i').test(String(trans))) {
-              throw new Error('不支持的加密变换：' + trans + '（v1 实现 AES/CBC/PKCS5|7Padding）')
+            var t = String(trans)
+            if (!new RegExp('^(AES|DES|DESede|3DES)(/(CBC|ECB|CTR|CFB|OFB)/(PKCS[57]Padding|NoPadding|ZeroPadding))?$', 'i').test(t)) {
+              throw new Error('不支持的加密变换：' + trans)
             }
             const st = { key: null, iv: null, mode: 1 }
             return {
@@ -248,9 +287,10 @@ export function pkgWrapperSource(): string {
                 st.iv = ivSpec && ivSpec._bytes ? ivSpec._bytes : null
               },
               doFinal: function (data) {
-                if (st.key === null || st.iv === null) throw new Error('Cipher 未 init')
-                if ((st.mode | 0) !== 2) throw new Error('v1 仅实现解密（DECRYPT_MODE）')
-                return JSON.parse(callHost('__pkg.aes', ser({ key: st.key, iv: st.iv, data: data })))
+                if (st.key === null) throw new Error('Cipher 未 init')
+                var mode = st.mode | 0
+                if (mode !== 1 && mode !== 2) throw new Error('不支持的 Cipher 模式：' + mode)
+                return JSON.parse(callHost('__pkg.aes', ser({ trans: t, encrypt: mode === 1, key: st.key, iv: st.iv, data: data })))
               },
             }
           },
@@ -312,16 +352,59 @@ export function pkgWrapperSource(): string {
           },
         },
       },
-      // Packages.android.util.Base64.decode(text, flags) → 字节组。解码复用协议表里的
-      // base64DecodeToByteArray（单一实现）。flags 在这里不构成可观测分支；偏离与判据见
-      // tests/engine/legado-gaps.test.ts 的 E-4，别在这儿再写一份判据。
+      // Packages.android.util.Base64：decode 复用 base64DecodeToByteArray；encodeToString / encode
+      // 复用 base64EncodeBytes / base64Encode / strToBytes 并挂载 Android 标志常量（URL_SAFE=8, NO_PADDING=1 等）。
       util: {
-        Base64: { decode: sync('base64DecodeToByteArray') },
+        Base64: {
+          DEFAULT: 0,
+          NO_PADDING: 1,
+          NO_WRAP: 2,
+          CRLF: 4,
+          URL_SAFE: 8,
+          NO_CLOSE: 16,
+          decode: sync('base64DecodeToByteArray'),
+          encodeToString: function (bytes, flags) {
+            return androidB64Encode(bytes, flags)
+          },
+          encode: function (bytes, flags) {
+            return sync('strToBytes')(androidB64Encode(bytes, flags), 'UTF-8')
+          },
+        },
       },
       // 登录面脚本：CookieManager.getInstance().getCookie(u) 与
       // CookieStore.setCookie(u, ck)——同一张 HTTP jar（见上面 cookieJarGet/Set）。
       webkit: {
         CookieManager: { getInstance: function () { return cookieManager } },
+      },
+      text: {
+        TextUtils: {
+          isEmpty: function (s) { return s === null || s === undefined || String(s) === '' },
+        },
+      },
+    },
+    cn: {
+      hutool: {
+        crypto: {
+          digest: {
+            DigestUtil: {
+              md5: function (x) { return sync('md5Bytes')(x) },
+              md5Hex: function (x) { return sync('md5Encode')(String(x)) },
+              md5Hex16: function (x) { return sync('md5Encode16')(String(x)) },
+              sha1Hex: function (x) { return sync('digestHex')(String(x), 'SHA-1') },
+              sha256Hex: function (x) { return sync('digestHex')(String(x), 'SHA-256') },
+              sha512Hex: function (x) { return sync('digestHex')(String(x), 'SHA-512') },
+            },
+          },
+        },
+        core: {
+          codec: {
+            Base64: {
+              encode: function (x) { return Array.isArray(x) ? sync('base64EncodeBytes')(x) : sync('base64Encode')(String(x)) },
+              decode: function (x) { return sync('base64DecodeToByteArray')(String(x)) },
+              decodeStr: function (x) { return sync('base64Decode')(String(x)) },
+            },
+          },
+        },
       },
     },
     io: {
@@ -335,7 +418,10 @@ export function pkgWrapperSource(): string {
               },
               // 登录校验脚本的响应替换形态：new Packages.io.legado.app.help.http.StrResponse(url, body)
               // （输入脚本有这一写法）。两端契约是 login-check 认的 __host:'response' + __data。
-              StrResponse: function (url, body) {
+              // 实源（爱丽丝书屋/聚合书库/3A小说）写的是**免 new** 形态；包路径方法调用时 this 是包对象
+              // 而不是实例，故按命名函数表达式的经典守卫补 new——守卫比较的是 this instanceof 自己。
+              StrResponse: function StrResponse(url, body) {
+                if (!(this instanceof StrResponse)) return new StrResponse(url, body)
                 this.__host = 'response'
                 this.__data = {
                   url: String(url === null || url === undefined ? '' : url),
@@ -350,6 +436,7 @@ export function pkgWrapperSource(): string {
                 this.headers = function () { return materialize({ __host: 'map', entries: {} }) }
                 this.header = function () { return '' }
                 this.cookies = function () { return materialize({ __host: 'map', entries: {} }) }
+                this.toString = function () { return self.__data.body }
               },
             },
           },
@@ -365,6 +452,7 @@ export function pkgWrapperSource(): string {
     var boom = function () { throw new Error('未知 Packages 包路径：' + path) }
     return new Proxy(boom, {
       get: function (t, k) {
+        if (k === '__pkgPath') return undefined
         if (typeof k === 'symbol' || k === 'toString' || k === 'valueOf' || k === 'name' || k === 'length') return t[k]
         return pkgUnknownPath(path + '.' + String(k))
       },
@@ -395,11 +483,13 @@ export function pkgWrapperSource(): string {
     ['java.net.URL', g.Packages.java.net.URL],
     ['java.io.ByteArrayInputStream', g.Packages.java.io.ByteArrayInputStream],
     ['java.io.ByteArrayOutputStream', g.Packages.java.io.ByteArrayOutputStream],
+    ['java.util.HashMap', g.Packages.java.util.HashMap],
+    ['java.util.ArrayList', g.Packages.java.util.ArrayList],
   ].forEach(function (pair) {
     if (pair[1] !== null && pair[1] !== undefined) pair[1].__pkgPath = pair[0]
   })
   // JavaImporter / importPackage / loadClass：只注入已挂载的 Packages 路径。
-  // with (Importer) 依赖 sloppy 作用域（书源脚本按 sloppy 执行），作用域对象就是本函数返回的普通对象。
+  // 既支持 new JavaImporter(Pkg1, Pkg2)，也支持 var ji = new JavaImporter(); ji.importPackage(Pkg1, Pkg2)。
   const pkgAt = function (path) {
     var obj = g.Packages
     for (var i = 0; i < path.length; i++) {
@@ -410,15 +500,31 @@ export function pkgWrapperSource(): string {
   }
   const JavaImporter = function () {
     var scope = {}
-    for (var i = 0; i < arguments.length; i++) {
-      var p = arguments[i]
-      var path = p && p.__pkgPath
-      if (path === undefined) continue
-      var pkg = pkgAt(path === '' ? [] : String(path).split('.'))
-      if (pkg === null || pkg === undefined) continue
-      var keys = Object.keys(pkg)
-      for (var j = 0; j < keys.length; j++) scope[keys[j]] = pkg[keys[j]]
+    var importPkg = function () {
+      for (var i = 0; i < arguments.length; i++) {
+        var p = arguments[i]
+        var path = p && p.__pkgPath
+        if (path === undefined) continue
+        var pkg = pkgAt(path === '' ? [] : String(path).split('.'))
+        if (pkg === null || pkg === undefined) continue
+        var keys = Object.keys(pkg)
+        for (var j = 0; j < keys.length; j++) scope[keys[j]] = pkg[keys[j]]
+      }
     }
+    var importCls = function () {
+      for (var i = 0; i < arguments.length; i++) {
+        var cls = arguments[i]
+        var path = cls && cls.__pkgPath
+        if (typeof path !== 'string' || path === '') continue
+        var parts = path.split('.')
+        var name = parts[parts.length - 1]
+        var resolved = pkgAt(parts)
+        if (resolved !== null && resolved !== undefined) scope[name] = resolved
+      }
+    }
+    Object.defineProperty(scope, 'importPackage', { value: importPkg, enumerable: false, writable: true })
+    Object.defineProperty(scope, 'importClass', { value: importCls, enumerable: false, writable: true })
+    importPkg.apply(null, arguments)
     return scope
   }
   g.JavaImporter = JavaImporter

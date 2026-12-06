@@ -49,6 +49,22 @@ describe('沙箱绑定与作用域（绑定与作用域形状钉子）', () => {
     })
     expect(ua.value).toEqual({ kind: 'value', text: 'dsh-novel/ua' })
   })
+  it('title 是独立全局：由 chapter.title 派生（正文脚本直调 title.match 的写法规格）', async () => {
+    // 宿主绑定里 title 是章节名的独立全局，不是 chapter 的方法；现库正文脚本直接 title.match(...)
+    const out = await runScript({
+      code: 'title + "|" + title.match(/\\S+$/)[0]',
+      loc, facet: 'content', scriptForm: true,
+      baseUrl: 'https://x.com/b/1', chapter: { title: '第12章 归来', index: 11 },
+    })
+    expect(out.value).toEqual({ kind: 'value', text: '第12章 归来|归来' })
+    // 章节缺席 → 空串（与「未设置」同形，不编值、也不抛）
+    const empty = await runScript({ code: 'title + "!"', loc, facet: 'content', scriptForm: true, baseUrl: 'https://x.com/b/1' })
+    expect(empty.value).toEqual({ kind: 'value', text: '!' })
+    // nextChapterUrl 同类独立全局：本仓不携带下一章地址，绑定为空串而不是缺席
+    // （脚本普遍写 (nextChapterUrl || '')，缺席会 ReferenceError 炸整段）
+    const next = await runScript({ code: 'typeof nextChapterUrl + "|" + (nextChapterUrl || "无")', loc, facet: 'content', scriptForm: true, baseUrl: 'https://x.com/b/1' })
+    expect(next.value).toEqual({ kind: 'value', text: 'string|无' })
+  })
   it('runScript 缺省不给 book/chapter：脚本里串成 "undefined"（不注入 ≠ 注入不了）', async () => {
     const out = await runScript({
       code: 'book.bookUrl + "|" + chapter.title + "|" + chapter.index',

@@ -189,3 +189,60 @@ describe('explore-face：单源一次分类抓取', () => {
     expect(seen[0]).toBe('https://s.com/flat/xh')
   })
 })
+
+describe('发现面的表格条目（裸 <tr> 片段）', () => {
+  // 表格类站点的发现面列表规则就是 `…@tag.tbody@tag.tr[1:]`：条目本身是 `<tr>`，字段规则按 td 取。
+  // 条目在引擎里以脱离文档的片段求值，若按 body 上下文解析，tr/td 会被丢、书名恒空、整页 0 本。
+  const TABLE_HTML = '<html><body><table class="mytable"><tbody>'
+    + '<tr><th>书名</th><th>最新章节</th><th>作者</th><th>更新</th><th>状态</th></tr>'
+    + '<tr><td><a href="/book/7">剑起长安</a></td><td>第 3 章</td><td>青衫客</td><td>2026-12-01</td><td>连载</td></tr>'
+    + '</tbody></table></body></html>'
+
+  it('表格条目的发现面：td 字段取得到（书名/地址/作者/最新章节）', async () => {
+    const s = legadoSource({
+      exploreUrl: '玄幻::/list/xh/{{page}}.html',
+      ruleExplore: {
+        bookList: 'class.mytable@tag.tbody@tag.tr[1:]',
+        name: 'td.0@tag.a@text',
+        bookUrl: 'td.0@tag.a@href',
+        author: 'td.2@text',
+        lastChapter: 'td.1@text',
+      },
+    })
+    const f = createFetcher({ fetchImpl: async () => html(TABLE_HTML) })
+    const r = await fetchKindPage(s, '玄幻', fakeSourceRequest(f))
+    if (!r.ok) throw new Error('应能取到条目')
+    expect(r.hits).toHaveLength(1)
+    const hit = pick(r.hits, 0)
+    expect(hit.title).toBe('剑起长安')
+    expect(hit.url).toBe('https://s.com/book/7')
+    expect(hit.author).toBe('青衫客')
+    expect(hit.lastChapterName).toBe('第 3 章')
+  })
+})
+
+describe('发现面的活节点（条目在原文档里的位置）', () => {
+  // 封面在条目的**兄弟节点**里：条目片段自己记不住父与兄弟，只有把它在原文档里的位置带过去才取得到。
+  const PAGE = '<html><body><div class="list">'
+    + '<div class="cov"><img src="/c/7.jpg"></div>'
+    + '<div class="info"><a href="/book/7">剑起长安</a></div>'
+    + '</div></body></html>'
+
+  it('封面规则用 parent()/elementSiblingIndex() 取兄弟封面', async () => {
+    const s = legadoSource({
+      exploreUrl: '玄幻::/list/xh/{{page}}.html',
+      ruleExplore: {
+        bookList: 'class.info',
+        name: 'a@text',
+        bookUrl: 'a@href',
+        coverUrl: '@js:(function(){var p=result.parent();var i=result.elementSiblingIndex();'
+          + 'var img=p.children().get(i-1).select("img").first();return String(img.attr("src"))})()',
+      },
+    })
+    const f = createFetcher({ fetchImpl: async () => html(PAGE) })
+    const r = await fetchKindPage(s, '玄幻', fakeSourceRequest(f))
+    if (!r.ok) throw new Error('应能取到条目')
+    expect(r.hits).toHaveLength(1)
+    expect(pick(r.hits, 0).coverUrl).toBe('https://s.com/c/7.jpg')
+  })
+})

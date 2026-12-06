@@ -1,5 +1,5 @@
 import { evaluate } from '../../engine/index.js'
-import type { EngineValue, Facet, SourceSession } from '../../engine/index.js'
+import type { EngineValue, Facet, LiveNode, SourceSession } from '../../engine/index.js'
 import type { SegmentLoc } from '../../engine/types.js'
 // runScript 深引（服务半唯一入口）：header 规则求值走沙箱完成值语义；引擎 barrel 刻意不收 runScript——服务半跑脚本一律经本文件的 SourceEval。
 import { runScript } from '../../engine/js-sandbox.js'
@@ -69,6 +69,7 @@ export interface SourceEval {
   }): Promise<EngineValue>
   runScript(code: string, opts: {
     baseUrl: string
+    ruleUrl?: string
     facet: Facet
     vars?: Record<string, string>
     book?: SourceEvalBookContext
@@ -77,6 +78,9 @@ export interface SourceEval {
     page?: number
     header?: string
     result?: string
+    /** URL 选项 js 钩子的当前请求地址（脚本侧 java.url / java.headerMap 的宿主绑定） */
+    requestUrl?: string
+    requestHeaders?: Record<string, string>
     /** loginCheckJs 的响应对象绑定（与 result 字符串互斥） */
     resultHost?: ResponseHost
     /** 登录按钮动作的 loginInfo Map（与 resultHost 互斥） */
@@ -108,15 +112,20 @@ export interface EvalSource {
 export function engineContextOf(
   fetcher: Fetcher, source: EvalSource,
   opts: {
-    baseUrl: string; html?: string; json?: unknown; vars?: Record<string, string>
+    baseUrl: string; ruleUrl?: string; html?: string; json?: unknown; vars?: Record<string, string>
     /** AllInOne 行的 `$n` 绑定用（只有「按整页正则列出的条目」链路带；见 engine/types.ts 的 EvalContext.regexRow） */
     regexRow?: string[]
+    /** 活节点定位（条目在原文档里的位置）：条目根的子规则求值带，脚本的节点导航靠它回原文档找 */
+    live?: LiveNode
     /** `book` 变量（脚本可见的书籍身份——目录/正文面常见 `book.bookUrl`） */
     book?: Record<string, unknown>
     /** `chapter` 变量（章节身份：title/index/url） */
     chapter?: Record<string, unknown>
     /** js 沙箱预算透传（EvalContext.jsTimeoutMs；缺省时引擎回退 DEFAULT_JS_TIMEOUT_MS） */
     jsTimeoutMs?: number
+    /** URL 选项 js 钩子的宿主绑定（java.url / java.headerMap）；普通求值不传 */
+    requestUrl?: string
+    requestHeaders?: Record<string, string>
     /** 出站口的头来源：省略 = 动态头惰性 provider（默认）；给定 = 静态表（头规则脚本自身用，不递归）。六个出站口共用这一份装配。 */
     headers?: HeadersInput
     /** 登录面投影（source.getLoginInfoMap / getLoginHeader）：源 auth 或表单录入供出，缺省空。 */
@@ -124,7 +133,7 @@ export function engineContextOf(
     loginHeader?: string
   },
 ): {
-  html?: string; json?: unknown; baseUrl: string; source: string
+  html?: string; json?: unknown; baseUrl: string; ruleUrl?: string; source: string; live?: LiveNode
   vars?: Record<string, string>
   fetch: ReturnType<typeof engineFetch>
   fetchRaw: ReturnType<typeof engineFetchRaw>
@@ -133,10 +142,10 @@ export function engineContextOf(
   fetchGet: ReturnType<typeof engineFetchGet>
   fetchConn: ReturnType<typeof engineFetchConn>
   evalWebJs: (code: string, baseUrl?: string) => Promise<string>
-  webView: (url: string) => Promise<string>
+  webView: (url: string, opts?: { html?: string; webJs?: string }) => Promise<string>
   deviceId?: string
   session?: SourceSession
-  httpCookies?: {
+  httpCookies: {
     headerFor(url: string): string
     setCookie(url: string, raw: string): void
     removeSessionCookies(): void
@@ -145,9 +154,10 @@ export function engineContextOf(
   loginHeader?: string
   /** java.getWebViewUA 用（口径见 src/engine/types.ts 的 EvalContext.userAgent） */
   userAgent?: () => string
-  /** 脚本可见的源实体字段（见 src/engine/types.ts 的 EvalContext.sourceComment / sourceName） */
+  /** 脚本可见的源实体字段（见 src/engine/types.ts 的 EvalContext.sourceComment / sourceName / sourceLoginUrl） */
   sourceName: string
   sourceComment: string
+  sourceLoginUrl: string
   jsLib?: string
   book?: Record<string, unknown>; chapter?: Record<string, unknown>; jsTimeoutMs?: number
   regexRow?: string[]
@@ -160,7 +170,11 @@ export function engineContextOf(
     ...(opts.html === undefined ? {} : { html: opts.html }),
     ...(opts.json === undefined ? {} : { json: opts.json }),
     ...(opts.regexRow === undefined ? {} : { regexRow: opts.regexRow }),
+    ...(opts.live === undefined ? {} : { live: opts.live }),
     baseUrl: opts.baseUrl,
+    ...(opts.ruleUrl === undefined ? {} : { ruleUrl: opts.ruleUrl }),
+    ...(opts.requestUrl === undefined ? {} : { requestUrl: opts.requestUrl }),
+    ...(opts.requestHeaders === undefined ? {} : { requestHeaders: opts.requestHeaders }),
     source: source.baseUrl,
     ...(opts.vars === undefined ? {} : { vars: opts.vars }),
     // 头走这里一份装配：省略 headers = 惰性 provider（动态头每请求现算）；头规则脚本自身由 resolveHeaders 传静态表进来。
@@ -179,6 +193,7 @@ export function engineContextOf(
     // 脚本可见的源实体字段：**按 raw 现读**，只投影脚本真读到的（现量见矩阵行 `h-source-entity-fields`）。
     sourceName: source.name,
     sourceComment: rawStringField(source.raw, 'bookSourceComment'),
+    sourceLoginUrl: rawStringField(source.raw, 'loginUrl'),
     ...(source.rules.jsLib === null ? {} : { jsLib: source.rules.jsLib }),
     ...(opts.book === undefined ? {} : { book: opts.book }),
     ...(opts.chapter === undefined ? {} : { chapter: opts.chapter }),
@@ -199,24 +214,29 @@ export function engineContextOf(
       if (fetcher.webview === undefined) throw new Error('该源未提供 WebView 能力（fetcher.webview 缺失）')
       return fetcher.webview.fetch(baseUrl ?? source.baseUrl, { webJs: code }).then((p) => p.html)
     },
-    webView: (url: string) => {
+    webView: (url: string, wvOpts?: { html?: string; webJs?: string }) => {
       if (fetcher.webview === undefined) throw new Error('该源未提供 WebView 能力（fetcher.webview 缺失）')
-      return fetcher.webview.fetch(url).then((p) => p.html)
+      return fetcher.webview.fetch(url, wvOpts).then((p) => p.html)
     },
     ...(fetcher.deviceId === undefined ? {} : { deviceId: fetcher.deviceId }),
     ...(fetcher.sourceSession === undefined ? {} : { session: fetcher.sourceSession }),
-    ...(cookieJar === undefined ? {} : {
-      httpCookies: {
-        headerFor: (url: string) => cookieJar.headerFor(url),
-        // CookieManager/CookieStore.setCookie 收的是 **cookie 串**（`a=1; b=2`），不是 Set-Cookie 头；整串塞给 absorb 会把第二个键当属性丢掉。
-        setCookie: (url: string, raw: string) => {
-          const pairs = raw.split(';').map((s) => s.trim()).filter((s) => s !== '')
-            .filter((s) => !/^(?:path|domain|expires|max-age|secure|httponly|samesite)\s*=/i.test(s))
-          if (pairs.length > 0) cookieJar.absorb(url, pairs)
-        },
-        removeSessionCookies: () => cookieJar.removeSessionCookies(),
+    httpCookies: {
+      headerFor: (url: string) => {
+        if (cookieJar === undefined) throw new Error('cookie jar 未接线：该源未提供 HTTP cookie jar')
+        return cookieJar.headerFor(url)
       },
-    }),
+      // CookieManager/CookieStore.setCookie 收的是 **cookie 串**（`a=1; b=2`），不是 Set-Cookie 头；整串塞给 absorb 会把第二个键当属性丢掉。
+      setCookie: (url: string, raw: string) => {
+        if (cookieJar === undefined) throw new Error('cookie jar 未接线：该源未提供 HTTP cookie jar')
+        const pairs = raw.split(';').map((s) => s.trim()).filter((s) => s !== '')
+          .filter((s) => !/^(?:path|domain|expires|max-age|secure|httponly|samesite)\s*=/i.test(s))
+        if (pairs.length > 0) cookieJar.absorb(url, pairs)
+      },
+      removeSessionCookies: () => {
+        if (cookieJar === undefined) throw new Error('cookie jar 未接线：该源未提供 HTTP cookie jar')
+        cookieJar.removeSessionCookies()
+      },
+    },
   }
 }
 
@@ -267,13 +287,18 @@ export function createSourceEval(
   const defaultBudget = opts.jsTimeoutMs
   /** 引擎上下文单点：`book` 从调用方的 SourceEvalBookContext 塑形，其余原样透传。 */
   const ctxOf = (o: {
-    baseUrl: string; html?: string; json?: unknown; regexRow?: string[]
+    baseUrl: string; ruleUrl?: string; html?: string; json?: unknown; regexRow?: string[]; live?: LiveNode
     vars?: Record<string, string>; book?: SourceEvalBookContext; chapter?: Record<string, unknown>
+    requestUrl?: string; requestHeaders?: Record<string, string>
   }) => engineContextOf(fetcher, source, {
     baseUrl: o.baseUrl,
+    ...(o.ruleUrl === undefined ? {} : { ruleUrl: o.ruleUrl }),
+    ...(o.requestUrl === undefined ? {} : { requestUrl: o.requestUrl }),
+    ...(o.requestHeaders === undefined ? {} : { requestHeaders: o.requestHeaders }),
     ...(o.html === undefined ? {} : { html: o.html }),
     ...(o.json === undefined ? {} : { json: o.json }),
     ...(o.regexRow === undefined ? {} : { regexRow: o.regexRow }),
+    ...(o.live === undefined ? {} : { live: o.live }),
     ...(o.vars === undefined ? {} : { vars: o.vars }),
     ...(o.book === undefined ? {} : { book: bookMirrorOf(o.book) }),
     ...(o.chapter === undefined ? {} : { chapter: o.chapter }),
@@ -286,6 +311,7 @@ export function createSourceEval(
         ...(ctx.html === undefined ? {} : { html: ctx.html }),
         ...(ctx.json === undefined ? {} : { json: ctx.json }),
         ...(ctx.regexRow === undefined ? {} : { regexRow: ctx.regexRow }),
+        ...(ctx.live === undefined ? {} : { live: ctx.live }),
         ...(o?.vars === undefined ? {} : { vars: o.vars }),
         ...(o?.book === undefined ? {} : { book: o.book }),
         ...(o?.chapter === undefined ? {} : { chapter: o.chapter }),
@@ -304,6 +330,9 @@ export function createSourceEval(
       return runScript({
         ...ctxOf({
           baseUrl: o.baseUrl,
+          ...(o.ruleUrl === undefined ? {} : { ruleUrl: o.ruleUrl }),
+          ...(o.requestUrl === undefined ? {} : { requestUrl: o.requestUrl }),
+          ...(o.requestHeaders === undefined ? {} : { requestHeaders: o.requestHeaders }),
           ...(o.vars === undefined ? {} : { vars: o.vars }),
           ...(o.book === undefined ? {} : { book: o.book }),
           ...(o.chapter === undefined ? {} : { chapter: o.chapter }),

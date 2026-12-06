@@ -191,16 +191,35 @@ describe('SourceRequest', () => {
     expect(jar.headerFor('https://s.com/x')).toBe('')
   })
 
-  it('webview 带非 GET 方法点名抛错（不静默当 GET）', async () => {
+  it('webview 支持 POST 透传与仅允许 GET/POST（HEAD 点名抛错）', async () => {
+    let seenOpts: { method?: string; body?: string } | undefined
     const sr = createSourceRequest({
       fetcher: createFetcher({ fetchImpl: async () => html('h') }),
-      webview: { fetch: async () => ({ html: 'w', finalUrl: 'https://s.com/w', status: 200, headers: {}, cookies: [] }) },
+      webview: {
+        fetch: async (_url, opts) => {
+          seenOpts = {
+            ...(opts?.method === undefined ? {} : { method: opts.method }),
+            ...(opts?.body === undefined ? {} : { body: opts.body }),
+          }
+          return { html: 'post-ok', finalUrl: 'https://s.com/w', status: 200, headers: {}, cookies: [] }
+        },
+      },
       cookieJar: new CookieJar(),
       jsTimeoutMs: () => 1000,
     })
     const s = src()
-    const plan = { ...assembleRequest('https://s.com/w', {}, s.baseUrl), webView: true, method: 'POST' as const }
-    await expect(sr.fetchText(s, plan)).rejects.toThrow(/webView 只支持 GET/)
+    const postPlan = {
+      ...assembleRequest('https://s.com/w,{"method":"POST","body":"q=1"}', {}, s.baseUrl),
+      webView: true,
+    }
+    await expect(sr.fetchText(s, postPlan)).resolves.toMatchObject({ text: 'post-ok' })
+    expect(seenOpts).toEqual({ method: 'POST', body: 'q=1' })
+
+    const headPlan = {
+      ...assembleRequest('https://s.com/w,{"method":"HEAD"}', {}, s.baseUrl),
+      webView: true,
+    }
+    await expect(sr.fetchText(s, headPlan)).rejects.toThrow(/webView 只支持 GET\/POST/)
   })
 
   it('引擎面 @webjs / java.webView 也过同一条源级限速', async () => {
@@ -473,6 +492,121 @@ describe('SourceRequest', () => {
     const plan = { ...assembleRequest('https://s.com/w', {}, s.baseUrl), webView: true }
     await sr.fetchText(s, plan)
     expect(jar.headerFor('https://s.com/')).toContain('b=2')
+  })
+
+  // ── URL 选项 js 请求前钩子（Legado UrlOption.js；刚够小说网形态）───────────────
+  it('选项 js：java.url 是当前地址，headerMap 改动进入真正发出的请求，完成值改写 URL', async () => {
+    const seen: Array<{ url: string; headers: Record<string, string> }> = []
+    const fetcher = createFetcher({
+      fetchImpl: async (input, init) => {
+        seen.push({ url: requestUrlOf(input), headers: (init?.headers ?? {}) as Record<string, string> })
+        return html('ok')
+      },
+    })
+    const sr = createSourceRequest({ fetcher, webview, cookieJar: new CookieJar(), jsTimeoutMs: () => 1000 })
+    const s = src({ header: '{"Referer":"https://s.com/","X-Static":"1"}' })
+    const base = assembleRequest('https://s.com/modules/search?searchkey=x', {}, s.baseUrl)
+    const plan = {
+      ...base,
+      js: 'java.headerMap.put("Cookie", "is_human=" + java.url.length);'
+        + ' java.headerMap.remove("Referer");'
+        + ' java.headerMap.get("X-Static") + "|" + java.url',
+    }
+    const out = await sr.fetchText(s, plan)
+    expect(out.text).toBe('ok')
+    // 完成值 = `X-Static|当前地址` → 既要能读初始头，也要用完成值替换地址
+    expect(seen).toHaveLength(1)
+    expect(seen[0]?.url).toBe('1|https://s.com/modules/search?searchkey=x')
+    // put 生新头、remove 摘掉源静态头；动态头/计划头的其余条目仍在
+    expect(seen[0]?.headers['Cookie']).toBe('is_human=40')
+    expect(Object.keys(seen[0]?.headers ?? {}).filter((k) => k.toLowerCase() === 'referer')).toHaveLength(0)
+    expect(seen[0]?.headers['X-Static']).toBe('1')
+  })
+
+  it('选项 js：只改头不改地址时 URL 原样；脚本抛错照原样上抛（不吞成一次无鉴权请求）', async () => {
+    const urls: string[] = []
+    const fetcher = createFetcher({
+      fetchImpl: async (input) => { urls.push(requestUrlOf(input)); return html('ok') },
+    })
+    const sr = createSourceRequest({ fetcher, webview, cookieJar: new CookieJar(), jsTimeoutMs: () => 1000 })
+    const s = src()
+    const plan = { ...assembleRequest('https://s.com/x', {}, s.baseUrl), js: 'java.headerMap.put("Cookie", "c=1"); ""' }
+    await sr.fetchText(s, plan)
+    expect(urls).toEqual(['https://s.com/x'])
+    const boom = { ...assembleRequest('https://s.com/x', {}, s.baseUrl), js: 'null.x' }
+    await expect(sr.fetchText(s, boom)).rejects.toThrow(/null|Cannot read/)
+    expect(urls).toEqual(['https://s.com/x'])   // 脚本炸在发出之前：站点一个字节都没收到
+  })
+
+  it('选项 js：完成值只认字符串标量——列表不当 URL、末尾 put 的返回值也不冒充', async () => {
+    const seen: Array<{ url: string; headers: Record<string, string> }> = []
+    const fetcher = createFetcher({
+      fetchImpl: async (input, init) => {
+        seen.push({ url: requestUrlOf(input), headers: (init?.headers ?? {}) as Record<string, string> })
+        return html('ok')
+      },
+    })
+    const sr = createSourceRequest({ fetcher, webview, cookieJar: new CookieJar(), jsTimeoutMs: () => 1000 })
+    const s = src()
+    const planOf = (js: string) => ({ ...assembleRequest('https://s.com/x', {}, s.baseUrl), js })
+    // list 完成值按「未给新 URL」处理：不用取值面的 join 投影
+    await sr.fetchText(s, planOf('["https://s.com/a","https://s.com/b"]'))
+    // 末尾副作用调用：Java Map.put 返回旧值（新键为 null），不返回新值
+    await sr.fetchText(s, planOf('java.headerMap.put("X-New","1")'))
+    expect(seen.map((r) => r.url)).toEqual(['https://s.com/x', 'https://s.com/x'])
+    expect(seen[1]?.headers['X-New']).toBe('1')
+  })
+
+  it('选项 js：含 java.ajax 的钩子走 worker 同步桥，头表回写与完成值改 URL 都不打折', async () => {
+    const seen: Array<{ url: string; headers: Record<string, string> }> = []
+    const fetcher = createFetcher({
+      fetchImpl: async (input, init) => {
+        seen.push({ url: requestUrlOf(input), headers: (init?.headers ?? {}) as Record<string, string> })
+        return html('ping')
+      },
+    })
+    const sr = createSourceRequest({ fetcher, webview, cookieJar: new CookieJar(), jsTimeoutMs: () => 2000 })
+    const s = src()
+    const plan = {
+      ...assembleRequest('https://s.com/x', {}, s.baseUrl),
+      js: 'java.ajax("https://s.com/ping"); java.headerMap.put("X-Worker","1"); java.url + "?hooked=1"',
+    }
+    await sr.fetchText(s, plan)
+    // 第一发是钩子里的 java.ajax（worker 路 SAB 同步桥），第二发才是真正请求
+    expect(seen.map((r) => r.url)).toEqual(['https://s.com/ping', 'https://s.com/x?hooked=1'])
+    expect(seen[1]?.headers['X-Worker']).toBe('1')
+  })
+
+  it('选项 js：POST / HEAD 计划同样先跑钩子（方法姿态与 body 由计划决定）', async () => {
+    const seen: Array<{ url: string; method?: string; body?: string; headers: Record<string, string> }> = []
+    const fetcher = createFetcher({
+      fetchImpl: async (input, init) => {
+        seen.push({
+          url: requestUrlOf(input),
+          ...(init?.method === undefined ? {} : { method: init.method }),
+          ...(init?.body === undefined ? {} : { body: init.body as string }),
+          headers: (init?.headers ?? {}) as Record<string, string>,
+        })
+        return html('ok')
+      },
+    })
+    const sr = createSourceRequest({ fetcher, webview, cookieJar: new CookieJar(), jsTimeoutMs: () => 1000 })
+    const s = src()
+    const postBase = assembleRequest('https://s.com/p', { key: 'k' }, s.baseUrl)
+    await sr.fetchText(s, {
+      ...postBase, method: 'POST', body: 's=k',
+      js: 'java.headerMap.put("X-Post","1"); java.url + "?js=1"',
+    })
+    expect(seen[0]).toMatchObject({
+      url: 'https://s.com/p?js=1', method: 'POST', body: 's=k', headers: { 'X-Post': '1' },
+    })
+    const headBase = assembleRequest('https://s.com/h', {}, s.baseUrl)
+    await sr.fetchText(s, {
+      ...headBase, method: 'HEAD',
+      js: 'java.headerMap.put("X-Head","1"); java.url',
+    })
+    expect(seen[1]).toMatchObject({ url: 'https://s.com/h', method: 'HEAD', headers: { 'X-Head': '1' } })
+    expect('body' in must(seen[1], 'HEAD 那发')).toBe(false)
   })
 
   it('fetcherFor 保留基础 fetcher 的 dispose 能力位（与旧源级外观同面）', () => {

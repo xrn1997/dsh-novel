@@ -139,12 +139,26 @@ export function evalPut(
     }
   }
   Object.assign(ctx.vars ??= {}, staged)
+  if (ctx.putRuleVar !== undefined) {
+    for (const [k, v] of Object.entries(staged)) ctx.putRuleVar(k, v)
+  }
   return { kind: 'value', text: pairsRaw }
 }
 
 /**
+ * 变量写入的单点（`java.put` 消费；`@put:` 在 staged 落盘后同样写 `ctx.vars` 与 `ctx.putRuleVar`）：
+ * 同时写当次 `ctx.vars` 与跨调用作用域 `ctx.putRuleVar`，并返回写入的字符串值。
+ */
+export function setRuleVar(ctx: EvalContext, key: string, value: string): string {
+  ctx.vars ??= {}
+  ctx.vars[key] = value
+  ctx.putRuleVar?.(key, value)
+  return value
+}
+
+/**
  * 变量读取的完整口径：**先两个内建伪变量**（`bookName`→book.name、`title`→chapter.title，只在对应宿主存在时
- * 生效），再走读链——本次调用的 `vars` → source 层，每级「空串则继续下找」，全空 → undefined。自有键判定
+ * 生效），再走读链——本次调用的 `vars` → 作用域链（chapter → book → ruleData）→ source 层，每级「空串则继续下找」，全空 → undefined。自有键判定
  * 不能省：`ctx.vars?.[name]` 顺原型链会把 `Object.prototype.toString` 当变量值返回。
  */
 export function getRuleVar(ctx: EvalContext, name: string): string | undefined {
@@ -156,6 +170,8 @@ export function getRuleVar(ctx: EvalContext, name: string): string | undefined {
 export function getScopedVar(ctx: EvalContext, name: string): string | undefined {
   const vars = ctx.vars
   if (vars !== undefined && Object.hasOwn(vars, name) && vars[name] !== '') return vars[name]
+  const fromRule = ctx.ruleVar?.(name)
+  if (fromRule !== undefined && fromRule !== '') return fromRule
   const fromSource = ctx.sourceVar?.(name)
   if (fromSource !== undefined && fromSource !== '') return fromSource
   return undefined

@@ -10,6 +10,12 @@ export interface WebViewOptions {
   timeoutMs?: number
   headers?: Record<string, string>
   userAgent?: string
+  /** HTTP 请求方法（默认 GET；支持 POST 表单/API 导航） */
+  method?: 'GET' | 'POST'
+  /** POST 请求体 */
+  body?: string
+  /** 直接载入的 HTML 正文（三参 `java.webView(html, url, js)` 用；非空时优先载入而非网络抓 url） */
+  html?: string
   /** 在页面里执行的 JS；返回值作为页面正文（webJs 选项） */
   webJs?: string
   /** 进浏览器前注入的 HTTP jar cookies（浏览器 cookie 桥） */
@@ -141,15 +147,19 @@ export class WebViewRuntime {
   }
 
   async fetch(url: string, opts: WebViewOptions = {}): Promise<WebViewPage> {
+    const inlineHtml = opts.html !== undefined && opts.html !== '' ? opts.html : undefined
+    const hasUrl = url.trim() !== ''
     // scheme 闸：HTTP 支线经 undici 天然只支持 http(s)，浏览器支线没有等效约束——
     // 放行 file:// 等于把「书源脚本可读任意本地路径」这条已被引擎拒绝的能力从侧门还回去。
-    // 读面（webView:true）与脚本面（java.webView / @webjs:）都从这一个收口进出。
-    let scheme: string
-    try { scheme = new URL(url).protocol } catch {
-      throw new FetchError(`WebView 地址不是合法 URL：${url}`, { url })
-    }
-    if (scheme !== 'http:' && scheme !== 'https:') {
-      throw new FetchError(`WebView 只接受 http(s) 地址，拒绝 ${scheme}：${url}`, { url })
+    // 仅当提供内联 html 且未给 url 时允许直接 setContent 渲染（不经过导航）。
+    if (inlineHtml === undefined || hasUrl) {
+      let scheme: string
+      try { scheme = new URL(url).protocol } catch {
+        throw new FetchError(`WebView 地址不是合法 URL：${url}`, { url })
+      }
+      if (scheme !== 'http:' && scheme !== 'https:') {
+        throw new FetchError(`WebView 只接受 http(s) 地址，拒绝 ${scheme}：${url}`, { url })
+      }
     }
     const browser = await this.launch()
     const proxy = proxyConfig(readValue(this.opts.proxyUrl ?? null))
@@ -162,17 +172,30 @@ export class WebViewRuntime {
     })
     const timeoutMs = opts.timeoutMs ?? this.opts.timeoutMs ?? 30_000
     try {
-      // 源级头只随**目标站点**出站：extraHTTPHeaders 会发给页面加载的每个第三方子资源，
-      // Cookie/Authorization 这类头不能这样漏。同 host/父子域（含 http→https、m.→www 重定向）
-      // 才合并请求头，第三方子资源原样走。
-      if (Object.keys(extraHeaders).length > 0) {
+      // 源级头只随**目标站点**出站；POST 仅作用于首跳主框架导航（后续重定向与子资源保持默认 GET）
+      const isPost = opts.method === 'POST'
+      let sentPost = false
+      if (Object.keys(extraHeaders).length > 0 || isPost) {
         const scoped = Object.fromEntries(
           Object.entries(extraHeaders).map(([k, v]) => [k.toLowerCase(), v]),
         )
         await context.route('**/*', async (route) => {
-          const requestUrl = route.request().url()
-          if (sameSiteForHeaders(requestUrl, url)) {
-            await route.continue({ headers: { ...route.request().headers(), ...scoped } })
+          const req = route.request()
+          const requestUrl = req.url()
+          const scopedHeaders = sameSiteForHeaders(requestUrl, url)
+            ? { ...req.headers(), ...scoped }
+            : undefined
+          if (isPost && !sentPost && req.isNavigationRequest()) {
+            sentPost = true
+            await route.continue({
+              method: 'POST',
+              postData: opts.body ?? '',
+              ...(scopedHeaders === undefined ? {} : { headers: scopedHeaders }),
+            })
+            return
+          }
+          if (scopedHeaders !== undefined) {
+            await route.continue({ headers: scopedHeaders })
           } else {
             await route.continue()
           }
@@ -187,7 +210,27 @@ export class WebViewRuntime {
         })))
       }
       const page = await context.newPage()
-      const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs })
+      let response = null
+      if (inlineHtml !== undefined && !hasUrl) {
+        await page.setContent(inlineHtml, { waitUntil: 'domcontentloaded', timeout: timeoutMs })
+      } else {
+        if (inlineHtml !== undefined) {
+          let servedInline = false
+          await page.route('**/*', async (route) => {
+            if (!servedInline && route.request().isNavigationRequest()) {
+              servedInline = true
+              await route.fulfill({
+                status: 200,
+                contentType: 'text/html; charset=utf-8',
+                body: inlineHtml,
+              })
+              return
+            }
+            await route.fallback()
+          })
+        }
+        response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: timeoutMs })
+      }
       let html = await page.content()
       if (opts.webJs !== undefined && opts.webJs.trim() !== '') {
         // webJs 是脚本体（常见 `return`）；用页面上下文的 Function 执行，返回值即正文。
@@ -204,7 +247,7 @@ export class WebViewRuntime {
       return {
         html,
         finalUrl: page.url(),
-        status: response?.status() ?? 0,
+        status: response?.status() ?? (inlineHtml !== undefined ? 200 : 0),
         headers: response?.headers() ?? {},
         cookies: cookies.map((c) => ({
           name: c.name, value: c.value, domain: c.domain, path: c.path,

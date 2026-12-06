@@ -4,6 +4,7 @@ import {
   renderSourceAiToggle, renderSourceList, renderSourceProbe, renderSourceRemove, renderSourceToggle, renderToc,
   TOC_RENDER_CAP,
 } from '../../src/tools/render.js'
+import type { SourceRenderItem } from '../../src/tools/render.js'
 import type { ShelfItem } from '../../src/tools/shelf-item.js'
 
 const shelfItem = (over: Partial<ShelfItem> = {}): ShelfItem => ({
@@ -35,7 +36,8 @@ describe('renderSearch（工具面搜索文案）', () => {
     const empty = renderSearch({ books: [], failed: [], searched: 0, eligible: 0, answered: 0, filtered: 0 })
     expect(empty).toContain('0 本（跑了 0 家、答话 0 家、滤去 0 条不相关）：')
     expect(empty).toContain('AI 搜索候选 0 家（本轮跑了 0 家）')
-    expect(empty).toContain('本轮没有可搜的 AI 搜索源')
+    expect(empty).toContain('本轮没有候选源')
+    expect(empty).toContain('sourceIds 收窄到空')
     const wide = renderSearch({
       books: [{
         title: '甲', sourceCount: 1,
@@ -96,7 +98,7 @@ describe('renderShelf（列表 / 单本 / 移除）', () => {
 })
 
 describe('renderSource（列表 / 探针 / 启停 / AI 搜索标记 / 删除）', () => {
-  const sources = [
+  const sources: SourceRenderItem[] = [
     { sourceId: 's1', name: 'A', baseUrl: 'https://a', enabled: true, aiSearch: true, type: 'text', status: 'verified' },
     { sourceId: 's2', name: 'B', baseUrl: 'https://b', enabled: false, aiSearch: false, type: 'text', status: 'broken', statusDetail: 'x' },
   ]
@@ -105,7 +107,16 @@ describe('renderSource（列表 / 探针 / 启停 / AI 搜索标记 / 删除）'
   })
   it('探针成功/失败', () => {
     expect(renderSourceProbe({ ok: true, itemCount: 3, firstTitle: '斗罗' })).toBe('源可用：命中 3 条，首条「斗罗」')
-    expect(renderSourceProbe({ ok: false, error: { code: 'FetchError', message: '超时' } })).toBe('源不可用：FetchError 超时')
+    expect(renderSourceProbe({ ok: false, status: 'broken', error: { code: 'FetchError', message: '超时' } })).toBe('源不可用：FetchError 超时')
+  })
+  it('探针失败回执按落定状态出文案：verified 沿用结论、review 待复核都不说成「源不可用」', () => {
+    expect(renderSourceProbe({ status: 'verified', ok: false, error: { code: 'FetchError', message: '超时' } }))
+      .toBe('源仍可用（沿用上次可用结论）：FetchError 超时')
+    expect(renderSourceProbe({ status: 'review', ok: false, error: { code: 'FetchError', message: '超时' } }))
+      .toBe('源待复核：FetchError 超时')
+    // 缺 status（旧回执）仍按结论兜底：ok=false 即「源不可用」
+    expect(renderSourceProbe({ ok: false, error: { code: 'RuleEvalError', message: '规则炸' } }))
+      .toBe('源不可用：RuleEvalError 规则炸')
   })
   it('启停与删除', () => {
     expect(renderSourceToggle({ enabled: true, sourceId: 's1' })).toBe('已启用源 s1')

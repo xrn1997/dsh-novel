@@ -155,7 +155,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     expect(screen.getByLabelText('搜索并发源数')).toBeTruthy()
   })
 
-  it('有设置面：挂进小说面板的「设置」tab；十七个字段各归其页、单位在框内不单独占行', async () => {
+  it('有设置面：挂进小说面板的「设置」tab；十八个字段各归其页、单位在框内不单独占行', async () => {
     const { reg, view } = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 5, proxyUrl: '' } }))
     expect(reg.options.key).toBe('@xrn1997/dsh-novel.panel')
     expect(screen.getByRole('button', { name: '设置' }).getAttribute('aria-pressed')).toBe('true')
@@ -166,6 +166,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
       'config.group.reading': ['JS 沙箱预算', '导出章间节流'],
       'config.group.storage': ['磁盘缓存上限', '本地文件导入上限'],
       'config.group.network': ['出站代理'],
+      'config.group.agent': ['AI 工具暴露'],
       'config.group.tts': ['默认朗读引擎', '默认语速', '默认音量', '朗读音频缓存上限', '朗读预取段数'],
       'config.group.ttsDirector': ['启用章节导演', '模型服务商', '模型', '单次超时', '单批片段上限'],
     }
@@ -209,6 +210,42 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     gotoSection(view.container, 'config.group.storage')
     expect(readback(view.container, 'cacheMaxBytes')).toBe('200 MB')
     expect(readback(view.container, 'localImportMaxBytes')).toBe('70 MB')
+  })
+
+  it('枚举位是下拉：三档、回显当前值、选完保存写 set', async () => {
+    const { view, settings } = await mountConfigPage(fakeRemoteSettings({ value: { agentTools: 'always' } }))
+    const agentNav = must(view.container.querySelector('[data-novel-cfg-nav="config.group.agent"]'), 'AI 工具导航项')
+    expect(agentNav.querySelector('svg path'), 'AI 工具导航项应有专用图标而非默认圆点').not.toBeNull()
+    expect(agentNav.querySelector('svg circle')).toBeNull()
+    gotoSection(view.container, 'config.group.agent')
+    const select = screen.getByLabelText<HTMLSelectElement>('AI 工具暴露')
+    expect(select.tagName).toBe('SELECT')
+    expect(select.value).toBe('always')
+    expect([...select.options].map((option) => option.textContent))
+      .toEqual(['常驻', '按需（加载 skill 后出现）', '关闭'])
+    fireEvent.change(select, { target: { value: 'off' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
+    expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'set', path: ['agentTools'], value: 'off' }])
+  })
+
+  it('枚举位的宿主值不在候选里 / 还没设置：先把现状摆出来，不静默改成第一档', async () => {
+    const unsetView = await mountConfigPage(fakeRemoteSettings({ value: { agentTools: '' } }))
+    gotoSection(unsetView.view.container, 'config.group.agent')
+    const unset = screen.getByLabelText<HTMLSelectElement>('AI 工具暴露')
+    expect(unset.value).toBe('')
+    const placeholder = must(unset.options[0], '未设置占位项')
+    expect(placeholder.disabled, '占位项只用来显示现状，不可选').toBe(true)
+    expect(placeholder.textContent).toBe('（未设置）')
+    expect(unset.getAttribute('aria-invalid'), '没设置不是合法候选值：页面如实标红').toBe('true')
+    cleanup()
+    const unknownView = await mountConfigPage(fakeRemoteSettings({ value: { agentTools: 'legacy' } }))
+    gotoSection(unknownView.view.container, 'config.group.agent')
+    const unknown = screen.getByLabelText<HTMLSelectElement>('AI 工具暴露')
+    expect(unknown.value).toBe('legacy')
+    const current = must(unknown.options[0], '未知值占位项')
+    expect(current.disabled, '未知值也不是候选，不许用户再选它').toBe(true)
+    expect(current.textContent, '未知值原样显示，不伪装成「未设置」').toBe('legacy')
   })
 
   it('点预设档写入整字节数，省掉手敲九位', async () => {

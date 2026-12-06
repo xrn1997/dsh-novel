@@ -34,7 +34,7 @@ function fileInput(container: HTMLElement): HTMLInputElement {
 
 const runningImport: JobState = {
   id: 'imp1', kind: 'import', phase: 'running', total: 10, done: 4,
-  counts: { ok: 3, failed: 1, dupSkipped: 1, replaced: 0 },
+  counts: { ok: 3, failed: 1, dupSkipped: 1, replaced: 0, review: 0 },
   issues: [], fileErrors: [], startedAt: 0,
 }
 
@@ -147,7 +147,7 @@ describe('ImportPane 接线（deps seam 驱动）', () => {
     // 明细区的渲染接线只在这一条在场（本文件其余用例都给 `issues: []`，够不到这一段）。
     const done: JobState = {
       id: 'imp2', kind: 'import', phase: 'done', total: 2, done: 2,
-      counts: { ok: 1, failed: 1, dupSkipped: 0, replaced: 0 },
+      counts: { ok: 1, failed: 1, dupSkipped: 0, replaced: 0, review: 0 },
       issues: [{ kind: 'failed', name: '源甲', detail: '缺少 ruleSearch' }],
       fileErrors: [{ file: 'bad.json', error: '不是 JSON' }],
       startedAt: 0,

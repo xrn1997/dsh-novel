@@ -1,4 +1,5 @@
 import { chapterTitleOrFallback } from '../shared/chapter-text.js'
+import type { SourceStatus } from '../shared/wire.js'
 import type { ShelfItem } from './shelf-item.js'
 
 /**
@@ -30,7 +31,7 @@ export function renderSearch(v: SearchRenderValue): string {
     lines.length === 0 ? '' : `\n${lines.join('\n')}`}`
     + `\nAI 搜索候选 ${v.eligible} 家（本轮跑了 ${v.searched} 家）`
     + (v.eligible === 0
-      ? '\n本轮没有可搜的 AI 搜索源：请到「书源管理」把要用的源标记为 AI 搜索（缺省搜全部已标记的源；sourceIds 只能收窄这个集合）。'
+      ? '\n本轮没有候选源：还没标记 AI 搜索源，或 sourceIds 收窄到空。前者请到「书源管理」勾选「AI」列；后者检查传入的 id。'
       : '')
     + (v.failed.length === 0 ? '' : `\n${v.failed.length} 家未答话：${fails}`)
     + (v.truncated === undefined ? '' : `\n${v.truncated}`)
@@ -111,12 +112,14 @@ export interface SourceRenderItem {
   enabled: boolean
   aiSearch: boolean
   type: string
-  status: string
+  status: SourceStatus
   statusDetail?: string
 }
 
 export interface SourceListRenderValue { sources?: SourceRenderItem[] }
 export interface SourceProbeRenderValue {
+  /** 落定后的源状态（五态）：`ok=false` 但 `verified` = 沿用上次可用结论，不许说成「源不可用」 */
+  status?: SourceStatus
   ok?: boolean
   itemCount?: number
   firstTitle?: string
@@ -141,7 +144,11 @@ export function renderSourceProbe(v: SourceProbeRenderValue): string {
     return `源可用：命中 ${v.itemCount} 条，首条「${v.firstTitle ?? ''}」`
   }
   if (v.error === undefined) throw new Error('dshnovel_source probe 失败回执缺少 error')
-  return `源不可用：${v.error.code} ${v.error.message}`
+  const why = `${v.error.code} ${v.error.message}`
+  // 文案随**落定状态**走：网络类失败可能保留 verified（沿用上次结论）或落 review（待复核），都不是 broken。
+  if (v.status === 'verified') return `源仍可用（沿用上次可用结论）：${why}`
+  if (v.status === 'review' || v.status === 'probing') return `源待复核：${why}`
+  return `源不可用：${why}`
 }
 
 export function renderSourceToggle(v: SourceToggleRenderValue): string {

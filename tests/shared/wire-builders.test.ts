@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bodies, BODY, encodeQuery, LOCAL_SOURCE_ID, PARAMS, paramOps, pickShelfMeta, planarNavigation, queries, readBodies, ROUTES, SHELF_META, ttsAudioUrl } from '../../src/shared/wire.js'
+import { bodies, BODY, encodeQuery, LOCAL_SOURCE_ID, PARAMS, paramOps, pickShelfMeta, planarNavigation, PROBE_ERROR_KINDS, queries, readBodies, ROUTES, SHELF_META, SOURCE_STATUSES, ttsAudioUrl } from '../../src/shared/wire.js'
 import type { ShelfBook, ShelfMetaField } from '../../src/shared/wire.js'
 import { LOCAL_SOURCE_ID as NODE_LOCAL_SOURCE_ID } from '../../src/services/local/localbooks.js'
 
@@ -542,5 +542,18 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
     expect(readBodies.ttsEnginePut({ name: 'n', url: 'u', enabledCookieJar: true })).toEqual({ name: 'n', url: 'u' })
     expect(() => readBodies.ttsEnginePut({ name: 'n', url: 'u', auth: { headers: {} } })).toThrow(/cookies/)
     expect(() => readBodies.ttsEnginePut(null)).toThrow(PARAMS.name)
+  })
+})
+
+describe('SourceStatus 与探针失败码分档（跨半契约）', () => {
+  it('五态与顺序：未验证 → 探针中 → 待复核 → 可用 → 坏源', () => {
+    expect(SOURCE_STATUSES).toEqual(['unverified', 'probing', 'review', 'verified', 'broken'])
+  })
+  it('失败码两类归因全表可枚举（缺一码运行时也红）', () => {
+    expect(Object.keys(PROBE_ERROR_KINDS).sort()).toEqual(
+      ['DecodeError', 'Error', 'FetchError', 'JsSandboxError', 'RuleEvalError', 'RuleMissing', 'UnsupportedRuleError'],
+    )
+    expect(PROBE_ERROR_KINDS.Error).toBe('network')
+    expect(PROBE_ERROR_KINDS.RuleMissing).toBe('rule')
   })
 })

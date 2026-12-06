@@ -211,8 +211,8 @@ export const CONFIG_PAGE_CSS = `
 }
 .novel-cfg-input::placeholder { color: var(--novel-text-3); }
 .novel-cfg-input[aria-invalid='true'] { color: var(--novel-err); }
-/* 目录驱动的下拉（章节导演的服务商 / 模型）：与文本框共用 .novel-cfg-field 的框，
-   option/optgroup 显式绑定不透明层板色与文字色，防止深色模式原生弹层出现白底浅字。 */
+/* 目录驱动的下拉（章节导演的服务商 / 模型）与静态枚举位（AI 工具暴露档）：与文本框共用
+   .novel-cfg-field 的框，option/optgroup 显式绑定不透明层板色与文字色，防止深色模式原生弹层出现白底浅字。 */
 .novel-cfg-field.is-select { padding-right: var(--novel-sp-2); background-color: var(--novel-layer-2); }
 .novel-cfg-select {
   appearance: none; -webkit-appearance: none;
@@ -220,6 +220,7 @@ export const CONFIG_PAGE_CSS = `
   font: inherit; font-size: var(--novel-fs-md); color: var(--novel-text); cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.novel-cfg-select[aria-invalid='true'] { color: var(--novel-err); }
 .novel-cfg-select:disabled { color: var(--novel-text-3); cursor: default; }
 .novel-cfg-select option, .novel-cfg-select optgroup {
   background-color: var(--novel-layer-2); color: var(--novel-text);

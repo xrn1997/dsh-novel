@@ -1,24 +1,23 @@
 import { useCallback } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { useCopy } from '../copy/index.js'
+import { SOURCE_STATUS_LABEL } from '../copy/sources.js'
 import { setRunCard } from '../app/run-card.js'
 import type { RunCardKind } from '../app/run-card.js'
-import type { JobState, LocalImportWarning } from '../../shared/wire.js'
+import type { JobState, LocalImportWarning, SourceStatus } from '../../shared/wire.js'
 import { firstLineOf } from '../../shared/message.js'
 
 /** 小组件集：状态徽标 / 错误横幅 / 空态 / 运行卡与进度段——六视图共用。颜色一律走 `--novel-*` 局部
  *  token（由 NovelStyles 的 token 层定义）：写死 hex 等于钉死一套主题观感，暗态下与宿主不一致。 */
 
-/** 源状态徽标：原始状态字不进 UI，文案住 `copy/sources.ts`；取色走 data-status 属性选择器。
- *  状态点是纯装饰：读屏念「● 可用」是噪声。 */
-export function StatusBadge({ status }: { status: string }): ReactNode {
+/** 源状态徽标：原始状态字不进 UI，文案住 `copy/sources.ts` 的 `SOURCE_STATUS_LABEL`（五态穷尽映射）；
+ *  取色走 data-status 属性选择器。状态点是纯装饰：读屏念「● 可用」是噪声。
+ *  **不设「其它一律未验证」兜底**：兜底会把未知状态洗成一条确定的错误结论。 */
+export function StatusBadge({ status }: { status: SourceStatus }): ReactNode {
   const t = useCopy()
-  const key = status === 'verified' ? 'verified' : status === 'broken' ? 'broken' : 'unverified'
-  const labelKey = key === 'verified' ? 'sources.status.verified'
-    : key === 'broken' ? 'sources.status.broken' : 'sources.status.unverified'
   return (
-    <span data-novel="badge" data-status={key} className="novel-badge">
-      <span aria-hidden="true">● </span>{t(labelKey)}
+    <span data-novel="badge" data-status={status} className="novel-badge">
+      <span aria-hidden="true">● </span>{t(SOURCE_STATUS_LABEL[status])}
     </span>
   )
 }

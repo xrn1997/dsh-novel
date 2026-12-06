@@ -16,8 +16,15 @@ export type EngineValue =
   | { kind: 'matches'; rows: string[][] }
 export interface SegmentLoc { segmentIndex: number; segmentRaw: string }
 
+/** 活节点位置：条目（列表规则命中的节点）在**原文档**里的定位——`docHtml` 是那一页的原文，
+ *  `path` 是从 Document 的 children 起逐层取的下标。条目求值时会变成脱离文档的片段，父与兄弟
+ *  只能靠它回到原文档里找（矩阵 `h-jsoup-live-node-navigation`）。 */
+export interface LiveNode { docHtml: string; path: number[] }
+
 export interface EvalContext {
   html?: string
+  /** 当前 `html` 片段是活节点时的原文档定位（缺省 = 普通片段，没有节点导航能力）。 */
+  live?: LiveNode
   json?: unknown
   baseUrl?: string
   source?: string
@@ -25,11 +32,26 @@ export interface EvalContext {
    *  执行的形态，漏掉时脚本拿到 undefined、静默不映射。 */
   sourceComment?: string
   sourceName?: string
+  /** 源实体字段 `loginUrl`（部分源脚本通过 `eval(String(source.loginUrl))` 复用登录脚本定义的函数）。 */
+  sourceLoginUrl?: string
   vars?: Record<string, string>
+  /** 变量链的 **ruleData/book/chapter 层**（跨调用、按 source / book / chapter 隔离、不落盘；由沙箱从
+   *  `SourceSession.ruleVars` 按 chapter → book → ruleData 顺序接线）。 */
+  ruleVar?: (key: string) => string | undefined
+  /** `java.put` / `@put` 的跨调用写口（落入当前最窄激活作用域：chapter / book / source ruleData）。 */
+  putRuleVar?: (key: string, value: string) => void
   /** 变量链的 **source 层**（跨门面调用、按源隔离；由沙箱从 `SourceSession` 接线）。读序
-   *  chapter→book→ruleData→source，每级空串继续下找。chapter/book 两层要持久化宿主，未接 → 矩阵
-   *  `a-var-scope-chain` 仍记开口。 */
+   *  vars→chapter→book→ruleData→source，每级空串继续下找。 */
   sourceVar?: (key: string) => string | undefined
+  /** 当前请求规则 URL（插值并按请求 charset 编码后、绝对化前的规则串；GET query 可能已按 charset 重编码。
+   *  供 `loginCheckJs` 的 `java.ruleUrl` 读取）。 */
+  ruleUrl?: string
+  /** `url,{…,"js":"…"}` 请求前钩子执行时的当前请求地址（脚本侧 `java.url`）。**只在钩子上下文给**——
+   *  普通规则求值不给，脚本读到 undefined 是真话而不是编一个近似地址。 */
+  requestUrl?: string
+  /** 同一钩子的可变请求头表（脚本侧 `java.headerMap` 的宿主写口）：沙箱里 put/remove 经 `__hmap.*` 落到
+   *  这个对象，钩子跑完后由 `SourceRequest` 合并回请求计划（键去重/大小写归并只在那一处做）。 */
+  requestHeaders?: Record<string, string>
   /** `finalUrl` = 跟随重定向后的落地地址 */
   fetch?: (url: string, headers?: Record<string, string>) => Promise<{ body: string; contentType?: string; finalUrl?: string }>
   /** 本仓**实际出站**的 User-Agent（惰性取，源规则可覆盖）——对浏览器内核 UA 是**近似**；未接线时桥点名
@@ -72,8 +94,8 @@ export interface EvalContext {
   evalWebJs?: (code: string, baseUrl?: string) => Promise<string>
   /** 宿主设备 ID（androidId 的稳定替代；数据根 device-id 文件生成一次） */
   deviceId?: string
-  /** `java.webView(url)`：真浏览器取渲染后 HTML（同步桥，worker SAB） */
-  webView?: (url: string) => Promise<string>
+  /** `java.webView(url)` / `java.webView(html, url, js)`：真浏览器渲染与脚本执行（同步桥，worker SAB） */
+  webView?: (url: string, opts?: { html?: string; webJs?: string }) => Promise<string>
   /** 源级状态会话（源变量/cookie 垫片/cache）；服务层可注入落盘实现。 */
   session?: SourceSession
   /** HTTP cookie jar 的脚本读口（`Packages…CookieManager` / `CookieStore`）——与请求自动回带同一张表。 */
@@ -83,7 +105,7 @@ export interface EvalContext {
     removeSessionCookies(): void
   }
   /** AllInOne 行上下文（**只有**「按整页正则列出的条目」那条链路会带）：字段规则文本里的 `$n` 按本行取值
-   *  （`$0` = 整段），在 parseRule 之前绑定。非 AllInOne 的条目没有行 → 缺席，规则原样解析。 */
+   *  （`$0` = 整段），在编译入口之前绑定。非 AllInOne 的条目没有行 → 缺席，规则原样解析。 */
   regexRow?: string[]
 }
 
@@ -91,7 +113,7 @@ export interface EvalContext {
  *  对齐由 tests/services/defaults.test.ts 钉住。 */
 export const DEFAULT_JS_TIMEOUT_MS = 15_000
 
-// ── parseRule 产物 AST ────────────────────────────────────────────────
+// ── 编译入口产物 AST ────────────────────────────────────────────────
 
 export type IndexSpec =
   | { kind: 'all' }
@@ -103,10 +125,14 @@ export type IndexSpec =
   // 冒号不是区间符。取位按**插入序**，去重靠 Set、越界静默丢弃。
   | { kind: 'multi'; entries: IndexSpec[] }
 
+/** `!` 排除条目：整数保持 `number`（既有冻结用例的 `exclude:[0,-1]` 不重取）；区间条目 = 方括号形态
+ *  `[!a:b[:c]]`，与 `IndexSpec` 的 range 同口径（闭区间、step 缺省按方向、负数从尾数）。 */
+export type ExcludeSpec = number | { kind: 'range'; from: number; to: number; step?: number }
+
 export type Segment =
-  | { kind: 'default'; mode: string; arg: string | null; index: IndexSpec | null; exclude?: number[] }
+  | { kind: 'default'; mode: string; arg: string | null; index: IndexSpec | null; exclude?: ExcludeSpec[] }
   // css 段位置后缀（隐式 CSS 回落 `a.0`/`.odd.0`——选择器 + 取第 n 个；@css: 显式形态恒 null）
-  | { kind: 'css'; selector: string; exclude?: number[]; index?: IndexSpec | null }
+  | { kind: 'css'; selector: string; exclude?: ExcludeSpec[]; index?: IndexSpec | null }
   | { kind: 'jsonpath'; path: string }
   | { kind: 'xpath'; path: string }
   | { kind: 'allinone'; pattern: string; flags: string }
@@ -124,6 +150,19 @@ export interface Branch { segments: Segment[]; raws: string[] }
 
 export interface ReplaceStep { pattern: string; flags: string; replacement: string }
 
+/**
+ * 片级尾的一片：**段序列 + 该片自己的替换尾**（顺序 = 片序）。规则里首个 `##` 之后出现 JS 区
+ * （`<js>…</js>` / `@js:`）时，JS 区另起一片——它前面的替换尾先于它求值，不会再被吞进 pattern
+ * （切分判据住 `grammar.splitRulePieces`）。多片规则才带 `ParsedRule.pieces`；单片规则该字段**真缺席**。
+ */
+export interface RulePiece {
+  branches: Branch[]
+  combinator: ParsedRule['combinator']
+  reverse: boolean
+  replaces: ReplaceStep[]
+  onlyOne: boolean
+}
+
 export interface ParsedRule {
   branches: Branch[]
   /** 解析时的用途——js 段的 `result` 绑定形态按它决定（列表用途下前段零命中仍是空元素集） */
@@ -133,4 +172,6 @@ export interface ParsedRule {
   reverse: boolean
   replaces: ReplaceStep[]
   onlyOne: boolean
+  /** 片级尾（仅多片规则在场）：根上的字段是**首片**字段，求值按片序进行。单片规则真缺席。 */
+  pieces?: RulePiece[]
 }

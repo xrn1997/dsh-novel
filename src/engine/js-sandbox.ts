@@ -1,9 +1,10 @@
 import vm from 'node:vm'
 import { DEFAULT_JS_TIMEOUT_MS } from './types.js'
 import type { EngineValue, EvalContext, Facet, SegmentLoc } from './types.js'
-import type { SubRule } from './sub-rule.js'
+import type { SubRule } from './compiler.js'
 import type { SourceSession } from './session.js'
 import { JsSandboxError } from './errors.js'
+import { defaultScriptCompiler, isSyntaxError } from './js-compiler.js'
 import { acquireRejectionGuard } from './rejection-guard.js'
 import { SANDBOX_MOUNTS, SYNC_AJAX_SENTINEL, SYNC_WORKER_RE, asyncBridgeSource, asyncMountSource, invokeJavaMethod } from './js-protocol.js'
 import type { BridgeDeps } from './js-protocol.js'
@@ -11,6 +12,7 @@ import { messageOf, textOf } from './js-utils.js'
 import { elemHostOp, elemWrapperSource } from './host-surface-elem.js'
 import { pkgHostOp, pkgWrapperSource } from './host-surface-pkg.js'
 import { scriptGlobals, scriptGlobalOf, scriptInitOf, scriptKeyOf } from './script-surface.js'
+import { createRuleVarStore, wireSessionVars } from './stores.js'
 
 /** JavaBridge 协议的唯一登记点在 js-protocol.ts 的 JAVA_PROTOCOL 表；此处只 re-export 类型。 */
 export type { JavaBridge } from './js-protocol.js'
@@ -25,8 +27,14 @@ export interface JsHost {
   resultHost?: import('./host-object.js').ResponseHost
   /** 以宿主 Map 绑定 result（登录按钮动作读 result.get(...)；与 resultHost 互斥） */
   resultMap?: Record<string, string>
+  /** 以**活节点**绑定 result（条目在原文档里的定位）：脚本可做 parent()/children()/elementSiblingIndex()
+   *  等节点导航（矩阵 `h-jsoup-live-node-navigation`）。三档绑定与 resultHost/resultMap 互斥。 */
+  resultLive?: { docHtml: string; path: number[]; html: string }
   /** 上一段结果所在的路径：list → 元素集合（forEach/length/下标），value → 仍是字符串对象 */
   resultCtx?: 'list' | 'value'
+  /** list 用途下的**逐项原文**（JSONPath 列表）：沙箱把 result 绑成带 ArrayList 助手的数组，
+   *  `String(result)` 仍是换行 join 的旧口径（不回归）。缺省 = 无这一态。 */
+  resultItems?: string[]
   baseUrl: string
   source: string
   /** searchUrl @js 形态的沙箱全局变量 key/page */
@@ -36,6 +44,13 @@ export interface JsHost {
   header?: string
   console?: { log: (...a: unknown[]) => void; error: (...a: unknown[]) => void }
 }
+
+/**
+ * URL 选项 js 钩子的请求头表内部桥 op 名册（**唯一登记点**）：沙箱侧 materialize 的 put/remove 与宿主侧
+ * makeHostCall 分派共用这两个名字。不进 `JAVA_PROTOCOL`——它不是 java.* 面，而是与 `__elem.*` / `__pkg.*`
+ * 同族的内部桥；散成两处字面量会让改名只改一边、脚本写头静默丢失。
+ */
+export const HMAP_OPS = { put: '__hmap.put', remove: '__hmap.remove' } as const
 
 /** 脚本形态缺省的唯一主人：`scriptForm` 未给即按脚本形态跑（完成值即结果，见 `EvalJsOptions`）。 */
 const DEFAULT_SCRIPT_FORM = true
@@ -130,6 +145,7 @@ const CHAPTER_KEY = scriptKeyOf('chapter')
 const SOURCE_KEY = scriptKeyOf('source')
 const SOURCE_NAME_KEY = scriptKeyOf('sourceName')
 const SOURCE_COMMENT_KEY = scriptKeyOf('sourceComment')
+const SOURCE_LOGIN_URL_KEY = scriptKeyOf('sourceLoginUrl')
 const BOOK_GLOBAL = scriptGlobalOf('book')
 const CHAPTER_GLOBAL = scriptGlobalOf('chapter')
 const SOURCE_GLOBAL = scriptGlobalOf('source')
@@ -179,8 +195,13 @@ const BOOTSTRAP = `;(function (g) {
   // 字符串/标量走原生不变。
   const nativeJsonParse = JSON.parse
   JSON.parse = function (text, reviver) {
-    return nativeJsonParse.call(this,
-      (typeof text === 'object' && text !== null) ? JSON.stringify(text) : text, reviver)
+    // 仅对无自定义字符串化的纯对象/数组做 JSON.stringify 幂等兜底；携带自定义 toString() 的
+    // String 包装对象（mkElem）、Java 字符串/响应/Map 宿主对象透传原生 JSON.parse（走其 toString()）。
+    var plain = typeof text === 'object' && text !== null
+      && !(text instanceof String)
+      && text.__host === undefined
+      && (Array.isArray(text) || text.toString === Object.prototype.toString || typeof text.toString !== 'function')
+    return nativeJsonParse.call(this, plain ? JSON.stringify(text) : text, reviver)
   }
   const ser = function (a) { return JSON.stringify(a) }
   const msg = function (e) { return (e && e.message) ? String(e.message) : String(e) }
@@ -210,14 +231,26 @@ const BOOTSTRAP = `;(function (g) {
     if (v === null || typeof v !== 'object' || v.__host === undefined) return v
     if (v.__host === 'map') {
       const entries = v.entries || {}
+      const ci = v.caseInsensitive === true || v.liveHeaderMap === true
+      const findKey = function (k) {
+        k = String(k)
+        if (Object.prototype.hasOwnProperty.call(entries, k)) return k
+        if (ci) {
+          var low = k.toLowerCase()
+          for (var ek in entries) {
+            if (Object.prototype.hasOwnProperty.call(entries, ek) && ek.toLowerCase() === low) return ek
+          }
+        }
+        return null
+      }
       const m = {
         get: function (k) {
-          k = String(k)
-          return Object.prototype.hasOwnProperty.call(entries, k) ? entries[k] : null
+          var hit = findKey(k)
+          return hit !== null ? entries[hit] : null
         },
         put: function (k, val) { entries[String(k)] = String(val); return val },
         size: function () { return Object.keys(entries).length },
-        containsKey: function (k) { return Object.prototype.hasOwnProperty.call(entries, String(k)) },
+        containsKey: function (k) { return findKey(k) !== null },
         keySet: function () { return Object.keys(entries) },
         entrySet: function () {
           return Object.keys(entries).map(function (k) { return { key: k, value: entries[k] } })
@@ -227,14 +260,38 @@ const BOOTSTRAP = `;(function (g) {
         // JSON.stringify 得到空对象——脚本意图被静默丢掉（源会拿空头去请求）。
         toJSON: function () { return entries },
       }
+      // URL 选项 js 的 java.headerMap：put/remove 必须落回宿主侧（沙箱里的 entries 只是本地镜像），
+      // 否则脚本改了头、真正出站看不到。写口是 __hmap.*（与 __elem./__pkg. 同族内部桥，不进协议表）。
+      if (v.liveHeaderMap === true) {
+        // 与宿主侧合并同一条大小写不敏感口径：HTTP 头名不分大小写，镜像里不许并存 Cookie/cookie 两格。
+        var sameKeys = function (k) {
+          var out = []
+          for (var ek in entries) if (ek.toLowerCase() === k.toLowerCase()) out.push(ek)
+          return out
+        }
+        // Java Map.put 语义：返回**旧值**（新键为 null），不返回新值——源脚本常把副作用调用写在末尾，
+        // 返回新值会让「末尾 put」冒充 URL 完成值。
+        m.put = function (k, val) {
+          k = String(k); val = String(val)
+          var old = null
+          var same = sameKeys(k)
+          for (var i = 0; i < same.length; i++) { if (old === null) old = entries[same[i]]; delete entries[same[i]] }
+          entries[k] = val
+          callHost(${JSON.stringify(HMAP_OPS.put)}, ser([k, val]))
+          return old
+        }
+        m.remove = function (k) {
+          k = String(k)
+          var same = sameKeys(k)
+          for (var i = 0; i < same.length; i++) delete entries[same[i]]
+          callHost(${JSON.stringify(HMAP_OPS.remove)}, ser([k]))
+        }
+      }
       return new Proxy(m, {
         get: function (t, p) {
           if (typeof p === 'string' && !(p in t)) {
-            if (Object.prototype.hasOwnProperty.call(entries, p)) return entries[p]
-            if (v.caseInsensitive === true) {
-              const low = p.toLowerCase()
-              if (Object.prototype.hasOwnProperty.call(entries, low)) return entries[low]
-            }
+            var hit = findKey(p)
+            if (hit !== null) return entries[hit]
           }
           return t[p]
         },
@@ -298,18 +355,41 @@ ${asyncMountSource()}
     log: log('console.log'),
     toast: function(){}, longToast: function(){}, copyText: function(){},
     startBrowser: function(){}, open: function(){}, openUrl: function(){},
-    // createSymmetricCrypto：链式解密形态（java.createSymmetricCrypto(t,k,iv).decryptStr(data)）——
-    // 解密实现在协议表 aesBase64DecodeToString（Node crypto），此处只做链式外壳
+    // createSymmetricCrypto：支持 AES/DES/DESede 加解密与 setIv 链式调用，key/iv 原样透传（支持 string 与 byte[]）
     createSymmetricCrypto: function (transformation, key, iv) {
-      return {
+      var curTrans = (transformation === undefined || transformation === null) ? 'AES/CBC/PKCS5Padding' : String(transformation)
+      var curIv = (iv === undefined || iv === null) ? null : iv
+      var api = {
+        setIv: function (nextIv) {
+          curIv = (nextIv === undefined || nextIv === null) ? null : nextIv
+          return api
+        },
         decryptStr: function (data) {
-          return JSON.parse(callHost('aesBase64DecodeToString', ser([String(data), String(key), String(transformation || 'AES/CBC/PKCS5Padding'), String(iv || '')])))
+          return JSON.parse(callHost('aesBase64DecodeToString', ser([data, key, curTrans, curIv])))
         },
         decrypt: function (data) {
-          return JSON.parse(callHost('aesDecryptToBytes', ser([String(data), String(key), String(transformation || 'AES/CBC/PKCS5Padding'), String(iv || '')])))
+          return JSON.parse(callHost('aesDecryptToBytes', ser([data, key, curTrans, curIv])))
         },
-        encryptStr: function () { throw new Error('java.createSymmetricCrypto().encryptStr 不支持：v1 仅实现正文解密形态') },
+        decryptBase64: function (data) {
+          return JSON.parse(callHost('aesDecryptBase64ToBytes', ser([String(data), key, curTrans, curIv])))
+        },
+        decryptHex: function (data) {
+          return JSON.parse(callHost('aesDecryptHexToBytes', ser([String(data), key, curTrans, curIv])))
+        },
+        encrypt: function (data, charset) {
+          return JSON.parse(callHost('aesEncryptToBytes', ser([data, key, curTrans, curIv, charset])))
+        },
+        encryptBase64: function (data, charset) {
+          return JSON.parse(callHost('aesEncryptBase64', ser([data, key, curTrans, curIv, charset])))
+        },
+        encryptHex: function (data) {
+          return JSON.parse(callHost('aesEncryptHex', ser([data, key, curTrans, curIv])))
+        },
+        encryptStr: function (data) {
+          return JSON.parse(callHost('aesEncryptStr', ser([data, key, curTrans, curIv])))
+        },
       }
+      return api
     },
   }
   // 同步方法名单从协议表派生（js-protocol.SANDBOX_MOUNTS，经 __init__ 注入）——
@@ -323,6 +403,13 @@ ${asyncMountSource()}
   g.java.get = function (key, headers) {
     if (arguments.length <= 1) return getVar(key)
     return getHttp.apply(null, arguments)
+  }
+  g.java.ruleUrl = d.ruleUrl || d.baseUrl || ''
+  // URL 选项 js 钩子的两个宿主绑定（Legado UrlOption.js 口径）：java.url 是当前请求地址、
+  // java.headerMap 是可变请求头表。只在钩子求值时注入；普通求值里 java.url 不是编出来的近似值。
+  if (d.requestUrl !== null && d.requestUrl !== undefined && d.requestUrl !== '') g.java.url = d.requestUrl
+  if (d.requestHeaders !== null && d.requestHeaders !== undefined) {
+    g.java.headerMap = materialize({ __host: 'map', entries: d.requestHeaders, liveHeaderMap: true })
   }
   // Packages.java.util.UUID.randomUUID（Packages 互操作面；输入脚本有用它生成请求 id 的形态）
   g.Packages.java.util.UUID = { randomUUID: function () { return g.java.randomUUID() } }
@@ -338,11 +425,32 @@ ${asyncMountSource()}
       return mkElem(String(r && r.html !== undefined ? r.html : r))
     }
   })
+  // java.getStringList 返回的是**宿主 ArrayList** 形状：脚本会在结果上直接调 .size()/.get(i)/.isEmpty()
+  // （现库正文脚本 r=java.getStringList(...); if(r.size()...) 的真形态）。沙箱里它是数组，
+  // 助手以不可枚举属性补在数组本体上——既让 .size() 一类调用可用，又不改变 Array.isArray 与遍历口径。
+  ;['getStringList'].forEach(function (n) {
+    const rawFn = g.java[n]
+    if (typeof rawFn !== 'function') return
+    g.java[n] = function () {
+      const r = rawFn.apply(null, arguments)
+      if (!Array.isArray(r)) return r
+      if (typeof r.size !== 'function') {
+        Object.defineProperty(r, 'size', { value: function () { return r.length } })
+      }
+      if (typeof r.get !== 'function') {
+        Object.defineProperty(r, 'get', { value: function (i) { return r[i] } })
+      }
+      if (typeof r.isEmpty !== 'function') {
+        Object.defineProperty(r, 'isEmpty', { value: function () { return r.length === 0 } })
+      }
+      return r
+    }
+  })
   // 宿主桩名单：只放本仓真没有对应实现的名字（书源会调、但需安卓宿主/WebView/字体栈）。
   // 只列协议表没有真实现的名字；若把已有实现的方法列进来，本循环会把它覆盖成抛错桩，
   // 协议表测试仍绿而脚本一调就报「需要安卓宿主环境」。这条边界由
   // tests/legado-coverage/bridge-surface.test.ts 的「协议表真实现没被沙箱桩覆盖」钉住。
-  ;['startBrowserAwait','refreshTocUrl','ajaxAll','createAsymmetricCrypto',
+  ;['refreshTocUrl','createAsymmetricCrypto',
     'aesBase','queryTTF','queryBase','replaceFont',
     'createSign'].forEach(function (n) {
     g.java[n] = function () { throw new Error('java.' + n + ' 不支持：需要安卓宿主环境（WebView/加密/系统服务无法仿真）') }
@@ -405,32 +513,88 @@ ${asyncMountSource()}
   g.__d__ = d
   g.__src__ = { key: d.${SOURCE_KEY}, bookSourceUrl: d.${SOURCE_KEY}, bookSourceName: d.${SOURCE_NAME_KEY} || '',
     // 脚本可见的源实体字段（脚本里 source 就是书源实体）；脚本不读的字段不进投影，面窄是刻意选择
-    bookSourceComment: d.${SOURCE_COMMENT_KEY} || '', loginUrl: '',
+    bookSourceComment: d.${SOURCE_COMMENT_KEY} || '', loginUrl: d.${SOURCE_LOGIN_URL_KEY} || '',
     header: d.header || '{}',
     getKey: function () { return d.${SOURCE_KEY} },
     // 登录面投影：服务层供出 loginInfo；未接线时空。形状按 Map / String 给，
     // 让脚本的 info.get(...) / source.getLoginHeader() 不再因 TypeError 整段炸。
     getLoginHeader: function () { return d.loginHeader || '' },
+    getLoginHeaderMap: function () {
+      if (!d.loginHeader) return null
+      try {
+        var obj = JSON.parse(d.loginHeader)
+        return (obj && typeof obj === 'object' && !Array.isArray(obj)) ? materialize({ __host: 'map', entries: obj }) : null
+      } catch (e) { return null }
+    },
     getLoginInfoMap: function () { return materialize({ __host: 'map', entries: d.loginInfo || {} }) },
     toString: function () { return d.${SOURCE_KEY} }, valueOf: function () { return d.${SOURCE_KEY} } }
   // 源变量垫片方法（getVariable/setVariable/get/put）同样从协议表派生
   d.mounts.source.forEach(function (p) { g.__src__[p.key] = sync(p.name) })
+  const wrapJsonResult = function (parsed, rawStr) {
+    if (parsed === null || typeof parsed !== 'object') return parsed
+    return new Proxy(parsed, {
+      get: function (t, p) {
+        if (p === 'toString' || p === 'valueOf') return function () { return rawStr }
+        if (typeof p === 'string' && !(p in t) && typeof String.prototype[p] === 'function') {
+          return function () { return String.prototype[p].apply(rawStr, arguments) }
+        }
+        var v = Reflect.get(t, p, t)
+        return typeof v === 'function' ? v.bind(t) : v
+      },
+    })
+  }
   g.result = d.resultHost !== null && d.resultHost !== undefined
     ? materialize(d.resultHost)
     : d.resultMap !== null && d.resultMap !== undefined
       ? materialize({ __host: 'map', entries: d.resultMap })
-      : d.resultJson
-    // JSON 页/条目：result 按解析后的对象绑定（字段访问形态）
-    ? (function () { try { return JSON.parse(d.resultJson) } catch (e) { return d.result } })()
+      : d.resultLive !== null && d.resultLive !== undefined
+    ? g.__mkElemLive__(d.resultLive)
+    : d.resultJson
+    // JSON 页/条目：result 按解析后的对象绑定，同时透传 String.prototype 方法（兼容 result.replace 等清洗链）
+    ? (function () { try { return wrapJsonResult(JSON.parse(d.resultJson), d.result) } catch (e) { return d.result } })()
     : (d.resultKind === 'nodes' && d.resultCtx === 'list')
       // 列表路径：result 是**元素集合**——forEach/length/下标/size/get 全能用
       ? wrapElems(elemOps('split', { html: d.result }))
-      : (d.resultKind === 'nodes' || (d.resultKind === 'page' && /<[a-zA-Z]/.test(d.result)))
+      : (d.resultKind === 'nodes' || d.resultPageHtml === true)
         ? g.__mkElem__(d.result)
+      : (d.resultItems !== null && d.resultItems !== undefined)
+        // JSONPath / 正则列表进 JS：绑成**数组 + ArrayList 助手**（toArray/size/get/isEmpty），
+        // 逐项按 JSON 文本回解析成对象（result.toArray()[0].novelid 这类逐项取字段的形态靠它）。
+        // toString 覆写成换行 join：本仓旧的「列表 → 串」口径由 String(result) 保住，不回归既有脚本。
+        ? (function () {
+            var items = []
+            for (var i = 0; i < d.resultItems.length; i++) {
+              var raw = d.resultItems[i]
+              var t = typeof raw === 'string' ? raw.trim() : ''
+              if (t.charAt(0) === '{' || t.charAt(0) === '[') {
+                try { items.push(JSON.parse(raw)); continue } catch (e) {}
+              }
+              items.push(raw)
+            }
+            var helpers = {
+              toArray: function () { return items.slice() },
+              size: function () { return items.length },
+              get: function (i) { return items[i] },
+              isEmpty: function () { return items.length === 0 },
+              // 旧口径是「JSON 文本逐行 join」：对象项回 JSON.stringify（不是 [object Object]），
+              // 字符串项原样。测试面钉住完整串，别只数行数。
+              toString: function () {
+                var parts = []
+                for (var i = 0; i < items.length; i++) {
+                  parts.push(typeof items[i] === 'string' ? items[i] : JSON.stringify(items[i]))
+                }
+                return parts.join('\\n')
+              },
+            }
+            for (var k in helpers) Object.defineProperty(items, k, { value: helpers[k], enumerable: false, writable: true })
+            return items
+          })()
         : d.result
-  // 函数体形态（代码里有顶层 return/await）的 result 首参取的是 __d__.result 原始串；loginCheckJs
-  // 的 result 是响应对象，两种形态必须同值——故把原始串换回物化后的 host（脚本形态本来就看 g.result）。
-  if ((d.resultHost !== null && d.resultHost !== undefined) || (d.resultMap !== null && d.resultMap !== undefined)) d.result = g.result
+  // 函数体形态（代码里有顶层 return/await）的 result 首参取的是 __d__.result；脚本形态看的是 g.result。
+  // 两种形态必须同值，**且**函数体形态拿到的是物化后的那个值（元素包装 / JSON 代理 / 响应对象）：
+  // 只回写响应与 JSON 三支时，函数体形态里 result.select(...) 这类写法会拿到原始串而丢一整套节点方法。
+  // 回写放这里而不是各分支里：物化判据只有 g.result 一处，抄成条件表迟早漏支。
+  d.result = g.result
   // book/chapter 是服务层按面注入的**镜像**，这里补齐脚本要调的方法面（setType/getVariable 等）：
   // type 落回镜像自身字段（本次调用内可读，落库不在本层职责）；variable 用镜像自带的局部表，
   // 不与源级变量表混用——book 级与 source 级是两个存储，合并会把用户级开关串味。本仓没有 Book 级
@@ -446,6 +610,13 @@ ${asyncMountSource()}
     t.getName = function () { return String(t.name ?? t.title ?? '') }
     t.getBookUrl = function () { return String(t.bookUrl ?? '') }
     t.getOrigin = function () { return String(t.origin ?? t.baseUrl ?? d.${SOURCE_KEY}) }
+    // 书籍实体的两个附加方法面（目录逆序开关 / 自定义变量单槽）：只在本次调用内可读，落库不在本层职责。
+    // 目录逆序的**展示**后果本仓没有对应出口（宿主侧由阅读器按 Book.reverseToc 倒序），这里只兑现脚本
+    // 不炸与同次调用内读回，差别如实记在矩阵 h-book-mirror-fields。
+    t.setReverseToc = function (v) { t.reverseToc = v === true; return v }
+    t.getReverseToc = function () { return t.reverseToc === true }
+    t.putCustomVariable = function (v) { t.customVariable = v === null || v === undefined ? '' : String(v); return t.customVariable }
+    t.getCustomVariable = function () { return t.customVariable === undefined ? '' : t.customVariable }
     // chapter.isVip()/isVolume()/isPay()（目录 ruleToc 标记折出的实体字段；非章节实体不挂也不冒充）
     if (t.vip !== undefined) t.isVip = function () { return t.vip === true }
     if (t.volume !== undefined) t.isVolume = function () { return t.volume === true }
@@ -454,6 +625,14 @@ ${asyncMountSource()}
   }
   g.${BOOK_GLOBAL} = mkHostObj(d.${BOOK_KEY})
   g.${CHAPTER_GLOBAL} = mkHostObj(d.${CHAPTER_KEY})
+  // 宿主脚本绑定里 chapter 名是**独立全局** title（正文脚本直接 title.match(...)），不是 chapter 的方法：
+  // 由 chapter 镜像派生，缺席给空串（与「未设置」同形，不编值）。见矩阵 h-script-title-global。
+  g.title = (d.${CHAPTER_KEY} !== null && d.${CHAPTER_KEY} !== undefined
+      && typeof d.${CHAPTER_KEY}.title === 'string') ? d.${CHAPTER_KEY}.title : ''
+  // nextChapterUrl 同样是宿主绑定里的独立全局（连续页脚本用它避免绕回下一章）。本仓求值上下文不携带
+  // 「下一章地址」，绑定成空串而不是缺席：脚本普遍写成 (nextChapterUrl || ''），缺席会直接 ReferenceError
+  // 整段炸，空串则落回「不知道下一章」这条既有分支。差别记在矩阵 h-script-title-global。
+  g.nextChapterUrl = ''
 ${SIMPLE_GLOBALS}
   g.${SOURCE_GLOBAL} = g.__src__
   g.key = d.key
@@ -461,7 +640,7 @@ ${SIMPLE_GLOBALS}
 })(globalThis)`
 
 /**
- * 在 node:vm 受限上下文中执行用户 JS 片段（`js:` 前缀段 / `<js>…</js>` 内联段；切法见 parse.ts 的 `parseBranch`）。
+ * 在 node:vm 受限上下文中执行用户 JS 片段（`js:` 前缀段 / `<js>…</js>` 内联段；切法见 `rule/parser.ts` 的 branchNode）。
  * - codeGeneration:{strings:true,wasm:false}：eval / Function 在 vm 内可用，但宿主入口 `__host_call__` 与宿主帧
  *   通道已锁；vm 是纵深防御层（矩阵 h-sandbox-escape-defense）。
  * - wrapper 为 async IIFE：顶层 `await` 可用；vm timeout 杀同步死循环，异步总时长由外层 Promise.race 硬超时约束。
@@ -484,75 +663,177 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
   // 兜底挂防线：组合根已挂真 sink 时为空操作；离线直用引擎时由它保底。
   acquireRejectionGuard()
   const session = opts?.session ?? ctx.session ?? processSession
-  // 变量读链的 source 层用 peek（非建档）而不是 sourceVars()——后者一调就建表，会改掉「从未设置」的语义。
-  if (ctx.sourceVar === undefined) {
-    const varKey = ctx.source ?? ctx.baseUrl ?? ''
-    ctx.sourceVar = (k: string): string | undefined => session.peekSourceVars(varKey)?.get(k)
-  }
+  // 变量读链的 source 层与 ruleData/book/chapter 作用域链由 wireSessionVars 统一接线；
+  // 测试显式传 opts.session 覆盖时按覆盖会话重绑（不把旧会话读口留给新会话）。
+  const activeCtx: EvalContext = (() => {
+    if (opts?.session === undefined || opts.session === ctx.session) return ctx
+    const copy: EvalContext = { ...ctx }
+    Reflect.deleteProperty(copy, 'sourceVar')
+    Reflect.deleteProperty(copy, 'ruleVar')
+    Reflect.deleteProperty(copy, 'putRuleVar')
+    return copy
+  })()
+  wireSessionVars(activeCtx, session)
   const deps: BridgeDeps = {
-    ctx,
+    ctx: activeCtx,
     code,
     loc,
     facet,
     result: host.result,
     session,
-    sourceKey: ctx.source ?? ctx.baseUrl ?? '',
+    sourceKey: activeCtx.source ?? activeCtx.baseUrl ?? '',
     evaluateRef,
     contentBase: null,
+    ...(host.resultHost === undefined ? {} : { resultHost: host.resultHost }),
   }
   const hostCall = makeHostCall(deps, logs, host.console)
   // java.ajax 同步语义路由：命中 SYNC_WORKER_RE 即整段进 worker（SAB RPC 同步阻塞拿 body），无 ajax 的
   // 脚本走主线程 vm。**正则只是性能启发，不是语义开关**——认不出的等价写法由哨兵兜回 worker，语义一致。
-  const jsLibCode = await resolveJsLib(ctx.jsLib, ctx, loc, facet)
-  const useWorker = SYNC_WORKER_RE.test(jsLibCode + '\n' + code)
+  const rawJsLib = await resolveJsLib(activeCtx.jsLib, activeCtx, loc, facet)
+  // Rhino 兼容降级 + 预编译脚本缓存（仅在语法合法时取编译缓存，非法脚本交 runInContextVm 走统一阶段错误前缀）
+  let jsLibCode = rawJsLib
+  let jsLibScript: vm.Script | undefined
+  if (rawJsLib.trim() !== '') {
+    try {
+      const compiledLib = defaultScriptCompiler.compileJsLib(rawJsLib)
+      jsLibCode = compiledLib.code
+      jsLibScript = compiledLib.script
+    } catch { /* 编译失败由 runInContextVm 带 jsLib 前缀如实抛出 */ }
+  }
+  const scriptForm = opts?.scriptForm ?? DEFAULT_SCRIPT_FORM
+  let effectiveCode = code
+  let wrapped = wrappedFormOf(code)
+  let compiledScript: vm.Script | undefined
+  if (scriptForm) {
+    try {
+      const compiled = defaultScriptCompiler.compileUserScript(code)
+      effectiveCode = compiled.code
+      compiledScript = compiled.script
+      wrapped = wrappedFormOf(effectiveCode)
+    } catch (e) {
+      if (isSyntaxError(e)) {
+        try {
+          const compiledWrap = defaultScriptCompiler.compileUserScript(wrapped)
+          wrapped = compiledWrap.code
+          compiledScript = compiledWrap.script
+        } catch { /* 非法脚本交 runInContextVm 带 compile 阶段前缀如实抛出 */ }
+      }
+    }
+  } else {
+    try {
+      const compiledWrap = defaultScriptCompiler.compileUserScript(wrapped)
+      wrapped = compiledWrap.code
+      compiledScript = compiledWrap.script
+    } catch { /* 非法脚本交 runInContextVm 带 compile 阶段前缀如实抛出 */ }
+  }
+  const useWorker = SYNC_WORKER_RE.test(jsLibCode + '\n' + effectiveCode)
   // JSON 页/条目：上下文是合法 JSON 时按**解析后的对象**绑定 result——`result.data.list` 这类字段访问全靠它。
   const pageRaw = host.result
   const trimmedResult = pageRaw.trim()
   const resultJson = host.resultKind === 'page'
     && ((trimmedResult.startsWith('{') && trimmedResult.endsWith('}')) || (trimmedResult.startsWith('[') && trimmedResult.endsWith(']')))
     ? pageRaw : ''
+  // 只有整页是 HTML/XML 文档片段（以标签/注释/DOCTYPE/XML 声明开头）才包成元素对象；
+  // JSONP（`callback({"content":"<div>...</div>"})`）含 HTML 字面量但不是 HTML 页，必须保持原生字符串，否则 `eval(result)` 不求值。
+  const resultPageHtml = host.resultKind === 'page'
+    && resultJson === ''
+    && /^[\s\uFEFF]*<(?:!doctype|!--|\?xml|[a-zA-Z])/i.test(pageRaw)
   // init 按 syncAjax 参数化：哨兵路线让 worker 重跑时必须拿 syncAjax:true 那一份，复用主线程的 init 会让
   // worker 里的 ajax 包装再抛一次哨兵。
   const initOf = (syncAjax: boolean): string => JSON.stringify({
-    ...scriptInitOf(ctx),
-    result: pageRaw, resultKind: host.resultKind ?? '', resultJson,
+    ...scriptInitOf(activeCtx),
+    result: pageRaw, resultKind: host.resultKind ?? '', resultJson, resultPageHtml,
     resultHost: host.resultHost ?? null,
     resultMap: host.resultMap ?? null,
+    resultLive: host.resultLive ?? null,
     resultCtx: host.resultCtx ?? 'value',
+    resultItems: host.resultItems ?? null,
+    // URL 选项 js 钩子的两个绑定（不在 SCRIPT_FIELDS 的可见面里：普通求值不该看见它们）
+    requestUrl: activeCtx.requestUrl ?? null,
+    requestHeaders: activeCtx.requestHeaders ?? null,
     key: host.key ?? '', page: host.page ?? 1, header: host.header ?? '{}',
     syncAjax,
     // 沙箱挂载清单从协议表派生（见 js-protocol.SANDBOX_MOUNTS）
     mounts: SANDBOX_MOUNTS,
   })
   const init = initOf(useWorker)
-  // wrapped 文本在这里一次构造，主线程与 worker 共用：在 WORKER_SRC 里再拼一遍等于养第二份。
-  const wrapped = wrappedFormOf(code)
   if (useWorker) {
-    return evalJsInWorker({
-      bootstrap: BOOTSTRAP, init, code, wrapped, jsLib: jsLibCode, timeout,
-      scriptForm: opts?.scriptForm ?? DEFAULT_SCRIPT_FORM, call: hostCall, logs, loc, facet,
+    return workerExecutor.execute({
+      bootstrap: BOOTSTRAP, init, code: effectiveCode, wrapped, jsLib: jsLibCode, timeout,
+      scriptForm, call: hostCall, logs, loc, facet,
     })
   }
   // 整段包一层哨兵捕获：BOOTSTRAP init / jsLib / 同步执行 / await 到的完成值四处都可能冒哨兵。
   try {
+    return await inlineExecutor.execute({
+      bootstrap: BOOTSTRAP,
+      bootstrapScript: defaultScriptCompiler.compileBootstrap(BOOTSTRAP),
+      init,
+      jsLib: jsLibCode,
+      ...(jsLibScript === undefined ? {} : { jsLibScript }),
+      code: effectiveCode,
+      wrapped,
+      ...(compiledScript === undefined ? {} : { compiledScript }),
+      timeout,
+      scriptForm,
+      call: hostCall,
+      logs,
+      loc,
+      facet,
+    })
+  } catch (e) {
+    if (!needsSyncBridge(e)) throw e
+    // 别名写法调 ajax（java["ajax"] / 解构 / 动态键）：主线程给不出同步语义，换 worker 重跑；日志已产生的丢弃。
+    logs.length = 0
+    return workerExecutor.execute({
+      bootstrap: BOOTSTRAP, init: initOf(true), code: effectiveCode, wrapped, jsLib: jsLibCode, timeout,
+      scriptForm, call: hostCall, logs, loc, facet,
+    })
+  }
+}
+
+interface SandboxRunArgs {
+  bootstrap: string
+  bootstrapScript?: vm.Script
+  init: string
+  code: string
+  wrapped: string
+  compiledScript?: vm.Script
+  jsLib: string
+  jsLibScript?: vm.Script
+  timeout: number
+  scriptForm: boolean
+  call: (name: string, argsJson: string) => string | Promise<string>
+  logs: string[]
+  loc: SegmentLoc
+  facet: Facet
+}
+
+interface SandboxExecutor {
+  execute(args: SandboxRunArgs): Promise<JsOutcome>
+}
+
+class InlineVmExecutor implements SandboxExecutor {
+  async execute(a: SandboxRunArgs): Promise<JsOutcome> {
     let started: unknown
     try {
-      // 求值序列（createContext → bootstrap → jsLib → started）收在共享体里，worker 经 toString() 注入同一份
-      // ——两份实现 = 两套语义。
       started = runInContextVm(vm, {
-        hostCall,
-        bootstrap: BOOTSTRAP,
-        init,
-        jsLib: jsLibCode,
-        code,
-        wrapped,
-        timeout,
-        scriptForm: opts?.scriptForm ?? DEFAULT_SCRIPT_FORM,
+        hostCall: a.call,
+        bootstrap: a.bootstrap,
+        ...(a.bootstrapScript === undefined ? {} : { bootstrapScript: a.bootstrapScript }),
+        init: a.init,
+        jsLib: a.jsLib,
+        ...(a.jsLibScript === undefined ? {} : { jsLibScript: a.jsLibScript }),
+        code: a.code,
+        wrapped: a.wrapped,
+        ...(a.compiledScript === undefined ? {} : { compiledScript: a.compiledScript }),
+        timeout: a.timeout,
+        scriptForm: a.scriptForm,
       })
     } catch (e) {
       const t = e as { phase?: string; timedOut?: boolean }
-      if (t.timedOut === true) throw jsTimeoutErr(timeout, code, loc, facet)
-      throw jsErr(e, code, loc, facet, prefixOfPhase(t.phase))
+      if (t.timedOut === true) throw jsTimeoutErr(a.timeout, a.code, a.loc, a.facet)
+      throw jsErr(e, a.code, a.loc, a.facet, prefixOfPhase(t.phase))
     }
 
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -560,31 +841,29 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
       const ret = await Promise.race([
         started,
         new Promise<never>((_, reject) => {
-          // 主线程这条 race 用**整额预算**、不加宽限：await 全在本 realm 推进，没有「等主线程替 worker 服务宿主
-          // 调用」那趟往返；worker 那条才加 `ASYNC_GRACE_MS`。
-          timer = setTimeout(() => reject(TIMEOUT), timeout)
+          timer = setTimeout(() => reject(TIMEOUT), a.timeout)
           timer.unref()
         }),
       ])
-      return { value: toEngineValue(ret), logs }
+      return { value: toEngineValue(ret), logs: a.logs }
     } catch (e) {
-      if (e === TIMEOUT || isVmTimeout(e)) throw jsTimeoutErr(timeout, code, loc, facet)
+      if (e === TIMEOUT || isVmTimeout(e)) throw jsTimeoutErr(a.timeout, a.code, a.loc, a.facet)
       if (e instanceof JsSandboxError) throw e
-      throw jsErr(e, code, loc, facet, prefixOfPhase(undefined))
+      throw jsErr(e, a.code, a.loc, a.facet, prefixOfPhase(undefined))
     } finally {
       if (timer) clearTimeout(timer)
-      // unhandledRejection 防线常驻，不在此摘除（见 rejection-guard.ts）
     }
-  } catch (e) {
-    if (!needsSyncBridge(e)) throw e
-    // 别名写法调 ajax（java["ajax"] / 解构 / 动态键）：主线程给不出同步语义，换 worker 重跑；日志已产生的丢弃。
-    logs.length = 0
-    return evalJsInWorker({
-      bootstrap: BOOTSTRAP, init: initOf(true), code, wrapped, jsLib: jsLibCode, timeout,
-      scriptForm: opts?.scriptForm ?? DEFAULT_SCRIPT_FORM, call: hostCall, logs, loc, facet,
-    })
   }
 }
+
+class WorkerRpcExecutor implements SandboxExecutor {
+  execute(args: SandboxRunArgs): Promise<JsOutcome> {
+    return evalJsInWorker(args)
+  }
+}
+
+const inlineExecutor = new InlineVmExecutor()
+const workerExecutor = new WorkerRpcExecutor()
 
 /** A-a 共享求值体：createContext → bootstrap → jsLib → started（脚本/函数体两形态）。主线程直调；worker 经
  *  `toString()` 注入——两份实现 = 两套语义，故只留一份。**闭包自由是硬约束**：引用任何模块级符号
@@ -598,10 +877,13 @@ export function runInContextVm(
   deps: {
     hostCall: (name: string, argsJson: string) => string | Promise<string>
     bootstrap: string
+    bootstrapScript?: vm.Script
     init: string
     jsLib: string
+    jsLibScript?: vm.Script
     code: string
     wrapped: string
+    compiledScript?: vm.Script
     timeout: number
     scriptForm: boolean
   },
@@ -625,7 +907,11 @@ export function runInContextVm(
   )
 
   try {
-    vmMod.runInContext(deps.bootstrap, context, { timeout: deps.timeout })
+    if (deps.bootstrapScript !== undefined) {
+      deps.bootstrapScript.runInContext(context, { timeout: deps.timeout })
+    } else {
+      vmMod.runInContext(deps.bootstrap, context, { timeout: deps.timeout })
+    }
   } catch (e) {
     throw tag(e, 'bootstrap')
   }
@@ -634,7 +920,11 @@ export function runInContextVm(
   // （jsLib 坏了整源的 js 都不可信）；两条路必须用同一份**已解析**文本。
   if (deps.jsLib.trim() !== '') {
     try {
-      vmMod.runInContext(deps.jsLib, context, { timeout: deps.timeout })
+      if (deps.jsLibScript !== undefined) {
+        deps.jsLibScript.runInContext(context, { timeout: deps.timeout })
+      } else {
+        vmMod.runInContext(deps.jsLib, context, { timeout: deps.timeout })
+      }
     } catch (e) {
       throw tag(e, 'jsLib')
     }
@@ -644,7 +934,9 @@ export function runInContextVm(
   // （`let page = java.get("page")` 的重声明会撞 Identifier already declared）。
   let started: unknown
   try {
-    if (deps.scriptForm) {
+    if (deps.compiledScript !== undefined) {
+      started = deps.compiledScript.runInContext(context, { timeout: deps.timeout })
+    } else if (deps.scriptForm) {
       // 脚本形态：完成值即结果；**编译期** SyntaxError（顶层 return/await）回落函数体形态。判别必须在编译期
       // （new Script 只编译不执行）：按运行时异常类名判会把运行时 SyntaxError 误当顶层 return，表达式脚本
       // 恒 Miss。跨 realm `instanceof SyntaxError` 不成立，按 constructor.name 判定。
@@ -901,6 +1193,20 @@ function makeHostCall(
       const payload: unknown = JSON.parse(argsJson)
       return jsonText(pkgHostOp(name.slice('__pkg.'.length), wireRecord(payload), deps.ctx))
     }
+    // URL 选项 js 的 java.headerMap 写口：结果直接落 EvalContext.requestHeaders（钩子跑完后由
+    // SourceRequest 合并回请求计划）。与 __elem./__pkg. 同族内部桥：不是 java.* 面，不进协议表。
+    if (name === HMAP_OPS.put || name === HMAP_OPS.remove) {
+      const parsed: unknown = JSON.parse(argsJson)
+      const args: unknown[] = Array.isArray(parsed) ? parsed : []
+      const sink = deps.ctx.requestHeaders
+      const key = textOf(args[0])
+      if (sink !== undefined && key !== '') {
+        // 大小写不敏感地归并：put 先摘同义键再落新拼写，remove 摘掉所有同义拼写（HTTP 头语义）。
+        for (const k of Object.keys(sink)) if (k.toLowerCase() === key.toLowerCase()) Reflect.deleteProperty(sink, k)
+        if (name === HMAP_OPS.put) sink[key] = textOf(args[1])
+      }
+      return 'null'
+    }
     const parsed: unknown = JSON.parse(argsJson)
     const args: unknown[] = Array.isArray(parsed) ? parsed : [parsed]
     const out = invokeJavaMethod(deps, name, args)
@@ -937,6 +1243,7 @@ function sessionOf(
   strings: Map<string, string>,
   caches: Map<string, Map<string, string>>,
 ): SourceSession {
+  const scoped = createRuleVarStore()
   return {
     cookieJar: keyedStore(() => jars),
     sourceVars: keyedStore(() => vars),
@@ -948,6 +1255,9 @@ function sessionOf(
       else strings.set(sourceKey, value)
     },
     cacheStore: keyedStore(() => caches),
+    ruleVars: (scopeKey) => scoped.ruleVars(scopeKey),
+    peekRuleVars: (scopeKey) => scoped.peekRuleVars(scopeKey),
+    forget: (sourceKey) => { scoped.forgetSource(sourceKey) },
   }
 }
 

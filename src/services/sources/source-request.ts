@@ -1,7 +1,7 @@
 import type { Page } from '../bridge.js'
 import type { CookieJar } from '../http/cookies.js'
 import { FetchError } from '../http/errors.js'
-import { decodeBody, fetchTextPage, headerOf, splitUserAgent } from '../http/fetcher.js'
+import { decodeBody, fetchTextPage, headerOf, overlayHeaders, splitUserAgent } from '../http/fetcher.js'
 import type { FetchedPage, Fetcher, FetchInit } from '../http/fetcher.js'
 import { applyLoginCheck, loginCheckOf } from './login-check.js'
 import { parseConcurrentRate, RateLimiter } from '../http/rate-limit.js'
@@ -43,13 +43,17 @@ export interface ReadFetchOptions {
   /** 调用方取消：透传到 HTTP 出站。webView 支线**没有**取消面（浏览器导航不吃 AbortSignal）：那边的取消只在发起之前生效，
    *  不会掐断在途导航。 */
   signal?: AbortSignal
+  /** 允许 4xx/5xx 响应正文流向列表规则（仅当 `ruleBookList` 为 JS 形态且后续零命中时由搜索面补抛）。 */
+  allowError?: boolean
+  /** 本次链路共享的变量表（供 `loginCheckJs` 的 `java.put` 与 `bookList` 共享）。 */
+  vars?: Record<string, string>
 }
 export interface SourceRequest {
   fetcherFor(source: NovelSource): ScriptEvalSurface
   /** 书源求值面：源级 fetcher 与活预算的**唯一配对**。调用方只交源；`jsTimeoutMs` 仅按次覆盖，
    *  缺席即读当前配置。新面不该自己拼 `createSourceEval(request.fetcherFor(source), …)`。 */
   evalFor(source: NovelSource, opts?: { jsTimeoutMs?: number }): SourceEval
-  fetchText(source: NovelSource, plan: RequestPlan, opts?: ReadFetchOptions): Promise<{ text: string; landedUrl: string }>
+  fetchText(source: NovelSource, plan: RequestPlan, opts?: ReadFetchOptions): Promise<{ text: string; landedUrl: string; status?: number }>
   fetchPage(source: NovelSource, plan: RequestPlan, opts?: ReadFetchOptions): Promise<Page>
 }
 
@@ -119,15 +123,17 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
       fetchPage: async (url, init) => {
         const merged = { ...init, headers: { ...(init?.headers ?? {}) } }
         if (merged.webView === true || merged.webJs !== undefined) {
-          // 浏览器抓取是页面导航（GET）；带 POST/HEAD 的计划若静默当 GET 发，等于改脚本意图
+          // 浏览器抓取支持 GET 与 POST；拒绝 HEAD（只看响应头无页面可渲染）
           const webviewMethod = merged.method?.toUpperCase()
-          if (webviewMethod !== undefined && webviewMethod !== 'GET') {
-            throw new Error(`webView 只支持 GET，收到 ${merged.method}：${url}`)
+          if (webviewMethod !== undefined && webviewMethod !== 'GET' && webviewMethod !== 'POST') {
+            throw new Error(`webView 只支持 GET/POST，收到 ${merged.method}：${url}`)
           }
           const { headers, userAgent } = splitUserAgent(merged.headers)
           const page = await webview.fetch(url, {
             headers,
             cookies: browserCookiesOf(deps.cookieJar),
+            ...(webviewMethod === 'POST' ? { method: 'POST' as const } : {}),
+            ...(webviewMethod === 'POST' && merged.body !== undefined ? { body: merged.body } : {}),
             ...(userAgent === undefined ? {} : { userAgent }),
             ...(merged.timeoutMs === undefined ? {} : { timeoutMs: merged.timeoutMs }),
             ...(merged.webJs === undefined ? {} : { webJs: merged.webJs }),
@@ -163,10 +169,10 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
       fetchPage: async (url, init) => {
         // 没有 loginCheck 的源保持守门错误：不把 4xx 正文读进内存再抛
         if (loginCheckOf(source) === '') return raw.fetchPage(url, init)
-        // loginCheck 的需求方正是 Cloudflare 403/503 拦截页：先放行最终错误页给它看正文；脚本没替换时这里补回守门错误。
+        // loginCheck 的需求方正是 Cloudflare 403/503 拦截页：先放行最终错误页给它看正文；脚本没替换且未放行 allowError 时补回守门错误。
         const page = await raw.fetchPage(url, { ...init, allowError: true })
         const checked = await applyLoginCheck(raw, source, page, init, deps.jsTimeoutMs())
-        if (checked === page && page.status >= 400 && init?.manual !== true) {
+        if (checked === page && page.status >= 400 && init?.manual !== true && init?.allowError !== true) {
           throw new FetchError(`请求失败 ${page.status}: ${url}`, { url, status: page.status })
         }
         return checked
@@ -216,14 +222,54 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
       jsTimeoutMs: opts?.jsTimeoutMs ?? deps.jsTimeoutMs(),
     })
 
-  /** 一次出站的前置：动态头求值 + 计划 → init。头规则脚本自己的出站也走本缝（限速/loginCheck）。 */
+  /**
+   * URL 选项 `js` 请求前钩子（Legado `UrlOption.js`）：在动态头与选项头都就位之后、真正发出之前跑脚本。
+   * 脚本侧两个宿主绑定：`java.url`（当前地址）、`java.headerMap`（可变请求头表，put/remove 经沙箱
+   * `__hmap.*` 落回本函数手里的 live 表）。完成值非空串 → 替换请求地址；头表就是最终头（删除也生效，
+   * 故不能再拿动态头当基底二次叠加）。
+   *
+   * 失败不吞：脚本抛错照原样上抛（那是源规则错，不是网络错）。钩子只作用于**书源请求缝**；
+   * 脚本自己 `java.ajax` 拼出来的带 js 选项 URL 不走这里（引擎桥没有源级求值缝可回）。
+   */
+  const applyUrlOptionJs = async (
+    source: NovelSource, plan: RequestPlan, dynamic: Record<string, string>,
+  ): Promise<{ plan: RequestPlan; baseHeaders: Record<string, string> }> => {
+    if (plan.js === undefined) return { plan, baseHeaders: dynamic }
+    const code = plan.js
+    const live: Record<string, string> = { ...overlayHeaders(dynamic, plan.headers) }
+    const outcome = await evalFor(source).runScript(code, {
+      baseUrl: plan.url,
+      // 宿主 evalJS(jsStr, url) 把当前地址当 result 传给脚本；保住这一格。
+      result: plan.url,
+      ...(plan.ruleUrl === undefined ? {} : { ruleUrl: plan.ruleUrl }),
+      facet: 'rule',
+      loc: { segmentIndex: -1, segmentRaw: code.slice(0, 200) },
+      requestUrl: plan.url,
+      requestHeaders: live,
+    })
+    // 完成值只认**字符串标量**（本仓 `value` 态）：列表/节点/正则行不是「给了新 URL」，按未给处理。
+    // 不用 `firstValue`——它是给普通取值面的投影，会把 list join 成换行串（URL 位口径是 `firstUrlValue`，本处更窄：
+    // 只收串）。Miss 与空串同样保留原地址：`?.toString()?.let` 的宿主口径只认「给了非空新串」。
+    const nextUrl = outcome.value.kind === 'value' ? outcome.value.text : null
+    const url = nextUrl === null || nextUrl === '' ? plan.url : nextUrl
+    return { plan: { ...plan, url, headers: {} }, baseHeaders: live }
+  }
+
+  /** 一次出站的前置：动态头求值 + URL 选项 js 钩子 + 计划 → (可能改过的计划, init)。头规则脚本自己的出站也走本缝（限速/loginCheck）。 */
   const initFor = async (source: NovelSource, plan: RequestPlan, opts?: ReadFetchOptions) => {
     // 动态头每请求求值一次；头规则脚本里的 java.ajax 同样过本缝的限速与 loginCheck。不递归：resolveHeaders 给它打的是静态头。
     const dynamic = await evalFor(source).headers()
+    const applied = await applyUrlOptionJs(source, plan, dynamic)
     return {
-      ...fetchInitOf(plan, dynamic),
-      ...(opts?.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
-      ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
+      plan: applied.plan,
+      init: {
+        ...fetchInitOf(applied.plan, applied.baseHeaders),
+        ...(applied.plan.ruleUrl === undefined ? {} : { ruleUrl: applied.plan.ruleUrl }),
+        ...(opts?.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }),
+        ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
+        ...(opts?.allowError === undefined ? {} : { allowError: opts.allowError }),
+        ...(opts?.vars === undefined ? {} : { vars: opts.vars }),
+      },
     }
   }
 
@@ -235,12 +281,19 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
     fetcherFor,
     evalFor,
     async fetchText(source, plan, opts) {
+      // 钩子可能改地址：此后一切（请求 / charset / 诊断）都用生效后的计划。
+      const prepared = await initFor(source, plan, opts)
+      if (opts?.allowError === true) {
+        const page = await readFetcherFor(source).fetchPage(prepared.plan.url, prepared.init)
+        return { text: decodeBody(page, charsetOf(prepared.plan)), landedUrl: page.finalUrl, status: page.status }
+      }
       // 文本面复用「抓取 + 解码」的单点 `fetchTextPage`，本缝不再抄第二遍组合
-      return fetchTextPage(readFetcherFor(source), plan.url, await initFor(source, plan, opts), charsetOf(plan))
+      return fetchTextPage(readFetcherFor(source), prepared.plan.url, prepared.init, charsetOf(prepared.plan))
     },
     async fetchPage(source, plan, opts) {
-      const page = await readFetcherFor(source).fetchPage(plan.url, await initFor(source, plan, opts))
-      return { url: page.finalUrl, requestedUrl: plan.url, body: decodeBody(page, charsetOf(plan)) }
+      const prepared = await initFor(source, plan, opts)
+      const page = await readFetcherFor(source).fetchPage(prepared.plan.url, prepared.init)
+      return { url: page.finalUrl, requestedUrl: prepared.plan.url, body: decodeBody(page, charsetOf(prepared.plan)) }
     },
   }
 }

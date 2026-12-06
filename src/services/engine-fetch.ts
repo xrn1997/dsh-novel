@@ -1,6 +1,7 @@
 import { decodeBody } from './http/fetcher.js'
 import type { Fetcher } from './http/fetcher.js'
 import { assembleRequest, fetchInitOf } from './http/request.js'
+import { log } from './http/log.js'
 
 /** 请求头输入双形态：静态表（绝大多数源）| 惰性 provider（`@js` 动态头——每次请求前现算，
  *  头规则每请求求值一次，device-id 逐请求刷新）。 */
@@ -8,6 +9,12 @@ export type HeadersInput = Record<string, string> | (() => Promise<Record<string
 
 async function resolveHeadersInput(headers: HeadersInput): Promise<Record<string, string>> {
   return typeof headers === 'function' ? await headers() : headers
+}
+
+/** 脚本自己拼的 URL 也可带 `,{option}`，但 `js` 钩子的执行点在书源请求缝（`SourceRequest`），引擎桥没有源级
+ *  求值缝可回——认了不执行等于把「脚本会改 URL/头」静默丢掉。宁吵不瞒：每条引擎出站点名一次。 */
+function warnUnappliedUrlJs(plan: ReturnType<typeof assembleRequest>): void {
+  if (plan.js !== undefined) log.warn(`引擎出站不执行 URL 选项 js 钩子，已忽略该键（只书源请求缝执行）：${plan.url}`)
 }
 
 /** `Set-Cookie` 列表 → name→value 表（取每条第一个 `;` 前段）。post/get 共用。 */
@@ -40,6 +47,7 @@ export function engineFetch(
   return async (rawUrl, hdrs) => {
     // baseUrl = null：java.ajax 的 URL 由脚本自己拼好，不做绝对化——没有可信的基准地址可绝对化
     const plan = assembleRequest(rawUrl, vars ?? {}, null)
+    warnUnappliedUrlJs(plan)
     const page = await fetcher.fetchPage(
       plan.url,
       fetchInitOf({ ...plan, headers: { ...plan.headers, ...(hdrs ?? {}) } }, await resolveHeadersInput(headers)),
@@ -67,11 +75,14 @@ export function engineFetchPost(
 }> {
   return async (rawUrl, body, hdrs) => {
     const plan = assembleRequest(rawUrl, vars ?? {}, null)
+    warnUnappliedUrlJs(plan)
     const init = fetchInitOf(
       { ...plan, method: 'POST', body, headers: { ...plan.headers, ...(hdrs ?? {}) } },
       await resolveHeadersInput(headers),
     )
-    const page = await fetcher.fetchPage(plan.url, init)
+    // 不跟重定向（与 java.get 同口径）：脚本经 `java.post(...).header("Location")` 取跳转目标或校验 3xx 状态，
+    // 跟随会把 Location 吃掉、正文换成落地页。>=400 仍抛（noFollow 只放行 3xx）。
+    const page = await fetcher.fetchPage(plan.url, { ...init, noFollow: true })
     return {
       url: page.finalUrl,
       body: decodeBody(page, plan.charset),
@@ -95,6 +106,7 @@ export function engineFetchConn(
 }> {
   return async (req) => {
     const plan = assembleRequest(req.url, vars ?? {}, null)
+    warnUnappliedUrlJs(plan)
     const rawMethod = (req.method === undefined || req.method === '' ? 'GET' : req.method).toUpperCase()
     // 不认识的请求方法**点名**：把 PUT/DELETE 静默降成 GET 等于悄悄改用户意图（与「宁炸不猜」相反）。
     if (rawMethod !== 'GET' && rawMethod !== 'POST' && rawMethod !== 'HEAD') {
@@ -132,6 +144,7 @@ export function engineFetchGet(
 }> {
   return async (rawUrl, hdrs) => {
     const plan = assembleRequest(rawUrl, vars ?? {}, null)
+    warnUnappliedUrlJs(plan)
     const init = fetchInitOf(
       { ...plan, method: 'GET', headers: { ...plan.headers, ...(hdrs ?? {}) } },
       await resolveHeadersInput(headers),
@@ -158,6 +171,7 @@ export function engineFetchRaw(
 ): (url: string) => Promise<Uint8Array> {
   return async (rawUrl) => {
     const plan = assembleRequest(rawUrl, vars ?? {}, null)
+    warnUnappliedUrlJs(plan)
     const page = await fetcher.fetchPage(plan.url, fetchInitOf(plan, await resolveHeadersInput(headers)))
     return page.raw
   }
@@ -173,6 +187,7 @@ export function engineFetchHead(
 }> {
   return async (rawUrl, hdrs) => {
     const plan = assembleRequest(rawUrl, vars ?? {}, null)
+    warnUnappliedUrlJs(plan)
     const init = fetchInitOf(
       { ...plan, method: 'HEAD', headers: { ...plan.headers, ...(hdrs ?? {}) } },
       await resolveHeadersInput(headers),

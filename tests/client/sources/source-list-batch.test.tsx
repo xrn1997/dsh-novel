@@ -36,7 +36,7 @@ const S3 = src({ id: 's3', name: '源三', hasAuth: true })
 
 const runningProbe: JobState = {
   id: 'p1', kind: 'batch-probe', phase: 'running', total: 3, done: 1,
-  counts: { ok: 1, failed: 0, dupSkipped: 0, replaced: 0 },
+  counts: { ok: 1, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
   issues: [], fileErrors: [], startedAt: 0,
 }
 

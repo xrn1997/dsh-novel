@@ -67,6 +67,15 @@ describe('fetchSearchPage 的 bookUrlPattern 判定', () => {
     expect(r.via).toBe('pattern')
     expect(r.body).toBe(DETAIL_BODY)
   })
+  it('bookUrlPattern 的版首 Java 行内标志经唯一构造口归一化（(?i) 放宽大小写、仍按整串匹配）', async () => {
+    const f = createFetcher({ fetchImpl: async () => htmlPage(DETAIL_BODY) })
+    const r = await fetchSearchPage(src({
+      searchUrl: `${BASE}/book/123/`, bookUrlPattern: '(?i)HTTPS://S\\.COM/BOOK/\\d+/',
+    }), '书', fakeSourceRequest(f))
+    expect(r.ok && r.shape).toBe('info')
+    if (!r.ok || r.shape !== 'info') return
+    expect(r.via).toBe('pattern')
+  })
   it('「列表规则不参与」含错误路径：列表规则会炸也不许挡详情嗅探（嗅探判抢在列表求值之前）', async () => {
     const f = createFetcher({ fetchImpl: async () => htmlPage(DETAIL_BODY) })
     const r = await fetchSearchPage(src({
@@ -170,6 +179,20 @@ describe('探针的 info 形态（与聚合搜索同一详情实现）', () => {
     }), fakeSourceRequest(f))
     expect(r.ok).toBe(false)
     expect(r.error?.message).toMatch(/0 命中/)
+  })
+  it('JS ruleBookList + HTTP 503 且落地 URL 命中 bookUrlPattern → 仍抛 FetchError（不误走详情抽取报 RuleEvalError）', async () => {
+    const f = createFetcher({
+      fetchImpl: async () => ({
+        ok: false, status: 503, url: `${BASE}/book/123/`,
+        headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+        arrayBuffer: async () => new TextEncoder().encode('<html><body>503</body></html>').buffer,
+      } as unknown as Response),
+    })
+    await expect(fetchSearchPage(src({
+      searchUrl: `${BASE}/book/123/`,
+      bookUrlPattern: 'https://s\\.com/book/\\d+/',
+      ruleBookList: '@js:[]',
+    }), '书', fakeSourceRequest(f))).rejects.toMatchObject({ name: 'FetchError', status: 503 })
   })
 })
 

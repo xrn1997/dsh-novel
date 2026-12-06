@@ -858,3 +858,28 @@ describe('rehydrateStoredSource（存量收敛）', () => {
     expect(s.rules.ruleWordCount).toBe('1000')
   })
 })
+
+// ── 对象 JSON 的宽松解析（头与 URL 选项共用）────────────────────────────
+describe('parseObjectJson 的宽容边界', () => {
+  it('无引号裸值：域名/版本号/标识符按字符串收（#126 UrlOption.headers 形态）', () => {
+    const r = normalizeModule.parseObjectJson(
+      '{packname:com.mfyueduqi.book,cnid:14001,version:5.6.0,vcode:98,platform:android,uid:90684954,appname:aks,oscode:28,channelId:14001}',
+    )
+    expect(r).toEqual({
+      packname: 'com.mfyueduqi.book', cnid: 14001, version: '5.6.0', vcode: 98,
+      platform: 'android', uid: 90684954, appname: 'aks', oscode: 28, channelId: 14001,
+    })
+  })
+  it('裸值里的 true/false/null 与纯数字保留字面类型；嵌套对象/数组照常', () => {
+    expect(normalizeModule.parseObjectJson('{a:true,b:false,c:null,d:1.5,e:01}'))
+      .toEqual({ a: true, b: false, c: null, d: 1.5, e: '01' })
+    expect(normalizeModule.parseObjectJson('{o:{ip:1.2.3.4},arr:[1,android,{{k}}]}'))
+      .toEqual({ o: { ip: '1.2.3.4' }, arr: [1, 'android', '{{k}}'] })
+  })
+  it('真正非法语法仍拒绝（不猜结构）：缺逗号、值缺失、引号截断', () => {
+    expect(normalizeModule.parseObjectJson('{a:1 b:2}')).toBeUndefined()
+    expect(normalizeModule.parseObjectJson('{a:}')).toBeUndefined()
+    expect(normalizeModule.parseObjectJson('{a:"x}')).toBeUndefined()
+    expect(normalizeModule.parseObjectJson('{a:1,,b:2}')).toBeUndefined()
+  })
+})

@@ -1,6 +1,8 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { InferValue } from '@deepseek-ai/dsh-tools'
 import type { ReadingService } from '../services/reading/reading.js'
+import { SOURCE_STATUSES } from '../shared/wire.js'
+import type { SourceStatus } from '../shared/wire.js'
 import { mergePartitioned } from '../shared/merge-by-book.js'
 import { summarizeRound } from '../shared/round-summary.js'
 import { project } from './project.js'
@@ -16,8 +18,15 @@ import { failedSources, truncationNotice } from './search-value.js'
 /** defineTool 产物；registerTools 的 ctxLike 镜像 Cordis ToolRuntime。 */
 export type ToolDefinition = ReturnType<typeof defineTool>
 
+/** 逐 step 激活判据（宿主 `register(def, { when })` 的窄镜像）：false 时工具既不进声明也不可调用。
+ *  档位语义不在这里——`on-demand` 的判据由 `tools/exposure.ts` 生成，本层只认形状。 */
+export interface ToolActivationLike {
+  readonly agent?: unknown
+}
+export type ToolWhen = (context: ToolActivationLike) => boolean
+
 export interface ToolsCtxLike {
-  tools: { register(t: ToolDefinition): () => void }
+  tools: { register(t: ToolDefinition, options?: { when?: ToolWhen }): () => void }
 }
 
 /** action 行是唯一清单：schema 的 enum 由行派生，按行声明的 `needs` 拦缺参；静默兜底会写出读不了的书（宁炸不猜）。 */
@@ -92,17 +101,15 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
 
   const searchBooks = defineTool({
     name: 'dshnovel_search',
-    description: '只搜用户标记为「AI 搜索」的已启用文本书源（标记在书源管理里；它与启停正交——停用的源照旧不参与），并按书分组（同一书名+作者在多家源上收成一本，`sources[]` 逐家给详情页地址与 `sourceId`；本插件当前仅支持小说文本面）。'
-      + '返回书名／作者／分类含关键词（或书名含其空格分段）的行，判为不相关的行数在 `filtered` 里如实报数。'
-      + '返回结果里的 `url` 是详情页地址，可作为其他 dshnovel 工具的 bookKey，调用时要一起带上该行自己的 `sourceId`。'
-      + '`eligible` 是本轮 AI 搜索候选源数；为 0 时说明本轮没有可搜候选（用户还没标记 AI 搜索源，或点名的都不在已标记集合内），应提示去书源管理勾选，不要转述成「没找到」。'
-      + '未答话的书源在 `failed` 里逐家点名；`books` 为空时先看 `searched`/`answered`/`filtered`——「没人答话」与「答话了但全不相关」是两回事，别转述成「没找到」。',
+    description: '只搜用户标记为「AI 搜索」的已启用文本书源（标记在书源管理里；停用的源不参与），按书名+作者分组：同一本书在多家源上的行收进 `sources[]`，逐行带 `sourceId` 与详情页 `url`（即其他工具的 bookKey；调 read/toc 时连同该行 `sourceId` 带上）。'
+      + '`filtered` 是被判不相关而移出的行数；`eligible` 是本轮候选源数——为 0 说明没有候选源（还没标记 AI 搜索源，或 `sourceIds` 收窄到空），提示去勾选或换一组 id，不要说「没找到」；`failed` 逐家点名未答话的源。'
+      + '`books` 为空时先看 `searched`/`answered`/`filtered`：「没人答话」与「答话了但都不相关」是两件事，照实说。',
     parameters: {
       keyword: { type: 'string', required: true, description: '书名/作者关键词' },
       sourceIds: {
         type: 'array',
         items: { type: 'string' },
-        description: '限定源 id 列表（只能收窄 AI 搜索源集合；缺省搜全部已标记的 AI 搜索源；空数组＝一家都不搜，不是「不限定」）',
+        description: '限定源 id 列表（只在 AI 搜索源里收窄；缺省搜全部；空数组＝一家都不搜，不是「不限定」）',
       },
     },
     output: {
@@ -200,7 +207,7 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
 
   const readChapter = defineTool({
     name: 'dshnovel_read',
-    description: '取某本书第 N 章（0 起）的正文纯文本。chapterIndex 从 dshnovel_toc 的结果查（章名→下标只在那里映射）；bookKey 用 dshnovel_search 返回的 url 字段。正文可能很长（数千字），只有用户确实需要全文时再读。图文书（本地 EPUB）同样只给文字：插图落成 [图片：替代文字] 占位（没有替代文字则 [图片]），不包含图片本身。',
+    description: '取某本书第 N 章（0 起）的正文纯文本。chapterIndex 从 dshnovel_toc 查；bookKey 用 dshnovel_search 返回的 url，连同该行 sourceId。正文可能很长（数千字），只在需要全文时读。图文书只给文字：插图落成 [图片：替代文字] 占位（无替代文字则 [图片]）。',
     parameters: {
       sourceId: { type: 'string', required: true, description: '源 id（来自搜索结果/源列表）' },
       bookKey: { type: 'string', required: true, description: '书籍详情页 URL' },
@@ -231,7 +238,7 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
 
   const tocTool = defineTool({
     name: 'dshnovel_toc',
-    description: `取书籍目录：逐章返回章名与 0 起的 chapterIndex（章名→下标的唯一映射处，dshnovel_read 靠它定位）、章 URL。sourceId/bookKey 来自 dshnovel_search 的结果。目录可能上千章——render 只显示前 ${TOC_RENDER_CAP} 章，规范值最多 ${TOC_CHAPTERS_CAP} 章（超出时 total 仍为全书章数，chapterIndex 仍可直接读任意章）。`,
+    description: `取目录：逐章返回章名、0 起 chapterIndex（read 靠它定位）与章 URL。sourceId/bookKey 来自 dshnovel_search。目录可能上千章：render 只显示前 ${TOC_RENDER_CAP} 章，规范值最多 ${TOC_CHAPTERS_CAP} 章（total 仍是全书章数，chapterIndex 可直接读任意章）。`,
     parameters: {
       sourceId: { type: 'string', required: true, description: '源 id' },
       bookKey: { type: 'string', required: true, description: '书籍详情页 URL' },
@@ -298,7 +305,7 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
   /** 书架：一 action 一行；action enum、描述与缺参检查都从这张表派生，不在五处各列一遍。 */
   const shelfRows = {
     list: {
-      doc: '列书与进度（只读，可单独用）',
+      doc: '列书与进度（只读）',
       needs: [],
       execute: () => {
         const books: ShelfItem[] = project(service.shelfList().map(pickShelfItem))
@@ -307,7 +314,7 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
       render: (v) => renderShelfList(v),
     },
     add: {
-      doc: '加书，需同时给 bookKey、title、sourceId',
+      doc: '加书',
       needs: ['bookKey', 'title', 'sourceId'],
       execute: (args: ShelfArgs, exec) => {
         // 取消后不许落写：书架的写是持久化的，把「用户已经不要的那一步」写进去比报错更坏
@@ -321,7 +328,7 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
       render: (v) => renderShelfBook('add', v),
     },
     save_progress: {
-      doc: '存进度，需 bookKey、chapterIndex（0 起）、offsetRatio（0~1，书须已在架）',
+      doc: '存进度（书须已在架）',
       needs: ['bookKey', 'chapterIndex', 'offsetRatio'],
       execute: (args: ShelfArgs, exec) => {
         checkAbort(exec)
@@ -334,7 +341,7 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
       render: (v) => renderShelfBook('save_progress', v),
     },
     remove: {
-      doc: '移出书架，需 bookKey',
+      doc: '移出书架',
       needs: ['bookKey'],
       execute: async (args: ShelfArgs, exec) => {
         checkAbort(exec)
@@ -391,8 +398,8 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
             enabled: { type: 'boolean', required: true, description: '是否启用（参与搜索）' },
             aiSearch: { type: 'boolean', required: true, description: '是否参与 AI 搜索工具（与启用正交）' },
             type: { type: 'string', required: true, description: '内容形态（text=文本）' },
-            status: { type: 'string', required: true, description: 'verified/broken/unverified' },
-            statusDetail: { type: 'string', description: 'broken 原因（含段级定位）' },
+            status: { type: 'string', required: true, enum: [...SOURCE_STATUSES], description: '五态：unverified 未验证 / probing 探针中 / review 待复核 / verified 可用 / broken 坏源' },
+            statusDetail: { type: 'string', description: '状态原因（失败段级定位或复核留痕）' },
           },
         },
       },
@@ -400,7 +407,7 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
       enabled: { type: 'boolean', description: '启停后的状态（仅 enable/disable）' },
       aiSearch: { type: 'boolean', description: 'AI 搜索标记后的状态（仅 ai-enable/ai-disable）' },
       removed: { type: 'boolean', description: '是否真的删除了（仅 remove）' },
-      status: { type: 'string', description: '探针后状态 verified/broken（仅 probe）' },
+      status: { type: 'string', enum: [...SOURCE_STATUSES], description: '探针落定后的源状态（五态，见源状态机；仅 probe）' },
       ok: { type: 'boolean', description: '探针是否跑通（仅 probe）' },
       itemCount: { type: 'integer', description: '搜索命中条目数（仅 probe）' },
       firstTitle: { type: 'string', description: '首条书名（仅 probe）' },
@@ -437,7 +444,7 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
       execute: () => {
         const sources: Array<{
           sourceId: string; name: string; baseUrl: string; enabled: boolean; aiSearch: boolean
-          type: string; status: string; statusDetail?: string
+          type: string; status: SourceStatus; statusDetail?: string
         }> = project(service.listPublicSources().map((s) => ({
           sourceId: s.id, name: s.name, baseUrl: s.baseUrl, enabled: s.enabled, aiSearch: s.aiSearch,
           type: s.type, status: s.status, statusDetail: s.statusDetail,
@@ -447,16 +454,17 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
       render: (v) => renderSourceList(v),
     },
     probe: {
-      doc: '对单源发真实搜索请求验证可用性，需 sourceId，返回实测结论与失败定位',
+      doc: '真实搜索验证可用性并给失败定位',
       needs: ['sourceId'],
       execute: async (args: SourceArgs, exec) => {
         const sourceId = needArg(args.sourceId, 'sourceId')
         // 探针是一串真实站点请求（命中 0 条还会换关键词重试）：取消要能中止在途 HTTP 请求，
         // 并且不再换下一个词（webView 导航没有取消面，见 source-request.ts 的 ReadFetchOptions）
         // outcome 里已带着门面写回源的 status（verdict→status 的唯一判定），本层只投影这个值。
+        // `status: null` = 这一发不适用（源在探针在途被替换）：投影成缺席，不谎报一个新状态。
         const { result: r, status } = await service.probe(sourceId, { ...(exec.signal === undefined ? {} : { signal: exec.signal }) })
         return project({
-          action: 'probe', sourceId, status,
+          action: 'probe', sourceId, status: status ?? undefined,
           ok: r.ok, itemCount: r.itemCount, probedAt: r.probedAt,
           firstTitle: r.firstTitle ?? undefined, error: r.error,
         })
@@ -464,31 +472,31 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
       render: (v) => renderSourceProbe(v),
     },
     enable: {
-      doc: '启用单源，需 sourceId',
+      doc: '启用单源',
       needs: ['sourceId'],
       execute: toggleSource(true),
       render: (v) => renderSourceToggle(v),
     },
     disable: {
-      doc: '停用单源，需 sourceId',
+      doc: '停用单源',
       needs: ['sourceId'],
       execute: toggleSource(false),
       render: (v) => renderSourceToggle(v),
     },
     'ai-enable': {
-      doc: '把单源加入 AI 搜索，需 sourceId',
+      doc: '加入 AI 搜索',
       needs: ['sourceId'],
       execute: toggleAiSearch(true),
       render: (v) => renderSourceAiToggle(v),
     },
     'ai-disable': {
-      doc: '把单源移出 AI 搜索，需 sourceId',
+      doc: '移出 AI 搜索',
       needs: ['sourceId'],
       execute: toggleAiSearch(false),
       render: (v) => renderSourceAiToggle(v),
     },
     remove: {
-      doc: '删除单源，需 sourceId',
+      doc: '删除单源',
       needs: ['sourceId'],
       execute: async (args: SourceArgs, exec) => {
         checkAbort(exec)
@@ -524,7 +532,7 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
 
   const addSource = defineTool({
     name: 'dshnovel_import_source',
-    description: '导入 legado 书源 JSON（文本，对象或数组）。导入只做规范化+落盘，不探针——新源状态为「未验证」，需要结论时用 dshnovel_source 的 probe action 逐源验证；同址已有可用源时按址去重保留已有（dupSkipped=true）。ok 字段反映规则可用性，missing 列出缺什么。',
+    description: '导入 legado 书源 JSON 文本（对象或数组）。只做规范化+落盘、不探针：新源为「未验证」，要结论用 dshnovel_source 的 probe。同址已有可用源时去重保留已有（dupSkipped=true）；ok 反映规则可用性，missing 列出缺什么。',
     parameters: {
       sourceJson: { type: 'string', required: true, description: 'legado 书源 JSON 文本' },
     },
@@ -599,8 +607,14 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
   return [searchBooks, readChapter, tocTool, shelf, sourceTool, addSource]
 }
 
-/** 注册六工具并返回聚合 disposer（apply 里 ctx.effect 用） */
-export function registerTools(ctxLike: ToolsCtxLike, service: ReadingService): () => void {
-  const disposers = buildTools(service).map((t) => ctxLike.tools.register(t))
+/** 注册六工具并返回聚合 disposer（apply 里 ctx.effect 用）。
+ *
+ *  暴露判据由调用方交（`ADR-0144`）：有 `when` 就逐工具挂上，档位语义在 `tools/exposure.ts`；
+ *  本层只认形状，不交 `when` 就常驻（直装 / 离线夹具的最小面）。
+ *  三档都不在注册期取舍——`off` 由判据恒 false 实现，允许配置页热切档而不用重挂工具。 */
+export function registerTools(ctxLike: ToolsCtxLike, service: ReadingService, when?: ToolWhen): () => void {
+  const gate = when === undefined ? undefined : { when }
+  const disposers = buildTools(service).map((t) =>
+    gate === undefined ? ctxLike.tools.register(t) : ctxLike.tools.register(t, gate))
   return () => { for (const d of disposers) d() }
 }

@@ -5,7 +5,7 @@ import type { AnyNode } from 'domhandler'
 import { evalDefault, selectStepWithSelf } from '../../src/engine/select.js'
 import type { EngineValue, IndexSpec } from '../../src/engine/types.js'
 import { must } from '../support/fixture.js'
-import { elementOf, itemsOf, nodesOf, valueTextOf } from './value.js'
+import { elementOf, itemsOf, nodesOf } from './value.js'
 
 const html = `<div id="wrap"><ul class="list">
   <li class="item"><a href="/b/1">第一章 起点</a><span class="date">2024-01-01</span></li>
@@ -217,16 +217,44 @@ describe('default 取值段', () => {
     const v = evalDefault({ kind: 'default', mode: 'text', arg: null, index: null }, $p, $p('p'), loc(0, 'text'), 'content')
     expect(v).toEqual({ kind: 'value', text: '你 好 世界' })
   })
-  it('html（内层）/ all（outerHTML）/ content（属性原样）', () => {
-    const li = evalDefault({ kind: 'default', mode: 'class', arg: 'item', index: { kind: 'index', value: 0 } }, $, root(), loc(0, 'x'), 'toc')
-    const h = evalDefault({ kind: 'default', mode: 'html', arg: null, index: null }, $, nodesOf(li), loc(1, 'html'), 'toc')
-    expect(h).toEqual({ kind: 'value', text: '<a href="/b/1">第一章 起点</a><span class="date">2024-01-01</span>' })
-    const a = evalDefault({ kind: 'default', mode: 'all', arg: null, index: null }, $, nodesOf(li), loc(2, 'all'), 'toc')
-    expect(valueTextOf(a)).toContain('<li class="item">')
-    expect(valueTextOf(a)).toContain('</li>')
+  it('html=外层且剥 script/style、all=外层不剥、多元素回 List（拼接在求值收口）', () => {
+    const $s = cheerio.load('<div id="c"><script>bad()</script><style>.x{}</style><p>正文</p></div><div id="d"><p>副</p></div>')
+    const loc0 = loc(0, 'html')
+    const h = evalDefault({ kind: 'default', mode: 'html', arg: null, index: null }, $s, $s('#c'), loc0, 'content')
+    expect(h).toEqual({ kind: 'value', text: '<div id="c"><p>正文</p></div>' })
+    const a = evalDefault({ kind: 'default', mode: 'all', arg: null, index: null }, $s, $s('#c'), loc(1, 'all'), 'content')
+    expect(a).toEqual({ kind: 'value', text: '<div id="c"><script>bad()</script><style>.x{}</style><p>正文</p></div>' })
+    // 不复制上游「就地删 script/style」的副作用：一次求值内同棵树会被多分支/多字段共用
+    expect($s('#c script'), '就地删了 script').toHaveLength(1)
+    expect($s('#c style'), '就地删了 style').toHaveLength(1)
+    // 多元素 → List（逐条目）：拼接必须留到 `##` 替换之后，故选择层不再 join；
+    // 单元素（上一组）仍走「唯一项 → value」的既有分支。
+    const both = $s('#c, #d')
+    expect(evalDefault({ kind: 'default', mode: 'html', arg: null, index: null }, $s, both, loc(2, 'html'), 'content'))
+      .toEqual({ kind: 'list', items: ['<div id="c"><p>正文</p></div>', '<div id="d"><p>副</p></div>'] })
+    expect(evalDefault({ kind: 'default', mode: 'all', arg: null, index: null }, $s, both, loc(3, 'all'), 'content'))
+      .toEqual({
+        kind: 'list',
+        items: [
+          '<div id="c"><script>bad()</script><style>.x{}</style><p>正文</p></div>',
+          '<div id="d"><p>副</p></div>',
+        ],
+      })
+    // content 仍是属性原样（不受本行影响）
     const $m = cheerio.load('<meta name="d" content="C1">')
-    const c = evalDefault({ kind: 'default', mode: 'content', arg: null, index: null }, $m, $m('meta'), loc(3, 'content'), 'detail')
-    expect(c).toEqual({ kind: 'value', text: 'C1' })
+    expect(evalDefault({ kind: 'default', mode: 'content', arg: null, index: null }, $m, $m('meta'), loc(4, 'content'), 'detail'))
+      .toEqual({ kind: 'value', text: 'C1' })
+  })
+  it('被选元素自身就是 script/style：html 剥自身 → 空 List（取到空仍合法空 List）；all 不剥', () => {
+    const $s = cheerio.load('<script id="s">bad()</script><style id="y">.x{}</style>')
+    // html 的剥除覆盖「自身」，不只是后代：否则 `<script>@html` 会把脚本原文当正文交出去
+    expect(evalDefault({ kind: 'default', mode: 'html', arg: null, index: null }, $s, $s('#s'), loc(0, 'html'), 'content'))
+      .toEqual({ kind: 'list', items: [] })
+    expect(evalDefault({ kind: 'default', mode: 'html', arg: null, index: null }, $s, $s('#y'), loc(1, 'html'), 'content'))
+      .toEqual({ kind: 'list', items: [] })
+    // all 原样外层（不剥，自身也与后代同口径）
+    expect(evalDefault({ kind: 'default', mode: 'all', arg: null, index: null }, $s, $s('#s'), loc(2, 'all'), 'content'))
+      .toEqual({ kind: 'value', text: '<script id="s">bad()</script>' })
   })
   it('属性缺失取到空 → List{[]}（合法空，区别于 Miss）', () => {
     const span = $('#wrap .date')

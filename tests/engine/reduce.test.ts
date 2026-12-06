@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { evaluate } from '../../src/engine/evaluate.js'
-import { reducePicked } from '../../src/engine/select.js'
+import { applyExclude, reducePicked } from '../../src/engine/select.js'
 
 /**
  * 取值规约单点：修复两处已发生的分叉——
@@ -8,7 +8,7 @@ import { reducePicked } from '../../src/engine/select.js'
  *   裁决：**选择段四态一律「选择失败」语义（Miss）**——List{[]} 不是节点集，中链必抛
  *   「上游结果不是节点集」（`class.x.5:9@text` 直接炸），css 的 Miss 穿透才符合
  *   「空选择 → 下游取值为 null」口径。
- * ② 取值段的 `!` 排除被静默丢弃：parse 对 text/href… 也挂 exclude（`parse.ts` 里 `if (exclude !== undefined) seg.exclude = exclude`），
+ * ② 取值段的 `!` 排除被静默丢弃：旧前端的解析器对 text/href… 也挂 exclude（`if (exclude !== undefined) seg.exclude = exclude`），
  *   但 getValue 从不读——`@text!0` 的排除无声消失（违反宁炸不猜）。修复：exclude 生效。
  * 取值段「取到空 → 空 List」（合法零条目，区别于 Miss）保持不变——那是取值规约不是选择规约。
  */
@@ -29,6 +29,24 @@ describe('reducePicked（选择结果后处理单点：exclude → index → 空
   it('命中：exclude 先过滤、index 再取位（legado 先排除再取位）', () => {
     expect(reducePicked(arr, [0], null)).toEqual({ ok: true, items: [2, 3] })
     expect(reducePicked(arr, undefined, { kind: 'index', value: 0 })).toEqual({ ok: true, items: [1] })
+  })
+})
+
+describe('区间排除（! 条目从整数数组扩成 ExcludeSpec[]）', () => {
+  it('闭区间 / 负数从尾数 / 显式 step / 整数混写', () => {
+    const arr = [0, 1, 2, 3, 4]
+    expect(applyExclude(arr, [{ kind: 'range', from: 1, to: 3 }])).toEqual([0, 4])
+    expect(applyExclude(arr, [{ kind: 'range', from: -2, to: -1 }])).toEqual([0, 1, 2])
+    expect(applyExclude(arr, [{ kind: 'range', from: 0, to: 4, step: 2 }])).toEqual([1, 3])
+    expect(applyExclude(arr, [0, { kind: 'range', from: 3, to: 4 }])).toEqual([1, 2])
+  })
+  it('越界口径两套合流：整数越界忽略、区间端点钳到边界', () => {
+    expect(applyExclude([0, 1, 2], [9])).toEqual([0, 1, 2])                              // 既有：整数越界静默忽略
+    expect(applyExclude([0, 1, 2], [{ kind: 'range', from: 9, to: 9 }])).toEqual([0, 1]) // 区间与取位同口径：钳到末位
+  })
+  it('排除后为空 → reducePicked 仍是 excluded 三态之一（不新增第四态）', () => {
+    expect(reducePicked([0, 1], [{ kind: 'range', from: 0, to: 9 }], null))
+      .toEqual({ ok: false, reason: 'excluded' })
   })
 })
 

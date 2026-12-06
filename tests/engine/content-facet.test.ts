@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { evaluate } from '../../src/engine/index.js'
 import { splitLiteral, isLiteralForm } from '../../src/engine/literal.js'
-import { parseRule } from '../../src/engine/parse.js'
+import { compileRulePlan } from '../../src/engine/compiler.js'
 import { applyReplaces } from '../../src/engine/replace.js'
 import { UnsupportedRuleError } from '../../src/engine/errors.js'
+import { loadHtml, nodePathOf } from '../../src/engine/dom.js'
 import { pick } from '../support/fixture.js'
 
 // 正文链路分类的引擎钉子：
@@ -36,6 +37,54 @@ describe('① text.<串>：按文本选元素（legado 默认方言选择语义�
   })
 })
 
+describe('① 取值终端 `html` / `all`：外层、剥 script/style、多元素在替换之后无分隔拼成单串', () => {
+  it('@html 取值终端：外层、剥 script/style、多元素无分隔符单串', async () => {
+    const html = '<div class="con"><script>bad()</script><p>正文</p></div>'
+    expect(await evaluate('class.con@html', { html }, 'content', 'value'))
+      .toEqual({ kind: 'value', text: '<div class="con"><p>正文</p></div>' })
+    const html2 = '<div class="con"><p>甲</p></div><div class="con"><p>乙</p></div>'
+    expect(await evaluate('class.con@all', { html: html2 }, 'content', 'value'))
+      .toEqual({ kind: 'value', text: '<div class="con"><p>甲</p></div><div class="con"><p>乙</p></div>' })
+  })
+  // 取值用途才收成单串：列表用途保留 List（逐条目）。终端 extract 本身不分叉，分派在求值收口。
+  it('list 用途保留 List（逐条目），不跟着收成单串', async () => {
+    const html = '<div class="con"><p>甲</p></div><div class="con"><p>乙</p></div>'
+    expect(await evaluate('class.con@html', { html }, 'content', 'list'))
+      .toEqual({ kind: 'list', items: ['<div class="con"><p>甲</p></div>', '<div class="con"><p>乙</p></div>'] })
+    expect(await evaluate('class.con@all', { html }, 'content', 'list'))
+      .toEqual({ kind: 'list', items: ['<div class="con"><p>甲</p></div>', '<div class="con"><p>乙</p></div>'] })
+  })
+  // 事故钉：先 join 再替换会让跨元素 `.*` 尾把整串吃掉（两源正文整段为空）。
+  it('事故钉：多元素 @html 的 `##` 尾逐条目替换，拼接发生在替换之后', async () => {
+    const html = '<div class="con"><p>甲</p><p>乙 <a href="/x">链</a></p></div>'
+    expect(await evaluate('class.con@tag.p@html##<p style.*|.*<a href.*', { html }, 'content', 'value'))
+      .toEqual({ kind: 'value', text: '<p>甲</p>' })
+  })
+  // 无尾替换：拼接时机改了，但输出与「逐条目直接相接」完全一致（两条路径同值）。
+  it('无尾替换：value 用途拼接结果 = 逐条目直接相接', async () => {
+    const html = '<div class="con"><p>甲</p></div><div class="con"><p>乙</p></div>'
+    const parts = ['<div class="con"><p>甲</p></div>', '<div class="con"><p>乙</p></div>']
+    expect(await evaluate('class.con@html', { html }, 'content', 'value'))
+      .toEqual({ kind: 'value', text: parts.join('') })
+    // 单元素仍走「唯一项 → value」，不经过拼接
+    expect(await evaluate('class.con@html', { html: '<div class="con"><p>甲</p></div>' }, 'content', 'value'))
+      .toEqual({ kind: 'value', text: '<div class="con"><p>甲</p></div>' })
+  })
+  // R72 钉子：反序前缀与多元素拼接的次序——先按索引反序列表，再逐条目拼接（拼接晚于替换的同一必要条件）。
+  it('反序前缀对多元素 `@html`/`@all`：先反序再拼接', async () => {
+    const html = '<div class="i"><p>A</p></div><div class="i"><p>B</p></div>'
+    for (const terminal of ['all', 'html']) {
+      const value = await evaluate(`-div.i@${terminal}`, { html }, 'rule', 'value')
+      const text = value.kind === 'value' ? value.text : ''
+      expect(text.indexOf('B'), `${terminal}：反序后 B 在前`).toBeLessThan(text.indexOf('A'))
+    }
+  })
+  it('空态不折叠：html 剥到空（自身是 script）仍是合法空 List', async () => {
+    expect(await evaluate('#s@html', { html: '<script id="s">bad()</script>' }, 'content', 'value'))
+      .toEqual({ kind: 'list', items: [] })
+  })
+})
+
 describe('② 属性终端与取值用途', () => {
   it('取值用途链尾未知词 = HTML 属性名（`onclick` 这一形态）', async () => {
     const v = await evaluate('class.card@onclick', { html: tocHtml }, 'search', 'value')
@@ -57,13 +106,36 @@ describe('② 属性终端与取值用途', () => {
     expect(v).toEqual({ kind: 'list', items: [] })
   })
   it('列表用途链尾未知词仍是选择器（getElements 口径——ruleChapterList 形态）', async () => {
-    const parsed = parseRule('ul.list li', 'toc', 'list')
+    const parsed = compileRulePlan('ul.list li', 'toc', 'list')
     expect(pick(pick(parsed.branches, 0).segments, 0)).toEqual({ kind: 'css', selector: 'ul.list li' })
   })
+  // 词本身两义：`class.x`/`tag.li` 是选择段；**不带实参**的裸词在取值链尾没有可选语义，按属性名读。
+  // 现库形态（2026-12-02）：`i svg@class`（ruleToc.isVip）此前抛「选择器无法解析：class.」。
+  it('取值用途链尾裸选择词 = 属性名（`i svg@class` / `a@id`）', async () => {
+    const html = '<ul><li><i><svg class="vip-icon"></svg></i><a id="c1" href="/1">第一章</a></li></ul>'
+    expect(await evaluate('i svg@class', { html }, 'toc', 'value')).toEqual({ kind: 'value', text: 'vip-icon' })
+    expect(await evaluate('tag.a@id', { html }, 'toc', 'value')).toEqual({ kind: 'value', text: 'c1' })
+    expect(pick(pick(compileRulePlan('i svg@class', 'toc', 'value').branches, 0).segments, 1))
+      .toEqual({ kind: 'default', mode: 'attr', arg: 'class', index: null })
+  })
+  it('紧邻尾随 js 段的裸选择词同样按属性读（`#pb_next@class` 后接 `@js:` 的真源形态）', async () => {
+    const html = '<div id="pb_next" class="pb_next">下一章</div>'
+    const v = await evaluate('#pb_next@class\n@js:result + "!"', { html }, 'content', 'value')
+    expect(v).toEqual({ kind: 'value', text: 'pb_next!' })
+    expect(pick(pick(compileRulePlan('#pb_next@class\n@js:result', 'content', 'value').branches, 0).segments, 1))
+      .toEqual({ kind: 'default', mode: 'attr', arg: 'class', index: null })
+  })
+  it('裸选择词只在取值链尾改读属性：中间段/列表用途不受影响', async () => {
+    // 中间段带实参才是选择段；不带实参又不在链尾的形态无意义，保持原判（选择段 → 隐含空实参）
+    expect(pick(pick(compileRulePlan('tag.a', 'toc', 'value').branches, 0).segments, 0))
+      .toEqual({ kind: 'default', mode: 'tag', arg: 'a', index: null })
+    expect(pick(pick(compileRulePlan('class.list@children', 'search', 'list').branches, 0).segments, 1))
+      .toEqual({ kind: 'default', mode: 'children', arg: null, index: null })
+  })
   it('词.词形态（nonsense.x）按兜底口径定性为 css 段；含非法字符的段仍解析期抛', () => {
-    expect(pick(pick(parseRule('nonsense.x', 'toc', 'value').branches, 0).segments, 0))
+    expect(pick(pick(compileRulePlan('nonsense.x', 'toc', 'value').branches, 0).segments, 0))
       .toMatchObject({ kind: 'css', selector: 'nonsense.x' })
-    try { parseRule('nonsense$.x', 'toc', 'value'); expect.unreachable() }
+    try { compileRulePlan('nonsense$.x', 'toc', 'value'); expect.unreachable() }
     catch (e) { expect(e).toBeInstanceOf(UnsupportedRuleError) }
   })
 })
@@ -175,6 +247,31 @@ describe('⑥ 二轮补齐（元素包装 / AllInOne 行内标志 / 方括号索
       .toEqual({ kind: 'value', text: '二' })
     expect(await evaluate('li[!0]@text', { html }, 'toc', 'list'))
       .toEqual({ kind: 'list', items: ['二', '三'] })
+  })
+  it('li[!1:3] 区间排除：求值按闭区间过滤（! 是过滤，不是定位失败）', async () => {
+    const html = '<ul><li>一</li><li>二</li><li>三</li><li>四</li><li>五</li></ul>'
+    expect(await evaluate('li[!1:3]@text', { html }, 'toc', 'list'))
+      .toEqual({ kind: 'list', items: ['一', '五'] })
+    expect(await evaluate('li[!-2:-1]@text', { html }, 'toc', 'list'))
+      .toEqual({ kind: 'list', items: ['一', '二', '三'] })
+    // 全部被排除 → Miss（选择失败语义），不折成空 List
+    expect((await evaluate('li[!0:4]@text', { html }, 'toc', 'list')).kind).toBe('miss')
+  })
+  it('li[!0:4:2] 区间排除带显式 step：排除位置 0/2/4，保留位置 [1,3]', async () => {
+    const html = '<ul><li>一</li><li>二</li><li>三</li><li>四</li><li>五</li></ul>'
+    // parse 形状：区间条目连 step 一起收进 ExcludeSpec
+    expect(compileRulePlan('li[!0:4:2]', 'rule', 'list').branches[0]?.segments[0])
+      .toMatchObject({ kind: 'css', selector: 'li', exclude: [{ kind: 'range', from: 0, to: 4, step: 2 }] })
+    // 求值/排除：step 2 只命中位置 0/2/4，保留位置 [1,3]（`!` 是过滤，不是定位失败）
+    expect(await evaluate('li[!0:4:2]@text', { html }, 'toc', 'list'))
+      .toEqual({ kind: 'list', items: ['二', '四'] })
+  })
+  it('li[!1:3:-1] 显式负 step：现行为排除空集（什么都不排除，已知近似）', async () => {
+    const html = '<ul><li>一</li><li>二</li><li>三</li><li>四</li><li>五</li></ul>'
+    // 已知近似，未与上游逐例对拍：`rangePositions` 仅按 start>end 自动取负方向，显式负 step 在
+    // from<to 时第一步就越界 → 排除位置集为空，结果保持全集。
+    expect(await evaluate('li[!1:3:-1]@text', { html }, 'toc', 'list'))
+      .toEqual({ kind: 'list', items: ['一', '二', '三', '四', '五'] })
   })
   it('方括号多条目：并集按**写入序**、部分越界只留合法项、全越界 → Miss；[!0,2] 多值排除', async () => {
     // 条目收进 Set（越界的静默丢弃），取位时按**插入序**遍历，
@@ -318,6 +415,28 @@ describe('js 块的 ## 尾（js 文本同样切 ##；现库 lastChapter 形态�
     expect(await evaluate('tag.p@text\n<js>result##A##B</js>', { html: '<p>aA</p><p>bA</p>' }, 'toc', 'list'))
       .toEqual({ kind: 'list', items: ['aB', 'bB'] })
   })
+  // `##` 在 js 代码里是**数据**（字符串/模板/正则/注释内容），只有词法顶层的 `##` 才是替换尾：
+  // 源脚本把子规则作为字符串交给宿主（`java.getString("@css:p@text##甲##")`）时，按裸 `##` 切会从
+  // 字符串中间截断代码（表现是 Invalid token，或更坏的半截求值）。
+  it('js 代码里的 ## 不是替换尾：引号串 / 模板 / 正则 / 注释四类区都跳过', async () => {
+    const src = { html: '<p class="t">最新章 第1章</p>' }
+    expect(await evaluate('<js>return java.getString("@css:p@text##最新章##")</js>', src, 'toc', 'value'))
+      .toEqual({ kind: 'value', text: ' 第1章' })
+    expect(await evaluate('<js>return `a##${1 + 1}`</js>', src, 'toc', 'value'))
+      .toEqual({ kind: 'value', text: 'a##2' })
+    expect(await evaluate('<js>return "x##y".replace(/##/g, "/")</js>', src, 'toc', 'value'))
+      .toEqual({ kind: 'value', text: 'x/y' })
+    expect(await evaluate('<js>// 注释里的 ## 不算\n/* 块注释 ## 也不算 */ return "ok"</js>', src, 'toc', 'value'))
+      .toEqual({ kind: 'value', text: 'ok' })
+  })
+  it('词法顶层的 ## 仍照旧切（引号串闭合后的替换尾不丢）', async () => {
+    const src = { html: '<p class="t">最新章 第1章</p>' }
+    expect(await evaluate('class.t@text\n<js>String(result) + "AB"##AB##CD</js>', src, 'toc', 'value'))
+      .toEqual({ kind: 'value', text: '最新章 第1章CD' })
+    // 模板串结束后紧跟的 ## 也是顶层：模板只保护自己区内的 ##
+    expect(await evaluate('class.t@text\n<js>`${String(result)}##X`##X##Y</js>', src, 'toc', 'value'))
+      .toEqual({ kind: 'value', text: '最新章 第1章##Y' })
+  })
   it('尾正则非法 → RuleEvalError 带段定位（不抛裸 SyntaxError）', async () => {
     await expect(evaluate('class.t@text\n<js>result##[##B</js>', { html: '<p class="t">xAyA z</p>' }, 'rule', 'value'))
       .rejects.toThrow(/## 替换正则非法/)
@@ -388,5 +507,112 @@ describe('runtime JSON mode', () => {
       json: { data: [] },
     }, 'search')
     expect(v).toEqual({ kind: 'value', text: 'X' })
+  })
+})
+
+describe('表格作用域的条目片段（裸 <tr> / <td> / <tbody>）', () => {
+  // 条目在求值时是脱离文档的 outerHTML 片段。表格作用域标签（tr/td/th/…）在 body 上下文里会被解析器
+  // 直接丢掉（parse5 的 foster 行为），于是 `td@text` 这类字段规则恒空命中——发现面整页 0 本、搜索面
+  // 作者列静默为空。判据：片段按它天然所在的表格上下文解析，且包装节点不进入选择集。
+  const ROW = '<tr><td><a href="/b/1">甲</a></td><td>乙</td><td>丙</td></tr>'
+
+  it('裸 <tr> 条目片段里的 td 可被选中（不再是空命中）', async () => {
+    const v = await evaluate('td@text', { html: ROW }, 'search')
+    expect(v).toEqual({ kind: 'list', items: ['甲', '乙', '丙'] })
+  })
+
+  it('裸 <td> 条目片段同样按表格作用域解析', async () => {
+    const v = await evaluate('tag.a@text', { html: '<td><a href="/b/1">甲</a></td>' }, 'search')
+    expect(v).toEqual({ kind: 'value', text: '甲' })
+  })
+
+  it('裸 <tbody> 条目片段里的 tr 可被选中', async () => {
+    const v = await evaluate('tr@tag.td@text', { html: '<tbody><tr><td>甲</td></tr></tbody>' }, 'toc')
+    expect(v).toEqual({ kind: 'value', text: '甲' })
+  })
+
+  it('包装节点不进选择集：tbody / table 不会在裸 <tr> 片段上出伪命中', async () => {
+    expect((await evaluate('tbody@tag.tr@text', { html: ROW }, 'search')).kind).toBe('miss')
+    expect((await evaluate('table@text', { html: ROW }, 'search')).kind).toBe('miss')
+  })
+
+  it('真表格页面的结构不受影响（table 仍是 table，td 照常选）', async () => {
+    const page = '<table class="mytable"><tbody><tr><td>甲</td></tr></tbody></table>'
+    expect(await evaluate('class.mytable@tag.tbody@tag.tr@tag.td@text', { html: page }, 'search'))
+      .toEqual({ kind: 'value', text: '甲' })
+  })
+})
+
+describe('活节点上下文（条目在原文档里的位置）', () => {
+  // 条目在求值时是脱离文档的片段，父与兄弟只能回原文档找：`live` = 那一页原文 + 节点路径。
+  const doc = '<html><body><div class="row"><div class="cov"><img src="/c/1.jpg"></div>'
+    + '<div class="info"><a href="/b/1">书名</a></div></div></body></html>'
+  const listHtml = '<div class="info"><a href="/b/1">书名</a></div>'
+
+  it('parent() / elementSiblingIndex() / children() 能回原文档取到兄弟封面', async () => {
+    const $ = loadHtml(doc)
+    const node = $('div.info').get(0)
+    if (node === undefined) throw new Error('夹具应有 .info')
+    const rule = '@js:(function(){var p=result.parent();var i=result.elementSiblingIndex();'
+      + 'var img=p.children().get(i-1).select("img").first();return String(img.attr("src"))})()'
+    const v = await evaluate(rule, {
+      html: listHtml, baseUrl: 'https://a.com', live: { docHtml: doc, path: nodePathOf(node) },
+    }, 'search')
+    expect(v).toEqual({ kind: 'value', text: '/c/1.jpg' })
+  })
+
+  it('closest() 与 select 共用选择器入口：jsoup 文本伪类可匹配祖先', async () => {
+    const $ = loadHtml(doc)
+    const node = $('a').get(0)
+    if (node === undefined) throw new Error('夹具应有 a')
+    const v = await evaluate('@js:String(result.closest("div:matches(^书名$)").attr("class"))', {
+      html: '<a href="/b/1">书名</a>', baseUrl: 'https://a.com', live: { docHtml: doc, path: nodePathOf(node) },
+    }, 'search')
+    expect(v).toEqual({ kind: 'value', text: 'info' })
+  })
+
+  it('没有活节点定位时导航如实抛错，不返回空（静默空集会被当成「页面上没有」）', async () => {
+    await expect(evaluate('@js:result.parent()', { html: listHtml, baseUrl: 'https://a.com' }, 'search'))
+      .rejects.toThrow(/活节点上下文/)
+  })
+})
+
+describe('AllInOne 用法门控：value 用途的前导伪类按隐式 CSS 读（ADR-0149）', () => {
+  it('value 前导伪类 :contains 取 href（现库 ruleContent.nextContentUrl 形态）', async () => {
+    const html = '<a href="/book/2.html">下一页</a>'
+    // html/body 也含该文本、被 `:contains` 命中，但取 href 时包装节点不兜底、只有 <a> 出值；
+    // applied.length !== 1 故不走单值捷径——List 一项，与现库「串化后即单串」的读法一致。
+    expect(await evaluate(':contains(下一页)@href', { html, baseUrl: 'https://x.com/b/1.html' }, 'content', 'value'))
+      .toEqual({ kind: 'list', items: ['/book/2.html'] })
+  })
+  it('value 前导伪类认不出（`:nonsense(…)`）→ 求值层如实报错，不静默空', async () => {
+    await expect(evaluate(':nonsense(1)@text', { html: '<div>x</div>' }, 'content', 'value'))
+      .rejects.toThrow(/选择器无法解析/)
+  })
+  it('真现状串端到端：`:contains(下一页)@href##(^.*_\\d+.*$|^)##$1###`（`##…###` 尾 + onlyOne）', async () => {
+    // 现库 ruleContent.nextContentUrl 的可用形态（2026-12-05 解析面普查里唯一的 value `:` 规则）：
+    // 前导伪类取 href（List 一项）→ `###` onlyOne 先截首个匹配、再在其内替换。页面 URL 含 `_<数字>`
+    // 时第一支整串命中、`$1` 原样还原，故期望是原 href；期望取自实现现量，不改断言口径迁就实现。
+    const rule = ':contains(下一页)@href##(^.*_\\d+.*$|^)##$1###'
+    const html = '<a href="/book/2_1.html">下一页</a>'
+    expect(await evaluate(rule, { html, baseUrl: 'https://x.com/b/1.html' }, 'content', 'value'))
+      .toEqual({ kind: 'list', items: ['/book/2_1.html'] })
+  })
+
+  it('尾随 @put 之后仍按最后非 put 段识别 @html 整组拼接，且片级尾先替换再入 js', async () => {
+    const html = '<div class="a"><p>甲</p></div><div class="a"><p>乙</p></div><div class="b">META</div>'
+    const vars: Record<string, string> = {}
+    const out = await evaluate('div.a@html@put:{k:p@text}', { html, vars }, 'content', 'value')
+    expect(out).toEqual({ kind: 'value', text: '<div class="a"><p>甲</p></div><div class="a"><p>乙</p></div>' })
+    // @put 的值以当前链值为基（这里是 div.a 的 outerHTML），页面级选择器不可见；List 值按行以 \n 拼合。
+    expect(vars.k).toBe('甲\n乙')
+
+    const subOut = await evaluate(
+      'div.a@text##甲##丙<js>result + \'!\'</js>',
+      { html: '<div class="a">甲乙</div>' },
+      'content',
+      'value',
+    )
+    expect(subOut).toEqual({ kind: 'value', text: '丙乙!' })
   })
 })

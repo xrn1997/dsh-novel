@@ -690,8 +690,9 @@ describe('配置卡挂载', () => {
     searchTimeoutMs: field, searchParallel: field, jsTimeoutMs: field, exportDelayMs: field,
     cacheMaxBytes: field, localImportMaxBytes: field, proxyUrl: field, ttsDefaultEngine: field,
     ttsDefaultRate: field, ttsDefaultVolume: field, ttsCacheMaxBytes: field, ttsPrefetchParagraphs: field,
-    ttsDirectorEnabled: field, ttsDirectorProvider: field, ttsDirectorModel: field,
+ttsDirectorEnabled: field, ttsDirectorProvider: field, ttsDirectorModel: field,
     ttsDirectorTimeoutMs: field, ttsDirectorMaxFragments: field,
+    agentTools: field,
   }
   const actions = { onEdit: () => {}, onReset: () => {}, onSave: () => {}, onDiscard: () => {} }
 

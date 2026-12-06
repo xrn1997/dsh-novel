@@ -1,7 +1,9 @@
 import render from 'dom-serializer'
 import { isPutOnlyRule, RuleEvalError } from '../engine/index.js'
-import type { EngineValue, Facet, RuleUsage } from '../engine/index.js'
+import type { EngineValue, Facet, LiveNode, RuleUsage } from '../engine/index.js'
+import { nodePathOf } from '../engine/dom.js'
 import { absUrl, absUrlKeepOption, stripUrlOption } from './http/url.js'
+import { log } from './http/log.js'
 import { formatIntro } from './reading/content.js'
 import { EXPLORE_OF_GENERIC, PAIR_OF, WHOLE_SET_FIELD, wholeSetEnabled } from './sources/rule-fields.js'
 import type { HitFieldModel } from './sources/rule-fields.js'
@@ -16,11 +18,13 @@ export interface SubRuleEval {
   (rule: string, ctx: ItemContextPartial, facet: Facet, usage?: RuleUsage): Promise<EngineValue>
 }
 
-/** 条目求值上下文。`regexRow` 只在 AllInOne 条目上出现，字段规则文本里的 `$n` 按它绑定（`engine/regex-row.ts`），其余形态没有行。 */
-export interface ItemContext { html: string; baseUrl: string; regexRow?: string[] }
+/** 条目求值上下文。`regexRow` 只在 AllInOne 条目上出现，字段规则文本里的 `$n` 按它绑定（`engine/regex-row.ts`），
+ *  其余形态没有行。`live` = 条目在原文档里的定位：节点型条目会带（脚本侧的 parent()/children() 等节点
+ *  导航靠它回原文档找），AllInOne 行 / JSON 条目没有。 */
+export interface ItemContext { html: string; baseUrl: string; regexRow?: string[]; live?: LiveNode }
 
 /** SubRuleEval 的入参形态：html/json 都可缺（详情 init 换根给 json、目录条目给 html） */
-interface ItemContextPartial { html?: string; json?: unknown; baseUrl: string; regexRow?: string[] }
+interface ItemContextPartial { html?: string; json?: unknown; baseUrl: string; regexRow?: string[]; live?: LiveNode }
 
 /** matches 行 → **条目组**。行是 `[group 0(整段), 组 1..n]`（`engine/allinone.ts`），条目取组 1..n；无捕获组时整段即条目。group 0 只供字段规则的 `$n` 绑定，**不**参与条目取值。 */
 function rowParts(r: readonly string[]): readonly string[] {
@@ -70,13 +74,20 @@ export function extractItems(v: EngineValue): string[] {
   }
 }
 
-/** 逐条目求值上下文（列表页 / 目录页共用）：html 取自 `extractItems`（同源同序是**构造**保证），AllInOne 条目额外带行。 */
-export function itemContextsOf(v: EngineValue, baseUrl: string): ItemContext[] {
-  return extractItems(v).map((html, i) => ({
-    html,
-    baseUrl,
-    ...(v.kind === 'matches' ? { regexRow: v.rows[i] } : {}),
-  }))
+/** 逐条目求值上下文（列表页 / 目录页共用）：html 取自 `extractItems`（同源同序是**构造**保证），AllInOne 条目额外带行。
+ *  `docHtml` 是这些节点出来的那**整页原文**：给了才为节点条目算原文档路径（`live`），片段自己记不住父与兄弟。 */
+export function itemContextsOf(v: EngineValue, baseUrl: string, docHtml?: string): ItemContext[] {
+  const nodes = v.kind === 'nodes' ? v.nodes.toArray() : []
+  return extractItems(v).map((html, i) => {
+    const node = nodes[i]
+    const path = docHtml !== undefined && node !== undefined ? nodePathOf(node) : []
+    return {
+      html,
+      baseUrl,
+      ...(v.kind === 'matches' ? { regexRow: v.rows[i] } : {}),
+      ...(docHtml !== undefined && path.length > 0 ? { live: { docHtml, path } } : {}),
+    }
+  })
 }
 
 /** 「列表规则 → 条目上下文」的唯一读口：**求值用途定档与条目派生合在门内**，调用方不再出现链尾值。
@@ -87,7 +98,7 @@ export function itemContextsOf(v: EngineValue, baseUrl: string): ItemContext[] {
 export async function listContextsOf(
   subEval: SubRuleEval, rule: string, page: { html: string; baseUrl: string }, facet: Facet,
 ): Promise<ItemContext[]> {
-  return itemContextsOf(await subEval(rule, page, facet, 'list'), page.baseUrl)
+  return itemContextsOf(await subEval(rule, page, facet, 'list'), page.baseUrl, page.html)
 }
 
 /** 链终点不该剩节点集：带 facet 与节点数的段级错误（segmentIndex -1 = 服务层规约层） */
@@ -391,15 +402,31 @@ export async function hitFieldsOf(
   }
 }
 
-/** 逐条目装配：列表上下文 → 书目。空标题与坏字段的处置全在 `hitFieldsOf`，这里只收结果；聚合搜索与发现面共用这一份。 */
+/**
+ * 逐条目装配：列表上下文 → 书目。空标题与坏字段的处置全在 `hitFieldsOf`，这里只收结果；聚合搜索与发现面共用这一份。
+ *
+ * **失败半径 = 一条条目**：某条的规则抛错只跳过该条（留痕 warn），不灭同页其余有效书目；这是「一条坏条目
+ * 不能把整页洗成空」的最小半径。但**全部条目都失败时抛首条错误**——那种「空数组」不是「没有结果」，是失败
+ * 冒充成功（本仓最高罪）；条目列表本身为空才合法返回空数组。
+ */
 export async function hitsOfContexts(
   source: NovelSource, ruleSource: HitRuleSource, subEval: SubRuleEval,
   contexts: readonly ItemContext[], landedUrl: string,
 ): Promise<SearchHit[]> {
   const hits: SearchHit[] = []
+  let failed = 0
+  let firstError: Error | undefined
   for (const ctx of contexts) {
-    const hit = await hitFieldsOf(source, ruleSource, subEval, ctx, landedUrl)
-    if (hit !== null) hits.push(hit)
+    try {
+      const hit = await hitFieldsOf(source, ruleSource, subEval, ctx, landedUrl)
+      if (hit !== null) hits.push(hit)
+    } catch (e) {
+      failed++
+      const error = e instanceof Error ? e : new Error(String(e))
+      if (firstError === undefined) firstError = error
+      log.warn(`条目装配失败，已跳过该条（${source.name}）：${error.message}`)
+    }
   }
+  if (contexts.length > 0 && failed === contexts.length && firstError !== undefined) throw firstError
   return hits
 }

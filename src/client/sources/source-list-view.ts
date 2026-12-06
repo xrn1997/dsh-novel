@@ -13,10 +13,10 @@ import type { SourcePublic } from '../../shared/wire.js'
  * 坏源/未验证的 id 集合读 `source-inbox.ts`，不再 filter 第二遍。
  */
 
-/** 列表头状态带的六个读数：`enabled/disabled` 是 enabled 维，`ai` 是 AI 搜索标记维，`unverified/broken`
- *  是 status 维（三者正交）。算全库、不看过滤，且**停用源照样计入**未验证/坏源与 AI 搜索；
- *  这两维**直接读 `source-inbox.ts` 的集合**。0 也要显示（数字位忽隐忽现会让带子一直抖）。 */
-export interface SourceStats { total: number; enabled: number; disabled: number; ai: number; unverified: number; broken: number }
+/** 列表头状态带的七个读数：`enabled/disabled` 是 enabled 维，`ai` 是 AI 搜索标记维，`unverified/broken/review`
+ *  是 status 维（三者正交）。算全库、不看过滤，且**停用源照样计入**未验证/坏源/待复核与 AI 搜索；
+ *  未验证/坏源两维**直接读 `source-inbox.ts` 的集合**。0 也要显示（数字位忽隐忽现会让带子一直抖）。 */
+export interface SourceStats { total: number; enabled: number; disabled: number; ai: number; unverified: number; broken: number; review: number }
 
 /** 派生结果：视图渲染所需的全部纯计算值 */
 export interface SourceListViewModel {
@@ -63,13 +63,31 @@ export function deriveSourceListView(all: SourcePublic[], ui: SourceListUi, limi
   const groupCounts = new Map<string, number>()
   for (const s of all) for (const g of s.groups) groupCounts.set(g, (groupCounts.get(g) ?? 0) + 1)
   const ungroupedCount = all.filter((s) => s.groups.length === 0).length
-  // 状态带：`enabled/disabled` 一趟算齐；`unverified/broken` **直接读待办派生**——不要在这里再 filter 一遍。
+  // 状态带：读数按**过滤维全集**各一槽（`Record<StatusFilter, number>` 穷尽——加一维 tsc 就逼这里补槽，
+  //  手枚举字面量漏维不报错）。`unverified/broken` **直接读待办派生**——不要在这里再 filter 一遍。
+  // `verified` / `probing` 两槽只满足穷尽：前者只在过滤派生里算、后者是瞬态，都不进状态带（`stats` 无这两格）。
+  // `review` **不进待办派生**：待办卡是「需要你处理」的反常两态，而 review 的处置是批量重验/行内试跑
+  // （批量验证还尊重复核退避），读数已由状态带报，不必再长一张卡。
   const inbox = sourceInbox(all)
-  const stats: SourceStats = { total: all.length, enabled: 0, disabled: 0, ai: 0, unverified: inbox.unverified.length, broken: inbox.broken.length }
+  const counts: Record<StatusFilter, number> = {
+    all: all.length, verified: 0, unverified: inbox.unverified.length, review: 0,
+    probing: 0, broken: inbox.broken.length, disabled: 0, ai: 0,
+  }
   for (const s of all) {
-    if (s.enabled) stats.enabled += 1
-    else stats.disabled += 1
-    if (s.aiSearch) stats.ai += 1
+    if (s.status === 'verified') counts.verified += 1
+    else if (s.status === 'review') counts.review += 1
+    else if (s.status === 'probing') counts.probing += 1
+    if (!s.enabled) counts.disabled += 1
+    if (s.aiSearch) counts.ai += 1
+  }
+  const stats: SourceStats = {
+    total: counts.all,
+    enabled: counts.all - counts.disabled,
+    disabled: counts.disabled,
+    ai: counts.ai,
+    unverified: counts.unverified,
+    broken: counts.broken,
+    review: counts.review,
   }
   const legend: string[] = []
   for (const g of groupCounts.keys()) {

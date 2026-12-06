@@ -1,4 +1,5 @@
 import { RuleEvalError } from '../../engine/index.js'
+import { isJsForm } from '../../engine/grammar.js'
 import { isPlaceholderExpr, scanTemplateSegments } from '../../engine/index.js'
 import type { JsOutcome } from '../../engine/js-sandbox.js'
 import type { SourceEval } from './source-eval.js'
@@ -21,6 +22,7 @@ export type ScriptEvalFactory = (source: NovelSource, opts?: { jsTimeoutMs?: num
  *  jsLib 定义的全局（`{{host}}`）也走 JS 求值（每段 `{{…}}` 无例外地过沙箱）。 */
 export async function preEvaluateUrlJs(
   source: NovelSource, template: string, key: string, page: number, evalFor: ScriptEvalFactory, jsTimeoutMs?: number,
+  sharedVars?: Record<string, string>,
 ): Promise<string> {
   if (!template.includes('{{') || !template.includes('}}')) return template
   const vars = { key, page }
@@ -40,7 +42,7 @@ export async function preEvaluateUrlJs(
   let out = ''
   for (const part of parts) {
     if (part.kind === 'text') { out += part.text; continue }
-    const outcome = await scriptOf(source, part.expr, key, page, evalFor, `{{${part.expr}}}`.slice(0, 200), jsTimeoutMs)
+    const outcome = await scriptOf(source, part.expr, key, page, evalFor, `{{${part.expr}}}`.slice(0, 200), jsTimeoutMs, '', sharedVars)
     const v = outcome.value
     out += v.kind === 'value' ? v.text : v.kind === 'list' ? v.items.join('\n') : ''
   }
@@ -51,9 +53,10 @@ export async function preEvaluateUrlJs(
  *  （两步都可能产出 `url,{json}` 选项串——交由 assembleRequest 的 parseUrlOption 统一收口）。 */
 export async function resolveSearchTemplate(
   source: NovelSource, template: string, key: string, page: number, evalFor: ScriptEvalFactory, jsTimeoutMs?: number,
+  sharedVars?: Record<string, string>,
 ): Promise<string> {
-  const base = await resolveJsSearchTemplate(source, template, key, page, evalFor, jsTimeoutMs)
-  return preEvaluateUrlJs(source, base, key, page, evalFor, jsTimeoutMs)
+  const base = await resolveJsSearchTemplate(source, template, key, page, evalFor, jsTimeoutMs, sharedVars)
+  return preEvaluateUrlJs(source, base, key, page, evalFor, jsTimeoutMs, sharedVars)
 }
 
 /** URL 模板里的 js 块形态：`<js>…</js>` 闭区间可出现在**任意位置**；`@js:` 与**串首裸 `js:`**
@@ -72,6 +75,7 @@ const URL_JS_BLOCK_RE = /<js>([\s\S]*?)<\/js>|(?:@|^\s*)js:([\s\S]*)/gi
  *  留在 js **产物**上再被 preEvaluateUrlJs 处理。 */
 export async function resolveJsSearchTemplate(
   source: NovelSource, template: string, key: string, page: number, evalFor: ScriptEvalFactory, jsTimeoutMs?: number,
+  sharedVars?: Record<string, string>,
 ): Promise<string> {
   const blocks = [...template.matchAll(URL_JS_BLOCK_RE)]
   if (blocks.length === 0) return template
@@ -81,18 +85,27 @@ export async function resolveJsSearchTemplate(
     const at = m.index
     result = spliceLiteral(result, template.slice(start, at))
     const code = nonEmpty(m[2]) ?? nonEmpty(m[1]) ?? ''
-    const outcome = await scriptOf(source, code, key, page, evalFor, m[0].slice(0, 200), jsTimeoutMs, result)
+    const outcome = await scriptOf(source, code, key, page, evalFor, m[0].slice(0, 200), jsTimeoutMs, result, sharedVars)
     const v = outcome.value
     result = v.kind === 'value' ? v.text : v.kind === 'list' ? v.items.join('\n') : ''
     start = at + m[0].length
   }
   result = spliceLiteral(result, template.slice(start))
-  if (result.trim() === '') {
+  const out = result.trim()
+  if (out === '') {
+    // 纯脚本 searchUrl（整串就是脚本、没有 URL 尾巴）求值为空时，宿主侧不会中止搜索：URL 空串按基础地址
+    // 解析，页面照发一次，**列表脚本自己发请求**取数据（现库 `可阅文学` 的真形态：searchUrl 只 put 变量，
+    // bookList 脚本自行取数）。本仓只对「列表规则同为脚本形态」放开这一档——否则照旧点名，
+    // 免得把「脚本没写出 URL」的坏源静默放行成一次无意义抓取。落地址用书源基础地址（比宿主的相对空串
+    // 更保守：同一台站点、不带任何路径猜写）。
+    if (isJsForm(template) && source.rules.ruleBookList !== null && isJsForm(source.rules.ruleBookList)) {
+      return source.baseUrl
+    }
     throw new RuleEvalError('searchUrl @js 求值结果为空（脚本未产出 URL）', {
       facet: 'search', segmentIndex: -1, segmentRaw: template.slice(0, 200), hits: 0,
     })
   }
-  return result.trim()
+  return out
 }
 
 /** 块间/尾段字面文本的拼接（`@result` 占位口径）：trim 后非空才参与——
@@ -112,15 +125,20 @@ function nonEmpty(v: string | undefined): string | undefined {
 
 function scriptOf(
   source: NovelSource, code: string, key: string, page: number, evalFor: ScriptEvalFactory, segmentRaw: string,
-  jsTimeoutMs?: number, result = '',
+  jsTimeoutMs?: number, result = '', sharedVars?: Record<string, string>,
 ): Promise<JsOutcome> {
   // 重叠字段（baseUrl/source/vars/fetch/jsLib/jsTimeoutMs）走 source-eval 的上下文单点——
   // runScript 面独有的字段（code/key/page/header/result/loc/facet/scriptForm）在此补齐。
   // 预算按次覆盖：调用方没给就交给 evalFor 读活配置（不落静态缺省）
+  const vars = sharedVars ?? { key, page: String(page) }
+  if (sharedVars !== undefined) {
+    if (!Object.hasOwn(vars, 'key')) vars.key = key
+    if (!Object.hasOwn(vars, 'page')) vars.page = String(page)
+  }
   return evalFor(source, jsTimeoutMs === undefined ? undefined : { jsTimeoutMs })
     .runScript(code, {
       baseUrl: source.baseUrl,
-      vars: { key, page: String(page) },
+      vars,
       facet: 'search',
       key,
       page,

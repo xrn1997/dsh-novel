@@ -17,7 +17,7 @@ import type { JobState } from '../../../src/shared/wire.js'
 
 const job = (over: Partial<JobState> = {}): JobState => ({
   id: 'j1', kind: 'batch-probe', phase: 'running', total: 10, done: 4,
-  counts: { ok: 3, failed: 1, dupSkipped: 2, replaced: 0 },
+  counts: { ok: 3, failed: 1, dupSkipped: 2, replaced: 0, review: 0 },
   issues: [], fileErrors: [], startedAt: 0,
   ...over,
 })
@@ -35,13 +35,48 @@ describe('RunCard 公共外壳（抽共）', () => {
     expect(screen.getByText('可以关掉页面，任务在服务端继续')).toBeTruthy()
   })
 
+  it('待复核在卡上可见：读数走 counts.review 槽（review 落定不计 failed）', () => {
+    render(<ProbeRunCard job={job({
+      total: 2, done: 2, counts: { ok: 0, failed: 0, dupSkipped: 0, replaced: 0, review: 2 },
+      issues: [
+        { name: 'A', kind: 'warning', detail: '待复核（FetchError）：超时' },
+        { name: 'B', kind: 'warning', detail: '复核退避未到，本轮跳过' },
+      ],
+    })} />)
+    expect(screen.getByText('已验证 0')).toBeTruthy()
+    expect(screen.getByText('· 未通过 0')).toBeTruthy()
+    expect(screen.getByText('· 待复核 2')).toBeTruthy()      // 计数面直接给数，不从 warning 明细数
+  })
+
+  it('待复核读数不随明细截断缩水：计数槽是 wire 单点，500 条明细放不下也不受影响', () => {
+    render(<ProbeRunCard job={job({
+      total: 500, done: 500, counts: { ok: 0, failed: 0, dupSkipped: 0, replaced: 0, review: 500 },
+      issues: [],                                            // 明细已截断光
+    })} />)
+    expect(screen.getByText('· 待复核 500')).toBeTruthy()
+  })
+
+  it('未归类余量不冒充待复核：源不存在/沿用结论留在 done−ok−failed 差集里，读数只取 review 槽', () => {
+    // 余量 = 源不存在、verified 沿用结论、abort 回退——它们不是「待复核」，不许被差集冒充成待复核。
+    render(<ProbeRunCard job={job({
+      total: 4, done: 4, counts: { ok: 1, failed: 1, dupSkipped: 0, replaced: 0, review: 1 },
+      issues: [],
+    })} />)
+    expect(screen.getByText('· 待复核 1')).toBeTruthy()
+  })
+
+  it('零待复核不渲染该读数（0 不是待复核）', () => {
+    render(<ProbeRunCard job={job()} />)
+    expect(screen.queryByText(/待复核/)).toBeNull()
+  })
+
   it('total=0 防除零：pct 归 0（不是 NaN）', () => {
     render(<ProbeRunCard job={job({ total: 0, done: 0 })} />)
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('0')
   })
 
   it('ImportRunCard：已新增 + dupSkipped/failed 条件行渲染', () => {
-    render(<ImportRunCard job={job({ kind: 'import', counts: { ok: 5, failed: 2, dupSkipped: 1, replaced: 0 } })} />)
+    render(<ImportRunCard job={job({ kind: 'import', counts: { ok: 5, failed: 2, dupSkipped: 1, replaced: 0, review: 0 } })} />)
     expect(screen.getByText('导入中…')).toBeTruthy()
     expect(screen.getByText('已新增 5')).toBeTruthy()
     expect(screen.getByText('· 重复跳过 1')).toBeTruthy()
@@ -49,7 +84,7 @@ describe('RunCard 公共外壳（抽共）', () => {
   })
 
   it('ImportRunCard：零 dupSkipped/failed 不渲染对应行', () => {
-    render(<ImportRunCard job={job({ kind: 'import', counts: { ok: 5, failed: 0, dupSkipped: 0, replaced: 0 } })} />)
+    render(<ImportRunCard job={job({ kind: 'import', counts: { ok: 5, failed: 0, dupSkipped: 0, replaced: 0, review: 0 } })} />)
     expect(screen.queryByText(/重复跳过/)).toBeNull()
     expect(screen.queryByText(/失败/)).toBeNull()
   })
@@ -129,7 +164,7 @@ describe('focusRunCard：运行卡现场注册表（按任务种类分桶）', (
     // 场景：验证任务在跑时打开导入弹层，导入卡（可能来自 getLastImportJob 缓存）后登记。
     // 按「最后登记者」取卡会滚错卡，所以两类卡按任务种类分桶，focusRunCard 各找各的。
     const probeView = render(<ProbeRunCard job={job()} />)
-    const importView = render(<ImportRunCard job={job({ kind: 'import', counts: { ok: 5, failed: 0, dupSkipped: 0, replaced: 0 } })} />)
+    const importView = render(<ImportRunCard job={job({ kind: 'import', counts: { ok: 5, failed: 0, dupSkipped: 0, replaced: 0, review: 0 } })} />)
     const probeCard = cardOf(probeView.container)
     const importCard = cardOf(importView.container)
     const probeInto = vi.fn()

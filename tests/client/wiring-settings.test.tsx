@@ -30,7 +30,7 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
   }
   const doneImportJob: JobState = {
     id: 'imp1', kind: 'import', phase: 'done', total: 1, done: 1,
-    counts: { ok: 1, failed: 0, dupSkipped: 0, replaced: 0 },
+    counts: { ok: 1, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
     issues: [], fileErrors: [], startedAt: 0,
   }
   const settingsDeps = (over: DepsOverrides = {}, sources: SourcePublic[] = [unverifiedSrc]): FakeSettingsDeps =>
@@ -119,7 +119,7 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     await waitFor(() => expect(document.querySelector('[data-novel-todo="broken"]')).not.toBeNull())
   })
 
-  it('列表头状态带：五个读数按全库算，非 0 的 未验证/坏源 带语义色类', async () => {
+  it('列表头状态带：七个读数按全库算，非 0 的 未验证/坏源 带语义色类', async () => {
     const deps = settingsDeps({}, [unverifiedSrc, brokenSrc, { ...unverifiedSrc, id: 'u2', name: '未验源二', enabled: false }])
     const { container } = render(createElement(SettingsSection, { deps }))
     const band = await waitFor(() => {
@@ -134,6 +134,32 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     expect(band.textContent).toContain('坏源 1')
     const brokenStat = [...band.querySelectorAll('span')].find((s) => s.textContent === '坏源 1')
     expect(brokenStat?.className).toContain('err')      // 非 0 → 吃 err 色
+  })
+
+  it('五态投影渲染：review 徽章 / 状态带「待复核 n」/ 下拉覆盖 StatusFilter 全集', async () => {
+    // 渲染级钉子（不是只看 copy 映射表）：徽章 data-status 与文本、状态带读数、状态下拉选项集
+    // 三处最可见的投影各断言一次——五态收口漏一环，用户第一眼看到的就是旧三态。
+    const reviewSrc: SourcePublic = { ...unverifiedSrc, id: 'r1', name: '待复核源', status: 'review' }
+    const deps = settingsDeps({}, [unverifiedSrc, reviewSrc])
+    const { container } = render(createElement(SettingsSection, { deps }))
+    const band = await waitFor(() => {
+      const el = container.querySelector<HTMLElement>('[data-novel-src-stats]')
+      if (el === null) throw new Error('状态带未渲染')
+      return el
+    })
+    // ① 行内徽章：review 走映射表，不再被兜底成「未验证」
+    const badge = container.querySelector<HTMLElement>('[data-novel="badge"][data-status="review"]')
+    expect(badge, 'review 徽章未渲染').not.toBeNull()
+    expect(badge?.textContent).toContain('待复核')
+    // ② 状态带：待复核读数在带子上（非 0 吃 warn 色档）
+    expect(band.textContent).toContain('待复核 1')
+    const recheckStat = [...band.querySelectorAll('span')].find((s) => s.textContent === '待复核 1')
+    expect(recheckStat?.className).toContain('warn')
+    // ③ 状态下拉：选项集覆盖 StatusFilter 全集（键插入序即渲染序，review/probing 两维不落）
+    const select = container.querySelector<HTMLSelectElement>('[data-novel-status-filter]')
+    expect(select, '状态下拉未渲染').not.toBeNull()
+    expect([...(select?.options ?? [])].map((o) => o.value))
+      .toEqual(['all', 'verified', 'unverified', 'review', 'probing', 'broken', 'disabled', 'ai'])
   })
 
   it('0 源（删光了）：列表头与「＋ 导入书源」必须在场，且能点开弹层', async () => {
@@ -221,7 +247,7 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     await waitFor(() => expect(readsOf()).toBe(1))                    // 挂载 reload
     const doneProbe: JobState = {
       id: 'p1', kind: 'batch-probe', phase: 'done', total: 2, done: 2,
-      counts: { ok: 2, failed: 0, dupSkipped: 0, replaced: 0 },
+      counts: { ok: 2, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
       issues: [], fileErrors: [], startedAt: 0,
     }
     current = doneProbe
@@ -247,7 +273,7 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
   it('有任务在跑时「＋ 导入书源」禁用（单任务槽不允许导入）', async () => {
     const running: JobState = {
       id: 'p-run', kind: 'batch-probe', phase: 'running', total: 2, done: 0,
-      counts: { ok: 0, failed: 0, dupSkipped: 0, replaced: 0 },
+      counts: { ok: 0, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
       issues: [], fileErrors: [], startedAt: 0,
     }
     const fetchJobStatus = vi.fn(async () => running)

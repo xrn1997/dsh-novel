@@ -1170,7 +1170,12 @@ describe('门面 probe 与搜索同耐心', () => {
     const pending = svc.probe(id, { signal: ctrl.signal })
     ctrl.abort(new Error('用户取消'))
     await expect(pending).rejects.toThrow('用户取消')
-    expect(svc.listPublicSources()).toEqual(before)
+    // 取消回退：状态与原因退回启动前那次结论（probing 不许留在源上）；lastProbedAt 不回退——这次探针确实发起过。
+    const after = svc.listPublicSources()
+    expect(after.map((s) => ({ id: s.id, status: s.status, statusDetail: s.statusDetail })))
+      .toEqual(before.map((s) => ({ id: s.id, status: s.status, statusDetail: s.statusDetail })))
+    expect(pick(after, 0).status).toBe('unverified')
+    expect(pick(after, 0).lastProbedAt).toBeTypeOf('number')
   })
   it('probe 认 searchTimeoutMs：挂起抓取在限时内回 FetchError，不落回 fetcher 固定 15s', async () => {
     const svc = trackService(await ReadingService.create({
@@ -1184,6 +1189,23 @@ describe('门面 probe 与搜索同耐心', () => {
     expect(Date.now() - t0).toBeLessThan(1500)
     expect(result.ok).toBe(false)
     expect(result.error?.code).toBe('FetchError')
+  })
+  it('review + 复核未到点：显式 svc.probe() 仍发请求并落定（绕过批量退避门）', async () => {
+    const seen: string[] = []
+    const { svc, registry } = await makeService(
+      (url) => url.includes('/search') ? SEARCH_HTML('书') : null,
+      { onFetch: (url) => { seen.push(url) } },
+    )
+    const id = pick(registry.list(), 0).id
+    // 批量验证读 `reviewDueOf` 会跳过未到点的 review 源；显式单源探针是人工重试，不该被同一道门挡。
+    await registry.edit((tx) => tx.setStatus(id, 'review', '待复核（网络类失败）', 1, {
+      attempts: 0, nextAt: Date.now() + 60 * 60_000,
+    }))
+    const { status } = await svc.probe(id)
+    expect(seen.length).toBeGreaterThan(0)                 // 确实打了站点（没被退避门挡在本地）
+    expect(status).toBe('verified')
+    expect(registry.get(id)?.status).toBe('verified')
+    expect(registry.get(id)?.probeReview).toBeUndefined()
   })
 })
 

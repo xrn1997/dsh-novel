@@ -79,3 +79,33 @@ describe('worker 路与主线程同口径（运行时 SyntaxError 不靠重跑�
     expect(counts.fetch).toBe(1)
   })
 })
+
+describe('JSON.parse 保留自定义 toString() 对象语义（不破坏 Java 字符串 / Response / 元素包装）', () => {
+  it('Packages.java.lang.String / StrResponse / Jsoup 元素 / Response 与纯对象/数组各自正确解析', async () => {
+    const v = await evaluate(`@js:
+      const js = JSON.parse(new Packages.java.lang.String('{"a":1}'));
+      const sr = JSON.parse(new Packages.io.legado.app.help.http.StrResponse('https://x', '{"b":2}'));
+      const el = JSON.parse(org.jsoup.Jsoup.parse('{"c":3}'));
+      const plainObj = JSON.parse({ d: 4 });
+      const plainArr = JSON.parse([5, 6]);
+      JSON.stringify([js.a, sr.b, el.c, plainObj.d, plainArr[1]])
+    `, ctx(), 'detail', 'list')
+    expect(v).toEqual({ kind: 'value', text: '[1,2,3,4,6]' })
+  })
+
+  it('java.get 返回的 Response 对象过 JSON.parse 走 body 字符串，不序列化内部 __host 壳', async () => {
+    const v = await evaluate(`@js:
+      const resp = java.get('https://x.com/api', {});
+      const data = JSON.parse(resp);
+      data.title
+    `, {
+      html: '',
+      baseUrl: 'https://x.com',
+      fetchGet: async () => ({
+        url: 'https://x.com/api', statusCode: 200, statusMessage: 'OK',
+        headers: {}, body: '{"title":"测试书"}', contentType: 'application/json', charset: 'utf-8', cookies: {},
+      }),
+    }, 'detail', 'list')
+    expect(v).toEqual({ kind: 'value', text: '测试书' })
+  })
+})

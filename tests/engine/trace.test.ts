@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { evaluate, evaluateWithTrace } from '../../src/engine/index.js'
 import type { EvalContext } from '../../src/engine/index.js'
-import { parseRule } from '../../src/engine/parse.js'   // 内部 seam 直引（卡10 barrel 收窄：parse 不再是对外承诺）
+import { compileRulePlan } from '../../src/engine/compiler.js'   // 内部 seam 直引（编译入口不在对外桶的面）
 import { pick } from '../support/fixture.js'
 import { rowsOf } from './value.js'
 
@@ -110,7 +110,7 @@ describe('evaluate 总装（引擎语义复查）', () => {
       .rejects.toThrow(/不是节点集/)
   })
   it('evaluate(ParsedRule) 直通不重 parse：改 AST 后结果随动', async () => {
-    const parsed = parseRule('@css:.name@text', 'search')
+    const parsed = compileRulePlan('@css:.name@text', 'search')
     // 若直通路径重 parse（原始串 .name），结果仍是 name 列表；改 AST 为 .author 后结果必须变
     const branch = pick(parsed.branches, 0)
     branch.segments[0] = { kind: 'css', selector: '.author' }

@@ -14,8 +14,6 @@ export interface BridgeGap {
 }
 
 export const KNOWN_BRIDGE_GAPS: readonly BridgeGap[] = [
-  { name: 't2s', row: 'h-java-t2s', why: '繁简词典不在本仓，且转换链上还压着一份补丁词典——换轮子（opencc 一类）得到的文本不逐字相等，要拍板' },
-  { name: 's2t', row: 'h-java-t2s', why: '与 t2s 同席（同一词典议题，需求方已进本库 2 源）' },
   { name: 'cacheFile', row: 'h-java-cache-file', why: '裁决已有（真实文件 API = 数据外泄面），这一条的作用是确认该裁决真有需求方' },
   { name: 'toURL', row: 'h-java-tourl', why: '返回的是 URL 对象（不是串）；先看清那 1 源真调了哪些成员再造壳' },
   { name: 'getVerificationCode', row: 'h-tts-and-search-bridges', why: '需宿主交互面（验证码对话框），headless 无面——登录/评论链调用（4 源）' },
@@ -32,12 +30,9 @@ export const KNOWN_BRIDGE_GAPS: readonly BridgeGap[] = [
   { name: 'reLoginView', row: 'h-tts-and-search-bridges', why: 'App 登录态刷新视图，headless 无面；七猫小说 1 源（2026-11-21）' },
   { name: 'openBook', row: 'h-tts-and-search-bridges', why: 'App 开书动作，只出现在 webView 返回 HTML 的 onclick 串里（不是脚本直调）；七猫小说 1 源（2026-11-21）' },
   { name: 'webview', row: 'h-host-ext-methods', why: 'WebView 渲染扩展，本仓只读文本、不猜形状' },
-  { name: 'getStrResponse', row: 'h-host-ext-methods', why: '形状未知的宿主扩展调用，不猜返回结构' },
   { name: 'deviceID', row: 'h-host-ext-methods', why: '设备标识扩展，无对应面' },
   { name: 'qread', row: 'h-host-ext-methods', why: '阅读器扩展，无对应面' },
   { name: 'sleep', row: 'h-host-ext-methods', why: '脚本侧休眠扩展，本仓未挂' },
-  { name: 'initUrl', row: 'h-host-ext-methods', why: '形状未知的宿主扩展调用，不猜返回结构' },
-  { name: 'tripleDESEncodeBase64Str', row: 'h-encrypt-side', why: '3DES 加密方向，本仓只做正文解密' },
   { name: 'removeCookie', row: 'h-packages-app-host-apis', why: '宿主 cookie 删除扩展；cookie.removeCookie 已接，java.removeCookie 未挂' },
 ]
 

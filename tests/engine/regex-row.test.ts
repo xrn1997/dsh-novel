@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { bindRegexRow } from '../../src/engine/regex-row.js'
-import { parseRule } from '../../src/engine/parse.js'
+import { compileRulePlan } from '../../src/engine/compiler.js'
 import { evaluate } from '../../src/engine/evaluate.js'
 import { pick } from '../support/fixture.js'
 
@@ -45,12 +45,12 @@ describe('AllInOne 行绑定 $n', () => {
   // 只在 `##` **之前**的支文本上扫 `$\d`（替换尾里的 `$n` 归替换段），
   // 故替换尾里的 `$1` 仍是「替换段的捕获组引用」，不是行组引用。
   it('替换尾里的 $n 不是行组引用（只扫 `##` 之前的支文本）', () => {
-    const kinds = pick(parseRule('class.a@text##pat##$1', 'rule', 'value').branches, 0).segments.map((s) => s.kind)
+    const kinds = pick(compileRulePlan('class.a@text##pat##$1', 'rule', 'value').branches, 0).segments.map((s) => s.kind)
     expect(kinds).not.toContain('regexRow')
   })
 
   it('js 区域豁免：脚本里的 $1 是正则反向引用，不是行组', () => {
-    const kinds = pick(parseRule("js:result.replace(/(\\d+)/, '$1')", 'rule', 'value').branches, 0).segments.map((s) => s.kind)
+    const kinds = pick(compileRulePlan("js:result.replace(/(\\d+)/, '$1')", 'rule', 'value').branches, 0).segments.map((s) => s.kind)
     expect(kinds).not.toContain('regexRow')
   })
 

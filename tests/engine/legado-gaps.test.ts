@@ -5,7 +5,7 @@ import { SANDBOX_MOUNTS, invokeJavaMethod } from '../../src/engine/js-protocol.j
 import type { BridgeDeps } from '../../src/engine/js-protocol.js'
 import { createSourceSession, runScript } from '../../src/engine/js-sandbox.js'
 import { decodePngToArgb, javaDecode, javaEncode, normalizeCharset } from '../../src/engine/js-utils.js'
-import { parseRule } from '../../src/engine/parse.js'
+import { compileRulePlan } from '../../src/engine/compiler.js'
 import { JsSandboxError } from '../../src/engine/errors.js'
 import type { EvalContext, Facet, SegmentLoc } from '../../src/engine/types.js'
 import { pick } from '../support/fixture.js'
@@ -65,18 +65,18 @@ describe('A. cache 内存三别名 + randomUUID（协议表行）', () => {
 
 describe('B. 段尾点号剥离（`tag.li.!0:1:-1` 形态）', () => {
   it('!排除 切走后的尾点不再进选择器：mode/arg 干净、exclude 保留', () => {
-    const p = parseRule('class.pages@tag.ul@tag.li.!0:1:-1@tag.a@href')
+    const p = compileRulePlan('class.pages@tag.ul@tag.li.!0:1:-1@tag.a@href')
     const seg = pick(pick(p.branches, 0).segments, 2) as { kind: string; mode: string; arg: string; exclude: number[] }
     expect(seg).toMatchObject({ kind: 'default', mode: 'tag', arg: 'li' })
     expect(seg.exclude).toEqual([0, 1, -1])
   })
   it('无排除的裸尾点同样剥离：tag.li. → tag.li', () => {
-    const p = parseRule('tag.li.@text')
+    const p = compileRulePlan('tag.li.@text')
     const seg = pick(pick(p.branches, 0).segments, 0) as { mode: string; arg: string }
     expect(seg).toMatchObject({ mode: 'tag', arg: 'li' })
   })
   it('中段点不受影响（class.note.clearfix 语义不动）', () => {
-    const p = parseRule('class.note.clearfix@text')
+    const p = compileRulePlan('class.note.clearfix@text')
     const seg = pick(pick(p.branches, 0).segments, 0) as { mode: string; arg: string }
     expect(seg).toMatchObject({ mode: 'class', arg: 'note.clearfix' })
   })
@@ -292,9 +292,33 @@ describe('E-4. Packages.* 沙箱面（爱腐文密钥图解密链的载体）', 
     const e2 = await run('new Packages.android.webkit.WebView()').catch((x: unknown) => x)
     expect((e2 as Error).message).toMatch(/未知 Packages 包路径：android\.webkit\.WebView/)
   })
-  it('不支持的变换/仅解密 → 如实报错', async () => {
-    const e1 = await run('Packages.javax.crypto.Cipher.getInstance("DES/ECB/PKCS5Padding")').catch((x: unknown) => x)
+  it('不支持的变换 → 如实报错', async () => {
+    const e1 = await run('Packages.javax.crypto.Cipher.getInstance("RC4/ECB/NoPadding")').catch((x: unknown) => x)
     expect((e1 as Error).message).toMatch(/不支持的加密变换/)
+  })
+  it('Cipher.ENCRYPT_MODE / DECRYPT_MODE：AES 与 DES 加解密闭环', async () => {
+    const aesKey = Array.from(Buffer.from('0123456789abcdef', 'utf8'))
+    const desKey = Array.from(Buffer.from('12345678', 'utf8'))
+    const r = await run(`
+      var C = Packages.javax.crypto.Cipher;
+      var S = Packages.javax.crypto.spec.SecretKeySpec;
+      var I = Packages.javax.crypto.spec.IvParameterSpec;
+      var aesEnc = C.getInstance("AES/CBC/PKCS5Padding");
+      aesEnc.init(C.ENCRYPT_MODE, new S(${JSON.stringify(aesKey)}, "AES"), new I(${JSON.stringify(aesKey)}));
+      var enc1 = aesEnc.doFinal(java.strToBytes("你好AES"));
+      var aesDec = C.getInstance("AES/CBC/PKCS5Padding");
+      aesDec.init(C.DECRYPT_MODE, new S(${JSON.stringify(aesKey)}, "AES"), new I(${JSON.stringify(aesKey)}));
+      var dec1 = java.bytesToStr(aesDec.doFinal(enc1));
+
+      var desEnc = C.getInstance("DES/ECB/PKCS5Padding");
+      desEnc.init(C.ENCRYPT_MODE, new S(${JSON.stringify(desKey)}, "DES"));
+      var enc2 = desEnc.doFinal(java.strToBytes("hiDES"));
+      var desDec = C.getInstance("DES/ECB/PKCS5Padding");
+      desDec.init(C.DECRYPT_MODE, new S(${JSON.stringify(desKey)}, "DES"));
+      var dec2 = java.bytesToStr(desDec.doFinal(enc2));
+      dec1 + "|" + dec2
+    `)
+    expect(String((r.value as { text?: string }).text)).toBe('你好AES|hiDES')
   })
   it('HmacSHA256：与 Node crypto 同值', async () => {
     const expectMac = Array.from(crypto.createHmac('sha256', Buffer.from([1, 2, 3])).update(Buffer.from([4, 5])).digest())
@@ -344,5 +368,26 @@ describe('E-4. Packages.* 沙箱面（爱腐文密钥图解密链的载体）', 
       JSON.stringify({ w: bm.getWidth(), h: bm.getHeight(), r0: (bm.getPixel(0,0) >> 16) & 0xFF, oob: bm.getPixel(9,9) })
     `)
     expect(JSON.parse(String((r.value as { text?: string }).text))).toEqual({ w: 2, h: 1, r0: 0xab, oob: 0 })
+  })
+  it('Packages.android.util.Base64 挂载常量标志并支持字节/字符串双形态 encodeToString / encode', async () => {
+    const rawBytes = [0xfb, 0xff, 0xbf]
+    const expectedUrlSafeNoPad = Buffer.from(rawBytes).toString('base64url')
+    const r = await run(`
+      var B = Packages.android.util.Base64;
+      JSON.stringify({
+        flags: [B.DEFAULT, B.NO_PADDING, B.NO_WRAP, B.CRLF, B.URL_SAFE, B.NO_CLOSE],
+        bytesOut: B.encodeToString(${JSON.stringify(rawBytes)}, B.URL_SAFE | B.NO_PADDING),
+        strOut: B.encodeToString('a', B.DEFAULT),
+        encBytes: java.bytesToStr(B.encode(${JSON.stringify(rawBytes)}, B.URL_SAFE | B.NO_PADDING)),
+        encStr: java.bytesToStr(B.encode('a', B.NO_PADDING)),
+      })
+    `)
+    expect(JSON.parse(String((r.value as { text?: string }).text))).toEqual({
+      flags: [0, 1, 2, 4, 8, 16],
+      bytesOut: expectedUrlSafeNoPad,
+      strOut: 'YQ==',
+      encBytes: expectedUrlSafeNoPad,
+      encStr: 'YQ',
+    })
   })
 })

@@ -8,6 +8,8 @@ describe('isJsonRule', () => {
     expect(isJsonRule('data[*]', { html: '[1,2]' })).toBe(true)
     expect(isJsonRule('$.data', { html: '<div/>' })).toBe(true)
     expect(isJsonRule('$[0]', { html: '<div/>' })).toBe(true)
+    expect(isJsonRule('.[?(@.bookName)]||.[?(@.title)]', { html: '<div/>' })).toBe(true)
+    expect(isJsonRule('$..[?(@.novelName)]', { html: '<div/>' })).toBe(true)
   })
 
   it('显式段前缀 / 模板 / 链段 / URL → false（前缀归 parse.classifySegment）', () => {

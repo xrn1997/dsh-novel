@@ -1,5 +1,5 @@
 import { createStore } from '../app/store.js'
-import type { SourcePublic } from '../../shared/wire.js'
+import type { SourcePublic, SourceStatus } from '../../shared/wire.js'
 
 /** 源列表过滤：名称/地址/分组子串命中（大小写不敏感）；空 query 原样返回。大库没有过滤无法用。 */
 export function filterSources(sources: SourcePublic[], query: string): SourcePublic[] {
@@ -11,9 +11,10 @@ export function filterSources(sources: SourcePublic[], query: string): SourcePub
     || s.groups.some((g) => g.toLowerCase().includes(q)))
 }
 
-/** 状态下拉过滤：六维单选，与文本过滤交集。读数归列表头**状态带**，下拉不带计数；
- *  'disabled' 维是 enabled 布尔、'ai' 维是 AI 标记，两者与 status 正交。 */
-export type StatusFilter = 'all' | 'verified' | 'broken' | 'unverified' | 'disabled' | 'ai'
+/** 状态下拉过滤：八维单选，与文本过滤交集。读数归列表头**状态带**，下拉不带计数；
+ *  状态维由 `SourceStatus` 派生（五态全集，加一态不落下拉），'disabled' 维是 enabled 布尔、
+ *  'ai' 维是 AI 标记，两者与 status 正交。 */
+export type StatusFilter = 'all' | SourceStatus | 'disabled' | 'ai'
 
 export function filterByStatus(sources: SourcePublic[], filter: StatusFilter): SourcePublic[] {
   if (filter === 'all') return sources

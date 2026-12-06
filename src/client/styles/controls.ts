@@ -59,6 +59,8 @@ select.novel-input option, select.novel-input optgroup {
 .novel-badge[data-status="verified"] { color: var(--novel-status-verified); }
 .novel-badge[data-status="broken"] { color: var(--novel-status-broken); }
 .novel-badge[data-status="unverified"] { color: var(--novel-status-unverified); }
+.novel-badge[data-status="review"] { color: var(--novel-status-review); }
+.novel-badge[data-status="probing"] { color: var(--novel-status-probing); }
 .novel-badge-pill {
   display: inline-block; padding: 0 var(--novel-sp-2); border-radius: var(--novel-r-xs);
   margin-right: var(--novel-sp-3);

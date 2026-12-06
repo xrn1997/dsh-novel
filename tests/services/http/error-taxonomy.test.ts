@@ -22,7 +22,7 @@ const L = { facet: 'toc' as const, segmentIndex: 0, segmentRaw: 'r' }
 
 const RUNNING_JOB: JobState = {
   id: 'j', kind: 'import', phase: 'running', total: 0, done: 0,
-  counts: { ok: 0, failed: 0, dupSkipped: 0, replaced: 0 },
+  counts: { ok: 0, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
   issues: [], fileErrors: [], startedAt: 0,
 }
 

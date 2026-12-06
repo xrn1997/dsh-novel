@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import type { NovelSource, SourceAuth, SourceStatus } from '../types.js'
+import type { NovelSource, ProbeReview, SourceAuth, SourceStatus } from '../types.js'
 import type { NormalizeResult } from './normalize.js'
 import { rehydrateStoredSource } from './normalize.js'
 import { createDebouncedWriter, PERSIST_WINDOW_MS, readJson } from '../cache/storage.js'
@@ -19,7 +19,8 @@ export interface SourceEdit {
   replace(id: string, result: NormalizeResult): NovelSource
   remove(id: string): boolean
   removeAll(ids: string[]): number
-  setStatus(id: string, status: SourceStatus, detail?: string, probedAt?: number): boolean
+  /** `review` 第 5 参：`undefined` 不动旧排期、`null` 删除、对象写入（判定落定清排期的唯一入口） */
+  setStatus(id: string, status: SourceStatus, detail?: string, probedAt?: number, review?: ProbeReview | null): boolean
   setEnabled(id: string, enabled: boolean): boolean
   setAiSearch(id: string, aiSearch: boolean): boolean
   setAuth(id: string, auth: SourceAuth | undefined): boolean
@@ -85,7 +86,7 @@ export class SourceRegistry {
       replace: (id, r) => this.replace(id, r),
       remove: (id) => this.remove(id),
       removeAll: (ids) => this.removeAll(ids),
-      setStatus: (id, s, d, p) => this.setStatus(id, s, d, p),
+      setStatus: (id, s, d, p, r) => this.setStatus(id, s, d, p, r),
       setEnabled: (id, e) => this.setEnabled(id, e),
       setAiSearch: (id, e) => this.setAiSearch(id, e),
       setAuth: (id, a) => this.setAuth(id, a),
@@ -97,7 +98,10 @@ export class SourceRegistry {
   static async load(dir: string): Promise<SourceRegistry> {
     const sources = await readJson<NovelSource[]>(path.join(dir, 'sources.json'), [])
     let changed = false
-    for (const s of sources) if (rehydrateStoredSource(s)) changed = true
+    for (const s of sources) {
+      if (rehydrateStoredSource(s)) changed = true
+      if (normalizeStoredProbe(s)) changed = true
+    }
     const reg = new SourceRegistry(dir, sources)
     if (changed) {
       await reg.scheduleWrite()   // flush 只处理挂起写；迁移后的内存必须先 schedule 成待写
@@ -210,8 +214,9 @@ export class SourceRegistry {
     const i = this.sources.findIndex((s) => s.id === id)
     if (i < 0) throw new Error(`replace: 源不存在 ${id}`)
     const prev = this.sources[i]
+    const importedAt = Math.max(Date.now(), (prev?.importedAt ?? 0) + 1)
     const src: NovelSource = {
-      id, status: 'unverified', importedAt: Date.now(), aiSearch: prev?.aiSearch ?? false, ...result.source,
+      id, status: 'unverified', importedAt, aiSearch: prev?.aiSearch ?? false, ...result.source,
     }
     this.sources[i] = src
     return src
@@ -235,13 +240,16 @@ export class SourceRegistry {
     return before - this.sources.length
   }
 
-  /** 更新探针状态；probedAt 缺省取当前时间。返回是否找到。detail 缺省时清空旧 statusDetail——verified 不许残留上次 broken 的原因。 */
-  private setStatus(id: string, status: SourceStatus, detail?: string, probedAt?: number): boolean {
+  /** 更新探针状态；probedAt 缺省取当前时间。返回是否找到。detail 缺省时清空旧 statusDetail——verified 不许残留上次 broken 的原因。
+   *  `review` 是复核排期：`undefined` 不动旧值（「不写」）、`null` 删除（判定落定即清排期）、对象写入。 */
+  private setStatus(id: string, status: SourceStatus, detail?: string, probedAt?: number, review?: ProbeReview | null): boolean {
     const s = this.get(id)
     if (!s) return false
     s.status = status
     if (detail !== undefined) s.statusDetail = detail
     else delete s.statusDetail
+    if (review === null) delete s.probeReview
+    else if (review !== undefined) s.probeReview = review
     s.lastProbedAt = probedAt ?? Date.now()
     return true
   }
@@ -270,4 +278,19 @@ export class SourceRegistry {
     else s.auth = auth
     return true
   }
+}
+
+/**
+ * 加载期归一：盘上的 `probing` 只可能是上次进程在探针中退出留下的瞬态（`probing` 会落盘，崩溃后按原样读回）。
+ * 它不是站点结论，但也不能静默丢——归一为 `review` 并把 `nextAt` 置 0（立即排期复核），原因写进 detail。
+ * **保留旧 `attempts`**：崩溃不重置已用复核轮数（否则崩溃一次就能把两轮上限清零）。
+ * 幂等：只有一个方向的改写，收敛后第二次 load 不再标脏。
+ */
+function normalizeStoredProbe(s: NovelSource): boolean {
+  if (s.status !== 'probing') return false
+  const attempts = s.probeReview?.attempts ?? 0
+  s.status = 'review'
+  s.probeReview = { attempts, nextAt: 0 }
+  s.statusDetail = '上次探针中断，待复核'
+  return true
 }

@@ -54,9 +54,9 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 
 词法与文法（零 IO）→ 求值 → 宿主层（沙箱 / 协议表 / 纯工具 / DOM）。层间流通的只有 `EngineValue` 五态（`engine/types.ts`）与**带段级定位的错误**（`engine/errors.ts`）。**面（`Facet`）不改变求值语义**，只进错误定位与 trace；**用途（`RuleUsage`）改变形状**，且是唯一允许改变形状的轴（`ADR-0007`）。
 
-链语义是单点：一条链只有一份 generator，两个驱动器对链本身零知识；js 段是唯一需要跨 `await` / 跨线程的段，所以它是唯一的 `yield` 点（`ADR-0005`）。服务层跑脚本只走 `js-sandbox.ts` 的 `runScript` 一扇门，入参**就是 `EvalContext`**；超时预算一个缺省主人（`DEFAULT_JS_BUDGET_MS`）+ 两条派生闸；用户正则另有独立预算（`ADR-0050`，`engine/regex-guard.ts`）。递归求值口的用途判据只有 `engine/sub-rule.ts` 的 `subRuleOf`（`ADR-0007`）。
+链语义是单点：一条链只有一份 generator，两个驱动器对链本身零知识；js 段是唯一需要跨 `await` / 跨线程的段，所以它是唯一的 `yield` 点（`ADR-0005`）。服务层跑脚本只走 `js-sandbox.ts` 的 `runScript` 一扇门，入参**就是 `EvalContext`**（逐字段抄一份，同一段脚本从这扇门进就会少能力）；超时预算一个缺省主人（`DEFAULT_JS_BUDGET_MS`）+ 两条派生闸（`ASYNC_GRACE_MS`、worker 内 RPC 死线）；用户正则另有独立预算（`ADR-0050`，单点 `engine/regex-guard.ts`）。递归求值口的用途判据只有 `engine/compiler.ts` 的 `subRuleOf` 一处（`ADR-0007`）。
 
-文法区域（`{{…}}` / `@put:{…}` / `<js>`）先于任何切分被整体剥离，判据只住 `engine/grammar.ts`；构词与解析同属一处，方言拼串走 round-trip 自校验。脚本可见面只有一张清单（本文 §4）。引擎能离线跑：网络、二进制、UA 全是注入函数，解析面普查因此能拿真入口跑全库规则串。
+文法区域（`{{…}}` / `@put:{…}` / `<js>`）先于任何切分被整体剥离，判据只住 `engine/grammar.ts`。构词与解析同属一处，方言拼串走 round-trip 自校验。脚本可见面只有一张清单（本文 §4）。引擎能离线跑：网络、二进制、UA 全是注入函数，解析面普查因此能拿真入口跑全库规则串。
 
 ## 3. 浏览器半：槽位贡献与可丢弃投影
 
@@ -79,31 +79,43 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 常驻约束（判据句的落笔处：取值规约、失败半径、兼容性事实单源、纯度门等；门清单同住） | 根 `AGENTS.md` 的「必须过的门」与「硬约束」 | 判据的实现符号（本表逐行给）、判据的论证与被否决方案（`docs/adr/`） |
 | 路由身份（method + path）/ 值形状 / body 形状 | `shared/wire.ts` 的 `ROUTES` / `paramOps` / `bodies` + `readBodies` / `queries`；参数路由的 `:id` 模板在 `api/routes.ts` 的 `PARAM_PATTERN_PATHS`（漂移由 `tests/api/routes.test.ts` 现形，`ADR-0051`） | 业务判据 |
 | 书目元数据字段集 | `shared/wire.ts` 的 `SHELF_META` + `pickShelfMeta` | 读取面投影（`sourceName` 刻意不进表）、数值位归一化（归 `Shelf`） |
-| 架位（书架上一条记录，凭 `bookKey` 认） | `services/local/shelf.ts` 的 `Shelf`；客户端算式 `client/search/search-view-model.ts` 的 `shelfSeats` / `isSeatLanded` / `newlyLandedSeats` / `addAllReceipt` | 逐源行怎么认（`rowId`）、元数据字段集（`SHELF_META`） |
-| 工具面书架投影 | `tools/shelf-item.ts` 的 `SHELF_ITEM_FIELDS` / `SHELF_ITEM_EXCLUDED` / `pickShelfItem` | 书目字段集、缺键投影（`tools/project.ts`） |
-| 工具声明（一工具一声明、一 action 一行） | `tools/tools.ts` 的 `buildTools` + `tools/render.ts` 的纯 render | 业务判据、缺键投影、书架字段集 |
-| 工具面搜索回执的三条派生（未答话源逐家点名 / 超上限说明 / AI 候选为 0 的指引） | `tools/search-value.ts` 的 `failedSources` / `truncationNotice` + `tools/render.ts` 的 `renderSearch` | 轮级计数（`shared/round-summary.ts`）、按书归并、相关性判据、披露三件套的组装 |
-| 加架动作（路径 + body + 成败形状） | `src/client/shelf/shelf-action.ts` 的 `addShelfSeat`（`ShelfSeatInput` / `ShelfAddOutcome`） | 回执位置与措辞（各视图）、加架排队（`search-landing.ts`）、落架账（`panel-shelf.ts`） |
-| 规则求值三段：整条规则模式 / 段识别与切分次序 / 空态裁决 | `engine/mode.ts` 的 `isJsonRule`；`engine/parse.ts` 的 `classifySegment`；`engine/select.ts` 的 `reducePicked` | 组合符语义（`combine.ts`）、服务层的值收口 |
+| 架位（书架上的一条记录，凭 `bookKey` 认） | `services/local/shelf.ts` 的 `Shelf`；客户端算式 `client/search/search-view-model.ts` 的 `shelfSeats` / `isSeatLanded` / `newlyLandedSeats` / `addAllReceipt` | 逐源行怎么认（那是 `rowId`）、元数据字段集（`SHELF_META`） |
+| 工具面书架投影（字段、schema、picker） | `tools/shelf-item.ts` 的 `SHELF_ITEM_FIELDS` / `SHELF_ITEM_EXCLUDED` / `pickShelfItem` | 书目字段集、缺键投影（`tools/project.ts`） |
+| 工具声明（一工具一声明、一 action 一行） | `tools/tools.ts` 的 `buildTools`（`shelfRows` / `sourceRows` 派生 enum 与描述）+ `tools/render.ts` 的纯 render | 业务判据、缺键投影、书架字段集 |
+| 工具暴露档（always / on-demand / off）与内嵌 skill 打标 | `tools/exposure.ts` 的 `NOVEL_TOOL_SKILL` / `installExposure` / `headerDeclaresNovelTools` + `config.ts` 的 `AGENT_TOOLS_MODES` / `agentTools`；注册形状 `tools/tools.ts` 的 `registerTools` | 工具声明与 render、skills 服务本身、工具执行（`ADR-0144`） |
+| 工具面搜索回执的三条派生（未答话源逐家点名 / 超上限说明 / AI 候选为 0 的配置指引） | `tools/search-value.ts` 的 `failedSources` / `truncationNotice` + `tools/render.ts` 的 `renderSearch` | 轮级计数与分区（`shared/round-summary.ts`）、按书归并、相关性判据、AI 候选数（`services/reading/reading.ts`）、披露三件套的组装（`dshnovel_search` execute） |
+| 加架动作（路径 + body + 成败形状） | `src/client/shelf/shelf-action.ts` 的 `addShelfSeat`（`ShelfSeatInput` / `ShelfAddOutcome`；路径与 body 由 `paramOps.shelfPut.path` + `bodies.shelfAdd` 给） | 回执位置与措辞（各视图；阅读器的成败泳道归 `client/reader/reader-scene.ts`，`ADR-0045`）、加架排队（`client/search/search-landing.ts`）、落架账（`client/shelf/panel-shelf.ts`）、架位真相与字段集 |
+| 规则编译、OOP 求值分发与三段识别（整条规则模式 / 段识别与切分次序 / 空态裁决） | `engine/compiler.ts` 的 `RuleCompiler`；`engine/evaluator.ts` 的 `RuleEvaluator` / `EvaluationSession` / `SegmentRegistry`（兼容门面 `engine/evaluate.ts`）；`engine/mode.ts` 的 `isJsonRule`；`engine/rule/semantic.ts` 的 `classifySegment`；`engine/select.ts` 的 `reducePicked` / `applyExclude`（排除条目含区间，`ExcludeSpec` 形状在 `engine/types.ts`） | 组合符语义（`engine/combine.ts`）、服务层的值收口 |
+| JSONPath 子集与过滤器编译求值 | `engine/jsonpath.ts` 的 `JsonPathEngine` / `JsonPathParser` / `FilterParser` / `JsonPathEvaluator` | 正则死线实现（`engine/regex-guard.ts`）、服务层值收口 |
+| 对称加解密、繁简转换与沙箱脚本预编译 / Rhino 重写 | `engine/crypto.ts` 的 `SymmetricCryptoEngine`；`engine/chinese-convert.ts` 的 `ChineseConverter` / `defaultChineseConverter`；`engine/js-compiler.ts` 的 `ScriptCompiler` / `rewriteRhinoParamShadowLet`；执行通道 `engine/js-sandbox.ts` 的 `SandboxExecutor` | 密钥存储策略、协议表挂载（`engine/js-protocol.ts`）、包阴影面（`engine/host-surface-pkg.ts`） |
 | 规则文法（构词 + 解析 + 区域） | `engine/grammar.ts` | 求值 |
-| 判定用的子树文本（含脚本 / 样式文本、不含注释） | `engine/dom.ts` 的 `rawTextOf`（消费点 `select.ts` 的 `textOf` / `extract` 与 `xpath.ts` 的谓词文本） | 正文产出文本（`nodeText`）、直系文本（`directText`） |
+| 片级尾（`##` 尾之后的 JS 区成片、逐片求值） | `engine/grammar.ts` 的 `splitRulePieces`（片边界切分）+ `engine/evaluator.ts` 的 `RuleEvaluator`（逐片求值循环：`ruleGen` / `extendedGen`） | 片内段 kind 判定（`engine/rule/semantic.ts`）、组合符语义（`engine/combine.ts`）、compat 解析期拒收 |
+| 规则段切分的词素单点（段界排除、索引后缀、隐式 CSS 判据、尾配对） | `engine/rule-lexeme.ts` 的 `splitExclude` / `splitBracketSuffix` / `splitIndexSuffix` / `parseIndexSuffix` / `isImplicitCss` / `isCssWordChain` / `pairTailSlices` | 段 kind 判定（`engine/rule/semantic.ts` 的 `analyze`）、选择器求值（`engine/select.ts`） |
+| 规则前端分词与语法（受保护区原子性、无损 CST、段界错误恢复） | `engine/rule/lexer.ts` 的 `lex` / `Token` / `LexMode`；`engine/rule/parser.ts` 的 `parseCst` / `CstNode` | 组合符语义（`engine/combine.ts`）、规则文法的区界与拼串（`engine/grammar.ts`）、求值 |
+| 规则 IR v1 与 Plan（`RuleIR` / `BranchIR` / `SegmentIR` 的镜像与反向投影） | `engine/rule/ir.ts` 的 `RuleIR` / `BranchIR` / `SegmentIR` / `irOfParsed` / `wholeSpan`；`engine/rule/lowering.ts` 的 `lower` | 段 kind 判定（`engine/rule/semantic.ts`）、组合符语义（`engine/combine.ts`）、求值 |
+| 规则语义判定与诊断 code 名册（模式/段判定收单点、severity 与失败半径三档） | `engine/rule/semantic.ts` 的 `analyze` / `HEURISTIC_SYMBOLS`；`engine/rule/diagnostics.ts` 的 `DIAG_CODES` | 失败半径的执行（`services/bridge.ts` 的投影与条目隔离）、求值、错误 → HTTP |
+| 规则双模式打印（无损回写 / 规范打印） | `engine/rule/printer.ts` 的 `printLossless` / `printCanonical` | AST/IR 形状（`engine/rule/ir.ts`）、求值 |
+| 编译缓存键与唯一编译入口、用途与 put-only 判据 | `engine/compiler.ts` 的 `compileRulePlan` / `RuleCompiler`（`RULE_VERSION` 与共享键的用途 / 模式 / 方言 / 版本四维）/ `compileExtendedRule` / `subRuleOf` / `usageOfChain` / `isPutOnlyRule` | Plan 字段语义（`engine/rule/lowering.ts`）、求值分发（`engine/evaluator.ts`） |
+| extended 组合符前端（opt-in 的 `||`/`&&` 嵌套、优先级与规范打印） | `engine/rule/extended.ts` 的 `parseExtended` / `lowerExtended` / `printExtended` / `COMBINE_PRECEDENCE`；独立入口 `engine/compiler.ts` 的 `compileExtendedRule` | compat 的解析与拒收（`engine/compiler.ts` 的 `compileRulePlan`）、产品路径接线与缓存（刻意不接）、求值树（`engine/evaluator.ts` 的 `evaluateExtended`） |
+| 判定用的子树文本（含脚本/样式文本、不含注释） | `engine/dom.ts` 的 `rawTextOf`（消费点：`select.ts` 的 `textOf` / `extract` 与 `xpath.ts` 的谓词文本） | 正文产出文本（`nodeText`）、直系文本（`directText`） |
+| 取值终端（html 外层且剥脚本样式 / all 外层 / 整组无分隔符单串） | 提取在 `engine/select.ts` 的 `isValueTerminal` / `extract` / `outerHtmlWithoutScriptStyle`；整组多元素收口在 `engine/evaluator.ts` 的 `joinHtmlAllTail` | 正文可见文本转换（`services/reading/content.ts` 的 `contentToText`）、css-select 选择语义 |
 | 组合符形状与驱动长度 | `engine/combine.ts`（读 `usage`） | 链衔接 |
-| 子规则求值用途（`java.getString*` / 模板 `{{…}}` / `@put` 的 value / list 判据） | `engine/sub-rule.ts` 的 `subRuleOf`；入口 `engine/evaluate.ts` 的 `evaluateRef` / `interpolateTemplate` 与 `engine/js-protocol.ts` 的 `evalRule` | 主链用途（`classifyDefault` / `ParsedRule.usage`）、组合符语义 |
+| 子规则求值用途（`java.getString*` / 模板 `{{…}}` / `@put` 的 value/list 判据） | `engine/compiler.ts` 的 `subRuleOf`（`SubRule`；取值终端判据 `engine/select.ts` 的 `isValueTerminal`）；入口 `engine/evaluator.ts` 的 `EvaluationSession` / `interpolateTemplate` / `engine/js-protocol.ts` 的 `evalRule` | 主链用途（`engine/rule/semantic.ts` 的 `classifyDefault` / `ParsedRule.usage`）、组合符语义 |
 | 行模板的判定与绑定 | `engine/regex-row.ts`（同一份文法的两面） | 模板字面段 |
-| 用户正则的死线求值 | `engine/regex-guard.ts` 的 `deadlineFor` 与五条 `vm.Script`（`ADR-0050`） | 规则语法解析、错误落成哪条带定位的错误、js 沙箱预算（`config.ts` 的 `jsTimeoutMs`） |
+| 用户正则的**构造与归一化**（版首 Java 行内标志并入 flags）以及死线求值 | `engine/regex-guard.ts` 的 `compileUserRegex` / `normalizeUserRegex` / `INLINE_FLAG_RE` 与 `deadlineFor`、五条 `vm.Script`（死线裁决 `ADR-0050`） | 书源/订阅侧各用户正则的**消费语义**（`##` 替换尾、AllInOne、CSS 文本与属性正则、JSONPath 过滤器、`bookUrlPattern`、TTS `contentType`）、规则语法解析、超时落成哪条带定位的错误（各调用点转 `RuleEvalError`，见 `engine/errors.ts` 的 `RegexDeadlineError` 归属）、js 沙箱那条预算（`config.ts` 的 `jsTimeoutMs`） |
 | `EngineValue → 单串` | `engine/js-utils.ts` 的 `engineValueToString` | 业务字段语义 |
-| 宿主方法面与两条影子面（元素 `__elem.*` / 包 `__pkg.*`） | `engine/js-protocol.ts` 的协议表（`ADR-0004` / `ADR-0005`）；`engine/host-surface-elem.ts` 的 `ELEM_OPS`；`engine/host-surface-pkg.ts` 的 `PKG_OPS` | 真实网络；协议表与影子面的次序 |
-| 脚本可见面（`EvalContext` 字段 → init 键 → 全局名 / excluded） | `engine/script-surface.ts` 的 `SCRIPT_FIELDS` / `scriptInitOf` / `scriptGlobals` | `result` / `mounts` 等求值期字段、book / chapter / source 的自定义物化 |
-| 引擎进程内缓存上限与 `__host` 描述符 | `engine/stores.ts` 的 `createFileStore`；`engine/host-object.ts` 的 `ResponseHost` | 按源隔离的状态四表、jsLib URL 缓存 |
-| 选项语义（模板 → 请求计划）与出站（超时 / 代理 / 解码 / 状态） | `services/http/request.ts` 的 `assembleRequest` + `fetchInitOf`；`services/http/fetcher.ts` | 网络与解码细节、缓存与业务 |
-| 源请求执行（动态头 / 限速 / webview / loginCheck / cookie 桥；只按计划选 charset） | `services/sources/source-request.ts` 的 `createSourceRequest` / `SourceRequest`；`login-check.ts` 的 `applyLoginCheck` | 模板解析、解码（`fetcher.ts` 的 `decodeBody`）、动态头求值、探针判据 |
-| 调用方取消（工具 / 任务的 `AbortSignal`） | `tools/tools.ts` 的 `ToolExec` / `checkAbort`；`fetcher.ts` 的 `FetchInit.signal`；`search-run.ts` 的 `SearchRunner.run` | 超时预算、任务停止与终态词汇（`ADR-0018`）、浏览器导航执行期中断 |
-| 源脚本求值（能力面装配 / 动态头 / 非递归与回退 / `book` 镜像；书源 fetcher 与活预算的配对） | `services/sources/source-request.ts` 的 `SourceRequest.evalFor`；`source-eval.ts` 的 `createSourceEval` / `resolveHeaders` / `bookMirrorOf` | 面枚举与 `EvalContext` 形状、抓取与限速、朗读引擎自己的 URL 求值（`tts-request.ts`） |
-| HTTP cookie jar（域 / 路径 / 过期 / Secure / 容量闸；跨源共享） | `services/http/cookies.ts` 的 `CookieJar`；Set-Cookie 吸收 / 回带归 `fetcher.ts` | 脚本侧按源 cookie 垫片、浏览器 cookie 桥；跨源共享裁决见 `ADR-0039` |
-| 源状态会话（脚本可见四张按源表；写只标脏，求值边界与卸载成批落盘） | `services/sources/source-session.ts` 的 `FileSourceSession`；接口 `engine/session.ts` 的 `SourceSession` | 页面缓存、登录态 `SourceAuth`；同步写例外见 `ADR-0013` |
-| 真浏览器运行时（启动 Edge / Chrome、上下文、超时、关闭）与源级限速 | `services/http/webview.ts` 的 `WebViewRuntime`；`rate-limit.ts` 的 `RateLimiter` | 限速与 cookie 桥、规则求值、出站时序 |
-| 书源失败回执（unknown → 码 + 完整 message；显示层按需截首行） | `services/sources/failure.ts` 的 `searchErrorCodeOf` / `failureMessageOf`；显示层 `shared/message.ts` 的 `firstLineOf` | 错误到 HTTP 的状态码与信封（`api/wire.ts`）、工具 render（保留全文） |
-| 探针 verdict → status 的写回（条目标据与搜索面同一份：空书名行不算命中） | `services/sources/probe.ts` 的 `probeSource` / `applyProbeResult`；门面 `reading.ts` 的 `probe`，两个投影面只翻 / 投影 | 探针关键词与取消、verdict → status 的算式、条目装配判据（`bridge.hitFieldsOf`） |
+| 宿主方法面与三条内部桥（元素 `__elem.*` / 包 `__pkg.*` / URL 选项钩子头表 `__hmap.*`） | `engine/js-protocol.ts` 的协议表（async 行另带 `bridge`；`ADR-0004` / `ADR-0005`）；`engine/host-surface-elem.ts` 的 `ELEM_OPS` / `elemHostOp` / `elemWrapperSource`；`engine/host-surface-pkg.ts` 的 `PKG_OPS` / `pkgHostOp` / `pkgWrapperSource`；`engine/js-sandbox.ts` 的 `HMAP_OPS` / `makeHostCall`（`materialize` 的 `liveHeaderMap` 镜像） | 真实网络；协议表与影子面的次序 |
+| 脚本可见面（`EvalContext` 字段 → init 键 → 全局名 / excluded；`java.url` / `java.headerMap` 是 URL 选项钩子的上下文条件绑定，走 excluded + `evalJs` 显式 init 键） | `engine/script-surface.ts` 的 `SCRIPT_FIELDS` / `scriptInitOf` / `scriptGlobals`（消费点 `js-sandbox.ts` 的 `initOf` 与 BOOTSTRAP） | `result` / `mounts` 等求值期字段、book/chapter/source 的自定义物化 |
+| 引擎进程内缓存上限与 `__host` 描述符 | `engine/stores.ts` 的 `createFileStore`（条数 + 单文件字节两道闸；消费点 `js-protocol.ts`）与 `createRuleVarStore` / `ruleScopeKeys` / `wireSessionVars`（四级作用域内存 LRU；消费点 `js-sandbox.ts` / `evaluator.ts` / `services/sources/source-session.ts`）；`engine/host-object.ts` 的 `ResponseHost`（`__host:'map'` 由 BOOTSTRAP 内部物化） | 按源隔离的持久化四表、jsLib URL 缓存、宿主函数直接过界 |
+| 选项语义（模板 → 请求计划）与出站（超时 / 代理 / 解码 / 状态） | `services/http/request.ts` 的 `assembleRequest` + `fetchInitOf`（含 `js` 键的解析与计划位）；`services/sources/source-request.ts` 的 `applyUrlOptionJs`（`js` 钩子的**执行**点，需要求值缝故不在 `assembleRequest`）；`services/http/fetcher.ts`（`@js` 复用同一出口） | 网络与解码细节、缓存与业务 |
+| 源请求执行（动态头 / URL 选项 `js` 钩子 / 限速 / webview / loginCheck / cookie 桥；只按计划选 charset） | `services/sources/source-request.ts` 的 `createSourceRequest` / `SourceRequest` / `applyUrlOptionJs`；loginCheck 判据归 `services/sources/login-check.ts` 的 `applyLoginCheck` | 模板解析、解码（`services/http/fetcher.ts` 的 `decodeBody`）、动态头求值（`resolveHeaders`）、探针判据 |
+| 调用方取消（工具/任务的 `AbortSignal`） | `src/tools/tools.ts` 的 `ToolExec` / `checkAbort`；`services/http/fetcher.ts` 的 `FetchInit.signal` 分支；`services/reading/search-run.ts` 的 `SearchRunner.run` 与 `services/reading/reading.ts` 的 `probe`；`source-request.ts` 的 `ReadFetchOptions` | 超时预算、任务停止与终态词汇（`shouldStop` / `HostTie`，`ADR-0018`）、浏览器导航执行期中断 |
+| 源脚本求值（能力面装配 / 动态头 / 非递归与回退 / `book` 镜像；书源 fetcher 与活预算的配对） | 配对唯一入口 `services/sources/source-request.ts` 的 `SourceRequest.evalFor`；能力面 `services/sources/source-eval.ts` 的 `createSourceEval` / `engineContextOf` / `resolveHeaders` / `bookMirrorOf`；测试工厂形状 `services/sources/search-template.ts` 的 `ScriptEvalFactory` | 面枚举与 `EvalContext` 形状、抓取与限速、逐面身份字段与 `chapter` 形状（调用方）、朗读引擎自己的 URL 求值（`services/tts/tts-request.ts`，不是书源） |
+| HTTP cookie jar（域/路径/过期/Secure/容量闸；跨源共享） | `services/http/cookies.ts` 的 `CookieJar`；Set-Cookie 吸收/回带归 `services/http/fetcher.ts` | 脚本侧按源 cookie 垫片、浏览器 cookie 桥；跨源共享裁决见 `ADR-0039` |
+| 源状态会话（脚本可见四张按源表；写只标脏，求值边界与卸载成批落盘；删源当场落盘且此后在途句柄不再写回） | `services/sources/source-session.ts` 的 `FileSourceSession`（`forget` / `flush`）；接口 `engine/session.ts` 的 `SourceSession` | 页面缓存、登录态 `SourceAuth`；同步写例外见 `ADR-0013` |
+| 真浏览器运行时（启动 Edge/Chrome、上下文、超时、关闭）与源级限速 | `services/http/webview.ts` 的 `WebViewRuntime`；`services/http/rate-limit.ts` 的 `parseConcurrentRate` / `RateLimiter` | 限速与 cookie 桥、规则求值、出站时序与按源装配 |
+| 书源失败回执（unknown → 码 + 完整 message；显示层按需截首行） | `services/sources/failure.ts` 的 `searchErrorCodeOf` / `failureMessageOf` / `failureReceiptOf`；显示层 `shared/message.ts` 的 `firstLineOf`（客户端搜索结果、书城失败行、错误横幅） | 错误到 HTTP 的状态码与信封（`api/wire.ts`）、各面的重试与 verdict、工具 render（保留全文） |
+| 探针 verdict → status 的写回（五态；网络类进待复核、规则类才 `broken`、已 `verified` 保留结论；复核退避 10 分钟 / 60 分钟、两轮上限后停排期；`probeReview` 随 `sources.json` 落盘） | `services/sources/probe.ts` 的 `probeSource` / `beginProbe` / `abortProbe` / `reviewDueOf` / `applyProbeResult`（list 形态交 `services/bridge.ts` 的 `hitsOfContexts`；info 形态交 `detailFieldsOf`）；门面 `services/reading/reading.ts` 的 `probe` 交 `ProbeOutcome`，两个投影面只翻/投影——`api/dispatch.ts` 写 `result`、`tools/tools.ts` 投影 `status` | 探针关键词与取消、verdict→status 的算式（不在投影面第二遍）、条目装配判据（`bridge.hitFieldsOf`） |
 | 一次搜索请求的完整语义（含嗅探） | `services/sources/search-face.ts` | 聚合与游标 |
 | 读一页条目（模板 + 变量 + 列表规则 → 条目上下文；搜索面与发现面共用） | `services/sources/list-page.ts` 的 `readListPage` | 模板来源与规则缺失判据、抓取执行、逐条装配（`hitsOfContexts`） |
 | `searchUrl` 的 JS 形态模板（`@js:` / `<js>`）求值 | `services/sources/search-template.ts` 的 `resolveSearchTemplate` | 一次搜索的编排与嗅探、URL 模板通用组装 |
@@ -197,12 +209,14 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 
 ## 5. seam：可测性怎么落
 
-- **纯函数面**直接单测，不造宿主替身：`parseRule`、`reducePicked`、`evalCss`、`evalXPath`、`evalJsonPath`、`applyReplaces`、`interpolateUrl`、`appendTail`、`bindRegexRow`、`engineValueToString`，以及客户端的 `source-list-view` / `shelf-view-model` / `city-view-model` / `city-entry` / `search-view-model` / `source-inbox` / `reader-load` / `progress`。
-- **规则字段表的完备性**由 `tests/services/sources/rule-fields.test.ts` 守：`satisfies` 抓漏键，运行时断言抓重复 / 多余行；派生读口的期望值在测试侧独立写死，另钉「实现派生 == 钉住字面」。
-- **注入垫片**是测试进出的口子（不是换模块替身）：引擎侧 `EvalContext` 的 fetch 族 / `evaluateRef` / `subEval` / `SourceSession` / 超时预算；服务侧 fetcher 与注入的时钟 / 目录；客户端按读者分的依赖束 + `ReaderPort` + `ReaderBindingHost`。
-- **两条求值路必须同口径**（主线程与 worker），由按 fetch 计数自证的跨路钉子守（`ADR-0005`）；客户端用**假 adapter 驱动真实组件**，服务端路由测试用真 HTTP server。
-- **门的分工别混**：解析面普查管「能不能解析」，重探只证搜索面，正文审计是报告不设通过率，compat 回放的分母是 fixture，真浏览器门只跑本机与本地书。各自承诺住 `docs/development.md` 的「门（自动）」，不在这里复述。
-- **回放数据住自己的家**：`tests/replay/fixtures` 与 `tests/replay/sources` 喂离线回放集（默认被 `vitest.config.ts` exclude）；兼容判据不冻结外部格式快照（`ADR-0099`）。
+- **纯函数面**直接单测，不造宿主替身：`compileRulePlan`、`reducePicked`、`evalCss`、`evalXPath`、`evalJsonPath`、`applyReplaces`、`interpolateUrl`、`appendTail`、`bindRegexRow`、`engineValueToString`，以及客户端的 `source-list-view` / `shelf-view-model` / `city-view-model` / `city-entry` / `search-view-model` / `source-inbox` / `reader-load` / `progress`。
+- **规则字段表的完备性**由 `tests/services/sources/rule-fields.test.ts` 守：`satisfies` 抓漏键，运行时断言抓重复/多余行；两方言通用容器映射与隐式终端清单由同一批行派生；落位列是「进不进平铺循环」的唯一事实（`RULE_FIELDS` 与 `SPECIAL` 互为补集），展平入口按同一批表行现派生容器全集。派生读口的期望值在测试侧独立写死，另钉「实现派生 == 钉住字面」。
+- **其余各自的门**：轮级派生预算值（`tests/client/search/search-view-model.test.ts`）、源求值缝的账（`tests/services/sources/source-eval.test.ts`）、搜索落架排队（`tests/client/search/search-landing.test.tsx`）、面板书架投影（`tests/client/shelf/panel-shelf.test.ts`）、阅读器几何与视口顶（`tests/client/reader/reader-geometry.test.ts` / `viewport-top.test.ts`）、绑定拍点（`tests/client/reader/reader-binding.test.ts`）、工具 render（`tests/tools/render.test.ts`）、阅读场景交互律（`tests/client/reader/reader-scene.test.ts`）。
+- **注入垫片**是测试进出的口子（不是换模块替身）：引擎侧 `EvalContext` 的 fetch 族 / `evaluateRef` / `subEval` / `SourceSession` / 超时预算；服务侧 fetcher 与注入的时钟/目录；在线阅读管线用假 `SourceRequest` 驱动；客户端按读者分的依赖束 + `ReaderPort` + `ReaderBindingHost`，浏览器位置用例走仓内最小宿主壳。
+- **两条求值路必须同口径**（主线程与 worker），由按 fetch 计数自证的跨路钉子守（`ADR-0005`）。
+- 客户端的测试手法是**假 adapter 驱动真实组件**，不是渲染快照；服务端路由测试用真 HTTP server 承载。
+- **门的分工别混**：解析面普查管「能不能解析」，重探只证搜索面，正文审计是报告不设通过率，compat 回放的分母是 fixture，真浏览器门只跑本机与本地书，安装门控不起宿主。各自承诺写在 `docs/development.md` 的「门（自动）」，不在这里复述。
+- **回放数据住自己的家**：`tests/replay/fixtures` 与 `tests/replay/sources` 喂离线回放集（默认被 `vitest.config.ts` exclude；`sources` 是人工投放口，未脱敏的人类输入不进 `tests/`）。兼容判据不冻结外部格式快照（`ADR-0099`）。
 
 ## 6. 数据与生命周期
 
@@ -222,7 +236,7 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 书源导入 / 两方言展平 / 存量收敛 | 第 4 节的 `RULE_FIELD_SPECS`、`rehydrateStoredSource` 行；`ADR-0044`；`services/sources/normalize.ts`、`services/sources/rule-fields.ts` |
 | 请求组装 / 出站 / cookie / 限速 / webview | 第 4 节的 `assembleRequest`、`fetcher`、`CookieJar`、`RateLimiter` 行；`ADR-0015`、`ADR-0016`、`ADR-0039`；矩阵 `b-*` 行 |
 | wire / 路由 / 工具面 | 第 2 节；`ADR-0009`、`ADR-0019`；`shared/wire.ts` |
-| 工具声明 / render | 第 4 节的工具声明行与工具面搜索回执行；`tools/tools.ts`、`tools/render.ts`、`tools/search-value.ts`；`tests/tools/render.test.ts` |
+| 工具声明 / render / 暴露档 | 第 4 节的工具声明行、工具面搜索回执行与工具暴露档行；`ADR-0019`、`ADR-0144`；`tools/tools.ts`、`tools/render.ts`、`tools/search-value.ts`、`tools/exposure.ts`；`tests/tools/render.test.ts`、`tests/tools/exposure.test.ts` |
 | 书架 / 存储 / 缓存 / 本地书 | 第 6 节；`ADR-0010`、`ADR-0011`、`ADR-0012`、`ADR-0013`、`ADR-0014`；`services/local/shelf.ts`、`services/cache/storage.ts`、`services/cache/cache.ts`、`services/local/localbooks.ts` |
 | 书架读取面 / 落架账 / 筛选 | 第 4 节的面板期书架投影行；`ADR-0046`；`client/shelf/panel-shelf.ts`、`client/search/search-landing.ts` |
 | 聚合搜索 / 相关性 / 按书归并 | 第 4 节的 `search-face.ts`、`mergePartitioned`、`relevanceOf` 行；`ADR-0032`、`ADR-0033`；矩阵 `d-*` 行 |

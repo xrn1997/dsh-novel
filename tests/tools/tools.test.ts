@@ -155,7 +155,8 @@ describe('agent 工具六件套', () => {
     expect(none).toMatchObject({ books: [], searched: 0, eligible: 0 })
     expect(calls, '未标记 AI 搜索的源不该发请求').toBe(0)
     const say = renderOf(s, 'dshnovel_search', { keyword: '斗罗' }, none)
-    expect(say).toContain('本轮没有可搜的 AI 搜索源')
+    expect(say).toContain('本轮没有候选源')
+    expect(say).toContain('还没标记 AI 搜索源')
     // 标记后只跑这一家；显式 sourceIds 也只能在 AI 集合内收窄
     await s.setAiSearch(id, true)
     const marked = await run<SearchOut>(s, 'dshnovel_search', { keyword: '斗罗' })
@@ -165,7 +166,7 @@ describe('agent 工具六件套', () => {
     const stranger = await run<SearchOut>(s, 'dshnovel_search', { keyword: '斗罗', sourceIds: ['not-an-ai-source'] })
     expect(stranger).toMatchObject({ books: [], searched: 0, eligible: 0 })
     const emptyHint = renderOf(s, 'dshnovel_search', { keyword: '斗罗', sourceIds: ['not-an-ai-source'] }, stranger)
-    expect(emptyHint).toContain('sourceIds 只能收窄这个集合')
+    expect(emptyHint).toContain('sourceIds 收窄到空')
     // 显式空数组＝点名零家的收窄请求（ADR-0097 决定 3）：零请求零候选，不落回「搜全部已标记」
     const empty = await run<SearchOut>(s, 'dshnovel_search', { keyword: '斗罗', sourceIds: [] })
     expect(empty).toMatchObject({ books: [], searched: 0, eligible: 0 })

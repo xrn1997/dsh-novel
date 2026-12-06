@@ -12,6 +12,14 @@ export interface SourceAuth {
   expired?: boolean
 }
 
+/** 复核排期：**只由** `services/sources/probe.ts` 的 `applyProbeResult` 写，随 `sources.json` 落盘；
+ *  wire 不投影（客户端只消费五态与 statusDetail）。`attempts` 是已用轮数，`nextAt=null` 表示两轮用尽、
+ *  不再自动排期；**缺键 = 未排期**（旧库没有这一格，读侧按 `undefined` 处理，不写迁移脚本）。 */
+export interface ProbeReview {
+  attempts: number
+  nextAt: number | null
+}
+
 /** 书源 JSON 的驼峰字段 → 内部规则集；缺一律 null（「源没这条信息」≠「没解出来」）。搜索上下文与详情上下文分列——混用会把搜索
  *  条目规则套到详情页造垃圾标题；平铺方言无 ruleDetail* 时详情面回退共用字段。 */
 export interface NormalizedRules {
@@ -78,6 +86,8 @@ export interface NovelSource {
   type: SourceContentKind
   raw: unknown; rules: NormalizedRules; auth?: SourceAuth
   status: SourceStatus; statusDetail?: string
+  /** 复核退避排期（可选持久字段；不投影 wire）。只由 `probe.applyProbeResult` 写，加载期归一陈旧 `probing` 时补建。 */
+  probeReview?: ProbeReview
   importedAt: number; lastProbedAt?: number
 }
 

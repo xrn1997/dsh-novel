@@ -3,8 +3,8 @@ import { JobRunningError } from '../http/errors.js'
 import { SourceIntake } from './intake.js'
 import { HostTie, settleTerminal } from '../jobs/job-holder.js'
 import type { JobHost, JobOutcome } from '../jobs/job-holder.js'
-import { applyProbeResult } from '../sources/probe.js'
-import type { ProbeResult } from '../sources/probe.js'
+import { abortProbe, applyProbeResult, beginProbe, reviewDueOf } from '../sources/probe.js'
+import type { ProbeOutcome, ProbeResult } from '../sources/probe.js'
 import type { SourceRegistry } from '../sources/sources.js'
 import type { NovelSource } from '../types.js'
 
@@ -101,7 +101,7 @@ export class SourceJobs {
     const state: JobState = {
       id: (this.deps.uuid ?? randomUUID)(), kind, phase: 'running',
       total: 0, done: 0,
-      counts: { ok: 0, failed: 0, dupSkipped: 0, replaced: 0 },
+      counts: { ok: 0, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
       issues: [], fileErrors: [], startedAt: this.now(),
     }
     this.current = state
@@ -177,7 +177,10 @@ export class SourceJobs {
    */
   private async runBatchProbe(state: JobState, ids: string[]): Promise<void> {
     const valid: string[] = []
+    const seen = new Set<string>()
     for (const id of ids) {
+      if (seen.has(id)) continue
+      seen.add(id)
       if (this.deps.registry.get(id) === undefined) {
         this.issue(state, 'failed', id, '源不存在（已跳过）')
         this.note(state, `${id}：源不存在`)
@@ -200,27 +203,73 @@ export class SourceJobs {
           state.done++
           continue
         }
-        // 站点判据先记账，再写回状态：`applyProbeResult` 会把落盘失败如实抛（`ADR-0011` / `ADR-0013`），折进「这一家 broken」就是把磁盘侧事实记进
-        // 站点判据分母。这里把失败移交注册表（retainWriteFailure），收尾 flush 会如实抛，只补一条任务读数。
+        // 复核退避门：未到期（或已停排期）的 review 源跳过——不调 probe、不写状态、不计 failed，只留一条任务读数。
+        // 两档文案分开：未到时间 = 等下一轮；`nextAt=null` = 两轮用尽，需人工显式单源探针恢复。显式单源探针不看这条。
+        if (!reviewDueOf(s, this.now())) {
+          const halted = s.probeReview?.nextAt === null
+          const why = halted
+            ? '复核两轮未成，已停自动排期（用单源显式探针恢复）'
+            : '复核退避未到，本轮跳过'
+          this.issue(state, 'warning', s.name, why)
+          this.note(state, `${s.name}：${why}`)
+          state.counts.review++                            // 跳过那格也进 review 槽：本轮就没复核成
+          state.done++
+          continue
+        }
+        // 先在同步 recipe 里写 probing 并拿回上次结论快照：写回分档读的是**快照**（注册表里此时只剩 probing），
+        // 取消/抛错也靠它退回，不留瞬态。
+        const prev = await beginProbe(this.deps.registry, id)
+        let r: ProbeResult
         try {
-          const r = await this.deps.probe(s)
-          if (r.ok) { state.counts.ok++; this.note(state, `${s.name}：verified`) }
-          else {
-            state.counts.failed++
-            this.issue(state, 'failed', s.name, r.error?.message ?? '探针未通过')
-            this.note(state, `${s.name}：broken（${r.error?.code ?? 'Error'}）`)
-          }
-          try {
-            await applyProbeResult(this.deps.registry, id, r)
-          } catch (e) {
-            this.deps.registry.retainWriteFailure(e)
-            this.issue(state, 'warning', s.name, `探针结果落盘失败（${errCode(e)}）：状态还只在内存里，等收尾 flush 或下一次写重试`)
-          }
+          r = await this.deps.probe(s)
         } catch (e) {
+          // 半截探针不是站点结论：先回退上次结论（abortProbe 只撤自己这代的 probing），再按既有口径记这一家失败。
+          await abortProbe(this.deps.registry, id, prev)
           state.counts.failed++
           this.issue(state, 'failed', s.name, e instanceof Error ? e.message : String(e))
-          this.note(state, `${s.name}：broken（${errCode(e)}）`)
+          // 过程行说「回退到哪」而不是写死 broken：abort 已把状态退回上次结论，再写 broken 会与源状态矛盾。
+          this.note(state, `${s.name}：回退为 ${this.deps.registry.get(id)?.status ?? 'unverified'}（${errCode(e)}）`)
+          state.done++
+          continue
         }
+        // `applyProbeResult` 会把落盘失败如实抛（`ADR-0011` / `ADR-0013`）：这里把失败移交注册表（retainWriteFailure），
+        // 收尾 flush 会如实抛，只补一条任务读数——磁盘侧事实不进站点判据。
+        let outcome: ProbeOutcome | undefined
+        try {
+          outcome = await applyProbeResult(this.deps.registry, id, r, prev)
+        } catch (e) {
+          this.deps.registry.retainWriteFailure(e)
+          this.issue(state, 'warning', s.name, `探针结果落盘失败（${errCode(e)}）：状态还只在内存里，等收尾 flush 或下一次写重试`)
+        }
+        // 落定状态读取：写回成功读 outcome；「源已被替换」时 outcome.status=null（这一发不写状态），
+        // 跳过计数与状态类读数，只留一条任务 warning——旧 verdict 不属于新规则，不许冒充它的结论。
+        if (outcome?.skipped === 'source-replaced') {
+          this.issue(state, 'warning', s.name, '源已被替换（同址重导入），这一发探针不适用')
+          this.note(state, `${s.name}：源已被替换，跳过落定`)
+          state.done++
+          continue
+        }
+        // 写回失败从内存取（recipe 已落定、只是没落盘）。
+        const finalStatus = outcome?.status ?? this.deps.registry.get(id)?.status ?? 'unverified'
+        // 读数按**落定状态**分档：review 是「待复核」不是失败（failed 只给 broken）；verified 沿用结论同样不算失败。
+        if (r.ok) state.counts.ok++
+        else {
+          const code = r.error?.code ?? 'Error'
+          const message = r.error?.message ?? '探针未通过'
+          if (finalStatus === 'broken') {
+            state.counts.failed++
+            this.issue(state, 'failed', s.name, message)
+          } else if (finalStatus === 'review') {
+            state.counts.review++
+            this.issue(state, 'warning', s.name, `待复核（${code}）：${message}`)
+          } else if (finalStatus === 'verified') {
+            this.issue(state, 'warning', s.name, `沿用上次可用结论（网络类失败，${code}）：${message}`)
+          } else {
+            this.issue(state, 'warning', s.name, `探针未落定（${code}）：${message}`)
+          }
+        }
+        // 过程行按 outcome 的落定状态写；写回失败时 finalStatus 已从内存取到同一判定。
+        this.note(state, r.ok ? `${s.name}：${finalStatus}` : `${s.name}：${finalStatus}（${r.error?.code ?? 'Error'}）`)
         state.done++
       }
     }

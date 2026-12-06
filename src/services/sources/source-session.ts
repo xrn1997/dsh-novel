@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { SourceSession } from '../../engine/index.js'
+import { createRuleVarStore } from '../../engine/index.js'
+import type { RuleVarStore, SourceSession } from '../../engine/index.js'
 import { log } from '../http/log.js'
 import { backupPathOf, CorruptJsonError, tempPathOf } from '../cache/storage.js'
 
@@ -117,6 +118,8 @@ export class FileSourceSession implements SourceSession {
   private state: State
   private readonly file: string
   private readonly maps = new Map<string, PersistentMap>()
+  /** 进程内跨调用作用域表（chapter / book / ruleData）：不落盘 */
+  private readonly scoped: RuleVarStore = createRuleVarStore()
   /** 内存已变、盘未落：同一批脚本写入合并成一次同步写。 */
   private dirty = false
 
@@ -191,11 +194,20 @@ export class FileSourceSession implements SourceSession {
     return this.mapOf('cache', sourceKey, true)
   }
 
-  /** 删源时清掉该源的全部源级状态（键值表/单串槽/cache/cookie 垫片）。
+  ruleVars(scopeKey: string): Map<string, string> {
+    return this.scoped.ruleVars(scopeKey)
+  }
+
+  peekRuleVars(scopeKey: string): Map<string, string> | undefined {
+    return this.scoped.peekRuleVars(scopeKey)
+  }
+
+  /** 删源时清掉该源的全部源级状态（键值表/单串槽/cache/cookie 垫片/作用域缓存）。
    *  sourceKey 是脚本侧键（`baseUrl`），不是书源 id——调用方负责按 id 取 baseUrl。
    *  删完当场落盘（不押到下一次 flush），并把句柄从 `maps` 摘掉：此后那个 Map 的写入不再进账——
    *  已删源的状态不许靠一条晚到的写复活。 */
   forget(sourceKey: string): void {
+    this.scoped.forgetSource(sourceKey)
     let changed = false
     for (const bucket of BUCKETS) {
       if (this.state[bucket][sourceKey] !== undefined) {

@@ -1,7 +1,7 @@
 import type { Cheerio, CheerioAPI } from 'cheerio'
 import { hasChildren, isTag, isText } from 'domhandler'
 import type { AnyNode, Text } from 'domhandler'
-import type { EngineValue, Facet, IndexSpec, Segment, SegmentLoc } from './types.js'
+import type { EngineValue, ExcludeSpec, Facet, IndexSpec, Segment, SegmentLoc } from './types.js'
 import { RuleEvalError, UnsupportedRuleError } from './errors.js'
 import { attribOf, cleanText, isNodeValue, nodeText, rawTextOf, tagNameOf } from './dom.js'
 
@@ -21,6 +21,19 @@ export function isGetValueSegment(seg: DefaultSegment): boolean {
   return seg.arg === null && isValueTerminal(seg)
 }
 
+/** 方括号区间的**唯一落位实现**（取位与 `!` 排除共用）：闭区间 + 负数从尾数 + 端点越界钳边界；
+ *  step 缺省按方向自动（`[-1:0]` = 整表倒序）。取位和排除必须是同一个口径，否则同一串在两处给两种结果。 */
+function rangePositions(len: number, from: number, to: number, stepRaw?: number): number[] {
+  if (len === 0) return []
+  const norm = (v: number): number => (v < 0 ? len + v : v)
+  const start = Math.min(len - 1, Math.max(0, norm(from)))
+  const end = Math.min(len - 1, Math.max(0, norm(to)))
+  const step = stepRaw !== undefined && stepRaw !== 0 ? stepRaw : (start > end ? -1 : 1)
+  const out: number[] = []
+  for (let i = start; step > 0 ? i <= end : i >= end; i += step) out.push(i)
+  return out
+}
+
 /** 索引条目 → **位置**集合。null/all → 整个数组；index 第 n 个（负数从尾数）；multi 条目逐个展开、去重靠
  *  Set、**保持写入序**、越界静默丢弃；range 闭区间、step 缺省按方向自动。取位为空 → 'miss'（选择失败
  *  语义，不抛、也不回退全集）。 */
@@ -37,17 +50,8 @@ function positionsFor(len: number, index: IndexSpec): number[] {
       for (const spec of index.entries) for (const p of positionsFor(len, spec)) set.add(p)
       return [...set]
     }
-    case 'range': {
-      // 方括号区间：闭区间 + 负数从尾数 + 端点越界钳边界；step 缺省按方向自动（`[-1:0]` = 整表倒序）
-      if (len === 0) return []
-      const norm = (v: number): number => (v < 0 ? len + v : v)
-      const from = Math.min(len - 1, Math.max(0, norm(index.from)))
-      const to = Math.min(len - 1, Math.max(0, norm(index.to)))
-      const step = index.step !== undefined && index.step !== 0 ? index.step : (from > to ? -1 : 1)
-      const out: number[] = []
-      for (let i = from; step > 0 ? i <= to : i >= to; i += step) out.push(i)
-      return out
-    }
+    case 'range':
+      return rangePositions(len, index.from, index.to, index.step)
     default: {
       // 形态穷尽由编译器把住：新增 IndexSpec 形态而忘了落位 ⇒ 下面这行编译不过（不留「认不出就当空集合」
       // 的兜底——那正是「空结果冒充失败」）。
@@ -68,11 +72,19 @@ export function applyIndex<T>(arr: T[], index: IndexSpec | null): T[] | 'miss' {
   return out.length === 0 ? 'miss' : out
 }
 
-/** `!` 排除口径：从结果集去掉指定位置的元素（0 是第 1 个，-1 最后一个）；越界位置静默忽略——
+/** 排除条目 → 位置：**整数与区间都复用 `positionsFor` 单点**——整数按 index 口径（负数从尾数、越界静默忽略），
+ *  区间与取位同一个 range 口径（闭区间、负数从尾数、端点钳到边界、step 缺省按方向）。排除不是定位，但也不
+ *  另立第二套位置/区间语义。 */
+function positionsOfExclude(len: number, spec: ExcludeSpec): number[] {
+  return positionsFor(len, typeof spec === 'number' ? { kind: 'index', value: spec } : spec)
+}
+
+/** `!` 排除口径：从结果集去掉指定位置/区间的元素（0 是第 1 个，-1 最后一个）；整数越界位置静默忽略——
  *  排除语义是过滤，不是定位。 */
-export function applyExclude<T>(arr: T[], exclude: number[] | undefined): T[] {
+export function applyExclude<T>(arr: T[], exclude: ExcludeSpec[] | undefined): T[] {
   if (exclude === undefined || exclude.length === 0) return arr
-  const drop = new Set(exclude.map((v) => (v < 0 ? arr.length + v : v)))
+  const drop = new Set<number>()
+  for (const spec of exclude) for (const p of positionsOfExclude(arr.length, spec)) drop.add(p)
   return arr.filter((_, i) => !drop.has(i))
 }
 
@@ -85,7 +97,7 @@ export type PickedOutcome<T> =
  * 会让同一种取位在两段给两种结果）。三态皆「选择失败」，调用方按 reason 组 Miss detail；空 List 只属于取值段。
  */
 export function reducePicked<T>(
-  arr: T[], exclude: number[] | undefined, index: IndexSpec | null,
+  arr: T[], exclude: ExcludeSpec[] | undefined, index: IndexSpec | null,
 ): PickedOutcome<T> {
   if (arr.length === 0) return { ok: false, reason: 'zero' }
   const excluded = applyExclude(arr, exclude)
@@ -300,6 +312,8 @@ function getValue(
     texts.push(t)
   }
   if (texts.length === 0) return { kind: 'list', items: [] } // 取到空（合法零条目），区别于 Miss
+  // 多元素按条目给 List，**不在选择层拼**：`##` 替换尾对 List 逐条目应用，拼成整串再替换会让跨元素
+  // `.*` 从「逐条目首匹配」放大成「整串匹配」（整段正文被吃空）。拼接见 `evaluator.ts` 的 `finalizePiece`。
   const only = texts[0]
   if (only !== undefined && applied.length === 1 && arr.length === 1) return { kind: 'value', text: only }
   return { kind: 'list', items: texts }
@@ -332,6 +346,24 @@ function attrFallback($: CheerioAPI, el: AnyNode, name: string, fallbackSel?: st
   return ''
 }
 
+/** 元素（含自身）外层 HTML——`all` 的取值口；多元素在求值收口的替换之后按无分隔拼接（见 `finalizePiece`）。 */
+function outerHtmlOf($: CheerioAPI, el: AnyNode): string {
+  return $.html(el)
+}
+
+/** 外层 HTML 且**元素自身或后代 script/style 已除去**——在**克隆**上删，绝不就地改文档（一次求值共享同一棵树，
+ *  就地删会被多分支/多字段放大成事故）。元素自身就是 script/style 时整段为空（否则 `<script>@html`
+ *  会把脚本原文当正文交出去）。 */
+function outerHtmlWithoutScriptStyle($: CheerioAPI, el: AnyNode): string {
+  const cloned = $(el).clone()
+  // 自身是 script/style：没有可保留的外层（`.find` 只删后代，删不掉自己）
+  if (cloned.is('script,style')) return ''
+  cloned.find('script').remove()
+  cloned.find('style').remove()
+  const node = cloned.get(0)
+  return node === undefined ? '' : outerHtmlOf($, node)
+}
+
 function extract($: CheerioAPI, el: AnyNode, mode: string): string {
   switch (mode) {
     // text：**全部后代文本**，块级边界落成换行。不要按「严格直系文本」收（那与 ownText 同义）：正文规则
@@ -344,10 +376,13 @@ function extract($: CheerioAPI, el: AnyNode, mode: string): string {
       return cleanText(directText($, el))
     case 'textAll':
       return cleanText(rawTextOf(el))
+    // html：**元素自身的外层 HTML**，且后代 `script`/`style` 已除去（取值终端按**外层**读，不是内层；
+    // 剥这两个标签的口径见 `outerHtmlWithoutScriptStyle`）。
     case 'html':
-      return $(el).html() ?? ''
+      return outerHtmlWithoutScriptStyle($, el)
+    // all：外层 HTML，不剥任何后代；多元素同样在求值收口拼接（见 `finalizePiece`）。
     case 'all':
-      return $.html(el)
+      return outerHtmlOf($, el)
     // 原样属性值（相对 URL 的绝对化由 service 层负责）。自身属性为空时向下兜底——href/src 取第一个含该属性
     // 的后代，content 取第一个 meta 的 content。html/body 是片段加载的人造包装，不兜底：链首 $('*') 上下文
     // 里它们兜底会与目标元素重复出多份同值（@href ×3 → \n 拼接 → URL 解析成事故）。

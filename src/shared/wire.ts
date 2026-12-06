@@ -11,8 +11,11 @@
 
 // ── 身份与状态枚举（sources.json 持久化与 wire 共用；services/types.ts 反向 re-export）────
 
-/** 书源状态：未验证 / 探针通过 / 探针判坏 */
-export type SourceStatus = 'unverified' | 'verified' | 'broken'
+/** 书源状态五态（顺序即展示序，`SOURCE_STATUSES` 不是全局优先级判据）：未验证 → 探针中 → 待复核 → 可用 → 坏源。
+ *  **值集单点**：`SourceStatus` 由它派生；持久化形状、wire 投影与客户端过滤维都读这一份。
+ *  `probing` 是持久化的瞬态（加载期归一为 `review`）；`review` = 复核退避中（`probeReview` 记排期）。 */
+export const SOURCE_STATUSES = ['unverified', 'probing', 'review', 'verified', 'broken'] as const
+export type SourceStatus = (typeof SOURCE_STATUSES)[number]
 
 /** 书源内容形态（bookSourceType：0/-1/缺省=文本，1=音频，2=图片，3=文件）。`unknown` = 编码读不懂，不是第五种
  *  媒介：读不懂不等于文本，一律不进参与集（判定单点 `services/reading/participation.ts` 的 `participates`），也不写 `status`
@@ -23,6 +26,22 @@ export type SourceContentKind = 'text' | 'image' | 'audio' | 'file' | 'unknown'
 export type ProbeErrorCode =
   | 'UnsupportedRuleError' | 'RuleEvalError' | 'JsSandboxError'
   | 'FetchError' | 'DecodeError' | 'RuleMissing' | 'Error'
+
+/** 探针失败归因两档：规则/站点类才判源坏；网络类（含未知 `Error` 兜底）进待复核——
+ *  网络抖动不许把源写成永久坏源，这是「分类兜底只许更保守」的落点。 */
+export type ProbeErrorKind = 'rule' | 'network'
+
+/** 失败码 → 归因的**唯一投影**：`Record<ProbeErrorCode, …>` 逼全表可枚举（缺一码 tsc 红，加一码要表态）。
+ *  状态分档（`services/sources/probe.ts` 的迁移表）只读这一份，别处不许再推一次 verdict→status。 */
+export const PROBE_ERROR_KINDS: Record<ProbeErrorCode, ProbeErrorKind> = {
+  UnsupportedRuleError: 'rule',
+  RuleEvalError: 'rule',
+  JsSandboxError: 'rule',
+  RuleMissing: 'rule',
+  FetchError: 'network',
+  DecodeError: 'network',
+  Error: 'network',
+}
 
 /** 本地书（TXT/EPUB）的保留源 id——跨半契约常量的唯一主人：client 与测试直接 import，服务半 re-export；改名只改这一行。 */
 export const LOCAL_SOURCE_ID = '__local__'
@@ -77,6 +96,11 @@ export interface ProbeResult {
   probedAt: number
 }
 
+/** 单源探针回执：verdict + 服务端落定状态；`status: null` = 探针在途源被替换，结论不适用。 */
+export interface SourceProbeReply extends ProbeResult {
+  status: SourceStatus | null
+}
+
 /** 后台任务明细条目（failed/warning/dup/replaced） */
 export interface JobIssue {
   name: string
@@ -91,7 +115,10 @@ export interface JobState {
   phase: 'running' | 'done' | 'failed'
   total: number
   done: number
-  counts: { ok: number; failed: number; dupSkipped: number; replaced: number }
+  /** 本轮处置读数（wire 单点，客户端直接读、不从明细数）：`review` 只由「落定状态 = review」与
+   *  「复核退避未到/已停排期而跳过」两格累加；`verified` 沿用结论与源不存在不进 `review`，留在
+   *  `done − ok − failed − review` 的未归类余量里；探针抛错（abort 回退）按既有口径计 `failed`。 */
+  counts: { ok: number; failed: number; dupSkipped: number; replaced: number; review: number }
   /** 明细截断 200 条（计数字段不受影响） */
   issues: JobIssue[]
   fileErrors: Array<{ file: string; error: string }>

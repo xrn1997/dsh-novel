@@ -71,8 +71,30 @@ export function base64EncodeBytes(bytes: number[]): string {
   return Buffer.from(bytes.map((b) => b & 0xff)).toString('base64')
 }
 
-export function uriEncode(s: string): string {
-  return encodeURIComponent(s)
+/** URLEncoder 表单编码保留集：字母数字 + `-` `_` `.` `*`（空格→`+`；`~ ! ' ( )` 一律百分号转义）。 */
+const URL_ENCODER_UNRESERVED: RegExp = /[A-Za-z0-9\-_.*]/
+
+/**
+ * `java.encodeURI(str[, charset])` 宿主实现：URLEncoder 表单编码语义——空格→`+`、保留集 `A-Za-z0-9-_.*`
+ * 原样，其余字符按目标 charset 的字节逐字节 `%XX`（大写）。缺省/空/UTF-8 与其余编码名**共用这一条**：
+ * 第二参只决定字节编码，不是两套字符表（`~`/`!`/`'`/`(`/`)` 一律百分号转义）。
+ *
+ * 统一逐字符走 iconv（不再分 `encodeURIComponent` 一支）：保留字符（`/`、`&`、`=`）必须仍被转义成 `%2F`
+ * 一类，逐字符再套同一张保留集正好等价于对每个字符跑一次表单编码；`iconv.encode` 对不可映射字符给替换符，
+ * 比 `encodeURIComponent` 抛错更接近宿主行为。认不出的 charset **点名抛**：静默退成 UTF-8 会把关键词编成
+ * 站点解不开的字节（矩阵行 `h-java-encode-uri-charset`）。
+ */
+export function uriEncode(s: string, enc?: string | null): string {
+  const raw = enc === undefined || enc === null ? '' : enc.trim()
+  const cs = raw === '' ? 'utf8' : normalizeCharset(raw)
+  if (!iconv.encodingExists(cs)) throw new Error(`java.encodeURI：不支持的 charset=${raw}`)
+  let out = ''
+  for (const ch of s) {
+    if (ch === ' ') { out += '+'; continue }
+    if (URL_ENCODER_UNRESERVED.test(ch)) { out += ch; continue }
+    for (const b of iconv.encode(ch, cs)) out += `%${b.toString(16).toUpperCase().padStart(2, '0')}`
+  }
+  return out
 }
 
 /** 十六进制串 → UTF-8 字符串；空串/奇数长/含非 hex 字符 → ''（宁空不猜） */

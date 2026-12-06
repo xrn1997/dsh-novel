@@ -13,7 +13,8 @@ import { BODY, isTtsMode, NOVEL_API_PREFIX, PARAMS, readBodies } from '../shared
 import { BodyShapeError } from '../shared/wire.js'
 import type {
   AiSearchReceipt, AuthSavedReceipt, BatchRemoved, BatchUpdated, EnabledReceipt, ExploreSnapshot,
-  HealthReport, JobEnvelope, JobState, RemoveReceipt, RunLoginReceipt, SearchJobSnapshot, TtsDramaExportView, TtsMode,
+  HealthReport, JobEnvelope, JobState, RemoveReceipt, RunLoginReceipt, SearchJobSnapshot, SourceProbeReply,
+  TtsDramaExportView, TtsMode,
 } from '../shared/wire.js'
 import { matchRoute } from './routes.js'
 import type { ParamRouteName, RouteName } from './routes.js'
@@ -470,8 +471,10 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
 /** 8 条参数路由的穷尽分发表（键集由 `ParamRouteName` 逼）：`params` 里是 `:` 段的原值。 */
 const PARAM_HANDLERS: { [K in ParamRouteName]: (ctx: HandlerCtx) => void | Promise<void> } = {
   sourceProbe: async ({ res, service, params }) => {
-    // 门面交 outcome（wire 读数 + 已写回的 status）：HTTP 面只写 result，状态不重复推导/透出
-    writeOk(res, (await service.probe(paramOf(params))).result)
+    // 门面交 outcome（wire 读数 + 已写回的 status）：HTTP 面把落定状态一并透出，
+    // 客户端不再从 verdict 推第二遍（ADR-0146 的状态机唯一写口）。
+    const outcome = await service.probe(paramOf(params))
+    writeOk(res, { ...outcome.result, status: outcome.status } satisfies SourceProbeReply)
   },
   sourceEnabled: async ({ req, res, service, params }) => {
     // 单源启停：停用 = 不参与聚合搜索，试跑/验证不受影响

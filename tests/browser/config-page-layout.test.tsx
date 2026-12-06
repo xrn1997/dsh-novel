@@ -33,6 +33,7 @@ const fields = {
   cacheMaxBytes: { text: '209715200', overridden: false, invalid: false, dirty: false },
   localImportMaxBytes: { text: '52428800', overridden: true, invalid: false, dirty: false },
   proxyUrl: { text: 'http://127.0.0.1:7897', overridden: false, invalid: false, dirty: false },
+  agentTools: { text: 'on-demand', overridden: false, invalid: false, dirty: false },
   ttsDefaultEngine: { text: 'builtin:baidu', overridden: false, invalid: false, dirty: false },
   ttsDefaultRate: { text: '1.2', overridden: false, invalid: false, dirty: false },
   ttsDefaultVolume: { text: '0.8', overridden: false, invalid: false, dirty: false },
@@ -53,6 +54,7 @@ const PAGE_ROWS: readonly (readonly [CopyKey, number])[] = [
   ['config.group.reading', 2],
   ['config.group.storage', 2],
   ['config.group.network', 1],
+  ['config.group.agent', 1],
   ['config.group.tts', 5],
   ['config.group.ttsDirector', 5],
 ]
@@ -91,7 +93,7 @@ const probe = `(() => {
     return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height } }
   const maybe = (el) => el === null ? null : rect(el)
   const rows = [...document.querySelectorAll('.novel-cfg-row')].map((row) => {
-    const input = row.querySelector('input, select')
+const input = row.querySelector('input, select')
     const meaning = row.querySelector('.novel-cfg-meaning')
     const presets = row.querySelector('.novel-cfg-presets')
     return {
@@ -213,7 +215,7 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
 
   it('宽档：左导航右内容，一屏只放当前页，说明常显且框内后缀不越界', async () => {
     const r = await measure(1000)
-    expect(r.navItems.length, '导航列出全部页（五个分区 + 两个子页）').toBe(7)
+expect(r.navItems.length, '导航列出全部页（六个分区 + 两个子页）').toBe(8)
     expect(r.navItems.filter((item) => item.current === 'true'), '当前页恰有一个').toHaveLength(1)
     // 导航在左、内容在右，两栏不叠
     expect(r.nav.right, '导航压到内容上').toBeLessThanOrEqual(r.main.left + 0.5)
@@ -241,7 +243,7 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
       }
     }
 
-    // 卡片的上下两条常驻件：页头在卡片之上，保存条在内容之下、且横跨两列贴卡片底边
+// 卡片的上下两条常驻件：页头在卡片之上，保存条在内容之下、且横跨两列贴卡片底边
     expect(r.head.bottom, '页头不在卡片之上').toBeLessThanOrEqual(r.card.top + 0.5)
     expect(r.savebar.top, '保存条不在内容之下').toBeGreaterThanOrEqual(r.main.bottom - 0.5)
     for (const part of [r.savebar]) {
@@ -254,7 +256,7 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
     for (const [section, count] of PAGE_ROWS) {
       const r = await measure(1000, { section })
       expect(r.rows.length, `${section} 的行数`).toBe(count)
-      expect(r.navItems.length, '导航不随页变').toBe(7)
+      expect(r.navItems.length, '导航不随页变').toBe(8)
       expect(r.navItems.filter((item) => item.current === 'true'), `${section} 的当前项`).toHaveLength(1)
     }
   })

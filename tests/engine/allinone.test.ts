@@ -74,6 +74,55 @@ describe('AllInOne 整页正则（二维产物不压平）', () => {
       expect((e as Error).message).toContain('(')
     }
   })
+
+  it('多阶段 &&：非末段把该阶段 group(0) 顺序拼接后递归到下一段（末段每匹配一行）', () => {
+    const page = '<dt>正文卷</dt><dl><dd><a href ="/read/1.html">第一章</a></dd><dd><a href ="/read/2.html">第二章</a></dd></dl>'
+    const v = evalAllInOne(
+      { kind: 'allinone', pattern: '正文卷[\\s\\S]*?/dl&&href ="([^"]+)">([^<]+)', flags: '' }, page, L, 'toc')
+    expect(rowsOf(v)).toEqual([
+      ['href ="/read/1.html">第一章', '/read/1.html', '第一章'],
+      ['href ="/read/2.html">第二章', '/read/2.html', '第二章'],
+    ])
+  })
+
+  it('多阶段 &&：非末段多匹配按文档序拼接后进下一段，末段行序与行数不变', () => {
+    // 首段命中两处（两个「正文卷」区块）：`rows.map(r => r[0] ?? '').join('')` 的拼接序若反了，
+    // 末段行序会倒；若漏掉其中一段，行数会少——这条钉住「多匹配拼接」而不是只有单匹配的既有用例。
+    const page = '<dt>正文卷</dt><dl><dd><a href ="/read/1.html">第一章</a></dd></dl>'
+      + '<dt>正文卷</dt><dl><dd><a href ="/read/2.html">第二章</a></dd></dl>'
+    const v = evalAllInOne(
+      { kind: 'allinone', pattern: '正文卷[\\s\\S]*?/dl&&href ="([^"]+)">([^<]+)', flags: '' }, page, L, 'toc')
+    expect(rowsOf(v)).toEqual([
+      ['href ="/read/1.html">第一章', '/read/1.html', '第一章'],
+      ['href ="/read/2.html">第二章', '/read/2.html', '第二章'],
+    ])
+  })
+
+  it('阶段链短路：非末段零匹配 → 空 list（不把空串喂给下一段正则）', () => {
+    const v = evalAllInOne({ kind: 'allinone', pattern: '不存在[\\s\\S]*&&href', flags: '' }, 'x', L, 'toc')
+    expect(v).toEqual({ kind: 'list', items: [] })
+  })
+
+  it('裸切后零阶段（pattern 只是 `&&`）→ RuleEvalError，不静默空 List', () => {
+    // 「宁炸不猜」：阶段链一次都没跑时给空 List 等于把「规则写坏」写成「没有条目」。现库同类规则 0 条
+    // （2026-12-05 解析面普查），升级不误伤既有形态。
+    const err = (() => {
+      try {
+        evalAllInOne({ kind: 'allinone', pattern: '&&', flags: '' }, tocHtml, L, 'toc')
+      } catch (e) { return e }
+      return null
+    })()
+    expect(err).toBeInstanceOf(RuleEvalError)
+    expect((err as RuleEvalError).hits).toBe(0)
+    expect((err as RuleEvalError).segmentIndex).toBe(0)
+    expect((err as Error).message).toContain('没有可执行阶段')
+  })
+
+  it('阶段切分是裸切：`&&` 一律分段（不做字符类/引号保护）', () => {
+    // 词法感知的切分会把整串当一个正则并命中页面的「甲&&乙」；裸切时阶段1在阶段0的 group0（"甲"）上搜不到「乙」
+    const v = evalAllInOne({ kind: 'allinone', pattern: '甲&&乙', flags: '' }, '甲&&乙', L, 'toc')
+    expect(v).toEqual({ kind: 'list', items: [] })
+  })
 })
 
 describe('AllInOne 死线（灾难回溯）', () => {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
-import { GROUPS, type ConfigGroup } from './config-groups.js'
+import { GROUPS, type ConfigGroup, type NavSectionKey } from './config-groups.js'
 import type { FieldState } from './config-draft.js'
 import { FIELDS, FIELD_NAMES, type FieldName } from './config-fields.js'
 import type { CopyKey, Translate } from '../copy/index.js'
@@ -10,18 +10,18 @@ export type ConfigSection = CopyKey
 
 /** 导航上的一页：分区页，或它下面的子页（章节导演 / 引擎管理）。 */
 export interface ConfigPage {
-  key: CopyKey
+  key: NavSectionKey
   names: readonly FieldName[]
   /** 有父项的是子页：导航上缩进显示。 */
-  parent?: CopyKey
+  parent?: NavSectionKey
   /** 对象数据管理区：没有字段，切到这一页才挂载（引擎清单是网络读面）。 */
   manager?: boolean
 }
 
 export interface ConfigNavItem {
-  key: CopyKey
+  key: NavSectionKey
   label: string
-  parent?: CopyKey
+  parent?: NavSectionKey
   manager?: boolean
   /** 这一页的字段总数（平时导航右侧显示的数；管理区页没有字段，不显示）。 */
   count: number

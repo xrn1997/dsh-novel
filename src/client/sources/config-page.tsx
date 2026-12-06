@@ -1,9 +1,9 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { dirtyCountOf, useConfigDraft, type FieldState } from './config-draft.js'
-import { FIELDS, parseField, type FieldName, type FieldSpec } from './config-fields.js'
+import { FIELDS, choicesOf, parseField, type FieldName, type FieldSpec } from './config-fields.js'
 import type { JsonValue, RemoteSettingsLike } from './config-settings.js'
 import { useConfigIndex, CONFIG_PAGES } from './config-index.js'
-import { TTS_DIRECTOR_GROUP } from './config-groups.js'
+import { TTS_DIRECTOR_GROUP, type NavSectionKey } from './config-groups.js'
 import {
   modelChoices, modelKnown, modelsOf, providerChoices, providerKnown, useDirectorModelCatalog,
 } from './director-models.js'
@@ -73,7 +73,7 @@ function humanMs(n: number, t: Translate): string | null {
  *  `0 B`，都是拿一个编出来的数盖住真正该被看见的状态。 */
 function readbackOf(spec: FieldSpec, text: string, t: Translate): string | null {
   if (spec.kind === 'text' || spec.kind === 'count' || spec.kind === 'boolean'
-    || spec.kind === 'provider' || spec.kind === 'model') return null
+    || spec.kind === 'provider' || spec.kind === 'model' || spec.kind === 'choice') return null
   const parsed = parseField(spec, text)
   if (!parsed.ok || parsed.op.op !== 'set' || typeof parsed.op.value !== 'number') return null
   if (spec.kind === 'number') return scale(parsed.op.value)
@@ -99,7 +99,7 @@ export interface ConfigRowSelect {
   note: ReactNode | null
 }
 
-function NavIcon({ section }: { section: CopyKey }): ReactNode {
+function NavIcon({ section }: { section: NavSectionKey }): ReactNode {
   let body: ReactNode
   switch (section) {
     case 'config.group.search':
@@ -136,6 +136,11 @@ function NavIcon({ section }: { section: CopyKey }): ReactNode {
         </>
       )
       break
+    case 'config.group.agent':
+      body = (
+        <path d="M10.5 2.8a2.7 2.7 0 0 0-3.3 3.4l-4 4a1.1 1.1 0 1 0 1.6 1.6l4-4a2.7 2.7 0 0 0 3.4-3.3l-1.5 1.5-1.7-1.7z" />
+      )
+      break
     case 'config.group.tts':
       body = (
         <>
@@ -163,8 +168,10 @@ function NavIcon({ section }: { section: CopyKey }): ReactNode {
         </>
       )
       break
-    default:
-      body = <circle cx="8" cy="8" r="3" />
+    default: {
+      const exhaustive: never = section
+      return exhaustive
+    }
   }
   return (
     <svg className="novel-cfg-navicon" aria-hidden="true" viewBox="0 0 16 16">
@@ -214,7 +221,7 @@ function ConfigRow({ spec, field, disabled, onEdit, onReset, select }: {
       <div className="novel-cfg-control">
         <div className={spec.kind === 'boolean'
           ? 'novel-cfg-field is-bool'
-          : select === undefined ? 'novel-cfg-field' : 'novel-cfg-field is-select'}>
+          : select === undefined && spec.kind !== 'choice' ? 'novel-cfg-field' : 'novel-cfg-field is-select'}>
           {spec.kind === 'boolean' ? (
             // 开关位不让人手敲 true/false：用全宽透明 checkbox 配视觉开关与状态字，既保持读屏 /
             // label htmlFor 契约，又让点击整格即可开关。
@@ -239,6 +246,34 @@ function ConfigRow({ spec, field, disabled, onEdit, onReset, select }: {
               <span className="novel-cfg-bool-state" aria-hidden="true">
                 {field.text === 'true' ? t('config.bool.on') : t('config.bool.off')}
               </span>
+            </>
+          ) : spec.kind === 'choice' ? (
+            // 静态枚举位（AI 工具暴露档）：候选住字段表，出让值仍是一次 set。生效值不在候选里
+            // （首读缺席 / 宿主给了未知档）时先把现状摆出来，不静默显示第一项：空串用「未设置」
+            // 占位，未知值原样显示（那是盘上的事实，不是候选之一）。
+            <>
+              <select
+                id={id}
+                className="novel-cfg-select"
+                value={field.text}
+                disabled={disabled}
+                aria-invalid={field.invalid ? 'true' : undefined}
+                aria-describedby={describedBy}
+                onChange={(event) => onEdit(event.target.value)}
+              >
+                {(choicesOf(spec)).some((choice) => choice.value === field.text)
+                  ? null
+                  : (
+                    <option value={field.text} disabled>
+                      {field.text === '' ? t('config.choice.unset') : field.text}
+                    </option>
+                  )}
+                {(choicesOf(spec)).map((choice) =>
+                  <option key={choice.value} value={choice.value}>{t(choice.labelKey)}</option>)}
+              </select>
+              <svg className="novel-cfg-chevron" aria-hidden="true" viewBox="0 0 16 16">
+                <path d="M4.5 6.5 8 10l3.5-3.5" />
+              </svg>
             </>
           ) : select === undefined ? (
             // 数值位**不用** type=number：浏览器会把认不出的输入静默清成空串，用户看不到自己
@@ -578,8 +613,9 @@ export function NovelConfigPageView({
                 ref={filterRef}
                 className="novel-cfg-searchinput"
                 value={index.query}
+                // 占位符不是可访问名：枚举位（select）同样是 combobox，按名字区分这两个框。
+                aria-label={t('config.filter.aria')}
                 placeholder={t('config.filter.placeholder')}
-                aria-label={t('config.filter.placeholder')}
                 onChange={(event) => { index.search(event.target.value) }}
                 onKeyDown={index.onFilterKey}
               />
