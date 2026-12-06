@@ -60,9 +60,12 @@ describe.skipIf(!hasLib)('构建产物（先跑 pnpm build 或 pnpm test:pack）
     expect(mapIdx, 'sourcemap 尾注丢了：压缩后仍要可调试').toBeGreaterThan(js.lastIndexOf('window.__ModuleLoader__.load'))
     expect(js).toContain('sidebar.panellist')           // 全局面板入口进了 bundle
     expect(js).toContain('@xrn1997/dsh-novel.status')    // 常驻状态层注册仍在（id 带插件前缀）
-    // 断言编译后的调用形状，而不是裸字符串：源文件 JSDoc 里也抄着同一个槽名，注册被删而注释还在时
-    // 裸串断言照样绿（最终评审钉出的假绿面）。压缩器会把引号统一成反引号，三种都收。
-    expect(js).toMatch(/name:\s*["'`]plugins\.bundle\.config["'`]/)
+    // 运行参数已搬进小说面板「设置」tab（ADR-0137），不再注册 `plugins.bundle.config`；
+    // 断言编译后的槽位调用形态与面板内设置视图，压缩器会把引号统一成反引号，三种都收。
+    expect(js).toMatch(/name:\s*["'`]main["'`]/)
+    expect(js).toMatch(/name:\s*["'`]shell\.overlay["'`]/)
+    expect(js).toContain('data-novel-view')
+    expect(js).not.toMatch(/name:\s*["'`]plugins\.bundle\.config["'`]/)
   })
   it('client 半纯度：require 集合恰为约定两条', () => {
     const js = readFileSync('lib/client.js', 'utf8')
