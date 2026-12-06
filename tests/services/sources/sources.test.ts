@@ -14,6 +14,22 @@ async function primeThreshold(reg: SourceRegistry, id: string): Promise<void> {
   for (let i = 0; i < PERSIST_EVERY - 2; i++) await reg.edit((tx) => tx.setStatus(id, 'verified'))
 }
 
+/** 让「写向**本用例那个文件**」的 rename 失败，路径外的调用原样放行。
+ *  不用 `mockRejectedValueOnce`：`node:fs` 是进程级单例，单发 mock 会被别处一笔挂起的防抖写先吃掉
+ *  （同文件别的用例会留下 100ms 尾沿计时器），失败就落到了别人的写头上、本用例反而看见「写成功」。 */
+function failRenameTo(file: string) {
+  const real = fs.rename
+  return vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+    if (String(to) === file) throw Object.assign(new Error('denied'), { code: 'EACCES' })
+    return real(from, to)
+  })
+}
+
+/** 这个 spy 里「真的写向本用例文件」的那几次调用（跨用例的野写不计入）。 */
+function writesTo(spy: ReturnType<typeof failRenameTo>, file: string): number {
+  return spy.mock.calls.filter(([, to]) => String(to) === file).length
+}
+
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('SourceRegistry', () => {
@@ -81,14 +97,13 @@ describe('SourceRegistry', () => {
     const reg = await SourceRegistry.load(dir)
     const src = await reg.edit((tx) => tx.add(normalizeSource(raw)))
     await primeThreshold(reg, src.id)
-    // 先把防抖尾巴收干净：计数跨 flush 累计，阈值仍停在第 N 发；否则负载下挂起的计时器会先吃掉这枚 mock
+    // 先把防抖尾巴收干净：计数跨 flush 累计，阈值仍停在第 N 发；下一发才是本用例要的那次阈值写
     await reg.flush()
-    const rename = vi.spyOn(fs, 'rename').mockRejectedValueOnce(
-      Object.assign(new Error('denied'), { code: 'EACCES' }),
-    )
+    const file = path.join(dir, 'sources.json')
+    const rename = failRenameTo(file)
     await expect(reg.edit(() => { throw new Error('recipe') })).rejects.toThrow('recipe')
     // 不钉这一下，阈值没触发时本用例只剩 recipe 错误、失败分支其实没跑到
-    expect(rename, '阈值那次确实开了写').toHaveBeenCalledTimes(1)
+    expect(writesTo(rename, file), '阈值那次确实开了写').toBe(1)
     await expect(reg.flush()).rejects.toMatchObject({ code: 'EACCES' })
   })
 
@@ -97,11 +112,9 @@ describe('SourceRegistry', () => {
     const reg = await SourceRegistry.load(dir)
     const src = await reg.edit((tx) => tx.add(normalizeSource(raw)))
     await primeThreshold(reg, src.id)
-    // 同上一例：先把挂起的防抖写落地，再装一次性拒绝，阈值那次写才必然吃到 EACCES
+    // 同上一例：先落地挂起的防抖写；拒绝只拦「写向本文件」的那几次，野写不参与
     await reg.flush()
-    vi.spyOn(fs, 'rename').mockRejectedValueOnce(
-      Object.assign(new Error('denied'), { code: 'EACCES' }),
-    )
+    failRenameTo(path.join(dir, 'sources.json'))
     let failure: unknown
     try {
       await reg.edit((tx) => tx.setStatus(src.id, 'broken'))
@@ -118,9 +131,7 @@ describe('SourceRegistry', () => {
     const dir = await tmp()
     const reg = await SourceRegistry.load(dir)
     await reg.edit((tx) => tx.add(normalizeSource(raw)))
-    vi.spyOn(fs, 'rename').mockRejectedValueOnce(
-      Object.assign(new Error('denied'), { code: 'EACCES' }),
-    )
+    failRenameTo(path.join(dir, 'sources.json'))
     await expect(reg.flush()).rejects.toMatchObject({ code: 'EACCES' })
   })
   it('edit(setStatus) 持久化 detail', async () => {
