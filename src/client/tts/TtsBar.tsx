@@ -104,6 +104,7 @@ export function TtsBar({ darkController, apiGet, pushError, onLocate, rootRef, o
               <TtsCastDrawer
                 bookKey={st.bookKey}
                 engineId={st.engineId}
+                chapterIndex={st.chapterIndex}
                 tier={engineTierOf(sources, st.engineId)}
                 voices={engineVoices}
                 collisionBudgetExceeded={st.collisionBudgetExceeded}

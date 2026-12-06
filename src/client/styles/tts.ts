@@ -255,6 +255,7 @@ export const TTS_CSS = `
   padding-right: 2px;
 }
 .novel-tts-cast-history { padding-top: 9px; border-top: 1px solid var(--novel-border-faint); }
+.novel-tts-cast-candidates { padding-top: 9px; border-top: 1px solid var(--novel-border-faint); }
 .novel-tts-cast-capsule {
   display: inline-flex; align-items: center; gap: 4px; flex: none;
   max-width: 13em; min-width: 0; padding: 1px 7px;
@@ -306,6 +307,7 @@ export const TTS_CSS = `
 }
 .novel-tts-cast-name { font-size: var(--novel-fs-sm); font-weight: 600; color: var(--novel-text); }
 .novel-tts-cast-aliases,
+.novel-tts-cast-chapter,
 .novel-tts-cast-meta { font-size: var(--novel-fs-xs); color: var(--novel-text-3); }
 .novel-tts-cast-aliases { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .novel-tts-cast-warn-line { font-size: var(--novel-fs-xs); color: var(--novel-warn); }
@@ -675,14 +677,13 @@ export const TTS_CSS = `
 .novel-card-now {
   position: absolute; top: var(--novel-sp-2); left: var(--novel-sp-2); z-index: 1;
   padding: 0 var(--novel-sp-2); border-radius: 999px;
-  font-size: var(--novel-fs-xs); color: var(--novel-brand-strong);
+  font-size: var(--novel-fs-xs); color: var(--novel-business);
   background: color-mix(in srgb, var(--novel-bg) 68%, transparent); white-space: nowrap;
 }
 /* ── 配置卡「引擎管理」（听书组内的对象数据管理区）────────────────────────── */
-/* 与上方标量行用一条细分割线断开：上面是「缺省值」，下面是「订阅资产」。 */
+/* 右侧工作区已回归宿主底色 --novel-bg，引擎行与导入导出面板轻抬一层到 --novel-layer-2。 */
 .novel-tts-engines {
   display: flex; flex-direction: column; gap: var(--novel-sp-3);
-  padding-top: var(--novel-sp-4); border-top: 1px solid var(--novel-border-faint);
 }
 .novel-tts-engines-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--novel-sp-2); }
 .novel-tts-engines-head > strong { font-size: var(--novel-fs-md); }
@@ -691,9 +692,9 @@ export const TTS_CSS = `
 /* 不可用源降不透明度而不造禁用态：灰显是「此刻没有」，不是「这行坏了」。 */
 .novel-tts-engine {
   display: flex; align-items: center; gap: var(--novel-sp-3);
-  padding: var(--novel-sp-2) var(--novel-sp-3);
-  border: 1px solid var(--novel-border); border-radius: var(--novel-r-sm);
-  background: var(--novel-layer-3);
+  padding: var(--novel-sp-3) var(--novel-sp-4);
+  border: 1px solid var(--novel-border); border-radius: var(--novel-r-md);
+  background: var(--novel-layer-2);
 }
 .novel-tts-engine.dim { opacity: .55; }
 .novel-tts-engine-info { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -711,12 +712,12 @@ export const TTS_CSS = `
   color: var(--novel-text-3); background: var(--novel-layer-2);
 }
 .novel-tts-engine-tier.tier-T2 {
-  color: var(--novel-brand-strong); border-color: var(--novel-brand-line);
-  background: var(--novel-brand-soft);
+  color: var(--novel-business); border-color: var(--novel-business-line);
+  background: var(--novel-business-soft);
 }
 .novel-tts-engine-tier.tier-T1 {
-  color: var(--novel-ok); border-color: color-mix(in srgb, var(--novel-ok) 35%, transparent);
-  background: color-mix(in srgb, var(--novel-ok) 10%, transparent);
+  color: var(--novel-ok); border-color: var(--novel-ok-line);
+  background: var(--novel-ok-soft);
 }
 .novel-tts-engine-badge { flex: none; font-size: var(--novel-fs-xs); white-space: nowrap; color: var(--novel-text-3); }
 .novel-tts-engine-badge.ok { color: var(--novel-ok); }

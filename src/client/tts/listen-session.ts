@@ -343,6 +343,8 @@ interface PlayerRun {
   fragments: readonly TtsPlanFragment[] | null
   /** 初版计划带 `directorPending` 时，等播放推进到第 3 片后复查一次并只换未合成尾部。 */
   directorRecheck: boolean
+  /** 分片模式下已触发 N+1 预解析的目标章号（同一章不重复拉 /tts/plan）。 */
+  nextPlanPrefetched: number | null
   /** 分片模式下当前活片序号（段落高亮由 fragment.paragraphIndex 驱动）。 */
   fragmentIndex: number
   /** 每片最近一次降级原因（片号 → reason）：合成是预取式的，黄标必须等该片真开口才上屏。 */
@@ -492,6 +494,7 @@ export class ListenSession {
       plan,
       fragments,
       directorRecheck: plan?.directorPending === true,
+      nextPlanPrefetched: null,
       fragmentIndex: fragments === null ? 0 : fragmentIndexAtParagraph(fragments, paragraphIndex),
       degradedByFragment: new Map<number, string>(),
       fragmentPaused: false,
@@ -621,6 +624,7 @@ export class ListenSession {
     run.plan = plan
     run.fragments = fragments
     run.directorRecheck = plan.directorPending === true
+    run.nextPlanPrefetched = null
     run.degradedByFragment.clear()
     run.fragmentPaused = false
     this.branchOf(now.mode).fragments?.stop()
@@ -960,6 +964,7 @@ export class ListenSession {
       run.plan = plan
       run.fragments = fragments
       run.directorRecheck = plan?.directorPending === true
+      run.nextPlanPrefetched = null
       // 片号在新章从 0 重排：旧的降级账必须清掉，否则同号的另一片会继承黄标。
       run.degradedByFragment.clear()
       run.fragmentIndex = fragments === null ? 0 : fragmentIndexAtParagraph(fragments, index)
@@ -1110,6 +1115,7 @@ export class ListenSession {
           run.directorRecheck = false
           void this.refreshDirectorTail(run)
         }
+        this.prefetchNextChapterPlan(run)
       },
       onProgress: (position, duration) => {
         if (!alive()) return
@@ -1360,6 +1366,29 @@ export class ListenSession {
     if (st.paragraphIndex >= st.paragraphCount - PREFETCH_LAST_PARAGRAPHS) {
       this.prefetchNextChapter(run)
     }
+  }
+
+  /** 分片模式进入章尾窗口时 fire-and-forget 预热下一章计划（含服务端后台导演），换章即刻命中成品。 */
+  private prefetchNextChapterPlan(run: PlayerRun): void {
+    if (run.fragments === null || this.platform.fetchPlan === undefined) return
+    if (this.platform.defaults().prefetchParagraphs <= 0) return
+    if (run.directorRecheck) return
+    const st = this.state.get()
+    if (this.platform.engineTierOf?.(st.engineId) === 'T0') return
+    if (this.branchOf(modeOf(st.engineId)).fragments === undefined) return
+    const nextChapter = st.chapterIndex + 1
+    if (nextChapter >= run.chapters.length || run.nextPlanPrefetched === nextChapter) return
+    const nearParagraphTail = st.paragraphCount > 0 && st.paragraphIndex >= st.paragraphCount - PREFETCH_LAST_PARAGRAPHS
+    const nearFragmentTail = run.fragmentIndex >= Math.max(0, run.fragments.length - 6)
+    if (!nearParagraphTail && !nearFragmentTail) return
+    run.nextPlanPrefetched = nextChapter
+    void this.platform.fetchPlan({
+      sourceId: run.sourceId,
+      bookKey: run.bookKey,
+      chapterIndex: nextChapter,
+      engineId: st.engineId,
+      voice: st.voice,
+    }).catch(() => undefined)
   }
 
   /** 预取在途守卫：run 换了、loadSeq 作废了、章挪了、参数变了，在途结果一律丢弃。参数位必填——
@@ -1668,6 +1697,7 @@ export class ListenSession {
     run.plan = null
     run.fragments = null
     run.directorRecheck = false
+    run.nextPlanPrefetched = null
     run.degradedByFragment.clear()
     run.fragmentIndex = 0
     run.receipts.clear()
@@ -1723,6 +1753,7 @@ export class ListenSession {
     run.plan = plan
     run.fragments = fragments
     run.directorRecheck = plan?.directorPending === true
+    run.nextPlanPrefetched = null
     run.fragmentIndex = fragments === null ? 0 : fragmentIndexAtParagraph(fragments, nowState.paragraphIndex)
     this.state.set({
       effectiveTier: plan?.effectiveTier ?? null,
@@ -1751,6 +1782,7 @@ export class ListenSession {
       run.prefetchFailedAt.clear()
       this.branchOf(this.state.get().mode).dropPreload()
       // 旧参数的那几发（含预取与下一章预取）再也不会被这一趟用上：掐掉，别让它继续花上游的合成
+      run.nextPlanPrefetched = null
       this.cancelInFlight(run)
     }
     this.schedulePositionSave()

@@ -150,6 +150,7 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
     : {
         bookKey: st.bookKey,
         engineId: st.engineId,
+        chapterIndex: st.chapterIndex,
         tier: engineTierOf(sources, st.engineId),
         voices: sources?.find((source) => source.id === st.engineId)?.voices ?? [],
         collisionBudgetExceeded: st.collisionBudgetExceeded,

@@ -638,4 +638,48 @@ describe('ListenSession × 分片模式跳段 / 换章（T11）', () => {
     await expect(h.session.jumpToChapter(1)).rejects.toThrow()
     expect(h.session.state.get()).toMatchObject({ chapterIndex: 0, loading: false, playing: false })
   })
+
+  it('N+1 预解析：开启预取且临近章尾时 fire-and-forget 预拉下一章计划（每章一次）', async () => {
+    const player = new FakeFragmentPlayer()
+    const branch = new FakeBytesBranch(player)
+    const fetchPlanCalls: number[] = []
+    const session = new ListenSession({
+      fetchChapters: async () => [{ name: '第一章', url: 'u1' }, { name: '第二章', url: 'u2' }],
+      fetchUnits: async () => ['第一段。', '第二段。', '第三段。', '第四段。'],
+      shelfEntryOf: async () => null,
+      saveListen: async () => undefined,
+      saveProgress: async () => undefined,
+      synthesize: async () => ({ key: 'k1', playbackRate: 1 }),
+      fetchPlan: async (p) => {
+        fetchPlanCalls.push(p.chapterIndex)
+        return {
+          ...planOf(),
+          chapterIndex: p.chapterIndex,
+          fragments: [
+            fragment({ id: `ch${p.chapterIndex}:p0:f0`, paragraphIndex: 0, fragmentIndex: 0 }),
+            fragment({ id: `ch${p.chapterIndex}:p1:f0`, paragraphIndex: 1, fragmentIndex: 1 }),
+            fragment({ id: `ch${p.chapterIndex}:p2:f0`, paragraphIndex: 2, fragmentIndex: 2 }),
+            fragment({ id: `ch${p.chapterIndex}:p3:f0`, paragraphIndex: 3, fragmentIndex: 3 }),
+          ],
+        }
+      },
+      branches: { branch: () => branch, held: () => false, pauseAll: () => undefined, stopAll: () => undefined, releaseAll: () => undefined },
+      now: () => 1_700_000_000_000,
+      after: () => () => undefined,
+      watchPageHide: () => () => undefined,
+      debounce,
+      defaults: () => ({ engineId: 'http:plan', rate: 1, volume: 0.8, prefetchParagraphs: 5 }),
+    })
+
+    await session.startListening({
+      sourceId: 's1', bookKey: 'book-1', title: '书', chapterIndex: 0, paragraphIndex: 0,
+      engineId: 'http:plan', voice: 'narrator',
+    })
+    player.handlers?.onFragmentActive(0, 0)
+    expect(fetchPlanCalls).toEqual([0, 1])
+
+    player.handlers?.onFragmentActive(1, 1)
+    player.handlers?.onFragmentActive(2, 2)
+    expect(fetchPlanCalls, '同章内不重复预拉下一章').toEqual([0, 1])
+  })
 })
