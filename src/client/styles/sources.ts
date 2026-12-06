@@ -4,13 +4,15 @@ export const SOURCES_CSS = `
    宽屏口径：auto-fit 卡片网格——横跨整列的长条在宽内容列下中间空、动作钮孤悬列尾
    （悬浮碎片病），故 auto-fit；窄屏/会话列拖窄自动堆叠。
    读数职责归此处：坏源/未验证的数量与处置动作同框，不用状态 chips。 */
-.novel-inbox { border: 1px solid var(--novel-border); border-radius: var(--novel-r-md); background: var(--novel-layer-2); }
-.novel-inbox-head { display: flex; align-items: center; gap: var(--novel-sp-3);
-  padding: var(--novel-sp-3) var(--novel-sp-4); border-bottom: 1px solid var(--novel-border-faint); }
+.novel-inbox {
+  display: flex; flex-direction: column; gap: var(--novel-sp-3);
+  padding-bottom: var(--novel-sp-4); border-bottom: 1px solid var(--novel-border-faint);
+}
+.novel-inbox-head { display: flex; align-items: center; gap: var(--novel-sp-3); padding: 0; }
 .novel-inbox-head strong { font-size: var(--novel-fs-base); }
 .novel-inbox-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 340px));
-  gap: var(--novel-sp-3); padding: var(--novel-sp-3) var(--novel-sp-4) var(--novel-sp-4); }
-.novel-todo-card { border: 1px solid var(--novel-border); border-radius: var(--novel-r-md); background: var(--novel-layer-3);
+  gap: var(--novel-sp-3); padding: 0; }
+.novel-todo-card { border: 1px solid var(--novel-border); border-radius: var(--novel-r-md); background: var(--novel-layer-2);
   padding: var(--novel-sp-3) var(--novel-sp-4); display: flex; flex-direction: column; gap: var(--novel-sp-2); align-items: flex-start; }
 .novel-todo-card.err { box-shadow: inset 3px 0 0 var(--novel-err); }
 .novel-todo-card.warn { box-shadow: inset 3px 0 0 var(--novel-warn); }
@@ -25,7 +27,7 @@ export const SOURCES_CSS = `
    container-type: inline-size 让下面的状态带退化按**这条头行自身宽度**判定（宿主会话列可拖窄，
    视口断点量不准——与 .novel-table 收地址列同一套理由）。 */
 .novel-list-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--novel-sp-3) var(--novel-sp-4);
-  padding: var(--novel-sp-3) var(--novel-sp-4); border-bottom: 1px solid var(--novel-border-faint);
+  padding: var(--novel-sp-2) 0 var(--novel-sp-3); border-bottom: 1px solid var(--novel-border-faint);
   container-type: inline-size; }
 .novel-list-head strong { font-size: var(--novel-fs-base); }
 /* 状态带：全库读数的唯一住址（待办卡可忽略，读数不能跟着提示一起消失）。
@@ -43,14 +45,14 @@ export const SOURCES_CSS = `
 @container (max-width: 1000px) {
   .novel-src-stats .slim { display: none; }
 }
-.novel-list-body { display: flex; flex-direction: column; gap: var(--novel-sp-3); padding: var(--novel-sp-3) var(--novel-sp-4) var(--novel-sp-4); }
+.novel-list-body { display: flex; flex-direction: column; gap: var(--novel-sp-3); padding: var(--novel-sp-3) 0 var(--novel-sp-4); }
 /* 行内「⋯」溢出菜单：低频动作收纳（登录态/试跑/删除）——行内只留当下要用的；
    锚点是 .novel-actions（position:relative），菜单浮在该格下方。
    .up = 向下放不下时朝上开（判据与理由在 SettingsSourceList 的 toggleMenu）：
    长列表滚到滚动口底，末行菜单向下展开会越出容器可见底——菜单本身没错，是它伸到了外面。 */
 .novel-menu { position: absolute; right: 0; top: calc(100% - 6px); z-index: var(--novel-z-panel); min-width: 168px;
-  background: var(--novel-layer-3); border: 1px solid var(--novel-border-strong); border-radius: var(--novel-r-md);
-  box-shadow: var(--novel-shadow-2); overflow: hidden; }
+  background: var(--novel-layer-2); border: 1px solid var(--novel-border-mid); border-radius: var(--novel-r-md);
+  box-shadow: var(--novel-shadow-pop); overflow: hidden; }
 .novel-menu.up { top: auto; bottom: calc(100% - 6px); }
 .novel-menu button { display: block; width: 100%; text-align: left; background: none; border: none; color: var(--novel-text-2);
   font: inherit; font-size: var(--novel-fs-md); padding: var(--novel-sp-2) var(--novel-sp-4); cursor: pointer; }
@@ -58,10 +60,10 @@ export const SOURCES_CSS = `
 .novel-menu button.danger { color: var(--novel-err); }
 .novel-selbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--novel-sp-3);
-  background: var(--novel-brand-soft); border: 1px solid var(--novel-brand-line);
+  background: var(--novel-business-soft); border: 1px solid var(--novel-business-line);
   border-radius: var(--novel-r-md); padding: var(--novel-sp-3) var(--novel-sp-4);
 }
-.novel-selbar > strong { color: var(--novel-brand-strong); }
+.novel-selbar > strong { color: var(--novel-business); }
 .novel-group-filter { max-width: 200px; }
 .novel-source-query { max-width: 200px; }
 .novel-cell-end { display: flex; justify-content: flex-end; }

@@ -1,12 +1,15 @@
-// @vitest-environment node
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
 import { LOCAL_SOURCE_ID } from '../../src/shared/wire.js'
 import type { ShelfEntry } from '../../src/shared/wire.js'
-import { NovelStyles } from '../../src/client/styles.js'
+import { NovelView } from '../../src/client/app/views/NovelView.js'
+import { routeStore } from '../../src/client/app/store.js'
+import { NOVEL_CSS, NovelStyles } from '../../src/client/styles.js'
 import { ShelfView } from '../../src/client/shelf/views/ShelfView.js'
-import { panelShelf } from '../../src/client/shelf/panel-shelf.js'
+import { panelShelf, resetPanelShelf } from '../../src/client/shelf/panel-shelf.js'
 import { ttsPlayer } from '../../src/client/tts/player.js'
 import { makeCoreDeps } from '../client/fake-deps.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
@@ -194,5 +197,61 @@ describe.skipIf(!ENABLED)('浏览器几何：书架「正在听」徽标 vs 书�
         expect(tagged.localTag?.text, '本地书的出处身份仍在底左').toBe('本地')
       }
     }
+  })
+})
+
+describe.skipIf(!ENABLED)('浏览器视觉：顶部 Tab 与书架深色模式勾选对比度', () => {
+  let browser: Browser
+
+  beforeAll(async () => { browser = await launchBrowser() }, 90_000)
+  afterAll(async () => { await browser.close() }, 90_000)
+  afterEach(() => {
+    cleanup()
+    resetPanelShelf()
+  })
+
+  it('深色模式下多选勾选框不隐身（底色≠勾号字色），激活 Tab 跟随 business 蓝', async () => {
+    routeStore.set({ route: { name: 'shelf' } })
+    const novelHtml = renderToStaticMarkup(<NovelView />)
+    const tabDoc = new DOMParser().parseFromString(novelHtml, 'text/html')
+    const tabsMarkup = tabDoc.querySelector('.novel-tabs')?.outerHTML ?? ''
+
+    const deps = makeCoreDeps({ apiGet: vi.fn(async () => [entry(LONG_TITLE, 'online')]) })
+    const { container } = render(<ShelfView deps={deps} />)
+    await waitFor(() => expect(screen.getByText(LONG_TITLE)).toBeTruthy())
+    fireEvent.click(screen.getByText('选择'))
+    fireEvent.click(screen.getByRole('button', { name: `选择《${LONG_TITLE}》` }))
+    const shelfMarkup = container.innerHTML
+
+    const darkVars = `
+      --dsw-alias-bg-base: #18181b;
+      --dsw-alias-bg-layer-2: #222226;
+      --dsw-alias-label-primary: #f9fafb;
+      --dsw-alias-brand-primary: #f9fafb;
+      --dsw-alias-button-info-fill: #4d6bfe;
+      --dsw-alias-label-on-color: #ffffff;
+      --dsw-alias-state-business-primary: #7aaaff;
+      --dsw-alias-state-business-tertiary: rgba(122, 170, 255, 0.16);
+    `
+    const page = await (await browser.newContext({ viewport: { width: 1200, height: 860 } })).newPage()
+    await page.setContent(
+      `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}body{${darkVars}}${NOVEL_CSS}</style></head>`
+      + `<body><div class="novel-root" data-novel-root data-novel-scope>${tabsMarkup}<div class="novel-main">${shelfMarkup}</div></div></body></html>`,
+    )
+    const res = await page.evaluate(() => {
+      const check = document.querySelector('.novel-cell.on .novel-check')
+      const tabOn = document.querySelector('.novel-tabs button.on')
+      return {
+        checkBg: check ? getComputedStyle(check).backgroundColor : '',
+        checkColor: check ? getComputedStyle(check).color : '',
+        tabColor: tabOn ? getComputedStyle(tabOn).color : '',
+      }
+    })
+    await page.context().close()
+
+    expect(res.checkBg).toBe('rgb(77, 107, 254)')
+    expect(res.checkColor).toBe('rgb(255, 255, 255)')
+    expect(res.checkBg).not.toBe(res.checkColor)
+    expect(res.tabColor).toBe('rgb(122, 170, 255)')
   })
 })

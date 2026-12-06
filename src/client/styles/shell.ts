@@ -75,6 +75,12 @@ export const SHELL_CSS = `
   --novel-accent-hover: #4d85f0;
   --novel-accent-soft: color-mix(in srgb, #5b93f5 18%, transparent);
   --novel-accent-line: color-mix(in srgb, #5b93f5 40%, transparent);
+  --novel-business: #5b93f5;
+  --novel-business-soft: color-mix(in srgb, #5b93f5 16%, transparent);
+  --novel-business-line: color-mix(in srgb, #5b93f5 38%, transparent);
+  --novel-business-ring: color-mix(in srgb, #5b93f5 22%, transparent);
+  --novel-info-fill: #3b76e8;
+  --novel-info-hover: #4d85f0;
   --novel-skeleton: rgba(255, 255, 255, .08);
   --novel-shadow-2: 0 14px 38px rgba(0, 0, 0, .48), 0 2px 10px rgba(0, 0, 0, .28);
   color: var(--novel-text);
@@ -91,9 +97,9 @@ export const SHELL_CSS = `
   box-sizing: border-box;
 }
 .novel-view { padding: var(--novel-sp-4) var(--novel-sp-5); display: flex; flex-direction: column; gap: var(--novel-sp-4); }
-/* ── 顶部 tab 导航（书架 | 书城 | 书源管理）：IA 上三者并列，选择即切换下方内容。
+/* ── 顶部 tab 导航（书架 | 书城 | 书源管理 | 设置）：IA 上四者并列，选择即切换下方内容。
    不做「书城预留位占位 chip」：占位不如真导航（书城已是两级分类浏览页本身）；书源管理 =
-   宿主设置「小说」区块整体（不在 settings slot 再注册，单一归属在本面板）。
+   宿主设置「小说」区块整体（不在 settings slot 再注册，单一归属在本面板）；设置 = 运行参数表单。
    reader/search 是 tab 之下的沉浸内容流，各有自己的返回导航，本行不随行。 */
 .novel-tabs { display: flex; gap: var(--novel-sp-0); padding: var(--novel-sp-4) var(--novel-sp-5) 0; }
 .novel-tabs button {
@@ -102,8 +108,8 @@ export const SHELL_CSS = `
   cursor: pointer; font-family: inherit; white-space: nowrap;
   transition: background var(--novel-dur) var(--novel-ease), color var(--novel-dur) var(--novel-ease);
 }
-.novel-tabs button:hover { color: var(--novel-text); }
-.novel-tabs button.on { color: var(--novel-brand-strong); background: var(--novel-brand-tint); font-weight: 600; }
+.novel-tabs button:hover { background: var(--novel-hover); color: var(--novel-text); }
+.novel-tabs button.on { color: var(--novel-business); background: var(--novel-business-soft); font-weight: 600; }
 /* ── 全局状态条＝浮层 ─────────────────────────
    状态条必须是**浮层**：作为普通流内元素，泳道一挂就把下面内容顶下去、settle 再弹回，
    而启停是秒级以内的往返操作 = 肉眼可见的闪烁。
@@ -138,12 +144,12 @@ export const SHELL_CSS = `
 .novel-btn:disabled { opacity: .45; cursor: default; }
 .novel-btn.sm { font-size: var(--novel-fs-sm); padding: var(--novel-sp-0) var(--novel-sp-3); }
 .novel-btn.primary {
-  background: var(--novel-primary-fill); border-color: var(--novel-primary-fill);
-  color: var(--novel-fg);
+  background: var(--novel-info-fill); border-color: var(--novel-info-fill);
+  color: var(--novel-on-solid);
 }
-.novel-btn.primary:hover { background: var(--novel-primary-hover); }
-/* 选中/在态的 ghost 钮（状态 chips、表头「编辑」）：brand 描边 + brand 弱底 */
-.novel-btn.on { border-color: var(--novel-brand); background: var(--novel-brand-tint); color: var(--novel-brand-strong); }
+.novel-btn.primary:hover { background: var(--novel-info-hover); border-color: var(--novel-info-hover); }
+/* 选中/在态的 ghost 钮（状态 chips、表头「编辑」）：business 描边 + 弱底 */
+.novel-btn.on { border-color: var(--novel-business-line); background: var(--novel-business-soft); color: var(--novel-business); font-weight: 500; }
 /* 危险动作：红字红边，但底不刷红——危险性由文案与确认动作表达（删除确认统一走模态） */
 .novel-btn.danger { color: var(--novel-err); border-color: var(--novel-err-line); }
 .novel-btn.danger:hover { background: var(--novel-err-weak); }

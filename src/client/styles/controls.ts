@@ -9,7 +9,7 @@ export const CONTROLS_CSS = `
 .novel-seg button:focus-visible, .novel-rdr-seg button:focus-visible, .novel-rdr-pill:focus-visible,
 .novel-tabs button:focus-visible, .novel-menu button:focus-visible,
 .novel-card:focus-visible, .novel-row-main:focus-visible,
-.novel-city-source:focus-visible, .novel-city-kind:focus-visible, .novel-city-card:focus-visible,
+.novel-city-source:focus-visible, .novel-city-kind:focus-visible, .novel-city-card:focus-visible, .novel-city-clear:focus-visible,
 .novel-drawer-item:focus-visible, .novel-switch:focus-visible, .novel-ai-input:focus-visible, .novel-searchbox:focus-within,
 .novel-rdr-range:focus-visible, .novel-color-slider:focus-visible, .novel-rdr-swatch:focus-visible, .novel-rdr-custom-swatch:focus-visible,
 .novel-rdr-switch-input:focus-visible + .novel-rdr-switch-track, .novel-stepper button:focus-visible,
@@ -21,10 +21,14 @@ export const CONTROLS_CSS = `
 }
 .novel-btn.primary:focus-visible { outline-color: var(--novel-text); }
 .novel-input, .novel-textarea {
-  font: inherit; font-size: var(--novel-fs-md); padding: var(--novel-sp-2) var(--novel-sp-4);
-  border-radius: var(--novel-r-sm); border: 1px solid var(--novel-border-strong);
-  color: inherit; background: var(--novel-layer-3);
+  font: inherit; font-size: var(--novel-fs-md); padding: var(--novel-sp-2) var(--novel-sp-3);
+  border-radius: var(--novel-r-sm); border: 1px solid var(--novel-border-mid);
+  color: var(--novel-text); background: var(--novel-layer-2);
   outline-offset: 2px;
+  transition: border-color var(--novel-dur) var(--novel-ease), box-shadow var(--novel-dur) var(--novel-ease);
+}
+.novel-input:focus, .novel-textarea:focus {
+  border-color: var(--novel-business); box-shadow: 0 0 0 3px var(--novel-business-ring);
 }
 select.novel-input { color: var(--novel-text); }
 select.novel-input option, select.novel-input optgroup {
@@ -36,11 +40,11 @@ select.novel-input option, select.novel-input optgroup {
 /* 错误横幅（会话/导出失败）：弱底 + 徽标 + 重试钮，全靠标度；不要在视图里行内写死 */
 .novel-error-banner { background: var(--novel-err-weak); margin: var(--novel-sp-3) 0; }
 .novel-retry { margin-left: var(--novel-sp-4); }
-/* 运行卡（导入 / 批量验证共用外壳）：brand 派生色浮层底，标题行窄时可折。
+/* 运行卡（导入 / 批量验证共用外壳）：business 派生色浮层底，标题行窄时可折。
    复合选择器不是冗余：.novel-group（search.ts 那块）也写 gap，靠顺序决胜太脆。 */
 .novel-group.novel-run-card {
-  border: 1px solid var(--novel-brand-line); border-radius: var(--novel-r-md);
-  background: var(--novel-brand-soft); padding: var(--novel-sp-5); gap: var(--novel-sp-3);
+  border: 1px solid var(--novel-business-line); border-radius: var(--novel-r-md);
+  background: var(--novel-business-soft); padding: var(--novel-sp-5); gap: var(--novel-sp-3);
 }
 .novel-run-card-head { flex-wrap: wrap; gap: var(--novel-sp-2) var(--novel-sp-4); }
 .novel-muted { color: var(--novel-text-3); font-size: var(--novel-fs-sm); }
@@ -89,7 +93,8 @@ select.novel-input option, select.novel-input optgroup {
 }
 .novel-tr:first-child { border-top: none; }
 .novel-tr:hover { background: var(--novel-hover); }
-.novel-tr.head { background: var(--novel-skeleton); font-size: var(--novel-fs-sm); color: var(--novel-text-2); }
+.novel-tr.head { background: var(--novel-layer-2); font-size: var(--novel-fs-sm); color: var(--novel-text-3); font-weight: 500; }
+.novel-tr.head:hover { background: var(--novel-layer-2); }
 /* 源列表七列：列宽唯一住址（表头与每一行共用；不要另写一份字面量）。
    尾三轨（操作/AI/启停）定宽：行内动作收进「⋯」后各行内容虽已恒定，但表头是文字、
    表体是控件，每个 .novel-tr 又是独立 grid——auto 轨各按各的内容算宽，表头与表体
@@ -121,7 +126,7 @@ select.novel-input option, select.novel-input optgroup {
 .novel-switch {
   position: relative; flex: none; width: 30px; height: 17px; padding: 0;
   border-radius: 999px; cursor: pointer;
-  background: var(--novel-skeleton); border: 1px solid var(--novel-border-strong);
+  background: var(--novel-border-mid); border: 1px solid var(--novel-border-strong);
   transition: background var(--novel-dur) var(--novel-ease), border-color var(--novel-dur) var(--novel-ease);
 }
 .novel-switch[aria-checked="true"], .novel-switch[data-checked="true"] {
@@ -129,7 +134,7 @@ select.novel-input option, select.novel-input optgroup {
 }
 .novel-switch > i {
   position: absolute; top: 1px; left: 1px; width: 13px; height: 13px; border-radius: 50%;
-  background: var(--novel-text-3);
+  background: var(--novel-on-solid); box-shadow: var(--novel-shadow-1);
   transition: transform var(--novel-dur) var(--novel-ease), background var(--novel-dur) var(--novel-ease);
 }
 .novel-switch[aria-checked="true"] > i, .novel-switch[data-checked="true"] > i {
@@ -147,11 +152,11 @@ select.novel-input option, select.novel-input optgroup {
   border: 1.5px solid var(--novel-border-strong); background: transparent;
   transition: background var(--novel-dur) var(--novel-ease), border-color var(--novel-dur) var(--novel-ease);
 }
-.novel-ai-check:hover .novel-ai-input:not(:checked) { border-color: var(--novel-brand); background: var(--novel-brand-soft); }
-.novel-ai-input:checked { background: var(--novel-brand); border-color: var(--novel-brand); }
-.novel-ai-check:hover .novel-ai-input:checked { filter: brightness(1.1); }
+.novel-ai-check:hover .novel-ai-input:not(:checked) { border-color: var(--novel-business); background: var(--novel-business-soft); }
+.novel-ai-input:checked { background: var(--novel-info-fill); border-color: var(--novel-info-fill); }
+.novel-ai-check:hover .novel-ai-input:checked { background: var(--novel-info-hover); border-color: var(--novel-info-hover); }
 .novel-ai-check.inactive .novel-ai-input { background: var(--novel-skeleton); border-color: var(--novel-border-strong); }
-.novel-ai-check.inactive:hover .novel-ai-input { border-color: var(--novel-brand); background: var(--novel-skeleton); filter: none; }
+.novel-ai-check.inactive:hover .novel-ai-input { border-color: var(--novel-business); background: var(--novel-skeleton); }
 .novel-ai-mark {
   position: absolute; inset: 0; margin: auto; width: 10px; height: 10px;
   color: var(--novel-on-solid); opacity: 0; transform: scale(.55); pointer-events: none;

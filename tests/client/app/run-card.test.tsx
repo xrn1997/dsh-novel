@@ -54,16 +54,16 @@ describe('RunCard 公共外壳（抽共）', () => {
     expect(screen.queryByText(/失败/)).toBeNull()
   })
 
-  it('外壳零内联 brand hex：底/描边由 --novel-brand-soft / --novel-brand-line 派生（住在样式层，行内一个 style 都不留）', () => {
+  it('外壳零内联 brand hex：底/描边由 --novel-business-soft / --novel-business-line 派生（住在样式层，行内一个 style 都不留）', () => {
     const { container } = render(<ProbeRunCard job={job()} />)
     const card = container.querySelector('[data-novel-run-card]')
     expect(card).not.toBeNull()
     expect(card?.getAttribute('style'), '行内 style 是 token 漂移的入口').toBeNull()
     expect(card?.className).toContain('novel-run-card')
-    // 真不变量在样式层：这两处必须是 brand 派生 token，而不是任何字面量
+    // 真不变量在样式层：这两处必须是 business 派生 token，而不是任何字面量
     const rule = NOVEL_CSS.slice(NOVEL_CSS.indexOf('.novel-group.novel-run-card'))
-    expect(rule.slice(0, rule.indexOf('}'))).toContain('var(--novel-brand-soft)')
-    expect(rule.slice(0, rule.indexOf('}'))).toContain('var(--novel-brand-line)')
+    expect(rule.slice(0, rule.indexOf('}'))).toContain('var(--novel-business-soft)')
+    expect(rule.slice(0, rule.indexOf('}'))).toContain('var(--novel-business-line)')
   })
 
   it('RunCard 本体是插槽件：label / meta / counts 按传入渲染', () => {

@@ -38,6 +38,9 @@ export const TOKENS_CSS = `
   --novel-input-fill: var(--dsw-specific-input-major, #2c2c2e);
   --novel-selector-fill: var(--dsw-specific-selector, #353638);
   --novel-business: var(--dsw-alias-state-business-primary, #7aaaff);
+  --novel-business-soft: var(--dsw-alias-state-business-tertiary, color-mix(in srgb, var(--novel-business) 12%, transparent));
+  --novel-business-line: color-mix(in srgb, var(--novel-business) 34%, transparent);
+  --novel-business-ring: color-mix(in srgb, var(--novel-business) 18%, transparent);
   --novel-info-fill: var(--dsw-alias-button-info-fill, #7aaaff);
   --novel-info-hover: var(--dsw-alias-button-info-hover, #4176e6);
   --novel-code-bg: var(--dsw-alias-markdown-code-block, #1b1b1c);
@@ -71,6 +74,8 @@ export const TOKENS_CSS = `
   --novel-float: var(--dsw-alias-button-floating-fill, #2b2b2e);
   --novel-float-hover: var(--dsw-alias-button-floating-hover, var(--novel-hover-solid));
   --novel-platform-bg: var(--dsw-alias-bg-module-platform, #2b2b2e);
+  --novel-sidebar-bg: var(--dsw-specific-sidebar-fill, var(--novel-layer-1));
+  --novel-sidebar-hover: var(--dsw-specific-sidebar-nav-item-hover, var(--novel-hover));
   --novel-err-2: var(--dsw-alias-state-error-secondary, #f85149);
   --novel-brand-new: var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4d6bfe);
   --novel-dimmed: var(--dsw-alias-label-dimmed, #6e737a);
@@ -107,6 +112,8 @@ export const TOKENS_CSS = `
   --novel-tooltip-key-bg: var(--dsw-alias-tooltip-key-bg, color-mix(in srgb, var(--novel-tooltip-bg), white 18%));
   /* 状态：成功/错误/警告 + 其弱底（错误底用宿主 interactive-*-danger 而非自调 alpha） */
   --novel-ok: var(--dsw-alias-state-success-primary, #3fb950);
+  --novel-ok-soft: var(--dsw-alias-state-success-tertiary, color-mix(in srgb, var(--novel-ok) 12%, transparent));
+  --novel-ok-line: color-mix(in srgb, var(--novel-ok) 35%, transparent);
   --novel-err: var(--dsw-alias-state-error-primary, #f85149);
   --novel-warn: var(--dsw-alias-state-warn-primary, #d29922);
   --novel-err-weak: var(--dsw-alias-interactive-bg-hover-danger, rgba(248,81,73,.08));
@@ -133,6 +140,7 @@ export const TOKENS_CSS = `
   /* 阴影走宿主阴影词表：lv1 贴页 / lv2 卡片浮起 / 模态走
      elevation-prominent（0.5px 发丝描边 + 2–5% 柔光）。 */
   --novel-shadow-1: var(--dsw-shadow-lv1, 0 2px 4px 0 rgba(0, 0, 0, .05));
+  --novel-seg-thumb-shadow: var(--dsw-shadow-lv1, 0 1px 2px rgba(0, 0, 0, .14));
   --novel-shadow-2: var(--dsw-shadow-lv2, 0 4px 12px 0 rgba(0, 0, 0, .02), 0 2px 8px 0 rgba(0, 0, 0, .04));
   --novel-shadow-pop: var(--dsw-elevation-prominent, 0 0 0 0.5px var(--novel-border-strong), 0 3px 8px 0 rgba(0, 0, 0, .04), 0 0 20px 0 rgba(0, 0, 0, .05));
   --novel-dur: .15s; --novel-ease: cubic-bezier(.2, 0, 0, 1);

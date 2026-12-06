@@ -27,11 +27,14 @@ export const SHELF_CSS = `
    （空心框）。 */
 .novel-searchbox {
   display: flex; align-items: center; gap: var(--novel-sp-3); background: var(--novel-layer-2);
-  border: 1px solid var(--novel-border); border-radius: var(--novel-r-md);
+  border: 1px solid var(--novel-border-mid); border-radius: var(--novel-r-md);
   padding: var(--novel-sp-2) var(--novel-sp-4); flex: 1 1 180px; min-width: 0;
-  transition: border-color var(--novel-dur) var(--novel-ease);
+  transition: border-color var(--novel-dur) var(--novel-ease), box-shadow var(--novel-dur) var(--novel-ease);
 }
-.novel-searchbox:focus-within { border-color: var(--novel-brand); }
+.novel-searchbox:focus-within {
+  border-color: var(--novel-business);
+  box-shadow: 0 0 0 3px var(--novel-business-ring);
+}
 .novel-searchbox > svg { flex: none; color: var(--novel-text-3); }
 .novel-searchbox input {
   flex: 1; min-width: 0; width: 100%; background: none; border: none; outline: none;
@@ -40,18 +43,19 @@ export const SHELF_CSS = `
 .novel-searchbox input::placeholder { color: var(--novel-text-3); }
 .novel-seg {
   display: flex; gap: var(--novel-sp-0); background: var(--novel-layer-2);
-  border: 1px solid var(--novel-border-faint); border-radius: var(--novel-r-md); padding: var(--novel-sp-0);
+  border: 1px solid var(--novel-border-faint); border-radius: var(--novel-r-sm); padding: var(--novel-sp-0);
 }
 .novel-seg button {
-  background: none; border: none; color: var(--novel-text-2); font-size: var(--novel-fs-md);
-  padding: var(--novel-sp-1) var(--novel-sp-4); border-radius: var(--novel-r-sm);
+  background: none; border: 1px solid transparent; color: var(--novel-text-2); font-size: var(--novel-fs-md);
+  padding: var(--novel-sp-1) var(--novel-sp-4); border-radius: calc(var(--novel-r-sm) - 2px);
   cursor: pointer; font-family: inherit; white-space: nowrap;
-  transition: background var(--novel-dur) var(--novel-ease), color var(--novel-dur) var(--novel-ease);
+  transition: background var(--novel-dur) var(--novel-ease), color var(--novel-dur) var(--novel-ease),
+    border-color var(--novel-dur) var(--novel-ease);
 }
-.novel-seg button:hover { color: var(--novel-text); }
+.novel-seg button:hover { color: var(--novel-text); background: var(--novel-hover); }
 .novel-seg button.on {
-  color: var(--novel-text); background: var(--novel-active); font-weight: 500;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
+  color: var(--novel-business); background: var(--novel-business-soft);
+  border-color: var(--novel-business-line); font-weight: 500;
 }
 /* 行3：书架筛选簇——pills 是书架自己的筛选项（全部/在读/未读/本地），不与搜索同簇；
    排序灰字跟在簇尾（不要用 margin-left:auto 推到列最右）。hairline 在簇行下沿：
@@ -93,7 +97,7 @@ export const SHELF_CSS = `
     background var(--novel-dur) var(--novel-ease);
 }
 .novel-card-ghost:hover .novel-ghost-cover, .novel-card-ghost:focus-visible .novel-ghost-cover {
-  border-color: var(--novel-brand); color: var(--novel-brand-strong); background: var(--novel-brand-soft);
+  border-color: var(--novel-business); color: var(--novel-business); background: var(--novel-business-soft);
 }
 /* 加载骨架：按网格占位，避免「文字→整屏网格」的一跳布局位移（shimmer 可关，见 overlays.ts 的 prefers-reduced-motion 段） */
 .novel-sk { background: var(--novel-skeleton); border-radius: var(--novel-r-xs); position: relative; overflow: hidden; }
@@ -142,7 +146,7 @@ export const SHELF_CSS = `
   display: block; font-size: var(--novel-fs-md); font-weight: 600; line-height: 1.35; padding: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.novel-card:hover .novel-card-title, .novel-card:focus-visible .novel-card-title { color: var(--novel-brand-strong); }
+.novel-card:hover .novel-card-title, .novel-card:focus-visible .novel-card-title { color: var(--novel-business); }
 .novel-card-meta {
   display: block; font-size: var(--novel-fs-xs); color: var(--novel-text-3);
   margin: var(--novel-sp-0) 0 var(--novel-sp-2);
@@ -206,6 +210,6 @@ export const SHELF_CSS = `
   background: color-mix(in srgb, var(--novel-bg) 62%, transparent);
   border: 1px solid var(--novel-border-strong); color: var(--novel-on-solid);
 }
-.novel-cell.on .novel-check { background: var(--novel-brand); border-color: var(--novel-brand); }
-.novel-cell.on .novel-card { border-color: var(--novel-brand); }
+.novel-cell.on .novel-check { background: var(--novel-info-fill); border-color: var(--novel-info-fill); color: var(--novel-on-solid); }
+.novel-cell.on .novel-card { border-color: var(--novel-business); background: var(--novel-business-soft); }
 `

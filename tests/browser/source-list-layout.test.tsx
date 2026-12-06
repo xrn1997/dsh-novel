@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 /**
  * 源列表尾三轨的几何门（`DSH_BROWSER_GATE=1` 打开，旧名 `DSH_EPUB_BROWSER` 仍认；默认整门跳过，
  * `pnpm test` 不跑它）。jsdom 量不到排版，而这条 bug 只在真排版下现形：每个 `.novel-tr` 是独立
@@ -6,13 +7,15 @@
  * 中心（方形勾与表头都居中），列内读数差 ≤0.5px；定宽轨的取值口径归
  * `src/client/styles/controls.ts` 的 `.novel-tr.src`。
  *
- * 组件与样式都是**现物**：markup 由 `renderToStaticMarkup(SourceList)` 出，CSS 用发布用的
+ * 组件与样式都是**现物**：markup 由 `SourceList` / `SettingsSection` 出，CSS 用发布用的
  * `NOVEL_CSS` 那一份——不在这里手抄类名结构，抄来的形状只会绿给自己看。不起服务、不读站点。
  */
-import { beforeAll, afterAll, describe, expect, it } from 'vitest'
+import { cleanup, render, waitFor } from '@testing-library/react'
+import { beforeAll, afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
 import type { SourcePublic } from '../../src/shared/wire.js'
+import { SettingsSection } from '../../src/client/sources/views/SettingsSection.js'
 import { SourceList } from '../../src/client/sources/views/SettingsSourceList.js'
 import { NOVEL_CSS } from '../../src/client/styles.js'
 import { makeDeps } from '../client/fake-deps.js'
@@ -101,5 +104,76 @@ describe.skipIf(!ENABLED)('浏览器几何：源列表尾三轨的表头/表体�
 
   it('窄档（容器查询收掉地址列后）：同判据——列轨数变了，对齐义务不变', async () => {
     expectTailAligned(await measure(500))
+  })
+})
+
+describe.skipIf(!ENABLED)('浏览器视觉：书源管理深浅对比度与两层平铺', () => {
+  let browser: Browser
+
+  beforeAll(async () => { browser = await launchBrowser() }, 90_000)
+  afterAll(async () => { await browser.close() }, 90_000)
+  afterEach(cleanup)
+
+  it('AI 搜索勾深色模式不隐身（底色≠图标色），待办箱无嵌套重灰盒、待办卡轻抬一层', async () => {
+    const deps = makeDeps({
+      apiGet: vi.fn(async () => ROWS),
+    })
+    const { container } = render(<SettingsSection deps={deps} withStyles={false} />)
+    await waitFor(() => expect(container.querySelector('[data-novel-inbox]')).not.toBeNull())
+    const markup = container.innerHTML
+
+    async function probeTheme(mode: 'light' | 'dark') {
+      const vars = mode === 'light'
+        ? `
+          --dsw-alias-bg-base: #ffffff;
+          --dsw-alias-bg-layer-2: #f7f8fa;
+          --dsw-alias-label-primary: #111827;
+          --dsw-alias-brand-primary: #111827;
+          --dsw-alias-button-info-fill: #2f6feb;
+          --dsw-alias-label-on-color: #ffffff;
+          --dsw-alias-state-business-primary: #2f6feb;
+        `
+        : `
+          --dsw-alias-bg-base: #18181b;
+          --dsw-alias-bg-layer-2: #222226;
+          --dsw-alias-label-primary: #f9fafb;
+          --dsw-alias-brand-primary: #f9fafb;
+          --dsw-alias-button-info-fill: #4d6bfe;
+          --dsw-alias-label-on-color: #ffffff;
+          --dsw-alias-state-business-primary: #7aaaff;
+        `
+      const page = await (await browser.newContext({ viewport: { width: 1200, height: 860 } })).newPage()
+      await page.setContent(
+        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}body{${vars}}${NOVEL_CSS}</style></head>`
+        + `<body><div class="novel-root">${markup}</div></body></html>`,
+      )
+      const res = await page.evaluate(() => {
+        const inbox = document.querySelector('.novel-inbox')
+        const todoCard = document.querySelector('.novel-todo-card')
+        const aiChecked = document.querySelector('.novel-ai-input:checked')
+        const aiMark = aiChecked?.parentElement?.querySelector('.novel-ai-mark') ?? null
+        return {
+          inboxBg: inbox ? getComputedStyle(inbox).backgroundColor : '',
+          todoBg: todoCard ? getComputedStyle(todoCard).backgroundColor : '',
+          aiBg: aiChecked ? getComputedStyle(aiChecked).backgroundColor : '',
+          aiMarkColor: aiMark ? getComputedStyle(aiMark).color : '',
+        }
+      })
+      await page.context().close()
+      return res
+    }
+
+    const light = await probeTheme('light')
+    const dark = await probeTheme('dark')
+
+    expect(light.inboxBg).toBe('rgba(0, 0, 0, 0)')
+    expect(light.todoBg).toBe('rgb(247, 248, 250)')
+    expect(light.aiBg).toBe('rgb(47, 111, 235)')
+    expect(light.aiBg).not.toBe(light.aiMarkColor)
+
+    expect(dark.inboxBg).toBe('rgba(0, 0, 0, 0)')
+    expect(dark.todoBg).toBe('rgb(34, 34, 38)')
+    expect(dark.aiBg).toBe('rgb(77, 107, 254)')
+    expect(dark.aiBg).not.toBe(dark.aiMarkColor)
   })
 })
