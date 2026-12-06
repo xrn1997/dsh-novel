@@ -62,10 +62,10 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 
 - **目录形状（feature-first，`ADR-0114`）**：`src/client/<特性>/` 一处装该特性的模块与视图——`app/` 应用管线与会话外壳、`reader/`、`moyu/`、`shelf/`、`sources/`、`search/`、`tts/`、`ui/`；特性内的视图住 `views/`。跨特性资产（`copy/`、`styles/`）与入口 `index.tsx` 留顶层。新文件先问「它属于哪个特性」，只有真跨特性的才进顶层。
 - **测试镜像源码**：`tests/client/<特性>/`、`tests/services/<子域>/`；整树守卫（`layering` / `host-dom-guard` / `host-inject-guard` / `panel-registration` / `copy-guard` / `packaging` 等）留 `tests/` 根与 `tests/client/` 根。
-- **槽位注册**：`src/client/index.tsx` 注册 `sidebar.panellist` 的面板行、`main` 同 id 同 key 的中央面板、`shell.overlay` 的全局状态层与听书迷你条（同一次 inject、两枚条目）；插件配置卡由 `sources/config-page.tsx` 的 `registerConfigPage` 注册 `plugins.bundle.config`。**只挂官方已声明的槽位**。
+- **槽位注册**：`src/client/index.tsx` 注册 `sidebar.panellist` 的面板行、`main` 同 id 同 key 的中央面板、`shell.overlay` 的全局状态层与听书迷你条（同一次 inject、两枚条目）。运行参数是面板内的第四个 tab，不再注册 `plugins.bundle.config`；宿主设置面经 `app/settings-surface.ts` 可选交接（`ADR-0137`）。**只挂官方已声明的槽位**。
 - **宿主 DOM 不碰**：样式的作用域只有 `.novel-root` 与 `[data-novel-scope]` 两棵树，不按宿主私有 `data-*` 去藏或改宿主布局；面板与 Conversation 的互斥由 `main` 的 keyed 语义保证（门 `tests/client/host-dom-guard.test.ts`）。
 - **浏览器半没有 served 配置路由、也不需要 API base**：同源根相对 fetch，前缀由 wire 单点持有。运行时读数只有一处例外——听书缺省经来源链读时求值（`CONTEXT.md`「听书缺省」）：链序即优先级，每格独立取链上第一个读得出的；宿主两条来源都是可选能力，缺席 / 读失败都落下一来源。
-- **可丢弃投影**：书架读取面与落架账住 `panel-shelf.ts` 的 `panelShelf`，搜索轮次是 `search-job.ts` 的挂载期状态，任务快照住 `app/jobs.ts` 的模块级 store；三者都以 Node 半为真相。
+- **可丢弃投影**：书架读取面与落架账住 `panel-shelf.ts` 的 `panelShelf`，搜索轮次的页面现场是 `search-job.ts` 的挂载期状态、它的全局读数（离开搜索页之后的那一格）住 `search-surface.ts` 的 `searchSurface`，任务快照住 `app/jobs.ts` 的模块级 store；四者都以 Node 半为真相。
 - **模块级现场跨卸载存活**：现场语义住各自模块，latest-wins 是各现场自持的 seq / 代际守卫；具体有哪些现场见 `docs/ui-spec.md` §1。
 - **客户端可见文案单点**：`src/client/copy/` 的命名空间字典，经 `useCopy()` / `Translate` 取词；宿主 locale 服务可选读（`ctx.get('locale')`），缺席回退中文（`ADR-0038`）。
 - **界面现在长什么样住 `docs/ui-spec.md`**：本文只给归属与依赖方向，不抄状态清单；§4 只回答某条语义归谁。
@@ -123,11 +123,11 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 听书能力分档与预置音色画像（四类源 → T0 / T1 / T2、同语音色计数、指令种类与稳定指纹） | `services/tts/profile.ts` 的 `profileOf` / `profileFingerprintOf`；`services/tts/voice-presets.ts` 的 `lookupVoicePreset` / `inferVoiceLanguage` / `countVoicesForLanguage` | 合成请求与缓存键、候选模式按钮按引擎能力档收敛（`cast-tier.ts` 的 `engineTierOf`） |
 | 跨源书身份（归一书名 + 归一作者 → `identityKey`；占位作者 → 弱身份） | `shared/book-identity.ts` 的 `normalizeBookIdentityParts` / `isPlaceholderAuthor` / `BOOK_IDENTITY_SCHEMA_VERSION`；Node 侧 `services/tts/book-identity.ts` 的 `identityOf` | 书目字段集（`SHELF_META`）、搜索归并（`merge-by-book.ts`）、图谱落盘的 `storageKey` |
 | 段合成（缓存命中即回执；同键在途合并后按引擎源分流；取消位沿合并槽下传，最后一员退场才中止上游，`ADR-0082`；`appliedRate` 由各支产出，`ADR-0081`） | `services/tts/tts.ts` 的 `TtsService`（`synthesize` / `coalescedProduce` / `sourcesView` / `openAudio`）与 `TtsSynthesisPlan` | 请求模板与「响应必须是音频」判据（`tts-request.ts`）、宿主语音服务适配（`tts-cordis.ts`）、注册表、音频缓存、浏览器直出 |
-| 听书章节规划与实体解析（无损切分 / 提及 / 说话人归因 / 可重放并查集 / 情绪 / 停顿） | `services/tts/planner/chapter-planner.ts` 的 `planChapter`（T0 旁路）；`splitter.ts` / `mention.ts` / `constraints.ts` / `emotion.ts`；`graph/entity-resolver.ts` 的 `resolveEntities` | 计划的缓存与落盘（`plan-store.ts`）、选角（`casting/`）、导演复核、播放层怎么把分片排上时间轴 |
-| 书级角色图谱、选角与计划缓存（跨源共享一条图谱、按引擎锁音色、碰撞预算、计划键） | `services/tts/graph/book-graph-store.ts` 的 `BookGraphStore` / `storageKeyOf`；`graph/cooccurrence.ts` 的共现图谱；`casting/slot-caster.ts` 的 `SlotCaster`；`casting/km-matcher.ts` 的 `matchVoicesKm`；`plan-store.ts` 的 `PlanStore` / `buildPlanKey` | 说话人归因本身、能力位分档（`profile.ts`）、导演复核、删书触发点 |
+| 听书章节规划与实体解析（无损切分 / 提及 / 说话人归因 / 可重放并查集 / 情绪 / 停顿） | `services/tts/planner/chapter-planner.ts` 的 `planChapter`（T0 旁路）；`splitter.ts` / `mention.ts` / `constraints.ts` / `emotion.ts`；`graph/entity-resolver.ts` 的 `resolveEntities` / `excludedEntityIds`（`exclude-entity` 按连通分量剔除）/ `userProtectedKeys`（用户表态的保护集，写侧、视图与重放侧共用） | 计划的缓存与落盘（`plan-store.ts`）、选角（`casting/`）、导演复核、播放层怎么把分片排上时间轴 |
+| 书级角色图谱、选角与计划缓存（跨源共享一条图谱、按引擎锁音色、碰撞预算、计划键） | `services/tts/graph/book-graph-store.ts` 的 `BookGraphStore` / `storageKeyOf`；`graph/cooccurrence.ts` 的共现图谱；`graph/entity-admission.ts` 的 `isAdmittedEntity`（名册准入是投影判据，不落存储）；`casting/slot-caster.ts` 的 `SlotCaster`；`casting/km-matcher.ts` 的 `matchVoicesKm`；`plan-store.ts` 的 `PlanStore` / `buildPlanKey` | 说话人归因本身、能力位分档（`profile.ts`）、导演复核、删书触发点 |
 | 宿主朗读服务健康（不在场 / 在场未就绪＋原因码 / 就绪；与源清单同出一次能力读数） | 形状 `shared/wire.ts` 的 `HostSpeechHealth` / `TtsSourcesView`；读数 `tts-cordis.ts` 的 `readinessOf` 与 `tts.ts` 的 `sourcesView`；路由 `dispatch.ts` 的 `ttsSources` 臂 | 源清单本身、合成期具名失败、管理面文案分叉（`engine-rows.ts`）、原因码本身（`ADR-0083`） |
 | 段音频缓存（键 = 引擎 + 实际请求 identity + 文本；headers 不入键，`ADR-0069`；数据根 `cache/tts`；先字节后侧车；侧车存 `appliedRate`） | `services/tts/tts-cache.ts` 的 `TtsAudioCache` / `ttsCacheKey` / `AudioMeta`（`ADR-0081`） | 合成与上游请求、页面缓存、浏览器直出；分片与整段共用这一层缓存 |
-| 异步章节导演（可选、默认关闭、零首句阻塞的后台增量复核） | `services/tts/director/director-plugin.ts` 的 `ChapterDirectorPlugin`；`llm-bridge.ts` 的宿主模型桥接；`schema.ts` 的 `parseDirectorResponse`；`prompt.ts` 的 `buildDirectorPrompt` / `selectDirectorCandidates` | 规则版计划、用户约束的优先级、三格活配置的值域、客户端怎么替换未合成尾部 |
+| 异步章节导演（可选、默认关闭、零首句阻塞的后台压缩剧本复核 + 显式按需「AI 整理」；模型由用户显式选择，不做自动路由） | `services/tts/director/director-plugin.ts` 的 `ChapterDirectorPlugin`（`schedule` / `organize`）；`llm-bridge.ts` 的 `normalizeDirectorLlm`（显式 `DirectorLlmRoute`）/ `readDirectorModels`（配置页目录读面）；`schema.ts` 的 `parseDirectorResponse`；`prompt.ts` 的 `buildDirectorPrompt` / `selectDirectorCandidates`；目录与整理路由 `dispatch.ts` 的 `ttsDirectorModels` / `ttsCastOrganize` 臂 | 规则版计划、用户约束与音色锁的优先级、五格活配置的值域、宿主模型目录与凭据（宿主 `llm` 服务）、客户端怎么替换未合成尾部与 N+1 预解析时机 |
 | 整章有声剧导出（离线后台任务：分片规划 → 合成 → 停顿拼接 / 格式门 → 下载键） | `services/tts/drama-export.ts` 的 `DramaExporter` / `planDramaSegments` / `assembleDramaAudio` / `buildVoiceDesignPrompt`；路由臂 `dispatch.ts` 的 `ttsDramaExport*` | 实时逐片播放、段音频缓存、任务槽登记机械、界面轮询 |
 | 听书音频图无缝调度与解码降级（WebAudio 排期、片间停顿、解码失败退回 `HTMLAudioElement`、暂停只记内存位置） | `client/tts/audio-graph.ts` 的 `AudioGraphOutput` / `AudioGraphPlayer`；契约 `client/tts/output-contract.ts` 的 `FragmentPlayback` | 分片是什么、合成与缓存、章内进度条、连败计数与停播 |
 | 听书播放层（常驻状态机：推进 / 预取 / 定时 / 连败暂停 / 两条出声分支 / 位置落盘 / 取消位）与段进度 | `client/tts/listen-session.ts` 的 `ListenSession`（`ListenPlatform` 注入；`readerPresent` 决定是否补 `progress`，`ADR-0093`；起播 `ADR-0095`；跨章预取交接 `ADR-0102`；取消位 `ADR-0082`）；分支策略 `playback-branches.ts` 的 `BytesBranch` / `DirectBranch`；单例 `player.ts` 的 `ttsPlayer`（`ADR-0092`） | 播放单元切分（`shared/chapter-text.ts`）、`ListenState` 形状、共用消费位置与阅读时序、可见文案、浮窗进度环 |
@@ -161,6 +161,7 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 任务过程行与「本轮状态变了」信号 | `services/jobs/job-tail.ts` 的 `JobTail` / `readFrom`；`job-holder.ts` 的 `HostTie`；`ChangeSignal` | 整轮结果与业务明细、状态形状与槽政策、快照形状与游标推进 |
 | 浏览器半任务观察通道的仪式（timer / SSE 优先 + 轮询兜底 / 任一时刻只一条通道 / 代际作废在途帧） | `client/app/job-channel.ts` 的 `createJobChannel`（消费点 `search-job.ts` / `explore-job.ts` / `app/jobs.ts`） | 快照形状、累积器与游标、恢复策略、节拍与文案 |
 | 搜索的整轮结果 / 轮的开始与归属 | `services/sources/search-job.ts`（Node 半持有）；`client/search/search-job.ts` 的 `submit` | wire 形状、服务端单槽与跟随最近一轮（`ADR-0046`）、轮级派生 |
+| 搜索轮的全局读数（离开搜索页之后「还在不在跑、跑到哪、停不停得掉、回不回得去」） | `client/search/search-surface.ts` 的 `searchSurface` / `useSearchPolling` / `cancelSearchRound` / `SEARCH_IDLE_POLL_MS`（轮询单实例住常驻状态层、空闲退避，`ADR-0139`）；两处呈现 `client/search/views/SearchLane.tsx`（在跑）与 `SearchRoundBar.tsx`（终态） | 整轮分组与游标（`search-job.ts`）、停止的服务端语义（`search-job.ts` 的 `cancel`）、终态后的保留期（wire） |
 | 搜索呈现派生：跨源归并 / 轮级计数与分区 / 结果页行身份与架位 | `shared/merge-by-book.ts` 的 `mergePartitioned`；`shared/round-summary.ts` 的 `summarizeRound`；`client/search/search-view-model.ts` 的 `deriveRound` | 不替用户判该用哪家读、不服务书籍详情浮层、不改架位与进度（`ADR-0033`） |
 | 搜索落架排队（逐本「都加架」在途、两条加架入口的排队） | `client/search/search-landing.ts` 的 `useSearchLanding` | 落架账与书架读取面、写口语义、架位与回执算式、回执措辞 |
 | 相关性判据（一条命中与本轮关键词的关系档位） | 形状 `Relevance` 在 `shared/wire.ts`；判据 `shared/relevance.ts` 的 `relevanceOf` / `partitionByRelevance` / `RELEVANCE_RANK` | 不判书架、不判发现面 |
@@ -171,9 +172,9 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 跨源那一次的关键词构造（有作者就带作者） | `client/shelf/city-view-model.ts` 的 `sheetKeyword` | 是不是同一本书（归并那一行）；浮层维持逐源轴 |
 | 逐条目取值装配（源 + 规则来源档 + 一个条目上下文 → 一条命中） | `services/bridge.ts` 的 `hitRuleOf` / `hitFieldsOf` | 读不出来归成哪类错（各自调用侧） |
 | 分类快照的存放与时效 | `services/sources/explore-cache.ts` 的 `KindCache` + `cache-epoch.ts` 的 `exploreEpoch` | 目录 / 正文文件缓存 |
-| 配置口径（名字 / 类型 / 缺省 / 值域 / 是否活值）与插件页表单 | `config.ts` 的 `CONFIG_FIELDS` / `resolveConfig` / `VOLATILE_CONSUMERS`；表单 `client/sources/config-page.tsx` 的 `registerConfigPage` / `NovelConfigCard`；草稿机 `config-draft.ts` | 运行时环境探测、启动期 `dataDir`、HTTP 路由 |
+| 配置口径（名字 / 类型 / 缺省 / 值域 / 是否活值）与面板设置页表单 | `config.ts` 的 `CONFIG_FIELDS` / `resolveConfig` / `VOLATILE_CONSUMERS`；表单 `client/sources/config-page.tsx` 的 `NovelConfigCard` / `NovelConfigPageView`；面板入口 `client/app/views/SettingsView.tsx` 与设置面交接 `client/app/settings-surface.ts` 的 `setSettingsSurface`；草稿机 `config-draft.ts` | 运行时环境探测、启动期 `dataDir`、HTTP 路由 |
 | 缺省值 | 各消费模块一个主人（`tests/services/defaults.test.ts` 钉常量） | 第二处字面量 |
-| 浏览器视图内路由与跨卸载现场 | `client/app/store.ts` + 各模块级现场 store | 业务真相 |
+| 浏览器视图内路由与跨卸载现场 | `client/app/store.ts` + 各模块级现场 store（含设置面 `client/app/settings-surface.ts`） | 业务真相 |
 | 面板期书架投影（书架读取面 + 落架账 + 筛选 / 关键字） | `client/shelf/panel-shelf.ts` 的 `panelShelf`（`NovelView` 卸载时清空） | 搜索轮次与任务快照、书架真相 |
 | 模态契约（Esc / 入场焦点 / Tab 圈 / 关后还焦 / scrim 与 dialog 标记） | `client/ui/dialog.tsx` 的 `Dialog` 与 `useDialogContract` | 几何档位、标题与动作行文案 |
 | 客户端可见文案与错误展示 | `client/copy/index.tsx` 的 `ZH` / `EN` / `useCopy` / `CopyProvider` + `client/copy/search.ts` / `search-summary.ts`；`client/app/api.ts` 的 `describeError` | 服务端错误原文、AI 工具描述、插件卡片的 `locale` 元信息 |
@@ -230,6 +231,6 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 阅读器 / 章节窗口 / 进度 / 阅读交互 | 第 4 节的 `reader-session.ts`、`reader-geometry.ts`、`reader-scene.ts`、`reader-load.ts`、`progress.ts` 行；`ADR-0022`、`ADR-0045` |
 | 在线目录 / 正文 / 缓存有效性 | 第 4 节的 `OnlineReading`、`BookContent`、`tocUrlOf` 行；`ADR-0047`、`ADR-0012`；矩阵 `c-toc-*` / `f-toc-*` / `g-content-*` 行 |
 | 后台任务 / 过程行 / 宿主观察 | 第 4 节的 `HostTie`、`JobTail`、`ChangeSignal` 行；`ADR-0018`、`ADR-0034` |
-| 宿主接入 / 打包 / 插件页 | 第 1 节；`ADR-0020`、`ADR-0021`、`ADR-0035`；`docs/development.md` 的「宿主兼容与实测名单」 |
+| 宿主接入 / 打包 / 设置页 | 第 1 节；`ADR-0020`、`ADR-0021`、`ADR-0035`、`ADR-0137`；`docs/development.md` 的「宿主兼容与实测名单」 |
 | legado 兼容判据 / 新写法 | 先查 `tests/legado-coverage/matrix.ts` 有没有那一行；`ADR-0003`、`ADR-0099`、`ADR-0025`；`docs/development.md` 的「兼容判据与桥面自证」 |
 | 文档 / ADR / 发布流程 | `docs/AGENTS.md`；`docs/adr/ADR-FORMAT.md`、`ADR-0098`、`ADR-0049`；`CONTRIBUTING.md`、`CHANGELOG.md`；`docs/development.md` |

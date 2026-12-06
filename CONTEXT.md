@@ -209,7 +209,11 @@ _唯一实现_: `services/sources/sources.ts` 的注册表（`setAiSearch`、`So
 
 **任务观察通道（job channel）**:
 浏览器半盯住一条服务端后台任务的通道仪式：timer 所有权、SSE 优先 + 快照轮询兜底、任一时刻只一条通道、撤通道连 timer 一起、代际作废在途帧。它**不**统一快照形状、累积器、整帧替换、身份与恢复策略、节拍与文案——那些是调用方交的回调（与 Node 半 `services/jobs/job-holder.ts` 同一条分界）。
-_唯一实现_: `src/client/app/job-channel.ts` 的 `createJobChannel`（消费点 `client/search/search-job.ts` / `client/search/explore-job.ts` / `client/app/jobs.ts`）。 _Avoid_: 任务运行器、轮询器。
+_唯一实现_: `src/client/app/job-channel.ts` 的 `createJobChannel`（消费点 `client/search/search-job.ts` / `client/search/explore-job.ts` / `client/app/jobs.ts` / `client/search/search-surface.ts`）。 _Avoid_: 任务运行器、轮询器。
+
+**搜索轮次镜像（search round mirror）**:
+「此刻服务端当前搜索槽里有没有一轮、跑到哪、停不停得掉、回不回得去」的全局读数：只装元数据（关键词 / phase / cancelled / done / total），不装分组；轮询单实例住常驻状态层，视图环内只读。呈现一格一个家——**在跑**归常驻泳道（任何界面都看得见、停得掉，站在搜索页时不摆），**终态**归书架头的「本轮搜索」条（回到本轮 / 关闭）；关闭按**轮次 id** 认，不是永久静音位。
+_唯一实现_: `src/client/search/search-surface.ts` 的 `searchSurface` / `useSearchPolling` / `createSearchRoundReader` / `dismissSearchRound`；呈现 `client/search/views/SearchLane.tsx` 与 `client/search/views/SearchRoundBar.tsx`（`ADR-0139`）。 _Avoid_: 搜索轮次（那是页面内的累积器，住 `client/search/search-job.ts`）、任务快照（写槽，住 `client/app/jobs.ts`）、进度条。
 
 **bookKey**:
 书籍身份：详情页 URL，**可带 `,{option}` 请求选项后缀**（URL 即请求规格）；本地书为 `local:<uuid>`。
@@ -459,20 +463,20 @@ _唯一实现_: `shared/book-identity.ts` 的 `normalizeBookIdentityParts` / `is
 _唯一实现_: 规划 `services/tts/planner/chapter-planner.ts` 的 `planChapter` 与 `services/tts/planner/types.ts` 的 `PlanFragmentDraft` / `ChapterPlanDraft`；排期消费 `client/tts/audio-graph.ts` 的 `FragmentSchedule`。 _Avoid_: 句子、字幕、段内高亮。
 
 **实体约束重放（entity constraint replay）**:
-实体消歧的生效方式：每次 `resolveEntities` 都从零重放并查集，而不是维护增量撤销日志。`global:<名>` 与 `ch<章号>:<名>` 命名空间隔离，只有显式 `alias` 才合并；用户约束优先级高于导演（顾问权）与规则，`speaker-override` 可精确钉到片段。重放保证删掉一条约束后连通分量与说话人映射 100% 回到撤销前。
-_唯一实现_: `services/tts/graph/entity-resolver.ts` 的 `resolveEntities` / `namespaceKeyOf`；约束形状 `services/tts/planner/types.ts` 的 `EntityConstraint`；归因入口 `services/tts/planner/constraints.ts` 的 `attributeSpeakers`。 _Avoid_: 撤销日志、增量图谱、按字符串自动合并同名角色。
+实体消歧的生效方式：每次 `resolveEntities` 都从零重放并查集，而不是维护增量撤销日志。`global:<名>` 与 `ch<章号>:<名>` 命名空间隔离，显式 `alias` 与同命名空间的称谓后缀派生边才合并；用户约束优先级高于导演（顾问权）与规则，`speaker-override` 可精确钉到片段。重放保证删掉一条约束后连通分量与说话人映射 100% 回到撤销前。
+_唯一实现_: `services/tts/graph/entity-resolver.ts` 的 `resolveEntities` / `namespaceKeyOf`；约束形状 `services/tts/planner/types.ts` 的 `EntityConstraint`；归因入口 `services/tts/planner/constraints.ts` 的 `attributeSpeakers`。 _Avoid_: 撤销日志、增量图谱、按模糊相似度自动合并、跨命名空间合并同名角色。
 
 **单片降级半径（single-fragment fallback）**:
 一条分片因角色音色 / 语气指令被上游拒收时，后果只落在这一片：剥掉角色参数、退回旁白缺省音色重试一次，回执带 `degraded`，界面留黄标；鉴权、额度、断网与 5xx 不降级，降级重试也不记一次连败——坏的是这一片的参数，不是整条源。它是「失败半径 = 判据主语」在听书里的那一格。
 _唯一实现_: `services/tts/tts.ts` 的 `TtsService.synthesize` / `isDegradableSynthesisError` / `canDegrade`；回执形状 `shared/wire.ts` 的 `TtsDegradedReceipt`；连败阈值 `client/tts/listen-session.ts` 的 `TTS_MAX_CONSECUTIVE_FAILURES`。 _Avoid_: 把单片失败算整源不可用、整本停播、静默换回旁白不留痕。
 
 **异步章节导演（async chapter director）**:
-默认关闭的可选后台复核：只把当前章低置信度片段截到上限送宿主 `llm` 服务，超时即中止；回执要过白名单并核对计划版本与片段快照才写回。规则计划先返回、首句起播不等模型；导演失败、坏 JSON、宿主没有 `llm` 服务都 100% 退回规则版，用户约束仍压过导演。三格活配置是开关、单次超时与单批片段上限。
-_唯一实现_: `services/tts/director/director-plugin.ts` 的 `ChapterDirectorPlugin` / `DEFAULT_TTS_DIRECTOR_ENABLED` / `DEFAULT_TTS_DIRECTOR_TIMEOUT_MS` / `DEFAULT_TTS_DIRECTOR_MAX_FRAGMENTS`；回执解析 `services/tts/director/schema.ts` 的 `parseDirectorResponse`；宿主桥 `services/tts/director/llm-bridge.ts` 的 `normalizeDirectorLlm`。 _Avoid_: 首句同步等模型、导演改时间轴、默认开启外送整章。
+默认关闭的可选后台复核：把当前章的压缩剧本（全部对白 + 邻近旁白，受片段上限与字符预算钳制）送宿主 `llm` 服务，超时即中止；回执要过白名单并核对计划版本与片段快照才写回。规则计划先返回、首句起播不等模型；导演失败、坏 JSON、宿主没有 `llm` 服务都 100% 退回规则版，用户约束仍压过导演。模型路由由用户**显式选择**（服务商 + 模型两格，选项来自宿主 `llm` 的实时目录），不做「按注册顺序自动挑第一条」；启用后两格没选齐时设置页不允许保存。五格活配置是开关、服务商、模型、单次超时与单批片段上限。
+_唯一实现_: `services/tts/director/director-plugin.ts` 的 `ChapterDirectorPlugin` / `DEFAULT_TTS_DIRECTOR_ENABLED` / `DEFAULT_TTS_DIRECTOR_TIMEOUT_MS` / `DEFAULT_TTS_DIRECTOR_MAX_FRAGMENTS`；回执解析 `services/tts/director/schema.ts` 的 `parseDirectorResponse`；宿主桥 `services/tts/director/llm-bridge.ts` 的 `normalizeDirectorLlm` / `DirectorLlmRoute` / `readDirectorModels`；显式两格 `src/config.ts` 的 `ttsDirectorProvider` / `ttsDirectorModel`。 _Avoid_: 首句同步等模型、导演改时间轴、默认开启外送整章、按注册顺序自动选路由、把目录读取失败折叠成「没有模型」。
 
 **演员表与选角（cast view）**:
-用户可见的角色名册与纠错面：朗读模式、当前朗读改派、角色卡片（别名 / 音色锁 / 试听）与可撤销的约束账。选角按静态画像、主角保护与最近 6 条对白的滑窗分配音色；池不够时显式报碰撞预算，不假装每个角色都有独立音色。音色锁按引擎分开存，换引擎不删旧锁；同名章内角色与全局角色按命名空间隔离，只有显式别名才合并。
-_唯一实现_: 界面 `client/tts/TtsCastDrawer.tsx` 的 `TtsCastDrawer`；选角 `services/tts/casting/slot-caster.ts` 的 `SlotCaster` / `ConflictWindowState` / `CAST_WINDOW_SIZE`；相似度匹配 `services/tts/casting/km-matcher.ts` 的 `matchVoicesKm`；写口 `services/reading/reading.ts` 的 `ttsSaveCast` / `ttsSaveCastConstraint`。 _Avoid_: 按登场顺序轮转音色、把碰撞预算藏起来、跨引擎复用一支锁。
+用户可见的角色名册与纠错面：朗读模式、当前朗读改派、角色卡片（别名 / 音色锁 / 试听）与可撤销的约束账。名册准入是**投影判据**：说过话、被提过两次或被用户表态的实体进主表，其余标成未确认、单列折叠区（`ADR-0134`）。误识别的名字可标为非角色（`exclude-entity`，走同一约束账、可撤销；`ADR-0135`）。选角按静态画像、主角保护与最近 6 条对白的滑窗分配音色；池不够时显式报碰撞预算，不假装每个角色都有独立音色。音色锁按引擎分开存，换引擎不删旧锁；同名章内角色与全局角色按命名空间隔离，只有显式别名或同命名空间的称谓后缀派生边才合并。
+_唯一实现_: 界面 `client/tts/TtsCastDrawer.tsx` 的 `TtsCastDrawer`；准入 `services/tts/graph/entity-admission.ts` 的 `isAdmittedEntity`；选角 `services/tts/casting/slot-caster.ts` 的 `SlotCaster` / `ConflictWindowState` / `CAST_WINDOW_SIZE`；相似度匹配 `services/tts/casting/km-matcher.ts` 的 `matchVoicesKm`；写口 `services/reading/reading.ts` 的 `ttsSaveCast` / `ttsSaveCastConstraint`。 _Avoid_: 按登场顺序轮转音色、把碰撞预算藏起来、跨引擎复用一支锁、把准入做成落盘状态。
 
 **章计划缓存（plan cache）**:
 一章的确定性分片计划：键由身份、章号、正文哈希、能力指纹、图谱版本、模式、引擎、旁白音色与音色池哈希共同决定；内存 LRU 之外可选磁盘投影，删书按 `storageKey` 一并清理。计划是派生缓存——失效只导致重算，不改阅读或听书进度。
@@ -544,12 +548,12 @@ _唯一实现_: `api/wire.ts` 的 `fenceDenialOf` 与 `fenceAllowlist`；403 措
 _唯一实现_: `config.ts` 的 `CONFIG_FIELDS` 与 `resolveConfig`。 _Avoid_: DEFAULTS / assertConfig 抄本、在装配处再写一份缺省字面量。
 
 **运行参数（活配置，runtime config）**:
-可在插件页编辑、保存后立即生效的十五项配置；`dataDir` 不在其中（启动期读一次）。
-_唯一实现_: `config.ts` 的 `CONFIG_FIELDS` 里标了 `volatile` 的行（类型面即 `VolatileConfigFieldName`）与 `resolveConfig` 的 getter。 _Avoid_: 设置（宿主设置页是另一处）、热更新。
+可在小说面板「设置」tab 编辑、保存后立即生效的十七项配置；`dataDir` 不在其中（启动期读一次）。
+_唯一实现_: `config.ts` 的 `CONFIG_FIELDS` 里标了 `volatile` 的行（类型面即 `VolatileConfigFieldName`）与 `resolveConfig` 的 getter。 _Avoid_: 阅读偏好（按书 / 按读者，住阅读设置）、热更新。
 
-**插件页配置页（plugin config page）**:
-挂在宿主「插件」页 `plugins.bundle.config` 槽上的「运行参数」表单，按 bundle 包名 `@xrn1997/dsh-novel` 注册。值与写协议走宿主设置面 `ctx.remote.settings`（`describe` / `mutate`）；壳与每行几何归本仓。
-_唯一实现_: `client/sources/config-page.tsx` 的 `registerConfigPage` / `NovelConfigCard` / `NovelConfigPageView`。 _Avoid_: 设置页、设置面板。
+**小说设置页（settings tab）**:
+小说面板第四个平级 tab 里的「运行参数」表单（书架 | 书城 | 书源管理 | 设置）。值与写协议走宿主设置面 `ctx.remote.settings`（`describe` / `mutate`）；界面壳、字段表、草稿机与每行几何归本仓。设置面可选：宿主没有时 tab 仍常驻，页内报不可用。
+_唯一实现_: `client/app/views/SettingsView.tsx` 的 `SettingsView`；设置面交接 `client/app/settings-surface.ts` 的 `setSettingsSurface` / `useSettingsSurface`；表单 `client/sources/config-page.tsx` 的 `NovelConfigCard` / `NovelConfigPageView`。 _Avoid_: 插件页配置页、设置窗口、把运行参数做成硬依赖。
 
 **活值读数（value source）**:
 服务消费配置的取值形态：纯值（测试 / 直装）与 getter（volatile 活配置）同收，消费方在**每次操作时**读一次当前值，不把装配期的快照抄成副本。

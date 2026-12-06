@@ -2,6 +2,7 @@
 
 Status: accepted
 Superseded-by: ADR-0109（「不 import 任何宿主 client 包」收窄为「不 import 值」）
+Superseded-by: ADR-0137（「能力缺席即退让：配置页不出现」收窄为设置 tab 常驻并显示不可用）
 
 插件页的「运行参数」保留，但读写改走宿主编目的设置服务（`settingsController` 的 `describe` / `mutate`，客户端面是 `ctx.remote.settings`）；页面自己持有草稿与保存态，不再 import 任何宿主 client 包——页面/面板的校验清单明确禁止后者。背景：配置页原先靠宿主表单原语的 `SettingsForm` / `SettingsFormModel`，整个浏览器半在 factory 求值期就 require 了它；模块一旦缺席或改名，侧栏、主面板、常驻状态层会一起装不上。
 
@@ -25,4 +26,4 @@ Superseded-by: ADR-0109（「不 import 任何宿主 client 包」收窄为「�
 - 每次打开/保存多一次远程往返；外部改配置后要重开页面才刷新。
 - 宿主拒绝只回一条理由，不再有逐字段的 schema 级提示；本页只兜类型错，取舍是「不抄第二份值域」。
 
-锚点：`src/client/sources/config-page.tsx` 的 `registerConfigPage` / `NovelConfigCard` / `NovelConfigPageView`；`src/client/index.tsx` 的可选 `ctx.inject(['remote', 'remote.settings'], …)`；`tsdown.config.ts` 的 `PLATFORM_MODULES`；`tests/packaging-build.test.ts`；`tests/client/sources/config-page.test.tsx`；`tests/browser/config-page-layout.test.tsx`；`ADR-0035`、`ADR-0066`。
+锚点：`src/client/sources/config-page.tsx` 的 `NovelConfigCard` / `NovelConfigPageView`；`src/client/app/settings-surface.ts` 的 `setSettingsSurface`；`src/client/index.tsx` 的可选 `ctx.inject(['remote', 'remote.settings'], …)`；`tsdown.config.ts` 的 `PLATFORM_MODULES`；`tests/packaging-build.test.ts`；`tests/client/sources/config-page.test.tsx`；`tests/browser/config-page-layout.test.tsx`；`ADR-0035`、`ADR-0066`。

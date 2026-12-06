@@ -30,7 +30,7 @@
 
 ## 功能
 
-左侧栏「小说」是一个全局面板，三个并列 tab：**书架 / 书城 / 书源管理**。界面、探针与 AI 工具共用同一条链路。
+左侧栏「小说」是一个全局面板，四个并列 tab：**书架 / 书城 / 书源管理 / 设置**。界面、探针与 AI 工具共用同一条链路。
 
 ### 书源：导入、去重、体检
 
@@ -86,11 +86,11 @@
 
 角色图谱与人工纠错是跨源共享的：同一本（归一书名 + 归一作者）在多个源各有一条架位，但共用一份角色名册、别名与音色锁，阅读 / 听书进度仍各记各的。两份按身份键落的数据在 `dataDir/tts-graph/`（角色图谱与人工纠错）与 `dataDir/tts-plans/`（章计划缓存）：删书时只有书架再没有任何条目指向同一个身份键，才会连带清掉这两处；删掉源上的一条不会误删另一条仍在架的书的图谱。章计划是纯派生数据，删了下次开章自动重建；角色图谱里的人工纠错删了就没了。
 
-**可选章节导演默认关闭**。开启后只把当前章置信度低的几句对白交宿主可选的 `llm` 服务做后台复核，规则版先返回、首句起播不等模型；超时、坏回执或宿主没有 `llm` 服务时 100% 退回规则版。这三格都在插件页的「听书」段。
+**可选章节导演默认关闭**。开启后把当前章压缩剧本（全部对白 + 邻近旁白）交宿主可选的 `llm` 服务做后台复核，不做整章全文外送；规则版先返回、首句起播不等模型；超时、坏回执或宿主没有 `llm` 服务时 100% 退回规则版。模型由你在设置里显式选：服务商与模型两格都选了才能保存启用状态，**不做「自动挑第一条路由」**——章节文本发给谁必须是你的决定。这五格都在小说面板的「设置」tab → 听书 → 「章节导演」子页。
 
 ### 本地书、AI 与界面
 
-TXT / EPUB 直接进书架，有损导入会留下可回看的「导入说明」（格式与边界见 [本地书格式](#本地书格式txt--epub)）。六个 `dshnovel_` 工具覆盖搜索、读章、目录、书架、书源管理和导入（详见 [AI 助手工具](#ai-助手工具)）；界面中英双语，运行参数在插件页改完即生效。
+TXT / EPUB 直接进书架，有损导入会留下可回看的「导入说明」（格式与边界见 [本地书格式](#本地书格式txt--epub)）。六个 `dshnovel_` 工具覆盖搜索、读章、目录、书架、书源管理和导入（详见 [AI 助手工具](#ai-助手工具)）；界面中英双语，运行参数在小说面板的「设置」tab 改完即生效。
 
 ## 安装
 
@@ -102,7 +102,7 @@ TXT / EPUB 直接进书架，有损导入会留下可回看的「导入说明」
 dsh plugin --profile <profile> add @xrn1997/dsh-novel
 ```
 
-重启宿主后，左侧栏出现「小说」全局面板入口（图标行；点击即在中央面板打开书架 / 书城 / 书源管理 tab）。侧栏入口需要宿主提供 `slots` / `layout` 的界面 bundle；不带它的 profile 只挂 Node 半与 AI 工具，界面上不会多出入口。
+重启宿主后，左侧栏出现「小说」全局面板入口（图标行；点击即在中央面板打开书架 / 书城 / 书源管理 / 设置 tab）。侧栏入口需要宿主提供 `slots` / `layout` 的界面 bundle；不带它的 profile 只挂 Node 半与 AI 工具，界面上不会多出入口。
 
 三种装法：
 
@@ -145,9 +145,9 @@ dsh plugin --profile <profile> remove @xrn1997/dsh-novel
 
 插件配置位于 profile 的 `cordis.patch.yml` 里该插件行的 `config` 字段（schemastery 校验，全部可选）：
 
-![插件页的运行参数：左侧分区导航、右侧当前分区、框内回读与预设分段、底部常驻保存条](docs/screenshots/screenshot-05.png)
+![设置页的运行参数：左侧分区导航、右侧当前分区、框内回读与预设分段、底部常驻保存条](docs/screenshots/screenshot-05.png)
 
-*运行参数：左导航选分区，右侧一次只放一屏；每个字段左边是标签与说明，右边是控件区（值 + 人话回读 + 预设档），保存条贴底常驻。*
+*运行参数（入口在小说的「设置」tab）：左导航选分区，右侧一次只放一屏；每个字段左边是标签与说明，右边是控件区（值 + 人话回读 + 预设档），保存条贴底常驻。*
 
 | 键 | 缺省 | 说明 |
 | --- | --- | --- |
@@ -164,12 +164,14 @@ dsh plugin --profile <profile> remove @xrn1997/dsh-novel
 | `ttsDefaultVolume` | `0.8` | 第一次听一本书时的音量（0–1）；同上 |
 | `ttsCacheMaxBytes` | `134217728`（128MB） | 合成音频缓存上限（字节）；低于 1 MiB 会被拒绝——单段音频就可能超过上限。真遇到时本轮临时超限，刚合成的段不被淘汰，下一轮才按 mtime 清 |
 | `ttsPrefetchParagraphs` | `10` | 播放到本章末尾时提前合成的下一章开头段数；`0` = 不预取下一章，预取失败只影响那一段 |
-| `ttsDirectorEnabled` | `false` | 可选章节导演总开关：开启后只把当前章低置信度对白交宿主可选 `llm` 服务后台复核；默认关闭，不阻塞首句起播 |
+| `ttsDirectorEnabled` | `false` | 可选章节导演总开关：开启后把当前章压缩剧本（全部对白 + 邻近旁白）交宿主可选 `llm` 服务后台复核，不做整章全文外送；默认关闭，不阻塞首句起播。启用前必须选好服务商与模型，否则设置页不允许保存 |
+| `ttsDirectorProvider` | 未选 | 章节导演使用的宿主 `llm` 服务商（`listProviders()` 的一项）。不做自动路由：章节文本只发给这里选定的服务商 |
+| `ttsDirectorModel` | 未选 | 该服务商下的模型（`listModels(provider)` 的一项）；与服务商同时选好才能启用 |
 | `ttsDirectorTimeoutMs` | `8000` | 单次后台导演超时（毫秒，2,000–30,000）；到点中止，规则版继续 |
-| `ttsDirectorMaxFragments` | `40` | 单批送审片段上限（1–100）；只截低置信度窗口，避免整章外送 |
+| `ttsDirectorMaxFragments` | `40` | 单批送审片段上限（1–100）；压缩剧本优先保低置信度对白与上下文，再补其余对白 |
 | `apiAllowHosts` | 不追加 | `/novel-api` 同源 fence 的本机 Host 名单追加项，如 `['dsh.local']`；只有用自定义域名（hosts / 内部 DNS）打开宿主面板时才需要。每项只比主机名，端口只做形状校验、不参与匹配（`dsh.local:8080` 也放行 `dsh.local:9999`）。改它需重启；填进去的每个名字都是把 DNS rebinding 防线在那个域名上让掉，只填自己控制的 |
 
-除 `dataDir` 与 `apiAllowHosts` 外，其余 15 项在宿主的「插件」页 → `@xrn1997/dsh-novel` 详情里的「运行参数」中编辑，保存即生效，不重启插件。这一页依赖宿主的设置面（`ctx.remote.settings` 的 `describe` / `mutate`）；设置面缺席时页面不出现，配置仍写 profile 的 `cordis.patch.yml`。`dataDir` 与 `apiAllowHosts` 始终改该文件并重启。
+除 `dataDir` 与 `apiAllowHosts` 外，其余 17 项在小说面板顶部 tab「设置」里编辑，保存即生效，不重启插件。这一页依赖宿主的设置面（`ctx.remote.settings` 的 `describe` / `mutate`）；设置面缺席时 tab 仍常驻，页内提示不可用，配置仍写 profile 的 `cordis.patch.yml`。`dataDir` 与 `apiAllowHosts` 始终改该文件并重启。
 
 整数项按整数校验；语速与音量按一位小数档校验（语速 0.5–3、音量 0–1）；`proxyUrl` 只接受 `direct`、空串或 http(s) 地址（裸 `host:port` 按 `http://` 补全）；`apiAllowHosts` 每项只接受 `host` 或 `host:port`，且必须是 URL 解析不改写的主机名。非法值（含 `NaN` / `Infinity`）在插件加载期报错，在配置页保存时同样被拒、页面保留草稿。显式 `null` 按未设置处理、取缺省。
 
@@ -184,7 +186,7 @@ dsh plugin --profile <profile> remove @xrn1997/dsh-novel
 | 搜索与阅读 | `GET /search`、`GET /search/plan`、`POST /search/job`、`GET /search/job-status?since=N`、`GET /search/job-stream?since=N`（SSE，首帧即 baseline）、`POST /search/job-cancel`（保留已搜出的命中）、`GET /book`、`GET /toc`、`GET /navigation`、`GET /chapter`（`?refresh=1` 绕过缓存） |
 | 书城发现面 | `GET /explore/kinds`（按源列分类标题，零网络请求）、`POST /explore/list`（body `{sourceId, kind}`）、`POST /explore/list/more`（续同一轮）、`GET /explore/list/job-status`（全量快照）、`GET /explore/list/job-stream`（SSE） |
 | 书架 | `GET /shelf`、`PUT /shelf/:key`（`title` / `progress` / `listen` / `patch`）、`DELETE /shelf/:key`、`POST /shelf/batch-delete`（本地书连带删副本） |
-| 听书 | `GET /tts/sources`、`POST /tts/synthesize`、`GET /tts/audio?key=…`、`GET /tts/plan`、`GET /tts/cast`、`PUT /tts/cast`、`POST /tts/cast/constraint`、`POST /tts/drama-export`、`GET /tts/drama-export`、`POST /tts/drama-export/cancel`、`GET /tts/drama-export/audio?key=…`、`GET /tts/engines`、`POST /tts/engines/import`、`PUT /tts/engines/:id`、`DELETE /tts/engines/:id` |
+| 听书 | `GET /tts/sources`、`POST /tts/synthesize`、`GET /tts/audio?key=…`、`GET /tts/plan`、`GET /tts/cast`、`PUT /tts/cast`、`POST /tts/cast/constraint`、`POST /tts/cast/organize`（用显式选定的导演模型整理演员表）、`POST /tts/drama-export`、`GET /tts/drama-export`、`POST /tts/drama-export/cancel`、`GET /tts/drama-export/audio?key=…`、`GET /tts/engines`、`POST /tts/engines/import`、`PUT /tts/engines/:id`、`DELETE /tts/engines/:id`、`GET /tts/director/models` |
 | 导出 | `GET /export`（流式 TXT，`from`/`to` 为 1 基含端区间，缺席 = 全本；响应头 `X-Novel-Total-Chapters` / `X-Novel-Range`；倒置范围 422，连接断开即停止抓取） |
 | 本地书 | `POST /local/import?name=…`、`DELETE /local?id=…`、`GET /local/document?id=&documentId=`、`GET /local/resource?id=&resourceId=`、`GET /local/warnings?id=` |
 
