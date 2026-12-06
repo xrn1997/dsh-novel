@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  excludedEntityIds,
   namespaceKeyOf,
   resolveEntities,
+  userProtectedKeys,
 } from '../../../../src/services/tts/graph/entity-resolver.js'
+import { NARRATOR_ENTITY_ID } from '../../../../src/services/tts/planner/types.js'
 import type {
   EntityConstraint,
   MentionRecord,
@@ -238,5 +241,168 @@ describe('resolveEntities：性别/年龄覆写与计数', () => {
     const su = entities.find((e) => e.entityId === 'global:苏晴')
     expect(su?.mentionCount).toBe(2)
     expect(su?.dialogueCount).toBe(2)
+  })
+})
+
+describe('resolveEntities：同章称谓自动合并', () => {
+  it('同章的 X 与 X+称谓 并成一人；not-same 可以阻断', () => {
+    const mentions = [mention('王林'), mention('王林师兄')]
+    const fragments = [
+      draft('global:王林', { id: 'ch1:p0:f1' }),
+      draft('global:王林师兄', { id: 'ch1:p0:f2' }),
+    ]
+    const auto = resolveEntities(mentions, [], fragments, 1)
+    expect(auto.entities).toHaveLength(1)
+    expect(auto.entities[0]?.aliases).toEqual(['王林', '王林师兄'])
+
+    const blocked = resolveEntities(
+      mentions,
+      [constraint('not-same', 'global:王林', 'global:王林师兄', 'user')],
+      fragments,
+      1,
+    )
+    expect(blocked.entities).toHaveLength(2)
+  })
+})
+
+describe('resolveEntities：exclude-entity 剔除与精确撤销', () => {
+  it('标非角色后实体消失、台词退回旁白；删掉约束 100% 回到原样', () => {
+    const mentions = [mention('计划先'), mention('叶尘')]
+    const fragments = [
+      draft('global:计划先', { id: 'ch1:p0:f1' }),
+      draft('global:叶尘', { id: 'ch1:p1:f1' }),
+    ]
+    const base = resolveEntities(mentions, [], fragments, 1)
+    expect(base.entities.map((e) => e.entityId)).toContain('global:计划先')
+    expect(base.fragments[0]?.speakerEntityId).toBe('global:计划先')
+
+    const cut = resolveEntities(
+      mentions,
+      [constraint('exclude-entity', 'global:计划先', undefined, 'user')],
+      fragments,
+      1,
+    )
+    expect(cut.entities.map((e) => e.entityId)).not.toContain('global:计划先')
+    expect(cut.fragments[0]?.speakerEntityId).toBe(NARRATOR_ENTITY_ID)
+    expect(cut.fragments[0]?.attributionSource).toBe('fallback-narrator')
+    expect(cut.fragments[1]?.speakerEntityId).toBe('global:叶尘')
+    expect(cut.representativeOf('global:计划先')).toBe(NARRATOR_ENTITY_ID)
+
+    const restored = resolveEntities(mentions, [], fragments, 1)
+    expect(snapshot(restored.entities)).toEqual(snapshot(base.entities))
+    expect(restored.fragments).toEqual(base.fragments)
+  })
+
+  it('剔除按代表键生效：整条 alias 连通分量一起消失', () => {
+    const mentions = [mention('林远'), mention('林远师兄')]
+    const fragments = [draft('global:林远师兄')]
+    const alias = constraint('alias', 'global:林远', 'global:林远师兄', 'user')
+    const merged = resolveEntities(mentions, [alias], fragments, 1)
+    expect(merged.entities).toHaveLength(1)
+    const representative = merged.entities[0]?.entityId
+
+    const cut = resolveEntities(mentions, [
+      alias,
+      constraint('exclude-entity', representative ?? '', undefined, 'user'),
+    ], fragments, 1)
+    expect(cut.entities).toHaveLength(0)
+    expect(cut.fragments[0]?.speakerEntityId).toBe(NARRATOR_ENTITY_ID)
+  })
+
+  it('导演级 exclude-entity 软剔除有效且可撤销，但 user 约束与音色锁恒胜导演', () => {
+    const dirExcludeGhost = constraint('exclude-entity', 'global:龙圣城', undefined, 'director')
+    const dirExcludeLocked = constraint('exclude-entity', 'global:苏晴', undefined, 'director')
+    const dirExcludeUserRef = constraint('exclude-entity', 'global:林三', undefined, 'director')
+    const userAlias = constraint('alias', 'global:林三', 'global:三哥', 'user')
+
+    const excluded = excludedEntityIds(
+      [dirExcludeGhost, dirExcludeLocked, dirExcludeUserRef, userAlias],
+      new Set(['global:苏晴']),
+    )
+    expect(excluded.has('global:龙圣城')).toBe(true)
+    expect(excluded.has('global:苏晴'), '用户锁定音色的角色不受导演 exclude 影响').toBe(false)
+    expect(excluded.has('global:林三'), '用户约束引用的角色不受导演 exclude 影响').toBe(false)
+
+    // 用户自己的 exclude 仍能覆盖一切
+    const userOverride = excludedEntityIds(
+      [dirExcludeLocked, constraint('exclude-entity', 'global:苏晴', undefined, 'user')],
+      new Set(['global:苏晴']),
+    )
+    expect(userOverride.has('global:苏晴')).toBe(true)
+  })
+
+  it('重放与视图同一判据：导演 exclude 不剔除用户锁了音色的实体', () => {
+    const mentions = [mention('苏晴')]
+    const fragments = [draft('global:苏晴')]
+    const dirExclude = constraint('exclude-entity', 'global:苏晴', undefined, 'director')
+
+    const unprotected = resolveEntities(mentions, [dirExclude], fragments, 1)
+    expect(unprotected.entities).toHaveLength(0)
+    expect(unprotected.fragments[0]?.attributionSource).toBe('fallback-narrator')
+
+    const protectedRun = resolveEntities(
+      mentions, [dirExclude], fragments, 1, new Set(['global:苏晴']),
+    )
+    expect(protectedRun.entities.map((e) => e.entityId)).toContain('global:苏晴')
+    expect(protectedRun.fragments[0]?.speakerEntityId).toBe('global:苏晴')
+  })
+
+  it('锁挂在非代表键上时，导演 exclude 代表键仍不剔除整条分量', () => {
+    const mentions = [mention('王林'), mention('王林师兄')]
+    const fragments = [draft('global:王林')]
+    // 同章称谓派生边把两条并成一个分量；代表键取更长的显示名 `王林师兄`
+    const dirExclude = constraint('exclude-entity', 'global:王林师兄', undefined, 'director')
+
+    const protectedRun = resolveEntities(
+      mentions, [dirExclude], fragments, 1, new Set(['global:王林']),
+    )
+    expect(protectedRun.entities).toHaveLength(1)
+    expect(protectedRun.entities[0]?.entityId).toBe('global:王林师兄')
+    expect(protectedRun.fragments[0]?.speakerEntityId).toBe('global:王林师兄')
+  })
+
+  it('用户删的是非代表键时，整条分量一起剔除、台词退回旁白', () => {
+    const mentions = [mention('王林'), mention('王林师兄')]
+    const fragments = [draft('global:王林')]
+
+    const cut = resolveEntities(
+      mentions,
+      [constraint('exclude-entity', 'global:王林', undefined, 'user')],
+      fragments,
+      1,
+    )
+    expect(cut.entities).toHaveLength(0)
+    expect(cut.fragments[0]?.speakerEntityId).toBe(NARRATOR_ENTITY_ID)
+    expect(cut.representativeOf('global:王林')).toBe(NARRATOR_ENTITY_ID)
+  })
+})
+
+describe('视图与解析器共用称谓等价类（knownKeys 传播剔除与保护）', () => {
+  it('excludedEntityIds 在已知键上派生称谓边：标「王林师兄」非角色同时剔除「王林」', () => {
+    const known = ['global:王林', 'global:王林师兄', 'global:苏晴']
+    const excludeTitle = constraint('exclude-entity', 'global:王林师兄', undefined, 'user')
+
+    const excluded = excludedEntityIds([excludeTitle], undefined, known)
+    expect(excluded.has('global:王林师兄')).toBe(true)
+    expect(excluded.has('global:王林'), '同分量根名必须同步剔除，不能留到视图里').toBe(true)
+    expect(excluded.has('global:苏晴')).toBe(false)
+
+    // not-same 阻断称谓派生边：此时只剔除被点的那一个
+    const split = excludedEntityIds(
+      [excludeTitle, constraint('not-same', 'global:王林', 'global:王林师兄', 'user')],
+      undefined,
+      known,
+    )
+    expect(split.has('global:王林师兄')).toBe(true)
+    expect(split.has('global:王林')).toBe(false)
+  })
+
+  it('锁音色在「王林」上时，导演剔除「王林师兄」同时被挡住，userProtectedKeys 覆盖整条分量', () => {
+    const known = ['global:王林', 'global:王林师兄']
+    const dirExclude = constraint('exclude-entity', 'global:王林师兄', undefined, 'director')
+    const locked = new Set(['global:王林'])
+
+    expect(userProtectedKeys([dirExclude], locked, known)).toEqual(new Set(['global:王林', 'global:王林师兄']))
+    expect(excludedEntityIds([dirExclude], locked, known).size).toBe(0)
   })
 })

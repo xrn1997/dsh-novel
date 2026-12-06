@@ -35,6 +35,8 @@ export interface PlanChapterInput {
   profile: TtsSourceProfile
   carry?: ChapterCarryState
   constraints?: readonly EntityConstraint[]
+  /** 用户锁过音色的实体键：导演级 exclude 不得剔除它们（与视图侧同一判据）。 */
+  protectedEntityIds?: ReadonlySet<string>
 }
 
 const OPEN_QUOTE_RE = /[“「『"]/u
@@ -112,6 +114,7 @@ export function planChapter(input: PlanChapterInput): ChapterPlanDraft {
     input.constraints ?? [],
     drafts,
     input.chapterIndex,
+    input.protectedEntityIds,
   )
 
   // 无损切分保证同段片段拼回原段；情绪窗口与停顿都从这份原文取上下文

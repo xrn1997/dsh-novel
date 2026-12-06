@@ -391,6 +391,29 @@ export interface TtsEngineImportReceipt {
   failed: { index: number; message: string }[]
 }
 
+/** 章节导演可选模型的一条（配置页下拉的读面）：`id` 是路由身份，`name` 只是显示名。 */
+export interface DirectorModelOption {
+  id: string
+  name?: string
+}
+
+/** 宿主 llm 服务的服务商与其模型：按 `listProviders()` 的注册序列出，不另排序。 */
+export interface DirectorModelProvider {
+  id: string
+  name?: string
+  models: DirectorModelOption[]
+}
+
+/** 章节导演模型目录。
+ *  `available` 区分「宿主没有可认的 llm 服务」与「服务在但没有模型」：两者在设置页是两种文案，
+ *  也对应「章节导演整条不可用」与「可选模型为空」两种后果。`failedProviders` 只报模型清单读取失败的家数——
+ *  失败半径按服务商剪，成功的那几家照常列出。 */
+export interface DirectorModelCatalog {
+  available: boolean
+  providers: DirectorModelProvider[]
+  failedProviders: number
+}
+
 // ── 听书面（段合成与引擎源清单）──────────────────────────────────────────
 // 一段正文 → 音频字节的合成请求/回执与引擎源清单行形状：路由面与浏览器播放层共用；全部是类型（零运行时依赖）。
 
@@ -648,7 +671,7 @@ export type TtsCastRoleTier = 'main' | 'supporting' | 'extra'
 export type TtsCastAgeHint = 'child' | 'teen' | 'adult' | 'elder' | 'unknown'
 
 /** 一条可持久化的用户约束种类（`age` 只由规则 / 导演产生，不给用户写口）。 */
-export type TtsCastWritableConstraintKind = 'speaker-override' | 'alias' | 'not-same' | 'gender'
+export type TtsCastWritableConstraintKind = 'speaker-override' | 'alias' | 'not-same' | 'gender' | 'exclude-entity'
 /** 图谱里可能出现的约束种类（读面比写口宽：规则 / 导演产生的 age 也要如实投影）。 */
 export type TtsCastConstraintKind = TtsCastWritableConstraintKind | 'age'
 
@@ -667,6 +690,11 @@ export interface TtsCastEntityView {
   locked: boolean
   /** 本书在别的引擎上锁过，但当前引擎没命中（切回旧引擎原锁仍在）。 */
   lockMissingOnEngine: boolean
+  /**
+   * 是否够格进演员表主表（视图层判据，见 `services/tts/graph/entity-admission.ts`）：
+   * 说过话 / 被提过两次 / 用户锁过音色或用约束引用过。false = 未确认，界面另置。
+   */
+  admitted: boolean
 }
 
 /** 用户纠错账的一行（weight 不投：JSON 装不下 Infinity，且界面按 source 说话）。 */
@@ -688,6 +716,27 @@ export interface TtsTitleRewriteSuggestion {
   author: string
 }
 
+/** `POST /tts/cast/organize` 的请求体：用已选导演模型整理本书演员表与当前章对白。 */
+export interface TtsCastOrganizeBody {
+  bookKey: string
+  engine: string
+  chapterIndex?: number
+}
+
+/** 一次 AI 整理演员表的四类调整计数。 */
+export interface TtsCastOrganizeSummary {
+  addedEntities: number
+  mergedAliases: number
+  excludedEntities: number
+  patchedFragments: number
+}
+
+/** `POST /tts/cast/organize` 的回执：最新选角视图 + 本次整理计数。 */
+export interface TtsCastOrganizeResult {
+  view: TtsBookCastView
+  summary: TtsCastOrganizeSummary
+}
+
 /** `GET/PUT /tts/cast` 与 `POST /tts/cast/constraint` 的完整值（写完返回最新视图）。 */
 export interface TtsBookCastView {
   identity: BookIdentity
@@ -697,6 +746,11 @@ export interface TtsBookCastView {
   narratorVoiceId: string | null
   entities: TtsCastEntityView[]
   constraints: TtsCastConstraintView[]
+  /**
+   * 已录入角色图谱的章数（`recordedChapterHashes` 条目数）：按已生成过章计划并解析入图的章计
+   * （含章尾预解析的下一章），不是全书人物表。读它才知道「这张演员表基于多少内容」。
+   */
+  chaptersRecorded: number
   /** 同作者下书名存在前缀 / 包含关系的其它图谱；只供改名提示，绝不静默合并。 */
   titleRewriteSuggestions: TtsTitleRewriteSuggestion[]
 }
@@ -920,6 +974,7 @@ export const SEG = {
   plan: 'plan',
   cast: 'cast',
   constraint: 'constraint',
+  organize: 'organize',
   job: 'job',
   jobCancel: 'job-cancel',
   jobStream: 'job-stream',
@@ -945,6 +1000,9 @@ export const SEG = {
   tts: 'tts',
   synthesize: 'synthesize',
   engines: 'engines',
+  /** 章节导演的模型目录读面（配置页下拉用）：只读宿主 llm 的可选服务商与模型。 */
+  director: 'director',
+  models: 'models',
   audio: 'audio',
   /** 整章有声剧导出：启动 / 状态 / 取消 / 下载四段；取消与下载是 `drama-export` 的子段。 */
   dramaExport: 'drama-export',
@@ -1028,10 +1086,14 @@ export const ROUTES = {
   ttsCastPut: route('PUT', SEG.tts, SEG.cast),
   /** 用户纠错账的写口：追加/精确撤销一条约束，写后递增 graphRevision 并失效整本计划。 */
   ttsCastConstraint: route('POST', SEG.tts, SEG.cast, SEG.constraint),
+  /** 手动 AI 整理演员表：用用户显式选定的导演模型剔除误抽词、合并别名并复核当章对白。 */
+  ttsCastOrganize: route('POST', SEG.tts, SEG.cast, SEG.organize),
   /** 引擎订阅清单（管理面）：公共投影已剥凭据；导出 JSON 由 client 自组，不设后端导出路由（导出是呈现动作）。 */
   ttsEngines: route('GET', SEG.tts, SEG.engines),
   /** 引擎订阅导入：body 恰带 `json` 或 `url` 之一（url 支经组合根同一 fetcher 拉取） */
   ttsEnginesImport: route('POST', SEG.tts, SEG.engines, SEG.import),
+  /** 章节导演的模型目录（读）：宿主 `llm` 的服务商 × 模型，配置页据此出下拉；服务缺席也是合法响应。 */
+  ttsDirectorModels: route('GET', SEG.tts, SEG.director, SEG.models),
   /** 音频读口：query 键 `key`（32 位 hex，不走路径段）；未知/过期 key 在发头前 404，不是空音频。 */
   ttsAudio: route('GET', SEG.tts, SEG.audio),
   // ── 整章有声剧导出（后台任务；VoiceDesign 的唯一解锁通路）──────────
@@ -1448,13 +1510,19 @@ export const bodies = {
       ...(p.constraint.fragmentId === undefined ? {} : { [BODY.fragmentId]: p.constraint.fragmentId }),
     } }),
   }),
-/** ⑩ 整章有声剧导出：书/章/引擎必填；旁白音色与模式缺席即不落键（由门面取书级偏好/缺省）。 */
+  /** ⑩ 整章有声剧导出：书/章/引擎必填；旁白音色与模式缺席即不落键（由门面取书级偏好/缺省）。 */
   ttsDramaExport: (p: TtsDramaExportStartBody): Record<string, unknown> => ({
     [PARAMS.bookKey]: p.bookKey,
     [PARAMS.chapter]: p.chapterIndex,
     [PARAMS.engine]: p.engineId,
     ...(p.voice === undefined ? {} : { [PARAMS.voice]: p.voice }),
     ...(p.mode === undefined ? {} : { [PARAMS.mode]: p.mode }),
+  }),
+  /** ⑪ AI 整理演员表：书与引擎必填；可选指定参考章号。 */
+  ttsCastOrganize: (p: TtsCastOrganizeBody): Record<string, unknown> => ({
+    [PARAMS.bookKey]: p.bookKey,
+    [PARAMS.engine]: p.engine,
+    ...(p.chapterIndex === undefined ? {} : { [BODY.chapterIndex]: p.chapterIndex }),
   }),
 } as const
 
@@ -1746,8 +1814,9 @@ export const readBodies = {
     }
     const constraint = raw as Record<string, unknown>
     const kind = constraint[PARAMS.kind]
-    if (kind !== 'speaker-override' && kind !== 'alias' && kind !== 'not-same' && kind !== 'gender') {
-      bodyBad(`body.${BODY.constraint}.${PARAMS.kind} 需为 speaker-override / alias / not-same / gender`)
+    if (kind !== 'speaker-override' && kind !== 'alias' && kind !== 'not-same'
+      && kind !== 'gender' && kind !== 'exclude-entity') {
+      bodyBad(`body.${BODY.constraint}.${PARAMS.kind} 需为 speaker-override / alias / not-same / gender / exclude-entity`)
     }
     const a = readRequiredText(constraint, BODY.a)
     const b = readOptionalText(constraint, BODY.b)
@@ -1795,6 +1864,20 @@ export const readBodies = {
       engineId,
       ...(voice === undefined ? {} : { voice }),
       ...(mode === undefined ? {} : { mode }),
+    }
+  },
+  /** AI 整理演员表：书与引擎必填，章号可选（非负整数）。 */
+  ttsCastOrganize: (body: Record<string, unknown> | null): TtsCastOrganizeBody => {
+    const bookKey = readRequiredText(body, PARAMS.bookKey)
+    const engine = readRequiredText(body, PARAMS.engine)
+    const chapterRaw = body?.[BODY.chapterIndex]
+    if (chapterRaw !== undefined && (typeof chapterRaw !== 'number' || !Number.isInteger(chapterRaw) || chapterRaw < 0)) {
+      bodyBad(`body.${BODY.chapterIndex} 需为非负整数`)
+    }
+    return {
+      bookKey,
+      engine,
+      ...(chapterRaw === undefined ? {} : { chapterIndex: chapterRaw }),
     }
   },
 } as const

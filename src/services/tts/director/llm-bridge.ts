@@ -4,15 +4,20 @@
  * **接口出处是宿主发布物，不是记忆**：该服务只公开流式接口（`stream`），没有
  * `complete` / `chat` / `generate` 一类便捷方法。因此本桥收两层：
  *
- * ① 宿主真实面：`listProviders()` → `listModels(provider)` 解析一条路由，再用 `stream` 拼
- *    `text-delta`。服务缺席（或组合里没挂 LLM 插件）时这条路径根本不该被走到——调用方
- *    经 `ctx.get('llm')` 现查，拿不到就不排任务；`inject` 里**永远没有 `'llm'`**。
+ * ① 宿主真实面：`stream` 收显式 `provider` / `model`，本桥按用户选定的那一条路由组请求并拼
+ *    `text-delta`。**路由绝不由注册顺序推断**：章节文本外送给谁必须由用户显式选择（设置页的
+ *    「服务商 / 模型」两格），桥不读 `listProviders()` 的第一条来补空。服务缺席（或组合里没挂
+ *    LLM 插件）时这条路径根本不该被走到——调用方经 `ctx.get('llm')` 现查，拿不到就不排任务；
+ *    `inject` 里**永远没有** `'llm'`。
  * ② 可注入的极窄替身面：`complete(prompt, { signal }) => Promise<string>`，只服务测试与
  *    少数自己实现这一形状的组合。两条面共用 `DirectorLlmClient`，导演插件只认它。
  *
+ * 另有一条只读的模型目录面 `readDirectorModels`：给配置页出下拉用，**不影响**调度。
  * 形状不认识的返回值一律拒绝（不猜、不把对象强转成字符串）；超时与 abort 归调用方的
  * `AbortController`，本文件只保证「已 abort 就绝不发起宿主调用」。
  */
+
+import type { DirectorModelCatalog, DirectorModelOption, DirectorModelProvider } from '../../../shared/wire.js'
 
 /** 一次导演请求的取消位：插件在超时或卸载时 abort。 */
 export interface DirectorLlmRequestOptions {
@@ -22,6 +27,12 @@ export interface DirectorLlmRequestOptions {
 /** 导演插件唯一消费的模型面：一次 prompt → 一段原始文本（围栏/JSON 由 schema 层清洗）。 */
 export interface DirectorLlmClient {
   complete(prompt: string, opts: DirectorLlmRequestOptions): Promise<string>
+}
+
+/** 用户显式选定的宿主路由：`provider` / `model` 都来自设置页的两格，不做任何兜底。 */
+export interface DirectorLlmRoute {
+  provider: string
+  model: string
 }
 
 /** 宿主 `GenerateOptions` 里本桥真正填写的那几格（窄镜像，不 import 宿主类型包）。 */
@@ -45,14 +56,6 @@ type CompleteLike = (this: unknown, prompt: string, opts: DirectorLlmRequestOpti
 type StreamLike = (this: unknown, options: DirectorLlmStreamRequest) => unknown
 type ProvidersLike = (this: unknown) => unknown
 type ModelsLike = (this: unknown, provider: string) => unknown
-
-interface LlmRoute {
-  provider: string
-  model: string
-}
-
-/** 服务实例 → 已解析路由：`listModels` 可能打网络，成功后不重复解析；失败不缓存。 */
-const routeCache = new WeakMap<object, LlmRoute>()
 
 /** 回执文本上限：低置信度窗口的回执远小于此，超过就是模型跑飞或宿主缓存了脏流。 */
 export const MAX_REPLY_CHARS = 256 * 1024
@@ -118,58 +121,86 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   })
 }
 
-function providerIdsOf(service: PlainRecord): string[] {
+function textOf(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+/** `listProviders()` → 归一化的服务商条目；形状不认识时返回空表（调用方据此报「没有可选模型」）。 */
+function providerEntriesOf(service: PlainRecord): { id: string; name?: string }[] {
   const lister = service.listProviders
   if (typeof lister !== 'function') return []
-  let raw: unknown
-  try {
-    raw = (lister as ProvidersLike).call(service)
-  } catch {
-    return []
-  }
+  const raw = (lister as ProvidersLike).call(service)
   if (!Array.isArray(raw)) return []
-  const ids: string[] = []
+  const entries: { id: string; name?: string }[] = []
+  const seen = new Set<string>()
   for (const entry of raw) {
-    if (isPlainRecord(entry) && typeof entry.id === 'string' && entry.id !== '') ids.push(entry.id)
+    if (!isPlainRecord(entry)) continue
+    const id = textOf(entry.id)
+    if (id === undefined || seen.has(id)) continue
+    seen.add(id)
+    const name = textOf(entry.name)
+    entries.push(name === undefined ? { id } : { id, name })
   }
-  return ids
+  return entries
 }
 
-async function modelIdsOf(
-  service: PlainRecord, provider: string, fallback: string | undefined, signal: AbortSignal,
-): Promise<string[]> {
+/** `listModels(provider)` → 归一化的模型条目：`id` 必填，`name` 只作显示。 */
+async function modelEntriesOf(
+  service: PlainRecord, provider: string, signal: AbortSignal,
+): Promise<DirectorModelOption[]> {
   const lister = service.listModels
-  if (typeof lister !== 'function') return fallback === undefined ? [] : [fallback]
+  if (typeof lister !== 'function') return []
   const raw = await raceAbort(Promise.resolve((lister as ModelsLike).call(service, provider)), signal)
-  if (!Array.isArray(raw)) return fallback === undefined ? [] : [fallback]
-  const ids: string[] = []
+  ensureNotAborted(signal)
+  if (!Array.isArray(raw)) return []
+  const models: DirectorModelOption[] = []
+  const seen = new Set<string>()
   for (const entry of raw) {
-    if (isPlainRecord(entry) && typeof entry.id === 'string' && entry.id !== '') ids.push(entry.id)
+    if (!isPlainRecord(entry)) continue
+    const id = textOf(entry.id)
+    if (id === undefined || seen.has(id)) continue
+    seen.add(id)
+    const name = textOf(entry.name)
+    models.push(name === undefined ? { id } : { id, name })
   }
-  if (ids.length === 0 && fallback !== undefined) return [fallback]
-  return ids
+  return models
 }
 
-async function resolveRoute(service: PlainRecord, signal: AbortSignal): Promise<LlmRoute> {
-  const cached = routeCache.get(service)
-  if (cached !== undefined) return cached
-  const providerProp = typeof service.provider === 'string' && service.provider !== '' ? service.provider : undefined
-  const modelProp = typeof service.model === 'string' && service.model !== '' ? service.model : undefined
-  const fromDirectory = providerIdsOf(service)
-  const providers = fromDirectory.length > 0 ? fromDirectory : providerProp === undefined ? [] : [providerProp]
-  for (const provider of providers) {
+/** 单家 `listModels` 的超时：适配器可能打远端；到点只剪这一家，其余照常列出（失败半径 = 服务商）。 */
+const MODEL_LIST_TIMEOUT_MS = 15_000
+
+/**
+ * 只读模型目录：宿主 `llm` 的 `listProviders()` × `listModels()`。
+ *
+ * 三条口径：
+ * ① **服务缺席 ≠ 目录为空**：前者 `available: false`（章节导演整条不可用），后者 `available: true`
+ *    但 `providers: []`（服务在、只是没配模型）。
+ * ② **失败半径按服务商剪**：某一家 `listModels` 抛错或超时只剪掉这一家并计入 `failedProviders`，
+ *    其余照常列出；`listProviders` 自身抛错仍向上抛（那是整面读不出来）。
+ * ③ **不排序、不替用户挑**：顺序就是宿主注册顺序；「选哪条」只由用户的两次选择决定。
+ */
+export async function readDirectorModels(
+  service: unknown, signal: AbortSignal,
+): Promise<DirectorModelCatalog> {
+  if (!isPlainRecord(service) || typeof service.listProviders !== 'function') {
+    return { available: false, providers: [], failedProviders: 0 }
+  }
+  ensureNotAborted(signal)
+  const providers: DirectorModelProvider[] = []
+  let failedProviders = 0
+  for (const entry of providerEntriesOf(service)) {
     ensureNotAborted(signal)
-    const fallback = provider === providerProp ? modelProp : undefined
-    const models = await modelIdsOf(service, provider, fallback, signal)
-    ensureNotAborted(signal)
-    const model = models[0]
-    if (model !== undefined) {
-      const route: LlmRoute = { provider, model }
-      routeCache.set(service, route)
-      return route
+    // 每家各自计时：同一份总超时会让先慢的那家把后面几家一起拖下整面
+    const providerSignal = AbortSignal.any([signal, AbortSignal.timeout(MODEL_LIST_TIMEOUT_MS)])
+    try {
+      const models = await modelEntriesOf(service, entry.id, providerSignal)
+      providers.push({ ...entry, models })
+    } catch {
+      ensureNotAborted(signal)
+      failedProviders += 1
     }
   }
-  throw new Error('宿主 llm 服务没有可用的 provider/model 路由')
+  return { available: true, providers, failedProviders }
 }
 
 async function completeViaStream(
@@ -177,10 +208,9 @@ async function completeViaStream(
   stream: StreamLike,
   prompt: string,
   opts: DirectorLlmRequestOptions,
+  route: DirectorLlmRoute,
 ): Promise<string> {
   if (opts.signal.aborted) throw abortedError()
-  const route = await resolveRoute(service, opts.signal)
-  ensureNotAborted(opts.signal)
   const request: DirectorLlmStreamRequest = {
     provider: route.provider,
     model: route.model,
@@ -210,14 +240,26 @@ async function completeViaStream(
   return requireText(text)
 }
 
+function routeOf(route: DirectorLlmRoute | undefined): DirectorLlmRoute | undefined {
+  if (route === undefined) return undefined
+  const provider = route.provider.trim()
+  const model = route.model.trim()
+  return provider === '' || model === '' ? undefined : { provider, model }
+}
+
 /**
- * 可选服务的归一化入口：形状不认识 / 缺席一律 `undefined`（调用方据此报不可用）。
- * 每次经 `ctx.get('llm')` 现查后再调用它；路由缓存按服务实例身份，不跨实例复用。
+ * 可选服务的归一化入口：形状不认识 / 缺席 / 没选路由一律 `undefined`（调用方据此报不可用）。
+ * 每次经 `ctx.get('llm')` 现查后再调用它；路由由调用方显式传入，没有缓存、没有注册序兜底。
  */
-export function normalizeDirectorLlm(service: unknown): NormalizedDirectorLlm | undefined {
+export function normalizeDirectorLlm(
+  service: unknown, selected?: DirectorLlmRoute,
+): NormalizedDirectorLlm | undefined {
   if (!isPlainRecord(service)) return undefined
+  const route = routeOf(selected)
   const complete = service.complete
-  if (typeof complete === 'function') {
+  // `complete(prompt, opts)` 不认识服务商 / 模型，只服务测试与替身：一旦调用方给了显式路由，
+  // 就不能让这条支接管（否则外送对象由宿主默认决定，绕开 ADR-0136 的隐私边界）。
+  if (typeof complete === 'function' && route === undefined) {
     const call = complete as CompleteLike
     return {
       route: 'complete',
@@ -230,9 +272,10 @@ export function normalizeDirectorLlm(service: unknown): NormalizedDirectorLlm | 
   }
   const stream = service.stream
   if (typeof stream !== 'function') return undefined
+  if (route === undefined) return undefined
   const call = stream as StreamLike
   return {
     route: 'stream',
-    complete: (prompt, opts) => completeViaStream(service, call, prompt, opts),
+    complete: (prompt, opts) => completeViaStream(service, call, prompt, opts, route),
   }
 }

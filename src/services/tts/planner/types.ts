@@ -89,7 +89,8 @@ export interface RawFragment {
 /** 一条可重放的用户/导演约束。 */
 export interface EntityConstraint {
   id: string
-  kind: 'alias' | 'not-same' | 'gender' | 'age' | 'speaker-override'
+  /** `exclude-entity`：用户判定「这不是角色」，重放时整条连通分量从名册剔除、台词退回旁白。 */
+  kind: 'alias' | 'not-same' | 'gender' | 'age' | 'speaker-override' | 'exclude-entity'
   a: string
   b?: string
   value?: string

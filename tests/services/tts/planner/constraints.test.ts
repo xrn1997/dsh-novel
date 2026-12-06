@@ -389,3 +389,45 @@ describe('attributeSpeakers：右邻 OS', () => {
     expect(userWins.attributionSource).toBe('user-override')
   })
 })
+
+describe('attributeSpeakers：宾语与环境描写不抢后置 action-tag', () => {
+  it('“走吧。”他看向苏晴，转身离开。 → 宾语苏晴不抢后置说话权', () => {
+    const line = oneLine('“走吧。”他看向苏晴，转身离开。')
+    expect(line.speakerEntityId).toBe(NARRATOR_ENTITY_ID)
+    expect(line.attributionSource).toBe('fallback-narrator')
+  })
+
+  it('“走吧。”前方突然传来一阵警笛声。 → 环境/声音描写退回旁白', () => {
+    const line = oneLine('“走吧。”前方突然传来一阵警笛声。')
+    expect(line.speakerEntityId).toBe(NARRATOR_ENTITY_ID)
+    expect(line.attributionSource).toBe('fallback-narrator')
+  })
+})
+
+describe('attributeSpeakers：真书回归（跨段呼语 / 面对着宾语 / 围观群演 / 代词共指）', () => {
+  it('第 0 段引号里的呼语绝不越段贴给后面围观人群的无标签对白', () => {
+    const lines = dialogues(attribute([
+      '“萧炎，斗之力，三段！”',
+      '中年男子的话在广场的人群上带起了一阵嘲讽的骚动。',
+      '“三段？嘿嘿，果然不出我所料。”',
+      '“哎，这废物真是把家族的脸都给丢光了。”',
+    ], 1))
+    expect(lines).toHaveLength(3)
+    expect(lines[1]?.speakerEntityId).toBe(NARRATOR_ENTITY_ID)
+    expect(lines[2]?.speakerEntityId).toBe(NARRATOR_ENTITY_ID)
+  })
+
+  it('面对着萧炎的颓废，萧薰儿…认真的道：“…” → 跳过宾语萧炎，归萧薰儿', () => {
+    const line = oneLine('面对着萧炎的颓废，萧薰儿纤细的眉毛微微皱了皱，认真的道：“萧炎哥哥，我相信你。”')
+    expect(line.speakerEntityId).toBe('global:萧薰儿')
+    expect(line.attributionSource).toBe('explicit-verb')
+  })
+
+  it('“他闻言冷哼道”借上文同性主语王五做局部代词共指，且不抽出闻言/冷哼', () => {
+    const lines = dialogues(attribute([
+      '王五皱起眉头。',
+      '他闻言冷哼道：“休想！”',
+    ], 1))
+    expect(lines[0]?.speakerEntityId).toBe('global:王五')
+  })
+})

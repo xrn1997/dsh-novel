@@ -1,4 +1,4 @@
-import { normalizeEntityName } from '../planner/mention.js'
+import { normalizeEntityName, stripTitleSuffix } from '../planner/mention.js'
 import {
   isNarratorSpeaker, isProtagonistSpeaker, NARRATOR_DISPLAY_NAME, PROTAGONIST_DISPLAY_NAME,
 } from '../../../shared/wire.js'
@@ -53,6 +53,172 @@ function keyOfMention(mention: MentionRecord, chapterIndex: number): string {
   return mention.namespace === 'global'
     ? `global:${normalizeEntityName(mention.normalizedKey)}`
     : `ch${chapterIndex}:${normalizeEntityName(mention.normalizedKey)}`
+}
+
+function collectProtectedSeeds(
+  constraints: readonly EntityConstraint[],
+  lockedIds?: ReadonlySet<string>,
+): Set<string> {
+  const keys = new Set<string>()
+  if (lockedIds !== undefined) {
+    for (const raw of lockedIds) keys.add(canonicalKey(raw))
+  }
+  for (const constraint of constraints) {
+    if (constraint.source !== 'user' || constraint.kind === 'exclude-entity') continue
+    keys.add(canonicalKey(constraint.a))
+    if (constraint.b !== undefined) keys.add(canonicalKey(constraint.b))
+    if (constraint.kind === 'speaker-override' && constraint.value !== undefined) {
+      keys.add(canonicalKey(constraint.value))
+    }
+  }
+  return keys
+}
+
+interface EntityEquivalence {
+  uf: UnionFind
+  genderOverrides: Override[]
+  ageOverrides: Override[]
+}
+
+/**
+ * 重放等价类图谱：约束里的 `alias` / `not-same` 与已知键集合上的 `X` ↔ `X+称谓` 派生边
+ * 同住这一处，供规划重放、保护集判断与视图剔除共用。
+ */
+function buildEntityEquivalence(
+  constraints: readonly EntityConstraint[],
+  extraKeys?: Iterable<string>,
+): EntityEquivalence {
+  const uf = new UnionFind()
+  if (extraKeys !== undefined) {
+    for (const raw of extraKeys) uf.ensure(canonicalKey(raw))
+  }
+
+  const conflicts: Pair[] = []
+  const aliases: AliasEdge[] = []
+  const genderOverrides: Override[] = []
+  const ageOverrides: Override[] = []
+
+  for (const constraint of constraints) {
+    const a = canonicalKey(constraint.a)
+    uf.ensure(a)
+    const b = constraint.b === undefined ? undefined : canonicalKey(constraint.b)
+    if (b !== undefined) uf.ensure(b)
+    if (constraint.kind === 'not-same' && b !== undefined) conflicts.push({ a, b })
+    if (constraint.kind === 'alias' && b !== undefined) {
+      aliases.push({
+        a,
+        b,
+        source: constraint.source,
+        weight: constraint.weight,
+        createdAt: constraint.createdAt,
+        id: constraint.id,
+      })
+    }
+    if (constraint.kind === 'gender') {
+      genderOverrides.push({
+        key: a,
+        value: constraint.value ?? constraint.a,
+        source: constraint.source,
+        createdAt: constraint.createdAt,
+        id: constraint.id,
+      })
+    }
+    if (constraint.kind === 'age') {
+      ageOverrides.push({
+        key: a,
+        value: constraint.value ?? constraint.a,
+        source: constraint.source,
+        createdAt: constraint.createdAt,
+        id: constraint.id,
+      })
+    }
+  }
+
+  // 同命名空间下 `X` 与 `X+称谓` 自动并成同一人：规则级、最低优先级，`not-same` 仍能阻断。
+  const knownKeys = new Set(uf.keys())
+  for (const key of knownKeys) {
+    if (key === NARRATOR_ENTITY_ID || key === PROTAGONIST_I_ENTITY_ID) continue
+    const name = displayOfKey(key)
+    const baseName = stripTitleSuffix(name)
+    if (baseName === name) continue
+    const base = key.slice(0, key.length - (name.length - baseName.length))
+    if (!knownKeys.has(base)) continue
+    aliases.push({
+      a: base,
+      b: key,
+      source: 'rule',
+      weight: 1,
+      createdAt: 0,
+      id: `auto-title:${base}:${key}`,
+    })
+  }
+
+  aliases.sort(compareAliases)
+  for (const edge of aliases) {
+    const rootA = uf.find(edge.a)
+    const rootB = uf.find(edge.b)
+    if (rootA === rootB) continue
+    if (conflictsBetween(conflicts, uf, rootA, rootB)) continue
+    uf.union(edge.a, edge.b)
+  }
+
+  return { uf, genderOverrides, ageOverrides }
+}
+
+/** 用户约束与音色锁保护到的规范键（按连通分量展开）：解析器、选角视图与导演写口共用。
+ *  命名空间是硬边界——`ch3:黑衣人` 上的用户约束不保护 `ch7:黑衣人`（`ADR-0135` 的「只认实体键」）。 */
+export function userProtectedKeys(
+  constraints: readonly EntityConstraint[],
+  lockedIds?: ReadonlySet<string>,
+  knownKeys?: Iterable<string>,
+): Set<string> {
+  const seeds = collectProtectedSeeds(constraints, lockedIds)
+  const { uf } = buildEntityEquivalence(constraints, [...seeds, ...(knownKeys ?? [])])
+  const protectedRoots = new Set<string>()
+  for (const seed of seeds) protectedRoots.add(uf.find(seed))
+  const keys = new Set<string>()
+  for (const key of uf.keys()) {
+    if (protectedRoots.has(uf.find(key))) keys.add(key)
+  }
+  return keys
+}
+
+/**
+ * 判定「不是角色」的规范键集合：解析器、选角视图与导演共用这一处判据。
+ * 剔除按**连通分量**生效（含 `alias` 与 `X` ↔ `X+称谓` 派生边）——整条分量都不再是角色，台词退回旁白。
+ *
+ * 优先级（`ADR-0132` / `ADR-0138`）：用户显式锁定的音色（`userProtectedIds`）或
+ * 用户约束引用的角色优先于导演级 `exclude-entity`；用户级 `exclude-entity` 始终生效。
+ */
+export function excludedEntityIds(
+  constraints: readonly EntityConstraint[],
+  userProtectedIds?: ReadonlySet<string>,
+  knownKeys?: Iterable<string>,
+): Set<string> {
+  const seeds = collectProtectedSeeds(constraints, userProtectedIds)
+  const { uf } = buildEntityEquivalence(constraints, [...seeds, ...(knownKeys ?? [])])
+  const protectedRoots = new Set<string>()
+  for (const seed of seeds) protectedRoots.add(uf.find(seed))
+  const specialRoots = new Set<string>()
+  for (const key of uf.keys()) {
+    if (isNarratorSpeaker(key) || isProtagonistSpeaker(key)) specialRoots.add(uf.find(key))
+  }
+  const excludedRoots = new Set<string>()
+  for (const constraint of constraints) {
+    if (constraint.kind !== 'exclude-entity') continue
+    const key = canonicalKey(constraint.a)
+    if (isNarratorSpeaker(key) || isProtagonistSpeaker(key)) continue
+    const root = uf.find(key)
+    if (specialRoots.has(root)) continue
+    if (constraint.source === 'user' || !protectedRoots.has(root)) excludedRoots.add(root)
+  }
+  const ids = new Set<string>()
+  for (const key of uf.keys()) {
+    if (!isNarratorSpeaker(key) && !isProtagonistSpeaker(key) && excludedRoots.has(uf.find(key))) {
+      ids.add(key)
+    }
+  }
+  return ids
 }
 
 function displayOfKey(key: string): string {
@@ -203,84 +369,33 @@ export function resolveEntities(
   constraints: readonly EntityConstraint[],
   fragments: readonly PlanFragmentDraft[],
   chapterIndex: number = inferChapterIndex(fragments, constraints),
+  userProtectedIds?: ReadonlySet<string>,
 ): {
   entities: ResolvedEntity[]
   fragments: PlanFragmentDraft[]
   representativeOf: (rawId: string) => string
 } {
-  const uf = new UnionFind()
   const mentionsByNode = new Map<string, MentionRecord[]>()
   const dialoguesByNode = new Map<string, number>()
-
-  const ensure = (key: string): void => {
-    uf.ensure(key)
-  }
+  const chapterKeys: string[] = []
 
   for (const mention of mentions) {
     const key = keyOfMention(mention, chapterIndex)
-    ensure(key)
+    chapterKeys.push(key)
     const own = mentionsByNode.get(key)
     if (own === undefined) mentionsByNode.set(key, [mention])
     else own.push(mention)
   }
 
-  const conflicts: Pair[] = []
-  const aliases: AliasEdge[] = []
-  const genderOverrides: Override[] = []
-  const ageOverrides: Override[] = []
-
-  for (const constraint of constraints) {
-    const a = canonicalKey(constraint.a)
-    ensure(a)
-    const b = constraint.b === undefined ? undefined : canonicalKey(constraint.b)
-    if (b !== undefined) ensure(b)
-    if (constraint.kind === 'not-same' && b !== undefined) conflicts.push({ a, b })
-    if (constraint.kind === 'alias' && b !== undefined) {
-      aliases.push({
-        a,
-        b,
-        source: constraint.source,
-        weight: constraint.weight,
-        createdAt: constraint.createdAt,
-        id: constraint.id,
-      })
-    }
-    if (constraint.kind === 'gender') {
-      genderOverrides.push({
-        key: a,
-        value: constraint.value ?? constraint.a,
-        source: constraint.source,
-        createdAt: constraint.createdAt,
-        id: constraint.id,
-      })
-    }
-    if (constraint.kind === 'age') {
-      ageOverrides.push({
-        key: a,
-        value: constraint.value ?? constraint.a,
-        source: constraint.source,
-        createdAt: constraint.createdAt,
-        id: constraint.id,
-      })
-    }
-  }
-
   for (const fragment of fragments) {
     const key = canonicalKey(fragment.speakerEntityId)
-    ensure(key)
+    chapterKeys.push(key)
     if (fragment.kind !== 'narration') {
       dialoguesByNode.set(key, (dialoguesByNode.get(key) ?? 0) + 1)
     }
   }
 
-  aliases.sort(compareAliases)
-  for (const edge of aliases) {
-    const rootA = uf.find(edge.a)
-    const rootB = uf.find(edge.b)
-    if (rootA === rootB) continue
-    if (conflictsBetween(conflicts, uf, rootA, rootB)) continue
-    uf.union(edge.a, edge.b)
-  }
+  const { uf, genderOverrides, ageOverrides } = buildEntityEquivalence(constraints, chapterKeys)
 
   const components = new Map<string, string[]>()
   for (const key of uf.keys()) {
@@ -330,27 +445,36 @@ export function resolveEntities(
     }
   }
 
-  const entities: ResolvedEntity[] = []
   const representativeByRoot = new Map<string, string>()
+  const entityByRoot = new Map<string, ResolvedEntity>()
   for (const [root, nodes] of components) {
     const entity = entityOf(nodes, root)
-    entities.push(entity)
+    entityByRoot.set(root, entity)
     representativeByRoot.set(root, entity.entityId)
   }
+
+  // 剔除与保护都按**连通分量**展开：锁挂在非代表键上、或用户删的是非代表键/称谓变体时，
+  // 都必须作用到整条分量（`ADR-0135` / `ADR-0138` / `ADR-0140`）。
+  const excluded = excludedEntityIds(constraints, userProtectedIds, uf.keys())
+  const entities: ResolvedEntity[] = [...entityByRoot.values()]
+    .filter((entity) => !excluded.has(entity.entityId))
   entities.sort((a, b) => a.entityId.localeCompare(b.entityId))
 
   const representativeOf = (rawId: string): string => {
     const key = canonicalKey(rawId)
     const root = uf.find(key)
-    return representativeByRoot.get(root) ?? key
+    const representative = representativeByRoot.get(root) ?? key
+    return excluded.has(representative) ? NARRATOR_ENTITY_ID : representative
   }
 
   const remapped = fragments.map((fragment): PlanFragmentDraft => {
     const representative = representativeOf(fragment.speakerEntityId)
+    const fellBack = representative === NARRATOR_ENTITY_ID && fragment.speakerEntityId !== NARRATOR_ENTITY_ID
     return {
       ...fragment,
       speakerEntityId: representative,
       speakerDisplayName: displayOfKey(representative),
+      ...(fellBack ? { attributionSource: 'fallback-narrator' as const } : {}),
     }
   })
 

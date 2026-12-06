@@ -6,7 +6,7 @@ import { PageCache } from '../../src/services/cache/cache.js'
 import { createFetcher } from '../../src/services/http/fetcher.js'
 import { CookieJar } from '../../src/services/http/cookies.js'
 import { makeTempDir, trackService } from '../temp-dir.js'
-import type { ApiEnvelope, SearchPlan, TtsBookCastView } from '../../src/shared/wire.js'
+import type { ApiEnvelope, DirectorModelCatalog, SearchPlan, TtsBookCastView } from '../../src/shared/wire.js'
 import { BODY, NOVEL_API_PREFIX, PARAMS, bodies, paramOps, queries, ROUTES, SEG } from '../../src/shared/wire.js'
 import { matchRoute, PARAM_PATTERN_PATHS } from '../../src/api/routes.js'
 import type { ParamRouteName } from '../../src/api/routes.js'
@@ -188,6 +188,12 @@ describe('全表烟雾：正确方法 → 落点（非未知路由 404）', () =
     expect(res.json).toMatchObject({ ok: true, value: { name: 'dsh-novel', apiVersion: 1 } })
   })
 
+  it('tts/director/models：宿主 llm 面缺席 → 200 + available:false（不是空目录、不是 404）', async () => {
+    const res = await call<DirectorModelCatalog>(ROUTES.ttsDirectorModels.path, 'GET')
+    expect(res.status).toBe(200)
+    expect(res.json.value).toEqual({ available: false, providers: [], failedProviders: 0 })
+  })
+
   it('sources/batch-delete 未知 id → removed:0（未知 id 静默跳过，不是失败）', async () => {
     const bd = await call<{ removed: number }>(ROUTES.sourcesBatchDelete.path, 'POST', { ids: ['nope'] })
     expect(bd.status).toBe(200)
@@ -335,6 +341,8 @@ describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账'
   const bookKey = 'https://cast.example/book/1'
   const engineId = 'http:cast'
   const entityId = 'global:苏晴'
+  /** 只被提过一次、没说过话的幽灵：视图给它 `admitted: false`，但保留在图谱里。 */
+  const ghostId = 'global:计划先'
   const storageKey = storageKeyOf(identityOf('选角之书', '某作者'), bookKey)
 
   beforeAll(async () => {
@@ -344,7 +352,10 @@ describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账'
     await store.recordChapterEntities(storageKey, [{
       entityId, displayName: '苏晴', aliases: ['苏晴', '晴儿'], namespace: 'global',
       mentionCount: 7, dialogueCount: 4, genderScore: 1, ageHint: 'adult',
-    }])
+    }, {
+      entityId: ghostId, displayName: '计划先', aliases: ['计划先'], namespace: 'global',
+      mentionCount: 1, dialogueCount: 0, genderScore: 0, ageHint: 'unknown',
+    }], [], [], { index: 0, textHash: 'cast-seed' })
     // 同名改写候选：只提示、不合并
     const sequelKey = storageKeyOf(identityOf('选角之书 番外', '某作者'), 'https://cast.example/book/2')
     await store.loadOrCreate(identityOf('选角之书 番外', '某作者'), 'https://cast.example/book/2')
@@ -359,12 +370,15 @@ describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账'
     expect(view.identity.title).toBe('选角之书')
     expect(view.mode).toBe('expressive')
     expect(view.narratorVoiceId).toBeNull()
+    expect(view.chaptersRecorded).toBe(1)
     expect(view.titleRewriteSuggestions.map((suggestion) => suggestion.title)).toEqual(['选角之书 番外'])
     const entity = must(view.entities.find((row) => row.entityId === entityId), 'entity')
     expect(entity).toMatchObject({
       displayName: '苏晴', mentionCount: 7, roleTier: 'main', genderScore: 1,
-      ageHint: 'adult', voiceId: null, locked: false, lockMissingOnEngine: false,
+      ageHint: 'adult', voiceId: null, locked: false, lockMissingOnEngine: false, admitted: true,
     })
+    const ghost = must(view.entities.find((row) => row.entityId === ghostId), 'ghost')
+    expect(ghost.admitted).toBe(false)
 
     const missing = await fetch(`${base}${NOVEL_API_PREFIX}/${queries.ttsCast({ bookKey: 'https://nope/1', engineId })}`)
     expect(missing.status).toBe(400)
@@ -436,6 +450,90 @@ describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账'
     expect(removed.graphRevision).toBeGreaterThan(added.graphRevision)
   })
 
+  it('未确认实体的准入：用户约束引用后进主表，撤销后回到未确认', async () => {
+    const before = await valueOf<TtsBookCastView>(await fetch(
+      `${base}${NOVEL_API_PREFIX}/${queries.ttsCast({ bookKey, engineId })}`,
+    ))
+    expect(must(before.entities.find((row) => row.entityId === ghostId), 'ghost').admitted).toBe(false)
+
+    const added = await valueOf<TtsBookCastView>(await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastConstraint.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastConstraint({
+        bookKey, engine: engineId, action: 'add', constraint: { kind: 'alias', a: ghostId, b: entityId },
+      })),
+    }))
+    expect(must(added.entities.find((row) => row.entityId === ghostId), 'ghost admitted').admitted).toBe(true)
+    const alias = must(added.constraints.find((row) => row.kind === 'alias' && row.a === ghostId), 'alias')
+
+    const removed = await valueOf<TtsBookCastView>(await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastConstraint.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastConstraint({
+        bookKey, engine: engineId, action: 'remove', constraintId: alias.id,
+      })),
+    }))
+    expect(must(removed.entities.find((row) => row.entityId === ghostId), 'ghost back').admitted).toBe(false)
+  })
+
+  it('POST exclude-entity：视图剔除该实体，撤销后原样回来', async () => {
+    const added = await valueOf<TtsBookCastView>(await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastConstraint.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastConstraint({
+        bookKey, engine: engineId, action: 'add', constraint: { kind: 'exclude-entity', a: ghostId },
+      })),
+    }))
+    expect(added.entities.some((row) => row.entityId === ghostId)).toBe(false)
+    const exclude = must(added.constraints.find((row) => row.kind === 'exclude-entity'), 'exclude constraint')
+
+    const restored = await valueOf<TtsBookCastView>(await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastConstraint.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastConstraint({
+        bookKey, engine: engineId, action: 'remove', constraintId: exclude.id,
+      })),
+    }))
+    expect(restored.entities.some((row) => row.entityId === ghostId)).toBe(true)
+  })
+
+  it('称谓派生等价类：视图对「王林师兄」标非角色时同时剔除「王林」，撤销后两行一起回来', async () => {
+    const variantBook = 'https://cast.example/book/title-variant'
+    const variantStorageKey = storageKeyOf(identityOf('修仙之书', '某作者'), variantBook)
+    svc.shelfAdd(variantBook, { sourceId: 'cast-source', title: '修仙之书', author: '某作者' })
+    const store = new BookGraphStore(dataDir)
+    await store.loadOrCreate(identityOf('修仙之书', '某作者'), variantBook)
+    await store.recordChapterEntities(variantStorageKey, [{
+      entityId: 'global:王林', displayName: '王林', aliases: ['王林'], namespace: 'global',
+      mentionCount: 4, dialogueCount: 2, genderScore: -1, ageHint: 'adult',
+    }, {
+      entityId: 'global:王林师兄', displayName: '王林师兄', aliases: ['王林师兄'], namespace: 'global',
+      mentionCount: 3, dialogueCount: 1, genderScore: -1, ageHint: 'adult',
+    }], [], [], { index: 0, textHash: 'title-variant-seed' })
+
+    const excluded = await valueOf<TtsBookCastView>(await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastConstraint.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastConstraint({
+        bookKey: variantBook, engine: engineId, action: 'add',
+        constraint: { kind: 'exclude-entity', a: 'global:王林师兄' },
+      })),
+    }))
+    expect(excluded.entities.some((row) => row.entityId === 'global:王林师兄')).toBe(false)
+    expect(excluded.entities.some((row) => row.entityId === 'global:王林'), '视图必须与规划器同口径剔除整条分量').toBe(false)
+
+    const exclude = must(excluded.constraints.find((row) => row.kind === 'exclude-entity'), 'exclude constraint')
+    const restored = await valueOf<TtsBookCastView>(await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastConstraint.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastConstraint({
+        bookKey: variantBook, engine: engineId, action: 'remove', constraintId: exclude.id,
+      })),
+    }))
+    expect(restored.entities.some((row) => row.entityId === 'global:王林')).toBe(true)
+    expect(restored.entities.some((row) => row.entityId === 'global:王林师兄')).toBe(true)
+  })
+
   it('坏 body / 缺 query → 400，且错误点名具体字段', async () => {
     const noBook = await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastGet.path}?engine=${encodeURIComponent(engineId)}`)
     expect(noBook.status).toBe(400)
@@ -456,5 +554,21 @@ describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账'
     })
     expect(badAction.status).toBe(400)
     expect((await errorOf(badAction)).message).toContain(BODY.action)
+
+    const badOrganize = await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastOrganize.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ engine: engineId }),
+    })
+    expect(badOrganize.status).toBe(400)
+    expect((await errorOf(badOrganize)).message).toContain(PARAMS.bookKey)
+
+    const noModel = await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastOrganize.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastOrganize({ bookKey, engine: engineId })),
+    })
+    expect(noModel.status).toBe(400)
+    expect((await errorOf(noModel)).message).toContain('服务商与模型')
   })
 })

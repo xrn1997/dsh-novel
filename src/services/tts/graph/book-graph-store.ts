@@ -557,9 +557,42 @@ export class BookGraphStore {
   }
 
   /**
-   * 导演补丁的专用写口：**只写 `source: 'director'` / `weight: 10`**，且**不递增
-   * graphRevision**——导演是用户可以撤销的顾问层，换 revision 会当场作废在播章的计划键
-   * （客户端拿到的旧 `planKey` 永远失效），这正好是「零阻塞、渐进修补」要避免的。
+   * 导演补丁的原子合并写口：**同一把锁内一次性落盘新增实体与导演约束（`source: 'director'` / `weight: 10`），
+   * `bumpRevision` 至多递增 1**。
+   *
+   * 为什么不拆成两次写入：一次「AI 整理」同时带新实体与约束时，拆成两笔会刷出两轮磁盘写与
+   * `graphRevision +2`，且第二笔失败会留下半更新图谱。
+   */
+  async applyDirectorBatch(
+    storageKey: string,
+    batch: {
+      entities?: readonly ResolvedEntity[]
+      constraints?: readonly EntityConstraint[]
+    },
+    opts?: { bumpRevision?: boolean },
+  ): Promise<BookGraphRecord> {
+    const entities = batch.entities ?? []
+    const constraints = batch.constraints ?? []
+    return this.withKey(storageKey, async () => {
+      const record = await this.ensureRecord(storageKey)
+      if (entities.length === 0 && constraints.length === 0) return this.clone(record)
+      const next = this.clone(record)
+      const entitiesChanged = entities.length > 0 && applyDirectorEntitiesTo(next, entities)
+      const constraintsChanged = constraints.length > 0 && applyDirectorConstraintsTo(next, constraints)
+      if (!entitiesChanged && !constraintsChanged) return this.clone(record)
+      if (entitiesChanged) rankEntities(next.entities, next.cooccurrence ?? [])
+      if (opts?.bumpRevision === true) next.graphRevision += 1
+      next.updatedAt = Date.now()
+      await this.persist(next)
+      return this.clone(next)
+    })
+  }
+
+  /**
+   * 导演补丁的专用写口：**只写 `source: 'director'` / `weight: 10`**。
+   * 后台异步导演调用时 `bumpRevision` 缺省为 false——换 revision 会当场作废在播章的计划键
+   * （客户端拿到的旧 `planKey` 永远失效），这正好是「零阻塞、渐进修补」要避免的；
+   * 仅当用户显式触发「AI 整理演员表」时才允许 `bumpRevision: true` 使旧章计划重放生效。
    *
    * 与用户约束的关系是单向的：同一 id 上已有 `source: 'user'` 时**原样保留**、导演这条静默
    * 丢弃；调用方递进来的 source / weight 一律不信，在写口重新盖成 director / 10。
@@ -567,24 +600,21 @@ export class BookGraphStore {
   async appendDirectorConstraints(
     storageKey: string,
     constraints: readonly EntityConstraint[],
+    opts?: { bumpRevision?: boolean },
   ): Promise<BookGraphRecord> {
-    return this.withKey(storageKey, async () => {
-      const record = await this.ensureRecord(storageKey)
-      if (constraints.length === 0) return this.clone(record)
-      const byId = new Map(record.constraints.map((c) => [c.id, c]))
-      let changed = false
-      for (const constraint of constraints) {
-        const existing = byId.get(constraint.id)
-        if (existing?.source === 'user') continue
-        byId.set(constraint.id, normalizeConstraint({ ...constraint, source: 'director', weight: 10 }))
-        changed = true
-      }
-      if (!changed) return this.clone(record)
-      record.constraints = compressConstraints([...byId.values()])
-      record.updatedAt = Date.now()
-      await this.persist(record)
-      return this.clone(record)
-    })
+    return this.applyDirectorBatch(storageKey, { constraints }, opts)
+  }
+
+  /**
+   * 导演新发现实体的写入接口：规则抽取漏掉的角色（如特殊别名、冷僻姓氏或外文名）可由导演补充入图。
+   * 已存在条目绝不覆盖原有音色锁与累积计数，只补充缺失的别名或未知性别/年龄先验。
+   */
+  async appendDirectorEntities(
+    storageKey: string,
+    entities: readonly ResolvedEntity[],
+    opts?: { bumpRevision?: boolean },
+  ): Promise<BookGraphRecord> {
+    return this.applyDirectorBatch(storageKey, { entities }, opts)
   }
 
   /** 精确撤销一条约束；不存在时原样返回（不递增 revision）。 */
@@ -903,9 +933,55 @@ export class BookGraphStore {
 
   private async persist(record: BookGraphRecord): Promise<void> {
     if (this.disposed) return
+    if (this.dir !== null) {
+      await fs.mkdir(this.dir, { recursive: true })
+      await writeFileAtomic(this.fileOf(record.storageKey), JSON.stringify(record, null, 2))
+    }
     this.cache.set(record.storageKey, record)
-    if (this.dir === null) return
-    await fs.mkdir(this.dir, { recursive: true })
-    await writeFileAtomic(this.fileOf(record.storageKey), JSON.stringify(record, null, 2))
   }
+}
+
+function applyDirectorConstraintsTo(record: BookGraphRecord, constraints: readonly EntityConstraint[]): boolean {
+  const byId = new Map(record.constraints.map((c) => [c.id, c]))
+  let changed = false
+  for (const constraint of constraints) {
+    const existing = byId.get(constraint.id)
+    if (existing?.source === 'user') continue
+    byId.set(constraint.id, normalizeConstraint({ ...constraint, source: 'director', weight: 10 }))
+    changed = true
+  }
+  if (!changed) return false
+  record.constraints = compressConstraints([...byId.values()])
+  return true
+}
+
+function applyDirectorEntitiesTo(record: BookGraphRecord, entities: readonly ResolvedEntity[]): boolean {
+  let changed = false
+  for (const incoming of entities) {
+    if (incoming.entityId === NARRATOR_ID || isForbiddenKey(incoming.entityId)) continue
+    const existing = ownRecordValue(record.entities, incoming.entityId)
+    if (existing === undefined) {
+      record.entities[incoming.entityId] = mergeEntity(undefined, incoming)
+      changed = true
+      continue
+    }
+    const mergedAliases = [...new Set([...existing.aliases, ...incoming.aliases])]
+    if (mergedAliases.length !== existing.aliases.length) {
+      existing.aliases = mergedAliases
+      changed = true
+    }
+    if (existing.genderScore === 0 && incoming.genderScore !== 0) {
+      existing.genderScore = clampGender(incoming.genderScore)
+      changed = true
+    }
+    if (existing.ageHint === 'unknown' && incoming.ageHint !== 'unknown') {
+      existing.ageHint = incoming.ageHint
+      changed = true
+    }
+    if (existing.dialogueCount < incoming.dialogueCount) {
+      existing.dialogueCount = incoming.dialogueCount
+      changed = true
+    }
+  }
+  return changed
 }

@@ -59,8 +59,11 @@ describe('围栏与顶层形状', () => {
     expect(parse('')).toBeNull()
   })
 
-  it('缺 fragmentPatches / aliasSuggestions 时按空批返回', () => {
-    expect(parse('{}')).toEqual({ patches: [], aliases: [], droppedPatches: 0, droppedAliases: 0 })
+  it('缺各族键时按空批返回', () => {
+    expect(parse('{}')).toEqual({
+      patches: [], aliases: [], newEntities: [], excludeEntities: [],
+      droppedPatches: 0, droppedAliases: 0, droppedNewEntities: 0, droppedExcludes: 0,
+    })
   })
 })
 
@@ -145,7 +148,21 @@ describe('fragmentPatches 逐条校验', () => {
     const result = parse(JSON.stringify({
       fragmentPatches: [null, 'x', { fragmentId: 42, speakerName: '林三', confidence: 0.9 }],
     }))
-    expect(result).toEqual({ patches: [], aliases: [], droppedPatches: 3, droppedAliases: 0 })
+    expect(result).toEqual({
+      patches: [], aliases: [], newEntities: [], excludeEntities: [],
+      droppedPatches: 3, droppedAliases: 0, droppedNewEntities: 0, droppedExcludes: 0,
+    })
+  })
+
+  it('允许通过 __narrator__ 将误标对话退回旁白', () => {
+    const result = parse(JSON.stringify({
+      fragmentPatches: [
+        { fragmentId: 'ch2:p0:f0', speakerId: '__narrator__', confidence: 0.9 },
+      ],
+    }))
+    expect(result?.patches).toEqual([
+      { fragmentId: 'ch2:p0:f0', speakerId: '__narrator__', confidence: 0.9 },
+    ])
   })
 })
 
@@ -170,5 +187,59 @@ describe('aliasSuggestions 逐条校验', () => {
   it('aliasSuggestions 不是数组时整族按空批计', () => {
     const result = parse(JSON.stringify({ aliasSuggestions: 'nope' }))
     expect(result?.aliases).toEqual([])
+  })
+})
+
+describe('newEntities 与 excludeEntities 逐条校验', () => {
+  it('合法 newEntities 解锁同批 fragmentPatches 里的 speakerId；非法 / 重复 / 旁白 / 原型键丢弃', () => {
+    const result = parse(JSON.stringify({
+      newEntities: [
+        { name: '药老', gender: 'male', ageHint: 'elder' },
+        { name: '药老', gender: 'female' },
+        { name: '__narrator__' },
+        { name: '我' },
+        { name: '__proto__' },
+        { name: '', gender: 'male' },
+        { name: '紫妍', gender: 'invalid', ageHint: 'bogus' },
+      ],
+      fragmentPatches: [
+        { fragmentId: 'ch2:p0:f0', speakerId: 'global:药老', speakerName: '药老', confidence: 0.92 },
+        { fragmentId: 'ch2:p1:f0', speakerId: 'global:未声明', confidence: 0.9 },
+      ],
+    }))
+    expect(result?.newEntities).toEqual([
+      { name: '药老', gender: 'male', ageHint: 'elder' },
+      { name: '紫妍' },
+    ])
+    expect(result?.droppedNewEntities).toBe(5)
+    expect(result?.patches).toEqual([
+      { fragmentId: 'ch2:p0:f0', speakerId: 'global:药老', speakerName: '药老', confidence: 0.92 },
+    ])
+    expect(result?.droppedPatches).toBe(1)
+  })
+
+  it('excludeEntities 只收目录内已有实体（裸名可归一到 global:），旁白 / 我 / 未知 / 重复丢弃并计上限', () => {
+    const valid = new Set(['global:林三', 'global:龙圣城', 'ch2:黑衣人', PROTAGONIST_I_ENTITY_ID])
+    const result = parseDirectorResponse(JSON.stringify({
+      excludeEntities: [
+        '龙圣城',
+        'global:龙圣城',
+        'ch2:黑衣人',
+        '__narrator__',
+        PROTAGONIST_I_ENTITY_ID,
+        '我',
+        '不存在',
+        '__proto__',
+      ],
+    }), ids, valid)
+    expect(result?.excludeEntities).toEqual(['global:龙圣城', 'ch2:黑衣人'])
+    expect(result?.droppedExcludes).toBe(6)
+
+    const manyIds = new Set(Array.from({ length: 60 }, (_, i) => `global:词${i}`))
+    const capped = parseDirectorResponse(JSON.stringify({
+      excludeEntities: Array.from({ length: 60 }, (_, i) => `global:词${i}`),
+    }), ids, manyIds)
+    expect(capped?.excludeEntities).toHaveLength(50)
+    expect(capped?.droppedExcludes).toBe(10)
   })
 })

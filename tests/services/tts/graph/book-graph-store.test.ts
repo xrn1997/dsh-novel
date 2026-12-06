@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { BookGraphStore, COMMUNITY_UPDATE_CHAPTERS, storageKeyOf } from '../../../../src/services/tts/graph/book-graph-store.js'
 import { identityOf } from '../../../../src/services/tts/book-identity.js'
 import type { CooccurrenceTurn } from '../../../../src/services/tts/graph/cooccurrence.js'
@@ -252,6 +252,44 @@ describe('BookGraphStore · 读写与合并', () => {
     ])
     expect(again.constraints.filter((c) => c.id === 'd1')).toHaveLength(1)
     expect(again.constraints.find((c) => c.id === 'd1')?.createdAt).toBe(2)
+  })
+
+  it('applyDirectorBatch：实体与约束同批原子写入且 graphRevision 只 +1；写盘失败不污染内存缓存', async () => {
+    const dir = await makeTempDir('novel-graph-')
+    const store = new BookGraphStore(dir)
+    const identity = identityOf('批写之书', '某作者')
+    const key = storageKeyOf(identity, 'https://a.example/book/1')
+    const initial = await store.loadOrCreate(identity, 'https://a.example/book/1')
+
+    const updated = await store.applyDirectorBatch(
+      key,
+      {
+        entities: [entityOf('global:药老')],
+        constraints: [constraintOf('d1', { kind: 'exclude-entity', a: 'global:广场', source: 'director', weight: 10 })],
+      },
+      { bumpRevision: true },
+    )
+    expect(updated.graphRevision).toBe(initial.graphRevision + 1)
+    expect(updated.entities['global:药老']).toBeDefined()
+    expect(updated.constraints.some((c) => c.id === 'd1')).toBe(true)
+
+    const spy = vi.spyOn(fs, 'mkdir').mockRejectedValueOnce(new Error('disk full'))
+    try {
+      await expect(store.applyDirectorBatch(
+        key,
+        {
+          entities: [entityOf('global:幽灵')],
+          constraints: [constraintOf('d2', { kind: 'exclude-entity', a: 'global:茶馆', source: 'director', weight: 10 })],
+        },
+        { bumpRevision: true },
+      )).rejects.toThrow('disk full')
+    } finally {
+      spy.mockRestore()
+    }
+    const afterFail = await store.loadOrCreate(identity, 'https://a.example/book/1')
+    expect(afterFail.graphRevision).toBe(updated.graphRevision)
+    expect(afterFail.entities['global:幽灵']).toBeUndefined()
+    expect(afterFail.constraints.some((c) => c.id === 'd2')).toBe(false)
   })
 
   it('deleteGraph 删文件并清内存缓存：再读回干净图', async () => {

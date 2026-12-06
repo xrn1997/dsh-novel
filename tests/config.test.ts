@@ -90,7 +90,7 @@ describe('配置收缝', () => {
     expect(volatileOf(cfg, 'ttsCacheMaxBytes')).toBe(DEFAULT_TTS_CACHE_MAX_BYTES)
     expect(volatileOf(cfg, 'ttsPrefetchParagraphs')).toBe(TTS_DEFAULTS.prefetchParagraphs)
   })
-  it('volatile 字段的消费桶恰为现状地图（service-live 十三格 / composition-root 两格）', () => {
+  it('volatile 字段的消费桶恰为现状地图（service-live 十五格 / composition-root 两格）', () => {
     expect(VOLATILE_CONSUMERS).toEqual({
       searchTimeoutMs: 'service-live',
       searchParallel: 'service-live',
@@ -105,21 +105,31 @@ describe('配置收缝', () => {
       ttsCacheMaxBytes: 'service-live',
       ttsPrefetchParagraphs: 'service-live',
       ttsDirectorEnabled: 'service-live',
+      ttsDirectorProvider: 'service-live',
+      ttsDirectorModel: 'service-live',
       ttsDirectorTimeoutMs: 'service-live',
       ttsDirectorMaxFragments: 'service-live',
     })
   })
-  it('导演三格缺省：默认关闭 / 8000ms / 40 片；值域越界在加载期拒绝', () => {
+  it('导演五格缺省：默认关闭 / 模型未选 / 8000ms / 40 片；值域越界在加载期拒绝', () => {
     expect(resolveConfig(undefined)).toMatchObject({
       ttsDirectorEnabled: false,
       ttsDirectorTimeoutMs: 8000,
       ttsDirectorMaxFragments: 40,
     })
+    expect(resolveConfig(undefined).ttsDirectorProvider).toBeUndefined()
+    expect(resolveConfig(undefined).ttsDirectorModel).toBeUndefined()
     expect(volatileOf(Config(undefined), 'ttsDirectorEnabled')).toBe(false)
+    expect(volatileOf(Config(undefined), 'ttsDirectorProvider')).toBeUndefined()
+    expect(volatileOf(Config(undefined), 'ttsDirectorModel')).toBeUndefined()
     expect(() => resolveConfig({ ttsDirectorTimeoutMs: 1999 })).toThrow(/配置非法/)
     expect(() => resolveConfig({ ttsDirectorTimeoutMs: 30001 })).toThrow(/配置非法/)
     expect(() => resolveConfig({ ttsDirectorMaxFragments: 0 })).toThrow(/配置非法/)
     expect(() => resolveConfig({ ttsDirectorMaxFragments: 101 })).toThrow(/配置非法/)
+    // 空串是「还没选」的合法瞬态（由设置页的跨字段闸与运行时判后果）；空白不是。
+    expect(resolveConfig({ ttsDirectorProvider: '' }).ttsDirectorProvider).toBe('')
+    expect(() => resolveConfig({ ttsDirectorProvider: 'deep seek' })).toThrow(/配置非法/)
+    expect(() => resolveConfig({ ttsDirectorModel: 'a b' })).toThrow(/配置非法/)
   })
   it('值域非法在加载期响亮失败，不静默夹紧（searchParallel ≤ 0 批循环 i+=0 会永久挂起）', () => {
     expect(() => resolveConfig({ searchParallel: 0 })).toThrow(/配置非法/)

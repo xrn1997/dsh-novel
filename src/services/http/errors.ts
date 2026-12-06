@@ -161,6 +161,22 @@ export class TtsEnginesDegradedError extends Error {
   }
 }
 
+/** 宿主 llm 服务缺席，用户手动触发「AI 整理演员表」时落 503 Unavailable。 */
+export class DirectorUnavailableError extends Error {
+  constructor(message = '宿主未提供模型服务，无法执行 AI 整理') {
+    super(message)
+    this.name = new.target.name
+  }
+}
+
+/** 章节导演上游模型调用失败或回执不可解析（仅用户手动触发 AI 整理时抛给调用方，后台自动导演只 warn）。 */
+export class DirectorUpstreamError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = new.target.name
+  }
+}
+
 // ── 错误分类学单点 ────────────────────────────────────────────────────────
 // 「类 → 类目」的知识只在这里编码一次；HTTP 状态映射与探针错误码是它的小投影，各写一份会让加一个错误类要动两个模块。
 
@@ -186,14 +202,17 @@ export function classify(e: unknown): ErrorCategory {
   // 引擎三类（UnsupportedRuleError/RuleEvalError/JsSandboxError）——规则问题
   if (isEngineError(e)) return 'rule-eval'
   if (e instanceof RuleMissingError) return 'rule-missing'
-  if (e instanceof FetchError || e instanceof DecodeError) return 'fetch'
+  if (e instanceof FetchError || e instanceof DecodeError || e instanceof DirectorUpstreamError) return 'fetch'
   if (e instanceof SourceNotFoundError || e instanceof ChapterNotFoundError) return 'not-found'
   // 本地产物缺席与「源不存在」「章不存在」同一读数：404。判定放在 local-import 之前：**更窄的判据先问**——顺序错了会把 404 读成 400。
   if (e instanceof LocalArtifactNotFoundError) return 'not-found'
   if (e instanceof InvalidRequestError || e instanceof BookNotOnShelfError) return 'bad-request'
   if (e instanceof LocalImportError || e instanceof EpubImportError) return 'local-import'
   if (e instanceof LocalFileTooLargeError) return 'local-too-large'
-  if (e instanceof LocalNotMountedError || e instanceof TtsNotMountedError || e instanceof TtsEnginesDegradedError) return 'unavailable'
+  if (e instanceof LocalNotMountedError || e instanceof TtsNotMountedError
+    || e instanceof TtsEnginesDegradedError || e instanceof DirectorUnavailableError) {
+    return 'unavailable'
+  }
   if (e instanceof JobRunningError) return 'job-running'
   // 段合成三分档：状态码随 code 分（引擎缺席 400 / 上游 502），不是「一个类一条边」
   if (e instanceof TtsSynthesisError) return TTS_CATEGORY_OF[e.code]

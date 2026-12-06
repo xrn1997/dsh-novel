@@ -48,11 +48,13 @@ import { TtsService } from '../tts/tts.js'
 import type { NormalizedSpeechSynthesis } from '../tts/tts.js'
 import { PlanStore, buildPlanKey, DEFAULT_PLAN_STORE_CAPACITY } from '../tts/plan-store.js'
 import { BookGraphStore, storageKeyOf } from '../tts/graph/book-graph-store.js'
+import { isAdmittedEntity } from '../tts/graph/entity-admission.js'
+import { excludedEntityIds } from '../tts/graph/entity-resolver.js'
 import type { BookGraphRecord } from '../tts/graph/book-graph-store.js'
 import { ChapterDirectorPlugin } from '../tts/director/director-plugin.js'
 import type { DirectorCatalog } from '../tts/director/director-plugin.js'
 import type { DirectorPromptEntity } from '../tts/director/prompt.js'
-import type { DirectorLlmClient } from '../tts/director/llm-bridge.js'
+import type { DirectorLlmClient, DirectorLlmRoute } from '../tts/director/llm-bridge.js'
 import { planChapter } from '../tts/planner/chapter-planner.js'
 import type { ChapterCarryState, EntityConstraint, ResolvedEntity } from '../tts/planner/types.js'
 import { SlotCaster } from '../tts/casting/slot-caster.js'
@@ -73,10 +75,12 @@ import type {
   BookDetail, BookIdentity, BookNavigation, ChapterContent, ExploreSources, ExploreSnapshot, TtsEngineImportReceipt, RemoveReceipt, ListenState, LocalImportResponse, LocalImportWarning,
   SearchGroup, SearchHit, SearchPlan, SearchJobSnapshot, ChapterEntry, ShelfBook, ShelfEntry, ShelfMetaPatch, SourcePublic,
   SynthesisReceipt, SynthesisRequest, TtsEngineInput, TtsEnginePublic, TtsSourcesView,
-  TtsBookCastView, TtsCastConstraintBody, TtsCastConstraintView, TtsCastEntityView, TtsCastPutBody,
+  TtsBookCastView, TtsCastConstraintBody, TtsCastConstraintView, TtsCastEntityView,
+  TtsCastOrganizeBody, TtsCastOrganizeResult, TtsCastPutBody,
   TtsChapterPlan, TtsMode, TtsPlanFragment, TtsSourceProfile,
   TtsDramaExportStartBody, TtsDramaExportView,
   BatchRemoved, CancelReceipt, JobStarted, LoginActionReceipt,
+  DirectorModelCatalog,
 } from '../../shared/wire.js'
 import { isTtsMode, ttsModesForTier } from '../../shared/wire.js'
 
@@ -98,8 +102,10 @@ export interface ReadingServiceOptions extends ReadingTuning {
   /** 听书面的外部读数：cordis `speechSynthesis` 的活 getter（每次用到时重查——服务可能动态卸装）。缺省 = 恒缺席。 */
   tts?: { speechSynthesis?: () => NormalizedSpeechSynthesis | undefined }
   /** 可选章节导演的宿主 LLM 面：每次排任务时现查；缺席 = 导演不可用（规则版照常）。
-   *  **不放进 cordis inject**——宿主没装 LLM 插件时插件仍必须能挂载。 */
-  directorLlm?: () => DirectorLlmClient | undefined
+   *  **不放进 cordis inject**——宿主没装 LLM 插件时插件仍必须能挂载。路由由用户显式选择后传入。 */
+  directorLlm?: (route: DirectorLlmRoute) => DirectorLlmClient | undefined
+  /** 配置页的模型目录读面：宿主 llm 的服务商 × 模型；缺席 = 报 `available: false`。 */
+  directorModels?: () => Promise<DirectorModelCatalog>
 }
 
 /** 可选的调参键按需建键：显式 `undefined` 与「没有这个键」在装配面上是两件事。 */
@@ -114,6 +120,9 @@ function tuningOf(opts: ReadingTuning): ReadingTuning {
 
 /** 订阅文本的大小上限（5 MiB）：订阅是「应当很小」的读口，超大响应按失败处理而不是吃满内存。 */
 const TTS_SUBSCRIPTION_MAX_BYTES = 5 * 1024 * 1024
+
+/** 显式「AI 整理」给未确认候选留的名额：整理的主对象就是这些一次性误抽，剩下名额留给已确认角色。 */
+const ORGANIZE_CANDIDATE_QUOTA = 30
 
 /** 降级原因的上屏版：错误信封里带数据根绝对路径，503 文案只留文件名与「损坏」；备份与日志各自留痕。 */
 function degradedTtsEnginesReason(e: unknown): string {
@@ -201,7 +210,9 @@ export interface ReadingServiceParts extends ReadingTuning {
    *  缺席）；注册表损坏的降级由 `create` 处理，不落到这里（缺席 ≠ 降级）。 */
   tts?: TtsParts | null
   /** 章节导演的可选宿主 LLM 活 getter（每次排任务现查；缺席 = 导演不可用）。 */
-  directorLlm?: () => DirectorLlmClient | undefined
+  directorLlm?: (route: DirectorLlmRoute) => DirectorLlmClient | undefined
+  /** 章节导演模型目录（配置页读面）；缺席 = `available: false`。 */
+  directorModels?: () => Promise<DirectorModelCatalog>
 }
 
 /** 总装后的私有部件袋：构造参数不再靠位置记身份，加部件只改这一张表。不导出：
@@ -226,6 +237,8 @@ interface ReadingServiceInternals {
   graphStore: BookGraphStore
   /** 可选章节导演：宿主 llm 缺席 / 开关关闭时 `schedule` 恒 false。 */
   director: ChapterDirectorPlugin
+  /** 模型目录读面（配置页下拉）；缺席 = `available: false`。 */
+  directorModelsReader: (() => Promise<DirectorModelCatalog>) | undefined
   /** 整章有声剧导出：唯一允许对 VoiceDesign 引擎下发 `voiceDesignPrompt` 的后台通路。 */
   dramaExporter: DramaExporter
 }
@@ -236,11 +249,53 @@ interface ReadingServiceInternals {
  * 在线目录与正文的管线归 `OnlineReading`，本地/在线分流与正文文字规约归 `BookContent`（本文件只委托跨面动词）。
  * 搜索/发现/书架/导入/登录/详情仍住这里（边界见 `ADR-0047`）。
  */
-/** 角色图谱 → 导演 prompt 的名册（只四格；高频角色优先，上限与 prompt 层一致）。 */
-function directorCatalogOf(graph: BookGraphRecord): DirectorCatalog {
-  const entities: DirectorPromptEntity[] = Object.values(graph.entities)
-    .filter((entity) => entity.entityId !== NARRATOR_ENTITY_ID)
-    .sort((a, b) => b.mentionCount - a.mentionCount || a.entityId.localeCompare(b.entityId))
+/** 活配置里的两个模型字段 → 一条显式路由：任一为空 = 未选（导演不跑，设置页也不许保存这一档）。 */
+function directorRouteOf(live: ResolvedConfig): DirectorLlmRoute | null {
+  const provider = live.ttsDirectorProvider?.trim() ?? ''
+  const model = live.ttsDirectorModel?.trim() ?? ''
+  return provider === '' || model === '' ? null : { provider, model }
+}
+
+/** 已锁定任意引擎音色的实体集合：用户主动选过音色的角色受保护，不被导演级 exclude 剔除。 */
+function lockedEntityIdsOf(record: BookGraphRecord): Set<string> {
+  const locked = new Set<string>()
+  for (const entity of Object.values(record.entities)) {
+    const locks = entity.lockedVoicesByEngine
+    if (locks !== undefined && Object.keys(locks).length > 0) locked.add(entity.entityId)
+  }
+  return locked
+}
+
+/** 角色图谱 → 导演 prompt 的名册（只四格；高频角色优先，上限与 prompt 层一致）。
+ *  `includeUnconfirmed`（显式「AI 整理」）单独给未确认候选留配额：整理要清理的正是这些一次性误抽，
+ *  若按「已确认优先」排在 60 名开外，长书上它们会被整批裁掉——整理就只剩主表可看。 */
+function directorCatalogOf(
+  graph: BookGraphRecord,
+  opts?: { includeUnconfirmed?: boolean },
+): DirectorCatalog {
+  const protectedEntityIds = lockedEntityIdsOf(graph)
+  const excluded = excludedEntityIds(graph.constraints, protectedEntityIds, Object.keys(graph.entities))
+  const includeUnconfirmed = opts?.includeUnconfirmed === true
+  const byMention = (
+    a: { mentionCount: number; entityId: string },
+    b: { mentionCount: number; entityId: string },
+  ): number => b.mentionCount - a.mentionCount || a.entityId.localeCompare(b.entityId)
+  const admittedOf = (
+    entity: { entityId: string; mentionCount: number; dialogueCount: number },
+  ): boolean => isAdmittedEntity({
+    entityId: entity.entityId,
+    mentionCount: entity.mentionCount,
+    dialogueCount: entity.dialogueCount,
+    hasVoiceLock: protectedEntityIds.has(entity.entityId),
+  }, graph.constraints)
+  const visible = Object.values(graph.entities)
+    .filter((entity) => entity.entityId !== NARRATOR_ENTITY_ID && !excluded.has(entity.entityId))
+  const admitted = visible.filter(admittedOf).sort(byMention)
+  const unconfirmed = visible.filter((entity) => !admittedOf(entity)).sort(byMention)
+  const picked = includeUnconfirmed
+    ? [...unconfirmed.slice(0, ORGANIZE_CANDIDATE_QUOTA), ...admitted]
+    : admitted
+  const candidates = picked
     .slice(0, 60)
     .map((entity): DirectorPromptEntity => ({
       speakerId: entity.entityId,
@@ -248,7 +303,7 @@ function directorCatalogOf(graph: BookGraphRecord): DirectorCatalog {
       aliases: [...entity.aliases],
       gender: entity.genderScore > 0 ? 'female' : entity.genderScore < 0 ? 'male' : 'unknown',
     }))
-  return { entities, constraints: graph.constraints }
+  return { entities: candidates, constraints: graph.constraints, protectedEntityIds }
 }
 
 export class ReadingService {
@@ -281,6 +336,8 @@ export class ReadingService {
   private readonly graphStore: BookGraphStore
   /** 可选章节导演：只在 `ttsPlanChapter` 里 fire-and-forget，起播路径不 await 它。 */
   private readonly director: ChapterDirectorPlugin
+  /** 配置页的模型目录读面（宿主 llm 缺席时缺席）。 */
+  private readonly directorModelsReader: (() => Promise<DirectorModelCatalog>) | undefined
   /** 整章导出持有者（一次一份；HostTie 取消 + 完成品下载表）。 */
   private readonly dramaExporter: DramaExporter
   /** 选角引擎：滑窗与 LRU 跨章存活（同一本书连续听下去不换声）。 */
@@ -311,6 +368,7 @@ export class ReadingService {
     this.planStore = parts.planStore
     this.graphStore = parts.graphStore
     this.director = parts.director
+    this.directorModelsReader = parts.directorModelsReader
     this.dramaExporter = parts.dramaExporter
     this.searchRunner = new SearchRunner({
       sources: () => this.registry.list(),
@@ -388,6 +446,7 @@ export class ReadingService {
       ...tuningOf({ ...opts, config: live }),
       tts,
       ...(opts.directorLlm === undefined ? {} : { directorLlm: opts.directorLlm }),
+      ...(opts.directorModels === undefined ? {} : { directorModels: opts.directorModels }),
       ...(opts.proxyUrl === undefined ? {} : { proxyUrl: opts.proxyUrl }),
     })
     await service.localBooks.backfillChapterCounts()
@@ -475,6 +534,7 @@ export class ReadingService {
       planStore,
       graphStore,
       director,
+      directorModelsReader: parts.directorModels,
       dramaExporter,
     })
   }
@@ -968,6 +1028,7 @@ export class ReadingService {
       paragraphs,
       profile: effectiveProfile,
       constraints: graph.constraints,
+      protectedEntityIds: lockedEntityIdsOf(graph),
       ...(carry === undefined ? {} : { carry }),
     })
     if (params.isolated !== true) this.chapterCarry.set(storageKey, draft.nextCarry)
@@ -1011,8 +1072,9 @@ export class ReadingService {
     let directorPending = false
     if (params.isolated !== true) {
       try {
-        directorPending = this.director.schedule(plan, paragraphs, {
+        directorPending = this.director.schedule(plan, {
           enabled: this.live.ttsDirectorEnabled,
+          route: directorRouteOf(this.live),
           timeoutMs: this.live.ttsDirectorTimeoutMs,
           maxFragments: this.live.ttsDirectorMaxFragments,
         }, directorCatalogOf(graph))
@@ -1131,6 +1193,7 @@ export class ReadingService {
         paragraphs,
         profile: dramaticProfile,
         constraints: graph.constraints,
+        protectedEntityIds: lockedEntityIdsOf(graph),
       })
       const cast = new SlotCaster().cast({
         engineId,
@@ -1240,6 +1303,127 @@ export class ReadingService {
     return this.castViewOf(bookKey, engineId)
   }
 
+  /**
+   * 显式「AI 整理演员表」：使用设置里显式选定的导演模型路线，结合当前章正文与完整名册
+   * （含未确认候选），执行新实体发现、别名合并、非角色软剔除与对白复核，之后刷新选角视图。
+   */
+  async ttsOrganizeCast(
+    p: TtsCastOrganizeBody,
+    opts?: { signal?: AbortSignal },
+  ): Promise<TtsCastOrganizeResult> {
+    const bookKey = p.bookKey.trim()
+    const engineId = p.engine.trim()
+    if (bookKey === '') throw new InvalidRequestError('AI 整理需带非空 bookKey')
+    if (engineId === '') throw new InvalidRequestError('AI 整理需带非空 engineId')
+    const shelfBook = this.shelf.get(bookKey)
+    if (shelfBook === undefined) throw new BookNotOnShelfError(bookKey)
+    const route = directorRouteOf(this.live)
+    if (route === null) {
+      throw new InvalidRequestError('请先在设置 → 听书 → 章节导演里选择服务商与模型')
+    }
+    const identity = identityOf(shelfBook.title, shelfBook.author ?? null)
+    const storageKey = storageKeyOf(identity, bookKey)
+    const graph = await this.graphStore.loadOrCreate(identity, bookKey)
+    const targetChapter = p.chapterIndex ?? shelfBook.listen?.chapterIndex ?? shelfBook.progress.chapterIndex
+    if (!Number.isInteger(targetChapter) || targetChapter < 0) {
+      throw new InvalidRequestError('AI 整理的 chapterIndex 需为非负整数')
+    }
+
+    let paragraphs: string[] = []
+    try {
+      const content = await this.getChapterContent(shelfBook.sourceId, bookKey, targetChapter)
+      paragraphs = splitParagraphs(chapterContentToText(content))
+    } catch (e) {
+      // 只吞「正文读不出」这一格：规划与写回的失败照常抛，别把别的错说成读正文失败
+      if (Object.keys(graph.entities).length === 0) throw e
+      log.warn(`AI 整理读取第 ${targetChapter} 章正文失败，仅整理现有名册：`, e)
+    }
+
+    let draftFragments: TtsPlanFragment[] = []
+    let castSummary: TtsChapterPlan['castSummary'] = []
+    if (paragraphs.length > 0) {
+      const organizeProfile: TtsSourceProfile = {
+        tier: 'T2',
+        voiceCountSameLang: 1,
+        instructionKind: 'none',
+        hasAudioTags: false,
+        hasServerRate: false,
+        hasVoiceDesign: false,
+        profileFingerprint: 'organize',
+      }
+      const draft = planChapter({
+        bookIdentityKey: identity.key,
+        chapterIndex: targetChapter,
+        paragraphs,
+        profile: organizeProfile,
+        constraints: graph.constraints,
+        protectedEntityIds: lockedEntityIdsOf(graph),
+      })
+      draftFragments = draft.fragments.map((fragment) => {
+        return {
+          id: fragment.id,
+          paragraphIndex: fragment.paragraphIndex,
+          fragmentIndex: fragment.fragmentIndex,
+          charStart: fragment.charStart,
+          charEnd: fragment.charEnd,
+          text: fragment.text,
+          kind: fragment.kind,
+          speakerId: fragment.speakerEntityId,
+          speakerName: fragment.speakerDisplayName,
+          emotionTag: fragment.emotionTag,
+          pauseBeforeMs: fragment.pauseBeforeMs,
+          pauseAfterMs: fragment.pauseAfterMs,
+          confidence: fragment.confidence,
+          ...(fragment.isLowConfidence ? { isLowConfidence: true } : {}),
+        }
+      })
+      castSummary = draft.entities.map((entity) => ({
+        speakerId: entity.entityId,
+        speakerName: entity.displayName,
+        mentionCount: entity.mentionCount,
+        dialogueCount: entity.dialogueCount,
+      }))
+    }
+
+    const catalog = directorCatalogOf(graph, { includeUnconfirmed: true })
+    if (paragraphs.length === 0 && catalog.entities.length === 0) {
+      throw new InvalidRequestError('当前没有可整理的章节正文或角色')
+    }
+
+    const plan: TtsChapterPlan = {
+      planKey: `organize:${storageKey}:${targetChapter}:${graph.graphRevision}`,
+      planVersion: 1,
+      bookKey,
+      identityKey: identity.key,
+      storageKey,
+      chapterIndex: targetChapter,
+      effectiveTier: 'T2',
+      mode: 'expressive',
+      profileFingerprint: 'organize',
+      fragments: draftFragments,
+      castSummary,
+      generatedAt: Date.now(),
+    }
+
+    const summary = await this.director.organize({
+      plan,
+      config: {
+        enabled: true,
+        route,
+        timeoutMs: this.live.ttsDirectorTimeoutMs,
+        maxFragments: this.live.ttsDirectorMaxFragments,
+      },
+      catalog,
+      ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
+    })
+
+    this.planStore.invalidateBook(storageKey)
+    return {
+      view: await this.castViewOf(bookKey, engineId),
+      summary,
+    }
+  }
+
   /** 选角目标：书必须在架上（身份与 storageKey 都从架位元数据来）。 */
   private castTargetOf(bookKey: string): { identity: BookIdentity; storageKey: string } {
     const shelfBook = this.shelf.get(bookKey)
@@ -1254,8 +1438,10 @@ export class ReadingService {
     if (engineId === '') throw new InvalidRequestError('选角视图需带非空 engineId')
     const { identity, storageKey } = this.castTargetOf(bookKey)
     const record = await this.graphStore.loadOrCreate(identity, bookKey)
+    const excluded = excludedEntityIds(record.constraints, lockedEntityIdsOf(record), Object.keys(record.entities))
     const rank = { main: 0, supporting: 1, extra: 2 } as const
     const entities: TtsCastEntityView[] = Object.values(record.entities)
+      .filter((entity) => !excluded.has(entity.entityId))
       .sort((a, b) => rank[a.roleTier] - rank[b.roleTier]
         || b.mentionCount - a.mentionCount
         || a.entityId.localeCompare(b.entityId))
@@ -1276,6 +1462,12 @@ export class ReadingService {
           voiceId: lock ?? null,
           locked: lock !== undefined,
           lockMissingOnEngine: lock === undefined && otherEngineLock,
+          admitted: isAdmittedEntity({
+            entityId: entity.entityId,
+            mentionCount: entity.mentionCount,
+            dialogueCount: entity.dialogueCount,
+            hasVoiceLock: locks !== undefined && Object.keys(locks).length > 0,
+          }, record.constraints),
         }
       })
     let profile: TtsSourceProfile | null = null
@@ -1310,6 +1502,7 @@ export class ReadingService {
       narratorVoiceId: record.narratorVoiceId ?? null,
       entities,
       constraints,
+      chaptersRecorded: Object.keys(record.recordedChapterHashes ?? {}).length,
       titleRewriteSuggestions,
     }
   }
@@ -1337,6 +1530,14 @@ export class ReadingService {
   /** 引擎订阅清单（管理面）：公共投影已剥凭据——导出 JSON 由 client 用这份数据自组 */
   ttsEngineList(): TtsEnginePublic[] {
     return this.requireEngines().list()
+  }
+
+  /** 章节导演的模型目录（配置页下拉）：宿主 llm 缺席时报 `available: false`，与「服务在但没配模型」分开。 */
+  async directorModels(): Promise<DirectorModelCatalog> {
+    const read = this.directorModelsReader
+    return read === undefined
+      ? { available: false, providers: [], failedProviders: 0 }
+      : read()
   }
 
   /** 引擎订阅导入（粘贴的 JSON 文本）：坏条逐条剪除、回执留痕（失败半径 = 该条） */

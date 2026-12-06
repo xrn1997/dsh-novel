@@ -1,5 +1,7 @@
-import { isNarratorSpeaker } from '../../../shared/wire.js'
+import { isNarratorSpeaker, isProtagonistSpeaker, NARRATOR_ENTITY_ID } from '../../../shared/wire.js'
 import type { TtsEmotionTag } from '../../../shared/wire.js'
+import { normalizeEntityName } from '../planner/mention.js'
+import type { EntityAgeHint } from '../planner/types.js'
 
 /**
  * 导演回执的严格运行时校验。
@@ -9,9 +11,10 @@ import type { TtsEmotionTag } from '../../../shared/wire.js'
  * ① 去围栏 + `JSON.parse`（解析失败回 `null`，由插件整批静默回退规则版）；
  * ② 逐条校验，非法**单条**丢弃并计数（一条幻觉不拖垮整批，更不打断播放）。
  *
- * 校验是白名单：`fragmentId` 必须在本章片集里；`speakerId` 必须在当前实体表里（不在就只
- * 丢这个字段，保留合法 `speakerName`）；`emotionTag` 必须在 10 枚举里；`confidence` 必须是
- * `[0,1]` 有限数。字符串过安全闸（非空、限长、无控制字符）。
+ * 校验是白名单：`fragmentId` 必须在本章片集里；`speakerId` 必须在当前实体表、本批
+ * 合法 `newEntities` 或 `__narrator__` 里（不在就只丢这个字段，保留合法 `speakerName`）；
+ * `emotionTag` 必须在 10 枚举里；`confidence` 必须是 `[0,1]` 有限数。字符串过安全闸
+ * （非空、限长、无控制字符、非原型链保留键）。
  */
 
 /** 十个固定情绪标签的唯一运行时表：`Record<TtsEmotionTag, true>` 让漏一个就编译错。 */
@@ -44,13 +47,25 @@ export interface DirectorAliasSuggestion {
   b: string
 }
 
+export interface DirectorNewEntity {
+  name: string
+  gender?: 'male' | 'female' | 'unknown'
+  ageHint?: EntityAgeHint
+}
+
 export interface DirectorParseResult {
   patches: DirectorFragmentPatch[]
   aliases: DirectorAliasSuggestion[]
+  newEntities: DirectorNewEntity[]
+  excludeEntities: string[]
   /** 被逐条丢弃的片段补丁数（幻觉 id / 非法情绪 / 非法置信度 / 无有效字段）。 */
   droppedPatches: number
   /** 被逐条丢弃的别名对数。 */
   droppedAliases: number
+  /** 被逐条丢弃的新实体数（空名 / 旁白或我 / 原型键 / 重复 / 超上限）。 */
+  droppedNewEntities: number
+  /** 被逐条丢弃的剔除建议数（不在目录 / 旁白或我 / 重复 / 超上限）。 */
+  droppedExcludes: number
 }
 
 type PlainRecord = Record<string, unknown>
@@ -60,9 +75,15 @@ const NAME_LIMIT = 40
 /** 实体 id 上限：`global:<名>` / `ch<章>:<名>` 的正常长度远小于此。 */
 const ID_LIMIT = 120
 
-/** 单批上限：只能覆盖低置信度窗口，超出就是模型在扩写契约。 */
+/** 单批上限：超出就是模型在扩写契约。 */
 const MAX_PATCHES = 200
 const MAX_ALIASES = 50
+const MAX_NEW_ENTITIES = 30
+const MAX_EXCLUDES = 50
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const VALID_GENDERS = new Set(['male', 'female', 'unknown'])
+const VALID_AGE_HINTS = new Set<EntityAgeHint>(['child', 'teen', 'adult', 'elder', 'unknown'])
 
 function isPlainRecord(value: unknown): value is PlainRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -85,7 +106,9 @@ function hasControlChars(text: string): boolean {
 function safeText(value: unknown, limit: number): string | undefined {
   if (typeof value !== 'string') return undefined
   const trimmed = value.trim()
-  if (trimmed === '' || trimmed.length > limit || hasControlChars(trimmed)) return undefined
+  if (trimmed === '' || trimmed.length > limit || FORBIDDEN_KEYS.has(trimmed) || hasControlChars(trimmed)) {
+    return undefined
+  }
   return trimmed
 }
 
@@ -103,6 +126,35 @@ function stripCodeFence(raw: string): string {
 function emotionOf(value: unknown, valid: readonly TtsEmotionTag[]): TtsEmotionTag | undefined {
   if (typeof value !== 'string') return undefined
   return valid.includes(value as TtsEmotionTag) ? (value as TtsEmotionTag) : undefined
+}
+
+function newEntityOf(entry: unknown): { entity: DirectorNewEntity; normalized: string } | undefined {
+  if (!isPlainRecord(entry)) return undefined
+  const rawName = safeText(own(entry, 'name'), NAME_LIMIT)
+  if (rawName === undefined) return undefined
+  const stripped = rawName.replace(/^(?:global:|ch\d+:)/u, '').trim()
+  const normalized = normalizeEntityName(stripped)
+  if (normalized === '' || normalized.length > NAME_LIMIT || FORBIDDEN_KEYS.has(normalized)) return undefined
+  if (isNarratorSpeaker(rawName) || isNarratorSpeaker(normalized)
+    || isProtagonistSpeaker(rawName) || isProtagonistSpeaker(normalized)) {
+    return undefined
+  }
+  const rawGender = own(entry, 'gender')
+  const gender = typeof rawGender === 'string' && VALID_GENDERS.has(rawGender)
+    ? (rawGender as DirectorNewEntity['gender'])
+    : undefined
+  const rawAge = own(entry, 'ageHint')
+  const ageHint = typeof rawAge === 'string' && VALID_AGE_HINTS.has(rawAge as EntityAgeHint)
+    ? (rawAge as EntityAgeHint)
+    : undefined
+  return {
+    normalized,
+    entity: {
+      name: normalized,
+      ...(gender === undefined ? {} : { gender }),
+      ...(ageHint === undefined ? {} : { ageHint }),
+    },
+  }
 }
 
 function patchOf(
@@ -148,6 +200,19 @@ function aliasOf(entry: unknown): DirectorAliasSuggestion | undefined {
   return { a, b }
 }
 
+function excludeIdOf(entry: unknown, validEntityIds: ReadonlySet<string>): string | undefined {
+  const raw = safeText(entry, ID_LIMIT)
+  if (raw === undefined || isNarratorSpeaker(raw) || isProtagonistSpeaker(raw)) return undefined
+  if (validEntityIds.has(raw)) return raw
+  const normalized = normalizeEntityName(raw)
+  if (normalized === '' || FORBIDDEN_KEYS.has(normalized)
+    || isNarratorSpeaker(normalized) || isProtagonistSpeaker(normalized)) {
+    return undefined
+  }
+  const globalKey = `global:${normalized}`
+  return validEntityIds.has(globalKey) ? globalKey : undefined
+}
+
 /**
  * 解析一次导演回执。`null` = 整批不可用（非法 JSON / 顶层不是 plain object）；
  * 空批是合法结果（模型没找到可改的地方）。本函数不抛，任何单条异常都折进 dropped 计数。
@@ -165,26 +230,48 @@ export function parseDirectorResponse(
     return null
   }
   if (!isPlainRecord(parsed)) return null
+
+  // ① 先收 newEntities：合法新角色会解锁 fragmentPatches 里指向它的 speakerId。
+  const newEntities: DirectorNewEntity[] = []
+  let droppedNewEntities = 0
+  const seenNewNames = new Set<string>()
+  const rawNew = own(parsed, 'newEntities')
+  if (Array.isArray(rawNew)) {
+    droppedNewEntities += Math.max(0, rawNew.length - MAX_NEW_ENTITIES)
+    for (const entry of rawNew.slice(0, MAX_NEW_ENTITIES)) {
+      const candidate = newEntityOf(entry)
+      if (candidate === undefined || seenNewNames.has(candidate.normalized)) {
+        droppedNewEntities += 1
+        continue
+      }
+      seenNewNames.add(candidate.normalized)
+      newEntities.push(candidate.entity)
+    }
+  }
+
+  const effectiveEntityIds = new Set(validEntityIds)
+  effectiveEntityIds.add(NARRATOR_ENTITY_ID)
+  for (const entity of newEntities) effectiveEntityIds.add(`global:${entity.name}`)
+
+  // ② 片段补丁
   const patches: DirectorFragmentPatch[] = []
   let droppedPatches = 0
-  const seen = new Set<string>()
+  const seenPatches = new Set<string>()
   const rawPatches = own(parsed, 'fragmentPatches')
   if (Array.isArray(rawPatches)) {
     droppedPatches += Math.max(0, rawPatches.length - MAX_PATCHES)
     for (const entry of rawPatches.slice(0, MAX_PATCHES)) {
-      const patch = patchOf(entry, validFragmentIds, validEntityIds, validEmotionTags)
-      if (patch === undefined) {
+      const patch = patchOf(entry, validFragmentIds, effectiveEntityIds, validEmotionTags)
+      if (patch === undefined || seenPatches.has(patch.fragmentId)) {
         droppedPatches += 1
         continue
       }
-      if (seen.has(patch.fragmentId)) {
-        droppedPatches += 1
-        continue
-      }
-      seen.add(patch.fragmentId)
+      seenPatches.add(patch.fragmentId)
       patches.push(patch)
     }
   }
+
+  // ③ 别名建议
   const aliases: DirectorAliasSuggestion[] = []
   let droppedAliases = 0
   const rawAliases = own(parsed, 'aliasSuggestions')
@@ -196,5 +283,33 @@ export function parseDirectorResponse(
       else aliases.push(alias)
     }
   }
-  return { patches, aliases, droppedPatches, droppedAliases }
+
+  // ④ 软剔除建议（只认已有目录中的实体，不接受旁白 / 我）
+  const excludeEntities: string[] = []
+  let droppedExcludes = 0
+  const seenExcludes = new Set<string>()
+  const rawExcludes = own(parsed, 'excludeEntities')
+  if (Array.isArray(rawExcludes)) {
+    droppedExcludes += Math.max(0, rawExcludes.length - MAX_EXCLUDES)
+    for (const entry of rawExcludes.slice(0, MAX_EXCLUDES)) {
+      const id = excludeIdOf(entry, validEntityIds)
+      if (id === undefined || seenExcludes.has(id)) {
+        droppedExcludes += 1
+        continue
+      }
+      seenExcludes.add(id)
+      excludeEntities.push(id)
+    }
+  }
+
+  return {
+    patches,
+    aliases,
+    newEntities,
+    excludeEntities,
+    droppedPatches,
+    droppedAliases,
+    droppedNewEntities,
+    droppedExcludes,
+  }
 }

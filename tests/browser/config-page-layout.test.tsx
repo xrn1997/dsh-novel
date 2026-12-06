@@ -39,6 +39,8 @@ const fields = {
   ttsCacheMaxBytes: { text: '134217728', overridden: false, invalid: false, dirty: false },
   ttsPrefetchParagraphs: { text: '10', overridden: false, invalid: false, dirty: false },
   ttsDirectorEnabled: { text: 'false', overridden: false, invalid: false, dirty: false },
+  ttsDirectorProvider: { text: '', overridden: false, invalid: false, dirty: false },
+  ttsDirectorModel: { text: '', overridden: false, invalid: false, dirty: false },
   ttsDirectorTimeoutMs: { text: '8000', overridden: false, invalid: false, dirty: false },
   ttsDirectorMaxFragments: { text: '40', overridden: false, invalid: false, dirty: false },
 }

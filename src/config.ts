@@ -54,8 +54,14 @@ export const CONFIG_FIELDS = {
    *  热改等于运行中让掉一个名字。 */
   apiAllowHosts: hostListField(),
   /** 可选章节导演：默认关闭；开启后只把当前章低置信度对白窗口交给宿主可选 `llm` 服务复核。
-   *  三格都是活值，每次开章读当前值；宿主没有 `llm` 服务时整条路径不可用，绝不进 `inject`。 */
+   *  五格都是活值，每次开章读当前值；宿主没有 `llm` 服务时整条路径不可用，绝不进 `inject`。
+   *  服务商 / 模型是**显式选择**：不做「自动挑第一条路由」——导演把章节文本外送给谁必须由用户决定，
+   *  且启用后不选模型在设置页不允许保存（跨字段闸住 `config-draft`）。 */
   ttsDirectorEnabled: booleanField(DEFAULT_TTS_DIRECTOR_ENABLED),
+  /** 宿主 llm 的服务商路由 id（`listProviders()` 的一项）；空 / 缺席 = 未选。 */
+  ttsDirectorProvider: optionalVolatileTextField(),
+  /** 服务商下的模型 id（`listModels(provider)` 的一项）；空 / 缺席 = 未选。 */
+  ttsDirectorModel: optionalVolatileTextField(),
   /** 后台导演单次超时：到点 AbortController 立即中止，规则版 100% 照常。 */
   ttsDirectorTimeoutMs: numberField(DEFAULT_TTS_DIRECTOR_TIMEOUT_MS, 2000, 30000),
   /** 单批送审片段上限：只截低置信度窗口，避免整章文本与 token 成本。 */
@@ -97,6 +103,15 @@ function volatileTextField(defaultValue: string, pattern?: RegExp) {
       const base = Schema.string().default(defaultValue).min(1)
       return pattern === undefined ? base : base.pattern(pattern)
     },
+  }
+}
+
+/** 可缺席的文本活值：缺省 undefined（未选），空串也收——空是「还没选」这个合法瞬态，
+ *  由界面与运行时判后果，不在加载期把整份配置判死。 */
+function optionalVolatileTextField() {
+  return {
+    default: undefined as string | undefined, volatile: true as const,
+    schema: () => Schema.string().pattern(/^\S*$/),
   }
 }
 
@@ -151,6 +166,8 @@ export const VOLATILE_CONSUMERS: Record<VolatileConfigFieldName, 'service-live' 
   ttsCacheMaxBytes: 'service-live',
   ttsPrefetchParagraphs: 'service-live',
   ttsDirectorEnabled: 'service-live',
+  ttsDirectorProvider: 'service-live',
+  ttsDirectorModel: 'service-live',
   ttsDirectorTimeoutMs: 'service-live',
   ttsDirectorMaxFragments: 'service-live',
 }

@@ -69,8 +69,10 @@ const ROUTE_IDENTITIES = {
   ttsCastGet: { method: 'GET', path: 'tts/cast' },
   ttsCastPut: { method: 'PUT', path: 'tts/cast' },
   ttsCastConstraint: { method: 'POST', path: 'tts/cast/constraint' },
+  ttsCastOrganize: { method: 'POST', path: 'tts/cast/organize' },
   ttsEngines: { method: 'GET', path: 'tts/engines' },
   ttsEnginesImport: { method: 'POST', path: 'tts/engines/import' },
+  ttsDirectorModels: { method: 'GET', path: 'tts/director/models' },
   ttsAudio: { method: 'GET', path: 'tts/audio' },
   ttsDramaExport: { method: 'POST', path: 'tts/drama-export' },
   ttsDramaExportStatus: { method: 'GET', path: 'tts/drama-export' },
@@ -92,8 +94,8 @@ const PARAM_IDENTITIES = {
 } as const
 
 describe('路由表计数钉死（总数只有一个家，别处不许手写）', () => {
-  it('静态路由 44 条、参数操作 9 条', () => {
-    expect(Object.keys(ROUTES)).toHaveLength(44)
+  it('静态路由 46 条、参数操作 9 条', () => {
+    expect(Object.keys(ROUTES)).toHaveLength(46)
     expect(Object.keys(paramOps)).toHaveLength(9)
   })
 
@@ -145,6 +147,7 @@ describe('路由表计数钉死（总数只有一个家，别处不许手写）'
     expect(ROUTES.ttsSynthesize).toEqual({ method: 'POST', path: 'tts/synthesize', segs: ['tts', 'synthesize'] })
     expect(ROUTES.ttsEngines).toEqual({ method: 'GET', path: 'tts/engines', segs: ['tts', 'engines'] })
     expect(ROUTES.ttsEnginesImport).toEqual({ method: 'POST', path: 'tts/engines/import', segs: ['tts', 'engines', 'import'] })
+    expect(ROUTES.ttsDirectorModels).toEqual({ method: 'GET', path: 'tts/director/models', segs: ['tts', 'director', 'models'] })
     expect(ROUTES.ttsAudio).toEqual({ method: 'GET', path: 'tts/audio', segs: ['tts', 'audio'] })
     expect(PARAMS.key).toBe('key')
   })
@@ -349,9 +352,9 @@ describe('漂移守卫', () => {
 })
 
 describe('写路由 body：构造器与读口同源（wire 单点承诺的另一半）', () => {
-  it('body 构造器计数钉死：23 个构造器对 17 条 shape（书架四形态共一条判别读口），加路由必须加一对', () => {
-    expect(Object.keys(bodies)).toHaveLength(23)
-    expect(Object.keys(readBodies)).toHaveLength(17)
+  it('body 构造器计数钉死：24 个构造器对 18 条 shape（书架四形态共一条判别读口），加路由必须加一对', () => {
+    expect(Object.keys(bodies)).toHaveLength(24)
+    expect(Object.keys(readBodies)).toHaveLength(18)
   })
 
   it('每条 shape 都能 round-trip：构造器产的东西，读口原样收回来', () => {
@@ -475,6 +478,15 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
     expect(() => readBodies.ttsDramaExport({ chapterIndex: 0, engine: 'e' })).toThrow(PARAMS.bookKey)
     expect(() => readBodies.ttsDramaExport({ bookKey: 'k', chapter: -1, engine: 'e' })).toThrow(PARAMS.chapter)
     expect(() => readBodies.ttsDramaExport({ bookKey: 'k', chapter: 0, engine: 'e', mode: 'calm' })).toThrow(/single/)
+  })
+
+  it('AI 整理演员表请求体 round-trip：定位必填，chapterIndex 可选非负整数', () => {
+    const plain = { bookKey: 'k', engine: 'http:e' }
+    expect(readBodies.ttsCastOrganize(bodies.ttsCastOrganize(plain))).toEqual(plain)
+    const withChapter = { ...plain, chapterIndex: 2 }
+    expect(readBodies.ttsCastOrganize(bodies.ttsCastOrganize(withChapter))).toEqual(withChapter)
+    expect(() => readBodies.ttsCastOrganize({ engine: 'e' })).toThrow(PARAMS.bookKey)
+    expect(() => readBodies.ttsCastOrganize({ bookKey: 'k', engine: 'e', chapterIndex: -1 })).toThrow(BODY.chapterIndex)
   })
 
   it('逐片合成 body 读口刻意不认 voiceDesignPrompt：VoiceDesign 只住整章导出（T0 隔离不开 HTTP 口子）', () => {

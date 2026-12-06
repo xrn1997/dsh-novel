@@ -120,6 +120,35 @@ describe('extractMentions：命名空间', () => {
   })
 })
 
+describe('extractMentions：长名需证据与弱姓门', () => {
+  it('名字后吞字退短：叶尘深吸/叶尘握紧/叶尘脸色 → 全是叶尘', () => {
+    const surfaces = extractMentions(['叶尘深吸一口气，叶尘握紧拳头，叶尘脸色微变。'], 1).map((m) => m.surface)
+    expect(surfaces).toEqual(['叶尘', '叶尘', '叶尘'])
+  })
+
+  it('共享前缀不截真名：林明远与林明哲各自成键', () => {
+    const surfaces = extractMentions(['林明远看着林明哲。'], 1).map((m) => m.surface)
+    expect(surfaces).toContain('林明远')
+    expect(surfaces).toContain('林明哲')
+    expect(surfaces).not.toContain('林明')
+  })
+
+  it('弱姓两字要有紧贴说话提示：高远说道抽得到，山门/冷静抽不到', () => {
+    expect(extractMentions(['高远说道：“走。”'], 1).map((m) => m.surface)).toContain('高远')
+    expect(extractMentions(['他望向山门。'], 1).map((m) => m.surface)).toEqual([])
+    expect(extractMentions(['陆青冷静地点头。'], 1).map((m) => m.surface)).not.toContain('冷静')
+  })
+
+  it('句中弱姓两字紧贴说话提示也放行（不按「非句首」一刀切）', () => {
+    expect(extractMentions(['这时云青说道：“走。”'], 1).map((m) => m.surface)).toContain('云青')
+    expect(extractMentions(['门前石山冷笑：“哼。”'], 1).map((m) => m.surface)).toContain('石山')
+  })
+
+  it('弱姓三字不受影响：云青瑶仍抽', () => {
+    expect(extractMentions(['他和云青瑶对视。'], 1).map((m) => m.surface)).toContain('云青瑶')
+  })
+})
+
 describe('extractMentions：呼语与第一人称', () => {
   it('引号内开头的“苏晴，”标 inQuote 且 roleHint=vocative', () => {
     const mentions = extractMentions(['“苏晴，小心！”陆仁低声提醒。'], 1)
@@ -206,5 +235,68 @@ describe('extractMentions：性别与年龄线索', () => {
     expect(bySurface(old, '林远').ageHint).toBe('elder')
     const child = extractMentions(['孩童陆仁躲在门后。'], 1)
     expect(bySurface(child, '陆仁').ageHint).toBe('child')
+  })
+})
+
+describe('extractMentions：词边界、数字名与锚点非姓氏发现', () => {
+  it('唐三 / 张三 / 林一 正常抽出，不被 FUNCTION_TAIL 误杀', () => {
+    const surfaces = extractMentions(['唐三沉声道：“别慌。”张三说道：“来了。”林一站在门外。'], 1).map((m) => m.surface)
+    expect(surfaces).toContain('唐三')
+    expect(surfaces).toContain('张三')
+    expect(surfaces).toContain('林一')
+  })
+
+  it('拒收候选只进 1 词元，不吞掉紧跟其后的真名', () => {
+    const surfaces = extractMentions(['前方叶尘走了过来，他明白苏晴的意思。'], 1).map((m) => m.surface)
+    expect(surfaces).toContain('叶尘')
+    expect(surfaces).toContain('苏晴')
+    expect(surfaces).not.toContain('方叶尘')
+    expect(surfaces).not.toContain('明白苏')
+  })
+
+  it('西幻音译 / 绰号 / 称谓角色在强说话锚点发现并回扫全章', () => {
+    const paragraphs = [
+      '克莱恩叹了口气，低声说道：“不妙。”',
+      '奥黛丽微微颔首，说道：“我明白了。”',
+      '小舞惊呼道：“三哥小心！”',
+      '药老沉声道：“别慌。”大师兄皱眉道：“进去看看。”',
+      '碧瑶轻轻一笑：“你来了。”千仞雪冷声道：“找死。”',
+      '周教授扶了扶眼镜，缓缓说道：“不错。”',
+      '克莱恩与奥黛丽对视一眼。',
+    ]
+    const mentions = extractMentions(paragraphs, 1)
+    const surfaces = mentions.map((m) => m.surface)
+    for (const expected of ['克莱恩', '奥黛丽', '小舞', '药老', '大师兄', '碧瑶', '千仞雪', '周教授']) {
+      expect(surfaces, expected).toContain(expected)
+    }
+    expect(mentions.filter((m) => m.surface === '克莱恩')).toHaveLength(2)
+    expect(mentions.filter((m) => m.surface === '奥黛丽')).toHaveLength(2)
+  })
+
+  it('祈使感叹词“别冲动！”不抽出幽灵也不标 vocative', () => {
+    const mentions = extractMentions(['“别冲动！”陈默一把拉住他。'], 1)
+    const surfaces = mentions.map((m) => m.surface)
+    expect(surfaces).toContain('陈默')
+    expect(surfaces).not.toContain('别冲动')
+    expect(mentions.some((m) => m.roleHint === 'vocative')).toBe(false)
+  })
+
+  it('真书回归：副词修饰语+地/着+说话动词与泛称后缀不造幽灵；种子不粘连后缀', () => {
+    const mentions = extractMentions([
+      '他闻言说道：“走。”',
+      '王五阴险地笑道：“好。”',
+      '林墨冷哼道：“休想。”',
+      '她郑重地问道：“当真？”',
+      '在经过少年身旁时，少女停下了脚步。',
+      '银儿很快分析道：“有问题。”',
+      '银儿说道：“走吧。”',
+    ], 1)
+    const surfaces = mentions.map((m) => m.surface)
+    expect(surfaces).toContain('王五')
+    expect(surfaces).toContain('林墨')
+    expect(surfaces).toContain('银儿')
+    for (const ghost of ['闻言', '阴险', '冷哼', '郑重', '经过少年', '银儿很快', '银儿分析']) {
+      expect(surfaces, ghost).not.toContain(ghost)
+    }
   })
 })

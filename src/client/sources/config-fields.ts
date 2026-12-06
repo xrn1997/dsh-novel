@@ -5,8 +5,10 @@ import type { SettingsPathOp } from './config-settings.js'
 /** 可编辑字段的名字表由配置缝给（type-only import，运行时擦除、不过纯度门）。 */
 export type FieldName = VolatileConfigFieldName
 
-/** 换算口径决定字段行长什么样，故与字段清单同处一表。`number` = 非负小数位（语速 / 音量）。 */
-type Kind = 'ms' | 'bytes' | 'count' | 'number' | 'text' | 'boolean'
+/** 换算口径决定字段行长什么样，故与字段清单同处一表。`number` = 非负小数位（语速 / 音量）。
+ *  `provider` / `model` 是目录驱动的下拉（章节导演的两格）：值与文本位同一套「空 = 未选」语义，
+ *  只是控件换成了 select、选项来自宿主 llm 的实时目录。 */
+type Kind = 'ms' | 'bytes' | 'count' | 'number' | 'text' | 'boolean' | 'provider' | 'model'
 
 export interface FieldSpec {
   name: FieldName
@@ -107,6 +109,16 @@ export const FIELDS: Record<FieldName, FieldSpec> = {
     meaningKey: 'config.field.ttsDirectorEnabled.meaning',
     invalidKey: 'config.invalid.boolean',
   },
+  ttsDirectorProvider: {
+    name: 'ttsDirectorProvider', labelKey: 'config.field.ttsDirectorProvider.label', kind: 'provider',
+    meaningKey: 'config.field.ttsDirectorProvider.meaning',
+    invalidKey: 'config.invalid.text',
+  },
+  ttsDirectorModel: {
+    name: 'ttsDirectorModel', labelKey: 'config.field.ttsDirectorModel.label', kind: 'model',
+    meaningKey: 'config.field.ttsDirectorModel.meaning',
+    invalidKey: 'config.invalid.text',
+  },
   ttsDirectorTimeoutMs: {
     name: 'ttsDirectorTimeoutMs', labelKey: 'config.field.ttsDirectorTimeoutMs.label', kind: 'ms',
     unitKey: 'config.unit.ms', meaningKey: 'config.field.ttsDirectorTimeoutMs.meaning',
@@ -140,7 +152,7 @@ export function parseField(spec: FieldSpec, text: string): Parsed {
     if (trimmed === 'false') return { ok: true, op: { op: 'set', path: [spec.name], value: false } }
     return { ok: false }
   }
-  if (spec.kind === 'text') {
+  if (spec.kind === 'text' || spec.kind === 'provider' || spec.kind === 'model') {
     if (trimmed === '') return { ok: true, op: { op: 'unset', path: [spec.name] } }
     // 代理位只挡「连形状都不像」的输入（含空白）；完整形状归 schema，宿主拒绝时如实显示。
     if (/\s/.test(trimmed)) return { ok: false }

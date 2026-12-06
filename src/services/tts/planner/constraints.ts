@@ -10,6 +10,7 @@ import {
   type AttributionSource,
   type ChapterCarryState,
   type EntityConstraint,
+  type EntityGender,
   type MentionRecord,
   type RawFragment,
 } from './types.js'
@@ -30,8 +31,12 @@ import {
 /** 强说话动词源串：出声说话才算；`听见` / `听到` 是感知，不在表里。 */
 const STRONG_SPEECH_SOURCE = [
   '说道', '笑道', '沉声道', '低声道', '冷声道', '淡淡道', '冷冷道', '轻声道', '怒喝道', '厉声道',
-  '问道', '答道', '喊道', '叫道', '喝道', '回道', '回应', '开口', '解释', '反问', '追问', '打断',
-  '嘀咕', '嘟囔', '喃喃', '附和', '哂笑', '冷笑', '轻声说', '笑骂', '惊呼', '叹息', '回道', '回答道',
+  '问道', '答道', '喊道', '叫道', '喝道', '回道', '回应道', '开口道', '解释道', '提示道', '皱眉道',
+  '惊呼道', '叹息道', '冷笑道', '哂笑道', '笑骂道', '嘀咕道', '嘟囔道', '喃喃道', '反问道', '追问道',
+  '打断道', '附和道', '柔声道', '恭声道', '急声道', '缓声道', '唤道', '微笑道', '冷哼道', '苦笑道',
+  '分析道', '传音道', '回答道',
+  '回应', '开口', '解释', '反问', '追问', '打断',
+  '嘀咕', '嘟囔', '喃喃', '附和', '哂笑', '冷笑', '轻声说', '笑骂', '惊呼', '叹息',
   '说完', '说着',
   '(?:说|问|喊|叫|答|喝)(?=[：:。，！？\\s]|$)',
   '(?<![知难不味报])道(?=[：:。，！？\\s]|$)',
@@ -45,7 +50,15 @@ const PSYCH_CUE_RE = /心想|暗道|暗忖|思忖|心中暗想|心里盘算|默�
 const HARD_REACTION_RE = /一愣|一怔|一惊|一震|脸色大变|脸色发白|脸色一变|脸色惨白|皱起眉头|皱眉|僵住|僵硬|满脸寒霜|沉默|苦笑|叹了口气|吓了一跳|心中一沉|心中一紧|看了过去/u
 
 /** 后置位置的反应/环境描写：没有强动词时不把引号后的名字当说话人。 */
-const REACTION_AFTER_RE = /点头|摇头|起身|惊呼|叹息|哗然|议论|骚动|倒吸|发愣|发呆|怔住/u
+const REACTION_AFTER_RE = /点头|摇头|起身|惊呼|叹息|哗然|议论|骚动|倒吸|发愣|发呆|怔住|传来|响起|飘来|涌出|亮起|浮现|闪过|出现/u
+
+/** 祈使/感叹词头双保险：避免非人名呼语写进 `pendingVocative`。 */
+const IMPERATIVE_VOCATIVE_RE = /^(?:别|快|慢|小心|住手|等等|停|救命|什么|怎么|为何|为什么|难道|不要|不行|不好|不错|没事|算了|好了|够了|下一个|哎|唉|嘿嘿|啧啧|耶|诸位|各位|小子)/u
+
+/** 围观/议论/嘲讽群体场景：重设乒乓对白与待消费呼语，防止把路人台词按给主角。 */
+const CROWD_SCENE_RE = /人群|广场|众人|围观|议论|嘲讽|骚动|哄笑|窃窃私语|四周传来|周围传来|附近传来|听着.*议论/u
+
+const SUBJECT_PRONOUN_RE = /(?:^|[，,。！？!?；;\s])([他她])[^，,。！？!?；;]{0,12}$/u
 
 // ── 公共形状 ────────────────────────────────────────────────────────────
 
@@ -109,7 +122,7 @@ function speakerOfMention(mention: MentionRecord, chapterIndex: number, confiden
  * 即使贴着强说话动词也不能当说话主语。单字介词（对/向/跟/和/与/给）由 mention 的
  * `roleHint === 'object'` 覆盖，这里补多字动词与 朝/冲/往。
  */
-const OBJECT_BEFORE_RE = /(?:看向|望向|望着|看着|看了|瞥了|扫了|瞄了|盯了|望了|瞧了|瞪了|盯着|瞧着|瞪着|对着|朝向|冲着|递给|交给|告诉|询问|质问|抓住|握住|拉住|抱住|扶着|推开|拉起|带着|领着|跟着|陪着|理会|注视|凝视|打量|拦住|挡住|扶住|搂住|背起|抱起|朝|冲|往)$/u
+const OBJECT_BEFORE_RE = /(?:看向|望向|望着|看着|看了|瞥了|扫了|瞄了|盯了|望了|瞧了|瞪了|盯着|瞧着|瞪着|对着|面对着|面对|朝向|冲着|递给|交给|告诉|询问|质问|抓住|握住|拉住|抱住|扶着|推开|拉起|带着|领着|跟着|陪着|理会|注视|凝视|打量|拦住|挡住|扶住|搂住|背起|抱起|朝|冲|往)$/u
 
 function isObjectMention(context: string, contextStart: number, mention: MentionRecord): boolean {
   if (mention.roleHint === 'object') return true
@@ -178,11 +191,61 @@ function mentionsInRange(
  * 前导位置：强动词/冒号前最近的非宾语专名。裸名（`苏晴：`）与宾语（`他看向苏晴：`）不绑；
  * 只有冒号、没有强动词且名后带一段无标点动作描述时，按 action-tag 中置信绑定。
  */
+interface SubjectMemory {
+  key: string
+  display: string
+  gender: EntityGender
+  paragraphIndex: number
+}
+
+function buildGenderMap(mentions: readonly MentionRecord[], chapterIndex: number): Map<string, EntityGender> {
+  const scores = new Map<string, number>()
+  for (const mention of mentions) {
+    if (mention.genderHint === 'unknown') continue
+    const key = keyOfMention(mention, chapterIndex)
+    const delta = mention.genderHint === 'female' ? 1 : -1
+    scores.set(key, (scores.get(key) ?? 0) + delta)
+  }
+  const out = new Map<string, EntityGender>()
+  for (const [key, score] of scores) {
+    if (score > 0) out.set(key, 'female')
+    else if (score < 0) out.set(key, 'male')
+  }
+  return out
+}
+
+function resolveSubjectPronoun(
+  contextBeforeCue: string,
+  paragraphIndex: number,
+  recentSubjects: readonly SubjectMemory[],
+): SpeakerResult | undefined {
+  const match = SUBJECT_PRONOUN_RE.exec(contextBeforeCue)
+  const pronoun = match?.[1]
+  if (pronoun !== '他' && pronoun !== '她') return undefined
+  const targetGender: EntityGender = pronoun === '她' ? 'female' : 'male'
+  for (let i = recentSubjects.length - 1; i >= 0; i -= 1) {
+    const mem = recentSubjects[i]
+    if (mem === undefined) continue
+    if (paragraphIndex - mem.paragraphIndex > 3) break
+    if (mem.gender === targetGender || mem.gender === 'unknown') {
+      return {
+        key: mem.key,
+        display: mem.display,
+        confidence: 0.78,
+        source: 'carry',
+      }
+    }
+  }
+  return undefined
+}
+
 function chooseBefore(
   context: string,
   contextStart: number,
   mentions: readonly MentionRecord[],
   chapterIndex: number,
+  paragraphIndex: number,
+  recentSubjects: readonly SubjectMemory[],
   maxGap?: number,
 ): SpeakerResult | undefined {
   const cues = speechCuePositions(context)
@@ -192,9 +255,11 @@ function chooseBefore(
   if (cues.length === 0 && HARD_REACTION_RE.test(context)) return undefined
 
   if (cues.length > 0) {
-    const cueAt = contextStart + (cues.at(-1) ?? 0)
+    const cueRel = cues.at(-1) ?? 0
+    const cueAt = contextStart + cueRel
     const chosen = nearestNonObjectMention(context, contextStart, mentions, cueAt, maxGap)
-    return chosen === undefined ? undefined : speakerOfMention(chosen, chapterIndex, 0.92, 'explicit-verb')
+    if (chosen !== undefined) return speakerOfMention(chosen, chapterIndex, 0.92, 'explicit-verb')
+    return resolveSubjectPronoun(context.slice(0, cueRel), paragraphIndex, recentSubjects)
   }
 
   const chosen = nearestNonObjectMention(context, contextStart, mentions, contextStart + colonAt)
@@ -214,19 +279,22 @@ function chooseAfter(
   contextStart: number,
   mentions: readonly MentionRecord[],
   chapterIndex: number,
+  paragraphIndex: number,
+  recentSubjects: readonly SubjectMemory[],
 ): SpeakerResult | undefined {
-  if (mentions.length === 0) return undefined
   const cues = speechCuePositions(context)
   if (cues.length === 0) {
+    if (mentions.length === 0) return undefined
     if (HARD_REACTION_RE.test(context) || REACTION_AFTER_RE.test(context)) return undefined
-    const first = mentions[0]
+    const first = mentions.find((m) => !isObjectMention(context, contextStart, m))
     if (first === undefined) return undefined
     return speakerOfMention(first, chapterIndex, 0.74, 'action-tag')
   }
-  const cueAt = contextStart + (cues[0] ?? 0)
+  const cueRel = cues[0] ?? 0
+  const cueAt = contextStart + cueRel
   const chosen = nearestNonObjectMention(context, contextStart, mentions, cueAt)
-  if (chosen === undefined) return undefined
-  return speakerOfMention(chosen, chapterIndex, 0.90, 'explicit-verb')
+  if (chosen !== undefined) return speakerOfMention(chosen, chapterIndex, 0.90, 'explicit-verb')
+  return resolveSubjectPronoun(context.slice(0, cueRel), paragraphIndex, recentSubjects)
 }
 
 /** 下段显式标签：只看下段前 24 字，且必须有强说话动词；反应句与引号开头都不算。 */
@@ -234,10 +302,12 @@ function chooseNextLine(
   nextText: string,
   mentions: readonly MentionRecord[],
   chapterIndex: number,
+  paragraphIndex: number,
+  recentSubjects: readonly SubjectMemory[],
 ): SpeakerResult | undefined {
   const preview = nextText.slice(0, 24)
   if (speechCuePositions(preview).length === 0) return undefined
-  const chosen = chooseBefore(preview, 0, mentions, chapterIndex, 12)
+  const chosen = chooseBefore(preview, 0, mentions, chapterIndex, paragraphIndex, recentSubjects, 12)
   if (chosen === undefined) return undefined
   return { ...chosen, confidence: 0.86 }
 }
@@ -296,7 +366,10 @@ function vocativeOf(
   chapterIndex: number,
 ): SpeakerResult | undefined {
   const found = mentions
-    .filter((m) => m.inQuote && m.roleHint === 'vocative'
+    .filter((m) => m.paragraphIndex === fragment.paragraphIndex
+      && m.inQuote
+      && m.roleHint === 'vocative'
+      && !IMPERATIVE_VOCATIVE_RE.test(m.surface)
       && m.charOffset >= fragment.charStart && m.charOffset < fragment.charEnd)
     .sort((a, b) => a.charOffset - b.charOffset)[0]
   if (found === undefined) return undefined
@@ -321,6 +394,15 @@ export function attributeSpeakers(input: AttributeInput): AttributionResult {
     textByParagraph.set(paragraphIndex, list.map((f) => f.text).join(''))
   }
 
+  const genderByKey = buildGenderMap(input.mentions, input.chapterIndex)
+  const recentSubjects: SubjectMemory[] = []
+  const recordSubject = (key: string, display: string, paragraphIndex: number): void => {
+    if (key === NARRATOR_ENTITY_ID || key === PROTAGONIST_I_ENTITY_ID) return
+    const gender = genderByKey.get(key) ?? 'unknown'
+    recentSubjects.push({ key, display, gender, paragraphIndex })
+    if (recentSubjects.length > 12) recentSubjects.shift()
+  }
+
   const attributed: AttributedFragment[] = []
   let lastRealSpeaker: string | null = carry?.lastSpeakerId ?? null
   let pair: [string, string] | null = carry?.pingPongPair === null || carry?.pingPongPair === undefined
@@ -328,7 +410,9 @@ export function attributeSpeakers(input: AttributeInput): AttributionResult {
     : [carry.pingPongPair[0], carry.pingPongPair[1]]
   let previousDialogue: SpeakerResult | undefined
   let pendingVocative: SpeakerResult | undefined
+  let pendingVocativeParagraph = -1
   let untaggedRun = 0
+  let inCrowdScene = false
 
   const push = (fragment: RawFragment, result: SpeakerResult): void => {
     attributed.push({
@@ -362,7 +446,7 @@ export function attributeSpeakers(input: AttributeInput): AttributionResult {
     if (nextFirst.kind !== 'narration' || nextFirst.charStart !== 0) return undefined
     const preview = nextText.slice(0, 24)
     const nextMentions = mentionsInRange(input.mentions, nextIndex, 0, Math.min(24, nextText.length), false)
-    return chooseNextLine(preview, nextMentions, input.chapterIndex)
+    return chooseNextLine(preview, nextMentions, input.chapterIndex, nextIndex, recentSubjects)
   }
 
   for (const fragment of input.fragments) {
@@ -370,8 +454,10 @@ export function attributeSpeakers(input: AttributeInput): AttributionResult {
     if (override !== undefined) {
       push(fragment, override)
       if (fragment.kind !== 'narration') {
+        inCrowdScene = false
         previousDialogue = override
         if (override.key !== NARRATOR_ENTITY_ID) {
+          recordSubject(override.key, override.display, fragment.paragraphIndex)
           if (lastRealSpeaker !== null && lastRealSpeaker !== override.key) pair = [lastRealSpeaker, override.key]
           lastRealSpeaker = override.key
         }
@@ -381,6 +467,22 @@ export function attributeSpeakers(input: AttributeInput): AttributionResult {
     }
 
     if (fragment.kind === 'narration') {
+      if (CROWD_SCENE_RE.test(fragment.text)) {
+        inCrowdScene = true
+        pair = null
+        pendingVocative = undefined
+      } else if (fragment.text.trim().length >= 8 && /[。！？]/u.test(fragment.text)) {
+        inCrowdScene = false
+      }
+      const narMentions = mentionsInRange(
+        input.mentions, fragment.paragraphIndex, fragment.charStart, fragment.charEnd, false,
+      )
+      for (const m of narMentions) {
+        if (!isObjectMention(fragment.text, fragment.charStart, m)) {
+          const key = keyOfMention(m, input.chapterIndex)
+          recordSubject(key, displayOfKey(key), fragment.paragraphIndex)
+        }
+      }
       push(fragment, { key: NARRATOR_ENTITY_ID, display: NARRATOR_DISPLAY_NAME, confidence: 1, source: 'fallback-narrator' })
       continue
     }
@@ -401,7 +503,9 @@ export function attributeSpeakers(input: AttributeInput): AttributionResult {
     const beforeMentions = mentionsInRange(input.mentions, fragment.paragraphIndex, beforeStart, fragment.charStart, false)
     const afterMentions = mentionsInRange(input.mentions, fragment.paragraphIndex, fragment.charEnd, fragment.charEnd + after.length, false)
 
-    const priorVocative = pendingVocative
+    const priorVocative = pendingVocative !== undefined && fragment.paragraphIndex - pendingVocativeParagraph <= 1
+      ? pendingVocative
+      : undefined
     pendingVocative = undefined
     const currentVocative = vocativeOf(fragment, input.mentions, input.chapterIndex)
 
@@ -410,7 +514,7 @@ export function attributeSpeakers(input: AttributeInput): AttributionResult {
       result = chooseOs(beforeMentions, afterMentions, before, after, input.chapterIndex)
     }
     if (result === undefined) {
-      result = chooseAfter(after, fragment.charEnd, afterMentions, input.chapterIndex)
+      result = chooseAfter(after, fragment.charEnd, afterMentions, input.chapterIndex, fragment.paragraphIndex, recentSubjects)
     }
     if (result === undefined && previous?.kind === 'narration' && index >= 2) {
       const beforeNarration = list[index - 2]
@@ -424,15 +528,21 @@ export function attributeSpeakers(input: AttributeInput): AttributionResult {
       }
     }
     if (result === undefined) {
-      result = chooseBefore(before, beforeStart, beforeMentions, input.chapterIndex)
+      result = chooseBefore(before, beforeStart, beforeMentions, input.chapterIndex, fragment.paragraphIndex, recentSubjects)
     }
     if (result === undefined && after.trim() === '') {
       result = resolveNextLine(fragment, list)
     }
+    if (result !== undefined) {
+      inCrowdScene = false
+    } else if (inCrowdScene) {
+      result = { key: NARRATOR_ENTITY_ID, display: NARRATOR_DISPLAY_NAME, confidence: 0.30, source: 'fallback-narrator' }
+      untaggedRun += 1
+    }
     if (result === undefined && priorVocative !== undefined) {
       result = priorVocative
     }
-    if (result === undefined) {
+    if (result === undefined && speechCuePositions(before).length === 0) {
       result = resolvePair()
       if (result !== undefined) untaggedRun += 1
     }
@@ -447,8 +557,12 @@ export function attributeSpeakers(input: AttributeInput): AttributionResult {
 
     push(fragment, result)
     previousDialogue = result
-    if (currentVocative !== undefined) pendingVocative = currentVocative
+    if (currentVocative !== undefined) {
+      pendingVocative = currentVocative
+      pendingVocativeParagraph = fragment.paragraphIndex
+    }
     if (result.key !== NARRATOR_ENTITY_ID) {
+      recordSubject(result.key, result.display, fragment.paragraphIndex)
       if (lastRealSpeaker !== null && lastRealSpeaker !== result.key) pair = [lastRealSpeaker, result.key]
       lastRealSpeaker = result.key
     }

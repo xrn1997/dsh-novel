@@ -14,10 +14,27 @@ import { requestUrl } from '../../api/helpers.js'
 
 const BASE = 'https://director-reading.example'
 const BOOK_URL = `${BASE}/book/1/`
-const TOC_HTML = '<html><body><div class="ch"><a href="/c/1.html">第一章</a></div></body></html>'
+const TOC_HTML = '<html><body><div class="ch"><a href="/c/1.html">第一章</a></div><div class="ch"><a href="/c/2.html">第二章</a></div><div class="ch"><a href="/c/3.html">第三章</a></div></body></html>'
 const CONTENT_HTML = [
   '<html><body><div id="content">',
   '夜色很浓。<p>“你来了。”</p><p>“嗯。”</p><p>后来谁也没说话。</p>',
+  '</div></body></html>',
+].join('')
+const CONTENT_HTML_2 = [
+  '<html><body><div id="content">',
+  '<p>苏晴说道：“走吧。”</p>',
+  '<p>林远站在门外。</p>',
+  '<p>王强说道：“来了。”</p>',
+  '</div></body></html>',
+].join('')
+const CONTENT_HTML_3 = [
+  '<html><body><div id="content">',
+  '<p>苏晴说道：“走吧。”</p>',
+  '<p>王强说道：“来了。”</p>',
+  '<p>“嗯。”</p>',
+  '<p>“真的吗？”</p>',
+  '<p>“去看看。”</p>',
+  '<p>“谁在外面？”</p>',
   '</div></body></html>',
 ].join('')
 
@@ -33,7 +50,11 @@ const fetchImpl = async (input: Parameters<typeof globalThis.fetch>[0]): Promise
   const url = requestUrl(input)
   const body = url.includes('/book/1/')
     ? TOC_HTML
-    : url.includes('/c/1.html') ? CONTENT_HTML : null
+    : url.includes('/c/1.html')
+      ? CONTENT_HTML
+      : url.includes('/c/2.html')
+        ? CONTENT_HTML_2
+        : url.includes('/c/3.html') ? CONTENT_HTML_3 : null
   return body === null
     ? new Response('', { status: 404 })
     : new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } })
@@ -66,7 +87,13 @@ beforeAll(async () => {
   svc = trackService(await ReadingService.create({
     dir,
     fetchImpl,
-    config: resolveConfig({ ttsDirectorEnabled: true, ttsDirectorTimeoutMs: 8000, ttsDirectorMaxFragments: 40 }),
+    config: resolveConfig({
+      ttsDirectorEnabled: true,
+      ttsDirectorProvider: 'test-provider',
+      ttsDirectorModel: 'test-model',
+      ttsDirectorTimeoutMs: 8000,
+      ttsDirectorMaxFragments: 40,
+    }),
     directorLlm: () => llm.client,
   }))
   const imported = await svc.importOne(rawSource)
@@ -112,5 +139,75 @@ describe('ReadingService × 章节导演', () => {
     expect(updated.emotionTag).toBe('sad')
     expect(updated.confidence).toBeGreaterThanOrEqual(0.9)
     expect(updated.text, '时间轴与文本不动，只修补判别字段').toBe(target.text)
+  })
+
+  it('directorCatalogOf 过滤掉已剔除与未准入的实体，不塞给导演名册', async () => {
+    await svc.ttsPlanChapter({
+      bookKey, chapterIndex: 1, engineId: 'http:director', voice: 'v1', mode: 'expressive' as const,
+    })
+
+    await svc.ttsSaveCastConstraint({
+      bookKey,
+      engine: 'http:director',
+      action: 'add',
+      constraint: { kind: 'exclude-entity', a: 'global:王强' },
+    })
+
+    const ch3Params = {
+      bookKey, chapterIndex: 2, engineId: 'http:director', voice: 'v1', mode: 'expressive' as const,
+    }
+    const callsBefore = llm.calls.length
+    await svc.ttsPlanChapter(ch3Params)
+    expect(llm.calls.length).toBe(callsBefore + 1)
+    const promptText = must(llm.calls.at(-1), '导演调用').prompt
+    const jsonStart = promptText.indexOf('{')
+    const payload = JSON.parse(promptText.slice(jsonStart)) as {
+      characters: Array<{ id: string; name: string }>
+    }
+    const ids = payload.characters.map((c) => c.id)
+    expect(ids).toContain('global:苏晴')
+    expect(ids, '未准入实体不得进导演名册').not.toContain('global:林远')
+    expect(ids, '已剔除实体不得进导演名册').not.toContain('global:王强')
+    llm.resolve(JSON.stringify({ fragmentPatches: [] }))
+    await vi.waitFor(async () => {
+      const settled = await svc.ttsPlanChapter(ch3Params)
+      expect(settled.directorPending).toBe(false)
+    }, { timeout: 2000 })
+  })
+
+  it('ttsOrganizeCast 整理未确认实体与别名、写入导演约束并递增 graphRevision', async () => {
+    const beforeCast = await svc.ttsBookCast({ bookKey, engineId: 'http:director' })
+    const beforeRev = beforeCast.graphRevision
+    const callsBefore = llm.calls.length
+
+    const organizing = svc.ttsOrganizeCast({
+      bookKey,
+      engine: 'http:director',
+      chapterIndex: 1,
+    })
+    await vi.waitFor(() => expect(llm.calls.length).toBe(callsBefore + 1))
+    const promptText = must(llm.calls.at(-1), 'AI 整理调用').prompt
+    const payload = JSON.parse(promptText.slice(promptText.indexOf('{'))) as {
+      characters: Array<{ id: string }>
+    }
+    expect(payload.characters.some((c) => c.id === 'global:林远'), 'AI 整理携带未确认实体供清理').toBe(true)
+
+    llm.resolve(JSON.stringify({
+      newEntities: [{ name: '药老', gender: 'male', ageHint: 'elder' }],
+      excludeEntities: ['global:林远'],
+      aliasSuggestions: [{ a: '苏晴', b: '晴小姐' }],
+      fragmentPatches: [],
+    }))
+    const result = await organizing
+    expect(result.summary).toEqual({
+      addedEntities: 1,
+      mergedAliases: 1,
+      excludedEntities: 1,
+      patchedFragments: 0,
+    })
+    expect(result.view.graphRevision).toBeGreaterThan(beforeRev)
+    expect(result.view.entities.some((e) => e.entityId === 'global:药老')).toBe(true)
+    expect(result.view.entities.some((e) => e.entityId === 'global:林远')).toBe(false)
+    expect(result.view.constraints.some((c) => c.kind === 'exclude-entity' && c.source === 'director')).toBe(true)
   })
 })

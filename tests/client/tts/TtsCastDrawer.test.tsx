@@ -38,16 +38,17 @@ function viewOf(patch: Partial<TtsBookCastView> = {}): TtsBookCastView {
       {
         entityId: 'global:苏晴', displayName: '苏晴', aliases: ['苏晴', '晴儿'],
         mentionCount: 7, dialogueCount: 4, genderScore: 1, ageHint: 'adult', roleTier: 'main',
-        voiceId: 'v1', locked: true, lockMissingOnEngine: false,
+        voiceId: 'v1', locked: true, lockMissingOnEngine: false, admitted: true,
       },
       {
         entityId: 'global:林远', displayName: '林远', aliases: ['林远'],
         mentionCount: 5, dialogueCount: 3, genderScore: -1, ageHint: 'adult', roleTier: 'main',
-        voiceId: null, locked: false, lockMissingOnEngine: true,
+        voiceId: null, locked: false, lockMissingOnEngine: true, admitted: true,
       },
     ],
     constraints: [],
     titleRewriteSuggestions: [],
+    chaptersRecorded: 12,
     ...patch,
   }
 }
@@ -360,6 +361,7 @@ describe('TtsCastDrawer · 黄标与碰撞提示', () => {
       voiceId: 'v1',
       locked: false,
       lockMissingOnEngine: false,
+      admitted: true,
     }))
     vi.mocked(apiGet).mockResolvedValueOnce(viewOf({ entities: many }))
     renderDrawer()

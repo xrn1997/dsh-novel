@@ -9,9 +9,12 @@ import { log, setLogSink } from './services/http/log.js'
 import { readSystemProxy, redactProxyUrl, resolveProxyUrl } from './services/http/proxy.js'
 import { ReadingService } from './services/reading/reading.js'
 import { novelDir } from './services/cache/storage.js'
-import { normalizeDirectorLlm, type DirectorLlmClient } from './services/tts/director/llm-bridge.js'
+import {
+  normalizeDirectorLlm, readDirectorModels,
+  type DirectorLlmClient, type DirectorLlmRoute,
+} from './services/tts/director/llm-bridge.js'
 import { normalizeSpeechSynthesis } from './services/tts/tts-cordis.js'
-import { NOVEL_API_PREFIX } from './shared/wire.js'
+import { NOVEL_API_PREFIX, type DirectorModelCatalog } from './shared/wire.js'
 import { registerTools } from './tools/tools.js'
 
 // 配置口径全住 config.js；入口只 re-export 门面符号，cordis 装载期仍从这里取 `Config`（tests/packaging-build.test.ts 钉 dts）。
@@ -131,18 +134,33 @@ function connectionOf(ctx: Context): ConnectionLike | undefined {
 
 /**
  * 可选宿主 `llm` 服务的每次用时现查：**绝不进 `inject`**——没装 LLM 插件的宿主
- * 里把 `'llm'` 写进 inject 会让整个小说插件拒绝挂载。服务缺席 / 形状不认识 → `undefined`
- * （导演明确报不可用，规则版照常）。`ctx.get` 本身不抛；桥的归一化若遇到怪形状也只 warn 后缺席。
+ * 里把 `'llm'` 写进 inject 会让整个小说插件拒绝挂载。路由由调用方显式传入，桥不替用户猜；
+ * 服务缺席 / 形状不认识 / 没选路由 → `undefined`（导演明确报不可用，规则版照常）。
  */
-function llmOf(ctx: Context): DirectorLlmClient | undefined {
+function directorLlmOf(ctx: Context, route: DirectorLlmRoute): DirectorLlmClient | undefined {
   const read = (ctx as unknown as { get?: (name: string) => unknown }).get
   if (typeof read !== 'function') return undefined
   try {
-    return normalizeDirectorLlm(read.call(ctx, 'llm'))
+    return normalizeDirectorLlm(read.call(ctx, 'llm'), route)
   } catch (error: unknown) {
     log.warn('宿主 llm 服务读取失败（章节导演本次不可用，规则版照常）：', error)
     return undefined
   }
+}
+
+/** 配置页的模型目录读面：宿主 `llm` 的 `listProviders` × `listModels`，只读、无缓存。
+ *  超时按服务商各自计（`readDirectorModels` 内部），这里只给取消位、不压一份总超时。 */
+async function directorModelsOf(ctx: Context): Promise<DirectorModelCatalog> {
+  const read = (ctx as unknown as { get?: (name: string) => unknown }).get
+  if (typeof read !== 'function') return { available: false, providers: [], failedProviders: 0 }
+  let service: unknown
+  try {
+    service = read.call(ctx, 'llm')
+  } catch (error: unknown) {
+    log.warn('宿主 llm 服务读取失败（章节导演模型目录不可用）：', error)
+    return { available: false, providers: [], failedProviders: 0 }
+  }
+  return readDirectorModels(service, new AbortController().signal)
 }
 
 /**
@@ -257,7 +275,9 @@ export function apply(ctx: Context, config?: NovelConfig): void {
         },
       },
       // 章节导演：可选宿主 LLM 面每次排任务时现查；缺席 = 导演不可用，起播路径完全不碰它。
-      directorLlm: () => llmOf(ctx),
+      // 模型目录只服务设置页下拉，与调度路径分开接线。
+      directorLlm: (route) => directorLlmOf(ctx, route),
+      directorModels: () => directorModelsOf(ctx),
     })
     return { service }
   })().catch((e: unknown) => {

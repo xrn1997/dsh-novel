@@ -378,6 +378,24 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     const body = await readJsonBody<Record<string, unknown> | null>(req, null)
     writeOk(res, await service.ttsSaveCastConstraint(readBodies.ttsCastConstraint(body)))
   },
+  ttsCastOrganize: async ({ req, res, service }) => {
+    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const p = readBodies.ttsCastOrganize(body)
+    const ctrl = new AbortController()
+    const gone = (): void => { ctrl.abort() }
+    res.on('close', gone)
+    if (res.destroyed) ctrl.abort()
+    try {
+      const result = await service.ttsOrganizeCast(p, { signal: ctrl.signal })
+      if (ctrl.signal.aborted) return
+      writeOk(res, result)
+    } catch (e) {
+      if (ctrl.signal.aborted) return
+      throw e
+    } finally {
+      res.off('close', gone)
+    }
+  },
   ttsSynthesize: async ({ req, res, service }) => {
     // 段合成：回执带缓存键（字节另走 ttsAudio）；失败经 classify 落 400/502/503，不泄漏堆栈
     const body = await readJsonBody<Record<string, unknown> | null>(req, null)
@@ -409,6 +427,10 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     const body = await readJsonBody<Record<string, unknown> | null>(req, null)
     const want = readBodies.ttsEnginesImport(body)
     writeOk(res, 'json' in want ? service.ttsEngineImport(want.json) : await service.ttsEngineImportFromUrl(want.url))
+  },
+  ttsDirectorModels: async ({ res, service }) => {
+    // 配置页下拉的读面：服务缺席也回合法目录（available:false），不当 404/空数组糊过去
+    writeOk(res, await service.directorModels())
   },
   ttsAudio: async ({ res, service, url }) => {
     const key = requireQuery(url, PARAMS.key)
