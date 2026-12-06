@@ -57,13 +57,14 @@ function frameOf<Job>(data: string): JobFrame<Job> | undefined {
 
 export function createJobChannel<Job, Round>(
   spec: JobChannelSpec<Job, Round>,
-  pollMs: number,
+  pollMs: number | (() => number),
 ): JobChannel<Round> {
   /** 通道代际：每撤一次加一。在途那一发撤不回，迟到帧与迟到回包靠它认出自己已没有所有权。 */
   let gen = 0
   let timer: ReturnType<typeof setTimeout> | null = null
   let stream: AbortController | null = null
   let current: { round: Round } | null = null
+  const delayOf = (): number => (typeof pollMs === 'function' ? pollMs() : pollMs)
 
   function arm(delay: number): void {
     if (timer !== null) clearTimeout(timer)
@@ -88,12 +89,12 @@ export function createJobChannel<Job, Round>(
       job = await spec.read(round)
     } catch (e) {
       if (gen !== g) return                         // 代际已换：这一发属于一条已被撤掉的通道
-      if (spec.onReadError(round, e)) arm(pollMs)
+      if (spec.onReadError(round, e)) arm(delayOf())
       return
     }
     if (gen !== g) return
     if (job !== null && !spec.sameRound(round, job)) { await recover(round); return }
-    if (spec.apply(round, job)) arm(pollMs)
+    if (spec.apply(round, job)) arm(delayOf())
   }
 
   /** 身份不符：先撤通道（旧连接属旧轮），再问调用方的恢复策略；代际已变则以那一次为准。 */
@@ -126,7 +127,7 @@ export function createJobChannel<Job, Round>(
         }, ctrl.signal)
       } catch { /* 连不上或断线：一律走下面的回落，不单独报错（轮询失败才会真的报错） */ }
       if (gen !== g) return
-      if (stillRunning()) arm(pollMs)
+      if (stillRunning()) arm(delayOf())
     })()
   }
 

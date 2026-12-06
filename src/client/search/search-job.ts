@@ -7,6 +7,7 @@ import type { Translate } from '../copy/index.js'
 import { createJobChannel } from '../app/job-channel.js'
 import { JOB_POLL_MS } from '../app/util.js'
 import type { JobWatchDeps } from '../app/deps.js'
+import { cancelSearchRound, refreshSearchSurface } from './search-surface.js'
 
 /** 大轮次流式派生：超过这个组数后合并 UI 更新（代价随源数平方增长）；终态/换轮/小轮次仍立即落。 */
 const COALESCE_AFTER_GROUPS = 16
@@ -205,6 +206,7 @@ export function useSearchJob(
         if (mine !== submitSeq.current) return null   // 迟到回包：后一次提交已起跑，旧回包不许倒回观察者
         // 提交在飞时挂载恢复也可能已经落地——POST 的结果说了算（新一轮替换上一轮）。
         begin({ id: jobId, keyword: kw, total: 0, cancelled: false, since: 0, groups: [] })
+        refreshSearchSurface()
         return jobId
       } catch (e) {
         if (mine !== submitSeq.current) return null   // 迟到的失败不盖住后一次提交的现场
@@ -239,9 +241,8 @@ export function useSearchJob(
   const cancel = (): void => {
     const a = acc.current
     if (a === null) return                             // 视图只在「还在跑」时给这个钮，这里只挡「压根没提交过」
-    void deps.apiSend(ROUTES.searchJobCancel, {}).catch((e: unknown): void => {
-      if (acc.current !== a || !aliveNow()) return
-      setError(t('search.job.cancelFailed', { detail: describeError(e, t) }))
+    void cancelSearchRound(deps, t).then((res) => {
+      if (!res.ok && acc.current === a && aliveNow()) setError(res.message)
     })
   }
 

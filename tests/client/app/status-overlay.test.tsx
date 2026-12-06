@@ -6,12 +6,16 @@ import type { ReactNode } from 'react'
 import { NovelStatusOverlay } from '../../../src/client/app/views/NovelStatusOverlay.js'
 import { SettingsSection } from '../../../src/client/sources/views/SettingsSection.js'
 import { requestJobOpen, resetJobSurface, takeJobOpen } from '../../../src/client/app/jobs.js'
+import { resetSearchSurface, searchSurface } from '../../../src/client/search/search-surface.js'
+import type { SearchRoundBrief } from '../../../src/client/search/search-surface.js'
 import { createStore, navigate, routeStore, useStore } from '../../../src/client/app/store.js'
 import type { Store } from '../../../src/client/app/store.js'
+import { resetPanelPresenceForTests, setPanelMounted } from '../../../src/client/app/panel-presence.js'
 import { apply } from '../../../src/client/index.js'
 import { fakeCtx, fakeHost } from '../fake-host.js'
 import { makeDeps } from '../fake-deps.js'
 import { NOVEL_CSS } from '../../../src/client/styles.js'
+import { ROUTES } from '../../../src/shared/wire.js'
 import type { JobState, SourcePublic } from '../../../src/shared/wire.js'
 
 /**
@@ -42,9 +46,18 @@ const depsWith = (job: JobState | null, sources: SourcePublic[] = []) => makeDep
   apiGet: vi.fn(async (path: string) => (path === 'sources' ? sources : null)),
 })
 
+/** 搜索轮次的假读面：常驻层的轮询经 `searchDeps` 注入（生产缺省是 `prodSearchPollDeps`）。 */
+const runningSearch = (over: Partial<SearchRoundBrief> = {}): SearchRoundBrief => ({
+  id: 's1', keyword: '斗罗', phase: 'running', cancelled: false, done: 2, total: 5, ...over,
+})
+const searchDepsOf = (round: SearchRoundBrief | null, pollMs = 60) =>
+  ({ readRound: vi.fn(async () => round), pollMs })
+
 afterEach(() => {
   cleanup()
   resetJobSurface()
+  resetSearchSurface()
+  resetPanelPresenceForTests()
   navigate({ name: 'shelf' })
   vi.unstubAllGlobals()
 })
@@ -109,6 +122,66 @@ describe('NovelStatusOverlay（视图环之外的常驻状态层）', () => {
   })
 })
 
+describe('常驻层的搜索泳道：任何界面都能看见「还在搜」并停下（回看入口归书架条）', () => {
+  it('搜索在跑 → 泳道在，读数带关键词与完成源数；点它回到搜索页，且**不带 keyword**（恢复而不是重打）', async () => {
+    navigate({ name: 'shelf' })
+    const focusPanel = vi.fn()
+    render(<NovelStatusOverlay deps={depsWith(null)} searchDeps={searchDepsOf(runningSearch())} focusPanel={focusPanel} />)
+    const lane = await screen.findByText('搜索中「斗罗」')
+    expect(lane.closest('[data-novel-search-status]'), '泳道要自带标记（smoke / 消费端都按它认）').not.toBeNull()
+    expect(lane.closest('[data-novel-search-status]')?.textContent).toContain('2/5 家源')
+    fireEvent.click(lane)
+    expect(routeStore.get().route, '带 keyword 会把还在跑的这一轮顶掉（服务端单槽）').toEqual({ name: 'search' })
+    expect(focusPanel).toHaveBeenCalled()
+  })
+
+  it('泳道上的「停止」发 cancel、不把用户带走（停止 ≠ 离开）', async () => {
+    navigate({ name: 'shelf' })
+    const deps = depsWith(null)
+    const focusPanel = vi.fn()
+    render(<NovelStatusOverlay deps={deps} searchDeps={searchDepsOf(runningSearch())} focusPanel={focusPanel} />)
+    fireEvent.click(await screen.findByRole('button', { name: '停止' }))
+    await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.searchJobCancel, {}))
+    expect(routeStore.get().route.name, '按停止不等于离开现场').toBe('shelf')
+    expect(focusPanel).not.toHaveBeenCalled()
+  })
+
+  it('已经站在搜索页 → 不摆搜索泳道（那一页自己就是现场，两块读数会互相打架）', async () => {
+    navigate({ name: 'search' })
+    setPanelMounted(true)
+    render(<NovelStatusOverlay deps={depsWith(null)} searchDeps={searchDepsOf(runningSearch())} focusPanel={() => {}} />)
+    // 先证镜像里真有这一轮：否则「没有泳道」可能只是「还没读到」
+    await waitFor(() => expect(searchSurface.get().round?.id).toBe('s1'))
+    expect(document.querySelector('[data-novel-search-status]')).toBeNull()
+  })
+
+  it('面板被切走时路由仍停在搜索页 → 泳道照摆（否则宿主别的界面上看不见也停不掉）', async () => {
+    navigate({ name: 'search' })
+    render(<NovelStatusOverlay deps={depsWith(null)} searchDeps={searchDepsOf(runningSearch())} focusPanel={() => {}} />)
+    expect(await screen.findByText('搜索中「斗罗」')).toBeTruthy()
+    expect(document.querySelector('[data-novel-search-status]')).not.toBeNull()
+  })
+
+  it('终态的一轮不摆泳道：常驻层只在「还在跑」时说话，回看入口归书架条', async () => {
+    const focusPanel = vi.fn()
+    render(<NovelStatusOverlay deps={depsWith(null)} searchDeps={searchDepsOf(runningSearch({ phase: 'done' }))} focusPanel={focusPanel} />)
+    await waitFor(() => expect(searchSurface.get().round?.phase).toBe('done'))
+    expect(document.querySelector('[data-novel-search-status]')).toBeNull()
+  })
+
+  it('读面抖动 → 泳道如实标「读数失联」，不把最后一帧当成现在', async () => {
+    let reads = 0
+    const readRound = vi.fn(async () => {
+      reads += 1
+      if (reads === 1) return runningSearch()
+      throw new Error('网络抖动')
+    })
+    render(<NovelStatusOverlay deps={depsWith(null)} searchDeps={{ readRound, pollMs: 40 }} focusPanel={() => {}} />)
+    await screen.findByText('搜索中「斗罗」')
+    expect(await screen.findByText('读数失联，重试中')).toBeTruthy()
+  })
+})
+
 describe('SettingsSection 让位（同一份任务只有一个轮询实例、一处呈现）', () => {
   it('书源管理区内不自带状态条——避免同一条数出现两个住址', async () => {
     const { container } = render(<SettingsSection deps={depsWith(runningImport)} />)
@@ -134,9 +207,14 @@ function HostFrame({ panel, overlay }: { panel: Store<{ id: string }>; overlay: 
 
 describe('任务泳道 = 跨界面的「去现场」（小说面板不在前台也必须走得到）', () => {
   it('宿主别的界面上点「点此查看」→ 小说面板被带到前台、书源管理现场呈现在眼前', async () => {
-    // 走 apply 注册的真实常驻层（生产接线），取数边界换成 fetch 桩（信封形状归 wire 契约）
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(
-      JSON.stringify({ ok: true, value: { job: runningProbe } }),
+    // 走 apply 注册的真实常驻层（生产接线），取数边界换成 fetch 桩（信封形状归 wire 契约）。
+    // 按**路径**分流：常驻层现在盯两条槽（写任务 + 搜索轮次），桩若对每个路径都回同一份 job，
+    // 搜索镜像就会把写任务读成「一轮搜索」（两份读数、两颗「点此查看」）。
+    vi.stubGlobal('fetch', vi.fn(async (url: unknown) => new Response(
+      JSON.stringify({
+        ok: true,
+        value: { job: String(url).includes(ROUTES.searchJobStatus.path) ? null : runningProbe },
+      }),
       { status: 200, headers: { 'content-type': 'application/json' } },
     )))
     const host = fakeHost()

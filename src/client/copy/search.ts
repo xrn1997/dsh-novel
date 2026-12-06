@@ -66,6 +66,18 @@ export const SEARCH_ZH = {
   'search.job.readFailed': '搜索结果读取失败：{detail}',
   'search.job.submitFailed': '搜索提交失败：{detail}',
   'search.job.cancelFailed': '停止搜索失败：{detail}',
+  // ── 离开搜索页之后的两处读数（常驻泳道 / 书架条）──
+  // 常驻泳道只回答「还在跑」这一格：读数一颗钮（点它回去）+ 兄弟「停止」。
+  'search.lane.running': '搜索中「{keyword}」',
+  'search.lane.counts': '{done}/{total} 家源',
+  'search.lane.stale': '读数失联，重试中',
+  'search.lane.stop': '停止',
+  // 书架条只回答「这一轮还在不在、回不回得去」：终态三种结局各说各的，不许一律念成「已搜完」。
+  'search.round.recall.done': '本轮搜索「{keyword}」已搜完 · {done}/{total} 家源有答复',
+  'search.round.recall.stopped': '本轮搜索「{keyword}」已停止 · 已有结果仍可回看',
+  'search.round.recall.failed': '本轮搜索「{keyword}」中断 · 已有 {done} 家源的结果可回看',
+  'search.round.recall.open': '回到本轮',
+  'search.round.recall.dismiss': '关闭「本轮搜索」提示',
 } as const
 
 export const SEARCH_EN: Record<keyof typeof SEARCH_ZH, string> = {
@@ -133,4 +145,13 @@ export const SEARCH_EN: Record<keyof typeof SEARCH_ZH, string> = {
   'search.job.readFailed': 'Failed to read search results: {detail}',
   'search.job.submitFailed': 'Failed to submit the search: {detail}',
   'search.job.cancelFailed': 'Failed to stop the search: {detail}',
+  'search.lane.running': 'Searching “{keyword}”',
+  'search.lane.counts': '{done}/{total} sources',
+  'search.lane.stale': 'Reading lost, retrying',
+  'search.lane.stop': 'Stop',
+  'search.round.recall.done': 'Last search “{keyword}” finished · {done}/{total} sources answered',
+  'search.round.recall.stopped': 'Last search “{keyword}” was stopped · results are still here',
+  'search.round.recall.failed': 'Last search “{keyword}” was interrupted · {done} sources had answered',
+  'search.round.recall.open': 'Back to it',
+  'search.round.recall.dismiss': 'Dismiss the last-search notice',
 }

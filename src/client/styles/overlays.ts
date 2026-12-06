@@ -37,7 +37,16 @@ export const OVERLAYS_CSS = `
 .novel-lane.cols-1 { grid-template-columns: 1fr; cursor: default; }
 .novel-lane.cols-err { grid-template-columns: auto 1fr auto auto; background: var(--novel-err-weak); }
 .novel-lane.cols-job { grid-template-columns: auto auto 1fr auto; }
-.novel-lane-link { color: var(--novel-brand); white-space: nowrap; }
+/* 搜索泳道：读数一格 + 兄弟「停止」。两颗动作钮平级不嵌套（button 里套 button 读屏念成
+   「按钮 内含 按钮」），故读数那颗钮自带按钮复位，容器不再是按钮（cursor 由它让回 default）。 */
+.novel-lane.cols-search { grid-template-columns: 1fr auto; cursor: default; }
+.novel-lane-main {
+  display: flex; align-items: center; gap: var(--novel-sp-3); min-width: 0;
+  background: none; border: none; padding: 0; margin: 0;
+  font: inherit; font-size: var(--novel-fs-sm); color: inherit; text-align: left; cursor: pointer;
+}
+.novel-lane-main:hover .novel-lane-link { text-decoration: underline; }
+.novel-lane-link { color: var(--novel-business); white-space: nowrap; }
 /* ── 导入区：拖放主入口（dragging/busy 两态由类给，视图只切类名）+ 粘贴小道 + 完成汇总 ── */
 .novel-dropzone {
   display: flex; flex-direction: column; gap: var(--novel-sp-1);
@@ -46,8 +55,8 @@ export const OVERLAYS_CSS = `
   background: var(--novel-layer-2);
   transition: border-color var(--novel-dur) var(--novel-ease), background var(--novel-dur) var(--novel-ease);
 }
-.novel-dropzone:hover { border-color: var(--novel-brand); }
-.novel-dropzone.dragging { border-color: var(--novel-brand); background: color-mix(in srgb, var(--novel-brand) 6%, transparent); }
+.novel-dropzone:hover { border-color: var(--novel-business); background: var(--novel-business-soft); }
+.novel-dropzone.dragging { border-color: var(--novel-business); background: var(--novel-business-soft); }
 .novel-dropzone.busy { cursor: default; opacity: .45; }
 .novel-dropzone:focus-visible { outline: 2px solid var(--novel-ring); outline-offset: 2px; }
 .novel-dropzone-icon { font-size: 22px; line-height: 1; }
@@ -62,18 +71,18 @@ export const OVERLAYS_CSS = `
 /* ── 指针与动效偏好：hover-only 的 affordance 必须有非 hover 的路 ── */
 @media (hover: none) {
   .novel-card-x { opacity: 1; }
-  .novel-card:hover, .novel-card:focus-visible { transform: none; box-shadow: none; }
+  .novel-card:hover, .novel-card:focus-visible, .novel-city-card:hover { transform: none; box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .novel-card, .novel-btn, .novel-chip, .novel-seg button, .novel-searchbox, .novel-row,
+  .novel-card, .novel-btn, .novel-chip, .novel-seg button, .novel-searchbox, .novel-input, .novel-textarea, .novel-row,
   .novel-book-chev,
-  .novel-city-card, .novel-city-kind,
+  .novel-city-card, .novel-city-kind, .novel-city-source, .novel-city-chev, .novel-city-name, .novel-city-searchbox,
   .novel-switch, .novel-switch > i, .novel-progress > i, .novel-rdr-trail::after, .novel-rdr-ctl,
   .novel-card-ghost .novel-ghost-cover {
     transition: none;
   }
   .novel-sk::after { animation: none; }
   .novel-modal-mask, .novel-modal { animation: none; }
-  .novel-card:hover, .novel-card:focus-visible { transform: none; }
+  .novel-card:hover, .novel-card:focus-visible, .novel-city-card:hover { transform: none; }
 }
 `

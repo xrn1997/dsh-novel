@@ -36,7 +36,7 @@ export const SEARCH_CSS = `
   background: none; border: none; color: inherit; font: inherit;
   padding: var(--novel-sp-4) var(--novel-sp-3); border-radius: var(--novel-r-sm);
 }
-.novel-row-main:hover .novel-hit-title, .novel-row-main:focus-visible .novel-hit-title { color: var(--novel-brand-strong); }
+.novel-row-main:hover .novel-hit-title, .novel-row-main:focus-visible .novel-hit-title { color: var(--novel-business); }
 /* 无 url 的命中：既不能读也不能加架——竖排两行、不给可点态（hover 不改字色） */
 .novel-row-dead { flex-direction: column; align-items: flex-start; gap: 0; padding: var(--novel-sp-4) var(--novel-sp-3); cursor: default; }
 .novel-row-dead:hover { background: none; }
@@ -44,9 +44,9 @@ export const SEARCH_CSS = `
 .novel-fail-list { margin-top: var(--novel-sp-2); line-height: 1.6; }
 .novel-group .novel-list { gap: 0; }
 .novel-hit-title { display: block; font-size: var(--novel-fs-base); }
-.novel-row:hover .novel-hit-title { color: var(--novel-brand-strong); }
+.novel-row:hover .novel-hit-title { color: var(--novel-business); }
 .novel-hit-sub { display: block; font-size: var(--novel-fs-sm); color: var(--novel-text-3); margin-top: var(--novel-sp-0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.novel-row .novel-btn:hover { border-color: var(--novel-brand); color: var(--novel-brand-strong); background: transparent; }
+.novel-row .novel-btn:hover { border-color: var(--novel-business-line); color: var(--novel-business); background: var(--novel-business-soft); }
 .novel-fail { border-top: 1px solid var(--novel-border-faint); padding: var(--novel-sp-4) 0 var(--novel-sp-1); font-size: var(--novel-fs-sm); color: var(--novel-text-3); }
 .novel-fail summary { cursor: pointer; }
 .novel-fail summary:hover { color: var(--novel-text-2); }
@@ -84,7 +84,7 @@ export const SEARCH_CSS = `
 }
 .novel-book-main strong { font-size: var(--novel-fs-base); font-weight: 600; }
 .novel-book-main:hover { background: var(--novel-hover); }
-.novel-book-main:hover strong { color: var(--novel-brand-strong); }
+.novel-book-main:hover strong { color: var(--novel-business); }
 .novel-book-sources, .novel-book-tail { flex: 0 0 auto; }
 /* 尾巴靠 margin-left:auto 顶到行尾：读数与动作钮各占一头，右边缘才成一条直线 */
 .novel-book-tail {
@@ -103,6 +103,18 @@ export const SEARCH_CSS = `
 /* 窄面板退档：动作钮那一档宽度是从主钮里扣的，扣到尾巴放不下字就只留箭头——
    「展开 N 条」那笔账行头的「N 家源」旁边少说一次不要紧，箭头在就是还有话可展开 */
 @container (max-width: 340px) { .novel-book-tail-label { display: none; } }
+/* ── 书架头的「本轮搜索」条（终态可回看）────────────────────────────
+   搜索页是沉浸流、退出即回不去，这一条是唯一的回头路。一条读数 + 两颗动作钮（回到本轮 / 关闭），
+   所以用 flex 换行而不是单行 nowrap：窄列下先让文字折，动作钮不许被挤出可视区。
+   底色走 business 弱底而不是警告色：这不是故障，是「你刚才那轮还在」。 */
+.novel-search-round {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--novel-sp-2) var(--novel-sp-3);
+  padding: var(--novel-sp-2) var(--novel-sp-4);
+  border: 1px solid var(--novel-business-line); background: var(--novel-business-soft);
+  border-radius: var(--novel-r-sm); font-size: var(--novel-fs-sm); color: var(--novel-text-2);
+}
+.novel-search-round-text { flex: 1 1 240px; min-width: 0; }
+.novel-search-round .novel-btn { flex: 0 0 auto; }
 /* 进度段：推进走 transform: scaleX 而非 width —— width 每次改都触发布局（书架几十张卡
    + 搜索条 + 运行卡同时在途时逐帧重排），scaleX 只走合成。transform-origin 必须在左，
    否则从中心缩放。行内只写 --novel-pct（唯一动态量）。 */
@@ -111,7 +123,7 @@ export const SEARCH_CSS = `
 }
 .novel-progress > i {
   display: block; height: 100%; transform-origin: left; transform: scaleX(var(--novel-pct, 0));
-  background: var(--novel-brand); transition: transform var(--novel-dur) var(--novel-ease);
+  background: var(--novel-business); transition: transform var(--novel-dur) var(--novel-ease);
 }
 .novel-empty { text-align: center; padding: var(--novel-sp-7) var(--novel-sp-5); color: var(--novel-text-2); font-size: var(--novel-fs-base); }
 .novel-empty-title { font-size: var(--novel-fs-lg); margin-bottom: var(--novel-sp-2); }
@@ -135,5 +147,5 @@ export const SEARCH_CSS = `
     border-color var(--novel-dur) var(--novel-ease);
 }
 .novel-chip:hover { background: var(--novel-hover); color: var(--novel-text); }
-.novel-chip.on { color: var(--novel-brand-strong); border-color: var(--novel-brand); background: var(--novel-brand-tint); }
+.novel-chip.on { color: var(--novel-business); border-color: var(--novel-business-line); background: var(--novel-business-soft); }
 `

@@ -11,6 +11,7 @@ import { ttsPlayer } from '../../tts/player.js'
 import type { LocalImportResponse, ShelfEntry } from '../../../shared/wire.js'
 import { coverFallbackChar, EmptyState, ProgressBar, SearchIcon, WarningList } from '../../ui/bits.js'
 import { Dialog } from '../../ui/dialog.js'
+import { SearchRoundBar } from '../../search/views/SearchRoundBar.js'
 import { deleteBookCopy, deleteBooksCopy } from '../shelf-delete.js'
 import {
   filterShelfBooks, localImportLabel, localImportNote, SHELF_FILTERS, shelfCardMeta, shelfSourceTag,
@@ -208,6 +209,9 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
               })
             }} />
         </header>
+        {/* 「本轮搜索」条：退出搜索页之后回得去那一轮的唯一入口（终态；在跑的那一格归常驻泳道）。
+            它读的是 `search-surface` 的全局镜像，轮询单实例住常驻状态层——书架不自己轮询。 */}
+        <SearchRoundBar />
         {/* 错误面：导入/加载两处场景内提示；删除错误在确认模态内就地呈现，不散落页面流 */}
         {importError === null ? null : <div className="novel-err novel-note-sm">{importError}</div>}
         {/* 导入回执（只在有持久警告时）：书名/作者/封面直接用服务端回执，不是本地猜的。 */}
