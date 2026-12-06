@@ -131,13 +131,31 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
     <div data-novel-view="city" className="novel-view">
       <div className="novel-city">
         <aside className="novel-city-rail" aria-label={t('city.rail')} ref={railRef}>
-          <input
-            className="novel-input novel-city-filter"
-            value={sourceQuery}
-            onChange={(e) => setSourceQuery(e.target.value)}
-            placeholder={t('city.sourceSearch')}
-            aria-label={t('city.sourceSearch')}
-          />
+          <div className="novel-city-searchwrap">
+            <div className="novel-city-searchbox">
+              <svg className="novel-city-searchicon" aria-hidden="true" viewBox="0 0 16 16">
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="M10.5 10.5 14 14" />
+              </svg>
+              <input
+                className="novel-city-filter"
+                value={sourceQuery}
+                onChange={(e) => setSourceQuery(e.target.value)}
+                placeholder={t('city.sourceSearch')}
+                aria-label={t('city.sourceSearch')}
+              />
+              {sourceQuery === '' ? null : (
+                <button
+                  type="button"
+                  className="novel-city-clear"
+                  aria-label={t('city.filterClear')}
+                  onClick={() => setSourceQuery('')}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          </div>
           {shownSources.map((s) => {
             const on = s.id === sourceId
             return (
@@ -148,6 +166,9 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
                   aria-expanded={on}
                   onClick={() => pickSource(s)}
                 >
+                  <svg className="novel-city-chev" aria-hidden="true" viewBox="0 0 16 16">
+                    <path d="M6 4.5 9.5 8 6 11.5" />
+                  </svg>
                   <span className="novel-city-source-name">{s.name}</span>
                   {s.status === 'broken' ? <span className="novel-city-source-broken">{t('city.sourceBroken')}</span> : null}
                   <span className="novel-city-source-n">{kindCountLabel(s.kinds.length, t)}</span>
@@ -155,13 +176,29 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
                 {/* 分类只长在**选中的那个源**下面：归属由嵌套说，不再另起一列、也不再写一遍源名 */}
                 {on ? (
                   <div className="novel-city-kids" ref={kidsRef}>
-                    <input
-                      className="novel-input novel-city-filter novel-city-kfilter"
-                      value={kindQuery}
-                      onChange={(e) => setKindQuery(e.target.value)}
-                      placeholder={t('city.kindFilter')}
-                      aria-label={t('city.kindFilter')}
-                    />
+                    <div className="novel-city-searchbox sm">
+                      <svg className="novel-city-searchicon" aria-hidden="true" viewBox="0 0 16 16">
+                        <circle cx="7" cy="7" r="4.5" />
+                        <path d="M10.5 10.5 14 14" />
+                      </svg>
+                      <input
+                        className="novel-city-filter novel-city-kfilter"
+                        value={kindQuery}
+                        onChange={(e) => setKindQuery(e.target.value)}
+                        placeholder={t('city.kindFilter')}
+                        aria-label={t('city.kindFilter')}
+                      />
+                      {kindQuery === '' ? null : (
+                        <button
+                          type="button"
+                          className="novel-city-clear"
+                          aria-label={t('city.filterClear')}
+                          onClick={() => setKindQuery('')}
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
                     {shownKinds.map((k) => (
                       <button
                         key={k}
@@ -180,16 +217,18 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
         </aside>
         <section className="novel-city-main">
           {headKind === null ? null : (
-            <header className="novel-city-head">
-              <h2>{headKind}</h2>
-              {currentSource === null ? null : <span className="novel-city-sub">{sourceSub(currentSource)}</span>}
-            </header>
+            <div className="novel-city-topbar">
+              <header className="novel-city-head">
+                <h2>{headKind}</h2>
+                {currentSource === null ? null : <span className="novel-city-sub">{sourceSub(currentSource)}</span>}
+              </header>
+              <div className="novel-city-note">{t('city.orderNote')}</div>
+            </div>
           )}
-          {headKind === null ? null : <div className="novel-city-note">{t('city.orderNote')}</div>}
-          {sourcesError === null ? null : <div className="novel-err novel-note-sm">{sourcesError}</div>}
+          {sourcesError === null ? null : <div className="novel-err novel-note-sm novel-city-err">{sourcesError}</div>}
           {/* 抓失败说在这一条横幅上：已到的书单留在原位、尾行只报跑到哪儿。
               被停止的那一轮到不了这里——`useExploreJob` 已把「任务已取消」那句咽掉，停止不是失败。 */}
-          {error === null ? null : <div className="novel-err novel-note-sm">{error}</div>}
+          {error === null ? null : <div className="novel-err novel-note-sm novel-city-err">{error}</div>}
           {sources !== null && cityEmptyState(sources.length) === 'no-sources' ? (
             <EmptyState title={t('city.noSources')} hint={t('city.noSources.hint')} />
           ) : (
@@ -229,6 +268,7 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
                           <div key={`sk-${i}`} className="novel-city-card novel-city-sk" aria-hidden="true">
                             <div className="novel-sk novel-city-cover" />
                             <span className="novel-city-card-body">
+                              <span className="novel-sk novel-sk-line" />
                               <span className="novel-sk novel-sk-line" />
                               <span className="novel-sk novel-sk-line sm" />
                             </span>

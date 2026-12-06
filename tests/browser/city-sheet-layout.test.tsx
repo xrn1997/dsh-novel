@@ -1,16 +1,21 @@
+// @vitest-environment jsdom
 /**
- * 书籍详情浮层的几何门（`DSH_BROWSER_GATE=1` 打开，旧名 `DSH_EPUB_BROWSER` 仍认；默认整门跳过，`pnpm test` 不跑它）。
- * jsdom 量不到排版，而这条 bug 只在真排版下现形：本源那一行放不下时，被挤走的是**两颗动作钮**
- * （挤出浮层就是点不到）与**源名**（挤没就是这一行不知道自己是谁）。故读数取真浏览器的 rect。
+ * 书城与书籍详情浮层的几何门（`DSH_BROWSER_GATE=1` 打开，旧名 `DSH_EPUB_BROWSER` 仍认；默认整门跳过，`pnpm test` 不跑它）。
+ * jsdom 量不到排版，而这两组问题只在真排版下现形：
+ * ① 本源那一行放不下时，被挤走的是两颗动作钮与源名；
+ * ② 中宽面板下自适应网格卡片不能被压扁，且深浅宿主主题下侧栏 / 卡片 / 选中蓝须正确自适应。
  *
- * 组件与样式都是**现物**：markup 由 `renderToStaticMarkup(CityBookSheet)` 出，CSS 用发布用的
+ * 组件与样式都是**现物**：markup 由 `CityBookSheet` / `CityView` 自身产出，CSS 用发布用的
  * `NOVEL_CSS` 那一份——不在这里手抄类名结构，抄来的形状只会绿给自己看。不起服务、不读站点。
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
 import type { ExploreBook } from '../../src/shared/wire.js'
+import { cityStore } from '../../src/client/app/store.js'
 import { CityBookSheet } from '../../src/client/shelf/views/CityBookSheet.js'
+import { CityView } from '../../src/client/shelf/views/CityView.js'
 import { NOVEL_CSS } from '../../src/client/styles.js'
 import { makeCoreDeps } from '../client/fake-deps.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
@@ -100,5 +105,156 @@ describe.skipIf(!ENABLED)('浏览器几何：书籍详情浮层的本源那一�
 
   it('长章名不许把两颗动作钮挤出浮层，也不许把源名挤没', async () => {
     expectRowFits(await measure(book))
+  })
+})
+
+describe.skipIf(!ENABLED)('浏览器几何与主题：书城满高双栏工作台与自适应书卡', () => {
+  let browser: Browser
+
+  beforeAll(async () => { browser = await launchBrowser() }, 90_000)
+  afterAll(async () => { await browser.close() }, 90_000)
+  afterEach(() => {
+    cleanup()
+    cityStore.set({ sourceId: null, kind: null })
+  })
+
+  async function renderRealCityMarkup(): Promise<string> {
+    const sources = {
+      sources: [
+        { id: 's1', name: '半夏小说', groups: ['通常书源'], status: 'verified', kinds: ['现代情感', '穿越重生'] },
+        { id: 's2', name: '多看阅读', groups: ['快速书源'], status: 'verified', kinds: ['玄幻'] },
+      ],
+    }
+    const snap = {
+      id: 'j1', sourceId: 's1', sourceName: '半夏小说', kind: '现代情感', phase: 'done', cancelled: false,
+      page: 1, hasMore: true, startedAt: 1,
+      books: [
+        {
+          name: '剑起长安', author: '青衫客', kind: '现代情感', wordCount: '120万字',
+          bookUrl: 'https://a/1', lastChapter: '第 412 章 踏雪入关',
+          intro: '长夜未央，剑气如霜，一段横跨九州的江湖旧事由此揭开序幕。', coverUrl: null,
+        },
+        {
+          name: '半城风月', author: '沈念', kind: '现代情感', wordCount: '86万字',
+          bookUrl: 'https://a/2', lastChapter: '第 30 章 归途',
+          intro: '旧城烟雨里的重逢故事。', coverUrl: null,
+        },
+        {
+          name: '星海漫游', author: '林远', kind: '科幻', wordCount: '200万字',
+          bookUrl: 'https://a/3', lastChapter: '第 88 章 跃迁',
+          intro: '跨越光年的观测者手记。', coverUrl: null,
+        },
+      ],
+    }
+    const deps = makeCoreDeps({
+      apiGet: vi.fn(async (p: string) => (p.includes('kinds') ? sources : { job: snap })),
+      apiSend: vi.fn(async () => ({ jobId: 'j1' })),
+      apiEventStream: vi.fn(async (_p: string, onFrame: (data: string) => void) => {
+        onFrame(JSON.stringify({ job: snap }))
+      }),
+    })
+    const { container } = render(<CityView deps={deps} />)
+    await waitFor(() => expect(screen.getByText('剑起长安')).toBeTruthy())
+    return container.innerHTML
+  }
+
+  it('920px 中宽面板下自适应网格卡片宽裕（≥240px）且无横向溢出', async () => {
+    const cityMarkup = await renderRealCityMarkup()
+    const page = await (await browser.newContext({ viewport: { width: 920, height: 860 } })).newPage()
+    await page.setContent(
+      `<!doctype html><html><head><meta charset="utf-8"><style>html,body{height:100%;margin:0}${NOVEL_CSS}</style></head>`
+      + `<body><div class="novel-root" data-novel-root data-novel-scope style="height:860px"><div class="novel-main" data-novel-main>${cityMarkup}</div></div></body></html>`,
+    )
+    const out = await page.evaluate(() => {
+      const cards = [...document.querySelectorAll('.novel-city-card')].map((el) => ({
+        width: el.getBoundingClientRect().width,
+        scroll: el.scrollWidth,
+        client: el.clientWidth,
+      }))
+      const city = document.querySelector('.novel-city')
+      const view = document.querySelector('[data-novel-view="city"]')
+      return {
+        cards,
+        cityHeight: city ? city.getBoundingClientRect().height : 0,
+        viewHeight: view ? view.getBoundingClientRect().height : 0,
+      }
+    })
+    await page.context().close()
+
+    expect(out.cards.length).toBe(3)
+    expect(out.cityHeight, '书城双栏工作台应撑满视图区').toBeGreaterThan(780)
+    for (const card of out.cards) {
+      expect.soft(card.width, '中宽面板下卡片不应被压扁到 <240px').toBeGreaterThanOrEqual(240)
+      expect.soft(card.scroll, '卡片内容不应横向溢出').toBeLessThanOrEqual(card.client)
+    }
+  })
+
+  it('深浅主题自适应：两层平铺（无凸起右栏）、选中源与分类随 business 蓝、书卡轻抬一层', async () => {
+    const cityMarkup = await renderRealCityMarkup()
+
+    async function probeTheme(mode: 'light' | 'dark') {
+      const vars = mode === 'light'
+        ? `
+          --dsw-alias-bg-base: #ffffff;
+          --dsw-alias-bg-layer-1: #ffffff;
+          --dsw-alias-bg-layer-2: #f7f8fa;
+          --dsw-alias-bg-module-platform: #eef0f4;
+          --dsw-specific-sidebar-fill: #f0f2f5;
+          --dsw-alias-label-primary: #111827;
+          --dsw-alias-brand-primary: #111827;
+          --dsw-alias-label-primary-bluish: #111827;
+          --dsw-alias-state-business-primary: #2f6feb;
+          --dsw-alias-state-business-tertiary: rgba(47, 111, 235, 0.12);
+        `
+        : `
+          --dsw-alias-bg-base: #18181b;
+          --dsw-alias-bg-layer-1: #18181b;
+          --dsw-alias-bg-layer-2: #222226;
+          --dsw-alias-bg-module-platform: #2b2b30;
+          --dsw-specific-sidebar-fill: #1c1c20;
+          --dsw-alias-label-primary: #f9fafb;
+          --dsw-alias-brand-primary: #f9fafb;
+          --dsw-alias-label-primary-bluish: #f9fafb;
+          --dsw-alias-state-business-primary: #7aaaff;
+          --dsw-alias-state-business-tertiary: rgba(122, 170, 255, 0.16);
+        `
+      const page = await (await browser.newContext({ viewport: { width: 1200, height: 860 } })).newPage()
+      await page.setContent(
+        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{height:100%;margin:0}body{${vars}}${NOVEL_CSS}</style></head>`
+        + `<body><div class="novel-root" data-novel-root data-novel-scope style="height:860px"><div class="novel-main" data-novel-main>${cityMarkup}</div></div></body></html>`,
+      )
+      const res = await page.evaluate(() => {
+        const srcOn = document.querySelector('.novel-city-source.on')
+        const kindOn = document.querySelector('.novel-city-kind.on')
+        const rail = document.querySelector('.novel-city-rail')
+        const main = document.querySelector('.novel-city-main')
+        const card = document.querySelector('.novel-city-card')
+        return {
+          srcColor: srcOn ? getComputedStyle(srcOn).color : '',
+          kindColor: kindOn ? getComputedStyle(kindOn).color : '',
+          railBg: rail ? getComputedStyle(rail).backgroundColor : '',
+          mainBg: main ? getComputedStyle(main).backgroundColor : '',
+          cardBg: card ? getComputedStyle(card).backgroundColor : '',
+        }
+      })
+      await page.context().close()
+      return res
+    }
+
+    const light = await probeTheme('light')
+    const dark = await probeTheme('dark')
+
+    expect(light.srcColor).toBe('rgb(47, 111, 235)')
+    expect(light.kindColor).toBe('rgb(47, 111, 235)')
+    expect(dark.srcColor).toBe('rgb(122, 170, 255)')
+    expect(dark.kindColor).toBe('rgb(122, 170, 255)')
+
+    expect(light.railBg).toBe('rgba(0, 0, 0, 0)')
+    expect(light.mainBg).toBe('rgba(0, 0, 0, 0)')
+    expect(light.cardBg).toBe('rgb(247, 248, 250)')
+
+    expect(dark.railBg).toBe('rgba(0, 0, 0, 0)')
+    expect(dark.mainBg).toBe('rgba(0, 0, 0, 0)')
+    expect(dark.cardBg).toBe('rgb(34, 34, 38)')
   })
 })

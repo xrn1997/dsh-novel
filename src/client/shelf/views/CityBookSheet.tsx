@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { partitionByRelevance } from '../../../shared/relevance.js'
 import type { ExploreBook, SearchGroup, SearchHit } from '../../../shared/wire.js'
 import { describeError } from '../../app/api.js'
+import { coverTintClass } from '../../app/util.js'
 import { cityMeta, sheetKeyword } from '../city-view-model.js'
 import { plural, useCopy, zhTranslate } from '../../copy/index.js'
 import type { Translate } from '../../copy/index.js'
@@ -11,6 +12,7 @@ import { useSearchJob } from '../../search/search-job.js'
 import { markPanelShelfLanded } from '../panel-shelf.js'
 import { addShelfSeat } from '../shelf-action.js'
 import { navigate } from '../../app/store.js'
+import { coverFallbackChar } from '../../ui/bits.js'
 import { Dialog } from '../../ui/dialog.js'
 import { firstLineOf } from '../../../shared/message.js'
 
@@ -40,6 +42,9 @@ export function CityBookSheet({ book, sourceId, sourceName, deps, onClose }: {
   const [asked, setAsked] = useState(false)
   /** 本浮层最近一次成功 POST 回来的轮次 id（同关键词的别人那轮不认）。 */
   const [ownId, setOwnId] = useState<string | null>(null)
+  const [coverFailed, setCoverFailed] = useState(false)
+
+  useEffect(() => { setCoverFailed(false) }, [book.coverUrl, book.name])
 
   /** 跨源那一次的关键词，本层只在这里向 `sheetKeyword` 取一次；本轮身份认 `ownId`，不是这个串。 */
   const keyword = sheetKeyword(book)
@@ -61,26 +66,41 @@ export function CityBookSheet({ book, sourceId, sourceName, deps, onClose }: {
   return (
     <Dialog title={book.name} label={t('city.details', { title: book.name })} variant="drawer" onClose={onClose}>
       <div className="novel-city-bookhead">
-        {/* 元信息与卡片同源（`cityMeta`）：同一本书在两个地方写法不一致就是两份抄本 */}
-        {meta === '' ? null : <div className="novel-city-bookhead-meta">{meta}</div>}
-        {/* 整段简介在这里给（卡片那一行只夹一行）：文字是分类页那一条命中带来的，本层不另发详情面请求 */}
-        {book.intro === null || book.intro === '' ? null : (
-          <div className="novel-city-bookhead-meta">{book.intro}</div>
-        )}
-        <div className="novel-city-tags">
-          {/* 源名不在这里重复：本源那一行已经点了它的名，同一层浮层里说两遍就是抄本 */}
-          {book.lastChapter === null || book.lastChapter === '' ? null : <span className="novel-city-tag">{t('city.sheet.latestTag', { chapter: book.lastChapter })}</span>}
+        <div className="novel-city-bookhead-top">
+          {book.coverUrl !== null && !coverFailed
+            ? <img className="novel-city-sheet-cover" src={book.coverUrl} alt="" onError={() => setCoverFailed(true)} />
+            : (
+              <span className={`novel-city-sheet-cover ${coverTintClass(book.name)}`} aria-hidden="true">
+                {coverFallbackChar(book.name)}
+              </span>
+            )}
+          <div className="novel-city-bookhead-info">
+            {/* 元信息与卡片同源（`cityMeta`）：同一本书在两个地方写法不一致就是两份抄本 */}
+            {meta === '' ? null : <div className="novel-city-bookhead-meta">{meta}</div>}
+            <div className="novel-city-tags">
+              {/* 源名不在这里重复：本源那一行已经点了它的名，同一层浮层里说两遍就是抄本 */}
+              {book.lastChapter === null || book.lastChapter === '' ? null : <span className="novel-city-tag">{t('city.sheet.latestTag', { chapter: book.lastChapter })}</span>}
+            </div>
+          </div>
         </div>
+        {/* 整段简介在这里给（卡片那一行只夹两行）：文字是分类页那一条命中带来的，本层不另发详情面请求 */}
+        {book.intro === null || book.intro === '' ? null : (
+          <div className="novel-city-bookhead-meta novel-city-bookhead-intro">{book.intro}</div>
+        )}
       </div>
       {/* 本源那一行：与跨源那些行走同一个渲染器、同一对动作、同一条地址守卫。
           「最新」不在这里重复——头部那颗 tag 已经把这本书的最新章整句说过了（同一层浮层里说两遍
-          就是抄本，源名同理，见上面那条）。372px 的一行装不下「源名 + 整句最新 + 两颗钮」，
+          就是抄本，源名同理，见上面那条）。一行装不下「源名 + 整句最新 + 两颗钮」，
           该退让的次序是：先让重复的那句，再让长补充，源名与两颗钮都不许动。 */}
       <div className="novel-city-srclist">
         <SheetRow row={ownRow(book, sourceId, sourceName)} deps={deps} showLast={false} />
       </div>
-      <button className="novel-btn" onClick={start}>
-        {asked && ownRound?.running === true ? t('city.findElsewhere.running') : t('city.findElsewhere')}
+      <button className="novel-btn novel-city-cross-btn" onClick={start}>
+        <svg className="novel-city-searchicon" aria-hidden="true" viewBox="0 0 16 16">
+          <circle cx="7" cy="7" r="4.5" />
+          <path d="M10.5 10.5 14 14" />
+        </svg>
+        <span>{asked && ownRound?.running === true ? t('city.findElsewhere.running') : t('city.findElsewhere')}</span>
       </button>
       {asked ? (
         <>
