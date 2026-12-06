@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { Translate } from '../copy/index.js'
+import type { CopyKey, Translate } from '../copy/index.js'
 import { FIELDS, FIELD_NAMES, parseField, type FieldName } from './config-fields.js'
 import type { JsonValue, RemoteSettingsLike, SettingsNamespaceView, SettingsPathOp } from './config-settings.js'
 import { createStore, useStore, type Store } from '../app/store.js'
@@ -66,6 +66,8 @@ export type ConfigDraftState =
     fields: Record<FieldName, FieldState>
     dirty: boolean
     invalid: boolean
+    /** 跨字段阻塞（启用章节导演但没选模型）：保存条常显原因，保存按钮同时禁用。 */
+    blocked: CopyKey | null
     dirtyCount: number
     saving: boolean
     failure: string | null
@@ -96,6 +98,15 @@ export interface ConfigDraftOptions {
   translate: Translate
   /** 每次读到有效值（初始 / 保存 / 恢复默认 / 冲突重读）都交给播放层推进回退链。 */
   onEffectiveValue: (value: Record<string, JsonValue>) => void
+}
+
+/** 跨字段口径：章节导演开着就必须有服务商与模型。保存前挡这一档，运行时按同一条判「不可用」；
+ *  只挡「结果状态」，不要求这两个字段这次非改不可——盘上已经是坏组合时也要先修好才能保存。 */
+function blockedOf(fields: Record<FieldName, FieldState>): CopyKey | null {
+  if (fields.ttsDirectorEnabled.text !== 'true') return null
+  return fields.ttsDirectorProvider.text.trim() === '' || fields.ttsDirectorModel.text.trim() === ''
+    ? 'config.saveBlocked.directorModel'
+    : null
 }
 
 /**
@@ -133,12 +144,14 @@ export function createConfigDraft(options: ConfigDraftOptions): ConfigDraft {
       }
     }
     const dirtyCount = dirtyCountOf(fields)
+    const blocked = blockedOf(fields)
     return {
       status: 'ready',
       writable: ready.writable,
       fields,
       dirty: dirtyCount > 0,
-      invalid: FIELD_NAMES.some((name) => fields[name].dirty && fields[name].invalid),
+      invalid: FIELD_NAMES.some((name) => fields[name].dirty && fields[name].invalid) || blocked !== null,
+      blocked,
       dirtyCount,
       saving,
       failure,

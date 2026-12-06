@@ -24,7 +24,7 @@ interface Scene {
   placeBar: (bottom: number) => void
 }
 
-/** 宿主插件详情页的现场：滚动区带底部内边距，里面是卡片，条是卡片最后一个子元素。 */
+/** 带底部内边距的滚动区现场：滚动区带底部内边距，里面是卡片，条是卡片最后一个子元素。 */
 function scene(options: { paddingBottom: number; cardBottom: number; barBottom: number }): Scene {
   const scroller = document.createElement('div')
   scroller.style.overflowY = 'auto'

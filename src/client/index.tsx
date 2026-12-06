@@ -1,7 +1,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ReactNode } from 'react'
-import { ENTRY_ID, registerConfigPage } from './sources/config-page.js'
-import type { RemoteResult, SettingsDescribeValue } from './sources/config-settings.js'
+import { ENTRY_ID } from './sources/config-page.js'
+import {
+  beginSettingsSurfaceWait,
+  markSettingsSurfaceAbsent,
+  setSettingsSurface,
+} from './app/settings-surface.js'
+import type { RemoteResult, RemoteSettingsLike, SettingsDescribeValue } from './sources/config-settings.js'
 import {
   CopyProvider,
   createTranslate,
@@ -179,8 +184,19 @@ export function apply(ctx: Context, config?: unknown): void {
   const liveSource = createLiveRefSource(config)
   const sources = liveSource === null ? [settingsSource] : [liveSource, settingsSource]
   ctx.effect(() => installTtsDefaults(sources), 'dsh-novel: tts defaults chain')
+  ctx.effect(() => beginSettingsSurfaceWait(), 'dsh-novel: settings surface wait')
   ctx.inject(['remote', 'remote.settings'], (child) => {
-    registerConfigPage(child, settingsSource.refresh, t)
+    // 设置页住小说面板的「设置」tab；面板注册得比这一发 inject 早，故经 settings-surface 交接。
+    // 宿主没有设置面时超时或收到空面后落成 absent，设置 tab 仍常驻并在页内报不可用。
+    const remote = (child as unknown as {
+      remote?: { settings?: RemoteSettingsLike }
+    }).remote?.settings
+    if (remote !== undefined && typeof remote.describe === 'function' && typeof remote.mutate === 'function') {
+      const dispose = setSettingsSurface({ remote, refresh: settingsSource.refresh })
+      child.effect(() => dispose, 'dsh-novel: settings surface')
+    } else {
+      markSettingsSurfaceAbsent()
+    }
     pushSettingsSnapshot(child, settingsSource)
   })
 }

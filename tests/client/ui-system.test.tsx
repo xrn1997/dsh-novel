@@ -272,13 +272,13 @@ describe('布局单位与视口约束（阅读器不能被正文高度绑架）'
     }
   })
 
-  it('书架筛选簇不贴右；顶部 tab 导航在场且有激活态（IA：书架|书城|书源管理 并列）', () => {
+  it('书架筛选簇不贴右；顶部 tab 导航在场且有激活态（IA：书架|书城|书源管理|设置 并列）', () => {
     // 排序灰字若 margin-left:auto，在宽内容列里会被钉到最右端，成悬浮碎片；
     // 书城是分类浏览页本身，不设占位 chip——占位不如真导航。
     expect(ruleBody('.novel-shelf-sort'), '排序灰字跟簇尾，不许贴列右端').not.toMatch(/margin-left:\s*auto/)
     expect(ruleBody('.novel-shelf-filter'), '筛选簇整簇左聚簇').not.toMatch(/margin-left:\s*auto/)
     const tabs = ruleBody('.novel-tabs')
-    expect(tabs, 'tab 导航是 IA 骨架（书架/书城/书源管理 并列，选择即切换下方内容）').toMatch(/display:\s*flex/)
+    expect(tabs, 'tab 导航是 IA 骨架（书架/书城/书源管理/设置 并列，选择即切换下方内容）').toMatch(/display:\s*flex/)
     expect(ruleBody('.novel-tabs button.on'), '激活 tab 要有可见态（brand 弱底 + 强调字）').not.toBe('')
   })
 })
@@ -520,7 +520,7 @@ describe('原生下拉与强制深色浮层配色（悬停实底 + option 自足
     expect(hover, 'select 悬停不得使用半透 --novel-hover（原生弹层会把半透底合到白底上）')
       .not.toMatch(/var\(--novel-hover\)/)
     expect(hover).toMatch(/background-color:\s*var\(--novel-layer-3\)/)
-    for (const sel of ['.novel-tts-select option', 'select.novel-input option']) {
+    for (const sel of ['.novel-tts-select option', 'select.novel-input option', '.novel-cfg-select option']) {
       const body = ruleBody(sel)
       expect(body, `${sel} 必须显式给不透明背景色`).toMatch(/background-color:\s*var\(--novel-layer-2\)/)
       expect(body, `${sel} 必须显式给前景色`).toMatch(/color:\s*var\(--novel-text\)/)

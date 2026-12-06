@@ -102,6 +102,14 @@ describe('NovelView smoke（renderToString 不炸——数据获取在 effect，
     expect(count(renderToString(createElement(NovelView)))).toBe(1)
     expect(count(renderToString(createElement(SettingsSection)))).toBe(1)  // 离开宿主仍自足
   })
+  it('设置 tab：常驻入口；设置面缺席时页内报不可用，样式层仍只一条', () => {
+    const count = (s: string): number => (s.match(/data-novel-style/g) ?? []).length
+    routeStore.set({ route: { name: 'settings' } })
+    const html = renderToString(createElement(NovelView))
+    expect(html).toContain('data-novel-view="settings"')
+    expect(html).toContain('宿主没有提供设置服务')
+    expect(count(html)).toBe(1)
+  })
   it('根容器是 flex 列布局（视图区 flex:1——height:100% 会把视图挤出视口）', () => {
     routeStore.set({ route: { name: 'shelf' } })
     const html = renderToString(createElement(NovelView))

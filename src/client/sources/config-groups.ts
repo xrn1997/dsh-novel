@@ -24,6 +24,9 @@ export interface ConfigGroup {
   manager?: CopyKey
 }
 
+/** 章节导演子页的文案键（导航、搜索与页面接线共用这一格）：子页不是「分区」，但同样是一页。 */
+export const TTS_DIRECTOR_GROUP = 'config.group.ttsDirector' as const
+
 /** 非空元组：导航要有第一个分区可落，空表在类型上就不成立（不必在视图里抛运行时断言）。 */
 export const GROUPS: readonly [ConfigGroup, ...ConfigGroup[]] = [
   { titleKey: 'config.group.search', names: ['searchTimeoutMs', 'searchParallel'] },
@@ -34,13 +37,13 @@ export const GROUPS: readonly [ConfigGroup, ...ConfigGroup[]] = [
     titleKey: 'config.group.tts',
     names: [
       'ttsDefaultEngine', 'ttsDefaultRate', 'ttsDefaultVolume', 'ttsCacheMaxBytes', 'ttsPrefetchParagraphs',
-      'ttsDirectorEnabled', 'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments',
+      'ttsDirectorEnabled', 'ttsDirectorProvider', 'ttsDirectorModel', 'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments',
     ],
     // 可选能力、默认关闭、宿主没接 llm 时整段无效：与五个标量缺省不是一类东西，各占一个子页。
     // 字段仍归听书组（分区表按字段认领，搜索与计数按子页认）。
     subgroups: [{
-      titleKey: 'config.group.ttsDirector',
-      names: ['ttsDirectorEnabled', 'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments'],
+      titleKey: TTS_DIRECTOR_GROUP,
+      names: ['ttsDirectorEnabled', 'ttsDirectorProvider', 'ttsDirectorModel', 'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments'],
     }],
     // 引擎清单是网络读面：切到这个子页才挂载，不进这一屏就一笔都不发。
     manager: 'config.engines',

@@ -9,14 +9,12 @@ import type {
   HostSpeechHealth, TtsEngineImportReceipt, RouteTarget, TtsEngineInput, TtsEnginePublic, TtsSourceInfo, WriteMethod,
 } from '../../../src/shared/wire.js'
 import { apiGet, apiSend } from '../../../src/client/app/api.js'
-import { apply } from '../../../src/client/index.js'
 import { engineKindOf, engineLabelOf } from '../../../src/client/tts/engine-rows.js'
 import { EngineManager } from '../../../src/client/tts/EngineManager.js'
-import { NovelConfigPageView } from '../../../src/client/sources/config-page.js'
+import { NovelConfigCard, NovelConfigPageView } from '../../../src/client/sources/config-page.js'
 import { zhTranslate } from '../../../src/client/copy/index.js'
 import { must, pick } from '../../support/fixture.js'
-import type { Registration } from '../fake-host.js'
-import { fakeCtx, fakeHost, fakeRemoteSettings } from '../fake-host.js'
+import { fakeRemoteSettings } from '../fake-host.js'
 
 /**
  * 配置卡「引擎管理」区：源清单四kind、导入两路（一次只走一条）、导出剥凭据、
@@ -668,14 +666,10 @@ describe('模态契约与只读部署', () => {
   })
 
   it('只读部署：配置页把 writable 传进管理区，编辑 / 删除 / 导入禁用，导出照常', async () => {
-    const h = fakeHost({ remoteSettings: fakeRemoteSettings({ writable: false }) })
-    apply(fakeCtx(h) as never)
-    const reg: Registration = must(
-      h.registrations.find((candidate) => candidate.name === 'plugins.bundle.config'),
-      'bundle.config 注册',
-    )
-    const props = (reg.options.inject as () => Record<string, unknown>)()
-    const view = render(createElement(reg.component as never, props))
+    const settings = fakeRemoteSettings({ writable: false })
+    const view = render(createElement(NovelConfigCard, {
+      t: zhTranslate, remote: settings, onEffectiveValue: () => {},
+    }))
     // 引擎管理是导航上的一页：切过去才挂载（引擎清单是网络读面）
     fireEvent.click(await screen.findByRole('button', { name: /朗读引擎与订阅/ }))
     await screen.findByText('内置朗读')
@@ -690,7 +684,7 @@ describe('模态契约与只读部署', () => {
   })
 })
 
-describe('配置页挂载槽', () => {
+describe('配置卡挂载', () => {
   const field = { text: '1', overridden: false, invalid: false, dirty: false }
   const fields = {
     searchTimeoutMs: field, searchParallel: field, jsTimeoutMs: field, exportDelayMs: field,

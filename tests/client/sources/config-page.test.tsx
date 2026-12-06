@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,6 +9,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const SLOW_PAGE = 30_000
 import { apply } from '../../../src/client/index.js'
 import { enTranslate } from '../../../src/client/copy/index.js'
+import { navigate } from '../../../src/client/app/store.js'
+import {
+  resetSettingsSurfaceForTests,
+  setSettingsSurface,
+  SETTINGS_SURFACE_WAIT_MS,
+} from '../../../src/client/app/settings-surface.js'
 import { resetTtsPlayerForTests, ttsPlayer } from '../../../src/client/tts/player.js'
 import { resetTransient, transientEntries } from '../../../src/client/app/transient.js'
 import { BROWSER_TTS_ENGINE_ID, TTS_DEFAULTS } from '../../../src/shared/wire.js'
@@ -17,12 +23,12 @@ import { fakeCtx, fakeHost, fakeRemoteSettings, fiberCleanupOf, type FakeRemoteS
 import { must } from '../../support/fixture.js'
 
 /**
- * 配置页接入面：插件页（`plugins.bundle.config`）里的「运行参数」表单。
+ * 面板设置页接入面：小说面板「设置」tab 里的「运行参数」表单。
  *
  * 钉两件事：
  *
- * **接线**——宿主没有远程设置面（`remote.settings`）时静默退让、其余座位原样；有设置面时注册在
- * 包名 key 上，保存 = 一次 `mutate(条目 id, ops, revision)`，恢复默认 = `unset`（撤用户层覆盖）。
+ * **接线**——设置面经 `settings-surface` 可选交接；没有 `remote.settings` 时 tab 仍常驻、页内报不可用；
+ * 有设置面时保存 = 一次 `mutate(条目 id, ops, revision)`，恢复默认 = `unset`（撤用户层覆盖）。
  * 页面自己持有草稿与脏标记，写协议仍归宿主。
  *
  * **呈现**——行组件是本仓自绘的（每一行要带单位与人话换算），所以单位、人话回读、预设档、分区与
@@ -33,7 +39,35 @@ import { must } from '../../support/fixture.js'
 afterEach(() => {
   cleanup()
   resetTransient()
+  resetSettingsSurfaceForTests()
+  navigate({ name: 'shelf' })
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
+
+/** 模型目录读面的假响应：章节导演子页一打开就会 GET 一次（与引擎清单同一条网络读面口径）。 */
+function stubModelCatalog(input?: {
+  available?: boolean
+  providers?: { id: string; name?: string; models: { id: string; name?: string }[] }[]
+  failedProviders?: number
+}): void {
+  const value = {
+    available: input?.available ?? true,
+    providers: input?.providers ?? [
+      {
+        id: 'deepseek',
+        name: 'DeepSeek',
+        models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }, { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' }],
+      },
+      { id: 'local', name: 'Local', models: [{ id: 'qwen4-35b-a3b', name: 'Qwen4 35B' }] },
+    ],
+    failedProviders: input?.failedProviders ?? 0,
+  }
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(
+    JSON.stringify({ ok: true, value }),
+    { status: 200, headers: { 'content-type': 'application/json' } },
+  )))
+}
 
 /** 取某字段的人话回读 / 单位后缀：按字段名锚，不按文本锚——预设档 chip 与回读会写同一串字。 */
 function readback(container: HTMLElement, name: string) {
@@ -63,10 +97,17 @@ function filterBox(container: HTMLElement): HTMLInputElement {
 }
 
 function registration(h: ReturnType<typeof fakeHost>): Registration {
-  return must(h.registrations.find((r) => r.name === 'plugins.bundle.config'), 'bundle.config 注册')
+  return must(h.registrations.find((r) => r.name === 'main'), 'main 面板注册')
 }
 
-/** 按宿主槽位的方式挂页面：`inject` 的返回值就是组件 props。 */
+/** 按面板槽位的方式挂设置页：`inject` 的返回值就是组件 props；路由先切到设置 tab。 */
+function renderSettingsPanel(h: ReturnType<typeof fakeHost>, t?: typeof enTranslate) {
+  const reg = registration(h)
+  const props = (reg.options.inject as () => Record<string, unknown>)()
+  navigate({ name: 'settings' })
+  return render(createElement(reg.component as never, t === undefined ? props : { ...props, t }))
+}
+
 async function mountConfigPage(
   settings: FakeRemoteSettings = fakeRemoteSettings(),
   t?: typeof enTranslate,
@@ -74,25 +115,50 @@ async function mountConfigPage(
   const h = fakeHost({ remoteSettings: settings })
   apply(fakeCtx(h) as never)
   const reg = registration(h)
-  const props = (reg.options.inject as () => Record<string, unknown>)()
-  const view = render(createElement(reg.component as never, t === undefined ? props : { ...props, t }))
+  const view = renderSettingsPanel(h, t)
   // 先等 describe 落地：加载态与三种终态（就绪 / 条目不可用 / 读失败）共用同一段初始渲染。
   await waitFor(() => expect(screen.queryByText('加载中…')).toBeNull())
   return { h, reg, view, settings }
 }
 
-describe('插件页配置页', { timeout: SLOW_PAGE }, () => {
-  it('无 remote.settings：不注册 plugins.bundle.config，其他座位不变', () => {
+describe('面板设置页', { timeout: SLOW_PAGE }, () => {
+  it('无 remote.settings：设置 tab 照常注册，首帧先显示等待就绪、超期才报设置服务不可用', () => {
+    vi.useFakeTimers()
+    resetSettingsSurfaceForTests()
     const h = fakeHost()
     apply(fakeCtx(h) as never)
     expect(h.registrations.some((r) => r.name === 'plugins.bundle.config')).toBe(false)
     expect(h.registrations.some((r) => r.name === 'main')).toBe(true)
     expect(h.registrations.some((r) => r.name === 'sidebar.panellist')).toBe(true)
+    renderSettingsPanel(h)
+    expect(screen.getByText('正在等待宿主设置服务就绪…')).toBeTruthy()
+    expect(screen.queryByText('宿主没有提供设置服务，运行参数暂时不可改；其余功能不受影响。')).toBeNull()
+
+    act(() => { vi.advanceTimersByTime(SETTINGS_SURFACE_WAIT_MS) })
+    expect(screen.getByText('宿主没有提供设置服务，运行参数暂时不可改；其余功能不受影响。')).toBeTruthy()
   })
 
-  it('有设置面：注册在包名 key 上；十五个字段各归其页、单位在框内不单独占行', async () => {
+  it('晚到 remote.settings：等待期内到达直接切到表单，首帧与过渡期都不闪「不可用」', async () => {
+    vi.useFakeTimers()
+    resetSettingsSurfaceForTests()
+    const h = fakeHost()
+    apply(fakeCtx(h) as never)
+    renderSettingsPanel(h)
+    expect(screen.getByText('正在等待宿主设置服务就绪…')).toBeTruthy()
+    expect(screen.queryByText(/宿主没有提供设置服务/)).toBeNull()
+
+    const settings = fakeRemoteSettings({ value: { searchParallel: 5 } })
+    act(() => { setSettingsSurface({ remote: settings, refresh: () => undefined }) })
+    expect(screen.queryByText('正在等待宿主设置服务就绪…')).toBeNull()
+    expect(screen.queryByText(/宿主没有提供设置服务/)).toBeNull()
+    await act(async () => { await Promise.resolve(); await Promise.resolve() })
+    expect(screen.getByLabelText('搜索并发源数')).toBeTruthy()
+  })
+
+  it('有设置面：挂进小说面板的「设置」tab；十七个字段各归其页、单位在框内不单独占行', async () => {
     const { reg, view } = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 5, proxyUrl: '' } }))
-    expect(reg.options.key).toBe('@xrn1997/dsh-novel')
+    expect(reg.options.key).toBe('@xrn1997/dsh-novel.panel')
+    expect(screen.getByRole('button', { name: '设置' }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByText(/dataDir/)).toBeTruthy()
     // 一次只放当前页：逐页切过去点名字段，别的页的行不在这屏里。
     const pages: Record<string, string[]> = {
@@ -101,7 +167,7 @@ describe('插件页配置页', { timeout: SLOW_PAGE }, () => {
       'config.group.storage': ['磁盘缓存上限', '本地文件导入上限'],
       'config.group.network': ['出站代理'],
       'config.group.tts': ['默认朗读引擎', '默认语速', '默认音量', '朗读音频缓存上限', '朗读预取段数'],
-      'config.group.ttsDirector': ['启用章节导演', '单次超时', '单批片段上限'],
+      'config.group.ttsDirector': ['启用章节导演', '模型服务商', '模型', '单次超时', '单批片段上限'],
     }
     for (const [key, labels] of Object.entries(pages)) {
       gotoSection(view.container, key)
@@ -158,7 +224,8 @@ describe('插件页配置页', { timeout: SLOW_PAGE }, () => {
     expect(settings.mutateCalls[0]?.revision).toBe(0)
   })
 
-  it('章节导演开关默认关闭：勾选一次即写布尔 true，交宿主 schema 裁决', async () => {
+  it('启用章节导演但没选模型：保存被禁用并给出原因，一次 mutate 都不发', async () => {
+    stubModelCatalog()
     const { view, settings } = await mountConfigPage(fakeRemoteSettings())
     gotoSection(view.container, 'config.group.ttsDirector')
     const row = must(view.container.querySelector<HTMLElement>('[data-novel-cfg-row="ttsDirectorEnabled"]'), '章节导演行')
@@ -169,10 +236,36 @@ describe('插件页配置页', { timeout: SLOW_PAGE }, () => {
     fireEvent.click(box)
     expect(box.checked).toBe(true)
     expect(within(row).getByText('已开启')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    expect(screen.getByText('启用章节导演前，请先选择服务商与模型。')).toBeTruthy()
+    const save = screen.getByRole('button', { name: '保存' })
+    expect(save.hasAttribute('disabled'), '没选模型时保存必须禁用').toBe(true)
+    fireEvent.click(save)
+    expect(settings.mutateCalls, '禁用之外还要在写入前再判一次').toHaveLength(0)
+  })
+
+  it('选好服务商与模型后启用：一次 mutate 带齐三格', async () => {
+    stubModelCatalog()
+    const { view, settings } = await mountConfigPage(fakeRemoteSettings())
+    gotoSection(view.container, 'config.group.ttsDirector')
+
+    const provider = screen.getByLabelText<HTMLSelectElement>('模型服务商')
+    await waitFor(() => expect(within(provider).getAllByRole('option').length).toBeGreaterThan(1))
+    fireEvent.change(provider, { target: { value: 'deepseek' } })
+
+    const model = await screen.findByLabelText<HTMLSelectElement>('模型')
+    await waitFor(() => expect(within(model).getAllByRole('option').length).toBeGreaterThan(1))
+    fireEvent.change(model, { target: { value: 'deepseek-reasoner' } })
+    fireEvent.click(screen.getByLabelText('启用章节导演'))
+
+    const save = screen.getByRole('button', { name: '保存' })
+    expect(save.hasAttribute('disabled'), '三格齐后不该阻塞').toBe(false)
+    fireEvent.click(save)
     await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
     expect(settings.mutateCalls[0]?.ops).toEqual([
       { op: 'set', path: ['ttsDirectorEnabled'], value: true },
+      { op: 'set', path: ['ttsDirectorProvider'], value: 'deepseek' },
+      { op: 'set', path: ['ttsDirectorModel'], value: 'deepseek-reasoner' },
     ])
   })
 
@@ -593,9 +686,7 @@ describe('接入层读听书缺省', { timeout: SLOW_PAGE }, () => {
     }
     try {
       apply(ctx as never, partialSynced)
-      const reg = registration(h)
-      const props = (reg.options.inject as () => Record<string, unknown>)()
-      const view = render(createElement(reg.component as never, props))
+      const view = renderSettingsPanel(h)
       await waitFor(() => expect(screen.queryByText('加载中…')).toBeNull())
       expect(ttsPlayer.get()).toMatchObject({ engineId: BROWSER_TTS_ENGINE_ID, rate: 1.2 })
 
@@ -639,9 +730,7 @@ describe('接入层读听书缺省', { timeout: SLOW_PAGE }, () => {
     const dispose = fiberCleanupOf(ctx)
     try {
       apply(ctx as never)
-      const reg = registration(h)
-      const props = (reg.options.inject as () => Record<string, unknown>)()
-      const view = render(createElement(reg.component as never, props))
+      const view = renderSettingsPanel(h)
       await waitFor(() => expect(screen.queryByText('加载中…')).toBeNull())
 
       gotoSection(view.container, 'config.group.tts')
@@ -713,12 +802,13 @@ describe('配置页的导航 / 搜索 / 仅看已改', { timeout: SLOW_PAGE }, (
     const children = [...view.container.querySelectorAll('.novel-cfg-navitem.is-child')]
     expect(children.map((item) => item.getAttribute('data-novel-cfg-nav')))
       .toEqual(['config.group.ttsDirector', 'config.engines'])
-    // 听书页只有五个标量；章节导演的三格在它自己的页里
+    // 听书页只有五个标量；章节导演的五格在它自己的页里
     gotoSection(view.container, 'config.group.tts')
     expect(rowNames(view.container)).toHaveLength(5)
     gotoSection(view.container, 'config.group.ttsDirector')
     expect(rowNames(view.container)).toEqual([
-      'ttsDirectorEnabled', 'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments',
+      'ttsDirectorEnabled', 'ttsDirectorProvider', 'ttsDirectorModel',
+      'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments',
     ])
   })
 
@@ -777,9 +867,9 @@ describe('配置页的导航 / 搜索 / 仅看已改', { timeout: SLOW_PAGE }, (
     fireEvent.keyDown(box, { key: 'Enter' })
     await waitFor(() => expect(document.activeElement?.id).toBe('novel-config-ttsDirectorMaxFragments'))
     expect(scroll).toHaveBeenCalled()
-    // 搜索词撤下：落在章节导演那一页（三格）
+    // 搜索词撤下：落在章节导演那一页（五格）
     expect(box.value).toBe('')
-    expect(rowNames(view.container)).toHaveLength(3)
+    expect(rowNames(view.container)).toHaveLength(5)
     expect(must(view.container.querySelector('[data-novel-cfg-nav="config.group.ttsDirector"]'), '章节导演导航项')
       .getAttribute('aria-current')).toBe('true')
   })

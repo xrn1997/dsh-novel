@@ -21,6 +21,7 @@ describe('英文渲染：导航', () => {
     expect(within(group).getByRole('button', { name: 'Shelf' })).toBeTruthy()
     expect(within(group).getByRole('button', { name: 'Discover' })).toBeTruthy()
     expect(within(group).getByRole('button', { name: 'Sources' })).toBeTruthy()
+    expect(within(group).getByRole('button', { name: 'Settings' })).toBeTruthy()
   })
 
   it('无 CopyProvider 时回退中文（默认 t = zhTranslate）', () => {
@@ -30,6 +31,7 @@ describe('英文渲染：导航', () => {
     expect(within(group).getByRole('button', { name: '书架' })).toBeTruthy()
     expect(within(group).getByRole('button', { name: '书城' })).toBeTruthy()
     expect(within(group).getByRole('button', { name: '书源管理' })).toBeTruthy()
+    expect(within(group).getByRole('button', { name: '设置' })).toBeTruthy()
   })
 
   it('同一个 t 的字典切换：父级重渲后已挂载树跟着当前 locale 走', () => {

@@ -925,7 +925,7 @@ describe('ReaderView 图文接线（目录树 / 正文内链返回 / 注释面�
   })
 })
 
-describe('NovelView 顶部 tab 导航（书架|书城|书源管理 并列；不注册 settings.section，书源管理归属主界面）', () => {
+describe('NovelView 顶部 tab 导航（书架|书城|书源管理|设置 并列；不注册 settings.section，设置归属主界面）', () => {
   // routeStore 是模块级全局现场——本组每条测完复位 shelf，防止污染后续依赖默认路由的断言
   afterEach(() => { navigate({ name: 'shelf' }) })
 
@@ -948,6 +948,15 @@ describe('NovelView 顶部 tab 导航（书架|书城|书源管理 并列；不�
     // 回书架：首页内容回来
     fireEvent.click(tabs().getByRole('button', { name: '书架' }))
     await waitFor(() => expect(screen.getByPlaceholderText(/搜书名/)).toBeTruthy())
+  })
+
+  it('设置 tab：进入运行参数页；没有设置面时页内报不可用，tab 仍在', async () => {
+    render(createElement(NovelView))
+    const tabs = () => within(screen.getByRole('group', { name: '小说视图导航' }))
+    fireEvent.click(tabs().getByRole('button', { name: '设置' }))
+    await waitFor(() => expect(document.querySelector('[data-novel-view="settings"]')).not.toBeNull())
+    expect(screen.getByText('宿主没有提供设置服务，运行参数暂时不可改；其余功能不受影响。')).toBeTruthy()
+    expect(tabs().getByRole('button', { name: '设置' }).getAttribute('aria-pressed')).toBe('true')
   })
 })
 

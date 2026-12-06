@@ -37,7 +37,10 @@ import type { ListState } from './engine-rows.js'
 /** 通知行的存活时长：回执挂在列表上方，一条「已删除」不该陪到下一次操作。 */
 const NOTICE_TTL_MS = 6000
 
-export function EngineManager({ writable }: { writable: boolean }): ReactNode {
+export function EngineManager({ writable, showTitle = true }: {
+  writable: boolean
+  showTitle?: boolean
+}): ReactNode {
   const t = useCopy()
   // 就绪读数与最近一次失败分开存：刷新失败只加横幅，不清清单（见文件头口径③）。
   const [state, setState] = useState<ListState | null>(null)
@@ -138,7 +141,7 @@ export function EngineManager({ writable }: { writable: boolean }): ReactNode {
   return (
     <section className="novel-tts-engines" aria-label={t('tts.engines.title')}>
       <div className="novel-tts-engines-head">
-        <strong>{t('tts.engines.title')}</strong>
+        {showTitle ? <strong>{t('tts.engines.title')}</strong> : null}
         {state === null ? null : (
           <span className="novel-tts-engines-count">
             {plural(t, availableCount, 'tts.engines.count.one', 'tts.engines.count.other')}

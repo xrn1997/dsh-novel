@@ -54,7 +54,7 @@ const PAGE_ROWS: readonly (readonly [CopyKey, number])[] = [
   ['config.group.storage', 2],
   ['config.group.network', 1],
   ['config.group.tts', 5],
-  ['config.group.ttsDirector', 3],
+  ['config.group.ttsDirector', 5],
 ]
 
 interface Rect { left: number; right: number; top: number; bottom: number; width: number; height: number }
@@ -91,7 +91,7 @@ const probe = `(() => {
     return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height } }
   const maybe = (el) => el === null ? null : rect(el)
   const rows = [...document.querySelectorAll('.novel-cfg-row')].map((row) => {
-    const input = row.querySelector('input')
+    const input = row.querySelector('input, select')
     const meaning = row.querySelector('.novel-cfg-meaning')
     const presets = row.querySelector('.novel-cfg-presets')
     return {
@@ -148,7 +148,7 @@ function markupOf(options: MeasureOptions): string {
   )
 }
 
-describe.skipIf(!ENABLED)('浏览器几何：插件页「运行参数」的导航、字段行与保存条', () => {
+describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导航、字段行与保存条', () => {
   let browser: Browser
 
   beforeAll(async () => { browser = await launchBrowser() }, 90_000)
@@ -170,7 +170,7 @@ describe.skipIf(!ENABLED)('浏览器几何：插件页「运行参数」的导�
   const row = (r: Read, name: string): RowRead => must(r.rows.find((x) => x.name === name), `行「${name}」`)
 
   /**
-   * 保存条吸底的位置：宿主的插件详情页把页面底部留白做成滚动容器的 `padding-bottom`（48px），
+   * 保存条吸底的位置：滚动区可能把页面底部留白做成滚动容器的 `padding-bottom`（这里用 48px 模拟），
    * 卡片在里面滚。这一格量「吸住时条贴着谁」：滚动区内容盒底边（Chromium 系引擎按内容盒算，
    * 条下还会露出列表尾部）还是可视底边（`watchSavebarPin` 补掉内边距之后）。
    *
@@ -183,7 +183,7 @@ describe.skipIf(!ENABLED)('浏览器几何：插件页「运行参数」的导�
     await page.setContent(
       '<!doctype html><html><head><meta charset="utf-8"></head><style>'
       + 'html, body { height: 100%; margin: 0 }'
-      // 宿主插件详情页滚动区的形状：整页滚动，底部 48px 内边距
+      // 带底部内边距的滚动区形状：整页滚动，底部 48px 内边距
       + '.host-scroll { height: 100%; overflow-y: auto; box-sizing: border-box; padding: 0 48px 48px }'
       + '.before { height: 900px } .after { height: 600px }'
       + `</style></head><body><div class="host-scroll"><div class="before"></div>${markupOf({})}`
@@ -312,9 +312,9 @@ describe.skipIf(!ENABLED)('浏览器几何：插件页「运行参数」的导�
     }
   })
 
-  it('章节导演自成一页：三格齐、开关无框、标签完整', async () => {
+  it('章节导演自成一页：五格齐、开关无框、标签完整', async () => {
     const open = await measure(1000, { section: 'config.group.ttsDirector' })
-    expect(open.rows.length, '这一页只放三格').toBe(3)
+    expect(open.rows.length, '这一页只放五格').toBe(5)
 
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
     await page.setContent(
@@ -401,5 +401,145 @@ describe.skipIf(!ENABLED)('浏览器几何：插件页「运行参数」的导�
     expect(['none', 'matrix(1, 0, 0, 1, 0, 0)'], '关闭态滑块不位移').toContain(off.transform)
     expect(on.transform, '开启态滑块必须位移——data-checked 与 aria-checked 任何一边丢了都会退回关闭态').not.toBe(off.transform)
     expect(on.background, '开启态轨道必须换成成功色').not.toBe(off.background)
+  })
+
+  it('主面板满高双栏工作台：短分区底边保存条仍锚定底部，且超宽屏右栏正文限宽 ≤860px', async () => {
+    const markup = renderToStaticMarkup(
+      <div data-novel data-novel-root data-novel-scope className="novel-root" style={{ height: '900px' }}>
+        <div data-novel-main className="novel-main">
+          <div className="novel-view" data-novel-view="settings">
+            <NovelConfigPageView
+              t={zhTranslate}
+              writable
+              fields={fields}
+              dirty={false}
+              invalid={false}
+              saving={false}
+              failure={null}
+              initialSection={'config.group.network'}
+              {...actions}
+            />
+          </div>
+        </div>
+      </div>,
+    )
+    const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
+    await page.setContent(
+      '<!doctype html><html><head><meta charset="utf-8"><style>html,body{height:100%;margin:0}</style></head>'
+      + `<body>${markup}</body></html>`,
+    )
+    const layout = await page.evaluate(() => {
+      const rect = (el: Element | null) => {
+        if (el === null) return null
+        const b = el.getBoundingClientRect()
+        return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height }
+      }
+      const root = rect(document.querySelector('.novel-root'))
+      const card = rect(document.querySelector('.novel-cfg-card'))
+      const savebar = rect(document.querySelector('.novel-cfg-savebar'))
+      const group = rect(document.querySelector('.novel-cfg-group'))
+      const nav = rect(document.querySelector('.novel-cfg-nav'))
+      const main = rect(document.querySelector('.novel-cfg-main'))
+      return { root, card, savebar, group, nav, main }
+    })
+    await page.context().close()
+
+    const root = must(layout.root, 'root')
+    const card = must(layout.card, 'card')
+    const savebar = must(layout.savebar, 'savebar')
+    const group = must(layout.group, 'group')
+    const nav = must(layout.nav, 'nav')
+    const main = must(layout.main, 'main')
+
+    // 即使只有 1 项「网络」配置，卡片仍撑满主面板剩余高度，保存条贴在视口底部而非悬在半空
+    expect(card.height, '卡片应撑满主面板高度').toBeGreaterThan(750)
+    expect(savebar.bottom, '保存条应锚定在卡片底边附近').toBeGreaterThan(root.bottom - 32)
+    expect(Math.abs(savebar.bottom - card.bottom), '保存条与卡片底边对齐').toBeLessThanOrEqual(2)
+    expect(Math.abs(nav.height - main.height), '左右两栏等高撑满').toBeLessThanOrEqual(2)
+    expect(group.width, '超宽屏下右栏正文应限宽 ≤860px，避免标签与控件之间拉出大空沟').toBeLessThanOrEqual(860.5)
+  })
+
+  it('深浅主题自适应：两层平铺（无凸起右栏）、激活态与回读跟 business 蓝、select option 不透明且随主题切换', async () => {
+    async function themeProbe(mode: 'light' | 'dark') {
+      const vars = mode === 'light'
+        ? `
+          --dsw-alias-bg-base: #ffffff;
+          --dsw-alias-bg-layer-1: #ffffff;
+          --dsw-alias-bg-layer-2: #f7f8fa;
+          --dsw-alias-bg-layer-3: #eef0f4;
+          --dsw-specific-sidebar-fill: #f0f2f5;
+          --dsw-alias-label-primary: #111827;
+          --dsw-alias-brand-primary: #111827;
+          --dsw-alias-label-primary-bluish: #111827;
+          --dsw-alias-state-business-primary: #2f6feb;
+          --dsw-alias-state-business-tertiary: rgba(47, 111, 235, 0.12);
+        `
+        : `
+          --dsw-alias-bg-base: #18181b;
+          --dsw-alias-bg-layer-1: #18181b;
+          --dsw-alias-bg-layer-2: #222226;
+          --dsw-alias-bg-layer-3: #2b2b30;
+          --dsw-specific-sidebar-fill: #1c1c20;
+          --dsw-alias-label-primary: #f9fafb;
+          --dsw-alias-brand-primary: #f9fafb;
+          --dsw-alias-label-primary-bluish: #f9fafb;
+          --dsw-alias-state-business-primary: #7aaaff;
+          --dsw-alias-state-business-tertiary: rgba(122, 170, 255, 0.16);
+        `
+      const page = await (await browser.newContext({ viewport: { width: 1200, height: 800 } })).newPage()
+      await page.setContent(
+        `<!doctype html><html><head><meta charset="utf-8"><style>body{${vars}}</style></head><body>`
+        + markupOf({ section: 'config.group.ttsDirector' })
+        + markupOf({ section: 'config.group.storage' })
+        + '</body></html>',
+      )
+      const out = await page.evaluate(() => {
+        const navOn = document.querySelector('.novel-cfg-navitem.on')
+        const nav = document.querySelector('.novel-cfg-nav')
+        const main = document.querySelector('.novel-cfg-main')
+        const field = document.querySelector('.novel-cfg-field:not(.is-bool)')
+        const savebar = document.querySelector('.novel-cfg-savebar')
+        const readHint = document.querySelector('.novel-cfg-hint')
+        const option = document.querySelector('.novel-cfg-select option')
+        return {
+          navOnColor: navOn ? getComputedStyle(navOn).color : '',
+          navBg: nav ? getComputedStyle(nav).backgroundColor : '',
+          mainBg: main ? getComputedStyle(main).backgroundColor : '',
+          fieldBg: field ? getComputedStyle(field).backgroundColor : '',
+          savebarBg: savebar ? getComputedStyle(savebar).backgroundColor : '',
+          hintColor: readHint ? getComputedStyle(readHint).color : '',
+          optionBg: option ? getComputedStyle(option).backgroundColor : '',
+          optionColor: option ? getComputedStyle(option).color : '',
+        }
+      })
+      await page.context().close()
+      return out
+    }
+
+    const light = await themeProbe('light')
+    const dark = await themeProbe('dark')
+
+    // 即使宿主 brand-primary 在深浅模式下是黑白反色，激活导航与回读仍稳健取到自适应 business 蓝
+    expect(light.navOnColor).toBe('rgb(47, 111, 235)')
+    expect(light.hintColor).toBe('rgb(47, 111, 235)')
+    expect(dark.navOnColor).toBe('rgb(122, 170, 255)')
+    expect(dark.hintColor).toBe('rgb(122, 170, 255)')
+
+    // 极简两层平铺：左右栏与保存条落回透明/宿主底色（无凸起右栏），仅输入控件轻抬一层到 layer-2
+    expect(light.navBg).toBe('rgba(0, 0, 0, 0)')
+    expect(light.mainBg).toBe('rgba(0, 0, 0, 0)')
+    expect(light.savebarBg).toBe('rgb(255, 255, 255)')
+    expect(light.fieldBg).toBe('rgb(247, 248, 250)')
+
+    expect(dark.navBg).toBe('rgba(0, 0, 0, 0)')
+    expect(dark.mainBg).toBe('rgba(0, 0, 0, 0)')
+    expect(dark.savebarBg).toBe('rgb(24, 24, 27)')
+    expect(dark.fieldBg).toBe('rgb(34, 34, 38)')
+
+    // 原生 select option 在深浅主题下均保持不透明层板底色与高对比文字色
+    expect(light.optionBg).toBe('rgb(247, 248, 250)')
+    expect(light.optionColor).toBe('rgb(17, 24, 39)')
+    expect(dark.optionBg).toBe('rgb(34, 34, 38)')
+    expect(dark.optionColor).toBe('rgb(249, 250, 251)')
   })
 })

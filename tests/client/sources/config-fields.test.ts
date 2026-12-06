@@ -41,14 +41,14 @@ describe('volatile 字段的文案与分区交叉校验', () => {
     expect(last.titleKey).toBe('config.group.tts')
     expect([...last.names]).toEqual([
       'ttsDefaultEngine', 'ttsDefaultRate', 'ttsDefaultVolume', 'ttsCacheMaxBytes', 'ttsPrefetchParagraphs',
-      'ttsDirectorEnabled', 'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments',
+      'ttsDirectorEnabled', 'ttsDirectorProvider', 'ttsDirectorModel', 'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments',
     ])
     expect((SETTINGS_ZH as Record<string, string>)[last.titleKey]).toBe('听书')
 
     const sub = must(last.subgroups?.[0], '章节导演子块')
     expect(sub.titleKey).toBe('config.group.ttsDirector')
     expect([...sub.names]).toEqual([
-      'ttsDirectorEnabled', 'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments',
+      'ttsDirectorEnabled', 'ttsDirectorProvider', 'ttsDirectorModel', 'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments',
     ])
     expect((SETTINGS_ZH as Record<string, string>)[sub.titleKey]).toBe('章节导演')
     expect((SETTINGS_EN as Record<string, string>)[sub.titleKey]).toBe('Chapter director')
@@ -56,30 +56,48 @@ describe('volatile 字段的文案与分区交叉校验', () => {
 })
 
 describe('章节导演配置：默认关闭、活值桶与隐私提示', () => {
-  it('三个字段都在表里且缺省值与值域符合契约', () => {
+  it('五个字段都在表里且缺省值与值域符合契约', () => {
     expect(CONFIG_FIELDS.ttsDirectorEnabled.default).toBe(false)
     expect(CONFIG_FIELDS.ttsDirectorEnabled.volatile).toBe(true)
+    expect(CONFIG_FIELDS.ttsDirectorProvider.default).toBeUndefined()
+    expect(CONFIG_FIELDS.ttsDirectorProvider.volatile).toBe(true)
+    expect(CONFIG_FIELDS.ttsDirectorModel.default).toBeUndefined()
+    expect(CONFIG_FIELDS.ttsDirectorModel.volatile).toBe(true)
     expect(CONFIG_FIELDS.ttsDirectorTimeoutMs.default).toBe(8000)
     expect(CONFIG_FIELDS.ttsDirectorTimeoutMs.volatile).toBe(true)
     expect(CONFIG_FIELDS.ttsDirectorMaxFragments.default).toBe(40)
     expect(CONFIG_FIELDS.ttsDirectorMaxFragments.volatile).toBe(true)
   })
 
-  it('三格都归 service-live：每次开章读活值', () => {
+  it('五格都归 service-live：每次开章读活值', () => {
     expect(VOLATILE_CONSUMERS.ttsDirectorEnabled).toBe('service-live')
+    expect(VOLATILE_CONSUMERS.ttsDirectorProvider).toBe('service-live')
+    expect(VOLATILE_CONSUMERS.ttsDirectorModel).toBe('service-live')
     expect(VOLATILE_CONSUMERS.ttsDirectorTimeoutMs).toBe('service-live')
     expect(VOLATILE_CONSUMERS.ttsDirectorMaxFragments).toBe('service-live')
   })
 
-  it('中英文隐私提示都写明默认关闭与只送当前章低置信度上下文', () => {
+  it('中英文隐私提示都写明默认关闭、送压缩剧本而非整章，且 AI 整理共用片段上限', () => {
     for (const dict of [SETTINGS_ZH, SETTINGS_EN] as ReadonlyArray<Record<string, string>>) {
       const meaning = dict['config.field.ttsDirectorEnabled.meaning'] ?? ''
       expect(meaning).not.toBe('')
       expect(meaning).toMatch(/默认关闭|Off by default/u)
-      expect(meaning).toMatch(/低置信度|low-confidence/iu)
+      expect(meaning).toMatch(/压缩剧本|compressed script/iu)
+      expect(meaning).toMatch(/全部对白|all dialogue/iu)
+      expect(meaning).toMatch(/邻近旁白|adjacent narration/iu)
+      expect(meaning).toMatch(/不会外送整章全文|full chapter is never sent/iu)
       expect(meaning).toMatch(/宿主模型|host model/iu)
+      expect(dict['config.field.ttsDirectorMaxFragments.meaning'] ?? '').toMatch(/AI 整理|AI organize/iu)
     }
     expect(SETTINGS_ZH['config.field.ttsDirectorEnabled.label']).toBe('启用章节导演')
     expect(SETTINGS_EN['config.field.ttsDirectorEnabled.label']).toBe('Enable chapter director')
+  })
+
+  it('启用后不选模型不能保存的文案在两种语言里都点明后果', () => {
+    for (const dict of [SETTINGS_ZH, SETTINGS_EN] as ReadonlyArray<Record<string, string>>) {
+      expect(dict['config.saveBlocked.directorModel'] ?? '').toMatch(/启用|enabl/iu)
+      expect(dict['config.model.providerFirst'] ?? '').not.toBe('')
+      expect(dict['config.model.unavailable'] ?? '').not.toBe('')
+    }
   })
 })
