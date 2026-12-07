@@ -146,7 +146,7 @@ describe('NovelView smoke（renderToString 不炸——数据获取在 effect，
     routeStore.set({ route: { name: 'reader', sourceId: 's', bookKey: 'k', title: 'T' } })
     expect(renderToString(createElement(NovelView))).toContain('data-novel-style')   // 样式层确实随视图注入
   })
-  it('没有独立的 tab 栏（导航只有顶部三 tab）', () => {
+  it('没有独立的 tab 栏（导航只有顶部四 tab）', () => {
     routeStore.set({ route: { name: 'shelf' } })
     const html = renderToString(createElement(NovelView))
     expect(html).not.toContain('data-novel="tabbar"')
