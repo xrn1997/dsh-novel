@@ -1,4 +1,4 @@
-import type { CSSProperties, MutableRefObject, ReactNode } from 'react'
+import type { CSSProperties, ReactNode, RefObject } from 'react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useCopy } from '../../copy/index.js'
 import type { Translate } from '../../copy/index.js'
@@ -17,6 +17,7 @@ import {
 } from '../stream.js'
 import type { MoyuFormattedParagraph, MoyuTurnBlock, VisibleMoyuBlock } from '../stream.js'
 import { MoyuClock } from '../clock.js'
+import { popupNavOf } from '../popup-nav.js'
 import type { ReadingPosition } from '../../reader/reading-probe.js'
 import {
   averageChapterCharsOf, bookCharsOf, bookProgressOf, chapterFractionForView, errorCodeOf, estimateRevealSecondsOf,
@@ -184,7 +185,7 @@ export interface MoyuStageProps {
   /** 阅读位置量法的出口（与翻页模式的 `BookStage.probeParagraphRef` 同一形态）：舞台把
    *  「此刻在哪一章哪一段」写进来，阅读器在同一个探针槽里注册——三种阅读方式都由阅读器回答
    *  「你在哪」，播放层不按模式分支。 */
-  probePositionRef?: MutableRefObject<(() => ReadingPosition | null) | null>
+  probePositionRef?: RefObject<(() => ReadingPosition | null) | null>
   /** 跟读让位状态的窄口（见 `MoyuFollowPort`）：舞台不自己存「用户接管过没有」。 */
   follow: MoyuFollowPort
 }
@@ -1341,7 +1342,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
   const workspace = useStore(moyuWorkspaceStore)
   useEffect(() => {
     // 端口是 apply 时点的快照，宿主客户端服务常在其后才注册：进舞台先重取一次
-    // （此后端口对象换代，下面的工作区订阅与三份发射目录随 `hostPort` 依赖跟进）。
+    // （此后端口对象换代，下面的工作区订阅与发射目录随 `hostPort` 依赖跟进）。
     refreshMoyuHostPort()
   }, [])
   useEffect(() => {
@@ -1940,6 +1941,8 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
       return null
     }
   }, [hostPort, draftActx])
+  /** 弹窗显示行 / 高亮 / 选中归本地（`ADR-0165`），与弹窗菜单共用同一份导航。 */
+  const popupNav = useMemo(() => popupNavOf(popupController), [popupController])
   hasComposerOverlayRef.current = () =>
     commandController?.menu.getSnapshot().open === true || popupController?.state.getSnapshot().open === true
   dismissComposerOverlaysRef.current = () => {
@@ -3307,21 +3310,23 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
                       if (activePopup !== null) {
                         if (event.key === 'ArrowDown') {
                           event.preventDefault()
-                          activePopup.move(1)
+                          popupNav.move(1)
                           return
                         }
                         if (event.key === 'ArrowUp') {
                           event.preventDefault()
-                          activePopup.move(-1)
+                          popupNav.move(-1)
                           return
                         }
                         if (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey)) {
                           event.preventDefault()
-                          void activePopup.select(activePopup.state.getSnapshot().active).then(() => {
+                          // 宿主 settle 成功会写回 CLOSED（`command` 也清空）：命令必须在收口前取。
+                          const settledCommand = activePopup.state.getSnapshot().command
+                          void popupNav.pick().then(() => {
                             const st = activePopup.state.getSnapshot()
                             if (!st.open) {
-                              if (st.command === 'model') setModelChoice(null)
-                              if (st.command === 'permission') setPermissionChoice(null)
+                              if (settledCommand === 'model') setModelChoice(null)
+                              if (settledCommand === 'permission') setPermissionChoice(null)
                             }
                           })
                           return

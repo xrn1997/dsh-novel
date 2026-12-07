@@ -1,7 +1,7 @@
 /**
  * 摸鱼会话草稿的三项宿主新会话参数（Agent 预设 / 访问模式 / 模型）：宿主公开目录
- * （`remote.agentPresets` / `remote.permissionPresets` / `remote.session`）的防御式读取、
- * 形状解析与显示名解析的唯一住处。
+ * （`remote.agentPresets` / `remote.permissionPresets` / `remote.models` / `remote.session`；旧宿主的模型目录
+ * 仍在会话域的 `remote.session.modelCatalog`）的防御式读取、形状解析与显示名解析的唯一住处。
  *
  * 三份目录都按可缺席处理（旧代宿主 / 受限 Peer）：面缺席或读失败＝该控件隐藏；
  * 形状认不出也只降级这一格，不猜、不炸面板（与工作区枚举面同一口径）。发射时的
@@ -97,7 +97,8 @@ export function parsePermissionCatalog(value: unknown): MoyuPermissionCatalog | 
   return { options, defaultPreset: root.defaultPreset }
 }
 
-/** `remote.session.modelCatalog` 的值：`{ default: {provider, model}, groups: [{ id, name, models }] }`。 */
+/** 模型目录的值：`{ default: {provider, model}, groups: [{ id, name, models }] }`
+ *  （新宿主取自 `remote.models.catalog`，旧宿主取自 `remote.session.modelCatalog`；模型选择仍归 `remote.session`）。 */
 export function parseModelCatalog(value: unknown): MoyuModelCatalog | null {
   const root = recordOf(value)
   if (root === null || !Array.isArray(root.groups)) return null
@@ -158,10 +159,14 @@ async function readFace<T>(
 export async function loadMoyuLaunchCatalog(port: MoyuHostPort): Promise<MoyuLaunchCatalog> {
   const agentPresets = port.agentPresets
   const permissionPresets = port.permissionPresets
-  const sessionRemote = port.sessionRemote
+  const modelsRemote = port.modelsRemote
+  const legacyCatalog = port.sessionRemote?.modelCatalog?.bind(port.sessionRemote)
   const presetsCall = agentPresets === undefined ? undefined : () => agentPresets.list()
   const permissionsCall = permissionPresets === undefined ? undefined : () => permissionPresets.catalog()
-  const modelsCall = sessionRemote === undefined ? undefined : () => sessionRemote.modelCatalog()
+  // 目录的家随宿主代际：新宿主在 `remote.models`，旧宿主仍在会话域；两者取到一份即可。
+  const modelsCall = modelsRemote !== undefined
+    ? () => modelsRemote.catalog()
+    : legacyCatalog === undefined ? undefined : () => legacyCatalog()
   const [presets, permissions, models] = await Promise.all([
     readFace(presetsCall, parsePresetRoster),
     readFace(permissionsCall, parsePermissionCatalog),

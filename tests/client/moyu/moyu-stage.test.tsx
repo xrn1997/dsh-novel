@@ -2175,7 +2175,6 @@ describe('MoyuStage 工作区会话草稿', () => {
       options: [{ id: 'host-model', label: 'Host Model' }],
       search: '',
       searchLabels: null,
-      searchMode: 'substring',
       active: 0,
       submitting: false,
       confirming: null,
@@ -2184,6 +2183,33 @@ describe('MoyuStage 工作区会话草稿', () => {
     })
     fireEvent.click(await screen.findByRole('button', { name: /Host Model/ }))
     await waitFor(() => expect(screen.getByRole('button', { name: '当前模型：DeepSeek V4，推理等级 高' })).toBeTruthy())
+  })
+
+  it('宿主命令 popup：输入框 ↑↓ 走本地显示行，回车把 baseIndex 交给宿主', async () => {
+    const { host } = setupLaunchHost()
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+    host.commandUi.seedPopup({
+      open: true,
+      command: 'model',
+      status: 'ready',
+      options: [{ id: 'a', label: 'Alpha' }, { id: 'b', label: 'Beta' }],
+      search: '',
+      searchLabels: null,
+      active: 0,
+      submitting: false,
+      confirming: null,
+      acknowledged: false,
+      error: null,
+    })
+    // 等 popup 真正渲染并跑完复位/播种 effect，再按键盘（否则第一次按键会被迟到的复位吞掉）。
+    await waitFor(() => expect(document.querySelector('.novel-moyu-popup-surface')).toBeTruthy())
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox')
+    box.focus()
+    fireEvent.keyDown(box, { key: 'ArrowDown' })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(host.commandUi.selectCalls).toEqual([1]))
   })
 
   it('模型菜单带推理等级：二层下钻选「低」后 chip 显示强度，发射带 reasoningEffort', async () => {

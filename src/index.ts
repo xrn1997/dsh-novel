@@ -17,7 +17,8 @@ import { normalizeSpeechSynthesis } from './services/tts/tts-cordis.js'
 import { NOVEL_API_PREFIX, type DirectorModelCatalog } from './shared/wire.js'
 import { installExposure } from './tools/exposure.js'
 import type { InstalledExposure } from './tools/exposure.js'
-import { registerTools, type ToolWhen } from './tools/tools.js'
+import { installAgentToolSurface, type AgentSurfaceHost, type AgentToolSurface } from './tools/agent-surface.js'
+import { buildTools, type ToolWhen } from './tools/tools.js'
 
 // 配置口径全住 config.js；入口只 re-export 门面符号，cordis 装载期仍从这里取 `Config`（tests/packaging-build.test.ts 钉 dts）。
 export { Config, type NovelConfig, type ResolvedConfig } from './config.js'
@@ -44,7 +45,12 @@ interface WebServerLike {
     handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
   }): () => void
 }
-interface ToolsRuntimeLike { register(tool: unknown, options?: { when?: ToolWhen }): () => void }
+/** 工具注册面：`register` 是各代宿主都有的口；`include` 是分面包含口
+ *  （有它就走 `AgentToolRegistry` 路径，见 `tools/agent-surface.ts`）。 */
+interface ToolsRuntimeLike {
+  register(tool: unknown, options?: { when?: ToolWhen }): () => void
+  include?(registry: object): () => void
+}
 interface JobsRuntimeLike extends JobHost {
   /** 准入闸：`start` 要求有已挂载 controller 服务该 owner；非 scoped 上下文挂的 controller 进 global layer，
    *  对所有 owner 有效——所以这句必须由我们挂。 */
@@ -129,13 +135,25 @@ function identityVerdict(connection: ConnectionLike | undefined, req: IncomingMe
   return 'unavailable'
 }
 
-/** 可选服务的每次用时重查（同听书引擎面）：`connection` 可能晚于本插件挂载，也可能中途卸装。 */
-function connectionOf(ctx: Context): ConnectionLike | undefined {
+/** 裸读 `connection`（无注入门禁）：旧宿主 / 没挂认证服务的组合走这条。 */
+function bareConnectionOf(ctx: Context): ConnectionLike | undefined {
   const read = (ctx as unknown as { get?: (name: string) => unknown }).get
   if (typeof read !== 'function') return undefined
   const service = read.call(ctx, 'connection')
   if (typeof service !== 'object' || service === null) return undefined
   return typeof (service as { admit?: unknown }).admit === 'function' ? service as ConnectionLike : undefined
+}
+
+/**
+ * 准入面句柄的读取口（`ADR-0103`、`ADR-0164`）：**优先**用注入了 `connection` / `connection.authentication` 的子作用域
+ * 取到的那一份（`injected`）。原因不是省事：宿主把 `connection` 的关联服务 `connection.authentication`
+ * 挡在注入门禁后——在没注入这两个名字的上下文里调解 `admit`，宿主实现内部读 `this.authentication` 会抛
+ * 「cannot get property "connection.authentication" without inject」，身份门于是整面 503。
+ * 注入面缺席（老宿主没有这层门禁，或组合里没挂认证服务）时退回裸读；每次用时重查，服务晚到 / 中途卸装
+ * 都跟着变。
+ */
+function connectionOf(ctx: Context, injected: ConnectionLike | null): ConnectionLike | undefined {
+  return injected ?? bareConnectionOf(ctx)
 }
 
 /**
@@ -197,7 +215,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
   ctx.effect(() => () => { setLogSink(console) }, 'dsh-novel: log sink')
 
   // volatile 热更只留痕、不重建（消费方用时读当前值）；代理需重算一次，因为 fallback 启动期只取一次；
-  // AI 工具暴露档还要重估 skill 的在场（工具判据本就逐 step 读活值，不重挂工具）。
+  // AI 工具暴露档还要重估 skill 的在场（判据读活值，投递面按变化重算可见集，不重挂工具）。
   // 日志过 redactProxyUrl：地址可能带 userinfo 密码。
   let proxyFor: (() => string | null) | null = null
   // 载荷照 unknown 收：事件面形状不由本仓钉死，按窄镜像硬吃会把观测变成运行期 throw。
@@ -216,6 +234,17 @@ export function apply(ctx: Context, config?: NovelConfig): void {
     })
     return () => { off() }
   }, 'dsh-novel: volatile config log')
+
+  // 准入面句柄（`ADR-0103`、`ADR-0164`）：宿主把 `connection` 的关联服务 `connection.authentication` 挡在注入门禁后，
+  // 裸读拿到的 `admit` 一调就抛「cannot get property ... without inject」（理由见 `connectionOf`）。
+  // 这里按名可选注入两名并在子作用域里取句柄：依赖缺席只挂起、等它出现；卸装 / 换实例时整块卸载重跑。
+  let injectedConnection: ConnectionLike | null = null
+  ctx.inject(['connection', 'connection.authentication'], (scope) => {
+    const connection = bareConnectionOf(scope)
+    if (connection === undefined) return
+    injectedConnection = connection
+    scope.effect(() => () => { injectedConnection = null }, 'dsh-novel: connection admission')
+  })
 
   // 守卫放到宿主成员同步调用与 volatile 监听装好之后：apply 同步抛错时还没有 effect 可复位 applied，重试会被挡死。
   applied = true
@@ -321,7 +350,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
       // README 承诺的 curl 与健康检查在任何宿主线上都保持同一结果；来源判据仍归 createApiHandler 的 fence。
       auth: 'anonymous',
       handler: async (req: IncomingMessage, res: ServerResponse) => {
-        const verdict = identityVerdict(connectionOf(ctx), req)
+        const verdict = identityVerdict(connectionOf(ctx, injectedConnection), req)
         if (verdict !== 'allow') {
           res.setHeader('cache-control', 'no-store')
           writeError(res, verdict === 'deny'
@@ -336,10 +365,39 @@ export function apply(ctx: Context, config?: NovelConfig): void {
 
   // 暴露面与工具一起在 ready 后装（skill 与六个工具同一批进入会话）。可选的 `skills` 服务交给
   // `ctx.inject` 的公开生命周期：晚挂 / 卸装 / 换实例时回调自己卸载重跑，不在这里读服务；判据
-  // 逐 step 读活值档位，配置页热切不用重挂（ADR-0144）。
+  // 读活值档位，配置页热切不用重挂（ADR-0144）。
+  // 投递路径按宿主代际二选一（`tools/agent-surface.ts`）：新宿主逐 agent 集合、旧宿主逐 step 判据；
+  // 两条都用 `exposure.visible` 这一份答案。打标 / 档位变化经第四个实参（`onChange`）回到投递面重算。
   afterReady(ready, (r) => {
-    const exposure = installExposure(ctx, () => resolved.agentTools, (...a) => log.warn(...a))
+    let surface: AgentToolSurface | null = null
+    const exposure = installExposure(
+      ctx,
+      () => resolved.agentTools,
+      (...a) => log.warn(...a),
+      (change) => surface?.reapply(change),
+    )
     exposureRef = exposure
-    return registerTools({ tools: c.tools }, r.service, exposure.when)
+    let cancelled = false
+    const host: AgentSurfaceHost = {
+      tools: c.tools,
+      // `ctx.get` 的返回面由宿主按名决定（cordis 标成 any）：窄口按 unknown 收，不把 any 带出这一格。
+      get: (name) => ctx.get(name) as unknown,
+      on: (event, listener) => (ctx as unknown as {
+        on(event: 'agent/created', listener: (payload: unknown) => void): () => unknown
+      }).on(event, listener),
+    }
+    void installAgentToolSurface(host, buildTools(r.service), exposure, undefined, (...a) => log.warn(...a))
+      .then((installed) => {
+        // 卸载与安装赛跑：先卸载就把刚装好的当场收掉，不留幽灵注册。
+        if (cancelled) { installed.dispose(); return }
+        surface = installed
+      })
+      .catch((e: unknown) => { log.error('agent tool surface registration failed:', e) })
+    return () => {
+      cancelled = true
+      surface?.dispose()
+      surface = null
+      exposureRef = null
+    }
   }, 'dsh-novel: agent tools')
 }

@@ -1,4 +1,4 @@
-import type { CSSProperties, MutableRefObject, ReactNode } from 'react'
+import type { CSSProperties, ReactNode, RefObject } from 'react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { LOCAL_SOURCE_ID, bodies, paramOps, queries } from '../../../shared/wire.js'
 import { describeError } from '../../app/api.js'
@@ -58,7 +58,7 @@ const ChapterShell = memo(function ChapterShell(props: {
   name: string
   bookKey: string
   onNavigate: (target: ReadingTarget, role: LinkRole) => void
-  chapterRefs: MutableRefObject<Array<HTMLDivElement | null>>
+  chapterRefs: RefObject<Array<HTMLDivElement | null>>
   listenParagraph: number | null
 }): ReactNode {
   const { index, content, name, bookKey, onNavigate, chapterRefs, listenParagraph } = props

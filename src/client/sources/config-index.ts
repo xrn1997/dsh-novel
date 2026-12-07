@@ -40,8 +40,10 @@ interface IndexState {
 }
 
 export interface ConfigIndexBinding {
-  cardRef: RefObject<HTMLDivElement>
-  filterRef: RefObject<HTMLInputElement>
+  /** React 19 的 `useRef<T | null>(null)` 交回 `RefObject<T | null>`：按实情声明，
+   *  再交给 DOM `ref`（它接受可空 ref）由视图侧直接消费。 */
+  cardRef: RefObject<HTMLDivElement | null>
+  filterRef: RefObject<HTMLInputElement | null>
   query: string
   q: string
   /** 搜索词非空 = 右侧跨页列命中项，导航只报命中数。 */

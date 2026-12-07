@@ -3,7 +3,7 @@
 [![CI](https://github.com/xrn1997/dsh-novel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xrn1997/dsh-novel/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/@xrn1997/dsh-novel.svg)](https://www.npmjs.com/package/@xrn1997/dsh-novel)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Tested with DSH 0.1.7-rc.1 … 0.2.2-rc.5](https://img.shields.io/badge/DSH-0.1.7--rc.1%20%E2%80%A6%200.2.2--rc.5-brightgreen)](#安装)
+[![Tested with DSH 0.1.7-rc.1 … 0.2.3-alpha.4](https://img.shields.io/badge/DSH-0.1.7--rc.1%20%E2%80%A6%200.2.3--alpha.4-brightgreen)](#安装)
 
 **在 DeepSeek Harness（DSH）里读网络小说。** 导入 [legado](https://github.com/gedoor/legado) 书源，聚合搜索或按分类逛书城，把书加入书架，连续滚动或翻页阅读，也能让它念给你听。它还有本地 TXT / EPUB、中英界面和六个 `dshnovel_` AI 助手工具——找书、读章、管源都可以在对话里完成。
 
@@ -120,7 +120,7 @@ dsh plugin --profile <profile> add @xrn1997/dsh-novel
 dsh plugin --profile <profile> remove @xrn1997/dsh-novel
 ```
 
-**宿主兼容声明分两层**：安装许可由 `package.json` 的 `peerDependencies` 决定——宿主 `dsh plugin add` 会拿运行中的宿主版本逐个比对插件的 `@deepseek-ai/dsh*` peer 区间，不满足即 `installation rejected`。实测记录写在 `dsh.compatibility.dshReleases`，只列真跑过的宿主版本：**DSH 0.1.7-rc.1、0.1.7-rc.2、0.2.0-rc.2、0.2.1-rc.1、0.2.1-rc.2、0.2.1-rc.3、0.2.1-rc.5、0.2.2-rc.1、0.2.2-rc.3、0.2.2-rc.5**（这一行是给人看的记录，文档门会核对它与 `package.json` 一致；安装许可与实测名单两层的关系见 `ADR-0020`）。宿主发版与 peer 区间的维护流程、发布冷却闸见 [docs/development.md](docs/development.md#宿主兼容与实测名单)。
+**宿主兼容声明分两层**：安装许可由 `package.json` 的 `peerDependencies` 决定——宿主 `dsh plugin add` 会拿运行中的宿主版本逐个比对插件的 `@deepseek-ai/dsh*` peer 区间，不满足即 `installation rejected`。实测记录写在 `dsh.compatibility.dshReleases`，只列真跑过的宿主版本：**DSH 0.1.7-rc.1、0.1.7-rc.2、0.2.0-rc.2、0.2.1-rc.1、0.2.1-rc.2、0.2.1-rc.3、0.2.1-rc.5、0.2.2-rc.1、0.2.2-rc.3、0.2.2-rc.5、0.2.3-alpha.4**（这一行是给人看的记录，文档门会核对它与 `package.json` 一致；安装许可与实测名单两层的关系见 `ADR-0020`）。宿主发版与 peer 区间的维护流程、发布冷却闸见 [docs/development.md](docs/development.md#宿主兼容与实测名单)。
 
 ## 首次使用
 
@@ -143,7 +143,7 @@ dsh plugin --profile <profile> remove @xrn1997/dsh-novel
 
 六个工具与 UI、探针共用同一个 service 层，不存在第二套实现。工具名全部锁 `dshnovel_` 前缀；命名硬边界的成因见 `ADR-0020`，规则与名字集合的钉法见根 `AGENTS.md`。
 
-常驻与否由配置 `agentTools` 决定（见[配置](#配置)；小说面板「设置」tab 的「运行参数」里可改，保存即生效）。缺省 `on-demand`：六个工具不进工具表，模型在需要读书时加载内嵌 skill `novel-reading`，**下一步**起才出现（多一跳）；你也可以在输入框直接打 `/novel-reading` 预载正文，但它注入的是本步的消息、而本步工具表已定，六个工具从**下一条消息**起可用——日常最省事的方式仍是直接说需求，让模型自己调 `skill`。恢复或 fork 的会话，只要上一份请求的 header 已声明这些工具（native 路线会保留声明）就继续可见，不必重新加载；否则要再加载一次 skill——PTC 路线的 header 只记 `run_code`，恢复后需要重新加载。`always`：六个工具随每次请求常驻（更费上下文）。`off`：判据恒 false，任何请求都不声明、不可调用。这三档都靠宿主的逐 step 工具判据兑现；不支持该判据的旧宿主会忽略它，三档都按常驻落（不报错，也不省上下文）。本插件就绪时宿主的 `skills` 服务缺席，`on-demand` 就退回常驻并在日志里点名（服务出现后会自动挂上，不必重载）——不会留下永远不可达的工具；`skills` 在而模型侧没有加载入口（宿主的 `skill` 工具未挂）时工具同样看不见，请改用 `always` 或 `off`。
+常驻与否由配置 `agentTools` 决定（见[配置](#配置)；小说面板「设置」tab 的「运行参数」里可改，保存即生效）。缺省 `on-demand`：六个工具不进工具表，模型在需要读书时加载内嵌 skill `novel-reading`，**下一步**起才出现（多一跳）；你也可以在输入框直接打 `/novel-reading` 预载正文，但它注入的是本步的消息、而本步工具表已定，六个工具从**下一条消息**起可用——日常最省事的方式仍是直接说需求，让模型自己调 `skill`。恢复或 fork 的会话，只要上一份请求的 header 已声明这些工具（native 路线会保留声明）就继续可见，不必重新加载；否则要再加载一次 skill——PTC 路线的 header 只记 `run_code`，恢复后需要重新加载。`always`：六个工具随每次请求常驻（更费上下文）。`off`：这一行看不见六个工具、也调不到，任何请求都不声明。三档的判据只有一份；新宿主按逐 agent 可见集兑现，打标或改档后当场重算；没有这个口的旧宿主退回逐 step 判据，连判据都忽略的宿主上三档按常驻落（不报错，也不省上下文）。本插件就绪时宿主的 `skills` 服务缺席，`on-demand` 就退回常驻并在日志里点名（服务出现后会自动挂上，不必重载）——不会留下永远不可达的工具；`skills` 在而模型侧没有加载入口（宿主的 `skill` 工具未挂）时工具同样看不见，请改用 `always` 或 `off`。
 
 ## 配置
 

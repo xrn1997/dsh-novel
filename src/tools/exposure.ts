@@ -53,8 +53,19 @@ export interface ExposureHost {
 export interface InstalledExposure {
   /** 逐 step 判据：某一档是否放行，按当前活值档位与这一行的打标状态回答。 */
   readonly when: ToolWhen
+  /** 判据本体（`when` 的 `{ agent }` 半边）：按档位与打标回答「这一行现在该不该看见工具」。
+   *  新宿主的 `AgentToolRegistry.set(agent, names)` 与旧宿主的 `when` 共用这一份判据，
+   *  两条投递路径不会各长一套可见性规则。 */
+  visible(agent: unknown): boolean
   /** 档位热更后同步 skill 的在场（`on-demand` 且有挂载的 `skills` 服务才挂；其余档摘掉）。 */
   sync(): void
+}
+
+/** 可见性可能需要重算的一格：`agent` 是被打标的 agent；`session` 是用户直调 skill 时只拿得到的会话身份；
+ *  都不给 = 全局重算（档位热更、skill 在场变化）。 */
+export interface ExposureChange {
+  agent?: unknown
+  session?: unknown
 }
 
 /** 上一份 request header 已声明过 `dshnovel_` 工具 = 恢复 / fork 的会话仍应看见它们。
@@ -77,11 +88,14 @@ export function headerDeclaresNovelTools(agent: unknown): boolean {
  * @param host - 组合根上下文（读可选服务、挂监听与依赖注入用）。
  * @param mode - 当前档位的读取口（活值：每次判据求值都重读）。
  * @param warn - 退化留痕的口子（缺服务 / 注册失败是配置与组合问题，不是正常路径）。
+ * @param onChange - 可见性可能变了的通知口：打标 / 用户直调 / 档位热更 / skill 在场变化后各报一次，
+ *   由投递面据此重算逐 agent 可见集（`ADR-0163`）；判据本身仍只有 `visible` 一份。
  */
 export function installExposure(
   host: ExposureHost,
   mode: () => AgentToolsMode,
   warn: (...args: unknown[]) => void,
+  onChange?: (change: ExposureChange) => void,
 ): InstalledExposure {
   const marked = new WeakSet<object>()
   /** 用户 `/novel-reading` 直调打的是**会话**（事件只给 session，拿不到 agent）：按会话记，判据再认 agent.session。 */
@@ -119,21 +133,27 @@ export function installExposure(
   /** 按当前活值档位挂 / 摘内嵌 skill；服务在不在看 `inject` 的挂载状态，不逐 step 探服务。 */
   const sync = (): void => {
     const current = mode()
-    if (current !== 'on-demand') {
-      disposeSkill()
-      return
-    }
-    if (mounted === null) {
-      warnIfMissing()
-      return
-    }
-    if (skillDisposer !== null) return
     try {
-      skillDisposer = mounted.register(NOVEL_TOOL_SKILL)
-      degraded = false
-    } catch (e) {
-      degraded = true
-      warn('agentTools=on-demand 的 skill 注册失败：六个 dshnovel_ 工具按常驻暴露，档位未生效。', e)
+      if (current !== 'on-demand') {
+        disposeSkill()
+        return
+      }
+      if (mounted === null) {
+        warnIfMissing()
+        return
+      }
+      if (skillDisposer !== null) return
+      try {
+        skillDisposer = mounted.register(NOVEL_TOOL_SKILL)
+        degraded = false
+      } catch (e) {
+        degraded = true
+        warn('agentTools=on-demand 的 skill 注册失败：六个 dshnovel_ 工具按常驻暴露，档位未生效。', e)
+      }
+    } finally {
+      // 可见性是写时状态：通知必须落在档位与 skill 在场都定下来之后，新宿主的逐 agent
+      // 集合才读到最终答案（先通知会让 `skillDisposer === null` 的退化分支把工具全放出来）。
+      onChange?.({})
     }
   }
 
@@ -152,6 +172,8 @@ export function installExposure(
       // 免得某个没做上下文追踪的宿主把旧 skill 留在旧服务层里。
       disposeSkill()
       mounted = null
+      // 按需档在 `mounted === null` 时退回常驻：可见性变了，逐 agent 集合必须跟着重算。
+      onChange?.({})
     }, 'dsh-novel: skills mount')
   })
   // 服务不在时 `inject` 的回调不会跑：这里留一次「按需档退化成常驻」的痕（服务出现后会自动挂上）。
@@ -166,6 +188,7 @@ export function installExposure(
     const args = call.arguments as { name?: unknown } | null | undefined
     if (args?.name !== NOVEL_TOOL_SKILL.name) return
     marked.add(call.agent)
+    onChange?.({ agent: call.agent })
   }), 'dsh-novel: tool exposure marking')
 
   // 用户直调（`/novel-reading`）走的是 user/message 的 skill-invocation 源，不经过 `skill` 工具：
@@ -177,21 +200,26 @@ export function installExposure(
     if (source?.kind !== 'skill-invocation' || source.name !== NOVEL_TOOL_SKILL.name) return
     if (typeof session !== 'object' || session === null) return
     markedSessions.add(session)
+    onChange?.({ session })
   }), 'dsh-novel: skill user invocation marking')
+
+  /** 单一判据：档位与打标/header 兜底都只在这里读。`when` 与逐 agent 集合都从这里派生。 */
+  const visible = (agent: unknown): boolean => {
+    const current = mode()
+    if (current === 'always') return true
+    if (current === 'off') return false
+    // 按需档没有加载入口（服务不在 / 注入未落地 / 注册失败）时退化为常驻：宁可多付 schema，也不留不可达的工具。
+    if (degraded || mounted === null || skillDisposer === null) return true
+    if (typeof agent !== 'object' || agent === null) return false
+    const session = (agent as { session?: unknown }).session
+    return marked.has(agent)
+      || (typeof session === 'object' && session !== null && markedSessions.has(session))
+      || headerDeclaresNovelTools(agent)
+  }
 
   return {
     sync,
-    when: ({ agent }) => {
-      const current = mode()
-      if (current === 'always') return true
-      if (current === 'off') return false
-      // 按需档没有加载入口（服务不在 / 注入未落地 / 注册失败）时退化为常驻：宁可多付 schema，也不留不可达的工具。
-      if (degraded || mounted === null || skillDisposer === null) return true
-      if (typeof agent !== 'object' || agent === null) return false
-      const session = (agent as { session?: unknown }).session
-      return marked.has(agent)
-        || (typeof session === 'object' && session !== null && markedSessions.has(session))
-        || headerDeclaresNovelTools(agent)
-    },
+    visible,
+    when: ({ agent }) => visible(agent),
   }
 }

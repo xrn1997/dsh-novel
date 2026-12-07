@@ -74,7 +74,8 @@
         "0.2.1-rc.5": "compatible",
         "0.2.2-rc.1": "compatible",
         "0.2.2-rc.3": "compatible",
-        "0.2.2-rc.5": "compatible"
+        "0.2.2-rc.5": "compatible",
+        "0.2.3-alpha.4": "compatible"
       }
     }
   },
@@ -106,21 +107,21 @@
     "playwright-core": "1.63.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.1.0",
-    "@deepseek-ai/dsh-api-session-controller": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-api-workspace-controller": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-client-ui-commands": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-client-ui-conversation": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-client-ui-input-trigger": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-client-ui-workspace": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
-    "@deepseek-ai/schemastery": "^3.19.0",
+    "@deepseek-ai/cordis": "^4.2.0-alpha.3",
+    "@deepseek-ai/dsh-api-session-controller": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-api-workspace-controller": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-commands": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-conversation": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-input-trigger": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-workspace": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.4",
+    "@deepseek-ai/schemastery": "^3.20.0-alpha.3",
     "@eslint/js": "^10.0.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^24.0.0",
-    "@types/react": "^18.3.31",
-    "@types/react-dom": "^18.3.7",
+    "@types/react": "~19.3.0",
+    "@types/react-dom": "~19.3.0",
     "@types/semver": "^7.5.0",
     "@types/yauzl": "3.4.0",
     "dsh-xiaomi-tts": "^5.5.0",
@@ -130,8 +131,8 @@
     "globals": "^17.13.0",
     "jsdom": "^30.0.1",
     "playwright": "1.63.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "semver": "^7.7.0",
     "tsdown": "^0.23.0",
     "typescript": "^5.9.0",
@@ -142,8 +143,8 @@
     "@deepseek-ai/cordis": "^4.0.2",
     "@deepseek-ai/dsh-tools": ">=0.1.7-rc.1 <0.3.0-0",
     "@deepseek-ai/schemastery": "^3.18.2",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "engines": {
     "node": ">=24"

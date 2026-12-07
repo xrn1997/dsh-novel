@@ -226,8 +226,14 @@ const REAL_IMPORTS = (): Map<string, readonly ImportRef[]> =>
 
 /** 允许出现动态 import 的文件（本门看不见动态边的方向，新出现即红、登记后再放行）：
  *  `js-sandbox.ts` 的那处只够 `node:worker_threads`（沙箱 worker 惰性装载）；
- *  `webview.ts` 的那处只够 `playwright-core`（真浏览器按需加载——它只在书源要用浏览器时才是依赖） */
-const DYNAMIC_IMPORTS_OK = new Set<string>(['src/engine/js-sandbox.ts', 'src/services/http/webview.ts'])
+ *  `webview.ts` 的那处只够 `playwright-core`（真浏览器按需加载——它只在书源要用浏览器时才是依赖）；
+ *  `agent-surface.ts` 的那处只够 `@deepseek-ai/dsh-tools/pipeline`（新宿主的分面注册表按需装载：
+ *  静态 import 会让旧宿主在模块求值前就炸掉，`ADR-0163`） */
+const DYNAMIC_IMPORTS_OK = new Set<string>([
+  'src/engine/js-sandbox.ts',
+  'src/services/http/webview.ts',
+  'src/tools/agent-surface.ts',
+])
 
 // ── 编译前端的文件级方向（前端 = `src/engine/rule/*` + 组合根 `compiler.ts`）──────────
 

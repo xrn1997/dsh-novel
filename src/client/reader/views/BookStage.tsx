@@ -1,4 +1,4 @@
-import type { CSSProperties, MutableRefObject, ReactNode } from 'react'
+import type { CSSProperties, ReactNode, RefObject } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useCopy } from '../../copy/index.js'
 import { listenParagraphElement } from '../reader-paragraph.js'
@@ -47,9 +47,9 @@ export interface BookStageProps {
   onChangeChapter: (nextChapter: number) => void
   onReportRatio: (ratio: number) => void
   onUserIntent: () => void
-  chapterRefs: MutableRefObject<Array<HTMLDivElement | null>>
-  bodyRef: MutableRefObject<HTMLDivElement | null>
-  probeParagraphRef?: MutableRefObject<(() => number) | null>
+  chapterRefs: RefObject<Array<HTMLDivElement | null>>
+  bodyRef: RefObject<HTMLDivElement | null>
+  probeParagraphRef?: RefObject<(() => number) | null>
 }
 
 interface TurnMotion {

@@ -249,6 +249,7 @@ describe('摸鱼宿主服务窄口', () => {
     expect(() => watchMoyuLaunchFaces(loose as unknown as Context)).not.toThrow()
     expect(moyuHostStore.get().port?.agentPresets).toBeUndefined()
     expect(moyuHostStore.get().port?.permissionPresets).toBeUndefined()
+    expect(moyuHostStore.get().port?.modelsRemote).toBeUndefined()
     expect(moyuHostStore.get().port?.sessionRemote).toBeUndefined()
     stop()
   })

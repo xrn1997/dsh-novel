@@ -607,14 +607,24 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
   return [searchBooks, readChapter, tocTool, shelf, sourceTool, addSource]
 }
 
-/** 注册六工具并返回聚合 disposer（apply 里 ctx.effect 用）。
+/** 按定义表注册并返回聚合 disposer：新旧两条投递路径共用的注册形状。
  *
  *  暴露判据由调用方交（`ADR-0144`）：有 `when` 就逐工具挂上，档位语义在 `tools/exposure.ts`；
  *  本层只认形状，不交 `when` 就常驻（直装 / 离线夹具的最小面）。
- *  三档都不在注册期取舍——`off` 由判据恒 false 实现，允许配置页热切档而不用重挂工具。 */
-export function registerTools(ctxLike: ToolsCtxLike, service: ReadingService, when?: ToolWhen): () => void {
+ *  三档都不在注册期取舍——逐 step 判据路径上 `off` 由判据恒 false 实现（新宿主的逐 agent 可见集
+ *  用空集表达，见 `tools/agent-surface.ts`），允许配置页热切档而不用重挂工具。 */
+export function registerToolDefinitions(
+  ctxLike: ToolsCtxLike,
+  definitions: readonly ToolDefinition[],
+  when?: ToolWhen,
+): () => void {
   const gate = when === undefined ? undefined : { when }
-  const disposers = buildTools(service).map((t) =>
+  const disposers = definitions.map((t) =>
     gate === undefined ? ctxLike.tools.register(t) : ctxLike.tools.register(t, gate))
   return () => { for (const d of disposers) d() }
+}
+
+/** 注册六工具并返回聚合 disposer（buildTools + registerToolDefinitions 的直装入口）。 */
+export function registerTools(ctxLike: ToolsCtxLike, service: ReadingService, when?: ToolWhen): () => void {
+  return registerToolDefinitions(ctxLike, buildTools(service), when)
 }

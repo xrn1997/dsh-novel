@@ -1,6 +1,7 @@
 # agent 工具按需暴露：三档活值配置，缺省按需
 
 Status: accepted
+Superseded-by: ADR-0163（决定2 的「判据逐 step 读当前档」收窄为按宿主代际投递：旧宿主仍是逐 step 判据，新宿主改为逐 agent 可见集）
 
 六个 `dshnovel_` 工具此前无条件注册，每个请求都带着它们的 schema；现在按配置分三档、缺省按需：常驻成本压成 skill 目录里一行，模型加载 skill 后才声明工具。
 

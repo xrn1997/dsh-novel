@@ -185,6 +185,20 @@ describe('摸鱼发射参数目录', () => {
     expect((await loadMoyuLaunchCatalog(throwing.port)).presets).toBeNull()
   })
 
+  it('模型目录随宿主代际：新宿主读 remote.models，旧宿主回退会话域的 modelCatalog', async () => {
+    const legacy = makeFakeMoyuHost({ launchFaces: true })
+    legacy.port.modelsRemote = undefined
+    legacy.port.sessionRemote = {
+      modelCatalog: async () => ({ ok: true as const, value: legacy.launch.modelCatalogValue }),
+      selectModel: async () => ({ ok: true as const, value: undefined }),
+    }
+    expect((await loadMoyuLaunchCatalog(legacy.port)).models?.routes.length, '旧宿主回退没接上').toBe(2)
+
+    // 两代都没有时才留 null（模型 chip 隐藏），其余目录照常。
+    legacy.port.sessionRemote = { selectModel: async () => ({ ok: true as const, value: undefined }) }
+    expect((await loadMoyuLaunchCatalog(legacy.port)).models).toBeNull()
+  })
+
   it('模型分组按宿主展示序置顶账号与官方提供商，deepseek-account 本地化且支持搜索过滤', () => {
     const models = parseModelCatalog({
       groups: [

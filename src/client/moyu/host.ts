@@ -4,7 +4,7 @@
  *
  * 顶层面全走 `ctx.get`：cordis 跟踪器对属性访问执行注入门禁，`ctx.<service>` 对未 inject 的
  * 服务直接抛，会把整个 client fiber（含侧栏入口）带走；`get` 是「无注入要求」的读法。
- * 例外是 `remote.*` 命名空间（三项发射目录）：嵌套属性同样受门禁，只能按名做**可选注入**
+ * 例外是 `remote.*` 命名空间（发射台要读的四项目录）：嵌套属性同样受门禁，只能按名做**可选注入**
  * （`watchMoyuLaunchFaces` 的 `ctx.inject`），就绪/退场时增量并进端口。
  * （`tests/client/host-inject-guard.test.ts` 钉住这两条读法。）
  */
@@ -136,9 +136,13 @@ export interface MoyuHostPort {
   } | undefined
   /** 访问模式目录（发射台权限 chip 的数据源）。 */
   permissionPresets?: { catalog(): Promise<MoyuRemoteOutcome<unknown>> } | undefined
-  /** 会话域远端（模型目录与模型选择；发射台模型 chip 与发射时的模型应用）。 */
+  /** 模型目录远端（发射台模型 chip 的数据源）：新宿主目录归 `remote.models`，旧宿主仍是会话域的 `modelCatalog`；模型选择始终归会话域。 */
+  modelsRemote?: {
+    catalog(): Promise<MoyuRemoteOutcome<unknown>>
+  } | undefined
+  /** 会话域远端（模型选择与发射时的模型应用；旧宿主另有模型目录 `modelCatalog`，见 `modelsRemote`）。 */
   sessionRemote?: {
-    modelCatalog(): Promise<MoyuRemoteOutcome<unknown>>
+    modelCatalog?(): Promise<MoyuRemoteOutcome<unknown>>
     selectModel(request: {
       sessionId: MoyuSessionId
       provider: string
@@ -160,8 +164,10 @@ interface MoyuPresetFace {
 }
 
 interface MoyuPermissionFace { catalog(): Promise<MoyuRemoteOutcome<unknown>> }
+interface MoyuModelsFace { catalog(): Promise<MoyuRemoteOutcome<unknown>> }
 interface MoyuSessionRemoteFace {
-  modelCatalog(): Promise<MoyuRemoteOutcome<unknown>>
+  /** 旧宿主的模型目录口；新宿主把它搬到 `remote.models`。 */
+  modelCatalog?(): Promise<MoyuRemoteOutcome<unknown>>
   selectModel(request: {
     sessionId: MoyuSessionId
     provider: string
@@ -180,7 +186,7 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 const readFailuresReported = new Set<string>()
 
 /** 从插件 fiber 的 ctx 读出窄口：全部走 `ctx.get` 可选读法，服务缺席留 undefined。
- *  三项发射目录（`remote.*` 命名空间）不在这里读：宿主对命名空间做**嵌套注入门禁**，
+ *  发射目录（`remote.*` 命名空间）不在这里读：宿主对命名空间做**嵌套注入门禁**，
  *  `ctx.get('remote')` 后再取子命名空间会抛 "without inject"——它们走 `watchMoyuLaunchFaces`。 */
 export function moyuHostPortOf(ctx: Context): MoyuHostPort {
   const c = ctx as unknown as { get(name: string): unknown }
@@ -251,7 +257,7 @@ export function patchMoyuHostPort(patch: Partial<MoyuHostPort>): void {
 }
 
 /**
- * 可选订阅三项宿主新会话目录（Agent 预设 / 访问模式 / 模型）：`ctx.inject` 对缺席服务只挂起
+ * 可选订阅四项宿主新会话目录（Agent 预设 / 访问模式 / 模型目录 / 会话域）：`ctx.inject` 对缺席服务只挂起
  * 不抛错，服务到达时把命名空间的窄面并进端口、随服务退场而摘除——`ctx.get('remote')` 再取
  * 子命名空间会被注入门禁拦下（`tests/client/host-inject-guard.test.ts` 钉住）。
  * 注入 fiber 是插件 fiber 的子代，插件拆除时自动收口。
@@ -272,12 +278,23 @@ export function watchMoyuLaunchFaces(ctx: Context): void {
     patchMoyuHostPort({ permissionPresets: { catalog: () => face.catalog() } })
     return () => patchMoyuHostPort({ permissionPresets: undefined })
   })
+  // 模型目录住在 `remote.models`（由设置控制器的 ModelController 发布）：
+  // 与其余目录同一条可选注入纪律，缺席只让模型 chip 隐藏。
+  ctx.inject(['remote', 'remote.models'], (scope) => {
+    const face = (scope as unknown as { remote?: { models?: MoyuModelsFace } }).remote?.models
+    if (face === undefined) return
+    patchMoyuHostPort({ modelsRemote: { catalog: () => face.catalog() } })
+    return () => patchMoyuHostPort({ modelsRemote: undefined })
+  })
   ctx.inject(['remote', 'remote.session'], (scope) => {
     const face = (scope as unknown as { remote?: { session?: MoyuSessionRemoteFace } }).remote?.session
     if (face === undefined) return
+    // 旧宿主（`remote.models` 未落地）的模型目录仍挂在会话域：留着这条桥，模型 chip 不因换代消失。
+    // 显式 bind：目录口跟着它所属的服务实例走，调用点不会把 `this` 丢掉。
+    const legacyCatalog = face.modelCatalog?.bind(face)
     patchMoyuHostPort({
       sessionRemote: {
-        modelCatalog: () => face.modelCatalog(),
+        ...legacyCatalog === undefined ? {} : { modelCatalog: () => legacyCatalog() },
         selectModel: (request) => face.selectModel(request),
       },
     })
@@ -308,7 +325,7 @@ export function attachMoyuHost(port: MoyuHostPort, reread?: () => MoyuHostPort):
 }
 
 /** 重取宿主端口：摸鱼舞台挂载时调用——apply 时点快照缺的服务若晚到，不重取就永久缺格。
- *  三项发射目录是分面注入的增量，重取只换顶层面、原样保留（不能把它们冲掉）。 */
+ *  四项发射目录是分面注入的增量，重取只换顶层面、原样保留（不能把它们冲掉）。 */
 export function refreshMoyuHostPort(): void {
   const { reread, port } = moyuHostStore.get()
   if (reread === null) return
@@ -322,6 +339,7 @@ export function refreshMoyuHostPort(): void {
       ...next,
       ...port.agentPresets === undefined ? {} : { agentPresets: port.agentPresets },
       ...port.permissionPresets === undefined ? {} : { permissionPresets: port.permissionPresets },
+      ...port.modelsRemote === undefined ? {} : { modelsRemote: port.modelsRemote },
       ...port.sessionRemote === undefined ? {} : { sessionRemote: port.sessionRemote },
     },
   })

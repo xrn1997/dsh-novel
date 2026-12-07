@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentToolsMode } from '../../src/config.js'
 import type { ReadingService } from '../../src/services/reading/reading.js'
-import { installExposure, type ExposureHost } from '../../src/tools/exposure.js'
+import { installExposure, type ExposureChange, type ExposureHost } from '../../src/tools/exposure.js'
 import { registerTools, type ToolWhen, type ToolsCtxLike } from '../../src/tools/tools.js'
 import { must } from '../support/fixture.js'
 
@@ -151,12 +151,20 @@ function fakeTools() {
 const service = {} as ReadingService
 
 /** 一处可改的档位：热切用例直接改它再 `sync()`，判据下一次求值就换答案。 */
-function install(options: { mode?: AgentToolsMode; skills?: boolean; throwOnRegister?: boolean } = {}) {
+function install(options: {
+  mode?: AgentToolsMode
+  skills?: boolean
+  throwOnRegister?: boolean
+  changes?: ExposureChange[]
+} = {}) {
   const host = fakeHost({ ...(options.skills === false ? { skills: false } : { skills: true }),
     ...(options.throwOnRegister === true ? { throwOnRegister: true } : {}) })
   let mode: AgentToolsMode = options.mode ?? 'on-demand'
   const warns: unknown[][] = []
-  const exposure = installExposure(host.host, () => mode, (...a) => { warns.push(a) })
+  const changes = options.changes ?? []
+  const exposure = installExposure(
+    host.host, () => mode, (...a) => { warns.push(a) }, (change) => { changes.push(change) },
+  )
   return { ...host, exposure, warns, setMode: (next: AgentToolsMode) => { mode = next } }
 }
 
@@ -344,5 +352,63 @@ describe('installExposure：退化与热切', () => {
     disposeAll()
     expect(skillRegs, '卸载后 skill 应被摘掉').toHaveLength(0)
     expect(listenerCount(), '卸载后打标监听应被摘掉').toBe(0)
+  })
+})
+
+describe('installExposure：可见性变化的通知口', () => {
+  it('skill 打标 / 用户直调打标 / 档位热更各通知一次，带的正是那一格', () => {
+    const changes: ExposureChange[] = []
+    const { exposure, emit } = install({ changes })
+    const agent = {}
+    emit('tools/result', { name: 'skill', agent, arguments: { name: 'novel-reading' } }, { isError: false })
+    expect(changes.at(-1)).toEqual({ agent })
+    // 不命中的调用不通知：新宿主的逐 agent 集合不该为无关工具结果重算。
+    const count = changes.length
+    emit('tools/result', { name: 'bash', agent: {} }, { isError: false })
+    expect(changes).toHaveLength(count)
+    const session = { id: 's' }
+    emit('session/event', session, {
+      type: 'user/message',
+      data: { source: { kind: 'skill-invocation', name: 'novel-reading' } },
+    })
+    expect(changes.at(-1)).toEqual({ session })
+    // 档位热更通知全局重算（空对象 = 全部活 agent）。
+    exposure.sync()
+    expect(changes.at(-1)).toEqual({})
+  })
+
+  it('通知落在状态落定之后：热切到按需时读到的是「skill 已挂上」，不是退化放行', () => {
+    const host = fakeHost({ skills: true })
+    let mode: AgentToolsMode = 'always'
+    const agent = {}
+    const observed: boolean[] = []
+    let exposure: ReturnType<typeof installExposure> | null = null
+    const installed = installExposure(host.host, () => mode, () => undefined, () => {
+      if (exposure !== null) observed.push(exposure.visible(agent))
+    })
+    exposure = installed
+    observed.length = 0
+    mode = 'on-demand'
+    installed.sync()
+    expect(observed, '热切只该通知一次').toHaveLength(1)
+    expect(observed[0], '通知时 skill 已注册：未打标不可见').toBe(false)
+    expect(installed.visible(agent)).toBe(false)
+  })
+
+  it('skills 晚挂 / 卸装各通知一次：落定后分别是「按需不可见」与「退回常驻」', () => {
+    const host = fakeHost({ skills: false })
+    const agent = {}
+    const observed: boolean[] = []
+    let exposure: ReturnType<typeof installExposure> | null = null
+    const installed = installExposure(host.host, () => 'on-demand', () => undefined, () => {
+      if (exposure !== null) observed.push(exposure.visible(agent))
+    })
+    exposure = installed
+    observed.length = 0
+    host.setSkills(true)
+    expect(observed.at(-1), '服务到达：按需档未打标不可见').toBe(false)
+    observed.length = 0
+    host.setSkills(false)
+    expect(observed.at(-1), '服务卸装：没有加载入口，退回常驻').toBe(true)
   })
 })

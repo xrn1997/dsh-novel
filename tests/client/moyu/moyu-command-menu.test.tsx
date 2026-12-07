@@ -200,7 +200,6 @@ describe('MoyuCommandMenu', () => {
       ],
       search: '',
       searchLabels: { placeholder: 'Search models', empty: 'Empty', noResults: 'No results' },
-      searchMode: 'substring',
       active: 1,
       submitting: false,
       confirming: null,
@@ -212,8 +211,12 @@ describe('MoyuCommandMenu', () => {
     expect(screen.getByText('B group').className).toBe('novel-moyu-menu-group')
     expect(container.querySelectorAll('.novel-moyu-popup-check')).toHaveLength(1)
     fireEvent.change(screen.getByPlaceholderText('Search models'), { target: { value: 'be' } })
-    expect(raw.setSearch).toHaveBeenCalledWith('be')
+    // 搜索归本地：宿主 search 不再被写；显示行按本地判据收窄（Alpha 不含 "be"）。
+    expect(raw.setSearch).not.toHaveBeenCalled()
+    expect(screen.queryByText('Alpha')).toBeNull()
+    expect(screen.getByText('Beta')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Beta/ }))
+    // 选中落点 = 这一行在宿主空搜索行序里的下标（原始序 0=Alpha, 1=Beta）。
     expect(raw.select).toHaveBeenCalledWith(1)
 
     source.set({ ...source.getSnapshot(), searchLabels: null })
@@ -229,7 +232,6 @@ describe('MoyuCommandMenu', () => {
       options: [{ id: 'a', label: 'Alpha' }],
       search: '',
       searchLabels: null,
-      searchMode: 'substring',
       active: 0,
       submitting: false,
       confirming: null,
@@ -237,7 +239,8 @@ describe('MoyuCommandMenu', () => {
       error: null,
     })
     raw.select.mockImplementation(async () => {
-      source.set({ ...source.getSnapshot(), open: false })
+      // 宿主 settle 成功写回 CLOSED：`command` 也清空，回调只能靠收口前捕获的命令。
+      source.set({ ...source.getSnapshot(), open: false, command: null })
     })
     const onPopupSettled = vi.fn()
     render(<MoyuCommandMenu open controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} onPopupSettled={onPopupSettled} />)
@@ -245,10 +248,88 @@ describe('MoyuCommandMenu', () => {
     await waitFor(() => expect(onPopupSettled).toHaveBeenCalledWith('model'))
   })
 
+  it('打开时高亮跟随宿主当前值行，回车选中的就是那一行', async () => {
+    const { popup, raw } = popupWith({
+      open: true,
+      command: 'model',
+      status: 'ready',
+      options: [{ id: 'a', label: 'Alpha' }, { id: 'b', label: 'Beta' }],
+      search: '',
+      searchLabels: null,
+      active: 1,            // 宿主 load 完成后指向「当前值」
+      submitting: false,
+      confirming: null,
+      acknowledged: false,
+      error: null,
+    })
+    render(<MoyuCommandMenu open controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
+    const rows = screen.getAllByRole('button').filter((el) => el.classList.contains('novel-moyu-popup-option'))
+    expect(rows.map((el) => el.classList.contains('is-active'))).toEqual([false, true])
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter' })
+    await waitFor(() => expect(raw.select).toHaveBeenLastCalledWith(1))
+  })
+
+  it('搜索态的行序由本地定：前缀命中排前，回车 / 点击按 baseIndex 交给宿主', async () => {
+    const { popup, raw } = popupWith({
+      open: true,
+      command: 'model',
+      status: 'ready',
+      // 加载序与本地评分序相反：detail 命中在前、前缀命中在后。
+      options: [
+        { id: 'z', label: 'Zeta', detail: 'deep source' },
+        { id: 'd', label: 'DeepSeek V4' },
+      ],
+      search: '',
+      searchLabels: { placeholder: 'Search models', empty: 'Empty', noResults: 'No results' },
+      active: 0,
+      submitting: false,
+      confirming: null,
+      acknowledged: false,
+      error: null,
+    })
+    render(<MoyuCommandMenu open controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
+    fireEvent.change(screen.getByPlaceholderText('Search models'), { target: { value: 'deep' } })
+    const rows = screen.getAllByRole('button').filter((el) => el.classList.contains('novel-moyu-popup-option'))
+    expect(rows.map((el) => el.textContent.startsWith('DeepSeek V4'))).toEqual([true, false])
+
+    // 回车：选中当前高亮（第一行 = 前缀命中），baseIndex 是 1。
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter' })
+    await waitFor(() => expect(raw.select).toHaveBeenLastCalledWith(1))
+    // 点击第二行：按该行的 baseIndex（0）选中，而不是本地行号。
+    fireEvent.click(screen.getByRole('button', { name: /Zeta/ }))
+    await waitFor(() => expect(raw.select).toHaveBeenLastCalledWith(0))
+  })
+
+  it('多词按 AND 过滤（本地不再依赖宿主的多词判据），无匹配时显示 noResults', () => {
+    const { popup } = popupWith({
+      open: true,
+      command: 'model',
+      status: 'ready',
+      options: [
+        { id: 'd', label: 'DeepSeek V4' },
+        { id: 'c', label: 'DeepSeek Chat' },
+      ],
+      search: '',
+      searchLabels: { placeholder: 'Search models', empty: 'Empty', noResults: 'No results' },
+      active: 0,
+      submitting: false,
+      confirming: null,
+      acknowledged: false,
+      error: null,
+    })
+    render(<MoyuCommandMenu open controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
+    const box = screen.getByPlaceholderText('Search models')
+    fireEvent.change(box, { target: { value: 'deep v4' } })
+    expect(screen.getByText('DeepSeek V4')).toBeTruthy()
+    expect(screen.queryByText('DeepSeek Chat')).toBeNull()
+    fireEvent.change(box, { target: { value: 'nothing' } })
+    expect(screen.getByText('No results')).toBeTruthy()
+  })
+
   it('surfaces popup errors and retries', () => {
     const { popup, raw } = popupWith({
       open: true, command: 'model', status: 'failed', options: [], search: '', searchLabels: null,
-      searchMode: 'substring', active: 0, submitting: false, confirming: null, acknowledged: false, error: 'catalog failed',
+      active: 0, submitting: false, confirming: null, acknowledged: false, error: 'catalog failed',
     })
     render(<MoyuCommandMenu open controller={null} popup={popup} onClose={() => undefined} onPickFiles={() => undefined} novel={null} />)
     expect(screen.getByText('catalog failed')).toBeTruthy()
@@ -264,7 +345,6 @@ describe('MoyuCommandMenu', () => {
       options: [],
       search: '',
       searchLabels: null,
-      searchMode: 'substring',
       active: 0,
       submitting: false,
       confirming: {

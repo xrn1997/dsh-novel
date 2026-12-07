@@ -38,7 +38,11 @@ interface FakeCtx {
   inject: (deps: readonly string[], callback: (scope: unknown) => void) => unknown
   effect: (fn: () => () => void, label?: string) => void
   webServer: { register(route: FakeRoute): () => void }
-  tools: { register(tool: FakeTool, options?: { when?: (context: FakeWhenContext) => boolean }): () => void }
+  tools: {
+    register(tool: FakeTool, options?: { when?: (context: FakeWhenContext) => boolean }): () => void
+    /** 新宿主的分面包含口；缺席 = 旧宿主（`ADR-0163` 的代际判据）。 */
+    include?(registry: object): () => void
+  }
   jobs: { attachController(name: string): () => void; start(spec: { kind: string }): string }
 }
 
@@ -87,7 +91,14 @@ function ref<T>(value: T): { get(): T; [VOLATILE_WRITE]: (next: T) => void } {
 /** 装进组合根：cordis 的 `Context` 是宿主的完整面，假面按位置顶替（窄镜像口径，同 ADR-0020） */
 function mount(ctx: FakeCtx, config?: NovelConfig): void { apply(ctx as never, config) }
 
-function fakeCtx(options: { connection?: FakeConnection; skills?: boolean } = {}) {
+function fakeCtx(options: {
+  connection?: FakeConnection | undefined
+  skills?: boolean
+  /** 旧宿主：`connection` 在，但没有可注入的 `connection.authentication`（无注入面 / 没挂认证服务）。 */
+  oldHostConnection?: boolean
+  /** 新宿主工具面：`ctx.tools.include` 存在（分面注册表代际判据），`agents` 目录与 `agent/created` 可推。 */
+  generationTools?: boolean
+} = {}) {
   const calls: Recorded[] = []
   const skillCalls: FakeSkill[] = []
   const logs: Array<{ name: string; level: string; args: unknown[] }> = []
@@ -104,8 +115,8 @@ function fakeCtx(options: { connection?: FakeConnection; skills?: boolean } = {}
    *  不再留痕」这条性质在假宿主上无从验证（disposer 若返 no-op，监听就会活过卸载）。 */
   const handlers: Array<{ event: string; listener: (...args: unknown[]) => void }> = []
   const disposers: Array<() => void> = []
-  /** inject 子 fiber 的清理：服务换掉时这些注册 / effect 一起失效。 */
-  let childDisposers: Array<() => void> | null = null
+  /** 当前挂着的 skills 子作用域清理槽：注册的 disposer 要跟子 fiber 同生共灭（换实例时旧注册随之消失）。 */
+  let skillsChild: Array<() => void> | null = null
   /** skills 服务假面：稳定实例（真宿主经 traceable 代理暴露，本仓只经它调 register，不比身份）。 */
   const skillsService = options.skills === false
     ? undefined
@@ -119,7 +130,7 @@ function fakeCtx(options: { connection?: FakeConnection; skills?: boolean } = {}
             const i = skillCalls.indexOf(skill)
             if (i !== -1) skillCalls.splice(i, 1)
           }
-          childDisposers?.push(dispose)
+          skillsChild?.push(dispose)
           return dispose
         },
       }
@@ -132,26 +143,79 @@ function fakeCtx(options: { connection?: FakeConnection; skills?: boolean } = {}
       return true
     }
   }
+  /** 宿主注入面：按名给出假服务。`connection.authentication` 与 `connection` 同生同灭——真宿主里它
+   *  是 Connection 的关联服务，准入面内部读它时要过调用方的注入门禁（`connectionOf` 的注释）。
+   *  旧宿主（`oldHostConnection`）没有这条关联服务：注入面永远等不齐，宿主的裸读仍是可用路径。 */
+  const oldHostConnection = options.oldHostConnection === true
+  const serviceOf = (name: string): unknown => name === 'skills'
+    ? skillsService
+    : name === 'connection' ? options.connection
+      : name === 'connection.authentication'
+        ? (options.connection === undefined || oldHostConnection ? undefined : { authenticate: () => undefined })
+        : undefined
+  /** 新宿主 `ctx.agents` 目录的假面：`get` 按会话 id 找活 agent（与宿主 `agents.get` 的入参一致）。 */
+  const agents: Array<{ session: { id: string } }> = []
+  /** 新宿主上被 `ctx.tools.include` 收下的分面注册表。 */
+  const includedRegistries: object[] = []
+  /** inject 的待命清单：cordis 的语义是「依赖齐了挂上、少了就摘」。用例中途接上 / 摘掉服务时必须重算，
+   *  否则「准入面中途卸装 → 回到仅同源 fence」这条腿在假面上根本走不到。 */
+  const waiters: Array<{
+    deps: readonly string[]
+    callback: (scope: unknown) => void
+    disposers: Array<() => void> | null
+  }> = []
+  const settleInjects = (): void => {
+    for (const waiter of waiters) {
+      const ready = waiter.deps.every((dep) => serviceOf(dep) !== undefined)
+      if (ready && waiter.disposers === null) {
+        const child: Array<() => void> = []
+        waiter.disposers = child
+        if (waiter.deps.includes('skills')) skillsChild = child
+        waiter.callback({
+          get: serviceOf,
+          inject: (): void => { /* 子作用域再注入不在假面射程内 */ },
+          on: onEvent,
+          effect: (run: () => () => void): void => { child.push(run()) },
+        })
+      } else if (!ready && waiter.disposers !== null) {
+        for (const dispose of waiter.disposers.splice(0)) dispose()
+        waiter.disposers = null
+        if (waiter.deps.includes('skills')) skillsChild = null
+      }
+    }
+  }
+  /** 裸读准入面被调解的次数：本仓应当恒为 0（走了注入门禁那条路）。 */
+  let bareAdmitCalls = 0
   const ctx: FakeCtx = {
     logger: namedLogger,
     // 宿主服务读取口（cordis 的 `ctx.get`）：准入面按用时重查，`options` 由用例持有——用例中途接上
     // 或摘掉 connection，就是在验「在场按凭据判」与「缺席只留 fence」两条腿。
-    get: (service: string) => (service === 'connection' ? options.connection
-      : service === 'skills' ? skillsService : undefined),
+    // **裸读拿到的准入面按新宿主的口径建模**：`connection` 的关联服务 `connection.authentication` 在
+    // 注入门禁后面，没注入就调解 `admit` 会抛（本仓必须走注入了这两名的子作用域，见 `connectionOf`）。
+    get: (service: string) => {
+      // 裸读拿到的准入面按新宿主的口径建模；旧宿主没这条门禁，裸读返回真句柄（`bareAdmitCalls` 只在门禁内计数）。
+      if (service === 'connection' && options.connection !== undefined && !oldHostConnection) {
+        return { admit: () => { bareAdmitCalls += 1; throw new Error('cannot get property "connection.authentication" without inject') } }
+      }
+      if (service === 'agents') {
+        return { list: () => [...agents], get: (id: unknown) => agents.find((agent) => agent.session.id === id) }
+      }
+      return serviceOf(service)
+    },
     inject: (deps: readonly string[], callback: (scope: unknown) => void): void => {
-      if (!deps.includes('skills') || skillsService === undefined) return
-      const child: Array<() => void> = []
-      childDisposers = child
-      callback({
-        get: (name: string): unknown => (name === 'skills' ? skillsService : undefined),
-        inject: (): void => {},
-        on: onEvent,
-        effect: (run: () => () => void): void => { child.push(run()) },
-      })
+      const waiter: {
+        deps: readonly string[]
+        callback: (scope: unknown) => void
+        disposers: Array<() => void> | null
+      } = { deps, callback, disposers: null }
+      waiters.push(waiter)
       disposers.push(() => {
-        childDisposers = null
-        for (const d of child.splice(0)) d()
+        if (waiter.disposers !== null) for (const dispose of waiter.disposers.splice(0)) dispose()
+        waiter.disposers = null
+        const at = waiters.indexOf(waiter)
+        if (at !== -1) waiters.splice(at, 1)
       })
+      settleInjects()
     },
     on: onEvent,
     effect: (fn: () => (() => void), label?: string) => {
@@ -168,6 +232,17 @@ function fakeCtx(options: { connection?: FakeConnection; skills?: boolean } = {}
         calls.push(gate?.when === undefined ? { kind: 'tool', tool } : { kind: 'tool', tool, when: gate.when })
         return () => calls.push({ kind: 'off-tool' })
       },
+      ...options.generationTools === true
+        ? {
+          include: (registry: object) => {
+            includedRegistries.push(registry)
+            return () => {
+              const at = includedRegistries.indexOf(registry)
+              if (at !== -1) includedRegistries.splice(at, 1)
+            }
+          },
+        }
+        : {},
     },
     /** 宿主 ctx.jobs 的假面：本入口只碰 attachController（准入闸）与 start（由 SourceJobs 经
      *  ReadingService 调，走同一个 host 对象，故这里也记下以便钉「任务登记到了宿主」）。 */
@@ -181,6 +256,17 @@ function fakeCtx(options: { connection?: FakeConnection; skills?: boolean } = {}
     calls,
     skillCalls,
     logs,
+    /** 新宿主上被 `ctx.tools.include` 收下的分面注册表（用例直接读各 agent 的可见集）。 */
+    includedRegistries: (): readonly object[] => includedRegistries,
+    /** 假 `ctx.agents` 目录（用例可推进活 agent；`agent/created` 经 `emit` 推）。 */
+    agents,
+    /** 裸读准入面被调解的次数：本仓应当恒为 0（只走注入门禁那条路）。 */
+    bareAdmitCalls: (): number => bareAdmitCalls,
+    /** 接上 / 摘掉准入面：等价于宿主里连接服务挂载与卸装（会重算 inject 的挂载状态）。 */
+    setConnection: (connection: FakeConnection | undefined) => {
+      options.connection = connection
+      settleInjects()
+    },
     emit: (event: string, ...args: unknown[]) => {
       for (const h of handlers) if (h.event === event) h.listener(...args)
     },
@@ -344,6 +430,39 @@ describe('Cordis 插件入口', () => {
       expect(skillCalls, '切回常驻后 skill 没摘').toHaveLength(0)
       expect(when({ agent }), '常驻档应放行所有人').toBe(true)
       expect(logs.some((l) => l.args.some((a) => String(a).includes('配置热更: agentTools')))).toBe(true)
+    } finally { disposeAll() }
+  })
+  it('新宿主（有 include）：工具进分面注册表并按 agent 定可见集，打标当场重算，卸载撤销包含', async () => {
+    const dir = await makeTempDir('novel-tools-generation-')
+    const { ctx, calls, emit, agents, includedRegistries, disposeAll } = fakeCtx({ generationTools: true })
+    agents.push({ session: { id: 's-existing' } })
+    try {
+      mount(ctx, { dataDir: dir })
+      await waitFor(() => includedRegistries().length === 1)
+      expect(includedRegistries(), '新宿主应走 include 那条投递路径').toHaveLength(1)
+      expect(calls.filter(isTool), '新路径不再经 ctx.tools.register').toHaveLength(0)
+      const registry = must(includedRegistries()[0], '分面注册表') as unknown as {
+        getAll(agent?: object): readonly { name: string }[]
+      }
+      // 未定值的目录视图列全部（限制与目录可以点名），带 agent 的行一格都没有。
+      expect(registry.getAll()).toHaveLength(6)
+      const existing = mustAt(agents, 0)
+      expect(registry.getAll(existing), '未打标的既有 agent 看不见').toEqual([])
+
+      // 新 agent 到场即定值（当前档不让看 = 空集）
+      const fresh = { session: { id: 's-fresh' } }
+      agents.push(fresh)
+      emit('agent/created', { agent: fresh })
+      expect(registry.getAll(fresh)).toEqual([])
+
+      // skill 成功加载 = 给这一行打标：当场重算，其余行不受影响
+      emit('tools/result', { name: 'skill', agent: fresh, arguments: { name: 'novel-reading' } }, { isError: false })
+      expect(registry.getAll(fresh).map((tool) => tool.name)).toHaveLength(6)
+      expect(registry.getAll(fresh).map((tool) => tool.name)).toContain('dshnovel_search')
+      expect(registry.getAll(existing), '只重算那一格').toEqual([])
+
+      disposeAll()
+      expect(includedRegistries(), '卸载应撤销包含').toHaveLength(0)
     } finally { disposeAll() }
   })
   it('dispose：书架防抖写落地（宿主重启前的最后一条进度不许丢在窗口里）', async () => {
@@ -708,7 +827,7 @@ describe('Cordis 插件入口', () => {
         return admission
       },
     }
-    const { ctx, calls, logs, disposeAll } = fakeCtx(options)
+    const { ctx, calls, logs, disposeAll, setConnection, bareAdmitCalls } = fakeCtx(options)
     let server: http.Server | null = null
     try {
       mount(ctx, { dataDir: dir })
@@ -728,12 +847,15 @@ describe('Cordis 插件入口', () => {
       // 准入面缺席（老宿主 / 没挂 Connection 的组合）：只按来源 fence，健康检查照旧 200
       expect((await fetch(url)).status).toBe(200)
 
-      options.connection = connection
+      setConnection(connection)
       // 请求头与路径必须完整透传进 admit（宿主可能同时看 cookie / authorization / url）
       admission = { rejection: 401 }
       expect((await fetch(`${url}/shelf?probe=1`, {
         headers: { authorization: 'Bearer test-token', cookie: 'dsh=1' },
       })).status).toBe(200)
+      // 准入面在且用的是**注入门禁内**的那一份句柄：裸读（`ctx.get`）在真宿主上一调就抛，
+      // 所以这里恒为 0 才是「身份门真的接上了」的读数（见 `connectionOf`）。
+      expect(bareAdmitCalls(), '准入面被裸读调解了').toBe(0)
       expect(seenRequests.at(-1)?.headers.authorization).toBe('Bearer test-token')
       expect(seenRequests.at(-1)?.headers.cookie).toBe('dsh=1')
       expect(seenRequests.at(-1)?.url).toContain('/shelf?probe=1')
@@ -787,7 +909,45 @@ describe('Cordis 插件入口', () => {
       expect(logs.filter((entry) => entry.level === 'error').length).toBe(beforeThrowErrors + 1)
 
       // 准入面中途卸装：回到仅同源 fence，本机请求恢复 200
-      delete options.connection
+      setConnection(undefined)
+      expect((await fetch(url)).status).toBe(200)
+    } finally {
+      if (server !== null) {
+        const srv = server
+        await new Promise<void>((r) => { srv.close(() => r()) })
+      }
+      disposeAll()
+    }
+  })
+
+  it('/novel-api 身份门（旧宿主）：没有可注入的认证子服务时，裸读的准入面仍按凭据判身份', async () => {
+    const dir = await makeTempDir('novel-entry-identity-bare-')
+    let admission: unknown = { peer: { principal: { kind: 'share-viewer' } } }
+    const seen: Array<{ headers: IncomingMessage['headers']; url?: string }> = []
+    const connection: FakeConnection = {
+      admit: (request) => { seen.push(request); return admission },
+    }
+    // `connection` 在，但 `connection.authentication` 没有 → 注入面永远等不齐，本仓必须退回裸读而不是恒 503。
+    const { ctx, calls, disposeAll } = fakeCtx({ connection, oldHostConnection: true })
+    let server: http.Server | null = null
+    try {
+      mount(ctx, { dataDir: dir })
+      await waitFor(() => calls.some((c) => c.kind === 'route'))
+      const route = must(calls.find(isRoute), '/novel-api 路由注册').route
+      const srv = http.createServer((req, res) => {
+        void Promise.resolve(route.handler(req, res)).catch(() => { /* handler 内部已兜底 */ })
+      })
+      server = srv
+      await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r))
+      const address = srv.address()
+      if (address === null || typeof address === 'string') throw new Error('测试服务器没有取到监听地址')
+      const url = `http://127.0.0.1:${address.port}/novel-api`
+
+      // 非 owner 照拒：说明裸读拿到的是真句柄（注入缺席不等于身份门坏掉）
+      expect((await fetch(url, { headers: { authorization: 'Bearer legacy' } })).status).toBe(403)
+      expect(seen.at(-1)?.headers.authorization, '请求头应透传进裸读得到的 admit').toBe('Bearer legacy')
+
+      admission = { rejection: 401 }
       expect((await fetch(url)).status).toBe(200)
     } finally {
       if (server !== null) {

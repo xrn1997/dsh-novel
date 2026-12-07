@@ -200,6 +200,8 @@ npm 与 GitHub Release 是两条渠道，靠同一个 tag 对齐；发版后核�
 
 宿主发新版分两种：**线内**（当前 peer 区间内的 rc / patch）不要求本插件跟版；要声称实测兼容时，升级编译所依、重读新宿主的浏览器模块表（`staticModules()`）并对齐 `PLATFORM_MODULES`、真机确认后加实测条目。**跨线**必须先真机验，再把 peer 上界开到下一条线。平台模块表只剩 `react` 两条：客户端页面/面板不得 import 任何宿主 client 包的**值**；契约类型只许 `import type` 借（devDependencies 与 `dsh-tools` 同号，`ADR-0109`）。
 
+这两条的名字不变、实现随宿主换代：模块表里的 React 换代时，编译面要跟着换 `react` / `@types/react` 的同代版本并清掉该代移除的 API，`pnpm typecheck` 必须零错。同一宿主线内公开面被替换时，换代判据与旧宿主后备按当篇 ADR 执行（工具面投递即一例，见 `ADR-0163`），这里不另记口径。
+
 宿主依赖包的**发布冷却闸**（pnpm 的 `minimumReleaseAge`）对 `@deepseek-ai/dsh-*` 整 scope 放行，写死在 `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude`（`ADR-0026`）。
 
 ## 已知的环境坑

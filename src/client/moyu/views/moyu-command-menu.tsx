@@ -3,8 +3,9 @@ import type { KeyboardEvent, ReactNode, RefObject } from 'react'
 import type { InputTriggerCandidate, InputTriggerCrumb, MenuState } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { PopupState } from '@deepseek-ai/dsh-client-ui-commands/client'
 import { useCopy } from '../../copy/index.js'
+import { useStore } from '../../app/store.js'
 import type { MoyuInputTriggerController, MoyuPopupController, MoyuSnapshotSource } from '../host.js'
-import { filterMoyuPopupOptions } from '../input.js'
+import { popupNavOf, popupRows } from '../popup-nav.js'
 
 export interface MoyuCommandMenuProps {
   open: boolean
@@ -25,7 +26,6 @@ const CLOSED_POPUP: PopupState = {
   options: [],
   search: '',
   searchLabels: null,
-  searchMode: 'substring',
   active: 0,
   submitting: false,
   confirming: null,
@@ -108,6 +108,13 @@ export function MoyuCommandMenu(props: MoyuCommandMenuProps): ReactNode {
   const menu = useOptionalSnapshot(controller?.menu, CLOSED_MENU)
   const headers = useOptionalSnapshot(controller?.headers, NO_HEADERS)
   const popupState = useOptionalSnapshot(popup?.state, CLOSED_POPUP)
+  // 显示行、行序与高亮归本地（`ADR-0165`）：宿主搜索恒空，两边只交换 baseIndex。
+  const popupNav = popupNavOf(popup)
+  const popupNavState = useStore(popupNav.state)
+  const popupRowsShown = popupRows(popupState.options, popupNavState.search)
+  const popupActive = popupRowsShown.length === 0
+    ? 0
+    : Math.min(popupNavState.active, popupRowsShown.length - 1)
   const cmdSurfaceRef = useRef<HTMLDivElement | null>(null)
   const popupSurfaceRef = useRef<HTMLDivElement | null>(null)
   const popupSearchRef = useRef<HTMLInputElement | null>(null)
@@ -115,6 +122,15 @@ export function MoyuCommandMenu(props: MoyuCommandMenuProps): ReactNode {
   const commandOpen = (open || (menu.open && menu.groups.length > 0)) && !popupState.open
   const popupOpen = popupState.open
   const launcherMode = open
+
+  // 打开 / 切换命令时回到「无搜索词、第一行」；关闭后也复位，下次打开不继承上一轮。
+  useEffect(() => {
+    popupNav.reset()
+  }, [popupNav, popupState.command, popupState.open])
+  // 选项就绪后把高亮对到宿主当前值：初次 open 时宿主 `active` 还是 0，load 完成后才指向「当前值」那一行。
+  useEffect(() => {
+    popupNav.adoptHostActive()
+  }, [popupNav, popupState.open, popupState.status, popupState.options])
 
   useEffect(() => {
     if (!commandOpen) return
@@ -153,11 +169,12 @@ export function MoyuCommandMenu(props: MoyuCommandMenuProps): ReactNode {
     else popupSurfaceRef.current?.focus()
   }, [popupOpen, popupState.confirming, popupState.searchLabels])
 
-  const filtered = filterMoyuPopupOptions(popupState.options, popupState.search, popupState.searchMode)
   const settlePopup = async (settle: () => Promise<void>): Promise<void> => {
+    // 宿主 settle 成功会写回 CLOSED（`command` 也清空）：命令必须在收口前取。
+    const command = popup?.state.getSnapshot().command ?? null
     await settle()
     const state = popup?.state.getSnapshot()
-    if (state?.open === false && state.command !== null) props.onPopupSettled?.(state.command)
+    if (state?.open === false && command !== null) props.onPopupSettled?.(command)
   }
 
   const onCommandKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -197,9 +214,9 @@ export function MoyuCommandMenu(props: MoyuCommandMenuProps): ReactNode {
       return
     }
     if (popupState.confirming !== null) return
-    if (event.key === 'ArrowDown') popup.move(1)
-    else if (event.key === 'ArrowUp') popup.move(-1)
-    else if (event.key === 'Enter' || event.key === 'Tab') void settlePopup(() => popup.select(popupState.active))
+    if (event.key === 'ArrowDown') popupNav.move(1)
+    else if (event.key === 'ArrowUp') popupNav.move(-1)
+    else if (event.key === 'Enter' || event.key === 'Tab') void settlePopup(() => popupNav.pick())
     else return
     event.preventDefault()
     event.stopPropagation()
@@ -368,10 +385,11 @@ export function MoyuCommandMenu(props: MoyuCommandMenuProps): ReactNode {
                     ref={popupSearchRef}
                     className="novel-moyu-menu-search"
                     role="searchbox"
-                    value={popupState.search}
+                    value={popupNavState.search}
                     placeholder={popupState.searchLabels.placeholder}
                     aria-label={popupState.searchLabels.placeholder}
-                    onChange={(event) => popup?.setSearch(event.target.value)}
+                    readOnly={popupState.submitting}
+                    onChange={(event) => popupNav.setSearch(event.currentTarget.value)}
                   />
                 </div>
               )}
@@ -387,25 +405,25 @@ export function MoyuCommandMenu(props: MoyuCommandMenuProps): ReactNode {
                     </button>
                   </div>
                 )}
-                {popupState.status === 'ready' && filtered.length === 0 && (
+                {popupState.status === 'ready' && popupRowsShown.length === 0 && (
                   <div className="novel-moyu-cmd-status">
-                    {popupState.search === ''
+                    {popupNavState.search === ''
                       ? popupState.searchLabels?.empty ?? t('reader.moyu.popup.empty')
                       : popupState.searchLabels?.noResults ?? t('reader.moyu.popup.noResults')}
                   </div>
                 )}
-                {filtered.map((option, index) => (
+                {popupRowsShown.map(({ option }, index) => (
                   <Fragment key={option.id}>
-                    {option.group !== undefined && (index === 0 || filtered[index - 1]?.group?.name !== option.group.name) && (
+                    {option.group !== undefined && (index === 0 || popupRowsShown[index - 1]?.option.group?.name !== option.group.name) && (
                       <div className="novel-moyu-menu-group">{option.group.label}</div>
                     )}
                     <button
                       type="button"
                       role="button"
-                      className={`novel-moyu-menu-item novel-moyu-popup-option${index === popupState.active ? ' is-active' : ''}`}
+                      className={`novel-moyu-menu-item novel-moyu-popup-option${index === popupActive ? ' is-active' : ''}`}
                       disabled={popupState.submitting}
-                      onMouseEnter={() => popup?.highlight(index)}
-                      onClick={() => { void settlePopup(() => popup?.select(index) ?? Promise.resolve()) }}
+                      onMouseEnter={() => popupNav.hover(index)}
+                      onClick={() => { void settlePopup(() => popupNav.pick(index)) }}
                     >
                       <span className="novel-moyu-popup-option-main">
                         <span className="novel-moyu-popup-option-label">{option.label}</span>

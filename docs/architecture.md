@@ -82,7 +82,7 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 架位（书架上的一条记录，凭 `bookKey` 认） | `services/local/shelf.ts` 的 `Shelf`；客户端算式 `client/search/search-view-model.ts` 的 `shelfSeats` / `isSeatLanded` / `newlyLandedSeats` / `addAllReceipt` | 逐源行怎么认（那是 `rowId`）、元数据字段集（`SHELF_META`） |
 | 工具面书架投影（字段、schema、picker） | `tools/shelf-item.ts` 的 `SHELF_ITEM_FIELDS` / `SHELF_ITEM_EXCLUDED` / `pickShelfItem` | 书目字段集、缺键投影（`tools/project.ts`） |
 | 工具声明（一工具一声明、一 action 一行） | `tools/tools.ts` 的 `buildTools`（`shelfRows` / `sourceRows` 派生 enum 与描述）+ `tools/render.ts` 的纯 render | 业务判据、缺键投影、书架字段集 |
-| 工具暴露档（always / on-demand / off）与内嵌 skill 打标 | `tools/exposure.ts` 的 `NOVEL_TOOL_SKILL` / `installExposure` / `headerDeclaresNovelTools` + `config.ts` 的 `AGENT_TOOLS_MODES` / `agentTools`；注册形状 `tools/tools.ts` 的 `registerTools` | 工具声明与 render、skills 服务本身、工具执行（`ADR-0144`） |
+| 工具暴露档（always / on-demand / off）与内嵌 skill 打标 | 判据 `tools/exposure.ts` 的 `NOVEL_TOOL_SKILL` / `installExposure` / `visible` / `headerDeclaresNovelTools` + `config.ts` 的 `AGENT_TOOLS_MODES` / `agentTools`；投递面 `tools/agent-surface.ts` 的 `installAgentToolSurface`（新宿主逐 agent 可见集、旧宿主逐 step 判据）；注册形状 `tools/tools.ts` 的 `registerToolDefinitions` | 工具声明与 render、skills 服务本身、工具执行、宿主工具根的选择（`ADR-0144`、`ADR-0163`） |
 | 工具面搜索回执的三条派生（未答话源逐家点名 / 超上限说明 / AI 候选为 0 的配置指引） | `tools/search-value.ts` 的 `failedSources` / `truncationNotice` + `tools/render.ts` 的 `renderSearch` | 轮级计数与分区（`shared/round-summary.ts`）、按书归并、相关性判据、AI 候选数（`services/reading/reading.ts`）、披露三件套的组装（`dshnovel_search` execute） |
 | 加架动作（路径 + body + 成败形状） | `src/client/shelf/shelf-action.ts` 的 `addShelfSeat`（`ShelfSeatInput` / `ShelfAddOutcome`；路径与 body 由 `paramOps.shelfPut.path` + `bodies.shelfAdd` 给） | 回执位置与措辞（各视图；阅读器的成败泳道归 `client/reader/reader-scene.ts`，`ADR-0045`）、加架排队（`client/search/search-landing.ts`）、落架账（`client/shelf/panel-shelf.ts`）、架位真相与字段集 |
 | 规则编译、OOP 求值分发与三段识别（整条规则模式 / 段识别与切分次序 / 空态裁决） | `engine/compiler.ts` 的 `RuleCompiler`；`engine/evaluator.ts` 的 `RuleEvaluator` / `EvaluationSession` / `SegmentRegistry`（兼容门面 `engine/evaluate.ts`）；`engine/mode.ts` 的 `isJsonRule`；`engine/rule/semantic.ts` 的 `classifySegment`；`engine/select.ts` 的 `reducePicked` / `applyExclude`（排除条目含区间，`ExcludeSpec` 形状在 `engine/types.ts`） | 组合符语义（`engine/combine.ts`）、服务层的值收口 |
@@ -165,7 +165,7 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 聚合搜索的编排（参与集过滤、UI / AI 空集约定、分批完成序、停止与取消） | `services/reading/search-run.ts` 的 `SearchRunner`；单源求值 `reading.ts` 的 `searchOne`（`ADR-0122`） | 参与集谓词、单源错误回执（`failure.ts`）、任务身份与槽位 |
 | 写动词的缺席语义（按 key 点的目标不存在：更新是错误、删除是幂等成功） | 更新路径 `services/http/errors.ts` 的 `BookNotOnShelfError` 与 `reading.ts` 的三个书架更新动词；删除路径 `removeSource` 与本地删的计数 | HTTP 状态与可行动文案、幂等回执形状、探针 outcome |
 | 错误类目 → HTTP，与同源 fence 的四步判据（远端 → Host → Origin → Referer）及本机 Host 名单 | `services/http/errors.ts` + `api/wire.ts` 的 `fenceDenialOf` / `fenceAllowlist` / `LOOPBACK_HOSTNAMES`；别名 `config.ts` 的 `apiAllowHosts`（`ADR-0016`） | 路由自检错误、路由身份与 body 形状、错误 → 状态码的两分法 |
-| 调用者身份（谁可以调 `/novel-api`：带凭据只放 owner，无凭据按本机调用） | `src/index.ts` 的 `identityVerdict` / `connectionOf`（`ADR-0103`） | 来源判据（上一行）、错误 → 状态码的两分法 |
+| 调用者身份（谁可以调 `/novel-api`：带凭据只放 owner，无凭据按本机调用；`admit` 必须经注入了 `connection` / `connection.authentication` 的子作用域调解） | `src/index.ts` 的 `identityVerdict` / `connectionOf` / `bareConnectionOf`（`ADR-0103`、`ADR-0164`） | 来源判据（上一行）、错误 → 状态码的两分法 |
 | 听书缺省（四格生效值的来源裁决：链序 = 优先级、读时求值、判读单点、逐格失败半径） | `src/client/tts/tts-defaults.ts` 的 `createTtsDefaults`（判读 `READABLE` 同住，`ADR-0104`）；宿主名字表与来源 adapter `tts-defaults-host.ts` | 播放层回退链的前两环、值域（schema / clamp）、草稿 |
 | cookie 串的 `k=v;` 解析（登录脚本产出与登录面板手工输入同一条语法） | `shared/cookies.ts` 的 `parseCookieString` | 登录态往哪落盘（`reading.ts` 的 `saveAuth` / `login`） |
 | 登录执行（源存在性、loginUrl 形态判别、脚本执行 → outcome 判别联合） | `services/reading/reading.ts` 的 `login`（`LoginOutcome` 单点） | 登录态落盘形状与应用、按钮动作、body 形状、outcome → 状态码与文案 |
@@ -195,6 +195,7 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 阅读器几何（锚点 / 视口偏移 / 目标偏移 / 当前节点） | `client/reader/reader-geometry.ts` 的 `createReaderGeometry` / `currentNodeOf`；落项判据 `viewport-top.ts` 的 `crossedIndex`；短语词表 `shared/content-tags.ts` 的 `PHRASING_TAGS` | 阅读时序、事件监听安装、合帧判据 |
 | 翻页阅读（单 / 双页几何与分栏、页码、点击区、键盘 / 滚轮 / 触摸翻页、跨章落位、段落锚定重排、页内探针、纯 CSS 动效） | `client/reader/reader-pagination.ts` 的 `computeSpreadLayout` / `computePageCount` / `classifyClickZone` / 三个 `DOUBLE_PAGE_*` 常量；舞台 `BookStage.tsx`；会话 paged 路径 `reader-session.ts` 的 `setPaged`（`ADR-0101` / `ADR-0105` / `ADR-0116`） | 滚动阅读的锚点 / 回补 / 拍点、听书播放层、可见文案与像素档位 |
 | 摸鱼舞台的 Esc 层源与 props 依赖 | `client/moyu/views/MoyuStage.tsx` 的 `deriveMoyuEscState` / `escLayerOf` / `MoyuLayerSource`（`ADR-0124`） | 完整舞台拆分（`ADR-0114` 推迟）、浮层状态归属、听书跟章让位（`ADR-0115`） |
+| 摸鱼输入卡的宿主命令弹窗：显示哪些行、行序与选中落点 | `client/moyu/popup-nav.ts` 的 `popupRows` / `popupNavOf` / `PopupRow.baseIndex`；视图接线 `views/moyu-command-menu.tsx`、输入框键盘 `views/MoyuStage.tsx`（`ADR-0165`） | 弹窗选项的加载、动作执行、风险确认与错误（宿主命令面） |
 | 摸鱼模式（第三种阅读方式、宿主色对话流与文件坞、流式揭示、`lastNormalMode` 往返、按章推进策略） | 纯投影 `client/moyu/stream.ts`；舞台 `MoyuStage.tsx`；偏好 `store.ts` 的 `ReadingMode` / `lastNormalMode` / `moyuStyle` / `moyuReveal`（`ADR-0110`） | Node 半业务、宿主左侧栏、第二套进度通道、阅读浮层状态 |
 | 摸鱼工作区会话草稿（隐藏租约、宿主附件 / 命令 / 引用管线、chip 安全编辑、发送后精确导航、假时钟与状态坞读数、文档预览） | 租约 `client/moyu/draft.ts`；宿主窄口 `host.ts`；坐标适配 `input.ts`；token 区间 `tokens.ts`；假时钟 `clock.ts`；揭示台账 `reveal.ts`（`ADR-0113`）；坞读数 `metrics.ts`（`ADR-0129`）；预览 `markdown.ts` / `moyu-preview.tsx`（`ADR-0112`） | 后续轮次与审批（交宿主原生会话界面）、第二套上传 / 命令 / 队列、坞面取数、舞台行形态 |
 | 阅读渲染后拍点（落位 → 重测锚点 → 结算滚动补偿 → 预取 / 回溯补载） | `client/reader/reader-session.ts` 的 `afterRender`（`reader-binding.ts` 在测量帧里调） | DOM 测量、滚动 / 排版事件、单次提交的测量排帧 |
@@ -236,7 +237,7 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 书源导入 / 两方言展平 / 存量收敛 | 第 4 节的 `RULE_FIELD_SPECS`、`rehydrateStoredSource` 行；`ADR-0044`；`services/sources/normalize.ts`、`services/sources/rule-fields.ts` |
 | 请求组装 / 出站 / cookie / 限速 / webview | 第 4 节的 `assembleRequest`、`fetcher`、`CookieJar`、`RateLimiter` 行；`ADR-0015`、`ADR-0016`、`ADR-0039`；矩阵 `b-*` 行 |
 | wire / 路由 / 工具面 | 第 2 节；`ADR-0009`、`ADR-0019`；`shared/wire.ts` |
-| 工具声明 / render / 暴露档 | 第 4 节的工具声明行、工具面搜索回执行与工具暴露档行；`ADR-0019`、`ADR-0144`；`tools/tools.ts`、`tools/render.ts`、`tools/search-value.ts`、`tools/exposure.ts`；`tests/tools/render.test.ts`、`tests/tools/exposure.test.ts` |
+| 工具声明 / render / 暴露档 | 第 4 节的工具声明行、工具面搜索回执行与工具暴露档行；`ADR-0019`、`ADR-0144`、`ADR-0163`；`tools/tools.ts`、`tools/render.ts`、`tools/search-value.ts`、`tools/exposure.ts`、`tools/agent-surface.ts`；`tests/tools/render.test.ts`、`tests/tools/exposure.test.ts`、`tests/tools/agent-surface.test.ts` |
 | 书架 / 存储 / 缓存 / 本地书 | 第 6 节；`ADR-0010`、`ADR-0011`、`ADR-0012`、`ADR-0013`、`ADR-0014`；`services/local/shelf.ts`、`services/cache/storage.ts`、`services/cache/cache.ts`、`services/local/localbooks.ts` |
 | 书架读取面 / 落架账 / 筛选 | 第 4 节的面板期书架投影行；`ADR-0046`；`client/shelf/panel-shelf.ts`、`client/search/search-landing.ts` |
 | 聚合搜索 / 相关性 / 按书归并 | 第 4 节的 `search-face.ts`、`mergePartitioned`、`relevanceOf` 行；`ADR-0032`、`ADR-0033`；矩阵 `d-*` 行 |

@@ -172,18 +172,25 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
       select: async () => ({ ok: true as const, value: undefined }),
     }
     const permissionFace = { catalog: async () => ({ ok: true as const, value: { options: [], defaultPreset: 'x' } }) }
+    const modelsFace = { catalog: async () => ({ ok: true as const, value: { groups: [] } }) }
     const sessionFace = {
+      // 旧宿主的模型目录口：新宿主把它搬到 `remote.models`，桥仍要留着（缺席只让模型 chip 隐藏）。
       modelCatalog: async () => ({ ok: true as const, value: { groups: [] } }),
       selectModel: async () => ({ ok: true as const, value: undefined }),
     }
-    root.reflect.provide('remote', { agentPresets: presetsFace, permissionPresets: permissionFace, session: sessionFace })
+    root.reflect.provide('remote', { agentPresets: presetsFace, permissionPresets: permissionFace, models: modelsFace, session: sessionFace })
     root.reflect.provide('remote.agentPresets', presetsFace)
     root.reflect.provide('remote.permissionPresets', permissionFace)
+    root.reflect.provide('remote.models', modelsFace)
     root.reflect.provide('remote.session', sessionFace)
     await new Promise((resolve) => setTimeout(resolve, 60))
     expect(moyuHostStore.get().port?.agentPresets).toBeDefined()
     expect(moyuHostStore.get().port?.permissionPresets).toBeDefined()
+    expect(moyuHostStore.get().port?.modelsRemote).toBeDefined()
     expect(moyuHostStore.get().port?.sessionRemote).toBeDefined()
+    // 旧宿主的目录口应一起桥过来，且调用仍能落到原服务上
+    expect(await moyuHostStore.get().port?.sessionRemote?.modelCatalog?.(), '旧宿主的目录口应一起桥过来')
+      .toEqual({ ok: true, value: { groups: [] } })
     resetMoyuHostForTests()
   })
 })

@@ -171,7 +171,7 @@ export function apply(ctx: Context, config?: unknown): void {
       watchMoyuHostServices(ctx, reread)
       return detach
     }, 'dsh-novel: moyu host services')
-    // 三项发射目录是 `remote.*` 命名空间：宿主对子命名空间做嵌套注入门禁，只能按名可选注入
+    // 发射目录是 `remote.*` 命名空间：宿主对子命名空间做嵌套注入门禁，只能按名可选注入
     // （注入 fiber 是插件 fiber 的子代，随 apply 的收口一起拆除）。
     watchMoyuLaunchFaces(ctx)
     // 租约释放的两个模块级触发点（必需服务退场、工作区失效）在生命周期里注册；文案随当前 locale。

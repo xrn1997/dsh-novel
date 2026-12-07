@@ -637,6 +637,7 @@ export class FakeWorkspaces implements IWorkspaces {
   insertBefore = (): never => notWired('workspaces.insertBefore')
   archiveSession = (): never => notWired('workspaces.archiveSession')
   unarchiveSession = (): never => notWired('workspaces.unarchiveSession')
+  archiveAllSessions = (): never => notWired('workspaces.archiveAllSessions')
   pinSession = (): never => notWired('workspaces.pinSession')
   unpinSession = (): never => notWired('workspaces.unpinSession')
   insertSessionBefore = (): never => notWired('workspaces.insertSessionBefore')
@@ -732,9 +733,11 @@ class FakeInputTriggers implements MoyuInputTriggersPort {
 
 class FakeCommandUi implements MoyuCommandUiPort {
   readonly popups: MoyuPopupController[] = []
+  /** 宿主 `select(index)` 收到的下标：本地行号与 baseIndex 的区分靠它。 */
+  readonly selectCalls: number[] = []
   private popupState: PopupState = {
     open: false, command: null, status: 'pending', options: [], search: '', searchLabels: null,
-    searchMode: 'substring', active: 0, submitting: false, confirming: null, acknowledged: false, error: null,
+    active: 0, submitting: false, confirming: null, acknowledged: false, error: null,
   }
   private readonly listeners = new Set<() => void>()
 
@@ -755,7 +758,14 @@ class FakeCommandUi implements MoyuCommandUiPort {
       setSearch: (search: string) => { this.popupState = { ...this.popupState, search }; for (const listener of [...this.listeners]) listener() },
       move: () => undefined,
       highlight: () => undefined,
-      select: async () => { this.popupState = { ...this.popupState, open: false }; for (const listener of [...this.listeners]) listener() },
+      select: async (index: number) => {
+        this.selectCalls.push(index)
+        // 宿主 settle 成功后写回 CLOSED：`command` 也清空（调用点必须提前捕获命令）。
+        this.seedPopup({
+          open: false, command: null, status: 'pending', options: [], search: '', searchLabels: null,
+          active: 0, submitting: false, confirming: null, acknowledged: false, error: null,
+        })
+      },
       acknowledge: (acknowledged: boolean) => { this.popupState = { ...this.popupState, acknowledged }; for (const listener of [...this.listeners]) listener() },
       cancelConfirmation: () => undefined,
       confirm: async () => undefined,
@@ -788,7 +798,7 @@ export interface FakeMoyuHost {
   reuseSessionId: string | null
 }
 
-/** 组一套齐装满员的宿主窄口（服务缺席场景另组缺件的 port）。`launchFaces` 打开时接上三份发射目录。 */
+/** 组一套齐装满员的宿主窄口（服务缺席场景另组缺件的 port）。`launchFaces` 打开时接上发射目录。 */
 export function makeFakeMoyuHost(options: { launchFaces?: boolean } = {}): FakeMoyuHost {
   const sessions = new FakeSessions()
   const conversation = new FakeConversation()
@@ -909,10 +919,12 @@ export function makeFakeMoyuHost(options: { launchFaces?: boolean } = {}): FakeM
         ? { ok: false, error: { message: 'permission catalog unavailable' } }
         : { ok: true, value: launch.permissionCatalog },
     }
-    host.port.sessionRemote = {
-      modelCatalog: async () => launch.failModelCatalog
+    host.port.modelsRemote = {
+      catalog: async () => launch.failModelCatalog
         ? { ok: false, error: { message: 'model catalog unavailable' } }
         : { ok: true, value: launch.modelCatalogValue },
+    }
+    host.port.sessionRemote = {
       selectModel: async (request) => {
         launch.modelSelectCalls.push(request)
         if (launch.failNextSelectModel !== null) {
