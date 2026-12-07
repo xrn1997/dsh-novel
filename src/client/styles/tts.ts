@@ -96,8 +96,13 @@ export const TTS_CSS = `
   transform-origin: bottom right;
   animation: novel-tts-pop var(--novel-dur-mid) var(--novel-ease-out);
 }
-/* 演员表视图：整卡不滚，滚动只落在角色列表；模式与「当前朗读」固定在上面。 */
-.novel-tts-panel[data-scroll="inner"] { overflow: hidden; }
+/* 演员表视图：放宽宽度与高度并把滚动收在角色列表；模式与「当前朗读」紧凑固定在上面。 */
+.novel-tts-panel[data-scroll="inner"] {
+  overflow: hidden;
+  width: min(460px, calc(100vw - 32px));
+  max-height: min(76vh, calc(100vh - 96px));
+  padding: 12px 14px;
+}
 .novel-tts-panel[data-scroll="inner"] > .novel-tts-cast { flex: 1 1 auto; min-height: 0; }
 /* 迷你浮窗的设置卡：dock 的兄弟固定层，视口居中；不随浮窗拖动 / 缩放，也不按余量翻转。
    fixed 必须挂在没有 transform 的祖先下——dock 自己带 translate，留着卡片在里面会回到块内。 */
@@ -112,6 +117,10 @@ export const TTS_CSS = `
   max-height: min(80vh, calc(100vh - 32px));
   pointer-events: auto;
   transform-origin: center;
+}
+.novel-tts-mini-card-layer > .novel-tts-panel[data-scroll="inner"] {
+  width: min(480px, calc(100vw - 32px));
+  max-height: min(84vh, calc(100vh - 32px));
 }
 .novel-tts-group {
   display: flex; flex-direction: column; gap: 9px; padding: 10px 0;
@@ -242,20 +251,21 @@ export const TTS_CSS = `
 }
 .novel-tts-note { font-size: var(--novel-fs-xs); color: var(--novel-text-3); line-height: 1.5; padding-top: 6px; }
 /* ── 说话人胶囊 / 演员表（设置卡内的视图；不新增角落浮层，ADR-0037）────────── */
-.novel-tts-cast { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.novel-tts-cast { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.novel-tts-cast > .novel-tts-group { gap: 6px; padding: 6px 0; }
 /* 固定区：模式、当前朗读、错误条都不参与列表滚动 */
 .novel-tts-cast > .novel-tts-group:not(.novel-tts-cast-list),
 .novel-tts-cast > .novel-tts-note,
 .novel-tts-cast > .novel-tts-fail { flex: none; }
-.novel-tts-cast-list { flex: 1 1 auto; min-height: 0; }
+.novel-tts-cast-list { flex: 1 1 auto; min-height: 0; padding-bottom: 2px; }
 .novel-tts-cast-scroll {
-  display: flex; flex-direction: column; gap: 9px;
-  flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column; gap: 6px;
+  flex: 1 1 auto; min-height: 120px;
   overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
   padding-right: 2px;
 }
-.novel-tts-cast-history { padding-top: 9px; border-top: 1px solid var(--novel-border-faint); }
-.novel-tts-cast-candidates { padding-top: 9px; border-top: 1px solid var(--novel-border-faint); }
+.novel-tts-cast-history { padding-top: 6px; border-top: 1px solid var(--novel-border-faint); }
+.novel-tts-cast-candidates { padding-top: 6px; border-top: 1px solid var(--novel-border-faint); }
 .novel-tts-cast-capsule {
   display: inline-flex; align-items: center; gap: 4px; flex: none;
   max-width: 13em; min-width: 0; padding: 1px 7px;
@@ -271,55 +281,92 @@ export const TTS_CSS = `
 }
 /* 单片降级黄标：旁侧一枚可悬停的小感叹号，不弹阻塞框 */
 .novel-tts-cast-warn { flex: none; color: var(--novel-warn); font-weight: 700; }
-.novel-tts-cast-head { display: flex; align-items: center; gap: 8px; padding-bottom: 4px; }
-.novel-tts-cast-fix-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.novel-tts-cast-head { display: flex; align-items: center; gap: 6px; padding-top: 4px; }
+.novel-tts-cast-fix-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .novel-tts-cast-badge {
+  flex: none;
   display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px;
   font-size: 11px; font-weight: 500;
   background: var(--novel-brand-soft); color: var(--novel-brand-strong);
   border: 1px solid var(--novel-brand-line);
 }
 .novel-tts-cast-warn-badge {
+  flex: none;
   display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px;
   font-size: 11px; color: var(--novel-warn); background: var(--novel-tag-tool-bg);
 }
+.novel-tts-cast-pill {
+  flex: none;
+  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px;
+  font-size: 11px; color: var(--novel-text-3); background: var(--novel-hover);
+  font-variant-numeric: tabular-nums;
+}
 .novel-tts-cast-quote {
-  margin-top: 6px; padding-left: 8px; border-left: 2px solid var(--novel-border-strong);
-  font-size: var(--novel-fs-sm); color: var(--novel-text-2); line-height: 1.5;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  flex: 1 1 auto; min-width: 0; padding-left: 6px; border-left: 2px solid var(--novel-border-strong);
+  font-size: var(--novel-fs-xs); color: var(--novel-text-2); line-height: 1.4;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.novel-tts-cast-fix-bar { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-.novel-tts-cast-fix .novel-tts-actions { padding-top: 0; }
+.novel-tts-cast-fix-bar { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.novel-tts-cast-fix-bar .novel-select-wrap { flex: 1 1 auto; min-width: 0; grid-column: auto; }
+.novel-tts-cast-fix-bar .novel-tts-select { height: 28px; font-size: var(--novel-fs-xs); }
+.novel-tts-cast-fix .novel-tts-actions { padding-top: 0; flex: 1 1 auto; min-width: 0; }
 .novel-tts-cast-list-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
 }
+.novel-tts-cast-list-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.novel-tts-cast-list-head .novel-tts-actions { padding-top: 0; }
 .novel-tts-cast-search {
-  flex: 1 1 130px; min-width: 0; height: 28px; padding: 0 8px; font-size: var(--novel-fs-xs);
+  flex: 1 1 100%; min-width: 0; height: 28px; padding: 0 8px; font-size: var(--novel-fs-xs);
 }
 .novel-tts-cast-card {
-  display: flex; flex-direction: column; gap: 8px; padding: 8px 10px;
+  display: flex; flex-direction: column; gap: 6px; padding: 7px 9px;
   border: 1px solid var(--novel-border-faint); border-radius: var(--novel-r-md);
   background: var(--novel-layer-1);
 }
-.novel-tts-cast-card-head { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.novel-tts-cast-id {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; min-width: 0;
+.novel-tts-cast-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0;
 }
-.novel-tts-cast-name { font-size: var(--novel-fs-sm); font-weight: 600; color: var(--novel-text); }
+.novel-tts-cast-id {
+  display: flex; align-items: center; gap: 5px; flex: 1 1 auto; min-width: 0;
+}
+.novel-tts-cast-name {
+  flex: none; font-size: var(--novel-fs-sm); font-weight: 600; color: var(--novel-text);
+}
+.novel-tts-cast-meta-group {
+  display: flex; align-items: center; gap: 5px; flex: none;
+}
+.novel-tts-cast-gender {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 19px; padding: 0 6px; border-radius: 999px;
+  border: 1px solid var(--novel-border); background: var(--novel-hover); color: var(--novel-text-3);
+  font: inherit; font-size: 11px; font-weight: 500; cursor: pointer;
+  transition: border-color var(--novel-dur-fast) ease, background var(--novel-dur-fast) ease;
+}
+.novel-tts-cast-gender.is-male {
+  border-color: var(--novel-business-line); background: var(--novel-tag-user-bg); color: var(--novel-tag-user-fg);
+}
+.novel-tts-cast-gender.is-female {
+  border-color: var(--novel-err-line); background: var(--novel-tag-msg-bg); color: var(--novel-tag-msg-fg);
+}
+.novel-tts-cast-gender:hover:not(:disabled) { border-color: var(--novel-border-strong); }
+.novel-tts-cast-gender:focus-visible { outline: 2px solid var(--novel-ring); outline-offset: 1px; }
 .novel-tts-cast-aliases,
 .novel-tts-cast-chapter,
-.novel-tts-cast-meta { font-size: var(--novel-fs-xs); color: var(--novel-text-3); }
-.novel-tts-cast-aliases { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.novel-tts-cast-meta { font-size: var(--novel-fs-xs); color: var(--novel-text-3); white-space: nowrap; }
+.novel-tts-cast-chapter { flex: none; }
+.novel-tts-cast-aliases { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .novel-tts-cast-warn-line { font-size: var(--novel-fs-xs); color: var(--novel-warn); }
 .novel-tts-cast-card-ops {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0;
 }
-.novel-tts-cast-voice { flex: 1 1 140px; min-width: 0; grid-column: auto; }
+.novel-tts-cast-card-ops .novel-tts-select { height: 28px; font-size: var(--novel-fs-xs); }
+.novel-tts-cast-card-ops .novel-chip { height: 26px; padding: 0 7px; font-size: 11px; }
+.novel-tts-cast-voice { flex: 1 1 130px; min-width: 0; grid-column: auto; }
 .novel-tts-cast-merge {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
   padding-top: 6px; border-top: 1px solid var(--novel-border-faint);
 }
-.novel-tts-cast-merge .novel-tts-select { flex: 1 1 120px; min-width: 0; }
+.novel-tts-cast-merge .novel-tts-select { flex: 1 1 120px; min-width: 0; height: 28px; font-size: var(--novel-fs-xs); }
 .novel-tts-cast-history-sum {
   cursor: pointer; font-size: var(--novel-fs-xs); font-weight: 500; color: var(--novel-text-2);
 }

@@ -181,6 +181,61 @@ describe('BookGraphStore · 读写与合并', () => {
     expect(reloaded.entities['global:苏晴']?.mentionCount).toBe(7)
   })
 
+  it('无新性别线索（genderScore=0）的后续章节不稀释已有非零性别先验', async () => {
+    const dir = await makeTempDir('novel-graph-')
+    const store = new BookGraphStore(dir)
+    const identity = identityOf('不稀释之书', '某作者')
+    const key = storageKeyOf(identity, 'https://a.example/book/1')
+
+    await store.recordChapterEntities(key, [
+      entityOf('global:苏晴', { mentionCount: 2, dialogueCount: 1, genderScore: 1 }),
+    ], [], [], { index: 1, textHash: 'ch1' })
+    const after = await store.recordChapterEntities(key, [
+      entityOf('global:苏晴', { mentionCount: 10, dialogueCount: 5, genderScore: 0 }),
+    ], [], [], { index: 2, textHash: 'ch2' })
+    expect(after.entities['global:苏晴']?.genderScore).toBe(1)
+  })
+
+  it('男女线索正好抵消也按证据条数稀释旧方向，不折叠成「本章没有线索」', async () => {
+    const dir = await makeTempDir('novel-graph-')
+    const store = new BookGraphStore(dir)
+    const identity = identityOf('抵消之书', '某作者')
+    const key = storageKeyOf(identity, 'https://a.example/book/1')
+
+    await store.recordChapterEntities(key, [
+      entityOf('global:苏晴', {
+        mentionCount: 1, dialogueCount: 1, genderScore: 1, ruleGenderScore: 1, ruleGenderMentions: 1,
+      }),
+    ], [], [], { index: 1, textHash: 'ch1' })
+    const after = await store.recordChapterEntities(key, [
+      entityOf('global:苏晴', {
+        mentionCount: 10, dialogueCount: 5, genderScore: 0, ruleGenderScore: 0, ruleGenderMentions: 10,
+      }),
+    ], [], [], { index: 2, textHash: 'ch2' })
+    expect(after.entities['global:苏晴']?.genderScore).toBeCloseTo(1 / 11, 6)
+    expect(after.entities['global:苏晴']?.genderMentions).toBe(11)
+  })
+
+  it('投影期的性别覆盖不写进累积分：落库只认 ruleGenderScore', async () => {
+    const dir = await makeTempDir('novel-graph-')
+    const store = new BookGraphStore(dir)
+    const identity = identityOf('覆盖不落库之书', '某作者')
+    const key = storageKeyOf(identity, 'https://a.example/book/1')
+
+    await store.recordChapterEntities(key, [
+      entityOf('global:苏晴', {
+        mentionCount: 2, dialogueCount: 1, genderScore: 100, ruleGenderScore: 0,
+      }),
+    ], [], [], { index: 1, textHash: 'ch1' })
+    const after = await store.recordChapterEntities(key, [
+      entityOf('global:苏晴', {
+        mentionCount: 3, dialogueCount: 1, genderScore: -100, ruleGenderScore: -1,
+      }),
+    ], [], [], { index: 2, textHash: 'ch2' })
+    // 覆盖（±100）只是投影读数，不能变成图谱累积分；删掉约束后这里仍是纯规则线索。
+    expect(after.entities['global:苏晴']?.genderScore).toBe(-1)
+  })
+
   it('串行写队列：并发 record 不会丢更新', async () => {
     const dir = await makeTempDir('novel-graph-')
     const store = new BookGraphStore(dir)

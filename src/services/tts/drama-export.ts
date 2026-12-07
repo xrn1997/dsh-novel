@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { SynthesisReceipt, SynthesisRequest, TtsChapterPlan, TtsDramaExportView } from '../../shared/wire.js'
+import { genderOfCastScore } from '../../shared/cast-gender.js'
 import { writeFileAtomicBytes } from '../cache/storage.js'
 import { log } from '../http/log.js'
 import { HostTie } from '../jobs/job-holder.js'
@@ -156,9 +157,8 @@ export function buildVoiceDesignPrompt(entity: DramaVoiceEntity, tone: BookNarra
     return `A clear narration voice for audiobook storytelling with a ${tone} tone; `
       + 'steady pacing, natural articulation, no character acting.'
   }
-  const gender = entity.genderScore > 0.25
-    ? 'female'
-    : entity.genderScore < -0.25 ? 'male' : 'gender-neutral'
+  const castGender = genderOfCastScore(entity.genderScore)
+  const gender = castGender === 'unknown' ? 'gender-neutral' : castGender
   const age = AGE_PROMPT[entity.ageHint]
   const role = ROLE_PROMPT[entity.roleTier ?? 'supporting']
   return `A ${age} ${gender} voice for a ${role}, with a ${tone} tone; `

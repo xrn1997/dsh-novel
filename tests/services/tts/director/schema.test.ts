@@ -47,9 +47,22 @@ describe('围栏与顶层形状', () => {
     ])
   })
 
-  it('剥掉无语言标记的 ``` 围栏；前后散文忽略围栏外的字', () => {
+  it('剥掉无语言标记的 ``` 围栏；前后散文与 <think> 思考块也能提取平衡 JSON 对象', () => {
     const result = parse('这是回执：\n```\n{"fragmentPatches":[]}\n```\n以上。')
     expect(result?.patches).toEqual([])
+
+    const withThink = parse('<think>先想一想 {"ignored": true}</think>\n结果如下：\n{"genderUpdates":[{"entityId":"global:林三","gender":"male"}]}\n完成。')
+    expect(withThink?.genderUpdates).toEqual([{ entityId: 'global:林三', gender: 'male' }])
+
+    // 宿主模型的思考块还有 <thinking> 拼法：同样只剥完整的块。
+    const withThinking = parse('<thinking>draft {"ignored": true}</thinking>\n{"fragmentPatches":[]}')
+    expect(withThinking?.patches).toEqual([])
+  })
+
+  it('未闭合思考块或两个顶层对象一律回 null：歧义不猜', () => {
+    expect(parse(['<', 'think', '>只想到一半 {"fragmentPatches":[]}'].join(''))).toBeNull()
+    expect(parse('{"fragmentPatches":[]}\n{"fragmentPatches":[]}')).toBeNull()
+    expect(parse('前置 {"a":1} 后置 {"b":2}')).toBeNull()
   })
 
   it('非法 JSON / 顶层数组 / null / 标量一律回 null', () => {
@@ -61,8 +74,8 @@ describe('围栏与顶层形状', () => {
 
   it('缺各族键时按空批返回', () => {
     expect(parse('{}')).toEqual({
-      patches: [], aliases: [], newEntities: [], excludeEntities: [],
-      droppedPatches: 0, droppedAliases: 0, droppedNewEntities: 0, droppedExcludes: 0,
+      patches: [], aliases: [], newEntities: [], excludeEntities: [], genderUpdates: [],
+      droppedPatches: 0, droppedAliases: 0, droppedNewEntities: 0, droppedExcludes: 0, droppedGenderUpdates: 0,
     })
   })
 })
@@ -149,8 +162,8 @@ describe('fragmentPatches 逐条校验', () => {
       fragmentPatches: [null, 'x', { fragmentId: 42, speakerName: '林三', confidence: 0.9 }],
     }))
     expect(result).toEqual({
-      patches: [], aliases: [], newEntities: [], excludeEntities: [],
-      droppedPatches: 3, droppedAliases: 0, droppedNewEntities: 0, droppedExcludes: 0,
+      patches: [], aliases: [], newEntities: [], excludeEntities: [], genderUpdates: [],
+      droppedPatches: 3, droppedAliases: 0, droppedNewEntities: 0, droppedExcludes: 0, droppedGenderUpdates: 0,
     })
   })
 
@@ -241,5 +254,35 @@ describe('newEntities 与 excludeEntities 逐条校验', () => {
     }), ids, manyIds)
     expect(capped?.excludeEntities).toHaveLength(50)
     expect(capped?.droppedExcludes).toBe(10)
+  })
+
+  it('genderUpdates 校验：只收目录或本批新增实体，旁白/非法性别/未知/重复丢弃', () => {
+    const result = parse(JSON.stringify({
+      newEntities: [{ name: '药老' }],
+      genderUpdates: [
+        { entityId: 'global:林三', gender: 'male' },
+        { entityId: 'global:林三', gender: 'female' },
+        { entityId: '苏晴', gender: 'female' },
+        { entityId: 'global:药老', gender: 'male' },
+        { entityId: '__narrator__', gender: 'male' },
+        { entityId: 'global:不存在', gender: 'female' },
+        { entityId: 'global:林三', gender: 'unknown' },
+      ],
+    }))
+    expect(result?.genderUpdates).toEqual([
+      { entityId: 'global:林三', gender: 'male' },
+      { entityId: 'global:苏晴', gender: 'female' },
+      { entityId: 'global:药老', gender: 'male' },
+    ])
+    expect(result?.droppedGenderUpdates).toBe(4)
+  })
+
+  it('genderUpdates 上限 60：超出的条目逐条丢弃并计数', () => {
+    const many = Array.from({ length: 62 }, (_, i) => `global:角色${i}`)
+    const result = parseDirectorResponse(JSON.stringify({
+      genderUpdates: many.map((id) => ({ entityId: id, gender: 'female' })),
+    }), ids, new Set(many))
+    expect(result?.genderUpdates).toHaveLength(60)
+    expect(result?.droppedGenderUpdates).toBe(2)
   })
 })

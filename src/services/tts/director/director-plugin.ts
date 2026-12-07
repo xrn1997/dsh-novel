@@ -23,7 +23,7 @@ import {
 } from '../../http/errors.js'
 import { log } from '../../http/log.js'
 import type { BookGraphStore } from '../graph/book-graph-store.js'
-import { excludedEntityIds, userProtectedKeys } from '../graph/entity-resolver.js'
+import { excludedEntityIds, userGenderLockLookup, userProtectedKeys } from '../graph/entity-resolver.js'
 import { normalizeEntityName } from '../planner/mention.js'
 import type { EntityConstraint, ResolvedEntity } from '../planner/types.js'
 import type { PlanStore } from '../plan-store.js'
@@ -47,7 +47,7 @@ export const DEFAULT_TTS_DIRECTOR_ENABLED = false
 export const DEFAULT_TTS_DIRECTOR_TIMEOUT_MS = 8000
 
 /** 用户显式点击「AI 整理演员表」的最短等待预算（整批角色整理允许比后台复核更宽裕）。 */
-export const DEFAULT_ORGANIZE_TIMEOUT_MS = 20_000
+export const DEFAULT_ORGANIZE_TIMEOUT_MS = 90_000
 
 /** 单批送审的剧本对白上限：总字数同时受剧本预算钳制。 */
 export const DEFAULT_TTS_DIRECTOR_MAX_FRAGMENTS = 40
@@ -232,7 +232,7 @@ export class ChapterDirectorPlugin {
     return true
   }
 
-  /** 显式「AI 整理演员表」入口：受用户选定模型路线约束，产出四类图谱调整并递增 graphRevision。 */
+  /** 显式「AI 整理演员表」入口：受用户选定模型路线约束，产出五类图谱调整并递增 graphRevision。 */
   async organize(params: {
     plan: TtsChapterPlan
     config: DirectorLiveConfig
@@ -297,16 +297,33 @@ export class ChapterDirectorPlugin {
 
     const validFragmentIds = new Set(params.plan.fragments.map((fragment) => fragment.id))
     const validEntityIds = this.entityIdSet(params.plan, params.catalog)
+    // 写盘前的用户锁必须是**现状**而不是请求起飞时的快照：模型往返可达数十秒，
+    // 期间用户完全可能刚切换过性别。重读落空（无图 / 读失败）才沿用 catalog 的约束。
+    const graphKey = params.plan.storageKey ?? params.plan.identityKey ?? params.plan.bookKey
+    const fresh = await this.graphStore.peekRecord(graphKey)
+    if (this.isDisposed()) throw new DirectorUnavailableError('插件已卸载，AI 整理结果已丢弃')
+    // 回执与取消可能同时到：取消是写盘前的硬闸（调度层只抑制响应，拦不住已落的约束）。
+    if (params.signal?.aborted === true || controller.signal.aborted) {
+      throw new DirectorUnavailableError('AI 整理已取消，结果未写入图谱')
+    }
+    // 写盘统一读现状：性别锁、剔除保护、别名与改派闸都不再各看一份请求起飞时的快照。
+    const liveCatalog: DirectorCatalog = fresh === null
+      ? params.catalog
+      : { ...params.catalog, constraints: fresh.constraints }
+    const genderLocked = userGenderLockLookup(
+      liveCatalog.constraints,
+      fresh === null ? validEntityIds : [...validEntityIds, ...Object.keys(fresh.entities)],
+    )
     const parsed = parseDirectorResponse(raw, validFragmentIds, validEntityIds)
     if (parsed === null) {
       throw new DirectorUpstreamError('模型返回格式无效，未能整理演员表')
     }
-    if (parsed.droppedPatches > 0 || parsed.droppedExcludes > 0 || parsed.droppedNewEntities > 0) {
-      this.warn(`AI 整理丢弃无效条目（patch:${parsed.droppedPatches}, exclude:${parsed.droppedExcludes}, new:${parsed.droppedNewEntities}）`)
+    if (parsed.droppedPatches > 0 || parsed.droppedAliases > 0 || parsed.droppedExcludes > 0
+      || parsed.droppedNewEntities > 0 || parsed.droppedGenderUpdates > 0) {
+      this.warn(`AI 整理丢弃无效条目（patch:${parsed.droppedPatches}, alias:${parsed.droppedAliases}, exclude:${parsed.droppedExcludes}, new:${parsed.droppedNewEntities}, gender:${parsed.droppedGenderUpdates}）`)
     }
 
-    const changes = this.buildDirectorChanges(params.plan, parsed, params.catalog, validEntityIds)
-    const graphKey = params.plan.storageKey ?? params.plan.identityKey ?? params.plan.bookKey
+    const changes = this.buildDirectorChanges(params.plan, parsed, liveCatalog, validEntityIds, genderLocked)
     if (changes.newEntities.length > 0 || changes.constraints.length > 0) {
       await this.graphStore.applyDirectorBatch(
         graphKey,
@@ -402,18 +419,29 @@ export class ChapterDirectorPlugin {
       this.clearPending(plan)
       return
     }
-    if (parsed.droppedPatches > 0) {
-      this.warn(`章节导演回执丢弃 ${parsed.droppedPatches} 条非法补丁（其余照常）：${plan.planKey}`)
+    const droppedTotal = parsed.droppedPatches + parsed.droppedAliases
+      + parsed.droppedNewEntities + parsed.droppedExcludes + parsed.droppedGenderUpdates
+    if (droppedTotal > 0) {
+      this.warn(`章节导演回执丢弃无效条目（其余照常）：patch:${parsed.droppedPatches}, alias:${parsed.droppedAliases}, new:${parsed.droppedNewEntities}, exclude:${parsed.droppedExcludes}, gender:${parsed.droppedGenderUpdates}；${plan.planKey}`)
     }
-    const changes = this.buildDirectorChanges(plan, parsed, catalog, validEntityIds)
+    const graphKey = plan.storageKey ?? plan.identityKey ?? plan.bookKey
+    // 同显式整理：写盘前重读现状；后台路径的请求快照同样可能落后于用户此间的性别切换。
+    const fresh = await this.graphStore.peekRecord(graphKey)
+    if (this.isDisposed()) return
+    const liveCatalog: DirectorCatalog = fresh === null
+      ? catalog
+      : { ...catalog, constraints: fresh.constraints }
+    const genderLocked = userGenderLockLookup(
+      liveCatalog.constraints,
+      fresh === null ? validEntityIds : [...validEntityIds, ...Object.keys(fresh.entities)],
+    )
+    const changes = this.buildDirectorChanges(plan, parsed, liveCatalog, validEntityIds, genderLocked)
     if (changes.applicablePatches.length === 0
       && changes.newEntities.length === 0
       && changes.constraints.length === 0) {
       this.clearPending(plan)
       return
     }
-
-    const graphKey = plan.storageKey ?? plan.identityKey ?? plan.bookKey
     try {
       if (changes.newEntities.length > 0 || changes.constraints.length > 0) {
         await this.graphStore.applyDirectorBatch(
@@ -440,7 +468,7 @@ export class ChapterDirectorPlugin {
       plan.fragments.map((fragment) => [fragment.id, { text: fragment.text, kind: fragment.kind }]),
     )
     const applied = this.applyPatches(
-      current, changes.applicablePatches, snapshots, catalog, changes.newEntities, changes.excludedSet,
+      current, changes.applicablePatches, snapshots, liveCatalog, changes.newEntities, changes.excludedSet,
     )
     if (!applied.changed) {
       this.clearPending(plan)
@@ -528,6 +556,7 @@ export class ChapterDirectorPlugin {
     parsed: DirectorParseResult,
     catalog: DirectorCatalog,
     validEntityIds: ReadonlySet<string>,
+    genderLocked: (entityId: string) => boolean,
   ): DirectorChangeSet {
     const applicablePatches = parsed.patches.filter((patch) => patch.confidence >= MIN_APPLIED_CONFIDENCE)
     const alreadyExcluded = excludedEntityIds(catalog.constraints, catalog.protectedEntityIds, validEntityIds)
@@ -629,7 +658,23 @@ export class ChapterDirectorPlugin {
       })
     }
 
-    const constraints = [...excludeConstraints, ...aliasConstraints, ...speakerConstraints]
+    // ⑤ 性别修正约束（不覆写用户已显式纠过的性别）
+    const genderConstraints: EntityConstraint[] = []
+    for (const item of parsed.genderUpdates) {
+      if (excludedSet.has(item.entityId) || alreadyExcluded.has(item.entityId)) continue
+      if (genderLocked(item.entityId)) continue
+      genderConstraints.push({
+        id: `director:gender:${idHash(item.entityId)}`,
+        kind: 'gender',
+        a: item.entityId,
+        value: item.gender,
+        source: 'director',
+        weight: 10,
+        createdAt: this.now(),
+      })
+    }
+
+    const constraints = [...excludeConstraints, ...aliasConstraints, ...speakerConstraints, ...genderConstraints]
     return {
       applicablePatches,
       newEntities,
@@ -639,6 +684,7 @@ export class ChapterDirectorPlugin {
         addedEntities: newEntities.length,
         mergedAliases: aliasConstraints.length,
         excludedEntities: excludeConstraints.length,
+        updatedGenders: genderConstraints.length,
         patchedFragments: speakerConstraints.length,
       },
     }

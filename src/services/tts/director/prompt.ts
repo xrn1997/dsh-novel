@@ -6,7 +6,8 @@ import { DIRECTOR_EMOTION_TAGS } from './schema.js'
  * 导演 prompt 的紧凑剧本构造：按章节时间序压出「全部对白 + ±1 邻接旁白」，再带上全书人物圣经。
  *
  * 与早先只切孤立低置信度窗口不同，剧本视角让模型看清整段对话的来龙去脉（谁刚进场、谁在发问、
- * 谁接下一句），一次产出四类结果：对白说话人/情绪补丁、漏抽新角色、跨章别名、以及误抽非角色词。
+ * 谁接下一句），一次产出五类结果：对白说话人/情绪补丁、漏抽新角色、跨章别名、误抽非角色词，
+ * 以及角色性别修正。
  *
  * 总字数受 `SCRIPT_CHAR_BUDGET` 与 `maxFragments` 双重钳制：长章先保低置信度情景与上下文，
  * 再补齐其余对白，token 成本始终有硬上界。`selectDirectorCandidates` 仍作后台自动调度闸门。
@@ -212,7 +213,7 @@ function scriptEntryOf(fragment: TtsPlanFragment, needsReview: boolean): ScriptE
  * 组一份紧凑剧本请求：
  * - `characters`：四格角色名册（id / name / aliases / gender）；
  * - `script`：按章内片序排列的对白与 ±1 邻接旁白；
- * - `output`：四格 JSON 回执模板。
+ * - `output`：五格 JSON 回执模板。
  */
 export function buildDirectorPrompt(input: DirectorPromptInput): DirectorPrompt {
   const mode = input.mode ?? 'review'
@@ -247,15 +248,17 @@ export function buildDirectorPrompt(input: DirectorPromptInput): DirectorPrompt 
       newEntities: [{ name: '剧本里新登场但名册缺少的角色名', gender: 'male | female | unknown' }],
       aliasSuggestions: [{ a: '现有称呼', b: '同一人的另一称呼' }],
       excludeEntities: ['characters 里确认不是人物的 id（地名/境界/成语/动作词/泛称群体）'],
+      genderUpdates: [{ entityId: 'characters 中性别有误或 unknown 且可确定的 id', gender: 'male | female' }],
     },
   }
   const rules = [
     '你是中文网络小说的有声剧章节导演。请根据章节压缩剧本（对话与邻接旁白）和人物圣经，整理角色表并复核对白说话人与情绪。',
     '只输出一个 JSON 对象：不要 Markdown 代码围栏、不要解释、不要自由散文。',
+    '只输出确实需要修改的条目：说话人和情绪均无误的片段不要放进 fragmentPatches；无改动的数组可省略或留空 []。',
     `fragmentId 只能取 script 中出现过的值；emotionTag 只能是：${DIRECTOR_EMOTION_TAGS.join(' / ')}。`,
     `重点关注 script 中标记 needsReview: true 的对白；若路人或群演误标给人名，请将 speakerId 设为 ${NARRATOR_ENTITY_ID}。`,
-    'newEntities 只放规则遗漏的真实说话角色；aliasSuggestions 用于跨称呼合并同一人（如 林墨 与 林师兄）；excludeEntities 只列 characters 中确认非人物的词条。',
-    '用户已经改过的说话人、锁定音色与别名优先级最高，不要提出与之相反的建议；无法确定时宁可留空，不要编造。',
+    'newEntities 只放规则遗漏的真实说话角色；aliasSuggestions 用于跨称呼合并同一人（如 林墨 与 林师兄）；excludeEntities 只列 characters 中确认非人物的词条；genderUpdates 用于修正 characters 中性别有误或为 unknown 且可由上下文、称谓或姓名明确判断的角色（仅列需修正的）。',
+    '用户已经显式改过的性别、说话人、锁定音色与别名优先级最高，不要提出与之相反的建议；无法确定时宁可留空，不要编造。',
     '输出形状：',
   ].join('\n')
   return {

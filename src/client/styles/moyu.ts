@@ -1391,6 +1391,9 @@ button.novel-moyu-att-thumb { cursor: pointer; }
   width: min(352px, calc(100vw - 24px));
   padding: 12px 14px 14px;
 }
+.novel-moyu-listen.is-settings.is-cast {
+  width: min(440px, calc(100vw - 24px));
+}
 .novel-moyu-listen .novel-tts-panel {
   position: static;
   right: auto;
@@ -1406,6 +1409,12 @@ button.novel-moyu-att-thumb { cursor: pointer; }
   -webkit-backdrop-filter: none;
   box-shadow: none;
   animation: none;
+}
+.novel-moyu-listen .novel-tts-panel[data-scroll="inner"] {
+  /* 通用 [data-scroll="inner"] 规则带宽度与内边距，会撑破 352px 的听书坞；这里复位成嵌入面。 */
+  width: 100%;
+  padding: 0;
+  max-height: min(72vh, calc(100vh - 120px));
 }
 .novel-moyu-listen-head {
   display: flex;

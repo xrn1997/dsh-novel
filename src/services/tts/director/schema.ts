@@ -1,14 +1,15 @@
-import { isNarratorSpeaker, isProtagonistSpeaker, NARRATOR_ENTITY_ID } from '../../../shared/wire.js'
+import { isNarratorSpeaker, isProtagonistSpeaker, NARRATOR_ENTITY_ID, PROTAGONIST_I_ENTITY_ID } from '../../../shared/wire.js'
 import type { TtsEmotionTag } from '../../../shared/wire.js'
 import { normalizeEntityName } from '../planner/mention.js'
 import type { EntityAgeHint } from '../planner/types.js'
+import type { TtsCastGender } from '../../../shared/cast-gender.js'
 
 /**
  * 导演回执的严格运行时校验。
  *
  * 模型输出不是契约：可能裹 Markdown 围栏、编造 `fragmentId`、在十情绪枚举外造词、把
  * `confidence` 写成字符串或 1.4、把说话人塞成对象。本层只做两件事——
- * ① 去围栏 + `JSON.parse`（解析失败回 `null`，由插件整批静默回退规则版）；
+ * ① 去围栏与完整思考块后收**恰好一个**顶层 JSON 对象（歧义 / 未闭合 / 解析失败回 `null`，整批回退规则版）；
  * ② 逐条校验，非法**单条**丢弃并计数（一条幻觉不拖垮整批，更不打断播放）。
  *
  * 校验是白名单：`fragmentId` 必须在本章片集里；`speakerId` 必须在当前实体表、本批
@@ -53,11 +54,17 @@ export interface DirectorNewEntity {
   ageHint?: EntityAgeHint
 }
 
+export interface DirectorGenderUpdate {
+  entityId: string
+  gender: Exclude<TtsCastGender, 'unknown'>
+}
+
 export interface DirectorParseResult {
   patches: DirectorFragmentPatch[]
   aliases: DirectorAliasSuggestion[]
   newEntities: DirectorNewEntity[]
   excludeEntities: string[]
+  genderUpdates: DirectorGenderUpdate[]
   /** 被逐条丢弃的片段补丁数（幻觉 id / 非法情绪 / 非法置信度 / 无有效字段）。 */
   droppedPatches: number
   /** 被逐条丢弃的别名对数。 */
@@ -66,6 +73,8 @@ export interface DirectorParseResult {
   droppedNewEntities: number
   /** 被逐条丢弃的剔除建议数（不在目录 / 旁白或我 / 重复 / 超上限）。 */
   droppedExcludes: number
+  /** 被逐条丢弃的性别修正数（不在目录 / 非法性别 / 旁白 / 重复 / 超上限）。 */
+  droppedGenderUpdates: number
 }
 
 type PlainRecord = Record<string, unknown>
@@ -80,6 +89,7 @@ const MAX_PATCHES = 200
 const MAX_ALIASES = 50
 const MAX_NEW_ENTITIES = 30
 const MAX_EXCLUDES = 50
+const MAX_GENDER_UPDATES = 60
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const VALID_GENDERS = new Set(['male', 'female', 'unknown'])
@@ -112,15 +122,72 @@ function safeText(value: unknown, limit: number): string | undefined {
   return trimmed
 }
 
-/** 去围栏：优先取第一对 ``` 内的内容（允许 `json` / `JSON` 标记），否则原样 trim。 */
-function stripCodeFence(raw: string): string {
-  const trimmed = raw.trim()
-  const fenced = /```[A-Za-z0-9_-]*\s*\n?([\s\S]*?)```/u.exec(trimmed)
+/** 去思考块与围栏：只剥完整的 `think` 块；出现未闭合思考块即判不可用，绝不从草稿里捞回执。 */
+function stripThinkAndFence(raw: string): string | null {
+  const lower = raw.toLowerCase()
+  if (lower.lastIndexOf('<think') > lower.lastIndexOf('</think')) return null
+  const withoutThink = raw.replace(/<think(?:ing)?[\s\S]*?<\/think(?:ing)?>/giu, '').trim()
+  const fenced = /```[A-Za-z0-9_-]*\s*\n?([\s\S]*?)```/u.exec(withoutThink)
   if (fenced?.[1] !== undefined) return fenced[1].trim()
-  if (trimmed.startsWith('```')) {
-    return trimmed.replace(/^```[A-Za-z0-9_-]*\s*\n?/u, '').replace(/```\s*$/u, '').trim()
+  if (withoutThink.startsWith('```')) {
+    return withoutThink.replace(/^```[A-Za-z0-9_-]*\s*\n?/u, '').replace(/```\s*$/u, '').trim()
   }
-  return trimmed
+  return withoutThink
+}
+
+/** 找到从 `start` 起的平衡 JSON 对象终点；字符串字面量与转义符不参与括号计数。 */
+function balancedObjectEnd(text: string, start: number): number | undefined {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i]
+    if (inString) {
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === '"') {
+        inString = false
+      }
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+    } else if (ch === '{') {
+      depth += 1
+    } else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) return i
+    }
+  }
+  return undefined
+}
+
+/**
+ * 宽松收 JSON：允许代码围栏与前后散文，但**恰好一个**顶层平衡对象才收；
+ * 多个对象、未闭合对象或未闭合思考块一律 `null`——歧义时宁可整批回退规则版。
+ */
+function parseJsonObjectLenient(rawText: string): unknown {
+  const cleaned = stripThinkAndFence(rawText)
+  if (cleaned === null || cleaned === '') return null
+  try {
+    const direct = JSON.parse(cleaned) as unknown
+    return isPlainRecord(direct) ? direct : null
+  } catch {
+    // 外层带散文：只在恰好一个顶层平衡对象时重试。
+  }
+  const start = cleaned.indexOf('{')
+  if (start < 0) return null
+  const end = balancedObjectEnd(cleaned, start)
+  if (end === undefined) return null
+  if (balancedObjectEnd(cleaned, end + 1) !== undefined || cleaned.indexOf('{', end + 1) >= 0) return null
+  try {
+    const value = JSON.parse(cleaned.slice(start, end + 1)) as unknown
+    return isPlainRecord(value) ? value : null
+  } catch {
+    return null
+  }
 }
 
 function emotionOf(value: unknown, valid: readonly TtsEmotionTag[]): TtsEmotionTag | undefined {
@@ -213,6 +280,31 @@ function excludeIdOf(entry: unknown, validEntityIds: ReadonlySet<string>): strin
   return validEntityIds.has(globalKey) ? globalKey : undefined
 }
 
+function genderUpdateOf(
+  entry: unknown,
+  validEntityIds: ReadonlySet<string>,
+): DirectorGenderUpdate | undefined {
+  if (!isPlainRecord(entry)) return undefined
+  const rawId = safeText(own(entry, 'entityId'), ID_LIMIT)
+  if (rawId === undefined || isNarratorSpeaker(rawId)) return undefined
+  const rawGender = own(entry, 'gender')
+  if (rawGender !== 'male' && rawGender !== 'female') return undefined
+  let entityId: string | undefined
+  if (validEntityIds.has(rawId)) {
+    entityId = rawId
+  } else if (isProtagonistSpeaker(rawId) && validEntityIds.has(PROTAGONIST_I_ENTITY_ID)) {
+    entityId = PROTAGONIST_I_ENTITY_ID
+  } else {
+    const normalized = normalizeEntityName(rawId)
+    if (normalized !== '' && !FORBIDDEN_KEYS.has(normalized) && !isNarratorSpeaker(normalized)) {
+      const globalKey = `global:${normalized}`
+      if (validEntityIds.has(globalKey)) entityId = globalKey
+    }
+  }
+  if (entityId === undefined) return undefined
+  return { entityId, gender: rawGender }
+}
+
 /**
  * 解析一次导演回执。`null` = 整批不可用（非法 JSON / 顶层不是 plain object）；
  * 空批是合法结果（模型没找到可改的地方）。本函数不抛，任何单条异常都折进 dropped 计数。
@@ -223,12 +315,7 @@ export function parseDirectorResponse(
   validEntityIds: ReadonlySet<string>,
   validEmotionTags: readonly TtsEmotionTag[] = DIRECTOR_EMOTION_TAGS,
 ): DirectorParseResult | null {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(stripCodeFence(rawText)) as unknown
-  } catch {
-    return null
-  }
+  const parsed = parseJsonObjectLenient(rawText)
   if (!isPlainRecord(parsed)) return null
 
   // ① 先收 newEntities：合法新角色会解锁 fragmentPatches 里指向它的 speakerId。
@@ -302,14 +389,34 @@ export function parseDirectorResponse(
     }
   }
 
+  // ⑤ 性别修正建议（只认已有或本批新增实体，不接受旁白）
+  const genderUpdates: DirectorGenderUpdate[] = []
+  let droppedGenderUpdates = 0
+  const seenGenderIds = new Set<string>()
+  const rawGenderUpdates = own(parsed, 'genderUpdates')
+  if (Array.isArray(rawGenderUpdates)) {
+    droppedGenderUpdates += Math.max(0, rawGenderUpdates.length - MAX_GENDER_UPDATES)
+    for (const entry of rawGenderUpdates.slice(0, MAX_GENDER_UPDATES)) {
+      const item = genderUpdateOf(entry, effectiveEntityIds)
+      if (item === undefined || seenGenderIds.has(item.entityId)) {
+        droppedGenderUpdates += 1
+        continue
+      }
+      seenGenderIds.add(item.entityId)
+      genderUpdates.push(item)
+    }
+  }
+
   return {
     patches,
     aliases,
     newEntities,
     excludeEntities,
+    genderUpdates,
     droppedPatches,
     droppedAliases,
     droppedNewEntities,
     droppedExcludes,
+    droppedGenderUpdates,
   }
 }

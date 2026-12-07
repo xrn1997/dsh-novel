@@ -190,12 +190,21 @@ function clampGender(score: number): number {
   return Math.max(-1, Math.min(1, score))
 }
 
-/** 静态画像距离：越低越贴合。自定义音色（未入预置表）给中性基线 0。
- *  单章没证据（genderScore 0 / ageHint unknown）时回退全局历史——「这一章没写性别」不是「中性」。 */
+/** 有效性别线索：显式覆盖（含 `unknown`）原样生效；无覆盖时单章没证据才回退全局历史。
+ *  「这一章没写性别」不是「中性」，但用户 / 导演显式判定的「未知」就是中性——两者不许折叠。 */
+function effectiveGenderScoreOf(
+  entity: Pick<ResolvedEntity, 'genderScore' | 'genderOverride'>,
+  stored: Pick<StoredEntityRecord, 'genderScore'> | undefined,
+): number {
+  if (entity.genderOverride !== undefined) return clampGender(entity.genderScore)
+  return clampGender(entity.genderScore !== 0 ? entity.genderScore : stored?.genderScore ?? 0)
+}
+
+/** 静态画像距离：越低越贴合。自定义音色（未入预置表）给中性基线 0。 */
 function fitCost(entity: ResolvedEntity, stored: StoredEntityRecord | undefined, voice: TtsVoice): number {
   const preset = lookupVoicePreset(voice.id)
   if (preset === undefined) return 0
-  const gender = clampGender(entity.genderScore !== 0 ? entity.genderScore : stored?.genderScore ?? 0)
+  const gender = effectiveGenderScoreOf(entity, stored)
   const ageHint = entity.ageHint !== 'unknown' ? entity.ageHint : stored?.ageHint ?? 'unknown'
   const features = preset.features
   // 方向一致给奖励、相反给重罚：`gender * features.gender < -0.25` 是「明显相反」的判据。
@@ -206,9 +215,9 @@ function fitCost(entity: ResolvedEntity, stored: StoredEntityRecord | undefined,
   return cost
 }
 
-/** 有效性别线索：单章没证据回退全局历史（「这一章没写」不是「中性」）。 */
+/** 有效性别线索：显式覆盖原样生效，否则单章没证据回退全局历史。 */
 function effectiveGenderOf(row: CastEntityRow): number {
-  return clampGender(row.entity.genderScore !== 0 ? row.entity.genderScore : row.stored?.genderScore ?? 0)
+  return effectiveGenderScoreOf(row.entity, row.stored)
 }
 
 /** 有效年龄档：同性别线索的回退口径。 */

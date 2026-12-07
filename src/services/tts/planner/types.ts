@@ -14,6 +14,7 @@ import {
   NARRATOR_ENTITY_ID, PROTAGONIST_DISPLAY_NAME, PROTAGONIST_I_ENTITY_ID,
 } from '../../../shared/wire.js'
 import type { TtsCastAgeHint, TtsEmotionTag, TtsEngineTier } from '../../../shared/wire.js'
+import type { TtsCastGender } from '../../../shared/cast-gender.js'
 
 export { NARRATOR_ENTITY_ID, PROTAGONIST_DISPLAY_NAME, PROTAGONIST_I_ENTITY_ID }
 
@@ -36,8 +37,8 @@ export type AttributionSource =
   | 'director-override'
   | 'fallback-narrator'
 
-/** 性别线索：`unknown` 不等于中性，只表示本章没有足够证据。 */
-export type EntityGender = 'male' | 'female' | 'unknown'
+/** 性别三值：作提及线索时 `unknown` = 缺证；作显式覆盖时 = 中性表态。与浏览器半的 `TtsCastGender` 同一份。 */
+export type EntityGender = TtsCastGender
 
 /** 年龄档：只服务选角，不参与实体合并。与 wire 的 `TtsCastAgeHint` 同一份。 */
 export type EntityAgeHint = TtsCastAgeHint
@@ -103,6 +104,12 @@ export interface EntityConstraint {
   createdAt: number
 }
 
+/** 一条已生效的性别 / 年龄覆盖（用户或导演约束在重放期折出的有效值）。 */
+export interface EntityOverride {
+  gender?: EntityGender
+  age?: EntityAgeHint
+}
+
 /** 并查集合并后的实体投影。 */
 export interface ResolvedEntity {
   entityId: string
@@ -111,8 +118,14 @@ export interface ResolvedEntity {
   namespace: MentionNamespace
   mentionCount: number
   dialogueCount: number
-  /** 性别分数：正=女性线索，负=男性线索，绝对值越大证据越强。 */
+  /** 投影后的性别分数：正=女性线索，负=男性线索；覆盖存在时是覆盖分，缺省时等于 `ruleGenderScore`。 */
   genderScore: number
+  /** 只由本章提及线索累出的性别分；图谱落库只认这一格，覆盖不许写进累积分。 */
+  ruleGenderScore?: number
+  /** 只由规则提及线索累出的证据条数（男女线索都算）；用来区分「男女抵消」与「本章没线索」。 */
+  ruleGenderMentions?: number
+  /** 存在显式覆盖时如实记下（含 `unknown`）；`undefined` = 本章无覆盖，选角可按“无证据”回退历史。 */
+  genderOverride?: EntityGender
   ageHint: EntityAgeHint
 }
 

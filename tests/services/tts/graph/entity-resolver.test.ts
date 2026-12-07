@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  effectiveEntityOverrideLookup,
   excludedEntityIds,
   namespaceKeyOf,
   resolveEntities,
@@ -226,8 +227,33 @@ describe('resolveEntities：性别/年龄覆写与计数', () => {
     ]
     const { entities } = resolveEntities(mentions, constraints, fragments, 1)
     const entity = entities[0]
-    expect(entity?.genderScore).toBeLessThan(0)
+    expect(entity?.genderScore).toBe(-100)
+    expect(entity?.ruleGenderScore, '累积分只留规则线索，覆盖不落库').toBe(1)
+    expect(entity?.genderOverride).toBe('male')
     expect(entity?.ageHint).toBe('elder')
+  })
+
+  it('显式 unknown 覆盖与「本章无证据」不折叠：投影分归零、规则分仍留', () => {
+    const mentions = [mention('苏晴', { genderHint: 'female' })]
+    const fragments = [draft('global:苏晴')]
+    const constraints: EntityConstraint[] = [
+      constraint('gender', 'global:苏晴', undefined, 'user', { value: 'unknown' }),
+    ]
+    const { entities } = resolveEntities(mentions, constraints, fragments, 1)
+    expect(entities[0]?.genderScore).toBe(0)
+    expect(entities[0]?.ruleGenderScore).toBe(1)
+    expect(entities[0]?.ruleGenderMentions).toBe(1)
+    expect(entities[0]?.genderOverride).toBe('unknown')
+  })
+
+  it('男女线索正好抵消也留下证据条数：0 分不是「本章没线索」', () => {
+    const mentions = [
+      ...Array.from({ length: 5 }, (_, i) => mention('苏晴', { genderHint: 'female', paragraphIndex: i })),
+      ...Array.from({ length: 5 }, (_, i) => mention('苏晴', { genderHint: 'male', paragraphIndex: i + 5 })),
+    ]
+    const { entities } = resolveEntities(mentions, [], [draft('global:苏晴')], 1)
+    expect(entities[0]?.ruleGenderScore).toBe(0)
+    expect(entities[0]?.ruleGenderMentions, '5 男 5 女 = 10 条证据，不是缺席').toBe(10)
   })
 
   it('mentionCount / dialogueCount 统计同一连通分量', () => {
@@ -404,5 +430,26 @@ describe('视图与解析器共用称谓等价类（knownKeys 传播剔除与保
 
     expect(userProtectedKeys([dirExclude], locked, known)).toEqual(new Set(['global:王林', 'global:王林师兄']))
     expect(excludedEntityIds([dirExclude], locked, known).size).toBe(0)
+  })
+
+  it('用户性别约束也算表态：导演 exclude-entity 被挡在保护集外', () => {
+    const known = ['global:林三']
+    const userGender = constraint('gender', 'global:林三', undefined, 'user', { value: 'male' })
+    const dirExclude = constraint('exclude-entity', 'global:林三', undefined, 'director')
+
+    expect(userProtectedKeys([userGender], new Set(), known)).toEqual(new Set(['global:林三']))
+    expect(excludedEntityIds([userGender, dirExclude], new Set(), known).size).toBe(0)
+  })
+
+  it('effectiveEntityOverrideLookup 沿用 user > director 优先级并沿称谓/别名分量传播', () => {
+    const known = ['global:王林', 'global:王林师兄', 'global:苏晴']
+    const dirMale = constraint('gender', 'global:王林', undefined, 'director', { value: 'male' })
+    const userFemale = constraint('gender', 'global:王林师兄', undefined, 'user', { value: 'female' })
+    const dirUnknown = constraint('gender', 'global:苏晴', undefined, 'director', { value: 'unknown' })
+
+    const overrideOf = effectiveEntityOverrideLookup([dirMale, userFemale, dirUnknown], known)
+    expect(overrideOf('global:王林').gender).toBe('female')
+    expect(overrideOf('global:王林师兄').gender).toBe('female')
+    expect(overrideOf('global:苏晴').gender).toBe('unknown')
   })
 })

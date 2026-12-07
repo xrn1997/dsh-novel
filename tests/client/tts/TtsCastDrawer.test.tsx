@@ -37,12 +37,12 @@ function viewOf(patch: Partial<TtsBookCastView> = {}): TtsBookCastView {
     entities: [
       {
         entityId: 'global:苏晴', displayName: '苏晴', aliases: ['苏晴', '晴儿'],
-        mentionCount: 7, dialogueCount: 4, genderScore: 1, ageHint: 'adult', roleTier: 'main',
+        mentionCount: 7, dialogueCount: 4, genderScore: 1, genderOverride: null, ageHint: 'adult', roleTier: 'main',
         voiceId: 'v1', locked: true, lockMissingOnEngine: false, admitted: true,
       },
       {
         entityId: 'global:林远', displayName: '林远', aliases: ['林远'],
-        mentionCount: 5, dialogueCount: 3, genderScore: -1, ageHint: 'adult', roleTier: 'main',
+        mentionCount: 5, dialogueCount: 3, genderScore: -1, genderOverride: null, ageHint: 'adult', roleTier: 'main',
         voiceId: null, locked: false, lockMissingOnEngine: true, admitted: true,
       },
     ],
@@ -122,11 +122,17 @@ describe('TtsCastDrawer · 演员表读数', () => {
     expect(within(suCard).getByText(/7次/)).toBeTruthy()
     const linCard = await findCard('林远')
     expect(within(linCard).getByText('林远')).toBeTruthy()
-    expect(screen.getByText('当前引擎未命中已锁定音色，临时按适配规则分配')).toBeTruthy()
+    expect(screen.getByText('已锁音色不适用当前引擎')).toBeTruthy()
     const voiceSelect = screen.getByLabelText<HTMLSelectElement>('音色 · 苏晴')
     expect(voiceSelect.value).toBe('v1')
     expect(within(voiceSelect).getByRole('option', { name: '自动分配' })).toBeTruthy()
     expect(vi.mocked(apiGet).mock.calls[0]?.[0]).toContain(encodeURIComponent(BOOK))
+
+    // 朗读模式位于最顶部：上方没有任何说明文字块
+    const castRoot = must(document.querySelector('.novel-tts-cast'), 'cast root')
+    const firstGroup = castRoot.querySelector('.novel-tts-group')
+    expect(firstGroup?.classList.contains('novel-tts-cast-mode')).toBe(true)
+    expect(firstGroup?.previousElementSibling?.classList.contains('novel-tts-note')).not.toBe(true)
   })
 
   it('空图谱 → 空态文案；读取失败 → 可见错误但不炸整张卡', async () => {
@@ -144,13 +150,14 @@ describe('TtsCastDrawer · 演员表读数', () => {
   it('读数：基于已解析章数；章内角色带来源章', async () => {
     const role = {
       entityId: 'ch3:黑衣人', displayName: '黑衣人', aliases: ['黑衣人'],
-      mentionCount: 3, dialogueCount: 1, genderScore: -1, ageHint: 'adult' as const,
+      mentionCount: 3, dialogueCount: 1, genderScore: -1, genderOverride: null, ageHint: 'adult' as const,
       roleTier: 'supporting' as const, voiceId: null, locked: false, lockMissingOnEngine: false,
       admitted: true,
     }
     vi.mocked(apiGet).mockResolvedValueOnce(viewOf({ entities: [...viewOf().entities, role] }))
     renderDrawer()
-    expect(await screen.findByText('这张演员表基于已解析 12 章')).toBeTruthy()
+    expect(await screen.findByText('12章')).toBeTruthy()
+    expect(screen.getByTitle('这张演员表基于已解析 12 章')).toBeTruthy()
     const card = await findCard('黑衣人')
     expect(within(card).getByText('第 3 章')).toBeTruthy()
   })
@@ -158,7 +165,7 @@ describe('TtsCastDrawer · 演员表读数', () => {
   it('未确认角色不进主表：收进折叠区并带计数；只有候选时给出去向提示', async () => {
     const ghost = {
       entityId: 'global:计划先', displayName: '计划先', aliases: ['计划先'],
-      mentionCount: 1, dialogueCount: 0, genderScore: 0, ageHint: 'unknown' as const,
+      mentionCount: 1, dialogueCount: 0, genderScore: 0, genderOverride: null, ageHint: 'unknown' as const,
       roleTier: 'supporting' as const, voiceId: null, locked: false, lockMissingOnEngine: false,
       admitted: false,
     }
@@ -179,7 +186,7 @@ describe('TtsCastDrawer · 演员表读数', () => {
   it('「这不是角色」逐条写 exclude 约束；候选区可一次标完', async () => {
     const ghost = {
       entityId: 'global:计划先', displayName: '计划先', aliases: ['计划先'],
-      mentionCount: 1, dialogueCount: 0, genderScore: 0, ageHint: 'unknown' as const,
+      mentionCount: 1, dialogueCount: 0, genderScore: 0, genderOverride: null, ageHint: 'unknown' as const,
       roleTier: 'supporting' as const, voiceId: null, locked: false, lockMissingOnEngine: false,
       admitted: false,
     }
@@ -327,10 +334,70 @@ describe('TtsCastDrawer · 一键纠错与撤销', () => {
       constraint: { kind: 'alias', a: 'global:苏晴', b: 'global:林远' },
     })
 
+    fireEvent.click(screen.getByText('纠错记录（1）'))
     fireEvent.click(screen.getByRole('button', { name: '撤销' }))
     await waitFor(() => expect(sendCalls().at(-1)?.[1]).toMatchObject({
       action: 'remove', constraintId: 'c1',
     }))
+  })
+
+  it('一键切换性别：无覆盖首击写相反方向；有覆盖按 男 → 女 → 未知 循环', async () => {
+    const unknownEntity = {
+      entityId: 'global:陈默', displayName: '陈默', aliases: ['陈默'],
+      mentionCount: 4, dialogueCount: 2, genderScore: 0, genderOverride: null, ageHint: 'unknown' as const,
+      roleTier: 'supporting' as const, voiceId: null, locked: false, lockMissingOnEngine: false,
+      admitted: true,
+    }
+    const explicitFemale = {
+      entityId: 'global:周岚', displayName: '周岚', aliases: ['周岚'],
+      mentionCount: 3, dialogueCount: 1, genderScore: 1, genderOverride: 'female' as const,
+      ageHint: 'adult' as const, roleTier: 'supporting' as const, voiceId: null, locked: false,
+      lockMissingOnEngine: false, admitted: true,
+    }
+    const withExtras = viewOf({ entities: [...viewOf().entities, unknownEntity, explicitFemale] })
+    vi.mocked(apiGet).mockResolvedValueOnce(withExtras)
+    vi.mocked(apiSend).mockResolvedValue(withExtras)
+    renderDrawer()
+
+    const suCard = await findCard('苏晴')
+    const suGender = must(suCard.querySelector<HTMLElement>('[data-action="gender"]'), '苏晴 gender')
+    expect(suGender.textContent).toBe('女')
+    fireEvent.click(suGender)
+    await waitFor(() => expect(constraintCalls()).toHaveLength(1))
+    expect(constraintCalls()[0]?.[1], '看到女却想改男：首击直接写男，不经过未知').toMatchObject({
+      action: 'add',
+      constraint: { kind: 'gender', a: 'global:苏晴', value: 'male' },
+    })
+
+    const linCard = await findCard('林远')
+    const linGender = must(linCard.querySelector<HTMLElement>('[data-action="gender"]'), '林远 gender')
+    expect(linGender.textContent).toBe('男')
+    fireEvent.click(linGender)
+    await waitFor(() => expect(constraintCalls()).toHaveLength(2))
+    expect(constraintCalls()[1]?.[1]).toMatchObject({
+      action: 'add',
+      constraint: { kind: 'gender', a: 'global:林远', value: 'female' },
+    })
+
+    const chenCard = await findCard('陈默')
+    const chenGender = must(chenCard.querySelector<HTMLElement>('[data-action="gender"]'), '陈默 gender')
+    expect(chenGender.textContent).toBe('未知')
+    fireEvent.click(chenGender)
+    await waitFor(() => expect(constraintCalls()).toHaveLength(3))
+    expect(constraintCalls()[2]?.[1]).toMatchObject({
+      action: 'add',
+      constraint: { kind: 'gender', a: 'global:陈默', value: 'male' },
+    })
+
+    const zhouCard = await findCard('周岚')
+    const zhouGender = must(zhouCard.querySelector<HTMLElement>('[data-action="gender"]'), '周岚 gender')
+    expect(zhouGender.textContent).toBe('女')
+    fireEvent.click(zhouGender)
+    await waitFor(() => expect(constraintCalls()).toHaveLength(4))
+    expect(constraintCalls()[3]?.[1], '已有显式女覆盖 → 下一态是未知').toMatchObject({
+      action: 'add',
+      constraint: { kind: 'gender', a: 'global:周岚', value: 'unknown' },
+    })
   })
 })
 
@@ -396,7 +463,8 @@ it('滚动边界收在角色列表：模式与当前朗读固定，卡片与纠�
     expect(panel.getAttribute('data-scroll'), '整卡不滚，滚动交给内层').toBe('inner')
     const scroll = must(panel.querySelector('.novel-tts-cast-scroll'), '角色列表滚动区')
     expect(scroll.querySelector('.novel-tts-cast-card')).toBeTruthy()
-    expect(scroll.querySelector('.novel-tts-cast-history')).toBeTruthy()
+    const history = must(scroll.querySelector<HTMLDetailsElement>('.novel-tts-cast-history'), '纠错记录折叠区')
+    expect(history.open, '纠错记录默认收起，把空间留给角色列表').toBe(false)
     expect(scroll.querySelector('.novel-tts-mode-grid'), '模式切换固定在滚动区外').toBeNull()
     expect(scroll.querySelector('.novel-tts-cast-fix'), '当前朗读纠错卡固定在滚动区外').toBeNull()
     expect(panel.querySelector('.novel-tts-cast-fix')).toBeTruthy()
@@ -413,8 +481,10 @@ describe('TtsCastDrawer · 黄标与碰撞提示', () => {
       collisionBudgetExceeded: true,
     })
     await findCard('苏晴')
-    expect(screen.getByText('当前分片已降级为旁白音色')).toBeTruthy()
-    expect(screen.getByText('本章活跃角色超过音色数，部分配角已按最久未用复用音色')).toBeTruthy()
+    expect(screen.getByText('旁白降级')).toBeTruthy()
+    expect(screen.getByTitle('当前分片已降级为旁白音色')).toBeTruthy()
+    expect(screen.getByText('音色复用')).toBeTruthy()
+    expect(screen.getByTitle('本章活跃角色超过音色数，部分配角已按最久未用复用音色')).toBeTruthy()
     expect(screen.queryByRole('dialog')).toBeNull()
 
     cleanup()
@@ -425,6 +495,7 @@ describe('TtsCastDrawer · 黄标与碰撞提示', () => {
       mentionCount: 10 - i,
       dialogueCount: 5,
       genderScore: 0,
+      genderOverride: null,
       ageHint: 'adult' as const,
       roleTier: i === 0 ? ('main' as const) : ('supporting' as const),
       voiceId: 'v1',
@@ -514,7 +585,7 @@ describe('TtsCastDrawer · AI 整理演员表', () => {
       if (target.path === ROUTES.ttsCastOrganize.path) {
         return {
           view: organizedView,
-          summary: { addedEntities: 1, mergedAliases: 2, excludedEntities: 3, patchedFragments: 4 },
+          summary: { addedEntities: 1, mergedAliases: 2, excludedEntities: 3, updatedGenders: 2, patchedFragments: 4 },
         }
       }
       return organizedView
@@ -527,14 +598,60 @@ describe('TtsCastDrawer · AI 整理演员表', () => {
     await waitFor(() => expect(sendCalls().some(([t]) => t.path === ROUTES.ttsCastOrganize.path)).toBe(true))
     const call = must(sendCalls().find(([t]) => t.path === ROUTES.ttsCastOrganize.path), 'organize call')
     expect(call[1]).toMatchObject({ bookKey: BOOK, engine: ENGINE, chapterIndex: 2 })
-    expect(await screen.findByText('AI 整理完成：剔除 3 项、合并 2 组、新增 1 名、修正 4 句')).toBeTruthy()
+    expect(await screen.findByText('AI 整理完成：剔除 3 项、合并 2 组、新增 1 名、修正性别 2 名、修正 4 句')).toBeTruthy()
     expect(onSaved).toHaveBeenCalledWith(organizedView)
+    fireEvent.click(screen.getByText('纠错记录（1）'))
     expect(screen.getByText(/标为非角色 · .*龙圣城 · AI/)).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '撤销' }))
     await waitFor(() => expect(constraintCalls().at(-1)?.[1]).toMatchObject({
       action: 'remove', constraintId: 'director:exclude:1',
     }))
+  })
+
+  it('AI 整理进行中可点击取消：中止请求且不报红框错误', async () => {
+    let seenSignal: AbortSignal | undefined
+    vi.mocked(apiSend).mockImplementationOnce((_target, _body, signal) => {
+      seenSignal = signal
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'))
+        }, { once: true })
+      })
+    })
+    renderDrawer()
+    await findCard('苏晴')
+    fireEvent.click(screen.getByRole('button', { name: 'AI 整理' }))
+
+    const cancel = await screen.findByRole('button', { name: '取消' })
+    fireEvent.click(cancel)
+    expect(seenSignal?.aborted).toBe(true)
+    await waitFor(() => expect(screen.queryByRole('button', { name: '取消' })).toBeNull())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('取消后立刻再整理：旧请求延迟收尾不按灭新请求的「整理中」', async () => {
+    let firstSignal: AbortSignal | undefined
+    vi.mocked(apiSend).mockImplementationOnce((_target, _body, signal) => {
+      firstSignal = signal
+      return new Promise<TtsBookCastView>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => {
+          // 真实 fetch 的取消拒绝可能晚于用户重新点击，才轮到旧请求的 finally。
+          setTimeout(() => { reject(new DOMException('Aborted', 'AbortError')) }, 0)
+        }, { once: true })
+      })
+    })
+    vi.mocked(apiSend).mockImplementationOnce(() => new Promise<TtsBookCastView>(() => {}))
+    renderDrawer()
+    await findCard('苏晴')
+    fireEvent.click(screen.getByRole('button', { name: 'AI 整理' }))
+    await screen.findByRole('button', { name: '取消' })
+    fireEvent.click(screen.getByRole('button', { name: '取消' }))
+    expect(firstSignal?.aborted).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'AI 整理' }))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(screen.queryByRole('button', { name: '取消' })).not.toBeNull()
   })
 
   it('AI 整理失败时把服务端原因显示进 alert，不炸抽屉', async () => {

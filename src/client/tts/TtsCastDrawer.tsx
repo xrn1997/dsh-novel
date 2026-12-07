@@ -8,6 +8,7 @@ import {
   isNarratorSpeaker, isProtagonistSpeaker, ROUTES, TTS_MODES, bodies, queries, ttsAudioUrl, ttsModesForTier,
 } from '../../shared/wire.js'
 import { apiGet, apiSend } from '../app/api.js'
+import { genderOfCastScore, type TtsCastGender } from '../../shared/cast-gender.js'
 import { useCopy } from '../copy/index.js'
 import type { Translate } from '../copy/index.js'
 
@@ -58,15 +59,22 @@ export interface TtsCastDrawerProps {
   onSaved?: (view: TtsBookCastView) => void
 }
 
-/** 改派按钮铺开上限：≤ 4 人用一行快选 chip，超出收进下拉，避免十几人撑爆弹层。 */
-const INLINE_REASSIGN_LIMIT = 4
+/** 改派按钮铺开上限：≤ 3 人用一行快选 chip，超出收进下拉，避免撑高固定区。 */
+const INLINE_REASSIGN_LIMIT = 3
 /** 角色数达到此阈值时在列表顶部呈现过滤框。 */
 const SEARCH_THRESHOLD = 6
 
-function shortGenderOf(score: number, t: Translate): string {
-  if (score > 0.25) return t('tts.cast.genderShort.female')
-  if (score < -0.25) return t('tts.cast.genderShort.male')
-  return t('tts.cast.genderShort.unknown')
+function nextGenderOf(current: TtsCastGender): TtsCastGender {
+  if (current === 'male') return 'female'
+  if (current === 'female') return 'unknown'
+  return 'male'
+}
+
+/** 没有显式覆盖时，第一击写「与规则推断相反」的方向：看到女却想改成男，不该先经过一次未知中性。 */
+function firstGenderOf(inferred: TtsCastGender): TtsCastGender {
+  if (inferred === 'female') return 'male'
+  if (inferred === 'male') return 'female'
+  return 'male'
 }
 
 function SelectChevron(): ReactNode {
@@ -93,11 +101,18 @@ export function TtsCastDrawer({
   const [mergeTarget, setMergeTarget] = useState('')
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const auditionAbort = useRef<AbortController | null>(null)
+  const organizeAbort = useRef<AbortController | null>(null)
   const loadSeq = useRef(0)
   const saveSeq = useRef(0)
 
   const load = useCallback(async (): Promise<void> => {
     const seq = ++loadSeq.current
+    // 换书 / 换引擎：在途保存与整理的回执一并作废，旧回执不许盖掉新书的视图。
+    saveSeq.current += 1
+    organizeAbort.current?.abort()
+    organizeAbort.current = null
+    setSaving(false)
+    setOrganizing(false)
     setError(null)
     setOrganizeNote(null)
     try {
@@ -114,9 +129,10 @@ export function TtsCastDrawer({
     return () => { loadSeq.current += 1 }
   }, [load])
 
-  // 卸载即收声：试听不许在用户离开抽屉之后继续响。
+  // 卸载即收声与中止整理请求：试听不许在用户离开抽屉之后继续响。
   useEffect(() => () => {
     auditionAbort.current?.abort()
+    organizeAbort.current?.abort()
     audioRef.current?.pause()
   }, [])
 
@@ -255,8 +271,30 @@ export function TtsCastDrawer({
     })))
   }
 
-  /** 显式触发 AI 整理演员表：用已选章节导演模型清理非角色词、合并别名并复核当章对白。 */
+  /** 一键切换角色性别：稳定覆盖由服务端按实体键铸 id，同一实体反复切换只留一行。 */
+  const toggleGender = (entity: TtsCastEntityView): void => {
+    const nextGender = entity.genderOverride === null
+      ? firstGenderOf(genderOfCastScore(entity.genderScore))
+      : nextGenderOf(entity.genderOverride)
+    void runSave(() => apiSend<TtsBookCastView>(ROUTES.ttsCastConstraint, bodies.ttsCastConstraint({
+      bookKey,
+      engine: engineId,
+      action: 'add',
+      constraint: { kind: 'gender', a: entity.entityId, value: nextGender },
+    })))
+  }
+
+  /** 显式触发 AI 整理演员表：用已选章节导演模型清理非角色词、合并别名、修正性别并复核当章对白。 */
+  const cancelOrganize = (): void => {
+    organizeAbort.current?.abort()
+    organizeAbort.current = null
+    setOrganizing(false)
+  }
+
   const organizeCast = async (): Promise<void> => {
+    organizeAbort.current?.abort()
+    const controller = new AbortController()
+    organizeAbort.current = controller
     const seq = ++saveSeq.current
     loadSeq.current += 1
     setOrganizing(true)
@@ -271,25 +309,30 @@ export function TtsCastDrawer({
           engine: engineId,
           ...(refChapter === undefined ? {} : { chapterIndex: refChapter }),
         }),
+        controller.signal,
       )
-      if (seq !== saveSeq.current) return
+      if (controller.signal.aborted || seq !== saveSeq.current) return
       applyView(result.view)
       const s = result.summary
-      const total = s.excludedEntities + s.mergedAliases + s.addedEntities + s.patchedFragments
-      setOrganizeNote(total === 0
+      const parts: string[] = []
+      if (s.excludedEntities > 0) parts.push(t('tts.cast.aiPart.excluded', { n: s.excludedEntities }))
+      if (s.mergedAliases > 0) parts.push(t('tts.cast.aiPart.merged', { n: s.mergedAliases }))
+      if (s.addedEntities > 0) parts.push(t('tts.cast.aiPart.added', { n: s.addedEntities }))
+      if (s.updatedGenders > 0) parts.push(t('tts.cast.aiPart.genders', { n: s.updatedGenders }))
+      if (s.patchedFragments > 0) parts.push(t('tts.cast.aiPart.patched', { n: s.patchedFragments }))
+      setOrganizeNote(parts.length === 0
         ? t('tts.cast.aiOrganizeNoChange')
-        : t('tts.cast.aiOrganizeDone', {
-            excluded: s.excludedEntities,
-            merged: s.mergedAliases,
-            added: s.addedEntities,
-            patched: s.patchedFragments,
-          }))
+        : t('tts.cast.aiOrganizeSummary', { parts: parts.join(t('tts.cast.aiPartSep')) }))
     } catch (e) {
+      if (controller.signal.aborted) return
       if (seq === saveSeq.current) setError(e instanceof Error ? e.message : String(e))
     } finally {
-      // 整理期间用户仍可能改卡片并推进 saveSeq；整理态本身不是视图数据，必须无条件复位，
-      // 否则一次交错就让按钮永久停在「整理中」。视图/错误条仍由 seq 守住。
-      setOrganizing(false)
+      // 取消后的旧请求可能晚于用户重新整理才收尾：整理态归当前 controller 所有，
+      // 旧请求只清理自己留下的 ref，不许把新请求的「整理中」按灭。
+      if (organizeAbort.current === controller) {
+        organizeAbort.current = null
+        setOrganizing(false)
+      }
     }
   }
 
@@ -365,15 +408,12 @@ export function TtsCastDrawer({
 
   const constraints = view?.constraints ?? []
 
-  /** 主表与「未确认」区共用一张角色卡：身份、音色、试听、合并一个都不少。 */
+  /** 主表与「未确认」区共用一张紧凑角色卡：姓名、性别切换、音色、试听、合并、非角色。 */
   const renderEntityCard = (entity: TtsCastEntityView): ReactNode => {
     const voiceValue = entity.voiceId ?? ''
     const extraAliases = entity.aliases.filter((alias) => alias !== entity.displayName)
-    const metaSummary = t('tts.cast.metaSummary', {
-      gender: shortGenderOf(entity.genderScore, t),
-      age: t(`tts.cast.age.${entity.ageHint}` as Parameters<Translate>[0]),
-      n: entity.mentionCount,
-    })
+    const gender = genderOfCastScore(entity.genderScore)
+    const genderLabel = t(`tts.cast.genderShort.${gender}` as Parameters<Translate>[0])
     const isAuditioning = auditioningId === entity.entityId
     const isMerging = mergeFrom === entity.entityId
     const mergeTargets = entities.filter((target) => target.entityId !== entity.entityId)
@@ -391,12 +431,32 @@ export function TtsCastDrawer({
               <span className="novel-tts-cast-chapter">{t('tts.cast.chapterOf', { n: chapterNo })}</span>
             )}
             {extraAliases.length > 0 && (
-              <span className="novel-tts-cast-aliases">
-                {t('tts.cast.aliasPrefix', { aliases: extraAliases.join(' / ') })}
+              <span className="novel-tts-cast-aliases" title={extraAliases.join(' / ')}>
+                {extraAliases.join(' / ')}
               </span>
             )}
           </div>
-          <span className="novel-tts-cast-meta">{metaSummary}</span>
+          <div className="novel-tts-cast-meta-group">
+            <button
+              type="button"
+              className={`novel-tts-cast-gender is-${gender}`}
+              data-action="gender"
+              aria-label={t('tts.cast.genderToggleAria', { name: entityNameOf(entity), gender: genderLabel })}
+              title={t('tts.cast.genderToggleTitle')}
+              disabled={saving}
+              onClick={() => { toggleGender(entity) }}
+            >
+              {genderLabel}
+            </button>
+            {entity.ageHint !== 'unknown' && (
+              <span className="novel-tts-cast-meta">
+                {t(`tts.cast.age.${entity.ageHint}` as Parameters<Translate>[0])}
+              </span>
+            )}
+            <span className="novel-tts-cast-meta">
+              {t('tts.cast.mentionCountShort', { n: entity.mentionCount })}
+            </span>
+          </div>
         </div>
         {entity.lockMissingOnEngine && (
           <div className="novel-tts-cast-warn-line">{t('tts.cast.lockMissingHint')}</div>
@@ -524,21 +584,7 @@ export function TtsCastDrawer({
         </div>
       )}
 
-      {error !== null ? <div className="novel-tts-fail" role="alert">{error}</div> : null}
-      {saving ? <div className="novel-tts-note" role="status">{t('tts.cast.saving')}</div> : null}
-      {organizeNote !== null ? <div className="novel-tts-note" role="status">{organizeNote}</div> : null}
-      {collisionBudgetExceeded === true
-        ? <div className="novel-tts-note" role="status">{t('tts.cast.collisionHint')}</div>
-        : null}
-      {view !== null && view.chaptersRecorded > 0
-        ? (
-          <div className="novel-tts-note" data-readout="chapters">
-            {t('tts.cast.basedOnChapters', { n: view.chaptersRecorded })}
-          </div>
-        )
-        : null}
-
-      <div className="novel-tts-group">
+      <div className="novel-tts-group novel-tts-cast-mode">
         <div className="novel-tts-row">
           <span className="novel-tts-label">{t('tts.mode.label')}</span>
           <div className="novel-tts-mode-grid">
@@ -567,19 +613,18 @@ export function TtsCastDrawer({
         ? (
           <div className="novel-tts-group novel-tts-cast-fix">
             <div className="novel-tts-cast-fix-head">
-              <span className="novel-tts-label">{t('tts.cast.activeFragment')}</span>
               <span className="novel-tts-cast-badge">{currentSpeakerLabel}</span>
+              <span className="novel-tts-cast-quote" title={activeFragment.text}>
+                {activeFragment.text}
+              </span>
               {activeFragment.degradedReason !== undefined && (
-                <span className="novel-tts-cast-warn-badge" role="status">
-                  {t('tts.cast.degradedWarning')}
+                <span className="novel-tts-cast-warn-badge" role="status" title={t('tts.cast.degradedWarning')}>
+                  {t('tts.cast.degradedShort')}
                 </span>
               )}
             </div>
-            <div className="novel-tts-cast-quote" title={activeFragment.text}>
-              {activeFragment.text}
-            </div>
             <div className="novel-tts-cast-fix-bar">
-              <span className="novel-tts-label">{t('tts.cast.reassignTo')}</span>
+              <span className="novel-tts-label">{t('tts.cast.reassignShort')}</span>
               {fixTargets.length <= INLINE_REASSIGN_LIMIT
                 ? (
                   <div className="novel-tts-actions">
@@ -624,12 +669,34 @@ export function TtsCastDrawer({
           </div>
         )
         : activeFragment?.degradedReason !== undefined
-          ? <div className="novel-tts-note" role="status">{t('tts.cast.degradedWarning')}</div>
+          ? (
+            <div className="novel-tts-group novel-tts-cast-fix">
+              <span className="novel-tts-cast-warn-badge" role="status" title={t('tts.cast.degradedWarning')}>
+                {t('tts.cast.degradedShort')}
+              </span>
+            </div>
+          )
           : null}
 
       <div className="novel-tts-group novel-tts-cast-list">
         <div className="novel-tts-cast-list-head">
-          <span className="novel-tts-label">{t('tts.cast.open')}</span>
+          <div className="novel-tts-cast-list-title">
+            <span className="novel-tts-label">{t('tts.cast.listTitle')}</span>
+            {view !== null && view.chaptersRecorded > 0 && (
+              <span
+                className="novel-tts-cast-pill"
+                data-readout="chapters"
+                title={t('tts.cast.basedOnChapters', { n: view.chaptersRecorded })}
+              >
+                {t('tts.cast.chaptersShort', { n: view.chaptersRecorded })}
+              </span>
+            )}
+            {collisionBudgetExceeded === true && (
+              <span className="novel-tts-cast-warn-badge" role="status" title={t('tts.cast.collisionHint')}>
+                {t('tts.cast.collisionShort')}
+              </span>
+            )}
+          </div>
           <div className="novel-tts-actions">
             <button
               type="button"
@@ -641,6 +708,16 @@ export function TtsCastDrawer({
             >
               {organizing ? t('tts.cast.aiOrganizing') : t('tts.cast.aiOrganize')}
             </button>
+            {organizing && (
+              <button
+                type="button"
+                className="novel-chip"
+                data-action="ai-organize-cancel"
+                onClick={cancelOrganize}
+              >
+                {t('common.cancel')}
+              </button>
+            )}
           </div>
           {admittedEntities.length >= SEARCH_THRESHOLD && (
             <input
@@ -653,6 +730,9 @@ export function TtsCastDrawer({
             />
           )}
         </div>
+        {error !== null ? <div className="novel-tts-fail" role="alert">{error}</div> : null}
+        {saving ? <div className="novel-tts-note" role="status">{t('tts.cast.saving')}</div> : null}
+        {organizeNote !== null ? <div className="novel-tts-note" role="status">{organizeNote}</div> : null}
         <div className="novel-tts-cast-scroll">
         {entities.length === 0
           ? <div className="novel-tts-note">{t('tts.cast.emptyEntities')}</div>
@@ -663,10 +743,9 @@ export function TtsCastDrawer({
               : filteredEntities.map((entity) => renderEntityCard(entity))}
         {candidateEntities.length > 0 && (
           <details className="novel-tts-cast-candidates">
-            <summary className="novel-tts-cast-history-sum">
+            <summary className="novel-tts-cast-history-sum" title={t('tts.cast.candidatesHint')}>
               {t('tts.cast.candidatesCount', { n: candidateEntities.length })}
             </summary>
-            <div className="novel-tts-note">{t('tts.cast.candidatesHint')}</div>
             {candidateEntities.length > 1 && (
               <div className="novel-tts-actions">
                 <button
@@ -684,7 +763,7 @@ export function TtsCastDrawer({
           </details>
         )}
         {constraints.length > 0 && (
-          <details className="novel-tts-cast-history" open>
+          <details className="novel-tts-cast-history">
             <summary className="novel-tts-cast-history-sum">
               {t('tts.cast.historyCount', { n: constraints.length })}
             </summary>

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   ChapterDirectorPlugin,
+  DEFAULT_ORGANIZE_TIMEOUT_MS,
   DEFAULT_TTS_DIRECTOR_ENABLED,
   DEFAULT_TTS_DIRECTOR_MAX_FRAGMENTS,
   DEFAULT_TTS_DIRECTOR_TIMEOUT_MS,
@@ -622,15 +623,202 @@ describe('Phase 2 导演扩展：newEntities / excludeEntities / 旁白回收 / 
       newEntities: [{ name: '药老', gender: 'male' }],
       excludeEntities: ['global:广场'],
       aliasSuggestions: [{ a: '林三', b: '三哥' }],
+      genderUpdates: [{ entityId: 'global:林三', gender: 'male' }],
       fragmentPatches: [{ fragmentId: 'ch2:p0:f0', speakerId: 'global:林三', confidence: 0.92 }],
     }))
     const summary = await promise
-    expect(summary).toEqual({ addedEntities: 1, mergedAliases: 1, excludedEntities: 1, patchedFragments: 1 })
+    expect(summary).toEqual({
+      addedEntities: 1, mergedAliases: 1, excludedEntities: 1, updatedGenders: 1, patchedFragments: 1,
+    })
     expect(batchSpy, '一次 AI 整理只允许落一次合并写口').toHaveBeenCalledTimes(1)
     const record = await ok.graphStore.loadOrCreate(identity, BOOK_KEY)
     expect(record.graphRevision).toBe(1)
     expect(record.entities['global:药老']).toBeDefined()
     expect(record.constraints.some((c) => c.kind === 'exclude-entity' && c.a === 'global:广场')).toBe(true)
+    expect(record.constraints.some((c) => c.kind === 'gender' && c.a === 'global:林三' && c.value === 'male')).toBe(true)
+  })
+
+  it('organize：最短等待预算为 90 秒且用户性别纠错不被导演性别更新覆写', async () => {
+    expect(DEFAULT_ORGANIZE_TIMEOUT_MS).toBe(90_000)
+    const plan = basePlan()
+    const llm = controlledClient()
+    const seenTimeouts: number[] = []
+    const ok = setup({
+      llm: () => llm.client,
+      after: (ms, cb) => { seenTimeouts.push(ms); return () => { void cb } },
+    })
+    const summaryPromise = ok.plugin.organize({
+      plan,
+      config: { ...live, timeoutMs: 2000 },
+      catalog: {
+        entities,
+        constraints: [userConstraint({ id: 'user:gender:global:林三', kind: 'gender', a: 'global:林三', value: 'female' })],
+      },
+    })
+    expect(seenTimeouts).toEqual([90_000])
+    llm.resolve(JSON.stringify({
+      genderUpdates: [
+        { entityId: 'global:林三', gender: 'male' },
+        { entityId: 'global:苏晴', gender: 'female' },
+      ],
+    }))
+    const summary = await summaryPromise
+    expect(summary.updatedGenders).toBe(1)
+    const record = await ok.graphStore.loadOrCreate(identity, BOOK_KEY)
+    expect(record.constraints.some((c) => c.kind === 'gender' && c.a === 'global:林三' && c.source === 'director')).toBe(false)
+    expect(record.constraints.some((c) => c.kind === 'gender' && c.a === 'global:苏晴' && c.value === 'female')).toBe(true)
+  })
+
+  it('organize：章内同名用户性别约束不阻断全局实体的导演修正', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const ok = setup({ llm: () => llm.client })
+    const promise = ok.plugin.organize({
+      plan,
+      config: live,
+      catalog: {
+        entities,
+        constraints: [userConstraint({
+          id: 'user:gender:ch3:林三', kind: 'gender', a: 'ch3:林三', value: 'female',
+        })],
+      },
+    })
+    llm.resolve(JSON.stringify({
+      genderUpdates: [{ entityId: 'global:林三', gender: 'male' }],
+    }))
+    const summary = await promise
+    expect(summary.updatedGenders).toBe(1)
+    const record = await ok.graphStore.loadOrCreate(identity, BOOK_KEY)
+    expect(record.constraints.some((c) => c.kind === 'gender' && c.a === 'global:林三' && c.source === 'director')).toBe(true)
+  })
+
+  it('organize：用户在同一 alias 分量另一键上的性别锁同样挡住导演覆写', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const ok = setup({ llm: () => llm.client })
+    const promise = ok.plugin.organize({
+      plan,
+      config: live,
+      catalog: {
+        entities,
+        constraints: [
+          userConstraint({ id: 'user:alias:林三哥', kind: 'alias', a: 'global:林三哥', b: 'global:林三' }),
+          userConstraint({
+            id: 'user:gender:global:林三哥', kind: 'gender', a: 'global:林三哥', value: 'female',
+          }),
+        ],
+      },
+    })
+    llm.resolve(JSON.stringify({
+      genderUpdates: [{ entityId: 'global:林三', gender: 'male' }],
+    }))
+    const summary = await promise
+    expect(summary.updatedGenders).toBe(0)
+    const record = await ok.graphStore.loadOrCreate(identity, BOOK_KEY)
+    expect(record.constraints.some((c) => c.kind === 'gender' && c.a === 'global:林三' && c.source === 'director')).toBe(false)
+  })
+
+  it('organize：用户锁在称谓变体键上，同样挡住宿称谓基名的导演修正', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const ok = setup({ llm: () => llm.client })
+    const promise = ok.plugin.organize({
+      plan,
+      config: live,
+      catalog: {
+        entities: [...entities, { speakerId: 'global:林三师兄', displayName: '林三师兄', aliases: [], gender: 'unknown' }],
+        constraints: [userConstraint({
+          id: 'user:gender:global:林三师兄', kind: 'gender', a: 'global:林三师兄', value: 'female',
+        })],
+      },
+    })
+    llm.resolve(JSON.stringify({
+      genderUpdates: [{ entityId: 'global:林三', gender: 'male' }],
+    }))
+    const summary = await promise
+    expect(summary.updatedGenders).toBe(0)
+    const record = await ok.graphStore.loadOrCreate(identity, BOOK_KEY)
+    expect(record.constraints.some((c) => c.kind === 'gender' && c.a === 'global:林三' && c.source === 'director')).toBe(false)
+  })
+
+  it('organize：模型往返期间新增的用户性别锁在写盘前生效', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const ok = setup({ llm: () => llm.client })
+    const promise = ok.plugin.organize({
+      plan,
+      config: live,
+      catalog: { entities, constraints: [] },
+    })
+    // 请求已起飞（catalog 快照里没有这把锁），用户此刻点了性别切换。
+    await ok.graphStore.appendConstraint(STORAGE_KEY, userConstraint({
+      id: 'user:gender:global:林三', kind: 'gender', a: 'global:林三', value: 'female',
+    }))
+    llm.resolve(JSON.stringify({
+      genderUpdates: [{ entityId: 'global:林三', gender: 'male' }],
+    }))
+    const summary = await promise
+    expect(summary.updatedGenders).toBe(0)
+    const record = await ok.graphStore.loadOrCreate(identity, BOOK_KEY)
+    expect(record.constraints.some((c) => c.kind === 'gender' && c.a === 'global:林三' && c.source === 'director')).toBe(false)
+  })
+
+  it('organize：模型往返期间新增的用户剔除同样进入写盘闸，导演不再改该角色', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const ok = setup({ llm: () => llm.client })
+    const promise = ok.plugin.organize({
+      plan,
+      config: live,
+      catalog: { entities, constraints: [] },
+    })
+    await ok.graphStore.appendConstraint(STORAGE_KEY, userConstraint({
+      id: 'user:exclude:global:林三', kind: 'exclude-entity', a: 'global:林三',
+    }))
+    llm.resolve(JSON.stringify({
+      genderUpdates: [{ entityId: 'global:林三', gender: 'male' }],
+    }))
+    const summary = await promise
+    expect(summary.updatedGenders).toBe(0)
+    const record = await ok.graphStore.loadOrCreate(identity, BOOK_KEY)
+    expect(record.constraints.some((c) => c.kind === 'gender' && c.a === 'global:林三')).toBe(false)
+  })
+
+  it('organize：同一实体重跑只覆盖同一条导演性别约束，不刷成流水', async () => {
+    const llm: DirectorLlmClient = {
+      complete: () => Promise.resolve(JSON.stringify({
+        genderUpdates: [{ entityId: 'global:林三', gender: 'male' }],
+      })),
+    }
+    const ok = setup({ llm: () => llm })
+    const first = await ok.plugin.organize({ plan: basePlan(), config: live, catalog: { entities, constraints: [] } })
+    const second = await ok.plugin.organize({ plan: basePlan(), config: live, catalog: { entities, constraints: [] } })
+    expect([first.updatedGenders, second.updatedGenders]).toEqual([1, 1])
+    const record = await ok.graphStore.loadOrCreate(identity, BOOK_KEY)
+    const genders = record.constraints.filter((c) => c.kind === 'gender' && c.a === 'global:林三')
+    expect(genders).toHaveLength(1)
+    expect(genders[0]?.value).toBe('male')
+    expect(genders[0]?.source).toBe('director')
+  })
+
+  it('organize：回执已到但调用方已取消 → 抛取消错且一条约束都不落盘', async () => {
+    const plan = basePlan()
+    const llm = controlledClient()
+    const ok = setup({ llm: () => llm.client })
+    const ctrl = new AbortController()
+    const promise = ok.plugin.organize({
+      plan,
+      config: live,
+      catalog: { entities, constraints: [] },
+      signal: ctrl.signal,
+    })
+    ctrl.abort()
+    llm.resolve(JSON.stringify({
+      genderUpdates: [{ entityId: 'global:林三', gender: 'male' }],
+    }))
+    await expect(promise).rejects.toThrow(/取消/)
+    const record = await ok.graphStore.loadOrCreate(identity, BOOK_KEY)
+    expect(record.constraints).toHaveLength(0)
   })
 
   it('organize：两端都认不出来的别名建议不落盘（不凭空造两行幽灵）', async () => {

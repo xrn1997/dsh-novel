@@ -7,6 +7,8 @@ import {
   PROTAGONIST_I_ENTITY_ID,
   type EntityAgeHint,
   type EntityConstraint,
+  type EntityGender,
+  type EntityOverride,
   type MentionRecord,
   type PlanFragmentDraft,
   type ResolvedEntity,
@@ -33,7 +35,7 @@ export function namespaceKeyOf(name: string, namespace: 'global' | 'chapter', ch
 }
 
 /** 约束里的名字可以写全键、裸名或 `我`/`narrator`；统一折成规范键再重放。 */
-function canonicalKey(raw: string): string {
+export function canonicalKey(raw: string): string {
   const trimmed = raw.trim()
   if (isNarratorSpeaker(trimmed)) return NARRATOR_ENTITY_ID
   if (isProtagonistSpeaker(trimmed)) return PROTAGONIST_I_ENTITY_ID
@@ -312,9 +314,13 @@ function conflictsBetween(pairs: readonly Pair[], uf: UnionFind, rootA: string, 
   })
 }
 
+/** 显式性别的覆盖权重：必须压过规则提及的累计票；视图再经 `shared/cast-gender.ts` 归一成 ±1。 */
+const GENDER_OVERRIDE_MAGNITUDE = 100
+
 function genderScoreOf(mentions: readonly MentionRecord[], override: string | undefined): number {
-  if (override === 'male') return -100
-  if (override === 'female') return 100
+  if (override === 'male') return -GENDER_OVERRIDE_MAGNITUDE
+  if (override === 'female') return GENDER_OVERRIDE_MAGNITUDE
+  if (override === 'unknown') return 0
   let score = 0
   for (const mention of mentions) {
     if (mention.genderHint === 'female') score += 1
@@ -323,10 +329,77 @@ function genderScoreOf(mentions: readonly MentionRecord[], override: string | un
   return score
 }
 
+/** 规则提及里真正投过性别票的条数：5 男 5 女也是 10 条证据，不是「本章没线索」。 */
+function genderEvidenceCountOf(mentions: readonly MentionRecord[]): number {
+  let count = 0
+  for (const mention of mentions) {
+    if (mention.genderHint === 'female' || mention.genderHint === 'male') count += 1
+  }
+  return count
+}
+
 const AGE_HINTS: readonly EntityAgeHint[] = ['child', 'teen', 'adult', 'elder', 'unknown']
 
 function isAgeHint(value: string): value is EntityAgeHint {
   return (AGE_HINTS as readonly string[]).includes(value)
+}
+
+function selectLatestOverride(
+  uf: UnionFind,
+  overrides: readonly Override[],
+  root: string,
+): string | undefined {
+  const own = overrides
+    .filter((o) => uf.find(o.key) === root)
+    .sort((a, b) => {
+      const priorityA = priorityOf(a.source)
+      const priorityB = priorityOf(b.source)
+      if (priorityA !== priorityB) return priorityB - priorityA
+      return b.createdAt - a.createdAt || a.id.localeCompare(b.id)
+    })
+  return own[0]?.value
+}
+
+/**
+ * 视图与导演名册共用的有效性别/年龄覆盖查询：按连通分量（含 `alias` 与 `X+称谓`）展开，
+ * 并沿用 `user > director > rule` 的同一优先级。
+ */
+export function effectiveEntityOverrideLookup(
+  constraints: readonly EntityConstraint[],
+  knownKeys?: Iterable<string>,
+): (entityId: string) => EntityOverride {
+  const { uf, genderOverrides, ageOverrides } = buildEntityEquivalence(constraints, knownKeys)
+  const cache = new Map<string, EntityOverride>()
+  return (entityId: string): EntityOverride => {
+    const root = uf.find(canonicalKey(entityId))
+    const hit = cache.get(root)
+    if (hit !== undefined) return hit
+    const rawGender = selectLatestOverride(uf, genderOverrides, root)
+    const rawAge = selectLatestOverride(uf, ageOverrides, root)
+    const out: EntityOverride = {
+      ...(rawGender === 'male' || rawGender === 'female' || rawGender === 'unknown' ? { gender: rawGender } : {}),
+      ...(rawAge !== undefined && isAgeHint(rawAge) ? { age: rawAge } : {}),
+    }
+    cache.set(root, out)
+    return out
+  }
+}
+
+/** 用户性别锁的 lookup：同一 alias 分量视为同一实体键（用户已表态同一人），`global` / `ch` 仍由并查集硬隔离。
+ *  `knownKeys` 必须带全图谱实体键：缺它时 `X` ↔ `X+称谓` 派生边建不出来，锁在变体键上就挡不住基名。 */
+export function userGenderLockLookup(
+  constraints: readonly EntityConstraint[],
+  knownKeys?: Iterable<string>,
+): (entityId: string) => boolean {
+  const userGenderKeys = constraints
+    .filter((constraint) => constraint.source === 'user' && constraint.kind === 'gender')
+    .filter((constraint) => constraint.value === 'male'
+      || constraint.value === 'female' || constraint.value === 'unknown')
+    .map((constraint) => canonicalKey(constraint.a))
+  if (userGenderKeys.length === 0) return () => false
+  const { uf } = buildEntityEquivalence(constraints, knownKeys)
+  const roots = new Set(userGenderKeys.map((key) => uf.find(key)))
+  return (entityId: string): boolean => roots.has(uf.find(canonicalKey(entityId)))
 }
 
 function ageHintOf(mentions: readonly MentionRecord[], override: string | undefined): EntityAgeHint {
@@ -405,21 +478,6 @@ export function resolveEntities(
     else list.push(key)
   }
 
-  const latestOverride = (
-    overrides: readonly Override[],
-    root: string,
-  ): string | undefined => {
-    const own = overrides
-      .filter((o) => uf.find(o.key) === root)
-      .sort((a, b) => {
-        const priorityA = priorityOf(a.source)
-        const priorityB = priorityOf(b.source)
-        if (priorityA !== priorityB) return priorityB - priorityA
-        return b.createdAt - a.createdAt || a.id.localeCompare(b.id)
-      })
-    return own[0]?.value
-  }
-
   const entityOf = (nodes: readonly string[], root: string): ResolvedEntity => {
     const ranked = [...nodes].sort((a, b) => {
       const special = (key: string): number => key === NARRATOR_ENTITY_ID || key === PROTAGONIST_I_ENTITY_ID
@@ -433,6 +491,11 @@ export function resolveEntities(
     const representative = ranked[0] ?? NARRATOR_ENTITY_ID
     const allMentions = nodes.flatMap((key) => mentionsByNode.get(key) ?? [])
     const aliasesList = [...new Set(nodes.map(displayOfKey))].sort((a, b) => a.localeCompare(b))
+    const rawGenderOverride = selectLatestOverride(uf, genderOverrides, root)
+    const genderOverride: EntityGender | undefined = rawGenderOverride === 'male'
+      || rawGenderOverride === 'female' || rawGenderOverride === 'unknown'
+      ? rawGenderOverride
+      : undefined
     return {
       entityId: representative,
       displayName: displayOfKey(representative),
@@ -440,8 +503,11 @@ export function resolveEntities(
       namespace: namespaceOfKey(representative),
       mentionCount: allMentions.length,
       dialogueCount: nodes.reduce((sum, key) => sum + (dialoguesByNode.get(key) ?? 0), 0),
-      genderScore: genderScoreOf(allMentions, latestOverride(genderOverrides, root)),
-      ageHint: ageHintOf(allMentions, latestOverride(ageOverrides, root)),
+      genderScore: genderScoreOf(allMentions, rawGenderOverride),
+      ruleGenderScore: genderScoreOf(allMentions, undefined),
+      ruleGenderMentions: genderEvidenceCountOf(allMentions),
+      ...(genderOverride === undefined ? {} : { genderOverride }),
+      ageHint: ageHintOf(allMentions, selectLatestOverride(uf, ageOverrides, root)),
     }
   }
 

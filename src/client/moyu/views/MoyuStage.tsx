@@ -4608,7 +4608,7 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
           : t('reader.moyu.listen.startTitle')}
         onClose={() => { setMenu(null); setListenPanelOpen(false) }}
       >
-        <div className={`novel-moyu-listen${listenPanelOpen ? ' is-settings' : ''}`}>
+        <div className={`novel-moyu-listen${listenPanelOpen ? ` is-settings${listenSettingsView === 'cast' ? ' is-cast' : ''}` : ''}`}>
           {listenPanelOpen ? (
             <TtsSettingsPanel
               label={listenSettingsView === 'cast' ? t('tts.cast.drawerTitle') : t('tts.settings')}

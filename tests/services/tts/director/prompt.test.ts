@@ -94,7 +94,7 @@ describe('buildDirectorPrompt', () => {
     expect(payload.script.find((item) => item.fragmentId === 'f3')?.needsReview).toBe(true)
     expect(payload.script.find((item) => item.fragmentId === 'f6')?.needsReview).toBeUndefined()
     expect(Object.keys(payload.output)).toEqual([
-      'fragmentPatches', 'newEntities', 'aliasSuggestions', 'excludeEntities',
+      'fragmentPatches', 'newEntities', 'aliasSuggestions', 'excludeEntities', 'genderUpdates',
     ])
   })
 

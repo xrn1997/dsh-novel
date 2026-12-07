@@ -9,6 +9,8 @@
  * 工具面的缺键投影是其自身职责，与此口径不冲突。
  */
 
+import type { TtsCastGender } from './cast-gender.js'
+
 // ── 身份与状态枚举（sources.json 持久化与 wire 共用；services/types.ts 反向 re-export）────
 
 /** 书源状态五态（顺序即展示序，`SOURCE_STATUSES` 不是全局优先级判据）：未验证 → 探针中 → 待复核 → 可用 → 坏源。
@@ -710,6 +712,8 @@ export interface TtsCastEntityView {
   mentionCount: number
   dialogueCount: number
   genderScore: number
+  /** 显式性别覆盖（user / director）；null = 当前只有规则推断。切换性别时据此区分循环起点。 */
+  genderOverride: TtsCastGender | null
   ageHint: TtsCastAgeHint
   roleTier: TtsCastRoleTier
   /** 当前引擎上的锁定音色；null = 没有锁。 */
@@ -750,11 +754,12 @@ export interface TtsCastOrganizeBody {
   chapterIndex?: number
 }
 
-/** 一次 AI 整理演员表的四类调整计数。 */
+/** 一次 AI 整理演员表的五类调整计数。 */
 export interface TtsCastOrganizeSummary {
   addedEntities: number
   mergedAliases: number
   excludedEntities: number
+  updatedGenders: number
   patchedFragments: number
 }
 
@@ -1823,7 +1828,7 @@ export const readBodies = {
       ...(voiceLock === undefined ? {} : { voiceLock }),
     }
   },
-  /** 纠错账写口：add 必须带一条四类内的约束，remove 必须点名 constraintId；两种动作都不替调用方猜。 */
+  /** 纠错账写口：add 必须带一条五类内的约束，remove 必须点名 constraintId；两种动作都不替调用方猜。 */
   ttsCastConstraint: (body: Record<string, unknown> | null): TtsCastConstraintBody => {
     const bookKey = readRequiredText(body, PARAMS.bookKey)
     const engine = readRequiredText(body, PARAMS.engine)
@@ -1852,6 +1857,9 @@ export const readBodies = {
       if (val === '__proto__' || val === 'constructor' || val === 'prototype') {
         bodyBad(`body.${BODY.constraint}.${field} 含非法键名`)
       }
+    }
+    if (kind === 'gender' && value !== 'male' && value !== 'female' && value !== 'unknown') {
+      bodyBad(`body.${BODY.constraint}.${BODY.value} 需为 male / female / unknown`)
     }
     const fragmentId = readOptionalText(constraint, BODY.fragmentId)
     const chapterRaw = constraint[BODY.chapterIndex]

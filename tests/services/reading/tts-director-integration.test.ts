@@ -203,6 +203,7 @@ describe('ReadingService × 章节导演', () => {
       addedEntities: 1,
       mergedAliases: 1,
       excludedEntities: 1,
+      updatedGenders: 0,
       patchedFragments: 0,
     })
     expect(result.view.graphRevision).toBeGreaterThan(beforeRev)

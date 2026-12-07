@@ -159,6 +159,19 @@ describe('SlotCaster · 静态画像拟合', () => {
     expect(castItem(result, 'global:苏晴').voiceId, '历史线索是女声 → 拿女声').toBe('Mia')
   })
 
+  it('用户显式未知是中性，不按“没有证据”回退全局历史', () => {
+    const result = castOf({
+      engineId: 'e', narratorVoiceId: '', availableVoices: [voiceOf('Dean'), voiceOf('Mia')],
+      targetLang: 'en',
+      entities: [entityOf('global:苏晴', { genderScore: 0, genderOverride: 'unknown' })],
+      storedEntities: {
+        'global:苏晴': storedOf({ entityId: 'global:苏晴', genderScore: 1 }),
+      },
+      fragments: [fragOf('global:苏晴', 0)],
+    })
+    expect(castItem(result, 'global:苏晴').voiceId, '显式未知不得被历史女声吞掉').toBe('Dean')
+  })
+
   it('本章年龄未知时回退全局历史 ageHint（老年/孩童线索不被单章未知抹掉）', () => {
     const result = castOf({
       engineId: 'e', narratorVoiceId: '',

@@ -6,6 +6,7 @@ import { detailFieldsOf, detailReadOf, firstValue, hitsOfContexts } from '../bri
 import { PageCache } from '../cache/cache.js'
 import { exploreEpoch } from '../cache/cache-epoch.js'
 import { chapterContentToText, PLAY_UNIT_MAX, splitParagraphs } from '../../shared/chapter-text.js'
+import { castGenderScoreOf, genderOfCastScore } from '../../shared/cast-gender.js'
 import { BookNotOnShelfError, InvalidRequestError, SourceNotFoundError, TtsEnginesDegradedError, TtsNotMountedError, TtsSynthesisError, redactOutboundError } from '../http/errors.js'
 import { createFetcher, decodeBody, type FetcherOptions } from '../http/fetcher.js'
 import { CookieJar } from '../http/cookies.js'
@@ -49,14 +50,14 @@ import type { NormalizedSpeechSynthesis } from '../tts/tts.js'
 import { PlanStore, buildPlanKey, DEFAULT_PLAN_STORE_CAPACITY } from '../tts/plan-store.js'
 import { BookGraphStore, storageKeyOf } from '../tts/graph/book-graph-store.js'
 import { isAdmittedEntity } from '../tts/graph/entity-admission.js'
-import { excludedEntityIds } from '../tts/graph/entity-resolver.js'
+import { canonicalKey, effectiveEntityOverrideLookup, excludedEntityIds } from '../tts/graph/entity-resolver.js'
 import type { BookGraphRecord } from '../tts/graph/book-graph-store.js'
 import { ChapterDirectorPlugin } from '../tts/director/director-plugin.js'
 import type { DirectorCatalog } from '../tts/director/director-plugin.js'
 import type { DirectorPromptEntity } from '../tts/director/prompt.js'
 import type { DirectorLlmClient, DirectorLlmRoute } from '../tts/director/llm-bridge.js'
 import { planChapter } from '../tts/planner/chapter-planner.js'
-import type { ChapterCarryState, EntityConstraint, ResolvedEntity } from '../tts/planner/types.js'
+import type { ChapterCarryState, EntityConstraint, EntityGender, ResolvedEntity } from '../tts/planner/types.js'
 import { SlotCaster } from '../tts/casting/slot-caster.js'
 import { DramaExporter, DramaExportBusyError, planDramaSegments } from '../tts/drama-export.js'
 import type { DramaAudioResource, DramaExportStart, DramaVoiceEntity } from '../tts/drama-export.js'
@@ -266,6 +267,16 @@ function lockedEntityIdsOf(record: BookGraphRecord): Set<string> {
   return locked
 }
 
+/** 视图与导演名册共用的有效性别读数：显式覆盖按单位方向值覆盖，其余沿用图谱累积分。 */
+function effectiveGenderScore(rawScore: number, overrideGender?: EntityGender): number {
+  return castGenderScoreOf(overrideGender) ?? rawScore
+}
+
+/** 用户性别切换的稳定约束 id：同一实体反复切换覆盖同一行，不把纠错账刷成流水。 */
+function userGenderConstraintId(entityId: string): string {
+  return `user:gender:${canonicalKey(entityId)}`
+}
+
 /** 角色图谱 → 导演 prompt 的名册（只四格；高频角色优先，上限与 prompt 层一致）。
  *  `includeUnconfirmed`（显式「AI 整理」）单独给未确认候选留配额：整理要清理的正是这些一次性误抽，
  *  若按「已确认优先」排在 60 名开外，长书上它们会被整批裁掉——整理就只剩主表可看。 */
@@ -295,14 +306,18 @@ function directorCatalogOf(
   const picked = includeUnconfirmed
     ? [...unconfirmed.slice(0, ORGANIZE_CANDIDATE_QUOTA), ...admitted]
     : admitted
+  const overrideOf = effectiveEntityOverrideLookup(graph.constraints, Object.keys(graph.entities))
   const candidates = picked
     .slice(0, 60)
-    .map((entity): DirectorPromptEntity => ({
-      speakerId: entity.entityId,
-      displayName: entity.displayName,
-      aliases: [...entity.aliases],
-      gender: entity.genderScore > 0 ? 'female' : entity.genderScore < 0 ? 'male' : 'unknown',
-    }))
+    .map((entity): DirectorPromptEntity => {
+      const score = effectiveGenderScore(entity.genderScore, overrideOf(entity.entityId).gender)
+      return {
+        speakerId: entity.entityId,
+        displayName: entity.displayName,
+        aliases: [...entity.aliases],
+        gender: genderOfCastScore(score),
+      }
+    })
   return { entities: candidates, constraints: graph.constraints, protectedEntityIds }
 }
 
@@ -1235,7 +1250,9 @@ export class ReadingService {
       entities[entity.entityId] = {
         speakerId: entity.entityId,
         displayName: stored?.displayName ?? entity.displayName,
-        genderScore: entity.genderScore !== 0 ? entity.genderScore : stored?.genderScore ?? 0,
+        genderScore: entity.genderOverride !== undefined
+          ? entity.genderScore
+          : entity.genderScore !== 0 ? entity.genderScore : stored?.genderScore ?? 0,
         ageHint: entity.ageHint !== 'unknown' ? entity.ageHint : stored?.ageHint ?? 'unknown',
         roleTier: stored?.roleTier ?? (entity.namespace === 'chapter' ? 'extra' : 'supporting'),
       }
@@ -1296,7 +1313,7 @@ export class ReadingService {
       const input = p.constraint
       if (input === undefined) throw new InvalidRequestError('追加约束需带 constraint')
       const constraint: EntityConstraint = {
-        id: p.constraintId ?? randomUUID(),
+        id: p.constraintId ?? (input.kind === 'gender' ? userGenderConstraintId(input.a) : randomUUID()),
         kind: input.kind,
         a: input.a,
         ...(input.b === undefined ? {} : { b: input.b }),
@@ -1315,7 +1332,7 @@ export class ReadingService {
 
   /**
    * 显式「AI 整理演员表」：使用设置里显式选定的导演模型路线，结合当前章正文与完整名册
-   * （含未确认候选），执行新实体发现、别名合并、非角色软剔除与对白复核，之后刷新选角视图。
+   * （含未确认候选），执行新实体发现、别名合并、非角色软剔除、性别修正与对白复核，之后刷新选角视图。
    */
   async ttsOrganizeCast(
     p: TtsCastOrganizeBody,
@@ -1449,6 +1466,7 @@ export class ReadingService {
     const { identity, storageKey } = this.castTargetOf(bookKey)
     const record = await this.graphStore.loadOrCreate(identity, bookKey)
     const excluded = excludedEntityIds(record.constraints, lockedEntityIdsOf(record), Object.keys(record.entities))
+    const overrideOf = effectiveEntityOverrideLookup(record.constraints, Object.keys(record.entities))
     const rank = { main: 0, supporting: 1, extra: 2 } as const
     const entities: TtsCastEntityView[] = Object.values(record.entities)
       .filter((entity) => !excluded.has(entity.entityId))
@@ -1460,14 +1478,18 @@ export class ReadingService {
         const lock = locks !== undefined && Object.hasOwn(locks, engineId) ? locks[engineId] : undefined
         const otherEngineLock = Object.entries(locks ?? {})
           .some(([engine]) => engine !== engineId)
+        const override = overrideOf(entity.entityId)
+        const genderScore = effectiveGenderScore(entity.genderScore, override.gender)
+        const ageHint = override.age ?? entity.ageHint
         return {
           entityId: entity.entityId,
           displayName: entity.displayName,
           aliases: [...entity.aliases],
           mentionCount: entity.mentionCount,
           dialogueCount: entity.dialogueCount,
-          genderScore: entity.genderScore,
-          ageHint: entity.ageHint,
+          genderScore,
+          genderOverride: override.gender ?? null,
+          ageHint,
           roleTier: entity.roleTier,
           voiceId: lock ?? null,
           locked: lock !== undefined,

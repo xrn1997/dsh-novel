@@ -50,8 +50,11 @@ export interface StoredEntityRecord {
   /** 全书累积提及数（`StoredEntityRecord` 存在的意义：主角保护看这格，不看单章对白）。 */
   mentionCount: number
   dialogueCount: number
-  /** 性别先验：正=女性线索，负=男性线索，绝对值越大证据越强（`±100` 的用户覆盖落盘后夹回 ±1）。 */
+  /** 性别先验：正=女性线索，负=男性线索，绝对值越大证据越强。常规按规则提及线索累积；
+   *  导演发现的新实体可带模型方向先验（无规则分时取它）；显式覆盖（约束）只在读期叠加。 */
   genderScore: number
+  /** 规则性别的证据条数（男女线索都算）；缺席 = 旧记录或导演新实体的模型先验。 */
+  genderMentions?: number
   ageHint: EntityAgeHint
   /** 选角层级：MAIN 优先锁槽并长期复用；EXTRA 是章内临时角色。 */
   roleTier: 'main' | 'supporting' | 'extra'
@@ -184,8 +187,38 @@ export function compressConstraints(constraints: readonly EntityConstraint[]): E
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
 }
 
-/** 一条实体合并进历史：计数相加、别名并集、性别取加权均值（用户覆盖的 ±100 会夹回方向）。 */
+/** 只由规则线索累出的性别合分：缺席不是中性——新章零线索不稀释旧方向；两侧都有证据才取加权均值。
+ *  证据条数区分「男女抵消」与「本章没线索」：5 男 5 女会向 0 稀释，而不是当作缺席。 */
+function mergeGenderScore(
+  previousScore: number,
+  previousEvidence: number,
+  incomingScore: number,
+  incomingEvidence: number,
+): number {
+  const incoming = clampGender(incomingScore)
+  if (incomingEvidence <= 0) return clampGender(previousScore)
+  if (previousEvidence <= 0) return incoming
+  return clampGender(
+    (previousScore * previousEvidence + incoming * incomingEvidence) / (previousEvidence + incomingEvidence),
+  )
+}
+
+/** 旧记录没有证据条数时的兼容权重：非零方向按提及数计，零分按没有证据计。 */
+function storedGenderEvidence(record: StoredEntityRecord): number {
+  return record.genderMentions ?? (record.genderScore !== 0 ? Math.max(1, record.mentionCount) : 0)
+}
+
+/** 本次合并带来的规则证据条数：只有规则解析出的实体才带 `ruleGenderScore`；导演新实体的方向先验不算证据。 */
+function incomingGenderEvidence(incoming: ResolvedEntity): number {
+  if (incoming.ruleGenderScore === undefined) return 0
+  return incoming.ruleGenderMentions
+    ?? (incoming.ruleGenderScore !== 0 ? Math.max(1, incoming.mentionCount) : 0)
+}
+
+/** 一条实体合并进历史：计数相加、别名并集、性别按规则分与证据条数累积（投影覆盖不落库，删约束才能回到原样）。 */
 function mergeEntity(previous: StoredEntityRecord | undefined, incoming: ResolvedEntity): StoredEntityRecord {
+  const incomingScore = clampGender(incoming.ruleGenderScore ?? incoming.genderScore)
+  const incomingEvidence = incomingGenderEvidence(incoming)
   if (previous === undefined) {
     return {
       entityId: incoming.entityId,
@@ -193,23 +226,21 @@ function mergeEntity(previous: StoredEntityRecord | undefined, incoming: Resolve
       aliases: [...new Set(incoming.aliases)],
       mentionCount: incoming.mentionCount,
       dialogueCount: incoming.dialogueCount,
-      genderScore: clampGender(incoming.genderScore),
+      genderScore: incomingScore,
+      genderMentions: incomingEvidence,
       ageHint: incoming.ageHint,
       roleTier: 'supporting',
     }
   }
-  const previousWeight = Math.max(1, previous.mentionCount)
-  const incomingWeight = Math.max(1, incoming.mentionCount)
+  const previousEvidence = storedGenderEvidence(previous)
   return {
     ...previous,
     displayName: previous.displayName === '' ? incoming.displayName : previous.displayName,
     aliases: [...new Set([...previous.aliases, ...incoming.aliases])],
     mentionCount: previous.mentionCount + incoming.mentionCount,
     dialogueCount: previous.dialogueCount + incoming.dialogueCount,
-    genderScore: clampGender(
-      (previous.genderScore * previousWeight + clampGender(incoming.genderScore) * incomingWeight)
-      / (previousWeight + incomingWeight),
-    ),
+    genderScore: mergeGenderScore(previous.genderScore, previousEvidence, incomingScore, incomingEvidence),
+    genderMentions: previousEvidence + incomingEvidence,
     ageHint: previous.ageHint === 'unknown' && incoming.ageHint !== 'unknown'
       ? incoming.ageHint
       : previous.ageHint,
@@ -296,6 +327,10 @@ function parseRecord(raw: unknown, storageKey: string): BookGraphRecord | null {
       mentionCount: value.mentionCount,
       dialogueCount: value.dialogueCount,
       genderScore: clampGender(value.genderScore),
+      ...(typeof value.genderMentions === 'number'
+        && Number.isFinite(value.genderMentions) && value.genderMentions >= 0
+        ? { genderMentions: Math.trunc(value.genderMentions) }
+        : {}),
       ageHint: isAgeHint(value.ageHint) ? value.ageHint : 'unknown',
       roleTier: value.roleTier === 'main' || value.roleTier === 'extra' ? value.roleTier : 'supporting',
       ...(communityId === undefined ? {} : { communityId }),
@@ -382,6 +417,24 @@ export class BookGraphStore {
   fileOf(storageKey: string): string {
     if (this.dir === null) throw new Error('BookGraphStore 未挂磁盘：fileOf 不可用')
     return path.join(this.dir, `${storageKey}.json`)
+  }
+
+  /** 写前重读：只看当前（缓存或磁盘）图，不建空图、不落盘；读不出回 `null`。
+   *  导演在 LLM 往返之后、写约束之前重查用户锁用——请求起飞时的快照不能当写盘时的现状。 */
+  async peekRecord(storageKey: string): Promise<BookGraphRecord | null> {
+    try {
+      return await this.withKey(storageKey, async () => {
+        const cached = this.cache.get(storageKey)
+        if (cached !== undefined) return this.clone(cached)
+        const record = await this.readRecord(storageKey)
+        if (record === null) return null
+        this.cache.set(storageKey, record)
+        return this.clone(record)
+      })
+    } catch (e) {
+      log.error('写前重读角色图谱失败（本次沿用请求起飞时的快照约束）：', e)
+      return null
+    }
   }
 
   /** 读一张图；没有就建一张干净空图。坏文件在这里自愈（隔离 + 回空图），绝不抛出。 */
@@ -970,8 +1023,9 @@ function applyDirectorEntitiesTo(record: BookGraphRecord, entities: readonly Res
       existing.aliases = mergedAliases
       changed = true
     }
-    if (existing.genderScore === 0 && incoming.genderScore !== 0) {
-      existing.genderScore = clampGender(incoming.genderScore)
+    const incomingScore = clampGender(incoming.ruleGenderScore ?? incoming.genderScore)
+    if (existing.genderScore === 0 && storedGenderEvidence(existing) === 0 && incomingScore !== 0) {
+      existing.genderScore = incomingScore
       changed = true
     }
     if (existing.ageHint === 'unknown' && incoming.ageHint !== 'unknown') {

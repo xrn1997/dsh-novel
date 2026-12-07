@@ -534,6 +534,48 @@ describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账'
     expect(restored.entities.some((row) => row.entityId === 'global:王林师兄')).toBe(true)
   })
 
+  it('POST gender 约束立即投影到 castViewOf 性别分数，撤销后恢复原判读', async () => {
+    const before = await valueOf<TtsBookCastView>(await fetch(
+      `${base}${NOVEL_API_PREFIX}/${queries.ttsCast({ bookKey, engineId })}`,
+    ))
+    const originalScore = must(before.entities.find((row) => row.entityId === entityId), 'target').genderScore
+
+    const flipped = await valueOf<TtsBookCastView>(await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastConstraint.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastConstraint({
+        bookKey, engine: engineId, action: 'add',
+        constraint: { kind: 'gender', a: entityId, value: originalScore > 0 ? 'male' : 'female' },
+      })),
+    }))
+    const gender = must(flipped.constraints.find((row) => row.kind === 'gender'), 'gender constraint')
+    expect(gender.id, '服务端按实体键铸稳定 id，反复切换覆盖同一行').toBe(`user:gender:${entityId}`)
+    const flippedScore = must(flipped.entities.find((row) => row.entityId === entityId), 'flipped').genderScore
+    expect(flippedScore).toBe(originalScore > 0 ? -1 : 1)
+
+    // 再切一次：同一实体只留一行，最后一次表态胜。
+    const toggled = await valueOf<TtsBookCastView>(await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastConstraint.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastConstraint({
+        bookKey, engine: engineId, action: 'add',
+        constraint: { kind: 'gender', a: entityId, value: originalScore > 0 ? 'female' : 'male' },
+      })),
+    }))
+    const genderRows = toggled.constraints.filter((row) => row.kind === 'gender')
+    expect(genderRows, '反复切换只留一行').toHaveLength(1)
+    expect(genderRows[0]?.value).toBe(originalScore > 0 ? 'female' : 'male')
+
+    const removed = await valueOf<TtsBookCastView>(await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastConstraint.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastConstraint({
+        bookKey, engine: engineId, action: 'remove', constraintId: gender.id,
+      })),
+    }))
+    expect(must(removed.entities.find((row) => row.entityId === entityId), 'restored').genderScore).toBe(originalScore)
+  })
+
   it('坏 body / 缺 query → 400，且错误点名具体字段', async () => {
     const noBook = await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastGet.path}?engine=${encodeURIComponent(engineId)}`)
     expect(noBook.status).toBe(400)
@@ -554,6 +596,17 @@ describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账'
     })
     expect(badAction.status).toBe(400)
     expect((await errorOf(badAction)).message).toContain(BODY.action)
+
+    const badGender = await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastConstraint.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastConstraint({
+        bookKey, engine: engineId, action: 'add',
+        constraint: { kind: 'gender', a: entityId, value: 'Female' },
+      })),
+    })
+    expect(badGender.status).toBe(400)
+    expect((await errorOf(badGender)).message).toContain('male / female / unknown')
 
     const badOrganize = await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastOrganize.path}`, {
       method: 'POST',
