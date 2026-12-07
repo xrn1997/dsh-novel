@@ -220,14 +220,38 @@ describe('extractMentions：跨段未闭合引号', () => {
 })
 
 describe('extractMentions：性别与年龄线索', () => {
-  it('他 → male；她/少女 → female + teen', () => {
-    const male = extractMentions(['他拍了拍林远的肩膀。'], 1)
+  it('同指主语代词/同位称谓判定性别；跨引号、宾语代词、复数与称谓固有性别不串台', () => {
+    const male = extractMentions(['林远笑了笑，他拍了拍衣袖。'], 1)
     expect(bySurface(male, '林远').genderHint).toBe('male')
 
     const female = extractMentions(['她看着少女苏晴。'], 1)
     const su = bySurface(female, '苏晴')
     expect(su.genderHint).toBe('female')
     expect(su.ageHint).toBe('teen')
+
+    // 称谓固有性别优先于邻近异性别代词
+    const sister = extractMentions(['苏师妹看着他微微一笑。'], 1)
+    expect(bySurface(sister, '苏师妹').genderHint).toBe('female')
+    const mister = extractMentions(['林公子对她说：“请坐。”'], 1)
+    expect(bySurface(mister, '林公子').genderHint).toBe('male')
+
+    // 跨引号隔离：对话里的“她”不得污染引号外的林远
+    const crossQuote = extractMentions(['林远道：“她来了。”'], 1)
+    expect(bySurface(crossQuote, '林远').genderHint).toBe('unknown')
+
+    // 宾语代词不反向染主语；“拍了拍林远的肩膀”里的“他”是另一个人
+    const objPronoun = extractMentions(['林远看着她。'], 1)
+    expect(bySurface(objPronoun, '林远').genderHint).toBe('unknown')
+    const otherSubject = extractMentions(['他拍了拍林远的肩膀。'], 1)
+    expect(bySurface(otherSubject, '林远').genderHint).toBe('unknown')
+    const objPossessive = extractMentions(['他拍了拍苏晴的肩膀。'], 1)
+    expect(bySurface(objPossessive, '苏晴').genderHint).toBe('unknown')
+
+    // 复数代词与第一人称「我」不误判
+    const plural = extractMentions(['他们看向苏晴。'], 1)
+    expect(bySurface(plural, '苏晴').genderHint).toBe('unknown')
+    const firstPerson = extractMentions(['我看着她微微一笑。'], 1)
+    expect(bySurface(firstPerson, '我').genderHint).toBe('unknown')
   })
 
   it('老者 → elder，孩童 → child', () => {
