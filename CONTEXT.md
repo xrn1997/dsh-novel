@@ -524,19 +524,19 @@ _唯一实现_: 规划 `services/tts/planner/chapter-planner.ts` 的 `planChapte
 
 **实体约束重放（entity constraint replay）**:
 实体消歧的生效方式：每次 `resolveEntities` 都从零重放并查集，而不是维护增量撤销日志。`global:<名>` 与 `ch<章号>:<名>` 命名空间隔离，显式 `alias` 与同命名空间的称谓后缀派生边才合并；用户约束优先级高于导演（顾问权）与规则，`speaker-override` 可精确钉到片段。重放保证删掉一条约束后连通分量与说话人映射 100% 回到撤销前。
-_唯一实现_: `services/tts/graph/entity-resolver.ts` 的 `resolveEntities` / `namespaceKeyOf`；约束形状 `services/tts/planner/types.ts` 的 `EntityConstraint`；归因入口 `services/tts/planner/constraints.ts` 的 `attributeSpeakers`。 _Avoid_: 撤销日志、增量图谱、按模糊相似度自动合并、跨命名空间合并同名角色。
+_唯一实现_: `services/tts/graph/entity-resolver.ts` 的 `resolveEntities` / `namespaceKeyOf` / `effectiveEntityOverrideLookup`（视图与导演名册共用的有效性别 / 年龄覆盖）；约束形状 `services/tts/planner/types.ts` 的 `EntityConstraint`；归因入口 `services/tts/planner/constraints.ts` 的 `attributeSpeakers`。 _Avoid_: 撤销日志、增量图谱、按模糊相似度自动合并、跨命名空间合并同名角色。
 
 **单片降级半径（single-fragment fallback）**:
 一条分片因角色音色 / 语气指令被上游拒收时，后果只落在这一片：剥掉角色参数、退回旁白缺省音色重试一次，回执带 `degraded`，界面留黄标；鉴权、额度、断网与 5xx 不降级，降级重试也不记一次连败——坏的是这一片的参数，不是整条源。它是「失败半径 = 判据主语」在听书里的那一格。
 _唯一实现_: `services/tts/tts.ts` 的 `TtsService.synthesize` / `isDegradableSynthesisError` / `canDegrade`；回执形状 `shared/wire.ts` 的 `TtsDegradedReceipt`；连败阈值 `client/tts/listen-session.ts` 的 `TTS_MAX_CONSECUTIVE_FAILURES`。 _Avoid_: 把单片失败算整源不可用、整本停播、静默换回旁白不留痕。
 
 **异步章节导演（async chapter director）**:
-默认关闭的可选后台复核：把当前章的压缩剧本（全部对白 + 邻近旁白，受片段上限与字符预算钳制）送宿主 `llm` 服务，超时即中止；回执要过白名单并核对计划版本与片段快照才写回。规则计划先返回、首句起播不等模型；导演失败、坏 JSON、宿主没有 `llm` 服务都 100% 退回规则版，用户约束仍压过导演。模型路由由用户**显式选择**（服务商 + 模型两格，选项来自宿主 `llm` 的实时目录），不做「按注册顺序自动挑第一条」；启用后两格没选齐时设置页不允许保存。五格活配置是开关、服务商、模型、单次超时与单批片段上限。
+默认关闭的可选后台复核：把当前章的压缩剧本（全部对白 + 邻近旁白，受片段上限与字符预算钳制）送宿主 `llm` 服务，超时即中止；回执要过白名单并核对计划版本与片段快照才写回。规则计划先返回、首句起播不等模型；导演失败、坏 JSON、宿主没有 `llm` 服务都 100% 退回规则版，用户约束仍压过导演。模型路由由用户**显式选择**（服务商 + 模型两格，选项来自宿主 `llm` 的实时目录），不做「按注册顺序自动挑第一条」；启用后两格没选齐时设置页不允许保存。五格活配置是开关、服务商、模型、单次超时与单批片段上限。显式「AI 整理」的回执还含可撤销的性别修正（五类回执，用户性别约束按实体键优先）；取消在写盘前生效，晚到回执不落盘。
 _唯一实现_: `services/tts/director/director-plugin.ts` 的 `ChapterDirectorPlugin` / `DEFAULT_TTS_DIRECTOR_ENABLED` / `DEFAULT_TTS_DIRECTOR_TIMEOUT_MS` / `DEFAULT_TTS_DIRECTOR_MAX_FRAGMENTS`；回执解析 `services/tts/director/schema.ts` 的 `parseDirectorResponse`；宿主桥 `services/tts/director/llm-bridge.ts` 的 `normalizeDirectorLlm` / `DirectorLlmRoute` / `readDirectorModels`；显式两格 `src/config.ts` 的 `ttsDirectorProvider` / `ttsDirectorModel`。 _Avoid_: 首句同步等模型、导演改时间轴、默认开启外送整章、按注册顺序自动选路由、把目录读取失败折叠成「没有模型」。
 
 **演员表与选角（cast view）**:
-用户可见的角色名册与纠错面：朗读模式、当前朗读改派、角色卡片（别名 / 音色锁 / 试听）与可撤销的约束账。名册准入是**投影判据**：说过话、被提过两次或被用户表态的实体进主表，其余标成未确认、单列折叠区（`ADR-0134`）。误识别的名字可标为非角色（`exclude-entity`，走同一约束账、可撤销；`ADR-0135`）。选角按静态画像、主角保护与最近 6 条对白的滑窗分配音色；池不够时显式报碰撞预算，不假装每个角色都有独立音色。音色锁按引擎分开存，换引擎不删旧锁；同名章内角色与全局角色按命名空间隔离，只有显式别名或同命名空间的称谓后缀派生边才合并。
-_唯一实现_: 界面 `client/tts/TtsCastDrawer.tsx` 的 `TtsCastDrawer`；准入 `services/tts/graph/entity-admission.ts` 的 `isAdmittedEntity`；选角 `services/tts/casting/slot-caster.ts` 的 `SlotCaster` / `ConflictWindowState` / `CAST_WINDOW_SIZE`；相似度匹配 `services/tts/casting/km-matcher.ts` 的 `matchVoicesKm`；写口 `services/reading/reading.ts` 的 `ttsSaveCast` / `ttsSaveCastConstraint`。 _Avoid_: 按登场顺序轮转音色、把碰撞预算藏起来、跨引擎复用一支锁、把准入做成落盘状态。
+用户可见的角色名册与纠错面：朗读模式、当前朗读改派、角色卡片（别名 / 音色锁 / 试听）与可撤销的约束账。名册准入是**投影判据**：说过话、被提过两次或被用户表态的实体进主表，其余标成未确认、单列折叠区（`ADR-0134`）。误识别的名字可标为非角色（`exclude-entity`，走同一约束账、可撤销；`ADR-0135`）。选角按静态画像、主角保护与最近 6 条对白的滑窗分配音色；池不够时显式报碰撞预算，不假装每个角色都有独立音色。音色锁按引擎分开存，换引擎不删旧锁；同名章内角色与全局角色按命名空间隔离，只有显式别名或同命名空间的称谓后缀派生边才合并。性别读数是两套分：图谱累积分只收规则线索，用户 / 导演覆盖只在投影期叠加（显式 `unknown` 是中性，不按「本章没证据」回退历史）；投影分、阈值与三值标签的换算只住 `shared/cast-gender.ts`。
+_唯一实现_: 界面 `client/tts/TtsCastDrawer.tsx` 的 `TtsCastDrawer`；准入 `services/tts/graph/entity-admission.ts` 的 `isAdmittedEntity`；选角 `services/tts/casting/slot-caster.ts` 的 `SlotCaster` / `ConflictWindowState` / `CAST_WINDOW_SIZE`；相似度匹配 `services/tts/casting/km-matcher.ts` 的 `matchVoicesKm`；写口 `services/reading/reading.ts` 的 `ttsSaveCast` / `ttsSaveCastConstraint`；性别投影 `shared/cast-gender.ts` 的 `genderOfCastScore` / `castGenderScoreOf` 与 `services/tts/graph/entity-resolver.ts` 的 `effectiveEntityOverrideLookup`。 _Avoid_: 按登场顺序轮转音色、把碰撞预算藏起来、跨引擎复用一支锁、把准入做成落盘状态、把投影覆盖写进图谱累积分。
 
 **章计划缓存（plan cache）**:
 一章的确定性分片计划：键由身份、章号、正文哈希、能力指纹、图谱版本、模式、引擎、旁白音色与音色池哈希共同决定；内存 LRU 之外可选磁盘投影，删书按 `storageKey` 一并清理。计划是派生缓存——失效只导致重算，不改阅读或听书进度。
