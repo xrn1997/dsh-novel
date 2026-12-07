@@ -124,7 +124,8 @@ ttsDirectorEnabled: 'service-live',
     expect(volatileOf(Config(undefined), 'ttsDirectorProvider')).toBeUndefined()
     expect(volatileOf(Config(undefined), 'ttsDirectorModel')).toBeUndefined()
     expect(() => resolveConfig({ ttsDirectorTimeoutMs: 1999 })).toThrow(/配置非法/)
-    expect(() => resolveConfig({ ttsDirectorTimeoutMs: 30001 })).toThrow(/配置非法/)
+    expect(resolveConfig({ ttsDirectorTimeoutMs: 120000 }).ttsDirectorTimeoutMs).toBe(120000)
+    expect(() => resolveConfig({ ttsDirectorTimeoutMs: 120001 })).toThrow(/配置非法/)
     expect(() => resolveConfig({ ttsDirectorMaxFragments: 0 })).toThrow(/配置非法/)
     expect(() => resolveConfig({ ttsDirectorMaxFragments: 101 })).toThrow(/配置非法/)
     // 空串是「还没选」的合法瞬态（由设置页的跨字段闸与运行时判后果）；空白不是。

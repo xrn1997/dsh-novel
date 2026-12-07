@@ -73,7 +73,7 @@ export const CONFIG_FIELDS = {
   /** 服务商下的模型 id（`listModels(provider)` 的一项）；空 / 缺席 = 未选。 */
   ttsDirectorModel: optionalVolatileTextField(),
   /** 后台导演单次超时：到点 AbortController 立即中止，规则版 100% 照常。 */
-  ttsDirectorTimeoutMs: numberField(DEFAULT_TTS_DIRECTOR_TIMEOUT_MS, 2000, 30000),
+  ttsDirectorTimeoutMs: numberField(DEFAULT_TTS_DIRECTOR_TIMEOUT_MS, 2000, 120000),
   /** 单批送审片段上限：只截低置信度窗口，避免整章文本与 token 成本。 */
   ttsDirectorMaxFragments: numberField(DEFAULT_TTS_DIRECTOR_MAX_FRAGMENTS, 1, 100),
   /** AI 工具暴露档：活值——判据读当前档，配置页下拉改完即生效；新宿主在打标 / 档位变化后
