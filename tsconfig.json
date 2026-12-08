@@ -12,5 +12,7 @@
     "types": ["node"], "esModuleInterop": true,
     "jsx": "react-jsx"
   },
-  "include": ["src", "tests"]
+  // `scripts/` 与 lint 配置入口同批进类型面：它们不进产物，但改错一处同样能让门 / 发版链路
+  // 静默走偏，JSDoc 那种「写了也没人查」的注释不算把关。
+  "include": ["src", "tests", "scripts", "eslint.config.ts"]
 }

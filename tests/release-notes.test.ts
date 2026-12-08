@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { must } from './support/fixture.js'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const SCRIPT = join(ROOT, 'scripts', 'release-notes.mjs')
+const SCRIPT = join(ROOT, 'scripts', 'release-notes.ts')
 
 interface PackageFacts {
   name: string

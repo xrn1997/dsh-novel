@@ -49,11 +49,11 @@ pnpm lint          # 类型感知 ESLint：显式 any、any 扩散（no-unsafe-*
 - **`no-unnecessary-condition` 的命中分两类**：真死代码删；「本地窄镜像钉死 ≠ 运行时必有」与「TS 看不见闭包写入」的判空保留，并在注释里写清为什么。
 - **新增的 `eslint-disable` 只用于确证误报，每处带理由**；`src/client` 里那批无理由的 `react-hooks/exhaustive-deps` 是存量豁免清单，不属本门覆盖面。`require-await` 在 `tests/**` 关闭。
 
-lint 与 tsc 的分工：`tsc` 管类型形状与可赋值性，**`any` 归 ESLint**。
+lint 与 tsc 的分工：`tsc` 管类型形状与可赋值性，**`any` 归 ESLint**。类型面除 `src/` 与 `tests/` 还含 `scripts/` 与 `eslint.config.ts`：它们不进产物，但门与发版链路都在跑它们，`pnpm typecheck` 一并对账。
 
 > **跑门取退出码，别看管道说了什么**：`pnpm test | tail` 之后退出码是管道工具的，红会被吃掉。先把输出灌进文件、再单独打印退出码，汇报里把**退出码连同计数**一起抄；**跑门与提交必须是两条命令**。
 
-**文档门是两件套**：`tests/docs-liveness.test.ts` 扫手写文档、代码注释与 `scripts/` 的审计脚本（`.mjs` 同扫），钉住点名的 `src/`、`tests/`、`docs/`、`locale/` 路径与反引号里省掉 `src/client/` / `src/services/` 前缀的特性目录路径（如 `tts/…`）真实存在、已废称呼不再出现、`§N` 与中文小节名指路活着、相对链接与锚点指得到东西、ADR 编号 / 标题 / `Status` / 局部取代行（每条被收窄的决定一行） / `锚点：` / 索引齐全（索引标了「已由 NNNN 收窄/取代」的，旧篇必须有指向新篇的 `Superseded-by:`）、README 截图与徽章 / 实测名单投影、职责边界各只有一份、根 `AGENTS.md` 预算；`tests/context-terms.test.ts` 查 `CONTEXT.md` 点名的符号在生产代码里现查得到。路径若有意保留历史名走 `ALLOWED` 白名单，加一条要写清为什么；死名没有豁免。
+**文档门是两件套**：`tests/docs-liveness.test.ts` 扫手写文档、代码注释与 `scripts/` 的审计脚本，钉住点名的 `src/`、`tests/`、`docs/`、`locale/` 路径与反引号里省掉 `src/client/` / `src/services/` 前缀的特性目录路径（如 `tts/…`）真实存在、已废称呼不再出现、`§N` 与中文小节名指路活着、相对链接与锚点指得到东西、ADR 编号 / 标题 / `Status` / 局部取代行（每条被收窄的决定一行） / `锚点：` / 索引齐全（索引标了「已由 NNNN 收窄/取代」的，旧篇必须有指向新篇的 `Superseded-by:`）、README 截图与徽章 / 实测名单投影、职责边界各只有一份、根 `AGENTS.md` 预算；`tests/context-terms.test.ts` 查 `CONTEXT.md` 点名的符号在生产代码里现查得到。路径若有意保留历史名走 `ALLOWED` 白名单，加一条要写清为什么；死名没有豁免。
 
 **CI 的分工**：GitHub Actions（`.github/workflows/ci.yml`）在 push / PR 上跑 `pnpm gates`；发版由 `.github/workflows/release.yml` 承接，tag push 与手动干跑的分工见「发版流程」第 4 步。真链路门（下面的 `DSH_*` 系列）不进 CI：它们需要真实站点、真浏览器、本机宿主或本机数据，仍按本机命令手动跑。
 
@@ -112,10 +112,10 @@ $env:DSH_EPUB_CORPUS='1'; pnpm vitest run tests/services/epub/epub-corpus-audit.
 # 听书真链路审计（先 `pnpm build`；联网）：把构建产物接成 `/novel-api`，走一遍合成 → 音频读口
 # 脚本强制直连（`proxyUrl: 'direct'`，输出 `PROXY: direct (forced)`）：代理环境视为未覆盖
 # 退出码 0 可用 / 1 不可用 / 2 未测或没跑成；订阅引擎需数据根里有 tts-engines.json
-node scripts/tts-live.mjs [--engine http:<id> --data-dir <dataDir>]
+node scripts/tts-live.ts [--engine http:<id> --data-dir <dataDir>]
 ```
 
-- **`scripts/tts-live.mjs` 只验服务端合成链**：证明「取文本 → 上游合成 → 音频读口」在真实网络下可用；浏览器直出没有字节可审计，遇到它如实报「未测」。`--help` 打印用法后以 0 正常退出，但那不是审计结果——0 只在这三格都成立时才是「可用」：合成回执成功信封、回执带播放补速（`playbackRate`，`ADR-0081`）、音频读口给回非空 `audio/*` 字节。它强制直连：代理环境视为**未覆盖**。
+- **`scripts/tts-live.ts` 只验服务端合成链**：证明「取文本 → 上游合成 → 音频读口」在真实网络下可用；浏览器直出没有字节可审计，遇到它如实报「未测」。`--help` 打印用法后以 0 正常退出，但那不是审计结果——0 只在这三格都成立时才是「可用」：合成回执成功信封、回执带播放补速（`playbackRate`，`ADR-0081`）、音频读口给回非空 `audio/*` 字节。它强制直连：代理环境视为**未覆盖**。
 - **采集三条实践口径**：出站与生产同口径（`resolveProxyUrl`：config > 环境变量 > 系统代理 > 直连）；manifest 的键是**请求 URL**而非重定向后的落地地址；站点会抖，**别删已采好的 fixture**。落盘的是生产解码链读到的文本（`decodeBody`）。
 - **脱敏是门禁**：`tests/replay/sanitize.ts` 在写盘前扫 cookie / token / password / authorization / apiKey；自动脱敏是兜底不是证明，入库前仍要人工过目。
 - **`DSH_BROWSER_GATE` 允许带按应有口径写的「诚实红」**：已知缺陷的读数不削成绿，缺陷与读数登记在该测试文件自己的注释里；修好时按那条记录一起撤下。这门同时量配置页 / 浮层 / 听书面几何，名字按「真浏览器门」取。
@@ -188,7 +188,7 @@ $env:DSH_RULE_ROUND='1/3'
 1. **一条门**：`pnpm gates`，退出码看过。发版与 CI 跑的是同一条门；别在这里改挑子集。
 2. **写发布记录**：在 `CHANGELOG.md` 追加这一版（新增 / 变更 / 修复 / 升级注意）；未发布改动不预写，历史版本不回溯改写。
 3. **版本前移**：`package.json` 的 `version` 提一笔 `chore: 发版 x.y.z`；提交并 push。
-4. **GitHub Release 资产（自动）**：给第 3 步的提交打 annotated tag `Vx.y.z` 并 push，触发 `.github/workflows/release.yml`——先校验 tag = `V` + `package.json` 版本，再跑 `pnpm gates` → `pnpm pack` → 断言 tarball 里的挂载产物齐全 → 生成 Release 正文 → 挂到 Release。**Release 正文**由 `scripts/release-notes.mjs` 从 `CHANGELOG.md` 该版条目与 `package.json` 事实投影（`--notes-file`，不用 `--generate-notes` 的 PR / commit 列表；`CHANGELOG.md` 里没有该版条目或条目为空就发不出来），`workflow_dispatch` 干跑也把正文随 artifact 传回预览。每个 Release 两份资产：版本名 `xrn1997-dsh-novel-<版本>.tgz` 与稳定别名 `dsh-novel.tgz`；tag 带 `-` 的按 prerelease 处理，不抢 `latest`。**tag 排在 npm 之前**：不可逆的一步放最后。
+4. **GitHub Release 资产（自动）**：给第 3 步的提交打 annotated tag `Vx.y.z` 并 push，触发 `.github/workflows/release.yml`——先校验 tag = `V` + `package.json` 版本，再跑 `pnpm gates` → `pnpm pack` → 断言 tarball 里的挂载产物齐全 → 生成 Release 正文 → 挂到 Release。**Release 正文**由 `scripts/release-notes.ts` 从 `CHANGELOG.md` 该版条目与 `package.json` 事实投影（`--notes-file`，不用 `--generate-notes` 的 PR / commit 列表；`CHANGELOG.md` 里没有该版条目或条目为空就发不出来），`workflow_dispatch` 干跑也把正文随 artifact 传回预览。每个 Release 两份资产：版本名 `xrn1997-dsh-novel-<版本>.tgz` 与稳定别名 `dsh-novel.tgz`；tag 带 `-` 的按 prerelease 处理，不抢 `latest`。**tag 排在 npm 之前**：不可逆的一步放最后。
 5. **`npm publish`**：`prepack` 会跑 `build`；`files` 是**精确清单**——构建每新多出一个要发布的产物，就要同时加进 `files`。
 6. **README 徽章与实测名单**：徽章读 npm `latest` 清单，发版后现查；实测名单按当次真机代次更新。
 
@@ -216,6 +216,7 @@ npm 与 GitHub Release 是两条渠道，靠同一个 tag 对齐；发版后核�
 - **`tests/replay/report.md` 是跑门产物**：`pnpm test:compat` 每次覆盖写，已 gitignore；分母是 fixture，**不是站点可用率**。
 - **冒烟启动宿主时日志里那行带 token 的 URL 是活的凭据**：别留在日志或会话输出里，测完删文件。
 - **缺前端测试依赖会假红**：`jsdom` / `@testing-library/react` 没装全时前端测试报 `Cannot find module`；先 `pnpm install`。
+- **`scripts/` 的审计与发版辅助脚本、lint 配置入口都是 TS**：`scripts/tts-live.ts` 这类脚本用 `node` 直接跑，靠 Node 原生类型剥离（`engines.node` 的 `>=24` 已含该能力），不引额外的 TS 运行器。因此脚本里不能写值层面的 `enum`、有运行时的 `namespace`、参数属性与 `import =` 这类不可擦除语法（`erasableSyntaxOnly` 把住的就是这一族；`declare` 形态的类型声明不算，Node 照跑），装饰器那种 tsc 照收、Node 剥不动的语法同样不能写——「这个文件 Node 跑得起来」由 `tests/tts-live.test.ts` 钉一枚。`eslint.config.ts` 由 `jiti`（devDependency）加载，删掉它 `pnpm lint` 会直接报缺库。
 - **测试环境的 Node 下限比插件高**：`jsdom@31`（devDependency）的 engines 不含 23.x / 25.x，而本仓 `package.json` 的 `engines.node` 仍是插件口径的 `>=24`（精确区间以 `node_modules/jsdom/package.json` 为准）。两者不合并——插件跑在 `>=24` 的宿主上，但**在这个仓里跑 `pnpm test` 要走 24 线 ≥24.15、22 线 ≥22.22.2 或 26+**。为一条 devDependency 把 `engines` 抬高等于拿插件用户的安装面换开发便利，故只在这里记。
 - **浏览器门的 React 由 esbuild 现打，不是 UMD**：验收台用 `esbuild` 打一份 React IIFE（机制与理由见 `tests/browser/epub-host.ts` 的 `buildVendor`），因此 `esbuild` 是跑 `DSH_BROWSER_GATE` 的必要 devDependency，且验收台只能在 **node 环境**的门里起台（`tests/browser/epub-reader.test.ts`）；几何门只借 `launchBrowser`，不碰打包。
 - **`.qoder/repowiki` 是生成的知识库快照**：整棵只在本机、不进版本控制，不是事实源（`docs/AGENTS.md`）。

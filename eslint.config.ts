@@ -2,13 +2,25 @@ import js from '@eslint/js'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
 import reactHooks from 'eslint-plugin-react-hooks'
+import type { Linter } from 'eslint'
+
+/**
+ * 预设把「关类型感知」那一块只声明成 `{ name, rules }`（`CompatibleConfig`），
+ * 但其中真的带着 `languageOptions.parserOptions`——不把它取回来，后面的 Node globals
+ * 一合并就会把「关类型感知」的 parser 设定丢掉。
+ */
+const disableTypeChecked = tseslint.configs.disableTypeChecked as Linter.Config
 
 /**
  * `globals` 包用布尔值编码只读 / 可写（`false` = 只读）；flat config 只认字符串档位，
  * 布尔 `false` 会被当成 `off`（于是 `no-undef` 把 Node 全局全报成未定义）。这里统一翻译。
  */
-const flatGlobals = (set) => Object.fromEntries(
-  Object.entries(set).map(([name, access]) => [
+type GlobalsAccess = boolean | 'readonly' | 'writable'
+
+const flatGlobals = (
+  set: Readonly<Record<string, GlobalsAccess>>,
+): Record<string, 'readonly' | 'writable'> => Object.fromEntries(
+  Object.entries(set).map(([name, access]): [string, 'readonly' | 'writable'] => [
     name,
     access === true || access === 'writable' ? 'writable' : 'readonly',
   ]),
@@ -65,16 +77,18 @@ export default tseslint.config(
   },
 
   {
-    // 一次性脚本与配置入口不进产物、不承载运行时不变量；开着类型感知只会让 lint 自己的
-    // 配置文件把整条命令跑崩（它不在 tsconfig 内）。必须排在最后：flat config 后者覆盖前者。
-    // `scripts/**` 是 Node 脚本（`node:http` / `fetch` / `process`），globals 按 Node 声明——
-    // 不声明时 js recommended 的 `no-undef` 会把每个宿主全局都当成拼错的变量。
+    // `scripts/` 的审计脚本与 lint 配置入口不进产物、不承载运行时不变量：类型形状归 `tsc`
+    // （这两种已在 tsconfig 内），这里只跑非类型感知的规则集——`no-unsafe-*` 与悬浮 Promise
+    // **不在**这批文件上；`tsdown.config.ts` 与 `vitest*.config.ts` 仍在类型面之外，同走这一档。
+    // 必须排在最后：flat config 后者覆盖前者。`scripts/**` 是 Node 脚本（`node:http` / `fetch` /
+    // `process`），globals 按 Node 声明——不声明时 js recommended 的 `no-undef` 会把每个宿主
+    // 全局都当成拼错的变量。
     // 预设自带的 `languageOptions`（关类型感知用的 parserOptions）要显式并进来：它整块替换，
     // 不是深合并。
-    ...tseslint.configs.disableTypeChecked,
-    files: ['**/*.js', '**/*.mjs', 'tsdown.config.ts', 'vitest.config.ts', 'vitest.*.config.ts'],
+    ...disableTypeChecked,
+    files: ['**/*.js', '**/*.mjs', 'scripts/**/*.ts', 'eslint.config.ts', 'tsdown.config.ts', 'vitest.config.ts', 'vitest.*.config.ts'],
     languageOptions: {
-      ...tseslint.configs.disableTypeChecked.languageOptions,
+      ...(disableTypeChecked.languageOptions ?? {}),
       globals: flatGlobals(globals.node),
     },
   },

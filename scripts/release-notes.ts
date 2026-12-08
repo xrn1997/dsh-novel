@@ -12,40 +12,71 @@
  *
  * `CHANGELOG.md` 查不到当前版本条目或条目为空就直接退出，不编造正文。
  *
- * 用法：node scripts/release-notes.mjs [--root <仓根>] [--version <版本>] <输出文件>
+ * 用法：node scripts/release-notes.ts [--root <仓根>] [--version <版本>] <输出文件>
  */
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const DEFAULT_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const USAGE = '用法：node scripts/release-notes.mjs [--root <仓根>] [--version <版本>] <输出文件>'
+const USAGE = '用法：node scripts/release-notes.ts [--root <仓根>] [--version <版本>] <输出文件>'
 
-function fail(message) {
+/** `package.json` 里本脚本真正投影的那几格；其余字段一概不读。 */
+interface PackageFacts {
+  name?: string
+  version?: string
+  engines?: { node?: string }
+  scripts?: Record<string, string>
+  peerDependencies?: Record<string, string>
+  repository?: { url?: string } | string
+  dsh?: { compatibility?: { dshReleases?: Record<string, string> } }
+}
+
+interface Options {
+  root: string
+  version: string | undefined
+  out: string
+}
+
+interface Section {
+  body: string
+  previous: string | undefined
+}
+
+function fail(message: string): never {
   console.error(message)
   process.exit(1)
 }
 
-function parseArgs(argv) {
-  const options = { root: DEFAULT_ROOT, version: undefined, out: undefined }
+/** 取一格读数；缺失是脚本自己的 bug，直接炸，不拿 undefined 冒充正文。 */
+function must<T>(value: T | undefined, what: string): T {
+  if (value === undefined) fail(`内部读数缺失：${what}`)
+  return value
+}
+
+function parseArgs(argv: string[]): Options {
+  let root = DEFAULT_ROOT
+  let version: string | undefined
+  let out: string | undefined
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
+    if (arg === undefined) continue
     if (arg === '--root' || arg === '--version') {
       const value = argv[index + 1]
       if (value === undefined || value.startsWith('-')) fail(`${arg} 缺参数\n${USAGE}`)
       index += 1
-      if (arg === '--root') options.root = resolve(value)
-      else options.version = value
+      if (arg === '--root') root = resolve(value)
+      else version = value
     } else if (arg.startsWith('-')) {
       fail(`未知参数：${arg}\n${USAGE}`)
-    } else if (options.out === undefined) {
-      options.out = arg
+    } else if (out === undefined) {
+      out = arg
     } else {
       fail(`多余参数：${arg}\n${USAGE}`)
     }
   }
-  if (options.out === undefined) fail(USAGE)
-  return options
+  if (out === undefined) fail(USAGE)
+  return { root, version, out }
 }
 
 /**
@@ -53,25 +84,27 @@ function parseArgs(argv) {
  * 同时兼容 `## 0.13.0 — 2026-11-23` 与 `## [0.13.0] - 2026-11-23` 两种标题格式；
  * 文件顺序为从新到旧。
  */
-function changelogSection(markdown, version) {
+function changelogSection(markdown: string, version: string): Section | undefined {
   const normalized = markdown.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
   const headings = [...normalized.matchAll(/^## (?:\[([^\]]+)\]|(\S+))\s+(?:—|-)\s+.*$/gm)]
   const index = headings.findIndex((match) => (match[1] ?? match[2]) === version)
   if (index === -1) return undefined
 
-  const current = headings[index]
-  const start = current.index + current[0].length
-  const end = index + 1 < headings.length ? headings[index + 1].index : normalized.length
+  const current = must(headings[index], `${version} 的标题`)
+  const start = must(current.index, `${version} 标题起点`) + must(current[0], `${version} 标题原文`).length
+  const end = index + 1 < headings.length
+    ? must(must(headings[index + 1], '下一条标题').index, '下一条标题起点')
+    : normalized.length
   const body = normalized.slice(start, end).trim()
   if (body.length === 0) {
     fail(`CHANGELOG.md 里 ${version} 的条目为空；先补写发布记录再发。`)
   }
   const next = headings[index + 1]
-  return { body, previous: next ? (next[1] ?? next[2]) : undefined }
+  return { body, previous: next === undefined ? undefined : (next[1] ?? next[2]) }
 }
 
 /** 将 `package.json` 的 `repository` 字段规约为仓库 Web URL。 */
-function repoWebUrl(repository) {
+function repoWebUrl(repository: PackageFacts['repository']): string {
   const raw = typeof repository === 'string' ? repository : repository?.url ?? ''
   return raw
     .trim()
@@ -82,12 +115,12 @@ function repoWebUrl(repository) {
 }
 
 /** 读取 `docs/adr/` 下的篇号 → 文件名映射；目录缺席时返回空表。 */
-function adrFileMap(root) {
-  const map = new Map()
+function adrFileMap(root: string): Map<string, string> {
+  const map = new Map<string, string>()
   try {
     for (const name of readdirSync(join(root, 'docs', 'adr'))) {
-      const match = /^(\d{4})-.+\.md$/.exec(name)
-      if (match) map.set(match[1], name)
+      const number = /^(\d{4})-.+\.md$/.exec(name)?.[1]
+      if (number !== undefined) map.set(number, name)
     }
   } catch {
     return map
@@ -96,21 +129,27 @@ function adrFileMap(root) {
 }
 
 /** 将正文中的 `ADR-NNNN` 补成 GitHub 可点链接；完整 Markdown 链接与行内代码原样保留。 */
-function linkifyAdr(text, root, repoUrl) {
+function linkifyAdr(text: string, root: string, repoUrl: string): string {
   const files = adrFileMap(root)
   if (files.size === 0) return text
   return text.replace(
     /(`+[^`]*`+|\[[^\]]*\]\([^)]*\))|(?<![[`])\bADR-(\d{4})\b/g,
-    (whole, protectedSpan, num) => {
+    (whole: string, protectedSpan: string | undefined, num: string): string => {
       if (protectedSpan !== undefined) return whole
       const file = files.get(num)
-      return file ? `[${whole}](${repoUrl}/blob/main/docs/adr/${file})` : whole
+      return file === undefined ? whole : `[${whole}](${repoUrl}/blob/main/docs/adr/${file})`
     },
   )
 }
 
-function buildNotes({ pkg, version, section, root }) {
+function buildNotes({ pkg, version, section, root }: {
+  pkg: PackageFacts
+  version: string
+  section: Section
+  root: string
+}): string {
   if (!pkg.name) fail('package.json 缺 name：包名没处可指')
+  const packageName = pkg.name
   const repoUrl = repoWebUrl(pkg.repository)
   if (!repoUrl) fail('package.json 缺 repository.url：compare 与 ADR 链接没处可指')
   const dshRange = pkg.peerDependencies?.['@deepseek-ai/dsh-tools']
@@ -123,13 +162,13 @@ function buildNotes({ pkg, version, section, root }) {
   const ledger = Object.entries(pkg.dsh?.compatibility?.dshReleases ?? {})
     .filter(([, status]) => status === 'compatible')
     .map(([ver]) => ver)
-  const tarball = `${pkg.name.replace(/^@/, '').replace('/', '-')}-${version}.tgz`
-  const tag = (ver) => `V${ver}`
+  const tarball = `${packageName.replace(/^@/, '').replace('/', '-')}-${version}.tgz`
+  const tag = (ver: string): string => `V${ver}`
 
   const lines = [
     '## 📋 版本与兼容',
     '',
-    `- 插件版本：\`${pkg.name}@${version}\``,
+    `- 插件版本：\`${packageName}@${version}\``,
     `- DSH 兼容窗口：\`${dshRange}\`（\`peerDependencies["@deepseek-ai/dsh-tools"]\`）`,
     `- Node 要求：\`${nodeRange}\``,
   ]
@@ -154,7 +193,7 @@ function buildNotes({ pkg, version, section, root }) {
     'npm（推荐）：',
     '',
     '```bash',
-    `dsh plugin --profile <profile> add ${pkg.name}@${version}`,
+    `dsh plugin --profile <profile> add ${packageName}@${version}`,
     '```',
     '',
     `离线安装包（下载本页资产 \`${tarball}\`，无需构建工具链）：`,
@@ -175,7 +214,7 @@ function buildNotes({ pkg, version, section, root }) {
 }
 
 const options = parseArgs(process.argv.slice(2))
-const pkg = JSON.parse(readFileSync(join(options.root, 'package.json'), 'utf8'))
+const pkg = JSON.parse(readFileSync(join(options.root, 'package.json'), 'utf8')) as PackageFacts
 const version = options.version ?? pkg.version
 if (!version) fail('package.json 缺 version，且未传 --version')
 const changelog = readFileSync(join(options.root, 'CHANGELOG.md'), 'utf8')

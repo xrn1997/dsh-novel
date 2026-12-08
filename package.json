@@ -130,6 +130,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "fflate": "0.8.4",
     "globals": "^17.15.0",
+    "jiti": "^2.7.0",
     "jsdom": "^31.0.1",
     "playwright": "1.65.2",
     "react": "^19.3.1",

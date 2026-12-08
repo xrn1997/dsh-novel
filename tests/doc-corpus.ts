@@ -25,7 +25,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 /**
- * 被测的是手写的那几份 + 代码注释（`scripts/` 的审计脚本同扫；`.mjs` 里的注释也算一族的代码注释）；
+ * 被测的是手写的那几份 + 代码注释（`scripts/` 的审计脚本同扫；`.ts` 里的注释也算一族的代码注释）；
  * 生成的 `.qoder/repowiki` 不在内。
  * 自排除只针对 `docs-liveness.test.ts`：它的正文引用着被禁的称呼与历史文件名，扫自己必然自红。
  */

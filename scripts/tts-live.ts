@@ -8,8 +8,8 @@
  * 没有字节可审计，遇到它如实报「未测」。
  *
  * 用法（先 `pnpm build`）：
- *   node scripts/tts-live.mjs
- *   node scripts/tts-live.mjs --engine http:your-engine --data-dir ~/.dsh/novel
+ *   node scripts/tts-live.ts
+ *   node scripts/tts-live.ts --engine http:your-engine --data-dir ~/.dsh/novel
  *
  * 退出码：0 = 可用；1 = 不可用（外部链路失败，断言不放宽）；2 = 未测 / 没跑成
  * （缺构建产物、参数不成立、直出型没有字节、订阅引擎不在数据根里）。
@@ -20,6 +20,7 @@
  * 也不打印环境里的代理凭据。
  */
 import http from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -41,13 +42,40 @@ const ERROR_PRINT_MAX = 600
  *  前缀给出的身份不存在属**参数错**；只有订阅 id 才落在数据根里的 tts-engines.json。 */
 const PLUGIN_OWNED_PREFIXES = ['builtin:', 'browser:', 'cordis:']
 
-function isPluginOwnedEngine(engineId) {
+/** `/novel-api` 路由处理器的形状：只关心它回一个 Promise，成败由 HTTP 响应对账。 */
+type RouteHandler = (req: IncomingMessage, res: ServerResponse) => Promise<unknown>
+
+interface HostLog {
+  level: 'warn' | 'error'
+  text: string
+}
+
+interface Host {
+  ctx: Record<string, unknown>
+  ready: Promise<void>
+  logs: HostLog[]
+  routeHandler: () => RouteHandler | null
+  dispose: () => void
+}
+
+interface ParsedArgs {
+  engineId: string
+  dataDir: string | null
+  help: boolean
+}
+
+/** 构建产物 `lib/index.js` 的入口形状：本脚本只依赖 `apply` 这一格。 */
+interface PluginModule {
+  apply?: (ctx: Record<string, unknown>, options: { dataDir: string; proxyUrl: string }) => unknown
+}
+
+function isPluginOwnedEngine(engineId: string): boolean {
   return PLUGIN_OWNED_PREFIXES.some((prefix) => engineId.startsWith(prefix))
 }
 
-function usage() {
+function usage(): string {
   return [
-    '用法: node scripts/tts-live.mjs [--engine <id>] [--data-dir <path>]',
+    '用法: node scripts/tts-live.ts [--engine <id>] [--data-dir <path>]',
     '',
     `  默认引擎 ${DEFAULT_ENGINE}（内置，开箱即用）。`,
     '  审计强制直连（输出 PROXY: direct (forced)）；代理环境视为未覆盖。',
@@ -61,12 +89,12 @@ function usage() {
   ].join('\n')
 }
 
-/** @returns {{ engineId: string, dataDir: string | null, help: boolean }} */
-function parseArgs(argv) {
+function parseArgs(argv: string[]): ParsedArgs {
   let engineId = DEFAULT_ENGINE
-  let dataDir = null
+  let dataDir: string | null = null
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
+    if (arg === undefined) continue
     if (arg === '--help' || arg === '-h') return { engineId, dataDir, help: true }
     if (arg === '--engine' || arg === '--data-dir') {
       const value = argv[i + 1]
@@ -83,31 +111,31 @@ function parseArgs(argv) {
 }
 
 /** 最小宿主替身：只声明 `apply` 实际用到的成员；不启动真宿主、不装任何插件。 */
-function createHost() {
-  const disposers = []
+function createHost(): Host {
+  const disposers: (() => void)[] = []
   /** 宿主替身的 error / warn 留痕：初始化失败常常只表现为「迟迟等不到路由」，失败退出前
    *  把这些行打印出来，别让 30s 的等待成为唯一读数。 */
-  const logs = []
-  const collect = (level) => (...args) => {
+  const logs: HostLog[] = []
+  const collect = (level: HostLog['level']) => (...args: unknown[]): void => {
     logs.push({ level, text: args.map(argText).join(' ') })
   }
-  let registered = null
-  let resolveReady = null
-  const ready = new Promise((resolve) => { resolveReady = resolve })
-  const ctx = {
+  let registered: RouteHandler | null = null
+  let resolveReady: (() => void) | null = null
+  const ready = new Promise<void>((resolve) => { resolveReady = resolve })
+  const ctx: Record<string, unknown> = {
     logger: () => ({ info: () => undefined, warn: collect('warn'), error: collect('error') }),
-    effect: (fn) => {
+    effect: (fn: () => unknown) => {
       const dispose = fn()
-      if (typeof dispose === 'function') disposers.push(dispose)
+      if (typeof dispose === 'function') disposers.push(dispose as () => void)
       return () => undefined
     },
     on: () => () => false,
     get: () => undefined,
     webServer: {
-      register: (route) => {
+      register: (route: { path?: unknown; handler?: unknown }) => {
         if (typeof route.handler !== 'function') throw new Error('webServer.register 没拿到 handler')
         if (route.path !== API_PREFIX) throw new Error(`意外的路由前缀：${String(route.path)}`)
-        registered = route.handler
+        registered = route.handler as RouteHandler
         if (resolveReady !== null) resolveReady()
         return () => undefined
       },
@@ -128,16 +156,17 @@ function createHost() {
   }
 }
 
-async function waitForRoute(host) {
+async function waitForRoute(host: Host): Promise<RouteHandler> {
   const deadline = Date.now() + READY_TIMEOUT_MS
-  while (host.routeHandler() === null) {
+  for (;;) {
+    const registered = host.routeHandler()
+    if (registered !== null) return registered
     if (Date.now() > deadline) throw new Error(`等待 ${API_PREFIX} 路由注册超时（${READY_TIMEOUT_MS}ms）`)
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
-  return host.routeHandler()
 }
 
-function startServer(handler) {
+function startServer(handler: RouteHandler): Promise<{ server: http.Server; base: string }> {
   const server = http.createServer((req, res) => {
     // handler 内部已 writeError 兜底；这里的 catch 只防止 Promise 悬空
     void handler(req, res).catch(() => undefined)
@@ -155,16 +184,22 @@ function startServer(handler) {
   })
 }
 
-function closeServer(server) {
+function closeServer(server: http.Server): Promise<void> {
   return new Promise((resolve) => { server.close(() => resolve()) })
 }
 
-function clip(text) {
+function clip(text: string): string {
   return text.length <= ERROR_PRINT_MAX ? text : `${text.slice(0, ERROR_PRINT_MAX)}…`
 }
 
+/** 从任意 JSON 读数里取一格；形状认不出就回 undefined，交给调用点的类型判据。 */
+function pick(source: unknown, key: string): unknown {
+  if (typeof source !== 'object' || source === null) return undefined
+  return (source as Record<string, unknown>)[key]
+}
+
 /** 日志实参 → 一行文本：宿主日志可能带 Error 或任意对象，直接拼字符串会只剩 `[object Object]`。 */
-function argText(value) {
+function argText(value: unknown): string {
   if (typeof value === 'string') return value
   if (value instanceof Error) return value.stack ?? value.message
   try {
@@ -175,12 +210,11 @@ function argText(value) {
 }
 
 /** 宿主替身收集到的 error / warn：只在失败退出前打印，成功路径不把宿主留痕混进审计读数。 */
-function printHostLogs(logs) {
+function printHostLogs(logs: HostLog[]): void {
   for (const line of logs) console.log(`HOST ${line.level.toUpperCase()}: ${clip(line.text)}`)
 }
 
-/** @returns {Promise<{ status: number, body: string }>} */
-async function postJson(url, payload) {
+async function postJson(url: string, payload: unknown): Promise<{ status: number; body: string }> {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -191,7 +225,7 @@ async function postJson(url, payload) {
 }
 
 /** 读音频：状态、content-type 与字节数；内容不打印。 */
-async function readAudio(url) {
+async function readAudio(url: string): Promise<{ status: number; contentType: string | null; bytes: Buffer }> {
   const res = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
   const bytes = Buffer.from(await res.arrayBuffer())
   return { status: res.status, contentType: res.headers.get('content-type'), bytes }
@@ -201,29 +235,26 @@ async function readAudio(url) {
  *  `application/octet-stream` 回（`src/services/tts/tts-request.ts` 的 assertAudioContentType——
  *  缺席不是「声明不符」，读成中性二进制类型），那是合法音频产物，不能当不可用。
  *  于是判据是「audio/* 或 application/octet-stream」，字节非零另判。 */
-function isAudioContentType(contentType) {
+function isAudioContentType(contentType: string | null): boolean {
   if (typeof contentType !== 'string') return false
   const mediaType = contentType.split(';', 1)[0]?.trim().toLowerCase() ?? ''
   return mediaType.startsWith('audio/') || mediaType === 'application/octet-stream'
 }
 
-function errorOf(body) {
+function errorOf(body: string): { code: string; message: string } | null {
   try {
-    const parsed = JSON.parse(body)
-    const error = parsed?.error
-    if (error !== null && typeof error === 'object' && typeof error.code === 'string') {
-      return { code: error.code, message: typeof error.message === 'string' ? error.message : '' }
+    const parsed: unknown = JSON.parse(body)
+    const error = pick(parsed, 'error')
+    const code = pick(error, 'code')
+    if (typeof code === 'string') {
+      const message = pick(error, 'message')
+      return { code, message: typeof message === 'string' ? message : '' }
     }
   } catch { /* 非 JSON 响应原样进结论 */ }
   return null
 }
 
-/**
- * @param {ReturnType<typeof createHost>} host
- * @param {string} engineId
- * @param {string} dataDir
- */
-async function audit(host, engineId, dataDir) {
+async function audit(host: Host, engineId: string, dataDir: string): Promise<number> {
   if (!existsSync(LIB_ENTRY)) {
     console.log(`UNTESTED: 缺少构建产物 ${path.relative(ROOT, LIB_ENTRY)}；先跑 pnpm build`)
     return 2
@@ -239,7 +270,7 @@ async function audit(host, engineId, dataDir) {
 
   try {
     // Windows 的绝对路径不能直接交给 ESM loader（会被读成 `d:` 协议）；先转 file URL。
-    const plugin = await import(pathToFileURL(LIB_ENTRY).href)
+    const plugin = (await import(pathToFileURL(LIB_ENTRY).href)) as PluginModule
     if (typeof plugin.apply !== 'function') throw new Error('lib/index.js 没有导出 apply——构建产物形状变了')
     plugin.apply(host.ctx, {
       dataDir,
@@ -274,25 +305,25 @@ async function audit(host, engineId, dataDir) {
         console.log(`UNUSABLE: ${reason}`)
         return 1
       }
-      let receipt
+      let receipt: unknown
       try {
         receipt = JSON.parse(synth.body)
       } catch {
         console.log(`UNUSABLE: 合成回执不是 JSON（HTTP ${synth.status}）`)
         return 1
       }
-      if (receipt?.ok !== true) {
+      if (pick(receipt, 'ok') !== true) {
         console.log('UNUSABLE: 合成回执不是成功信封（缺 ok: true）')
         return 1
       }
-      const key = receipt?.value?.key
+      const key = pick(pick(receipt, 'value'), 'key')
       if (typeof key !== 'string' || key === '') {
         console.log('UNUSABLE: 合成回执缺音频键')
         return 1
       }
       // 回执里那一格「播放端还要补的倍率」也读出来：真链路脚本的职责就是把协议面念一遍，
       // 不在这里报，补速这条新契约就只有单测覆盖、没有一次真字节的声音
-      const playbackRate = receipt?.value?.playbackRate
+      const playbackRate = pick(pick(receipt, 'value'), 'playbackRate')
       if (typeof playbackRate !== 'number' || !Number.isFinite(playbackRate) || playbackRate <= 0) {
         console.log('UNUSABLE: 合成回执缺播放补速（playbackRate）')
         return 1
@@ -325,8 +356,8 @@ async function audit(host, engineId, dataDir) {
   }
 }
 
-async function main() {
-  let args
+async function main(): Promise<number> {
+  let args: ParsedArgs
   try {
     args = parseArgs(process.argv.slice(2))
   } catch (error) {
@@ -356,7 +387,7 @@ async function main() {
   // 临时数据根的创建与回收都归 main：审计的三条提前返回（缺构建产物 / 直出型 / 宿主服务）
   // 发生在它之后也不会漏目录。宿主替身的留痕只在失败退出前打印——成功路径的读数仍是那几行。
   const host = createHost()
-  let code
+  let code: number
   try {
     code = await audit(host, args.engineId, dataDir)
   } finally {
