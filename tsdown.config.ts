@@ -47,7 +47,6 @@ export default defineConfig([
     entry: { client: 'src/client/index.tsx' },
     outDir: 'lib',
     format: ['cjs'],
-    platform: 'browser',
     // target 必须显式写否则认错运行时：这份产物由宿主在浏览器侧加载，不是 Node 包。省掉它
     // tsdown 会拿 package.json 的 engines.node 推出 Node 运行时，于是按「给现代 Node 发 CJS」
     // 的判据套上来，打一条「建议改用 ESM」的假阳性 WARN——CJS 恰恰是 ./client
@@ -78,6 +77,12 @@ export default defineConfig([
     },
     // CJS 输出会让部分传递依赖解析到它们的 Node 入口——浏览器条件导出必须权威
     inputOptions: {
+      // 平台只能写在这里，不能写顶层的 `platform`：`format: 'cjs'` 时 tsdown 在合并
+      // `inputOptions` **之前**就把平台钉成 node，顶层那份到不了 rolldown，还会换来一条
+      // 「`platform: 'browser'` 被忽略」的 WARN。写在 `inputOptions` 里既是真生效的平台，
+      // 也让 shims 插件按非 node 分支给 CJS 补 `import.meta.url/filename/dirname` 的三条
+      // define（现状无人引用，产物字节不变）。
+      platform: 'browser',
       resolve: { conditionNames: ['browser', 'import', 'require', 'default'] },
     },
     // （noExternal 双保险不需要——deps.alwaysBundle 已是全量 inline 语义，noExternal 与之互斥，
