@@ -7,4 +7,13 @@ minimumReleaseAgeExclude:
   - '@deepseek-ai/cordis@4.1.0'
   - '@deepseek-ai/cosmokit@1.9.0'
   - '@deepseek-ai/schemastery@3.19.0'
-  - dsh-xiaomi-tts@5.5.0
+
+# 传递依赖里的 undici / ws 收敛到修好 advisory 的那一版：
+#   · undici：dsh-xiaomi-tts（dev-only，只借契约类型）自带 7.30.0，cheerio 的 ^7.19 也落在 7.x，
+#     都落在 <7.30.1 的 advisory 区间里；
+#   · ws：dsh-xiaomi-tts 自带 8.21.3，落在 <8.23.0 的 advisory 区间里。
+# 这条只改解析、不改任何包声明的意图：8.x 的 undici（jsdom 31 带一份，dev-only）不与 7.x 合并。
+# 根 `dependencies.undici` 升级时记得同步这里的值。
+overrides:
+  'undici@>=7.0.0 <8.0.0': 7.30.5
+  'ws@>=8.0.0 <8.23.0': 8.23.0
