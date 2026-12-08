@@ -2,6 +2,15 @@
 
 每个已发布版本的用户可见变化与升级注意。发版流程与边界住 `CONTRIBUTING.md` 与 `docs/development.md`；逐提交明细留 git。未发布改动不预写。
 
+## 0.15.2 — 2026-12-08
+
+- 修复：真书正文里的表格不再错位。按源码原样渲染时，`<table>` 与 `tr` 下的缩进空白会把一段连续的裸 `tr` 切成多个 `tbody`，空白文本还直挂 `table` 下（React 开发期报 `validateDOMNesting`）。现在渲染期把裸 `tr` 收进一层隐含 `tbody`、连续行同组，行上下文（`table` / `thead` / `tbody` / `tfoot` / `tr`）里的纯空白文本先滤掉，显式行组不再被多包一层；非空白的裸文本仍按非法结构如实报，不替它搬家。
+- 修复：摸鱼模式的 Esc 双击判据不再把「没有上一次按键」的哨兵写成 `0`——`0` 是合法的单调时钟读数，撞上时流式中的第一次 Esc 会被算成双击的第二次、直接停掉跟读；哨兵改 `-Infinity`。
+- 变更（依赖）：`undici` 7.29.1 → 7.30.5（此前落在 advisory 区间），`image-size` 2.0.4 → 2.3.0、`dom-serializer` 3.0.0 → 3.2.0、可选 `playwright-core` 1.65.2 同批上移；`pnpm-workspace.yaml` 新增 `undici` / `ws` 覆盖，把 `dsh-xiaomi-tts` 一类 dev-only 依赖自带的旧版收敛到修好 advisory 的版本。`dom-serializer` 3.2 声明依赖 domhandler 6 而 cheerio 给 5，取值处补一次声明面类型转换——运行时按 `node.type` 字符串分派、不认 `instanceof`，行为不变。
+- 内部：测试面适配 vitest 5 / jsdom 31 / eslint 10（`toThrow` 取代 `toThrowError`、`MockInstance` 显式取类型、transform 序列化去空白后比较）；浏览器验收台改用 esbuild 现打 React IIFE（React 19 不再发布 UMD 包）。客户端 bundle 的 `platform: 'browser'` 从顶层搬进 `inputOptions`——`format: 'cjs'` 时 tsdown 在合并 `inputOptions` 之前就把平台钉成 node，顶层那份到不了 rolldown、还换来一条「`platform` 被忽略」的 WARN；产物字节不变。
+
+**升级注意**：无新增配置键、无数据迁移；六个 `dshnovel_` 工具与 `/novel-api` 的值形状不变。依赖上移只影响插件自带的取页（`undici`）、图片尺寸探测（`image-size`）与可选的真浏览器探测（`playwright-core`），不改配置与落盘格式。
+
 ## 0.15.1 — 2026-12-08
 
 - 新增：演员表一键切换性别。只有规则推断时首击写「与推断相反」的方向（看到女想改男，不必先过中性），已有显式覆盖按 男 → 女 → 未知 循环；覆盖按实体键铸稳定 id，反复切换只留一行，纠错记录里可逐条撤销。同批把演员表收紧凑：纠错记录与未确认角色默认折叠、改派快选 4→3、别名与年龄压成紧凑读数。
