@@ -336,6 +336,14 @@ describe('MoyuStage', () => {
     expect(seq.press(3_200, true)).toBe(true)
     seq.reset()
     expect(seq.press(3_300, true)).toBe(false)
+    // 时钟起点就是 0 / 靠近 0（假定时器、页面刚加载）时，第一次按键不得被当成双击的第二次：
+    // 哨兵是 -Infinity 而不是 0，`0` 是合法的单调读数值。
+    const zero = new EscStopSequence()
+    expect(zero.press(0, true)).toBe(false)
+    expect(zero.press(120, true)).toBe(true)
+    const nearZero = new EscStopSequence()
+    expect(nearZero.press(0.5, true)).toBe(false)
+    expect(nearZero.press(600, true)).toBe(false)
   })
 
   it('被会话窗口裁掉的章不再挂在正文流里，但它的投影仍供章节树「章名+正文」搜索使用', () => {
@@ -511,6 +519,9 @@ describe('MoyuStage', () => {
   })
 
   it('流式中双击 Esc 在同一键盘层仲裁里补完，第一次不卸载舞台', () => {
+    // vitest 5 起默认档把 `performance.now()` 也接到假时钟上（起点 0）。`EscStopSequence` 曾拿 0
+    // 当「没有上一次」的哨兵，于是这一次按键被算成双击的第二次——哨兵已改成 -Infinity，这里就用
+    // 默认档跑，让「假时钟起点 0」这件事留在覆盖里。
     vi.useFakeTimers()
     const view = setup({
       prefs: { moyuReveal: 'stream' },

@@ -282,11 +282,13 @@ export function escLayerOf(state: MoyuEscState): MoyuEscAction {
 
 /** 两次独立 Esc 的 500ms 窗口（宿主 stopSequenceMs 缺省）；只在流式中命中。 */
 export class EscStopSequence {
-  private deadline = 0
+  /** 「没有上一次按键」用 -Infinity 表示，不用 0：`0` 是一个合法的单调时钟读数（假定时器、
+   *  performance.now 起点），拿它当哨兵会让那一次按键被算成双击的第二次。 */
+  private deadline = Number.NEGATIVE_INFINITY
 
   press(now: number, streaming: boolean): boolean {
     if (!streaming) {
-      this.deadline = 0
+      this.deadline = Number.NEGATIVE_INFINITY
       return false
     }
     const hit = now <= this.deadline
@@ -295,7 +297,7 @@ export class EscStopSequence {
   }
 
   reset(): void {
-    this.deadline = 0
+    this.deadline = Number.NEGATIVE_INFINITY
   }
 }
 
