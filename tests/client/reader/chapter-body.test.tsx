@@ -161,7 +161,7 @@ describe('图文面（kind:rich）：白名单 React 映射', () => {
       <ChapterBody
         content={doc([
           element('tb1', 'table', [
-            // 行组按真实书源结构给（EPUB 常见 thead+tbody）：组件只映射 wire 的树，不自己补行组
+            // 已带行组的结构原样映射（组件只补**裸** tr 那一层隐含行组，见下一条用例）
             element('thd', 'thead', [
               element('tr1', 'tr', [
                 element('th1', 'th', [text('头')], { rowSpan: 2, colSpan: 3 }),
@@ -185,6 +185,85 @@ describe('图文面（kind:rich）：白名单 React 映射', () => {
     expect(p?.getAttribute('colspan')).toBeNull()
     // 宽表滚动的结构前提（滚动行为本身归样式层，实测归 `tests/browser/` 那条浏览器门）
     expect(container.querySelector('.novel-table-wrap > table')).not.toBeNull()
+  })
+
+  it('裸 tr 没有行组时补一层隐含 tbody：与浏览器解析出的树一致，React 不再报非法嵌套', () => {
+    // 书源/EPUB 里 `<table><tr>…` 很常见（浏览器解析时会自动补 tbody）。照源码原样渲染会让
+    // 「渲染出的树」与「浏览器解析出的树」分叉——React 19 直接把 `<tr> 不能是 <table> 的子节点`
+    // 记成 error。这里补同一层；已显式给了 thead/tbody 的结构不动。
+    const { container } = render(
+      <ChapterBody
+        content={doc([
+          element('tb2', 'table', [
+            element('tr1', 'tr', [element('td1', 'td', [text('甲')])]),
+            element('tr2', 'tr', [element('td2', 'td', [text('乙')])]),
+          ]),
+        ])}
+        bookKey={bookKey}
+        onNavigate={() => {}}
+      />,
+    )
+    const table = container.querySelector('table')
+    expect(table).not.toBeNull()
+    const kids = [...(table?.children ?? [])].map((el) => el.tagName)
+    expect(kids, '连续裸 tr 归同一个隐含 tbody').toEqual(['TBODY'])
+    expect([...(table?.querySelectorAll('tbody > tr') ?? [])].length).toBe(2)
+    expect(table?.querySelector('table > tr'), 'table 下不再直接挂 tr').toBeNull()
+  })
+
+  it('缩进排版不拆行组：行间空白文本先被丢掉，一段连续裸 tr 仍是一个 tbody', () => {
+    // 真书（尤其 EPUB 的 XHTML）按行缩进，table 与 tr 下都挂着纯空白文本节点。它们不承载内容，
+    // 却会触发 React 的 `whitespace text nodes cannot be a child of <table>`；若不先去掉，一段
+    // 连续的裸 tr 还会被切成多个 tbody——与浏览器「按段归一个 tbody」的做法相反。
+    const ws = '\n      '
+    const { container } = render(
+      <ChapterBody
+        content={doc([
+          element('tb3', 'table', [
+            text(ws),
+            element('tr1', 'tr', [text(ws), element('td1', 'td', [text('甲')]), text(ws)]),
+            text(ws),
+            element('tr2', 'tr', [text(ws), element('td2', 'td', [text('乙')]), text(ws)]),
+            text(ws),
+          ]),
+        ])}
+        bookKey={bookKey}
+        onNavigate={() => {}}
+      />,
+    )
+    const table = must(container.querySelector('table'), 'table')
+    expect([...table.childNodes].map((n) => (n.nodeType === 3 ? '#text' : (n as Element).tagName)), '空白不再挂在 table 下')
+      .toEqual(['TBODY'])
+    expect(table.querySelectorAll('tbody > tr').length, '两个裸 tr 同组').toBe(2)
+    expect(table.textContent).toBe('甲乙')
+  })
+
+  it('显式行组与裸 tr 混排：行组原样保留、裸 tr 分段补组、顺序不换', () => {
+    const ws = '\n    '
+    const { container } = render(
+      <ChapterBody
+        content={doc([
+          element('tb4', 'table', [
+            element('hd', 'thead', [text(ws), element('hr', 'tr', [element('th1', 'th', [text('头')])]), text(ws)]),
+            element('r1', 'tr', [element('d1', 'td', [text('一')])]),
+            element('r2', 'tr', [element('d2', 'td', [text('二')])]),
+            element('bd', 'tbody', [text(ws), element('r3', 'tr', [element('d3', 'td', [text('三')])]), text(ws)]),
+            element('ft', 'tfoot', [text(ws), element('r4', 'tr', [element('d4', 'td', [text('尾')])]), text(ws)]),
+          ]),
+        ])}
+        bookKey={bookKey}
+        onNavigate={() => {}}
+      />,
+    )
+    const table = must(container.querySelector('table'), 'table')
+    const groups = [...table.children]
+    expect(groups.map((el) => el.tagName), '行组顺序与分段').toEqual(['THEAD', 'TBODY', 'TBODY', 'TFOOT'])
+    expect(must(groups[1], '裸 tr 归出的 tbody').children.length, '连续裸 tr 同组').toBe(2)
+    expect(table.querySelector('thead > tr'), '显式行组不再被包一层').not.toBeNull()
+    expect(table.querySelector('tbody > tbody'), '不会重复包行组').toBeNull()
+    // 行组自己的缩进空白也先被丢掉（否则 React 报 whitespace text nodes cannot be a child of <tbody>）
+    expect([...must(groups[0], 'thead').childNodes].map((n) => (n.nodeType === 3 ? '#text' : (n as Element).tagName)))
+      .toEqual(['TR'])
   })
 
   it('br / hr 各有对应元素', () => {
@@ -526,4 +605,3 @@ describe('源码守卫（三个组件里最容易被绕过的那条路）', () =
     expect(src, '外部 id 不进选择器（查找走 data 属性遍历）').not.toContain('querySelector')
   })
 })
-

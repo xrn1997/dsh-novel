@@ -94,6 +94,42 @@ function renderNode(node: ContentNode, index: number, ctx: Ctx): ReactNode {
   }
 }
 
+/** 表格行上下文：React 对 `table` / 行组 / `tr` 的 `#text` 子节点一律报 `validateDOMNesting`
+ *  （连纯空白也报），而真书的 HTML/XHTML 普遍按行缩进，`<table>\n  <tr>` 里就挂着这种文本节点。
+ *  空白不承载内容——在行上下文里直接丢掉，渲染结果不差一个像素。非空白的裸文本仍是非法结构，
+ *  这里不替它搬家（那是 HTML 的 foster parenting），交给 React 照实报。 */
+const ROW_CONTEXT: ReadonlySet<ContentTag> = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr'])
+
+/** 纯空白文本（缩进/换行）：在行上下文里只是排版噪声 */
+const isBlankText = (node: ContentNode): boolean => node.kind === 'text' && node.text.trim() === ''
+
+/** `<table>` 的子序列重排：HTML 规定 `tr` 只能住在 `thead` / `tbody` / `tfoot` 里，浏览器解析裸
+ *  `tr` 时会给它自动补一层 `tbody`。若照源码原样渲染，React 在开发期直接报错（`<tr>` 不能是
+ *  `<table>` 的子节点）——「渲染出的树」与「浏览器解析出的树」就此分叉。这里补同一层；连续的裸
+ *  `tr` 归一个 `tbody`，与浏览器按段分组的做法相同。入参已由调用方去掉纯空白文本（`ROW_CONTEXT`），
+ *  所以缩进不会把一段连续的 `tr` 拆成多个 `tbody`。 */
+function tableChildren(children: ContentNode[], ctx: Ctx): ReactNode[] {
+  const out: ReactNode[] = []
+  let run: ReactNode[] = []
+  let runStart = 0
+  const flush = (): void => {
+    if (run.length === 0) return
+    out.push(<tbody key={`tbody-${String(runStart)}`}>{run}</tbody>)
+    run = []
+  }
+  for (const [i, child] of children.entries()) {
+    if (child.kind === 'element' && child.tag === 'tr') {
+      if (run.length === 0) runStart = i
+      run.push(renderNode(child, i, ctx))
+      continue
+    }
+    flush()
+    out.push(renderNode(child, i, ctx))
+  }
+  flush()
+  return out
+}
+
 /** 白名单元素：只按种类带字段（rowSpan/colSpan 只对单元格、start 只对 ol、value 只对 li）——
  *  客户端不发明属性。 */
 function ElementNode({ node, ctx }: {
@@ -111,7 +147,12 @@ function ElementNode({ node, ctx }: {
   // 段号只给**起行**的块元素（判据在共享行清单里）；降级成 span 的块不再是块，不带段号
   const paragraph = downgrade ? undefined : ctx.pids.get(node.id)
   const live = paragraph !== undefined && ctx.liveNode !== null && node.id === ctx.liveNode
-  const children = node.children.map((child, i) => renderNode(child, i, ctx))
+  // 行上下文先去纯空白文本：它既会触发 React 的非法嵌套告警，也会把一段连续的裸 tr 拆成多个 tbody
+  // （见 tableChildren）。`<table>` 再按 HTML 的解析规矩把裸 `tr` 收进一层 `<tbody>`。
+  const kids = !downgrade && ROW_CONTEXT.has(node.tag) ? node.children.filter((c) => !isBlankText(c)) : node.children
+  const children = !downgrade && node.tag === 'table'
+    ? tableChildren(kids, ctx)
+    : kids.map((child, i) => renderNode(child, i, ctx))
   const tag = downgrade ? 'span' : known
   const cell = !downgrade && (node.tag === 'td' || node.tag === 'th')
   const attrs: {
