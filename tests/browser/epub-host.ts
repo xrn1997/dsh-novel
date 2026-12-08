@@ -4,7 +4,8 @@
  * ① 真 `ReadingService` + 真 `createApiHandler` 挂在 127.0.0.1 随机端口——`/novel-api` 全过真路由，
  *    「导入链被绕开」的假绿在结构上不可能；
  * ② 页面侧 `lib/client.js` 是**构建产物**：缺即报错，比 `src/**` 旧也报错（陈旧产物的绿最难发现）；
- *    React 取本仓依赖的 UMD 构建，壳是仓内跟踪的 `shell.html`（最小宿主替身）；
+ *    React 由 esbuild 从依赖现打成同一份 IIFE（`buildVendor`），壳是仓内跟踪的 `shell.html`
+ *    （最小宿主替身）；
  * ③ 可控故障注入（**挂起**：释放后走真路由或以指定状态码收尾；**有界延迟**），量「图片未到时的位置」
  *    「章节在途时切走」这类只有真时序才存在的现场；
  * ④ 请求记录（含 PUT 进度体原文）：「导航事件即落盘」「删后 404」用的都是真流量。
@@ -19,7 +20,6 @@ import { existsSync } from 'node:fs'
 import http from 'node:http'
 import { PassThrough } from 'node:stream'
 import path from 'node:path'
-import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import type { AddressInfo } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -231,9 +231,11 @@ export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch 
     throw new Error(
       `浏览器验收台缺件：${missing.join('、')}\n`
       + `  · lib/ 是构建产物且不入库——先跑 pnpm build（test:pack 亦会构建）；\n`
-      + '  · React 的 UMD 构建随 peerDependencies 的 react / react-dom 一起来，装齐依赖即可。',
+      + '  · 壳要的 React 由 esbuild 从依赖现打（react / react-dom / esbuild 是 devDependency，装齐即可），不是 UMD 文件。',
     )
   }
+  // 打完缺件再看 React：lib/ 不在时先报那条更常见的错，别先花 1.2 MB 打包
+  const vendor = await buildVendor()
 
   const dataDir = await makeTempDir('novel-browser-')
   const outbound = { refused: [] as string[], served: [] as string[] }
@@ -271,6 +273,12 @@ export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch 
     if (asset !== undefined) {
       res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' })
       res.end(await fs.readFile(asset))
+      return
+    }
+    const vendored = vendor[url.pathname]
+    if (vendored !== undefined) {
+      res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'no-store' })
+      res.end(vendored)
       return
     }
     if (!url.pathname.startsWith('/novel-api')) {
@@ -357,20 +365,57 @@ export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch 
   }
 }
 
-/** 壳要用到的三份本仓资产（缺一份就**红**：lib/client.js 是构建产物、React 是依赖） */
+/** 壳要从**文件**端取的资产（缺一份就**红**：lib/client.js 是构建产物）。 */
 function resolveAssets(missing: string[]): Record<string, string> {
-  const req = createRequire(path.join(REPO, 'package.json'))
-  const umdOf = (pkg: string, file: string): string => path.join(path.dirname(req.resolve(pkg)), 'umd', file)
   const out: Record<string, string> = {
     '/client.js': path.join(REPO, 'lib', 'client.js'),
-    '/vendor/react.js': umdOf('react', 'react.development.js'),
-    '/vendor/react-dom.js': umdOf('react-dom', 'react-dom.development.js'),
   }
   for (const [url, file] of Object.entries(out)) {
     // 存在性检查放在起台时（beforeAll），缺件立刻炸——等页面 404 后白屏，读数会指错方向
     if (!existsSync(file)) missing.push(`${file}（${url}）`)
   }
   return out
+}
+
+/**
+ * 壳要用的两份浏览器版 React（`window.React` / `window.ReactDOM`）。
+ *
+ * 为什么不是 UMD：React 19 起**不再发布 UMD 构建**（`react/umd/*` 整目录消失，连 `react-dom` 一起），
+ * 早先直接读那两个文件的写法会让整个验收台在起台时抛「缺件」，所有浏览器门全黑。这里改用 esbuild
+ * 把包自己的 CJS 入口打成浏览器 IIFE：壳拿到的仍是同版本的 React 值，只是打包方式换成标准工具，
+ * 不再依赖一个上游已删掉的产物形态。`NODE_ENV` 钉 development——几何/渲染门要的是可读告警。
+ *
+ * 打包一次、进程内复用：同一进程里重复起台不必重打 1.2 MB 的 react-dom。
+ */
+let vendorCache: Promise<Record<string, string>> | null = null
+function buildVendor(): Promise<Record<string, string>> {
+  vendorCache ??= (async (): Promise<Record<string, string>> => {
+    // 动态 import 是硬要求：esbuild 在**模块加载期**检查
+    // `new TextEncoder().encode('') instanceof Uint8Array`，而 jsdom 测试环境把 `Uint8Array` 换成了
+    // 自己的构造器，这条不变式判假、esbuild 直接拒绝启动。jsdom 环境的几何门在收集期就会 import
+    // 本模块，静态 import 会让它们加载即炸；因此起台（`startEpubHost`）只能待在 node 环境的门里
+    // （`tests/browser/epub-reader.test.ts`），几何门只借 `launchBrowser`。
+    const { build: esbuild } = await import('esbuild')
+    // 两份 React 必须**同一次打包**：分别打会给 react-dom 内联一份自己的 react，
+    // 于是页面里存在两个 React 实例，hooks 的 dispatcher 装在其中一份上、另一份读到时是 null
+    // （表现为 `Cannot read properties of null (reading 'useContext')`）。
+    const result = await esbuild({
+      stdin: {
+        contents: `import * as React from 'react'\n`
+          + `import * as ReactDOM from 'react-dom/client'\n`
+          + 'globalThis.React = React\nglobalThis.ReactDOM = ReactDOM\n',
+        resolveDir: REPO,
+        sourcefile: 'vendor-entry.js',
+      },
+      bundle: true, format: 'iife', platform: 'browser',
+      define: { 'process.env.NODE_ENV': '"development"' },
+      write: false, logLevel: 'silent',
+    })
+    const text = result.outputFiles[0]?.text
+    if (text === undefined) throw new Error('打包 React 没有得到产物（esbuild 返回空）')
+    return { '/vendor/react.js': text }
+  })()
+  return vendorCache
 }
 
 /**

@@ -33,8 +33,8 @@
 <body>
 <div id="host"><div id="mount"></div></div>
 
+<!-- React 与 ReactDOM 由验收台用 esbuild 打在同一份 IIFE 里（同实例，见 epub-host.ts 的 buildVendor） -->
 <script src="/vendor/react.js"></script>
-<script src="/vendor/react-dom.js"></script>
 <script>
   // 平台模块表的最小替身：bundle 里留给 `require` 的 specifier 全解答到本页的 React 全局。
   // jsx-runtime 用 createElement 手搓——但**必须把 children 展开成可变参数**（不能整包成

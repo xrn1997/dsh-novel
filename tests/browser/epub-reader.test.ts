@@ -24,11 +24,13 @@ import {
 const ENABLED = BROWSER_GATE_ENABLED
 
 /**
- * React **开发版**告警不算应用错误（development UMD 构建引入），但**不许当背景噪音吞掉**：本门按
- * 「现读清单」管——清单外每条即红。清单里这条对应 `tr` 直挂 `table` 下（无 tbody）的现实
- * （React 走 createElement 不补 tbody），第一个用例把它断言成事实。
+ * React **开发版**告警不算应用错误（development 构建引入），但**不许当背景噪音吞掉**：本门按
+ * 「现读清单」管——清单外每条即红。
+ *
+ * 清单当前为空：原先那条 `<tr>` 直挂 `table` 的 `validateDOMNesting` 告警已随渲染期补隐含
+ * `<tbody>` 一起撤下（`ChapterBody` 的 `tableChildren`），结构那半由第一个用例断言成事实。
  */
-const KNOWN_REACT_WARNINGS: RegExp[] = [/validateDOMNesting[\s\S]*<tr>[\s\S]*table/]
+const KNOWN_REACT_WARNINGS: RegExp[] = []
 
 /** 浏览器自己的网络报告（注入故障/删后 404 时会有一条）——不是应用错误，另算 */
 const NETWORK_REPORT = 'Failed to load resource'
@@ -275,9 +277,9 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
       expect(dom.bodyWidth, '正文列按 --novel-measure 收窄（默认 680px）').toBeGreaterThan(600)
       expect(dom.strong).toBe('粗')
       expect(dom.em).toBe('斜')
-      // 白名单把 tr 直接建在 table 下（React 的 createElement 不走 HTML 解析，浏览器不会补 tbody）：
-      // DOM 就此非法一步（渲染仍对），React 开发版提示一次——这就是清单里那条告警的来源，如实记下来
-      expect(dom.rows.map((r) => r.parent), 'table > tr（无 tbody）是本仓现状').toEqual(['TABLE', 'TABLE'])
+      // 裸 `tr` 在渲染期收进隐含 `<tbody>`：与浏览器解析同一份 HTML 得到的树一致，React 不再报
+      // 「`<tr>` 不能是 `<table>` 的子节点」，两棵树不再分叉。
+      expect(dom.rows.map((r) => r.parent), 'table > tbody > tr（渲染期补隐含 tbody）').toEqual(['TBODY', 'TBODY'])
       const headRow = pick(dom.rows, 0)
       expect(headRow.cells.map((c) => `${c.tag}:${c.text}`)).toEqual(['TH:竖跨', 'TD:横跨'])
       expect(pick(headRow.cells, 0).rowSpan).toBe(2)

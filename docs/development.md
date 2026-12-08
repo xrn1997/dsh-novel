@@ -216,4 +216,6 @@ npm 与 GitHub Release 是两条渠道，靠同一个 tag 对齐；发版后核�
 - **`tests/replay/report.md` 是跑门产物**：`pnpm test:compat` 每次覆盖写，已 gitignore；分母是 fixture，**不是站点可用率**。
 - **冒烟启动宿主时日志里那行带 token 的 URL 是活的凭据**：别留在日志或会话输出里，测完删文件。
 - **缺前端测试依赖会假红**：`jsdom` / `@testing-library/react` 没装全时前端测试报 `Cannot find module`；先 `pnpm install`。
+- **测试环境的 Node 下限比插件高**：`jsdom@31`（devDependency）的 engines 不含 23.x / 25.x，而本仓 `package.json` 的 `engines.node` 仍是插件口径的 `>=24`（精确区间以 `node_modules/jsdom/package.json` 为准）。两者不合并——插件跑在 `>=24` 的宿主上，但**在这个仓里跑 `pnpm test` 要走 24 线 ≥24.15、22 线 ≥22.22.2 或 26+**。为一条 devDependency 把 `engines` 抬高等于拿插件用户的安装面换开发便利，故只在这里记。
+- **浏览器门的 React 由 esbuild 现打，不是 UMD**：验收台用 `esbuild` 打一份 React IIFE（机制与理由见 `tests/browser/epub-host.ts` 的 `buildVendor`），因此 `esbuild` 是跑 `DSH_BROWSER_GATE` 的必要 devDependency，且验收台只能在 **node 环境**的门里起台（`tests/browser/epub-reader.test.ts`）；几何门只借 `launchBrowser`，不碰打包。
 - **`.qoder/repowiki` 是生成的知识库快照**：整棵只在本机、不进版本控制，不是事实源（`docs/AGENTS.md`）。
