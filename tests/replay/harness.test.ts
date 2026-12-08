@@ -76,6 +76,6 @@ describe('compat harness（离线自测）', () => {
   it('makeReplayFetch 未命中 URL 的确定性报错（补 capture 的指引）', async () => {
     const c = onlyCase(loadCases(await makeCaseDir()))
     const f = makeReplayFetch(c)
-    await expect(f('https://unknown.example/x')).rejects.toThrowError(/fixture 缺失/)
+    await expect(f('https://unknown.example/x')).rejects.toThrow(/fixture 缺失/)
   })
 })

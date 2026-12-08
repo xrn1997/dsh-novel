@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MockInstance } from 'vitest'
 import { ApiClientError } from '../../../src/client/app/api.js'
 import { CopyProvider, enTranslate } from '../../../src/client/copy/index.js'
 import { loadPanelShelf, panelShelf } from '../../../src/client/shelf/panel-shelf.js'
@@ -579,7 +580,7 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
 describe('ReaderView 图文接线（目录树 / 正文内链返回 / 注释面板 / 排版复位）', () => {
   /** jsdom 的 window.scrollTo 是「未实现」桩（调用即往 stderr 灌一行 error）。
    *  本组的落位断言（排版复位）正是看它收到什么，所以直接换成确定性假实现——顺带保持输出干净。 */
-  let scrollTo: ReturnType<typeof vi.spyOn>
+  let scrollTo: MockInstance<typeof window.scrollTo>
   beforeEach(() => { scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined) })
   afterEach(() => { scrollTo.mockRestore() })
 
@@ -589,7 +590,7 @@ describe('ReaderView 图文接线（目录树 / 正文内链返回 / 注释面�
    *  并在 finally 还原到这一条，所以这里存的是真 jsdom 的实现、在 afterEach 统一收回。 */
   /** 基线桩用 spy 装/卸：真实现读 `this`，脱离原型单独持有它既过不了 unbound-method，
    *  预绑定一份又会让还原后的 `el.getBoundingClientRect()` 丢掉接收者。 */
-  let rectSpy: ReturnType<typeof vi.spyOn>
+  let rectSpy: MockInstance<typeof Element.prototype.getBoundingClientRect>
   beforeEach(() => {
     rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element): DOMRect {
       const node = this.getAttribute('data-novel-node')

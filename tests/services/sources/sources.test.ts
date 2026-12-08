@@ -263,8 +263,8 @@ failRenameTo(path.join(dir, 'sources.json'))
   })
   it('replace：id 不存在抛错；result 不 ok 抛错（与 add 同口径）', async () => {
     const reg = await SourceRegistry.load(await tmp())
-    await expect(reg.edit((tx) => tx.replace('nope', normalizeSource(raw)))).rejects.toThrowError(/源不存在/)
-    await expect(reg.edit((tx) => tx.replace('nope', normalizeSource({ bad: 1 })))).rejects.toThrowError(/只收 ok/)
+    await expect(reg.edit((tx) => tx.replace('nope', normalizeSource(raw)))).rejects.toThrow(/源不存在/)
+    await expect(reg.edit((tx) => tx.replace('nope', normalizeSource({ bad: 1 })))).rejects.toThrow(/只收 ok/)
   })
   it('setEnabled：置位 + flush 重载一致；未知 id false', async () => {
     const dir = await tmp()

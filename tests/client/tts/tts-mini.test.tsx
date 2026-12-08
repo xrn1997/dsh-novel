@@ -736,14 +736,16 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
     miniBarStore.set({ cx: null, cy: 500, w: null, h: null, collapsed: false })
     const bar = await listening()
     // 缺省横向解析成右缘中心（视口宽减半宽），translate 把中心对到它：右缘仍贴视口右缘
-    expect(bar.style.transform, '中心定位的 X 位移不能省').toBe('translate(-50%,-50%)')
+    // jsdom 31 起 transform 按 CSS 规范序列化（`,` 后补空格），30 原样保留——两者语义相同，
+    // 所以这里按「去掉空白后精确相等」比，判据仍是「中心定位的 X 位移不能省」。
+    expect(bar.style.transform.replace(/\s+/g, ''), '中心定位的 X 位移不能省').toBe('translate(-50%,-50%)')
     expect(bar.style.left).toBe(`${window.innerWidth - DEFAULT_MINI_BAR_SIZE.width / 2}px`)
     expect(bar.style.top).toBe('500px')
   })
 
   it('缺省落位由布局读数给全：行内 style 右缘居中，样式层不再定义定位', async () => {
     const bar = await listening()
-    expect(bar.style.transform).toBe('translate(-50%,-50%)')
+    expect(bar.style.transform.replace(/\s+/g, '')).toBe('translate(-50%,-50%)')
     expect(bar.style.left).toBe(`${window.innerWidth - DEFAULT_MINI_BAR_SIZE.width / 2}px`)
     expect(bar.style.top).toBe(`${window.innerHeight / 2}px`)
     // 缺省定位一旦回到 CSS，缺省轴判据就有了第二个家（读数与样式各写一份，换视口时必漂）

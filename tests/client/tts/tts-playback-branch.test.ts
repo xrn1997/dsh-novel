@@ -302,8 +302,11 @@ describe('分支组：按模式取分支 + 两条介质一起收口', () => {
     expect(group.branch('bytes')).toBeInstanceOf(BytesBranch)
     expect(group.branch('direct')).toBeInstanceOf(DirectBranch)
 
+    // 收窄走 instanceof 而不是 `as`：假装配错了要当场炸，而不是让后面的断言在错的分支上跑。
+    const bytesBranch = group.branch('bytes')
+    if (!(bytesBranch instanceof BytesBranch)) throw new Error('branch(bytes) 没给 BytesBranch')
     // 字节型起播会静音另一条分支（直出型分支的 pause → 介质 pause）
-    await (group.branch('bytes') as BytesBranch).start(
+    await bytesBranch.start(
       job(), handlers(), host(async () => ({ key: 'k1', playbackRate: 1 })),
     )
     expect(direct.pauses).toBe(1)

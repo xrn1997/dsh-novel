@@ -289,7 +289,7 @@ describe('TtsSynthesisError → HTTP（不泄漏堆栈）', () => {
     })
 
     client.abort()
-    await expect(res).rejects.toThrowError()
+    await expect(res).rejects.toThrow()
     const upstream = must(calls.find((c) => c.url === HANG_URL), '上游那一发')
     expect(upstream.init?.signal, '取消位要跟着出站请求下传').toBeInstanceOf(AbortSignal)
     // 服务端收到断连要跑一拍（'close' 是 socket 事件，不比客户端的 reject 早）

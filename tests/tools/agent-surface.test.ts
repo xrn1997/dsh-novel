@@ -17,7 +17,7 @@ import { must } from '../support/fixture.js'
  * 「按哪一代口径投递、什么时候重算、收口摘干净」。
  */
 
-const definitions = buildTools({} as ReadingService)
+const definitions = buildTools({} as unknown as ReadingService)
 const names = definitions.map((tool) => tool.name)
 
 /** 假注册表：逐工具记账、逐次 `set` 记账；`set` 只接受登记过的名字（与宿主同一条契约）。 */
@@ -328,7 +328,7 @@ type RegistryAgent = Parameters<AgentToolRegistry['set']>[0]
 describe('loadAgentToolRegistry：编译所依的真发布物', () => {
   it('从 dsh-tools/pipeline 取到 AgentToolRegistry，且 set / getAll 语义就是本仓依赖的那两条', async () => {
     const ctor = must(await loadAgentToolRegistry(), 'devDependency 的 dsh-tools 必须导出 AgentToolRegistry（/pipeline）')
-    const registry = new ctor() as AgentToolRegistry
+    const registry = new ctor() as unknown as AgentToolRegistry
     for (const tool of definitions) registry.register(tool)
     // 未定值：无 scope 的目录视图列全部（目录 / 限制可以点名），带 agent 的行一格都没有。
     expect(registry.getAll()).toHaveLength(definitions.length)

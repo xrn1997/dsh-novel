@@ -148,7 +148,7 @@ function fakeTools() {
   return { ctxLike, regs, disposed }
 }
 
-const service = {} as ReadingService
+const service = {} as unknown as ReadingService
 
 /** 一处可改的档位：热切用例直接改它再 `sync()`，判据下一次求值就换答案。 */
 function install(options: {

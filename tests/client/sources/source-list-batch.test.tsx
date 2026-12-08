@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { MockInstance } from 'vitest'
+import type { Mock, MockInstance } from 'vitest'
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { CopyProvider, enTranslate } from '../../../src/client/copy/index.js'
@@ -41,7 +41,7 @@ const runningProbe: JobState = {
 }
 
 /** 「重取源列表」出口 Mock：启停/删除成功后必须被调（验证的「催任务读面」不走 props） */
-let onChanged: ReturnType<typeof vi.fn>
+let onChanged: Mock<() => void>
 
 const view = (deps: FakeSettingsDeps, sources: SourcePublic[] = [S1, S2, S3], job: JobState | null = null): ReactNode =>
   <SourceList sources={sources} job={job} onChanged={onChanged} onProbe={() => {}} onImport={() => {}} deps={deps} />
@@ -61,7 +61,7 @@ function selbarButton(label: string): HTMLElement {
   return btn as HTMLElement
 }
 
-beforeEach(() => { resetSourceListUi(); onChanged = vi.fn() })
+beforeEach(() => { resetSourceListUi(); onChanged = vi.fn<() => void>() })
 afterEach(cleanup)
 
 describe('选中动作条：启用/停用/验证所选（写口载荷 + 成功重读对出口 + 失败上报）', () => {

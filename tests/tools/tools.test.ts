@@ -416,7 +416,7 @@ describe('agent 工具六件套', () => {
   it('registerTools：6 次注册 + disposer 聚合全触发', () => {
     const calls: string[] = []
     const ctxLike: ToolsCtxLike = { tools: { register: (t) => { calls.push(t.name); return () => calls.push(`off:${t.name}`) } } }
-    const off = registerTools(ctxLike, {} as ReadingService)
+    const off = registerTools(ctxLike, {} as unknown as ReadingService)
     expect(calls.filter((c) => !c.startsWith('off:'))).toHaveLength(6)
     off()
     expect(calls.filter((c) => c.startsWith('off:'))).toHaveLength(6)

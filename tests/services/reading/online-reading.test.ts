@@ -424,7 +424,7 @@ describe('OnlineReading', () => {
       },
     })
     await expect(rig.online.chapterText('i', BOOK, 0)).rejects
-      .toThrowError(/正文规则零命中.*ruleContent: @css:#content@textNodes.*落点 https:\/\/s\.com\/c\/1\.html/)
+      .toThrow(/正文规则零命中.*ruleContent: @css:#content@textNodes.*落点 https:\/\/s\.com\/c\/1\.html/)
     serveReal = true
     // 零命中没有把空正文写进缓存，也没有污染 —— 有正文的那一版页面在场后立刻抓到真内容
     expect(await rig.online.chapterText('i', BOOK, 0)).toBe('正文一\n第二段\n第三段\n尾段')

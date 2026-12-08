@@ -185,8 +185,12 @@ describe('epub3-rich：主序列计章、补充文档可打开但不计章', () 
       ] },
       { tag: 'p', start: null, value: null, rowSpan: null, colSpan: null, children: [
         '脚注',
+        // `link` 是期望值里的比较键（`shape()` 同名产出），不是 `String.prototype.link`：
+        // `toEqual<E>(expected: E)` 在这里推断出泛型上下文，新档 `no-deprecated` 把它认成了那个遗留 API。
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- 比较键 `link` ↔ 链接角色，不是 `String.prototype.link`
         { link: 'noteref', target: { kind: 'supplement', documentId: documentIdMatching(), anchorId: anchorMatching() }, children: ['1'] },
         '与跨章',
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- 同上：比较键 `link` ↔ 链接角色
         { link: 'normal', target: { kind: 'chapter', index: 1, anchorId: anchorMatching() }, children: ['丙'] },
       ] },
       { tag: 'div', start: null, value: null, rowSpan: null, colSpan: null, children: ['未知容器 ', '下划线', ' 保留子内容'] },

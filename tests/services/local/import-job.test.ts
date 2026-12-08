@@ -55,8 +55,8 @@ describe('SourceJobs 单任务槽', () => {
     const gate = new Promise<void>((r) => { release = r })
     const { jobs } = await mkJobs(async () => { await gate; return okProbe })
     jobs.startBatchProbe(['x'])                        // 探针挂起 → running 持续
-    expect(() => jobs.startImport([{ name: 'a', text: '{}' }])).toThrowError(JobRunningError)
-    expect(() => jobs.startBatchProbe(['y'])).toThrowError(JobRunningError)
+    expect(() => jobs.startImport([{ name: 'a', text: '{}' }])).toThrow(JobRunningError)
+    expect(() => jobs.startBatchProbe(['y'])).toThrow(JobRunningError)
     release()
     await waitDone(jobs)
     expect(jobs.startImport([{ name: 'a.json', text: JSON.stringify(raw('A', 'https://a.com')) }]).jobId).toBeTypeOf('string')

@@ -98,7 +98,7 @@ describe('fetchTextPage（抓取+解码+落地地址单点；超时归 fetcher�
   it('按次超时覆盖（原 fetchTimed 的二次竞速已消亡：超时/abort 只有 fetcher 一份）', async () => {
     const f = createFetcher({ fetchImpl: () => new Promise<Response>(() => { /* 永不返回 */ }) })
     await expect(fetchTextPage(f, 'https://slow.example/a', { headers: {}, timeoutMs: 20 }))
-      .rejects.toThrowError(/请求超时 20ms/)
+      .rejects.toThrow(/请求超时 20ms/)
   })
 })
 

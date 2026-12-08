@@ -386,7 +386,7 @@ describe('ReadingService', () => {
     await svc.getChapter(src.id, `${BASE}/book/1/`, 0)
     expect(contentFetches).toBe(before) // 缓存命中
 
-    await expect(svc.getChapter(src.id, `${BASE}/book/1/`, 99)).rejects.toThrowError(/目录中没有第 99 章/)
+    await expect(svc.getChapter(src.id, `${BASE}/book/1/`, 99)).rejects.toThrow(/目录中没有第 99 章/)
     // 类型化失败：越界与源不存在都是类型化错误——API 层按 instanceof 映射 404
     await expect(svc.getChapter(src.id, `${BASE}/book/1/`, 99)).rejects.toBeInstanceOf(ChapterNotFoundError)
     await expect(svc.getChapter('nope', `${BASE}/book/1/`, 0)).rejects.toBeInstanceOf(SourceNotFoundError)
@@ -816,7 +816,7 @@ describe('详情上下文 ruleDetailInit + tocUrl 模板插值', () => {
   it('ruleDetailInit 非空但零命中 → RuleEvalError 点名 ruleDetailInit（宁炸：不拿整页冒充上下文）', async () => {
     const { svc, registry } = await makeQq(JSON.stringify({ ret: 0, data: {} }))   // init 路径不存在
     const src = must(registry.list().find((s) => s.name === '正版源'), 'registry.list() 里 find 命中的那一项')
-    await expect(svc.getDetail(src.id, DETAIL_URL)).rejects.toThrowError(/ruleDetailInit/)
+    await expect(svc.getDetail(src.id, DETAIL_URL)).rejects.toThrow(/ruleDetailInit/)
   })
 
   it('存量数据兼容：detailContextOf(undefined) 按缺规则直通——老 sources.json 无 ruleDetailInit 键不炸', async () => {
@@ -887,7 +887,7 @@ describe('js 沙箱预算走配置出口（jsTimeoutMs）', () => {
     })
     const src = must(registry.list().find((s) => s.name === 'JS源'), 'registry.list() 里 find 命中的那一项')
     await expect(svc.getToc(src.id, 'https://js.example.com/book/1'))
-      .rejects.toThrowError(/脚本超时（>300ms）/)
+      .rejects.toThrow(/脚本超时（>300ms）/)
   })
 
   it('缺省预算放行多请求长耗时目录脚本（本用例的脚本跑过 2s 仍照常出目录）', async () => {

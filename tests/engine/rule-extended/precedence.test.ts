@@ -86,14 +86,14 @@ describe('extended 优先级：&& 紧于 ||、同 op 左结合展平', () => {
 
 describe('extended 拒收边界：%% 与链首位移前缀', () => {
   it('a%%b：%% 不进优先级表，任何位置都拒（纯 zip 走 compat）', () => {
-    expect(() => parseExtended('a%%b', 'rule', 'list')).toThrowError(/%%/)
-    expect(() => parseExtended('a||b%%c', 'rule', 'list')).toThrowError(/%%/)
-    expect(() => parseExtended('a&&b%%c', 'rule', 'list')).toThrowError(/%%/)
+    expect(() => parseExtended('a%%b', 'rule', 'list')).toThrow(/%%/)
+    expect(() => parseExtended('a||b%%c', 'rule', 'list')).toThrow(/%%/)
+    expect(() => parseExtended('a&&b%%c', 'rule', 'list')).toThrow(/%%/)
   })
 
   it('-a||b / +a&&b：链首位移前缀与组合符树不混（v1 子集，ADR-0157）', () => {
-    expect(() => parseExtended('-a||b', 'rule', 'list')).toThrowError(/-/)
-    expect(() => parseExtended('+a&&b', 'rule', 'list')).toThrowError(/\+/)
+    expect(() => parseExtended('-a||b', 'rule', 'list')).toThrow(/-/)
+    expect(() => parseExtended('+a&&b', 'rule', 'list')).toThrow(/\+/)
     // 没有组合符时前缀仍可用（片级反向不依赖树）
     expect(() => parseExtended('-a', 'rule', 'list')).not.toThrow()
   })
@@ -120,11 +120,11 @@ describe('extended 拒收边界：组合树里的空操作数（v1 子集，不�
   })
 
   it('||a：最左空操作数不可短路 → 编译期原样抛', () => {
-    expect(() => parseExtended('||a', 'rule', 'value')).toThrowError(UnsupportedRuleError)
+    expect(() => parseExtended('||a', 'rule', 'value')).toThrow(UnsupportedRuleError)
   })
 
   it('a&&：&& 无短路，右空操作数编译期原样抛', () => {
-    expect(() => parseExtended('a&&', 'rule', 'value')).toThrowError(UnsupportedRuleError)
+    expect(() => parseExtended('a&&', 'rule', 'value')).toThrow(UnsupportedRuleError)
   })
 
   it('片根的空链片（独立净化尾 / `##tail` 片）不在此列：空支仍保留作为种子', () => {
