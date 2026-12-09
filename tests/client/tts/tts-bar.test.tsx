@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { createElement } from 'react'
+import { shelfEntry } from '../../support/shelf-fixture.js'
 import { ROUTES, TTS_RATE } from '../../../src/shared/wire.js'
 import type {
   ChapterContent, ChapterEntry, RouteTarget, ShelfEntry, TtsSourceInfo, WriteMethod,
@@ -43,15 +44,6 @@ let ttsSources: TtsSourceInfo[]
 
 function textOf(index: number): string {
   return must(chapterTexts[index], `chapter text ${index}`).join('\n')
-}
-
-function shelfEntry(over: Partial<ShelfEntry> = {}): ShelfEntry {
-  return {
-    sourceId: 's1', bookKey: 'k1', title: '书一', sourceName: null,
-    progress: { chapterIndex: 0, offsetRatio: 0, updatedAt: 0 },
-    addedAt: 0,
-    ...over,
-  }
 }
 
 /** 阅读器一侧的依赖：目录/正文/书架/引擎清单都走它（与播放层各自 mock 的 `api.js` 同源读数）。
@@ -861,4 +853,3 @@ describe('翻页模式与听书联动集成', () => {
     }
   })
 })
-

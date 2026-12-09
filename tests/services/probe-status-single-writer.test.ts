@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { tsFiles } from '../support/repo-files.js'
 
 /**
  * 探针状态写口的**单写者**门：
@@ -18,14 +19,6 @@ const PROBE = join(SRC, 'services', 'sources', 'probe.ts')
 
 /** 允许出现 `setStatus(` 的两个文件（`src/` 相对路径、`/` 分隔）。 */
 const OWNERS = new Set(['services/sources/probe.ts', 'services/sources/sources.ts'])
-
-function tsFiles(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-    const p = join(dir, e.name)
-    if (e.isDirectory()) return tsFiles(p)
-    return e.name.endsWith('.ts') ? [p] : []
-  })
-}
 
 /** 生产文件的 `src/` 相对路径（`/` 分隔），与 OWNERS 同形。 */
 function relativeFiles(): string[] {

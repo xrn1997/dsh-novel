@@ -1,7 +1,8 @@
-import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { tsFiles } from '../support/repo-files.js'
 
 /**
  * 探针 verdict → status 的**唯一判定**住 `services/sources/probe.ts` 的 `applyProbeResult`：它交出
@@ -17,14 +18,6 @@ const TOOLS = fileURLToPath(new URL('../../src/tools', import.meta.url))
 
 /** `ok ? 'verified' : 'broken'` 这一族的算式（单双引号都算）。 */
 const VERDICT_FORMULA = /['"]verified['"]\s*:\s*['"]broken['"]/
-
-function tsFiles(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-    const p = join(dir, e.name)
-    if (e.isDirectory()) return tsFiles(p)
-    return e.name.endsWith('.ts') ? [p] : []
-  })
-}
 
 describe('工具面只投影探针 outcome', () => {
   it('tools/ 下没有 `ok ? verified : broken` 这条第二算式', () => {

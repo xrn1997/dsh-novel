@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement, StrictMode } from 'react'
+import { shelfEntry } from '../../support/shelf-fixture.js'
 import { ROUTES, BROWSER_TTS_ENGINE_ID, TTS_DEFAULTS, planarNavigation } from '../../../src/shared/wire.js'
 import type {
   ChapterContent, ChapterEntry, RouteTarget, ShelfEntry, WriteMethod,
@@ -99,15 +100,6 @@ function indexOf(path: string): number {
 
 function textOf(index: number): string {
   return must(chapterTexts[index], `chapter text ${index}`).join('\n')
-}
-
-function shelfEntry(over: Partial<ShelfEntry> = {}): ShelfEntry {
-  return {
-    sourceId: 's1', bookKey: 'k1', title: '书一', sourceName: null,
-    progress: { chapterIndex: 0, offsetRatio: 0, updatedAt: 0 },
-    addedAt: 0,
-    ...over,
-  }
 }
 
 function readerDeps(over: Partial<FakeReaderDeps> = {}): FakeReaderDeps {
@@ -1558,4 +1550,3 @@ describe('书架只有一条消费位置：进度行 + 「正在听」徽标', (
     expect(cardOf('书一').textContent).toContain('正在听')
   })
 })
-

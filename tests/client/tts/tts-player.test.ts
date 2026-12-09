@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BROWSER_TTS_ENGINE_ID, ROUTES, TTS_DEFAULTS, ttsAudioUrl } from '../../../src/shared/wire.js'
 import type { RouteTarget, ShelfEntry, WriteMethod } from '../../../src/shared/wire.js'
+import { shelfEntry } from '../../support/shelf-fixture.js'
 import { apiGet, apiSend } from '../../../src/client/app/api.js'
 import { panelShelf } from '../../../src/client/shelf/panel-shelf.js'
 import {
@@ -129,14 +130,8 @@ function start(over: Partial<StartListeningInput> = {}): Promise<void> {
   })
 }
 
-function shelfEntry(over: Partial<ShelfEntry> = {}): ShelfEntry {
-  return {
-    sourceId: 's1', bookKey: 'b1', title: '书一', sourceName: null,
-    progress: { chapterIndex: 0, offsetRatio: 0, updatedAt: 0 },
-    addedAt: 0,
-    ...over,
-  }
-}
+/** 本书（`b1`）的书架条目：字段集由共享夹具钉住，这里只补默认 `bookKey`。 */
+const bookEntry = (over: Partial<ShelfEntry> = {}): ShelfEntry => shelfEntry({ bookKey: 'b1', ...over })
 
 beforeEach(() => {
   resetTtsPlayerForTests()
@@ -670,7 +665,7 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
     })
 
     // 第二级：本书 listen 存档（服务端读面）
-    shelfReads = [shelfEntry({
+    shelfReads = [bookEntry({
       listen: {
         chapterIndex: 0, paragraphIndex: 0, engineId: 'http:book', voice: 'vb',
         rate: 1.6, volume: 0.3,
@@ -690,7 +685,7 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
 
   it('resume: archive 以服务端存档续听；读面失败如实抛，不退化成当前章 0 段', async () => {
     resetTtsPlayerForTests()
-    shelfReads = [shelfEntry({
+    shelfReads = [bookEntry({
       listen: {
         chapterIndex: 1, paragraphIndex: 1, engineId: 'http:book', voice: 'vb',
         rate: 1.6, volume: 0.3,
@@ -705,7 +700,7 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
   it('续听只认服务端存档：面板投影里的旧 listen 不参与（听→停→再听同面板）', async () => {
     // 面板投影是挂载期快照（旧位置或缺 listen）；服务端才是存档真相。
     panelShelf.set({
-      books: [shelfEntry({
+      books: [bookEntry({
         listen: {
           chapterIndex: 0, paragraphIndex: 0, engineId: null, voice: null,
           rate: 1, volume: 1,
@@ -714,7 +709,7 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
       error: null,
       landed: new Set(),
     })
-    shelfReads = [shelfEntry({
+    shelfReads = [bookEntry({
       listen: {
         chapterIndex: 1, paragraphIndex: 1, engineId: 'http:book', voice: null,
         rate: 1.4, volume: 0.6,
@@ -727,7 +722,7 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
   })
 
   it('resume: position 显式位置优先于存档', async () => {
-    shelfReads = [shelfEntry({
+    shelfReads = [bookEntry({
       listen: {
         chapterIndex: 1, paragraphIndex: 1, engineId: 'http:book', voice: 'vb',
         rate: 1.6, volume: 0.3,
@@ -831,7 +826,7 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
 
   it('playFromReadingPosition：无 probe 用服务端书架进度 + 段比例换算', async () => {
     await start({ paragraphIndex: 0 })
-    shelfReads = [shelfEntry({ progress: { chapterIndex: 0, offsetRatio: 0.5, updatedAt: 3 } })]
+    shelfReads = [bookEntry({ progress: { chapterIndex: 0, offsetRatio: 0.5, updatedAt: 3 } })]
     await playFromReadingPosition()
     await microtasks()
     expect(ttsPlayer.get().chapterIndex).toBe(0)
@@ -841,7 +836,7 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
 
   it('起播链：当前章优先于书架章；同章才借书架段比例', async () => {
     await start({ chapterIndex: 1, paragraphIndex: 0 })
-    shelfReads = [shelfEntry({ progress: { chapterIndex: 0, offsetRatio: 0.5, updatedAt: 1 } })]
+    shelfReads = [bookEntry({ progress: { chapterIndex: 0, offsetRatio: 0.5, updatedAt: 1 } })]
     setReadingProbe(null)
     await playFromReadingPosition()
     await microtasks()
@@ -849,7 +844,7 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
   })
 
   it('起播链：没有会话时 fallbackChapter 先于书架章', async () => {
-    shelfReads = [shelfEntry({ progress: { chapterIndex: 0, offsetRatio: 0.5, updatedAt: 1 } })]
+    shelfReads = [bookEntry({ progress: { chapterIndex: 0, offsetRatio: 0.5, updatedAt: 1 } })]
     setReadingProbe(null)
     await startFromReadingPosition({ sourceId: 's1', bookKey: 'b1', title: '书一', fallbackChapter: 1 })
     await microtasks()
@@ -858,7 +853,7 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
 
   it('起播链：探针缺席时显式 fallbackChapter 仍优先于播放层记着的那一章', async () => {
     await start({ chapterIndex: 0, paragraphIndex: 0 })
-    shelfReads = [shelfEntry({ progress: { chapterIndex: 0, offsetRatio: 0.5, updatedAt: 1 } })]
+    shelfReads = [bookEntry({ progress: { chapterIndex: 0, offsetRatio: 0.5, updatedAt: 1 } })]
     setReadingProbe(null)
     // 调用方给的「当前章」必须压过播放层记着的 0：同书会话在播但探针量不到时（正文未落版），
     // 拿播放层那一章当兜底就会把「从阅读位置起播」送回旧章。
@@ -878,7 +873,7 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
 
   it('playFromReadingPosition：目录为空与 startSession 同一条码，不在这里静默退让', async () => {
     await start({ paragraphIndex: 0 })
-    shelfReads = [shelfEntry({ progress: { chapterIndex: 0, offsetRatio: 0.5, updatedAt: 3 } })]
+    shelfReads = [bookEntry({ progress: { chapterIndex: 0, offsetRatio: 0.5, updatedAt: 3 } })]
     setReadingProbe(null)
     fixture.names = []
     fixture.texts = []
@@ -939,7 +934,7 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
   it('startFromReadingPosition：起播前预设的引擎/音色/语速/音量/定时/起点均落入新会话，并优先于他书现场与存档', async () => {
     // 另一本书 b2 正在放：b1 起播时携带待机预配参数，不得被 b2 或存档覆盖
     await start({ bookKey: 'b2', chapterIndex: 0, paragraphIndex: 0 })
-    shelfReads = [shelfEntry({
+    shelfReads = [bookEntry({
       bookKey: 'b1',
       listen: { engineId: 'builtin:edge', voice: 'stored-v', rate: 0.9, volume: 0.4, chapterIndex: 0, paragraphIndex: 0 },
     })]
@@ -1042,4 +1037,3 @@ describe('听书缺省卸链身份守卫', () => {
     disposeThird()
   })
 })
-
