@@ -21,9 +21,16 @@ concurrency:
 
 jobs:
   offline-gates:
-    name: Offline gates (Ubuntu)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    name: Offline gates (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      # 两条腿互不连坐：Windows 红不该让 Ubuntu 的结论一起消失（诊断要能分开看）。
+      fail-fast: false
+      matrix:
+        # 文档与调试命令按 Windows 口径写（PowerShell / `C:/…` 路径）。只在 Linux 上跑会
+        # 放过路径分隔符、换行与 rename EPERM 一类只在 Windows 现形的回归；真链路门仍不进 CI。
+        os: [ubuntu-latest, windows-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
