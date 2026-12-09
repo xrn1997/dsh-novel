@@ -19,6 +19,20 @@ const $ = cheerio.load(html)
 const root = () => $('#wrap')
 const loc = (i: number, raw: string) => ({ segmentIndex: i, segmentRaw: raw })
 
+/** 「命中集」定义的对照实现（逐元素 is + find、自身在前、整体去重）：差分测试唯一基准。
+ *  生产路径里的批量命中考的就是它——不拿生产实现自己当对照，否则等价性退化成同义反复。 */
+function referenceSelect($: cheerio.CheerioAPI, cur: cheerio.Cheerio<AnyNode>, selector: string): AnyNode[] {
+  const out: AnyNode[] = []
+  const seen = new Set<AnyNode>()
+  const add = (n: AnyNode): void => { if (!seen.has(n)) { seen.add(n); out.push(n) } }
+  for (const el of cur.toArray()) {
+    const $el = $(el)
+    if ($el.is(selector)) add(el)
+    for (const d of $el.find(selector).toArray()) add(d)
+  }
+  return out
+}
+
 describe('链首裸取值终端的上下文（`ruleToc.chapterName = "text"`）', () => {
   it('整篇取一次文本，不是逐祖先各出一份', async () => {
     const { evaluate } = await import('../../src/engine/evaluate.js')
@@ -351,9 +365,95 @@ describe('链首直达与逐元素并集等价（按形状差分）', () => {
   for (const selector of SELECTORS) {
     it(`${selector}：同集同序`, () => {
       const fast = selectStepWithSelf($d, $d('*'), selector, true)
-      const slow = selectStepWithSelf($d, $d('*'), selector)
+      const slow = referenceSelect($d, $d('*'), selector)
       expect(fast).toHaveLength(slow.length)
       for (let i = 0; i < slow.length; i++) expect(fast[i]).toBe(slow[i])
     })
   }
+})
+
+/**
+ * 链中段批量命中的差分钉子：同一批 selector 在「多根 + 嵌套根」的当前集上，批量路径必须与对照实现
+ * 同集同序。嵌套根（祖先与后代同时出现在 cur 里）是最容易把去重/顺序改岔的形状；简单复合选择器走
+ * 批量路径，其余形状必须继续落回慢路径——两条路的输出都要等于对照实现。
+ */
+describe('链中段批量命中与逐元素并集等价（按形状差分）', () => {
+  const $d = cheerio.load(`<div id="wrap"><ul class="list">
+      <li class="item"><div class="item"><span class="item">嵌套同类</span></div><a href="/b/3">第三章</a></li>
+      <li class="item odd"><a class="item-link" href="/b/4">第四章</a></li>
+      <li class="item"><a href="/b/5">第五章</a></li>
+    </ul>
+    <div id="meta"><p class="item">作者：甲</p><p class="last">字数：10万</p></div>
+    <div id="Meta"><p>大小写</p></div></div>`)
+  const roots = (): cheerio.Cheerio<AnyNode> => $d('#wrap, .list, .item, #meta, p')
+  const SELECTORS = [
+    'li', 'a', 'p', 'span', 'div', '.item', '.item.odd', '.item-link', '#meta', 'DIV', 'LI',
+    '#Meta', '.ITEM', 'div.item', 'span.item', 'p.item', 'p.last', 'a.item-link',
+    'li.item', 'div p', 'ul > li', 'li a', 'a[href]', ':not(p)', '.item, p',
+  ]
+  for (const selector of SELECTORS) {
+    it(`${selector}：同集同序`, () => {
+      const fast = selectStepWithSelf($d, roots(), selector)
+      const slow = referenceSelect($d, roots(), selector)
+      expect(fast).toHaveLength(slow.length)
+      for (let i = 0; i < slow.length; i++) expect(fast[i]).toBe(slow[i])
+    })
+  }
+
+  it('类的判定是整词匹配，不是子串', () => {
+    expect(selectStepWithSelf($d, $d('#wrap'), '.item')).toHaveLength(
+      referenceSelect($d, $d('#wrap'), '.item').length,
+    )
+    expect(selectStepWithSelf($d, $d('#wrap'), '.ite')).toHaveLength(0)
+    expect(selectStepWithSelf($d, $d('#wrap'), '.tem')).toHaveLength(0)
+  })
+})
+
+/**
+ * 两条「DOM 树与 cheerio 后代语义不同」的边界：
+ *   ① 外来元素（SVG / MathML）保留 camelCase，cheerio 的标签选择对它大小写都选不到——批量路径若把
+ *      元素名小写化就会多命中；
+ *   ② `<template>` 的内容挂在一枚 root 节点下，cheerio 的后代选择（`find` 从元素子节点起）不进它——
+ *      批量路径若按 DOM 树下钻就会多命中。
+ * 两条都要求批量路径与对照实现同集同序；锁的是「只换怎么找、不换找什么」。
+ */
+describe('链中段批量命中：外来元素名与 template 内容（与 cheerio 同集）', () => {
+  const $d = cheerio.load(`<div id="wrap">
+      <svg><linearGradient class="g" id="lg"></linearGradient><foreignObject class="fo"></foreignObject></svg>
+      <template><p class="item" id="in-template">模板里</p></template>
+      <p class="item" id="in-body">正文</p>
+    </div>`)
+  const roots = (): cheerio.Cheerio<AnyNode> => $d('#wrap, p, svg')
+  const SELECTORS = [
+    'linearGradient', 'lineargradient', 'linearGradient.g', '.g', '#lg',
+    'foreignObject', 'foreignobject', '.fo',
+    '.item', 'p.item', '#in-template', '#in-body', 'template',
+  ]
+  for (const selector of SELECTORS) {
+    it(`${selector}：同集同序`, () => {
+      const fast = selectStepWithSelf($d, roots(), selector)
+      const slow = referenceSelect($d, roots(), selector)
+      expect(fast).toHaveLength(slow.length)
+      for (let i = 0; i < slow.length; i++) expect(fast[i]).toBe(slow[i])
+    })
+  }
+
+  it('template 内容与外来元素都不因批量路径而多出命中', () => {
+    expect(selectStepWithSelf($d, $d('#wrap'), '.item').map((n) => $d(n).attr('id')))
+      .toEqual(['in-body'])
+    expect(selectStepWithSelf($d, $d('#wrap'), 'lineargradient')).toHaveLength(0)
+  })
+
+  it('根没有作用域时（`html` / 文档根）template 内容照常命中，与 `find` 同集', () => {
+    // css-select 的 `hasContext`：上下文元素自身有元素父才加 `:scope`。`html` 的父是文档根、
+    // `loadHtml(...).root()` 本身就是根节点——这两种姿态下 cheerio 的 `find` 会进模板内容，
+    // 批量路径不能跳过 root 节点（值段后接选择段的 `requireNodes` 就是后者）。
+    for (const pool of [$d('html'), $d.root()]) {
+      const fast = selectStepWithSelf($d, pool, 'p.item')
+      const slow = referenceSelect($d, pool, 'p.item')
+      expect(fast.length).toBeGreaterThan(0)
+      expect(fast).toHaveLength(slow.length)
+      for (let i = 0; i < slow.length; i++) expect(fast[i]).toBe(slow[i])
+    }
+  })
 })

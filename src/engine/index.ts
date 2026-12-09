@@ -5,12 +5,14 @@
  */
 export { evaluate, evaluateWithTrace } from './evaluate.js'
 export type { TraceStep, TraceResult } from './evaluate.js'
+/** 文档句柄的构造口：`EvalContext.dom` 是公开类型，服务半装配预解析 DOM 只经这一扇门（不深引 `dom.ts`）。 */
+export { domHandleOf } from './dom.js'
 export { isPutOnlyRule } from './compiler.js'
 export { interpolateUrl, isPlaceholderExpr, expandPageAngleList, scanTemplateSegments, URL_OPTION_SPLIT } from './template.js'
 export type { TemplateSegment } from './template.js'
 export { isEngineError } from './errors.js'
 export { EngineError, UnsupportedRuleError, RuleEvalError, JsSandboxError } from './errors.js'
-export type { EngineValue, EvalContext, Facet, LiveNode, RuleUsage } from './types.js'
+export type { DomHandle, EngineValue, EvalContext, Facet, LiveNode, RuleUsage } from './types.js'
 export type { SourceSession } from './session.js'
 export { createRuleVarStore, ruleScopeKeys } from './stores.js'
 export type { RuleVarStore } from './stores.js'

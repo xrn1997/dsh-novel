@@ -2,6 +2,7 @@ import * as cheerio from 'cheerio'
 import type { Cheerio } from 'cheerio'
 import { hasChildren, isDocument, isTag, isText } from 'domhandler'
 import type { AnyNode, Element } from 'domhandler'
+import type { DomHandle } from './types.js'
 
 /**
  * 表格作用域片段的天然上下文。条目（书源列表规则命中的一行）在求值时是**脱离文档的 outerHTML
@@ -67,6 +68,16 @@ export function loadHtml(html: string): cheerio.CheerioAPI {
   }
   root.children = kids
   return $
+}
+
+/**
+ * 懒解析的文档句柄（`EvalContext.dom` 的构造口）：构造不解析，首次 `api()` 才 `loadHtml`，同柄内复用。
+ * 纯 JSONPath / 纯 JS 规则根本不调 `$()`，因此一次都不解析；`html` 是失效键，引擎只在它与当前
+ * `EvalContext.html` 同串时使用这棵树。服务层按片段缓存句柄（`subEval`），别为每条字段规则新建柄。
+ */
+export function domHandleOf(html: string): DomHandle {
+  let api: cheerio.CheerioAPI | null = null
+  return { html, api: () => (api ??= loadHtml(html)) }
 }
 
 /**

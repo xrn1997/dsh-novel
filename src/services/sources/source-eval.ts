@@ -1,5 +1,5 @@
-import { evaluate } from '../../engine/index.js'
-import type { EngineValue, Facet, LiveNode, SourceSession } from '../../engine/index.js'
+import { domHandleOf, evaluate } from '../../engine/index.js'
+import type { DomHandle, EngineValue, Facet, LiveNode, SourceSession } from '../../engine/index.js'
 import type { SegmentLoc } from '../../engine/types.js'
 // runScript 深引（服务半唯一入口）：header 规则求值走沙箱完成值语义；引擎 barrel 刻意不收 runScript——服务半跑脚本一律经本文件的 SourceEval。
 import { runScript } from '../../engine/js-sandbox.js'
@@ -306,16 +306,33 @@ export function createSourceEval(
   })
   return {
     subEval(o) {
-      const sub: SubRuleEval = (rule, ctx, facet, usage) => evaluate(rule, ctxOf({
-        baseUrl: ctx.baseUrl,
-        ...(ctx.html === undefined ? {} : { html: ctx.html }),
-        ...(ctx.json === undefined ? {} : { json: ctx.json }),
-        ...(ctx.regexRow === undefined ? {} : { regexRow: ctx.regexRow }),
-        ...(ctx.live === undefined ? {} : { live: ctx.live }),
-        ...(o?.vars === undefined ? {} : { vars: o.vars }),
-        ...(o?.book === undefined ? {} : { book: o.book }),
-        ...(o?.chapter === undefined ? {} : { chapter: o.chapter }),
-      }), facet, usage ?? 'list')
+      // 同一片段的多条字段规则（目录 6 条 / 搜索命中 8 条）共用一棵 DOM：柄按**原文串**缓存，换片段
+      // 立刻换柄；柄本身懒解析（纯 JSONPath / 纯 JS 规则一次都不解析）。缓存只活在这一个 subEval
+      // 句柄上（一次目录读 / 一次搜索页），不跨请求、不进全局。
+      let cachedHtml: string | undefined
+      let cachedDom: DomHandle | undefined
+      const domFor = (html: string | undefined): DomHandle | undefined => {
+        if (html === undefined) return undefined
+        if (cachedDom === undefined || html !== cachedHtml) {
+          cachedHtml = html
+          cachedDom = domHandleOf(html)
+        }
+        return cachedDom
+      }
+      const sub: SubRuleEval = (rule, ctx, facet, usage) => {
+        const base = ctxOf({
+          baseUrl: ctx.baseUrl,
+          ...(ctx.html === undefined ? {} : { html: ctx.html }),
+          ...(ctx.json === undefined ? {} : { json: ctx.json }),
+          ...(ctx.regexRow === undefined ? {} : { regexRow: ctx.regexRow }),
+          ...(ctx.live === undefined ? {} : { live: ctx.live }),
+          ...(o?.vars === undefined ? {} : { vars: o.vars }),
+          ...(o?.book === undefined ? {} : { book: o.book }),
+          ...(o?.chapter === undefined ? {} : { chapter: o.chapter }),
+        })
+        const dom = domFor(ctx.html)
+        return evaluate(rule, dom === undefined ? base : { ...base, dom }, facet, usage ?? 'list')
+      }
       return sub
     },
     evaluate(rule, o) {

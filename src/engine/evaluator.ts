@@ -91,6 +91,7 @@ export class EvaluationSession {
     // 子规则对「给定数据」求值：data 作为子规则的 html 上下文（与 host.result 同源）。json 必须摘掉：
     // 外层是 JSON 页时子规则拿到 HTML 片段，留着 ctx.json 会让 isJsonRule 把 `div.x` 判成 JSONPath 而静默 Miss。
     this.evaluateRef = (sub, data) =>
+      // 句柄自带原文：片段一换，`$()` 就按新 html 重解析，这里不用再清 dom。
       this.evalSubRule(sub, { ...this.ctx, html: textOf(data ?? ''), json: undefined })
   }
 
@@ -100,7 +101,15 @@ export class EvaluationSession {
   }
 
   $(): CheerioAPI {
-    return (this.api ??= loadHtml(this.ctx.html ?? ''))
+    // 服务层可以对同一片段预解析一次、多条字段规则共用（subEval 的装配缝）。句柄只在**原文同串**时
+    // 生效：派生上下文换了片段（evaluateRef / literalSubCtx）就自动按新 html 重解析，不靠调用点记得清。
+    if (this.api === null) {
+      const handle = this.ctx.dom
+      this.api = handle !== undefined && handle.html === this.ctx.html
+        ? handle.api()
+        : loadHtml(this.ctx.html ?? '')
+    }
+    return this.api
   }
 
   pageText(): string {

@@ -37,6 +37,10 @@ export const SCRIPT_FIELDS: Readonly<Record<keyof EvalContext, ScriptFieldSpec>>
     init: 'excluded',
     why: '求值层内部：条目在原文档里的定位，经 host.resultLive 交给元素桥，脚本只通过 result.parent() 等节点导航间接受益',
   },
+  dom: {
+    init: 'excluded',
+    why: '求值层内部：同片段多条字段规则共用的懒解析文档句柄（换片段即失效），脚本只经 java.* 桥与 host.result 读内容',
+  },
   baseUrl: { init: 'visible', key: 'baseUrl', global: 'baseUrl', value: (c) => c.baseUrl ?? '' },
   source: {
     init: 'visible', key: 'source', global: 'source', materialize: true,

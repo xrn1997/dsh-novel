@@ -1,4 +1,4 @@
-import type { Cheerio } from 'cheerio'
+import type { Cheerio, CheerioAPI } from 'cheerio'
 import type { AnyNode } from 'domhandler'
 import type { SourceSession } from './session.js'
 
@@ -21,8 +21,19 @@ export interface SegmentLoc { segmentIndex: number; segmentRaw: string }
  *  只能靠它回到原文档里找（矩阵 `h-jsoup-live-node-navigation`）。 */
 export interface LiveNode { docHtml: string; path: number[] }
 
+/** 预解析文档句柄：**懒解析 + 自带原文**。构造不解析，首次 `api()` 才 `loadHtml`（纯 JSONPath / 纯 JS
+ *  规则因此一次都不解析）；同柄内复用。`html` 是失效键——引擎只在它与 `EvalContext.html` 同串时才用
+ *  这棵树，派生上下文换了片段不会读到上一份 DOM。 */
+export interface DomHandle {
+  readonly html: string
+  api(): CheerioAPI
+}
+
 export interface EvalContext {
   html?: string
+  /** 同片段多条字段规则共用一棵 DOM 的装配缝（服务层 `subEval` 按片段缓存句柄）。句柄自带原文，
+   *  与 `html` 不同串时引擎按 `html` 重解析——失效判据只有 `$()` 一处，调用点不用记得清。 */
+  dom?: DomHandle | undefined
   /** 当前 `html` 片段是活节点时的原文档定位（缺省 = 普通片段，没有节点导航能力）。 */
   live?: LiveNode
   json?: unknown

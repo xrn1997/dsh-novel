@@ -1,6 +1,6 @@
 import type { Cheerio, CheerioAPI } from 'cheerio'
 import { hasChildren, isTag, isText } from 'domhandler'
-import type { AnyNode, Text } from 'domhandler'
+import type { AnyNode, Element, Text } from 'domhandler'
 import type { EngineValue, ExcludeSpec, Facet, IndexSpec, Segment, SegmentLoc } from './types.js'
 import { RuleEvalError, UnsupportedRuleError } from './errors.js'
 import { attribOf, cleanText, isNodeValue, nodeText, rawTextOf, tagNameOf } from './dom.js'
@@ -130,6 +130,12 @@ export function selectStepWithSelf(
   if (fromRoot && !SET_SCOPED_PSEUDO.test(selector) && !RELATIVE_SELECTOR.test(selector)) {
     return $(selector).toArray()
   }
+  // 链中段的简单复合选择器（tag / class / id 串联，无伪类、无组合符、无属性）：池上一次后代遍历 +
+  // 预编译判定，替掉「逐节点 $(el).is + $(el).find」。语义与逐元素并集逐项相同（本文件顶部的
+  // 命中集定义：自身在前、后代在后、整体去重）；其余形状原样落回慢路径——只换「怎么找」。两条
+  // cheerio 与 DOM 树不同的边界（外来元素名、`<template>` 内容）都按 cheerio 的读数对齐。
+  const compound = parseCompound(selector)
+  if (compound !== null) return collectCompound(cur.toArray(), compound)
   const out: AnyNode[] = []
   const seen = new Set<AnyNode>()
   const add = (n: AnyNode): void => { if (!seen.has(n)) { seen.add(n); out.push(n) } }
@@ -138,6 +144,92 @@ export function selectStepWithSelf(
     if ($el.is(selector)) add(el)
     for (const d of $el.find(selector).toArray()) add(d)
   }
+  return out
+}
+
+/** 简单复合选择器的形状：`tag` / `.cls` / `#id` 任意串联，且至少一段。`*`、组合符、伪类、属性、
+ *  转义一律不收——那些继续走 cheerio 的慢路径，语义由它定。 */
+const SIMPLE_COMPOUND = /^(?:[a-zA-Z][\w-]*)?(?:[.#][\w-]+)+$|^[a-zA-Z][\w-]*$/
+
+interface CompoundSelector {
+  tag: string | null
+  id: string | null
+  classes: readonly string[]
+}
+
+/** 解析成可判定的形状；认不出（含空串与 `*`）返回 null → 慢路径。 */
+function parseCompound(selector: string): CompoundSelector | null {
+  if (!SIMPLE_COMPOUND.test(selector)) return null
+  let rest = selector
+  let tag: string | null = null
+  const tagMatch = /^[a-zA-Z][\w-]*/.exec(rest)
+  if (tagMatch !== null) {
+    tag = tagMatch[0].toLowerCase()
+    rest = rest.slice(tagMatch[0].length)
+  }
+  const classes: string[] = []
+  let id: string | null = null
+  while (rest !== '') {
+    const mark = rest[0]
+    const nameMatch = /^[\w-]+/.exec(rest.slice(1))
+    if ((mark !== '.' && mark !== '#') || nameMatch === null) return null
+    if (mark === '.') classes.push(nameMatch[0])
+    else if (id === null) id = nameMatch[0]
+    else return null
+    rest = rest.slice(1 + nameMatch[0].length)
+  }
+  return { tag, id, classes }
+}
+
+function matchesCompound(el: Element, compound: CompoundSelector): boolean {
+  // tag：HTML 元素名已由 parse5 小写化，选择器也小写化后比对（`DIV` 与 `div` 同集）；外来元素
+  // （SVG / MathML）保留 camelCase，且 cheerio 本就不按小写命中（`linearGradient` / `lineargradient`
+  // 都选不到），再放宽就和慢路径及链首 `$(selector)` 不同集了。id 与 class 大小写敏感。
+  if (compound.tag !== null && el.name !== compound.tag) return false
+  if (compound.id !== null && (el.attribs['id'] ?? '') !== compound.id) return false
+  if (compound.classes.length === 0) return true
+  const raw = el.attribs['class']
+  if (raw === undefined) return false
+  if (compound.classes.length === 1) return raw.split(/\s+/).includes(compound.classes[0] as string)
+  const owned = new Set(raw.split(/\s+/))
+  for (const cls of compound.classes) if (!owned.has(cls)) return false
+  return true
+}
+
+/** 节点类型码。domhandler 的 `ElementType` 是字符串枚举，统一在字符串面上比较（与 `xpath.ts` 同口径：
+ *  枚举成员与字面量直接比会被 no-unsafe-enum-comparison 判成跨枚举比较）。 */
+const nodeTypeOf = (n: AnyNode): string => n.type
+
+/** 本根是否给 `find` 留下作用域：css-select 的 `hasContext` 只认「自身是元素、父也是元素」的上下文。
+ *  有作用域时结果须沿**元素**祖先链是后代，模板内容（链上夹一枚 root 节点）被排除；没有作用域时
+ *  （`html` 的父是文档根、`loadHtml(...).root()` 本身是根节点）模板内容照常命中。 */
+function scopedRootOf(root: AnyNode): boolean {
+  if (!isTag(root)) return false
+  const parent = root.parent
+  return parent !== null && isTag(parent)
+}
+
+/** 批量命中：逐根前序遍历（自身→后代），与慢路径的「逐父 is + find」同集同序；`seen` 去重覆盖
+ *  嵌套根重复收集（链首 `$('*')` 与祖先/后代同在一个结果集时最容易看出差别）。 */
+function collectCompound(roots: readonly AnyNode[], compound: CompoundSelector): AnyNode[] {
+  const out: AnyNode[] = []
+  const seen = new Set<AnyNode>()
+  const visit = (node: AnyNode, scoped: boolean): void => {
+    if (isTag(node)) {
+      if (!seen.has(node) && matchesCompound(node, compound)) {
+        seen.add(node)
+        out.push(node)
+      }
+    }
+    if (!hasChildren(node)) return
+    for (const child of node.children) {
+      // `<template>` 的内容挂在一枚 root 节点下：有作用域时 cheerio 的后代选择不进它，没有作用域时
+      // 照进（见 `scopedRootOf`）——跳过与否必须跟慢路径的读数一致。
+      if (scoped && nodeTypeOf(child) === 'root') continue
+      visit(child, scoped)
+    }
+  }
+  for (const root of roots) visit(root, scopedRootOf(root))
   return out
 }
 
