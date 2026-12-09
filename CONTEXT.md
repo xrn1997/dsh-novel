@@ -374,11 +374,11 @@ _唯一实现_: `client/moyu/reveal.ts` 的 `moyuRevealMemoryOf` / `isMoyuReveal
 
 **文档预览 tab（moyu document preview tab）**:
 摸鱼文件坞的文档面：README、章节文件与根目录布景文件（`.gitignore` / `CHANGELOG.md` / `package.json` / `tsconfig.json`）各开一枚只读预览 tab；Markdown 走真渲染，章节文件与布景 JSON / 纯文本走只读代码视图。预览 tab 只是文档视图：开它不切章、不写进度，章节 tab 的「在阅读器打开」才跳章；对话流读取行的 fileLink、快速打开与右键「以预览打开」都落到同一套 tab（`ADR-0110`）。现行界面（chip 形制、头栏控件与关闭语义）见 `docs/ui-spec.md` §3.5。
-_唯一实现_: `client/moyu/views/moyu-preview.tsx` 的 `MoyuPreviewPane` / `MoyuMarkdownView` / `PathLabel`；`client/moyu/markdown.ts` 的 `parseMoyuMarkdown` / `moyuReadmeMarkdown`；`client/moyu/project-files.ts` 的 `MOYU_PROJECT_FILES` / `moyuProjectFileContent` / `moyuProjectFileOf`；`client/moyu/views/MoyuStage.tsx` 的 `PreviewTab` / `openPreviewTab` / `closePreviewTab` / `previewTabIdOf` / `moyuPointMenuPlacementOf`。 _Avoid_: 居中模态 README 卡回流、预览即切章、第二套 chip 宽度标度、布景文件当书内容。
+_唯一实现_: `client/moyu/views/moyu-preview.tsx` 的 `MoyuPreviewPane` / `MoyuMarkdownView` / `PathLabel`；`client/moyu/markdown.ts` 的 `parseMoyuMarkdown` / `moyuReadmeMarkdown`；`client/moyu/project-files.ts` 的 `MOYU_PROJECT_FILES` / `moyuProjectFileContent` / `moyuProjectFileOf`；tab 形状与 id `client/moyu/views/preview-types.ts` 的 `PreviewTab` / `previewTabIdOf`；开合 `client/moyu/views/MoyuStage.tsx` 的 `openPreviewTab` / `closePreviewTab`；右键落位 `client/moyu/views/moyu-menu.tsx` 的 `moyuPointMenuPlacementOf`。 _Avoid_: 居中模态 README 卡回流、预览即切章、第二套 chip 宽度标度、布景文件当书内容。
 
 **摸鱼快速打开（moyu quick open）**:
 文件坞 `＋` 菜单的第一项：名单是 README、根目录布景文件与全部章节，输入同时匹配伪文件名与目录里的章名；面板本身不做读取，打开动作与右键「以预览打开」共用同一套预览 tab。现行界面（落位、过滤与键位）见 `docs/ui-spec.md` §3.5。
-_唯一实现_: `client/moyu/views/MoyuStage.tsx` 的 `QuickEntry` / `quickEntries` / `openQuickEntry`。 _Avoid_: 第二套文件索引、劫持 `/` 或 `@` 的输入建议。
+_唯一实现_: 条目形状 `client/moyu/views/quick-types.ts` 的 `QuickEntry`；名单与打开 `client/moyu/views/MoyuStage.tsx` 的 `quickEntries` / `openQuickEntry`。 _Avoid_: 第二套文件索引、劫持 `/` 或 `@` 的输入建议。
 
 **布景文件（moyu project files）**:
 伪装工作区根目录里不是书内容的静态文件（`.gitignore` / `CHANGELOG.md` / `package.json` / `tsconfig.json`），只为让文件树与预览像一个真工程；内容全部是静态假数据，可走同一套预览 tab。它们不是章节、不参与阅读进度与搜索正文。
@@ -630,4 +630,3 @@ _唯一实现_: `services/http/log.ts` 的 `log` / `setLogSink`。 _Avoid_: 逐�
 **任务过程行（job progress tail）**:
 宿主 job 输出面的**偏移可读**缓冲：有界、只装过程行，每个读者各持字节游标；整轮结果与业务明细归各持有者的快照读面。
 _唯一实现_: `services/jobs/job-tail.ts` 的 `JobTail`（缓冲、上限与 `readFrom`）；`services/jobs/job-holder.ts` 的 `HostTie`（接成宿主 `JobSpec.output` 的拉源）。 _Avoid_: 把整轮结果塞进 job_output、把过程行当业务快照、hooks 上的 readOutput 输出面。
-

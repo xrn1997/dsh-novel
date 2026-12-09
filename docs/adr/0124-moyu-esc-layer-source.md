@@ -1,6 +1,7 @@
 # 摸鱼舞台的 Esc 层源派生与窄 props
 
 Status: accepted
+Superseded-by: ADR-0169（决定5「只收 Esc 与 props，不改舞台其余结构」收窄为：正文叶 / 文件坞叶 / 菜单叶也搬出，状态与 Esc 装配仍留舞台）
 
 `MoyuStage` 在 Esc 处理处手拼 `escLayerOf({ menuOpen: menu || ctx || composer, detailOpen: trajSelected && tab==='trajectory', previewOpen: dockOpen && tab!=='files', … })`，同一组判据在 `uiRef` 里还维护一份派生镜像；props 又要求整个 `ReaderSession` / `ReaderScene`，测试只能用 `as unknown as` 绕过。决定：层源只写一次、派生一次；props 只收舞台真正调用的动词。
 
@@ -30,4 +31,4 @@ Status: accepted
 - 测试可用 `deriveMoyuEscState` 直接钉菜单/详情/预览/composer 的归层。
 - 舞台对会话与场景的依赖变成两条窄接口；后续拆文件时有现成的依赖清单。
 
-锚点：`src/client/moyu/views/MoyuStage.tsx` 的 `MoyuLayerSource` / `deriveMoyuEscState` / `MoyuEscState` / `escLayerOf` / `MoyuStageProps` / `uiRef`；`tests/client/moyu/moyu-stage.test.tsx`；`tests/browser/moyu-stage-layout.test.tsx`；`ADR-0110` / `ADR-0114` / `ADR-0115`。
+锚点：层源与层序 `src/client/moyu/stage-chrome.ts` 的 `MoyuLayerSource` / `deriveMoyuEscState` / `MoyuEscState` / `escLayerOf`（`views/MoyuStage.tsx` 同名 re-export）；舞台壳 `src/client/moyu/views/MoyuStage.tsx` 的 `MoyuStageProps` / `uiRef` / `handleStageEsc`；`tests/client/moyu/moyu-stage.test.tsx`；`tests/browser/moyu-stage-layout.test.tsx`；`ADR-0110` / `ADR-0114` / `ADR-0115`。
