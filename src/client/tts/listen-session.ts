@@ -14,6 +14,7 @@ import { estimateParagraphIndex, paragraphRatio } from '../reader/progress.js'
 import { readingProbeNow } from '../reader/reading-probe.js'
 import { capabilitiesOfMode } from './playback-branches.js'
 import type { TtsDefaults } from './tts-defaults.js'
+import { resolveListenPrefs } from './listen-prefs.js'
 
 export type { TtsDefaults } from './tts-defaults.js'
 
@@ -451,15 +452,8 @@ export class ListenSession {
       : clampIndex(archive?.paragraphIndex ?? p.paragraphIndex ?? shelfParagraph, units.length - 1)
 
     const defaults = this.platform.defaults()
-    const engineId = p.engineId ?? stored?.engineId ?? defaults.engineId
-    // 音色 id 只对存它的那个引擎有效：显式换了引擎又没给音色时，不把存档里的旧 id 带过去。
-    const voice = p.voice !== undefined
-      ? p.voice
-      : (stored !== null && (p.engineId === undefined || p.engineId === stored.engineId)
-          ? stored.voice ?? null
-          : null)
-    const rate = p.rate ?? stored?.rate ?? defaults.rate
-    const volume = p.volume ?? stored?.volume ?? defaults.volume
+    // 解析链唯一实现：显式入参 > 本书存档 > 生效缺省；音色只跟存档引擎走（与摸鱼待机卡同源）。
+    const { engineId, voice, rate, volume } = resolveListenPrefs(p, stored, defaults)
     const mode = modeOf(engineId)
     const branch = this.branchOf(mode)
     // 源级闸门（直出型等语音表，字节型同步可过）：等不到才报「设备没有语音」；在停旧会话之前。

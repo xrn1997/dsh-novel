@@ -15,7 +15,8 @@ import type { ReaderRevealTarget } from '../reader-session.js'
 import { createReaderBinding } from '../reader-binding.js'
 import { nextChapterIndex } from '../reader-load.js'
 import { addShelfSeat } from '../../shelf/shelf-action.js'
-import { pauseListening, resumeListening, startFromReadingPosition, takeReaderRelocation, ttsPlayer } from '../../tts/player.js'
+import { startFromReadingPosition, takeReaderRelocation, ttsPlayer } from '../../tts/player.js'
+import { toggleListenPlayback } from '../../tts/listen-actions.js'
 import { enterReader } from '../../tts/reader-presence.js'
 import { classifyFollow, createFollowController } from '../../tts/follow-controller.js'
 import type { FollowController } from '../../tts/follow-controller.js'
@@ -241,8 +242,7 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
    *  继续/暂停，再按一次不该把位置重置回去。 */
   const onListenPill = (): void => {
     if (listen.showing) {
-      if (listen.busy) pauseListening()
-      else resumeListening()
+      toggleListenPlayback()
       return
     }
     startListeningAt()
@@ -250,8 +250,7 @@ export function ReaderView({ sourceId, bookKey, title, deps = prodReaderDeps }: 
   /** 摸鱼听书控制卡：待机可带预先配好的参数与起点起播，在听仍是暂停/继续。 */
   const onMoyuListen = (options?: ListenStartOptions): void => {
     if (listen.showing) {
-      if (listen.busy) pauseListening()
-      else resumeListening()
+      toggleListenPlayback()
       return
     }
     if (options === undefined) {

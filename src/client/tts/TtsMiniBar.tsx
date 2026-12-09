@@ -1,14 +1,14 @@
 import type {
   KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode,
 } from 'react'
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { apiGet } from '../app/api.js'
 import { useCopy } from '../copy/index.js'
 import { navigate, useStore } from '../app/store.js'
 import { NovelStyles } from '../styles.js'
 import { pushError } from '../app/transient.js'
 import {
-  isPlayBusy, castCapsuleOf, lineOf, listenFaceOf, miniSegmentLabel, segmentLabel,
+  castCapsuleOf, lineOf, listenFaceOf, miniSegmentLabel, segmentLabel,
 } from './listen-readout.js'
 import {
   CAPSULE_SIZE, createMiniBarController, MINI_BAR_EDGES, miniBarLayout,
@@ -16,8 +16,9 @@ import {
 } from './mini-bar-state.js'
 import { MiniProgressLine, RingPlay } from './mini-parts.js'
 import {
-  pauseListening, refreshListenPlan, requestReaderRelocation, resumeListening, skipParagraph, ttsPlayer,
+  pauseListening, refreshListenPlan, requestReaderRelocation, skipParagraph, ttsPlayer,
 } from './player.js'
+import { listenErrorReporter, runListen, toggleListenPlayback } from './listen-actions.js'
 import { readerPresence } from './reader-presence.js'
 import { TtsMiniPanel } from './TtsMiniPanel.js'
 import { TtsCastDrawer } from './TtsCastDrawer.js'
@@ -25,7 +26,6 @@ import type { TtsCastDrawerProps } from './TtsCastDrawer.js'
 import { TtsCastCapsule, activeFragmentOf } from './TtsCastCapsule.js'
 import { TtsSettingsNote, TtsSettingsPanel, TtsSettingsRows } from './TtsSettings.js'
 import { engineTierOf } from './cast-tier.js'
-import { ttsErrorMessage } from './tts-error.js'
 import { useTtsSources } from './use-tts-sources.js'
 import { keyLayerActive } from '../ui/dialog.js'
 
@@ -62,6 +62,8 @@ function hostWindow(): Window | null {
 
 export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): ReactNode {
   const t = useCopy()
+  // 稳定引用：键盘监听要把它放进依赖数组，随渲染重建会让监听每次重挂。
+  const report = useMemo(() => listenErrorReporter(t, pushError), [t])
   const st = useStore(ttsPlayer)
   // 阅读器在场书键里有会话本书 = 就地条接管；开着另一本时迷你条照常在场（ADR-0072）
   const reader = useStore(readerPresence)
@@ -115,13 +117,12 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
         if (event.repeat) return
         event.preventDefault()
         // 判据与播放环共用 `isPlayBusy`：只认 playing 会让 loading 里的 Space 调不动。
-        if (isPlayBusy(ttsPlayer.get())) pauseListening()
-        else resumeListening()
+        toggleListenPlayback()
         return
       }
       if (event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
         event.preventDefault()
-        void skipParagraph(event.key === 'ArrowLeft' ? -1 : 1).catch((error: unknown) => { pushError(ttsErrorMessage(t, error)) })
+        runListen(skipParagraph(event.key === 'ArrowLeft' ? -1 : 1), report)
         return
       }
       // 上面那道 `keyLayerActive()` 已挡掉有浮层的场；这里不再重复判「有没有层」与「设置开没开」。
@@ -132,7 +133,7 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
     }
     win.addEventListener('keydown', onKey)
     return () => { win.removeEventListener('keydown', onKey) }
-  }, [reader.depth, st.active, hiddenByReader, t])
+  }, [reader.depth, st.active, hiddenByReader, t, report])
 
   if (!st.active) return null
   if (hiddenByReader) return null

@@ -5,9 +5,10 @@ import { useStore } from '../app/store.js'
 import { castCapsuleOf, lineOf, listenFaceOf, rateLabel, segmentLabel, timerChoiceLabel } from './listen-readout.js'
 import { useTimerReadout } from './use-timer-readout.js'
 import {
-  pauseListening, playFromReadingPosition, refreshListenPlan, resumeListening, setListenRate, setListenTimer,
+  pauseListening, playFromReadingPosition, refreshListenPlan, setListenRate, setListenTimer,
   skipChapter, skipParagraph, stopListening, ttsPlayer,
 } from './player.js'
+import { listenErrorReporter, runListen, toggleListenPlayback } from './listen-actions.js'
 import {
   SETTINGS_ICON, TtsSettingsNote, TtsSettingsPanel, TtsSettingsRows, cycleRate, nextTimerChoice,
 } from './TtsSettings.js'
@@ -15,7 +16,6 @@ import { TtsCastDrawer } from './TtsCastDrawer.js'
 import { TtsCastCapsule, activeFragmentOf } from './TtsCastCapsule.js'
 import { engineTierOf } from './cast-tier.js'
 import { TtsDramaExport } from './TtsDramaExport.js'
-import { ttsErrorMessage } from './tts-error.js'
 import { TtsSeekRow } from './TtsSeekRow.js'
 import { useTtsSources } from './use-tts-sources.js'
 
@@ -64,8 +64,8 @@ export function TtsBar({ darkController, apiGet, pushError, onLocate, rootRef, o
   const bumpRate = (): void => { setListenRate(cycleRate(ttsPlayer.get().rate)) }
   const bumpTimer = (): void => { setListenTimer(nextTimerChoice(ttsPlayer.get().timerChoice)) }
 
-  const report = (error: unknown): void => { pushError(ttsErrorMessage(t, error)) }
-  const run = (pending: Promise<void>): void => { void pending.catch(report) }
+  const report = listenErrorReporter(t, pushError)
+  const run = (pending: Promise<void>): void => { runListen(pending, report) }
 
   // 活片说话人胶囊（T1/T2 才存在）+ 卡内视图切换；不另开角落面板，也不新增进度条。
   const castCapsule = castCapsuleOf(st, t)
@@ -148,7 +148,7 @@ export function TtsBar({ darkController, apiGet, pushError, onLocate, rootRef, o
         </button>
         <button className="novel-tts-play" aria-label={face.busy ? t('tts.pause') : t('tts.play')}
           title={face.busy ? t('tts.pause') : t('tts.play')}
-          onClick={() => { if (face.busy) pauseListening(); else resumeListening() }}>
+          onClick={toggleListenPlayback}>
           {face.busy
             ? <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M5.5 3.5v9M10.5 3.5v9" /></svg>
             : <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M5 3l8 5-8 5z" /></svg>}

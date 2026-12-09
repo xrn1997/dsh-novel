@@ -169,6 +169,8 @@ index.ts 组合根：配置解析（config.ts）→ 部件装配 → 三条注�
 | 错误类目 → HTTP，与同源 fence 的四步判据（远端 → Host → Origin → Referer）及本机 Host 名单 | `services/http/errors.ts` + `api/wire.ts` 的 `fenceDenialOf` / `fenceAllowlist` / `LOOPBACK_HOSTNAMES`；别名 `config.ts` 的 `apiAllowHosts`（`ADR-0016`） | 路由自检错误、路由身份与 body 形状、错误 → 状态码的两分法 |
 | 调用者身份（谁可以调 `/novel-api`：带凭据只放 owner，无凭据按本机调用；`admit` 必须经注入了 `connection` / `connection.authentication` 的子作用域调解） | `src/index.ts` 的 `identityVerdict` / `connectionOf` / `bareConnectionOf`（`ADR-0103`、`ADR-0164`） | 来源判据（上一行）、错误 → 状态码的两分法 |
 | 听书缺省（四格生效值的来源裁决：链序 = 优先级、读时求值、判读单点、逐格失败半径） | `src/client/tts/tts-defaults.ts` 的 `createTtsDefaults`（判读 `READABLE` 同住，`ADR-0104`）；宿主名字表与来源 adapter `tts-defaults-host.ts` | 播放层回退链的前两环、值域（schema / clamp）、草稿 |
+| 起播参数解析链（显式入参 > 本书 `ListenState` 存档 > 生效缺省；音色只跟存档引擎走） | `client/tts/listen-prefs.ts` 的 `resolveListenPrefs`（播放层起播与摸鱼待机卡同源） | 缺省来源链（`tts-defaults.ts`）、值域与 clamp、起播定位 |
+| 听书动作面的公共判据（播放/暂停切换、异步动作失败上报、错误码 → 文案） | `client/tts/listen-actions.ts` 的 `toggleListenPlayback` / `runListen` / `listenErrorReporter`；翻译口 `client/tts/tts-error.ts` 的 `ttsErrorMessage` | 各表面的 markup 与可点区域、播放层状态机、文案键本身（`copy/tts.ts`） |
 | cookie 串的 `k=v;` 解析（登录脚本产出与登录面板手工输入同一条语法） | `shared/cookies.ts` 的 `parseCookieString` | 登录态往哪落盘（`reading.ts` 的 `saveAuth` / `login`） |
 | 登录执行（源存在性、loginUrl 形态判别、脚本执行 → outcome 判别联合） | `services/reading/reading.ts` 的 `login`（`LoginOutcome` 单点） | 登录态落盘形状与应用、按钮动作、body 形状、outcome → 状态码与文案 |
 | 日志前缀与级别出口 | `services/http/log.ts` 的 `log` / `setLogSink`；例外 `engine/rejection-guard.ts` 的 `consoleGuardSink`（`ADR-0059`） | 日志往哪投 |

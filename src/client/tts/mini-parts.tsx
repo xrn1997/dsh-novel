@@ -2,7 +2,8 @@ import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { useCopy } from '../copy/index.js'
 import { useStore } from '../app/store.js'
 import { chapterProgressOf, listenFaceOf } from './listen-readout.js'
-import { pauseListening, resumeListening, seekParagraph, ttsPlayer, ttsProgress } from './player.js'
+import { seekParagraph, ttsPlayer, ttsProgress } from './player.js'
+import { toggleListenPlayback } from './listen-actions.js'
 
 /** 图标与小件的**呈现层**：判据（能否暂停 / 空章抑制 / 段内进度是否真实）全部住
  *  `listen-readout.ts` 的 `listenFaceOf`，这里只按成品摆形状。 */
@@ -44,8 +45,7 @@ export function RingPlay(): ReactNode {
       title={label}
       onClick={(event) => {
         event.stopPropagation()
-        if (busy) pauseListening()
-        else resumeListening()
+        toggleListenPlayback()
       }}
     >
       <svg className="novel-tts-ring" viewBox="0 0 48 48" aria-hidden="true">

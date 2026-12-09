@@ -7,7 +7,7 @@ import { ChapterSeek, MINI_ICON, RingPlay } from './mini-parts.js'
 import { useTimerReadout } from './use-timer-readout.js'
 import { pushError } from '../app/transient.js'
 import { skipParagraph, stopListening, ttsPlayer } from './player.js'
-import { ttsErrorMessage } from './tts-error.js'
+import { listenErrorReporter, runListen } from './listen-actions.js'
 import { SETTINGS_ICON } from './TtsSettings.js'
 import { TtsCastCapsule } from './TtsCastCapsule.js'
 
@@ -41,9 +41,8 @@ export function TtsMiniPanel({
   const timer = useTimerReadout(st, t)
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const [truncated, setTruncated] = useState(false)
-  const skip = (delta: 1 | -1): void => {
-    void skipParagraph(delta).catch((error: unknown) => { pushError(ttsErrorMessage(t, error)) })
-  }
+  const report = listenErrorReporter(t, pushError)
+  const skip = (delta: 1 | -1): void => { runListen(skipParagraph(delta), report) }
   const sub = `${st.title} · ${t('tts.mini.chapter', { n: st.chapterIndex + 1 })}`
   const showFoot = face.hasSegments || st.rate !== 1 || timer.counting
   const castCapsule = castCapsuleOf(st, t)
