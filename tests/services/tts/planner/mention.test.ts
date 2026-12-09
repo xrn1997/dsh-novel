@@ -324,3 +324,42 @@ describe('extractMentions：词边界、数字名与锚点非姓氏发现', () =
     }
   })
 })
+
+/**
+ * 两遍扫描共用的分词 / 引号扫描缓存（以及 `normalizeEntityName` 的 memo）是纯缓存：同一输入必须
+ * 给出逐项相同的输出，且不因调用次序串味。这条钉的是「缓存不改变语义」——它比单次抽取值更容易
+ * 被将来的改动破坏（例如有人把按段的键换成按位置的键）。
+ */
+describe('extractMentions：重复调用与缓存', () => {
+  const PARAS = [
+    '林远看着苏晴，低声道：“走吧。”',
+    '苏晴点了点头，转身离去。',
+    '黑衣人从阴影里走了出来，灰袍老者跟在后面。',
+  ]
+
+  it('同一章同一输入重复调用，结果逐项相同', () => {
+    const first = extractMentions(PARAS, 0)
+    const second = extractMentions(PARAS, 0)
+    const third = extractMentions(PARAS, 0)
+    expect(second).toEqual(first)
+    expect(third).toEqual(first)
+  })
+
+  it('同一段文本出现在不同引号起始态时，各自按自己的状态判定', () => {
+    const carry: ChapterCarryState = { inQuote: true, lastSpeakerId: null, pingPongPair: null, activeChapterIndex: 0 }
+    const cold = extractMentions(['苏晴来了。'], 1)
+    const warm = extractMentions(['苏晴来了。'], 1, carry)
+    expect(cold.map((m) => m.inQuote)).toEqual([false])
+    expect(warm.map((m) => m.inQuote)).toEqual([true])
+  })
+
+  it('同一次调用里同一段文本落在不同引号起始态：缓存按状态分开认，不串味', () => {
+    // 第 1 段开引号 → 第 2 段以「引号内」开始（同一段文本），收尾引号把它关上 → 第 3 段又是
+    // 同一段文本但以「引号外」开始。若缓存键漏了起始态，第 3 段会复用第 2 段的扫描结果。
+    const paragraphs = ['“苏晴开口。', '苏晴来了。”', '苏晴来了。”']
+    const mentions = extractMentions(paragraphs, 0)
+    expect(mentions.map((m) => [m.paragraphIndex, m.inQuote])).toEqual([
+      [0, true], [1, true], [2, false],
+    ])
+  })
+})

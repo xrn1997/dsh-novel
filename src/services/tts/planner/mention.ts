@@ -7,6 +7,7 @@ import {
   type MentionRecord,
 } from './types.js'
 import { scanQuotes } from './splitter.js'
+import type { QuoteScan } from './splitter.js'
 
 /**
  * 角色提及抽取：**零外部依赖，以 Node 原生 `Intl.Segmenter` 词边界为基础**，
@@ -88,6 +89,20 @@ const ROLE_LABELS = [
   '护卫', '侍女', '小厮', '车夫', '船夫', '樵夫', '渔夫', '乞丐', '和尚', '道士',
   '尼姑', '管家', '村长', '里正', '衙役', '捕快', '镖师', '账房', '杂役', '前辈',
 ].sort((a, b) => b.length - a.length)
+
+/** 角色词按**首字**分桶（表已按长度降序，桶内顺序即原序）：逐词元扫 64 条 `startsWith` 是热路径上
+ *  最贵的常量（实测占 `matchRoleLabelTokens` 的主体）。首字不同的词不可能命中，分桶不改变结果。 */
+const ROLE_LABELS_BY_FIRST: ReadonlyMap<string, readonly string[]> = (() => {
+  const buckets = new Map<string, string[]>()
+  for (const label of ROLE_LABELS) {
+    const first = label[0]
+    if (first === undefined) continue
+    const bucket = buckets.get(first)
+    if (bucket === undefined) buckets.set(first, [label])
+    else bucket.push(label)
+  }
+  return buckets
+})()
 
 /** 颜色/材质 + 人/客/者 的临时角色模式（`灰袍老者` 一类，配合词边界检查）。 */
 const ROLE_PATTERNS: readonly RegExp[] = [
@@ -238,11 +253,18 @@ const IDIOM_ABAB_RE = /^一[\u4e00-\u9fff]一[\u4e00-\u9fff]$/u
 
 // ── 归一化与停用词 ──────────────────────────────────────────────────────
 
+/** 归一化结果的进程内 memo：同一章里同一个词元会被两遍扫描反复归一（`isStopWordName` 也走它）。
+ *  纯函数、键是原文，故命中即同值；上限后整批清空（不做 LRU——这里没有「哪条更值钱」的信息）。 */
+const NORMALIZE_CACHE_MAX = 4096
+const normalizeCache = new Map<string, string>()
+
 /**
  * 归一化实体名：去前后空白、包裹引号/括弧/标点与尾随括注，**不截断任何名字字**。
  * `“苏晴，”` → `苏晴`；`（林明远）` → `林明远`；`欧阳修。` → `欧阳修`。
  */
 export function normalizeEntityName(raw: string): string {
+  const cached = normalizeCache.get(raw)
+  if (cached !== undefined) return cached
   let text = raw.trim()
   for (let round = 0; round < 4; round += 1) {
     const before = text
@@ -254,7 +276,10 @@ export function normalizeEntityName(raw: string): string {
     if (text === before) break
   }
   text = text.replace(/(?<=[\u3400-\u4dbf\u4e00-\u9fff])\s+(?=[\u3400-\u4dbf\u4e00-\u9fff])/gu, '')
-  return text.replace(/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/gu, '').trim()
+  const out = text.replace(/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/gu, '').trim()
+  if (normalizeCache.size >= NORMALIZE_CACHE_MAX) normalizeCache.clear()
+  normalizeCache.set(raw, out)
+  return out
 }
 
 /** 姓氏 + 常用词撞车的黑名单：这些两字串在叙述里是普通词，不是人。 */
@@ -655,7 +680,10 @@ function matchRoleLabelTokens(
   const tok = tokens[tokenIndex]
   if (tok === undefined || !tok.isHan) return undefined
   const slice = text.slice(tok.start)
-  const exact = ROLE_LABELS.find((label) => slice.startsWith(label))
+  const first = slice[0]
+  const exact = first === undefined
+    ? undefined
+    : ROLE_LABELS_BY_FIRST.get(first)?.find((label) => slice.startsWith(label))
   const patterned = exact ?? ROLE_PATTERNS.map((re) => re.exec(slice)).find((m) => m !== null)?.[0]
   if (patterned === undefined) return undefined
   const endTokenIdx = matchTokenSpanEnd(tokens, tokenIndex, tok.start + patterned.length)
@@ -1101,14 +1129,17 @@ function walkChapter(
   carry: ChapterCarryState | undefined,
   seeds: ReadonlySet<string>,
   visit: (event: ScanEvent) => number,
+  /** 分词 / 引号扫描的读口：`extractMentions` 两遍扫描共用一份缓存，别的调用方走缺省现算。 */
+  tokensOf: (text: string) => SegToken[] = tokenize,
+  scanOf: (text: string, startInQuote: boolean) => QuoteScan = scanQuotes,
 ): void {
   const consecutive = carry !== undefined && carry.activeChapterIndex === chapterIndex - 1
   let inQuote = consecutive ? carry.inQuote : false
   paragraphs.forEach((text, paragraphIndex) => {
-    const scan = scanQuotes(text, inQuote)
+    const scan = scanOf(text, inQuote)
     inQuote = scan.endInQuote
     const spans = scan.spans
-    const tokens = tokenize(text)
+    const tokens = tokensOf(text)
     let t = 0
     while (t < tokens.length) {
       const tok = tokens[t]
@@ -1186,6 +1217,8 @@ function collectStatsAndSeeds(
   paragraphs: readonly string[],
   chapterIndex: number,
   carry: ChapterCarryState | undefined,
+  tokensOf?: (text: string) => SegToken[],
+  scanOf?: (text: string, startInQuote: boolean) => QuoteScan,
 ): MentionStats {
   const stats: MentionStats = {
     standaloneShort: new Map(),
@@ -1221,7 +1254,7 @@ function collectStatsAndSeeds(
       tryDiscoverSeed(event.base.text, event.base.tokens, event.base.tokenIndex, stats.seeds)
     }
     return 1
-  })
+  }, tokensOf, scanOf)
   // 种子前缀清理：若已有短名/短种子 `P`，则删掉 `P + 非称谓尾巴` 的粘连种子（如 `银儿很快`/`银儿分析` → `银儿`）
   for (const seed of [...stats.seeds]) {
     for (let len = 2; len < seed.length; len += 1) {
@@ -1283,7 +1316,26 @@ export function extractMentions(
   chapterIndex: number,
   carry?: ChapterCarryState,
 ): MentionRecord[] {
-  const stats = collectStatsAndSeeds(paragraphs, chapterIndex, carry)
+  // 两遍扫描（统计一遍、产出提及一遍）共用同一份分词与引号扫描：段文本与起始引号态在第二遍逐段
+  // 复现，故缓存全命中；没有它，`Intl.Segmenter` 与引号扫描各要跑两遍（实测占 ~31%）。
+  const tokenCache = new Map<string, SegToken[]>()
+  const scanCache = new Map<string, { startInQuote: boolean; scan: QuoteScan }>()
+  const tokensOf = (text: string): SegToken[] => {
+    let tokens = tokenCache.get(text)
+    if (tokens === undefined) {
+      tokens = tokenize(text)
+      tokenCache.set(text, tokens)
+    }
+    return tokens
+  }
+  const scanOf = (text: string, startInQuote: boolean): QuoteScan => {
+    const hit = scanCache.get(text)
+    if (hit !== undefined && hit.startInQuote === startInQuote) return hit.scan
+    const scan = scanQuotes(text, startInQuote)
+    scanCache.set(text, { startInQuote, scan })
+    return scan
+  }
+  const stats = collectStatsAndSeeds(paragraphs, chapterIndex, carry, tokensOf, scanOf)
   const mentions: MentionRecord[] = []
   let activeParaIndex = -1
   let activeParaText = ''
@@ -1351,7 +1403,7 @@ export function extractMentions(
       return 1
     }
     return 1
-  })
+  }, tokensOf, scanOf)
   flushParagraph()
   return mentions
 }
