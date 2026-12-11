@@ -2,8 +2,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
-import { NovelConfigPageView, watchSavebarPin } from '../../src/client/sources/config-page.js'
-import { zhTranslate, type CopyKey } from '../../src/client/copy/index.js'
+import { NovelConfigPageView, watchSavebarPin } from '../../packages/client/src/sources/config-page.js'
+import { zhTranslate, type CopyKey } from '../../packages/client/src/copy/index.js'
 import { must } from '../support/fixture.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { launchBrowser } from './epub-host.js'
@@ -59,7 +59,14 @@ const PAGE_ROWS: readonly (readonly [CopyKey, number])[] = [
   ['config.group.ttsDirector', 5],
 ]
 
-interface Rect { left: number; right: number; top: number; bottom: number; width: number; height: number }
+interface Rect {
+  left: number
+  right: number
+  top: number
+  bottom: number
+  width: number
+  height: number
+}
 interface RowRead {
   name: string
   row: Rect
@@ -76,7 +83,12 @@ interface RowRead {
   rowScroll: number
   rowClient: number
 }
-interface NavItemRead { rect: Rect; current: string | null; text: string; child: boolean }
+interface NavItemRead {
+  rect: Rect
+  current: string | null
+  text: string
+  child: boolean
+}
 interface Read {
   rows: RowRead[]
   nav: Rect
@@ -153,23 +165,31 @@ function markupOf(options: MeasureOptions): string {
 describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导航、字段行与保存条', () => {
   let browser: Browser
 
-  beforeAll(async () => { browser = await launchBrowser() }, 90_000)
+  beforeAll(async () => {
+    browser = await launchBrowser()
+  }, 90_000)
   // 四道浏览器门并行时，冷启动的 Chromium 收尾可超过缺省 10s 钩子时限：只延这一颗，判据不动
-  afterAll(async () => { await browser.close() }, 90_000)
+  afterAll(async () => {
+    await browser.close()
+  }, 90_000)
 
   /** 在给定容器宽度下量一次：配置页的退档按 `.novel-cfg` 自身宽度判定，所以限宽即限档。 */
   async function measure(px: number, options: MeasureOptions = {}): Promise<Read> {
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
     await page.setContent(
-      '<!doctype html><html><head><meta charset="utf-8"></head><body>'
-      + `<div style="width:${px}px;margin:0 auto">${markupOf(options)}</div></body></html>`,
+      '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        `<div style="width:${px}px;margin:0 auto">${markupOf(options)}</div></body></html>`,
     )
     const out = JSON.parse(await page.evaluate(probe)) as Read
     await page.context().close()
     return out
   }
 
-  const row = (r: Read, name: string): RowRead => must(r.rows.find((x) => x.name === name), `行「${name}」`)
+  const row = (r: Read, name: string): RowRead =>
+    must(
+      r.rows.find((x) => x.name === name),
+      `行「${name}」`,
+    )
 
   /**
    * 保存条吸底的位置：滚动区可能把页面底部留白做成滚动容器的 `padding-bottom`（这里用 48px 模拟），
@@ -183,13 +203,13 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
   async function measurePinnedSavebar(): Promise<{ before: number; after: number; stickyBottom: string }> {
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
     await page.setContent(
-      '<!doctype html><html><head><meta charset="utf-8"></head><style>'
-      + 'html, body { height: 100%; margin: 0 }'
-      // 带底部内边距的滚动区形状：整页滚动，底部 48px 内边距
-      + '.host-scroll { height: 100%; overflow-y: auto; box-sizing: border-box; padding: 0 48px 48px }'
-      + '.before { height: 900px } .after { height: 600px }'
-      + `</style></head><body><div class="host-scroll"><div class="before"></div>${markupOf({})}`
-      + '<div class="after"></div></div></body></html>',
+      '<!doctype html><html><head><meta charset="utf-8"></head><style>' +
+        'html, body { height: 100%; margin: 0 }' +
+        // 带底部内边距的滚动区形状：整页滚动，底部 48px 内边距
+        '.host-scroll { height: 100%; overflow-y: auto; box-sizing: border-box; padding: 0 48px 48px }' +
+        '.before { height: 900px } .after { height: 600px }' +
+        `</style></head><body><div class="host-scroll"><div class="before"></div>${markupOf({})}` +
+        '<div class="after"></div></div></body></html>',
     )
     await page.evaluate(`(() => { const host = document.querySelector('.host-scroll')
       const card = document.querySelector('.novel-cfg-card')
@@ -199,8 +219,10 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
       return { gap: host.getBoundingClientRect().bottom - bar.getBoundingClientRect().bottom,
         stickyBottom: getComputedStyle(bar).bottom } })()`
     const before = await page.evaluate<{ gap: number }>(read)
-    await page.evaluate(`(${watchSavebarPin.toString()})`
-      + `(document.querySelector('.novel-cfg-savebar'), document.querySelector('.novel-cfg-card'))`)
+    await page.evaluate(
+      `(${watchSavebarPin.toString()})` +
+        `(document.querySelector('.novel-cfg-savebar'), document.querySelector('.novel-cfg-card'))`,
+    )
     const after = await page.evaluate<{ gap: number; stickyBottom: string }>(read)
     await page.context().close()
     return { before: before.gap, after: after.gap, stickyBottom: after.stickyBottom }
@@ -215,35 +237,41 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
 
   it('宽档：左导航右内容，一屏只放当前页，说明常显且框内后缀不越界', async () => {
     const r = await measure(1000)
-expect(r.navItems.length, '导航列出全部页（六个分区 + 两个子页）').toBe(8)
-    expect(r.navItems.filter((item) => item.current === 'true'), '当前页恰有一个').toHaveLength(1)
+    expect(r.navItems.length, '导航列出全部页（六个分区 + 两个子页）').toBe(8)
+    expect(
+      r.navItems.filter((item) => item.current === 'true'),
+      '当前页恰有一个',
+    ).toHaveLength(1)
     // 导航在左、内容在右，两栏不叠
     expect(r.nav.right, '导航压到内容上').toBeLessThanOrEqual(r.main.left + 0.5)
     // 右侧只放当前页（缺省第一个分区）的行
-    expect(r.rows.length, '一屏只放当前页')
-      .toBe(must(PAGE_ROWS.find(([key]) => key === 'config.group.search')?.[1], '搜索页的行数'))
+    expect(r.rows.length, '一屏只放当前页').toBe(
+      must(PAGE_ROWS.find(([key]) => key === 'config.group.search')?.[1], '搜索页的行数'),
+    )
 
     for (const x of r.rows) {
-      expect.soft(x.rowScroll, `${x.name} 这一行横向溢出 ${x.rowScroll - x.rowClient}px`)
+      expect
+        .soft(x.rowScroll, `${x.name} 这一行横向溢出 ${x.rowScroll - x.rowClient}px`)
         .toBeLessThanOrEqual(x.rowClient)
       // 两条轴：标签列在左、控件列在右，不叠
       expect.soft(x.label.right, `${x.name} 的标签列压到控件列上`).toBeLessThanOrEqual(x.control.left + 0.5)
       // 说明常显（这一格管什么，不点也看得见）
       expect.soft(x.meaningShown, `${x.name} 的说明没有常显`).toBe(true)
-      expect.soft(x.meaning?.top ?? 0, `${x.name} 的说明不在标签下方`)
-        .toBeGreaterThanOrEqual(x.label.top - 0.5)
+      expect.soft(x.meaning?.top ?? 0, `${x.name} 的说明不在标签下方`).toBeGreaterThanOrEqual(x.label.top - 0.5)
       // 值、单位、回读全在同一条框内：不越出框右缘，也不压住户（input 的右缘之前）
-      for (const [what, part] of [['单位', x.unit], ['回读', x.read]] as const) {
+      for (const [what, part] of [
+        ['单位', x.unit],
+        ['回读', x.read],
+      ] as const) {
         if (part === null) continue
         expect.soft(part.right, `${x.name} 的${what}跑出了框外`).toBeLessThanOrEqual(x.field.right + 0.5)
         expect.soft(part.left, `${x.name} 的${what}压在输入区里`).toBeGreaterThanOrEqual(x.input.right - 0.5)
         expect.soft(part.top, `${x.name} 的${what}不在框的垂直范围内`).toBeGreaterThanOrEqual(x.field.top - 0.5)
-        expect.soft(part.bottom, `${x.name} 的${what}不在框的垂直范围内`)
-          .toBeLessThanOrEqual(x.field.bottom + 0.5)
+        expect.soft(part.bottom, `${x.name} 的${what}不在框的垂直范围内`).toBeLessThanOrEqual(x.field.bottom + 0.5)
       }
     }
 
-// 卡片的上下两条常驻件：页头在卡片之上，保存条在内容之下、且横跨两列贴卡片底边
+    // 卡片的上下两条常驻件：页头在卡片之上，保存条在内容之下、且横跨两列贴卡片底边
     expect(r.head.bottom, '页头不在卡片之上').toBeLessThanOrEqual(r.card.top + 0.5)
     expect(r.savebar.top, '保存条不在内容之下').toBeGreaterThanOrEqual(r.main.bottom - 0.5)
     for (const part of [r.savebar]) {
@@ -257,13 +285,19 @@ expect(r.navItems.length, '导航列出全部页（六个分区 + 两个子页�
       const r = await measure(1000, { section })
       expect(r.rows.length, `${section} 的行数`).toBe(count)
       expect(r.navItems.length, '导航不随页变').toBe(8)
-      expect(r.navItems.filter((item) => item.current === 'true'), `${section} 的当前项`).toHaveLength(1)
+      expect(
+        r.navItems.filter((item) => item.current === 'true'),
+        `${section} 的当前项`,
+      ).toHaveLength(1)
     }
   })
 
   it('子页在导航上缩进一档：章节导演与引擎管理挂在听书下面', async () => {
     const r = await measure(1000)
-    const parent = must(r.navItems.find((item) => item.text.includes('听书')), '听书导航项')
+    const parent = must(
+      r.navItems.find((item) => item.text.includes('听书')),
+      '听书导航项',
+    )
     const children = r.navItems.filter((item) => item.child)
     expect(children.length, '两个子页').toBe(2)
     for (const child of children) {
@@ -271,7 +305,10 @@ expect(r.navItems.length, '导航列出全部页（六个分区 + 两个子页�
       expect.soft(child.rect.top, '子页不在父项下方').toBeGreaterThan(parent.rect.top)
     }
     // 管理区页没有字段：导航右侧不报数
-    const manager = must(r.navItems.find((item) => item.text.includes('朗读引擎与订阅')), '引擎管理导航项')
+    const manager = must(
+      r.navItems.find((item) => item.text.includes('朗读引擎与订阅')),
+      '引擎管理导航项',
+    )
     expect(manager.text.replace('朗读引擎与订阅', '').trim(), '管理区页不报字段数').toBe('')
   })
 
@@ -305,8 +342,7 @@ expect(r.navItems.length, '导航列出全部页（六个分区 + 两个子页�
     expect(r.nav.bottom, '窄档导航没折到内容上方').toBeLessThanOrEqual(r.main.top + 0.5)
     for (const x of r.rows) {
       expect.soft(x.label.bottom, `${x.name} 在窄档没有折到控件上面`).toBeLessThanOrEqual(x.field.top + 0.5)
-      expect.soft(x.rowScroll, `${x.name} 在窄档溢出 ${x.rowScroll - x.rowClient}px`)
-        .toBeLessThanOrEqual(x.rowClient)
+      expect.soft(x.rowScroll, `${x.name} 在窄档溢出 ${x.rowScroll - x.rowClient}px`).toBeLessThanOrEqual(x.rowClient)
       expect.soft(x.input.width, `${x.name} 在窄档被压扁`).toBeGreaterThanOrEqual(120)
       if (x.unit !== null) {
         expect(x.unit.right, `${x.name} 的单位后缀在窄档跑出框外`).toBeLessThanOrEqual(x.field.right + 0.5)
@@ -320,8 +356,9 @@ expect(r.navItems.length, '导航列出全部页（六个分区 + 两个子页�
 
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
     await page.setContent(
-      '<!doctype html><html><head><meta charset="utf-8"></head><body>'
-      + markupOf({ section: 'config.group.ttsDirector' }) + '</body></html>',
+      '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        markupOf({ section: 'config.group.ttsDirector' }) +
+        '</body></html>',
     )
     const style = await page.evaluate(() => {
       const row = document.querySelector('[data-novel-cfg-row="ttsDirectorEnabled"]')
@@ -345,8 +382,9 @@ expect(r.navItems.length, '导航列出全部页（六个分区 + 两个子页�
   it('排版层级：分区标题 > 字段标签 > 说明', async () => {
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
     await page.setContent(
-      '<!doctype html><html><head><meta charset="utf-8"></head><body>'
-      + markupOf({ section: 'config.group.storage' }) + '</body></html>',
+      '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        markupOf({ section: 'config.group.storage' }) +
+        '</body></html>',
     )
     const out = await page.evaluate(() => {
       const size = (el: Element | null): number =>
@@ -401,7 +439,9 @@ expect(r.navItems.length, '导航列出全部页（六个分区 + 两个子页�
     const off = await styleOf(false)
     const on = await styleOf(true)
     expect(['none', 'matrix(1, 0, 0, 1, 0, 0)'], '关闭态滑块不位移').toContain(off.transform)
-    expect(on.transform, '开启态滑块必须位移——data-checked 与 aria-checked 任何一边丢了都会退回关闭态').not.toBe(off.transform)
+    expect(on.transform, '开启态滑块必须位移——data-checked 与 aria-checked 任何一边丢了都会退回关闭态').not.toBe(
+      off.transform,
+    )
     expect(on.background, '开启态轨道必须换成成功色').not.toBe(off.background)
   })
 
@@ -427,8 +467,8 @@ expect(r.navItems.length, '导航列出全部页（六个分区 + 两个子页�
     )
     const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage()
     await page.setContent(
-      '<!doctype html><html><head><meta charset="utf-8"><style>html,body{height:100%;margin:0}</style></head>'
-      + `<body>${markup}</body></html>`,
+      '<!doctype html><html><head><meta charset="utf-8"><style>html,body{height:100%;margin:0}</style></head>' +
+        `<body>${markup}</body></html>`,
     )
     const layout = await page.evaluate(() => {
       const rect = (el: Element | null) => {
@@ -463,8 +503,9 @@ expect(r.navItems.length, '导航列出全部页（六个分区 + 两个子页�
 
   it('深浅主题自适应：两层平铺（无凸起右栏）、激活态与回读跟 business 蓝、select option 不透明且随主题切换', async () => {
     async function themeProbe(mode: 'light' | 'dark') {
-      const vars = mode === 'light'
-        ? `
+      const vars =
+        mode === 'light'
+          ? `
           --dsw-alias-bg-base: #ffffff;
           --dsw-alias-bg-layer-1: #ffffff;
           --dsw-alias-bg-layer-2: #f7f8fa;
@@ -476,7 +517,7 @@ expect(r.navItems.length, '导航列出全部页（六个分区 + 两个子页�
           --dsw-alias-state-business-primary: #2f6feb;
           --dsw-alias-state-business-tertiary: rgba(47, 111, 235, 0.12);
         `
-        : `
+          : `
           --dsw-alias-bg-base: #18181b;
           --dsw-alias-bg-layer-1: #18181b;
           --dsw-alias-bg-layer-2: #222226;
@@ -490,10 +531,10 @@ expect(r.navItems.length, '导航列出全部页（六个分区 + 两个子页�
         `
       const page = await (await browser.newContext({ viewport: { width: 1200, height: 800 } })).newPage()
       await page.setContent(
-        `<!doctype html><html><head><meta charset="utf-8"><style>body{${vars}}</style></head><body>`
-        + markupOf({ section: 'config.group.ttsDirector' })
-        + markupOf({ section: 'config.group.storage' })
-        + '</body></html>',
+        `<!doctype html><html><head><meta charset="utf-8"><style>body{${vars}}</style></head><body>` +
+          markupOf({ section: 'config.group.ttsDirector' }) +
+          markupOf({ section: 'config.group.storage' }) +
+          '</body></html>',
       )
       const out = await page.evaluate(() => {
         const navOn = document.querySelector('.novel-cfg-navitem.on')

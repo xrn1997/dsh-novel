@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { evaluate } from '../../src/engine/index.js'
+import { evaluate } from '@dsh-novel/engine/index.js'
 
 /**
  * **取值用途（usage='value'）下链尾剩节点集**的口径。

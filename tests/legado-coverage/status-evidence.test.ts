@@ -32,7 +32,8 @@ function fileText(rel: string): string | null {
  * （负向后视排除 `-` 与词字符）：在册的 `rule-coverage.test.ts` 不是那份已出库的覆盖门，裸子串匹配会把
  * 合法证据误判成悬空引用，而「反引号紧邻」这种 note 里最常见的引用形态又必须命中。
  */
-const DEAD = /docs\/(design|reference)\/|CONTEXT\.md|compat\/README\.md|(?<![-\w])coverage\.test\.ts|citation-liveness|matrix-pointers|docs-module-symbols|docs-references|docs-pinned-copy|known-open/
+const DEAD =
+  /docs\/(design|reference)\/|CONTEXT\.md|compat\/README\.md|(?<![-\w])coverage\.test\.ts|citation-liveness|matrix-pointers|docs-module-symbols|docs-references|docs-pinned-copy|known-open/
 
 describe('implemented 行的证据必须现查得到', () => {
   const rows = COVERAGE.filter((r) => r.status === 'implemented')
@@ -48,7 +49,10 @@ describe('implemented 行的证据必须现查得到', () => {
       if (!r.impl) continue
       const [file, symbol] = r.impl
       const code = fileText(file)
-      if (code === null) { bad.push(`${r.id}: 实现文件不在场 ${file}`); continue }
+      if (code === null) {
+        bad.push(`${r.id}: 实现文件不在场 ${file}`)
+        continue
+      }
       if (!withoutComments(code).includes(symbol)) bad.push(`${r.id}: ${file} 里查不到 ${symbol}`)
     }
     expect(bad, `实现证据漂了：\n${bad.join('\n')}`).toEqual([])
@@ -60,7 +64,10 @@ describe('implemented 行的证据必须现查得到', () => {
       if (!r.test) continue
       const [file, snippet] = r.test
       const code = fileText(file)
-      if (code === null) { bad.push(`${r.id}: 测试文件不在场 ${file}`); continue }
+      if (code === null) {
+        bad.push(`${r.id}: 测试文件不在场 ${file}`)
+        continue
+      }
       if (!code.includes(snippet)) bad.push(`${r.id}: ${file} 里没有用例片段 ${JSON.stringify(snippet)}`)
     }
     expect(bad, `钉子证据漂了：\n${bad.join('\n')}`).toEqual([])

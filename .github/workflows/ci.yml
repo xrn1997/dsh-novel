@@ -3,7 +3,7 @@ name: CI
 # 离线门：类型 / 规则 / 契约 / 打包 / compat 回放。
 # 真链路门（REPROBE / CONTENT_AUDIT / SEARCH_FILTER_AUDIT / EPUB_BROWSER / WEBVIEW /
 # INSTALL_CHECK）需要真实站点、真浏览器或本机宿主，刻意不进日常 CI；按
-# docs/development.md 的命令在开发机上手动跑。
+# AGENTS.md 的命令在开发机上手动跑。
 
 on:
   push:

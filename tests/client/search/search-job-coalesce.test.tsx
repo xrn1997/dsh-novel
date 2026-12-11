@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useSearchJob } from '../../../src/client/search/search-job.js'
-import type { SearchGroup, SearchJobSnapshot } from '../../../src/shared/wire.js'
+import { useSearchJob } from '../../../packages/client/src/search/search-job.js'
+import type { SearchGroup, SearchJobSnapshot } from '@dsh-novel/shared/wire.js'
 import { makeCoreDeps } from '../fake-deps.js'
 import { pick } from '../../support/fixture.js'
 
@@ -14,8 +14,15 @@ afterEach(() => {
 const group = (i: number): SearchGroup => ({ sourceId: `s${i}`, sourceName: `s${i}`, status: 'verified', hits: [] })
 
 const snapshot = (n: number, phase: 'running' | 'done' = 'running', id = 'J'): SearchJobSnapshot => ({
-  id, keyword: 'k', phase, cancelled: false, total: 40, done: n,
-  added: n === 0 ? [] : [group(n)], next: n, startedAt: 0,
+  id,
+  keyword: 'k',
+  phase,
+  cancelled: false,
+  total: 40,
+  done: n,
+  added: n === 0 ? [] : [group(n)],
+  next: n,
+  startedAt: 0,
   ...(phase === 'done' ? { finishedAt: 1 } : {}),
 })
 
@@ -35,7 +42,9 @@ describe('搜索观察通道：大轮次合并 UI 更新', () => {
       apiEventStream: openStream(frames),
     })
     const hook = renderHook(() => useSearchJob(deps))
-    await act(async () => { await Promise.resolve() })
+    await act(async () => {
+      await Promise.resolve()
+    })
     expect(hook.result.current.round?.id).toBe('J')
     expect(frames).toHaveLength(1)
 
@@ -44,10 +53,14 @@ describe('搜索观察通道：大轮次合并 UI 更新', () => {
     })
     // 前 16 组即时落；17..20 合并进一次待发更新
     expect(hook.result.current.round?.groups).toHaveLength(16)
-    await act(async () => { vi.advanceTimersByTime(200) })
+    await act(async () => {
+      vi.advanceTimersByTime(200)
+    })
     expect(hook.result.current.round?.groups).toHaveLength(20)
 
-    await act(async () => { pick(frames, 0)(JSON.stringify({ job: snapshot(21, 'done') })) })
+    await act(async () => {
+      pick(frames, 0)(JSON.stringify({ job: snapshot(21, 'done') }))
+    })
     expect(hook.result.current.round?.groups).toHaveLength(21)
     expect(hook.result.current.round?.running).toBe(false)
   })
@@ -62,16 +75,22 @@ describe('搜索观察通道：大轮次合并 UI 更新', () => {
       apiEventStream: openStream(frames),
     })
     const hook = renderHook(() => useSearchJob(deps))
-    await act(async () => { await Promise.resolve() })
+    await act(async () => {
+      await Promise.resolve()
+    })
     await act(async () => {
       for (let i = 1; i <= 20; i++) pick(frames, 0)(JSON.stringify({ job: snapshot(i) }))
     })
-    expect(hook.result.current.round?.groups).toHaveLength(16)   // 17..20 还在待发里
+    expect(hook.result.current.round?.groups).toHaveLength(16) // 17..20 还在待发里
 
-    await act(async () => { pick(frames, 0)(JSON.stringify({ job: snapshot(1, 'running', 'K') })) })
+    await act(async () => {
+      pick(frames, 0)(JSON.stringify({ job: snapshot(1, 'running', 'K') }))
+    })
     expect(hook.result.current.round?.id).toBe('K')
-    await act(async () => { vi.advanceTimersByTime(200) })
+    await act(async () => {
+      vi.advanceTimersByTime(200)
+    })
     expect(hook.result.current.round?.id).toBe('K')
-    expect(hook.result.current.round?.groups).toHaveLength(1)    // 新轮基线那一组，不是旧轮的 20 组
+    expect(hook.result.current.round?.groups).toHaveLength(1) // 新轮基线那一组，不是旧轮的 20 组
   })
 })

@@ -1,0 +1,14 @@
+{
+  "name": "@dsh-novel/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "iconv-lite": "^0.7.3",
+    "zod": "^4.6.7"
+  },
+  "exports": {
+    "./*.js": "./src/*.ts",
+    "./*": "./src/*.ts"
+  }
+}

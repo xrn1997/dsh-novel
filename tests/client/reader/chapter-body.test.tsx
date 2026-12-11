@@ -3,11 +3,11 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { chapterContentToText, splitParagraphs } from '../../../src/shared/chapter-text.js'
-import { readingPositionAt } from '../../../src/client/reader/reader-geometry.js'
-import { ChapterBody } from '../../../src/client/reader/views/ChapterBody.js'
-import { chapterBodyProjection } from '../../../src/client/app/util.js'
-import type { ChapterContent, ContentNode, ContentTag, ReadingTarget } from '../../../src/shared/wire.js'
+import { chapterContentToText, splitParagraphs } from '@dsh-novel/shared/chapter-text.js'
+import { readingPositionAt } from '../../../packages/client/src/reader/reader-geometry.js'
+import { ChapterBody } from '../../../packages/client/src/reader/views/ChapterBody.js'
+import { chapterBodyProjection } from '../../../packages/client/src/app/util.js'
+import type { ChapterContent, ContentNode, ContentTag, ReadingTarget } from '@dsh-novel/shared/wire.js'
 import { pick, must } from '../../support/fixture.js'
 
 /**
@@ -31,14 +31,29 @@ function element(
   over: { rowSpan?: number; colSpan?: number; start?: number; value?: number } = {},
 ): ContentNode {
   return {
-    kind: 'element', id, tag, children,
-    rowSpan: over.rowSpan ?? null, colSpan: over.colSpan ?? null,
-    start: over.start ?? null, value: over.value ?? null,
+    kind: 'element',
+    id,
+    tag,
+    children,
+    rowSpan: over.rowSpan ?? null,
+    colSpan: over.colSpan ?? null,
+    start: over.start ?? null,
+    value: over.value ?? null,
   }
 }
 
-const link = (id: string, target: ReadingTarget, role: 'normal' | 'noteref' | 'backlink', label: string): ContentNode =>
-  ({ kind: 'link', id, target, role, children: [text(label)] })
+const link = (
+  id: string,
+  target: ReadingTarget,
+  role: 'normal' | 'noteref' | 'backlink',
+  label: string,
+): ContentNode => ({
+  kind: 'link',
+  id,
+  target,
+  role,
+  children: [text(label)],
+})
 
 afterEach(cleanup)
 
@@ -53,7 +68,9 @@ describe('文字面（kind:text）', () => {
 
   it('书内文本里的 HTML 只是字面量：不解析、不注入', () => {
     const raw = '<img src=x onerror="alert(1)"><script>bad()</script>'
-    const { container } = render(<ChapterBody content={{ kind: 'text', text: raw }} bookKey={bookKey} onNavigate={() => {}} />)
+    const { container } = render(
+      <ChapterBody content={{ kind: 'text', text: raw }} bookKey={bookKey} onNavigate={() => {}} />,
+    )
     expect(container.querySelector('img')).toBeNull()
     expect(container.querySelector('script')).toBeNull()
     expect(container.textContent).toBe(raw)
@@ -70,16 +87,25 @@ describe('剥重复章名后的段号（正文投影 + ChapterBody 偏移）', (
     expect(body.content).toEqual({ kind: 'text', text: '正文一\n正文二\n正文三' })
     expect(body.paragraphBase, '章名那一行占掉 1 个播放单元').toBe(1)
     const view = render(
-      <ChapterBody content={body.content} bookKey={bookKey} onNavigate={() => {}}
-        paragraphBase={body.paragraphBase} listenParagraph={0} />,
+      <ChapterBody
+        content={body.content}
+        bookKey={bookKey}
+        onNavigate={() => {}}
+        paragraphBase={body.paragraphBase}
+        listenParagraph={0}
+      />,
     )
-    expect([...view.container.querySelectorAll('p')].map((p) => p.getAttribute('data-pidx')))
-      .toEqual(['1', '2', '3'])
+    expect([...view.container.querySelectorAll('p')].map((p) => p.getAttribute('data-pidx'))).toEqual(['1', '2', '3'])
     // 0 号单元是只存在于播放层里的章名行：屏上没有对应块，高亮不许落在任何一行上
     expect(view.container.querySelector('.novel-tts-live'), '0 号段没有可命中的块').toBeNull()
     view.rerender(
-      <ChapterBody content={body.content} bookKey={bookKey} onNavigate={() => {}}
-        paragraphBase={body.paragraphBase} listenParagraph={1} />,
+      <ChapterBody
+        content={body.content}
+        bookKey={bookKey}
+        onNavigate={() => {}}
+        paragraphBase={body.paragraphBase}
+        listenParagraph={1}
+      />,
     )
     const live = view.container.querySelectorAll('.novel-tts-live')
     expect(live).toHaveLength(1)
@@ -93,8 +119,13 @@ describe('剥重复章名后的段号（正文投影 + ChapterBody 偏移）', (
     expect(body.content).toEqual({ kind: 'text', text: '正文一\n正文二' })
     expect(body.paragraphBase).toBe(1)
     const { container } = render(
-      <ChapterBody content={body.content} bookKey={bookKey} onNavigate={() => {}}
-        paragraphBase={body.paragraphBase} listenParagraph={1} />,
+      <ChapterBody
+        content={body.content}
+        bookKey={bookKey}
+        onNavigate={() => {}}
+        paragraphBase={body.paragraphBase}
+        listenParagraph={1}
+      />,
     )
     expect([...container.querySelectorAll('p')].map((p) => p.getAttribute('data-pidx'))).toEqual(['1', '2'])
     expect(container.querySelector('.novel-tts-live')?.textContent).toBe('正文一')
@@ -232,8 +263,10 @@ describe('图文面（kind:rich）：白名单 React 映射', () => {
       />,
     )
     const table = must(container.querySelector('table'), 'table')
-    expect([...table.childNodes].map((n) => (n.nodeType === 3 ? '#text' : (n as Element).tagName)), '空白不再挂在 table 下')
-      .toEqual(['TBODY'])
+    expect(
+      [...table.childNodes].map((n) => (n.nodeType === 3 ? '#text' : (n as Element).tagName)),
+      '空白不再挂在 table 下',
+    ).toEqual(['TBODY'])
     expect(table.querySelectorAll('tbody > tr').length, '两个裸 tr 同组').toBe(2)
     expect(table.textContent).toBe('甲乙')
   })
@@ -257,13 +290,17 @@ describe('图文面（kind:rich）：白名单 React 映射', () => {
     )
     const table = must(container.querySelector('table'), 'table')
     const groups = [...table.children]
-    expect(groups.map((el) => el.tagName), '行组顺序与分段').toEqual(['THEAD', 'TBODY', 'TBODY', 'TFOOT'])
+    expect(
+      groups.map((el) => el.tagName),
+      '行组顺序与分段',
+    ).toEqual(['THEAD', 'TBODY', 'TBODY', 'TFOOT'])
     expect(must(groups[1], '裸 tr 归出的 tbody').children.length, '连续裸 tr 同组').toBe(2)
     expect(table.querySelector('thead > tr'), '显式行组不再被包一层').not.toBeNull()
     expect(table.querySelector('tbody > tbody'), '不会重复包行组').toBeNull()
     // 行组自己的缩进空白也先被丢掉（否则 React 报 whitespace text nodes cannot be a child of <tbody>）
-    expect([...must(groups[0], 'thead').childNodes].map((n) => (n.nodeType === 3 ? '#text' : (n as Element).tagName)))
-      .toEqual(['TR'])
+    expect(
+      [...must(groups[0], 'thead').childNodes].map((n) => (n.nodeType === 3 ? '#text' : (n as Element).tagName)),
+    ).toEqual(['TR'])
   })
 
   it('br / hr 各有对应元素', () => {
@@ -307,7 +344,11 @@ describe('元素属性面（明确赋值，不展开外部对象）', () => {
 
   it('DOM id = 书身份 + 文档 ID + 节点 ID（宿主 DOM 的 id 命名空间不与裸锚点相撞）', () => {
     const { container } = render(
-      <ChapterBody content={doc([element('a1', 'p', [text('锚点段')])], 'd7')} bookKey={bookKey} onNavigate={() => {}} />,
+      <ChapterBody
+        content={doc([element('a1', 'p', [text('锚点段')])], 'd7')}
+        bookKey={bookKey}
+        onNavigate={() => {}}
+      />,
     )
     const p = container.querySelector('p')
     expect(p?.id.startsWith('novel-')).toBe(true)
@@ -318,7 +359,11 @@ describe('元素属性面（明确赋值，不展开外部对象）', () => {
 
   it('书身份里的空白/斜线不进 id（id 属性里出现空白就是非法值）', () => {
     const { container } = render(
-      <ChapterBody content={doc([element('a1', 'p', [text('段')])])} bookKey={'https://s.com/b/1 x'} onNavigate={() => {}} />,
+      <ChapterBody
+        content={doc([element('a1', 'p', [text('段')])])}
+        bookKey={'https://s.com/b/1 x'}
+        onNavigate={() => {}}
+      />,
     )
     expect(container.querySelector('p')?.id ?? '').not.toMatch(/\s/)
   })
@@ -327,15 +372,23 @@ describe('元素属性面（明确赋值，不展开外部对象）', () => {
 describe('段号与播放单元同一口径（富文本行清单）', () => {
   /** 典型 EPUB 章首：h1 标题 + 两段 + 列表。播放单元 = `splitParagraphs(chapterContentToText)`
    *  逐行切，标题占第 0 段——`p` 的段号必须从 1 起，不能按 `p` 在正文树里的文档顺序从 0 数。 */
-  const richChapter = (): ChapterContent => doc([
-    element('h1', 'h1', [text('第一章 标题')]),
-    element('p1', 'p', [text('第一段。')]),
-    element('p2', 'p', [text('第二段。')]),
-    element('ul1', 'ul', [element('li1', 'li', [text('列表一。')]), element('li2', 'li', [text('列表二。')])]),
-  ])
+  const richChapter = (): ChapterContent =>
+    doc([
+      element('h1', 'h1', [text('第一章 标题')]),
+      element('p1', 'p', [text('第一段。')]),
+      element('p2', 'p', [text('第二段。')]),
+      element('ul1', 'ul', [element('li1', 'li', [text('列表一。')]), element('li2', 'li', [text('列表二。')])]),
+    ])
 
   const rect = (top: number, height: number): DOMRect => ({
-    top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top,
+    top,
+    bottom: top + height,
+    height,
+    left: 0,
+    right: 0,
+    width: 0,
+    x: 0,
+    y: top,
     toJSON: () => ({}),
   })
 
@@ -359,17 +412,23 @@ describe('段号与播放单元同一口径（富文本行清单）', () => {
     vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(rect(-100, 2000))
     // 探针按所有带段号的起行块量（不只 p）：标题与列表项也要有真几何，
     // 否则 jsdom 的默认 0 会被当成「视口顶已越过」。
-    vi.spyOn(must(container.querySelector<HTMLElement>('[data-novel-node="h1"]'), 'h1'), 'getBoundingClientRect')
-      .mockReturnValue(rect(-120, 20))
+    vi.spyOn(
+      must(container.querySelector<HTMLElement>('[data-novel-node="h1"]'), 'h1'),
+      'getBoundingClientRect',
+    ).mockReturnValue(rect(-120, 20))
     // 首段跨线（起点在上、块尾在下）：它既是最后一条已越过项，又占着判据线，所以段号 1 就是
     // 「顶条下方第一段」。线若整段落进段间空档（本段块尾严格在上线之上），判据归下一段——
     // 那半格口径钉在 `tests/client/reader/viewport-top.test.ts` / `tests/client/reader/reader-boundary-gap.test.ts`。
     vi.spyOn(first, 'getBoundingClientRect').mockReturnValue(rect(-40, 60))
     vi.spyOn(second, 'getBoundingClientRect').mockReturnValue(rect(40, 20))
-    vi.spyOn(must(container.querySelector<HTMLElement>('[data-novel-node="li1"]'), 'li1'), 'getBoundingClientRect')
-      .mockReturnValue(rect(80, 20))
-    vi.spyOn(must(container.querySelector<HTMLElement>('[data-novel-node="li2"]'), 'li2'), 'getBoundingClientRect')
-      .mockReturnValue(rect(120, 20))
+    vi.spyOn(
+      must(container.querySelector<HTMLElement>('[data-novel-node="li1"]'), 'li1'),
+      'getBoundingClientRect',
+    ).mockReturnValue(rect(80, 20))
+    vi.spyOn(
+      must(container.querySelector<HTMLElement>('[data-novel-node="li2"]'), 'li2'),
+      'getBoundingClientRect',
+    ).mockReturnValue(rect(120, 20))
 
     const at = readingPositionAt([block], 0)
     expect(at).toEqual({ chapterIndex: 0, paragraphIndex: 1 })
@@ -435,8 +494,9 @@ describe('插图', () => {
         onNavigate={() => {}}
       />,
     )
-    expect(screen.getByRole('img', { name: '插图' }).getAttribute('src'))
-      .toBe('/novel-api/local/resource?id=local%3Ab1&resourceId=r0')
+    expect(screen.getByRole('img', { name: '插图' }).getAttribute('src')).toBe(
+      '/novel-api/local/resource?id=local%3Ab1&resourceId=r0',
+    )
   })
 
   it('书内的资源标识当查询参数编码：拼不出第二个参数、换不来协议', () => {
@@ -466,8 +526,8 @@ describe('插图', () => {
     // 框还在，且比值取自可信宽高（尺寸稳定本身是 `tests/browser/` 的浏览器读数）
     const box = document.querySelector('[data-resource-id="r0"]') as HTMLElement
     expect(box.style.getPropertyValue('--novel-fig-ratio')).toBe('600 / 900')
-    expect(box.querySelector('img')).toBeNull()                        // 不留一个破图图标冒充内容
-    expect(screen.getByRole('img', { name: '图片加载失败：插图' })).toBeTruthy()   // 替代文字没丢
+    expect(box.querySelector('img')).toBeNull() // 不留一个破图图标冒充内容
+    expect(screen.getByRole('img', { name: '图片加载失败：插图' })).toBeTruthy() // 替代文字没丢
   })
 
   it('空 alt 合法：装饰图不制造「无名 img」，失败后仍有可见说明', () => {
@@ -480,7 +540,7 @@ describe('插图', () => {
     )
     const img = document.querySelector('img')
     expect(img?.getAttribute('alt')).toBe('')
-    expect(screen.queryByRole('img')).toBeNull()                       // alt="" = 装饰图，不该进无障碍树
+    expect(screen.queryByRole('img')).toBeNull() // alt="" = 装饰图，不该进无障碍树
     fireEvent.error(img as HTMLImageElement)
     expect(screen.getByText('图片加载失败')).toBeTruthy()
   })
@@ -517,7 +577,10 @@ describe('内部跳转（不是 <a>，不走 raw href）', () => {
     // 所以链接上下文里块级标签降级成 span（块状观感由 .novel-ref-part 用 CSS 拿回）。
     const onNavigate = vi.fn()
     const blocky: ContentNode = {
-      kind: 'link', id: 'l9', target: { kind: 'chapter', index: 2, anchorId: null }, role: 'normal',
+      kind: 'link',
+      id: 'l9',
+      target: { kind: 'chapter', index: 2, anchorId: null },
+      role: 'normal',
       children: [
         element('b1', 'div', [text('段一')]),
         { kind: 'rule', id: 'b2' },
@@ -537,7 +600,7 @@ describe('内部跳转（不是 <a>，不走 raw href）', () => {
     expect(btn.textContent).toContain('段一')
     expect(btn.textContent).toContain('段二')
     expect(btn.textContent).toContain('行内')
-    expect(container.querySelectorAll('[data-novel-node="l9"]')).toHaveLength(1)   // 锚点身份不拆成两份
+    expect(container.querySelectorAll('[data-novel-node="l9"]')).toHaveLength(1) // 锚点身份不拆成两份
     fireEvent.click(btn)
     expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'chapter', index: 2, anchorId: null }, 'normal')
   })
@@ -548,7 +611,11 @@ describe('内部跳转（不是 <a>，不走 raw href）', () => {
     // 这里把它显式化。
     const image: ContentNode = { kind: 'image', id: 'i1', resourceId: 'r1', alt: '图', width: 600, height: 900 }
     const withImage: ContentNode = {
-      kind: 'link', id: 'l1', target: { kind: 'chapter', index: 1, anchorId: null }, role: 'normal', children: [image],
+      kind: 'link',
+      id: 'l1',
+      target: { kind: 'chapter', index: 1, anchorId: null },
+      role: 'normal',
+      children: [image],
     }
     const onlyText = link('l2', { kind: 'chapter', index: 2, anchorId: null }, 'normal', '纯文字')
     const { container } = render(
@@ -558,8 +625,12 @@ describe('内部跳转（不是 <a>，不走 raw href）', () => {
         onNavigate={() => {}}
       />,
     )
-    expect(pick([...container.querySelectorAll('[data-novel-node="l1"]')], 0).classList.contains('novel-ref-block')).toBe(true)
-    expect(pick([...container.querySelectorAll('[data-novel-node="l2"]')], 0).classList.contains('novel-ref-block')).toBe(false)
+    expect(
+      pick([...container.querySelectorAll('[data-novel-node="l1"]')], 0).classList.contains('novel-ref-block'),
+    ).toBe(true)
+    expect(
+      pick([...container.querySelectorAll('[data-novel-node="l2"]')], 0).classList.contains('novel-ref-block'),
+    ).toBe(false)
   })
 })
 
@@ -567,10 +638,33 @@ describe('白名单逐标签渲染（编译期挡得住删标签，挡不住渲�
   /** 每个 ContentTag 都要在这里出现：`Record<ContentTag, …>` 让漏项在 `pnpm typecheck` 就红
    *  （白名单加/删标签时这里必须跟上），运行期再逐个量「元素在场 + 文字非空」。 */
   const RENDER_CASES: Record<ContentTag, unknown> = {
-    p: 1, div: 1, span: 1, h1: 1, h2: 1, h3: 1, h4: 1, h5: 1, h6: 1,
-    strong: 1, em: 1, ul: 1, ol: 1, li: 1, blockquote: 1, pre: 1, code: 1,
-    sup: 1, sub: 1, table: 1, caption: 1, thead: 1, tbody: 1, tfoot: 1,
-    tr: 1, th: 1, td: 1,
+    p: 1,
+    div: 1,
+    span: 1,
+    h1: 1,
+    h2: 1,
+    h3: 1,
+    h4: 1,
+    h5: 1,
+    h6: 1,
+    strong: 1,
+    em: 1,
+    ul: 1,
+    ol: 1,
+    li: 1,
+    blockquote: 1,
+    pre: 1,
+    code: 1,
+    sup: 1,
+    sub: 1,
+    table: 1,
+    caption: 1,
+    thead: 1,
+    tbody: 1,
+    tfoot: 1,
+    tr: 1,
+    th: 1,
+    td: 1,
   }
 
   it('白名单标签逐个渲染出自己的元素，子内容一字不丢', () => {
@@ -578,7 +672,11 @@ describe('白名单逐标签渲染（编译期挡得住删标签，挡不住渲�
     expect(tags, '夹具自己得真遍历到标签（空表会让下面全绿却什么都没测）').toHaveLength(27)
     for (const tag of tags) {
       const { container, unmount } = render(
-        <ChapterBody content={doc([element(`e-${tag}`, tag, [text(`甲-${tag}`)])])} bookKey={bookKey} onNavigate={() => {}} />,
+        <ChapterBody
+          content={doc([element(`e-${tag}`, tag, [text(`甲-${tag}`)])])}
+          bookKey={bookKey}
+          onNavigate={() => {}}
+        />,
       )
       // 按锚点钩子找，不按标签名 querySelector：正文外壳自己就是 div，裸查 div 先命中壳
       const hits = container.querySelectorAll(`[data-novel-node="e-${tag}"]`)
@@ -594,7 +692,10 @@ describe('白名单逐标签渲染（编译期挡得住删标签，挡不住渲�
 
 describe('源码守卫（三个组件里最容易被绕过的那条路）', () => {
   // 剥注释再扫：注释里正写着「不碰 dangerouslySetInnerHTML」这类话（那正是文档的价值），照扫即误报
-  const src = readFileSync(path.join(process.cwd(), 'src', 'client', 'reader', 'views', 'ChapterBody.tsx'), 'utf8')
+  const src = readFileSync(
+    path.join(process.cwd(), 'packages', 'client', 'src', 'reader', 'views', 'ChapterBody.tsx'),
+    'utf8',
+  )
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/^\s*\/\/.*$/gm, '')
 

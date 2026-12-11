@@ -15,7 +15,10 @@ describe('compat 全链路回放', () => {
     // 空分母不许当通过：`tests/replay/fixtures/` 里那条手写基线是**入库内容**，它不见了就等于回放面
     // 整条不再验证任何东西——报红，不给「跑了一个空测试」的机会（skip-if-missing 是本仓删掉的旧失效模式）。
     it('compat case 为空——分母消失，回放面没在验证任何东西', () => {
-      expect(cases.length, 'tests/replay/fixtures 下数不到 case：手写基线被删/挪走？（回放 case 是入库的手写离线基线，采集须先过脱敏门禁）').toBeGreaterThan(0)
+      expect(
+        cases.length,
+        'tests/replay/fixtures 下数不到 case：手写基线被删/挪走？（回放 case 是入库的手写离线基线，采集须先过脱敏门禁）',
+      ).toBeGreaterThan(0)
     })
   }
   for (const c of cases) {
@@ -33,6 +36,10 @@ describe('compat 全链路回放', () => {
     // afterAll 重跑一遍拿全量 CaseResult 写报告——case 少、纯离线，双跑钉死接受（>100 case 再优化共享缓存）
     const results = []
     for (const c of cases) results.push(await runCase(c))
-    await fs.writeFile(fileURLToPath(new URL('./report.md', import.meta.url)), renderReport(results, keywordOfFirst), 'utf8')
+    await fs.writeFile(
+      fileURLToPath(new URL('./report.md', import.meta.url)),
+      renderReport(results, keywordOfFirst),
+      'utf8',
+    )
   })
 })

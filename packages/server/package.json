@@ -1,0 +1,23 @@
+{
+  "name": "@dsh-novel/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dsh-novel/engine": "workspace:*",
+    "@dsh-novel/epub": "workspace:*",
+    "@dsh-novel/shared": "workspace:*",
+    "dom-serializer": "^3.2.0",
+    "iconv-lite": "^0.7.3",
+    "tldts": "7.6.6",
+    "undici": "7.30.5"
+  },
+  "devDependencies": {
+    "dsh-xiaomi-tts": "^5.7.2",
+    "playwright-core": "1.65.2"
+  },
+  "exports": {
+    "./*.js": "./src/*.ts",
+    "./*": "./src/*.ts"
+  }
+}

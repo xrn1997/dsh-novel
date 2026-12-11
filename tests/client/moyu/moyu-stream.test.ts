@@ -9,9 +9,9 @@ import {
   isPinnedToTail,
   moyuChapterPath,
   nextPhase,
-} from '../../../src/client/moyu/stream.js'
-import type { VisibleMoyuBlock } from '../../../src/client/moyu/stream.js'
-import type { ChapterContent } from '../../../src/shared/wire.js'
+} from '../../../packages/client/src/moyu/stream.js'
+import type { VisibleMoyuBlock } from '../../../packages/client/src/moyu/stream.js'
+import type { ChapterContent } from '@dsh-novel/shared/wire.js'
 
 function paraBlock(text: string, ordinal: number, live = false): VisibleMoyuBlock {
   return {
@@ -60,19 +60,55 @@ describe('Moyu stream projection', () => {
       kind: 'rich',
       documentId: 'doc',
       nodes: [
-        { kind: 'element', id: 'p1', tag: 'p', children: [{ kind: 'text', text: '图文一段' }], rowSpan: null, colSpan: null, start: null, value: null },
+        {
+          kind: 'element',
+          id: 'p1',
+          tag: 'p',
+          children: [{ kind: 'text', text: '图文一段' }],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
+        },
         { kind: 'image', id: 'img1', resourceId: 'asset.png', alt: '插图', width: 320, height: 180 },
         {
-          kind: 'link', id: 'link1', role: 'noteref', target: { kind: 'supplement', documentId: 'note', anchorId: null },
+          kind: 'link',
+          id: 'link1',
+          role: 'noteref',
+          target: { kind: 'supplement', documentId: 'note', anchorId: null },
           children: [{ kind: 'text', text: '注' }],
         },
-        { kind: 'element', id: 'p2', tag: 'p', children: [{ kind: 'text', text: '图文二段' }], rowSpan: null, colSpan: null, start: null, value: null },
+        {
+          kind: 'element',
+          id: 'p2',
+          tag: 'p',
+          children: [{ kind: 'text', text: '图文二段' }],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
+        },
       ],
     }
     expect(extractMoyuTurnBlocks(rich)).toEqual([
       { kind: 'paragraph', text: '图文一段', paragraphIndex: 0, nodeId: 'p1' },
-      { kind: 'image', resourceId: 'asset.png', alt: '插图', width: 320, height: 180, paragraphIndex: 0, nodeId: 'img1' },
-      { kind: 'link', text: '注', target: { kind: 'supplement', documentId: 'note', anchorId: null }, role: 'noteref', paragraphIndex: 0, nodeId: 'link1' },
+      {
+        kind: 'image',
+        resourceId: 'asset.png',
+        alt: '插图',
+        width: 320,
+        height: 180,
+        paragraphIndex: 0,
+        nodeId: 'img1',
+      },
+      {
+        kind: 'link',
+        text: '注',
+        target: { kind: 'supplement', documentId: 'note', anchorId: null },
+        role: 'noteref',
+        paragraphIndex: 0,
+        nodeId: 'link1',
+      },
       { kind: 'paragraph', text: '图文二段', paragraphIndex: 2, nodeId: 'p2' },
     ])
   })
@@ -81,25 +117,57 @@ describe('Moyu stream projection', () => {
     const rich: ChapterContent = {
       kind: 'rich',
       documentId: 'doc-inline',
-      nodes: [{
-        kind: 'element', id: 'p-inline', tag: 'p', children: [
-          { kind: 'text', text: '正文' },
-          { kind: 'link', id: 'note-inline', role: 'noteref', target: { kind: 'supplement', documentId: 'note', anchorId: null }, children: [
-            { kind: 'text', text: '脚注' },
-            { kind: 'image', id: 'img-inline', resourceId: 'inline.png', alt: '内嵌图', width: 10, height: 10 },
-          ] },
-        ], rowSpan: null, colSpan: null, start: null, value: null,
-      }],
+      nodes: [
+        {
+          kind: 'element',
+          id: 'p-inline',
+          tag: 'p',
+          children: [
+            { kind: 'text', text: '正文' },
+            {
+              kind: 'link',
+              id: 'note-inline',
+              role: 'noteref',
+              target: { kind: 'supplement', documentId: 'note', anchorId: null },
+              children: [
+                { kind: 'text', text: '脚注' },
+                { kind: 'image', id: 'img-inline', resourceId: 'inline.png', alt: '内嵌图', width: 10, height: 10 },
+              ],
+            },
+          ],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
+        },
+      ],
     }
     expect(extractMoyuTurnBlocks(rich)).toEqual([
       {
-        kind: 'paragraph', text: '正文脚注', paragraphIndex: 0, nodeId: 'p-inline',
+        kind: 'paragraph',
+        text: '正文脚注',
+        paragraphIndex: 0,
+        nodeId: 'p-inline',
         segments: [
           { kind: 'text', text: '正文' },
-          { kind: 'link', text: '脚注', target: { kind: 'supplement', documentId: 'note', anchorId: null }, role: 'noteref', nodeId: 'note-inline' },
+          {
+            kind: 'link',
+            text: '脚注',
+            target: { kind: 'supplement', documentId: 'note', anchorId: null },
+            role: 'noteref',
+            nodeId: 'note-inline',
+          },
         ],
       },
-      { kind: 'image', resourceId: 'inline.png', alt: '内嵌图', width: 10, height: 10, paragraphIndex: 0, nodeId: 'img-inline' },
+      {
+        kind: 'image',
+        resourceId: 'inline.png',
+        alt: '内嵌图',
+        width: 10,
+        height: 10,
+        paragraphIndex: 0,
+        nodeId: 'img-inline',
+      },
     ])
   })
 
@@ -109,35 +177,56 @@ describe('Moyu stream projection', () => {
       documentId: 'doc-break',
       nodes: [
         {
-          kind: 'element', id: 'p-br', tag: 'p', children: [
+          kind: 'element',
+          id: 'p-br',
+          tag: 'p',
+          children: [
             { kind: 'text', text: '第一行' },
             { kind: 'break', id: 'br-1' },
             { kind: 'text', text: '第二行' },
-          ], rowSpan: null, colSpan: null, start: null, value: null,
+          ],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
         { kind: 'text', text: '根级旁白' },
         {
-          kind: 'element', id: 'pre-1', tag: 'pre', children: [{ kind: 'text', text: '甲\n乙' }],
-          rowSpan: null, colSpan: null, start: null, value: null,
+          kind: 'element',
+          id: 'pre-1',
+          tag: 'pre',
+          children: [{ kind: 'text', text: '甲\n乙' }],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
         { kind: 'image', id: 'img-root', resourceId: 'root.png', alt: '整页插图', width: 320, height: 180 },
       ],
     }
-    const texts = extractMoyuTurnBlocks(rich)
-      .flatMap((block) => block.kind === 'paragraph' ? [block.text] : [])
+    const texts = extractMoyuTurnBlocks(rich).flatMap((block) => (block.kind === 'paragraph' ? [block.text] : []))
     // 图片占位行仍由附件条承载（不重复成正文），其余每一行原样留在正文里
     expect(texts).toEqual(['第一行', '第二行', '根级旁白', '甲', '乙'])
   })
 
   it('keeps a pure root-level rich image instead of treating it as empty inline text', () => {
-    expect(extractMoyuTurnBlocks({
-      kind: 'rich',
-      documentId: 'doc-root-image',
-      nodes: [{ kind: 'image', id: 'root-only', resourceId: 'root.png', alt: '', width: 10, height: 10 }],
-    })).toEqual([{
-      kind: 'image', resourceId: 'root.png', alt: '', width: 10, height: 10,
-      paragraphIndex: 0, nodeId: 'root-only',
-    }])
+    expect(
+      extractMoyuTurnBlocks({
+        kind: 'rich',
+        documentId: 'doc-root-image',
+        nodes: [{ kind: 'image', id: 'root-only', resourceId: 'root.png', alt: '', width: 10, height: 10 }],
+      }),
+    ).toEqual([
+      {
+        kind: 'image',
+        resourceId: 'root.png',
+        alt: '',
+        width: 10,
+        height: 10,
+        paragraphIndex: 0,
+        nodeId: 'root-only',
+      },
+    ])
   })
 
   it('lifts a root link once and keeps surrounding root text in source order', () => {
@@ -146,24 +235,39 @@ describe('Moyu stream projection', () => {
       documentId: 'doc-root-link-order',
       nodes: [
         {
-          kind: 'element', id: 'p-before', tag: 'p', children: [{ kind: 'text', text: '前文' }],
-          rowSpan: null, colSpan: null, start: null, value: null,
+          kind: 'element',
+          id: 'p-before',
+          tag: 'p',
+          children: [{ kind: 'text', text: '前文' }],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
         { kind: 'text', text: '甲' },
         {
-          kind: 'link', id: 'root-link', role: 'noteref',
+          kind: 'link',
+          id: 'root-link',
+          role: 'noteref',
           target: { kind: 'supplement', documentId: 'note', anchorId: null },
           children: [{ kind: 'text', text: '注' }],
         },
         { kind: 'text', text: '乙' },
         {
-          kind: 'element', id: 'p-after', tag: 'p', children: [{ kind: 'text', text: '后文' }],
-          rowSpan: null, colSpan: null, start: null, value: null,
+          kind: 'element',
+          id: 'p-after',
+          tag: 'p',
+          children: [{ kind: 'text', text: '后文' }],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
       ],
     }
-    expect(extractMoyuTurnBlocks(rich).map((block) => block.kind === 'paragraph' ? block.text : block.nodeId))
-      .toEqual(['前文', '甲', 'root-link', '乙', '后文'])
+    expect(
+      extractMoyuTurnBlocks(rich).map((block) => (block.kind === 'paragraph' ? block.text : block.nodeId)),
+    ).toEqual(['前文', '甲', 'root-link', '乙', '后文'])
   })
 
   it('orders root text around a rule and image by source position', () => {
@@ -172,21 +276,34 @@ describe('Moyu stream projection', () => {
       documentId: 'doc-root-image-order',
       nodes: [
         {
-          kind: 'element', id: 'p-one', tag: 'p', children: [{ kind: 'text', text: '第一段' }],
-          rowSpan: null, colSpan: null, start: null, value: null,
+          kind: 'element',
+          id: 'p-one',
+          tag: 'p',
+          children: [{ kind: 'text', text: '第一段' }],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
         { kind: 'text', text: '甲' },
         { kind: 'rule', id: 'rule-root' },
         { kind: 'image', id: 'root-middle', resourceId: 'middle.png', alt: '', width: 10, height: 10 },
         { kind: 'text', text: '乙' },
         {
-          kind: 'element', id: 'p-two', tag: 'p', children: [{ kind: 'text', text: '第二段' }],
-          rowSpan: null, colSpan: null, start: null, value: null,
+          kind: 'element',
+          id: 'p-two',
+          tag: 'p',
+          children: [{ kind: 'text', text: '第二段' }],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
       ],
     }
-    expect(extractMoyuTurnBlocks(rich).map((block) => block.kind === 'paragraph' ? block.text : block.nodeId))
-      .toEqual(['第一段', '甲', 'root-middle', '乙', '第二段'])
+    expect(
+      extractMoyuTurnBlocks(rich).map((block) => (block.kind === 'paragraph' ? block.text : block.nodeId)),
+    ).toEqual(['第一段', '甲', 'root-middle', '乙', '第二段'])
   })
 
   it('preserves ordinary text that happens to equal an image placeholder', () => {
@@ -195,17 +312,23 @@ describe('Moyu stream projection', () => {
       documentId: 'doc-placeholder-collision',
       nodes: [
         {
-          kind: 'element', id: 'p-literal', tag: 'p',
+          kind: 'element',
+          id: 'p-literal',
+          tag: 'p',
           children: [{ kind: 'text', text: '原书字面 [图片：地图] 必须留下' }],
-          rowSpan: null, colSpan: null, start: null, value: null,
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
         { kind: 'image', id: 'img-map', resourceId: 'map.png', alt: '地图', width: 10, height: 10 },
       ],
     }
     const blocks = extractMoyuTurnBlocks(rich)
-    expect(blocks.flatMap((block) => block.kind === 'paragraph' ? [block.text] : []))
-      .toEqual(['原书字面 [图片：地图] 必须留下'])
-    expect(blocks.flatMap((block) => block.kind === 'image' ? [block.nodeId] : [])).toEqual(['img-map'])
+    expect(blocks.flatMap((block) => (block.kind === 'paragraph' ? [block.text] : []))).toEqual([
+      '原书字面 [图片：地图] 必须留下',
+    ])
+    expect(blocks.flatMap((block) => (block.kind === 'image' ? [block.nodeId] : []))).toEqual(['img-map'])
   })
 
   it('consumes only the source root link, not an ordinary paragraph with the same text', () => {
@@ -214,23 +337,37 @@ describe('Moyu stream projection', () => {
       documentId: 'doc-link-collision',
       nodes: [
         {
-          kind: 'element', id: 'p-before', tag: 'p', children: [{ kind: 'text', text: '前文' }],
-          rowSpan: null, colSpan: null, start: null, value: null,
+          kind: 'element',
+          id: 'p-before',
+          tag: 'p',
+          children: [{ kind: 'text', text: '前文' }],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
         {
-          kind: 'link', id: 'root-note', role: 'noteref',
+          kind: 'link',
+          id: 'root-note',
+          role: 'noteref',
           target: { kind: 'supplement', documentId: 'note', anchorId: null },
           children: [{ kind: 'text', text: '注' }],
         },
         {
-          kind: 'element', id: 'p-literal', tag: 'p', children: [{ kind: 'text', text: '注' }],
-          rowSpan: null, colSpan: null, start: null, value: null,
+          kind: 'element',
+          id: 'p-literal',
+          tag: 'p',
+          children: [{ kind: 'text', text: '注' }],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
       ],
     }
     const blocks = extractMoyuTurnBlocks(rich)
-    expect(blocks.flatMap((block) => block.kind === 'paragraph' ? [block.text] : [])).toEqual(['前文', '注'])
-    expect(blocks.flatMap((block) => block.kind === 'link' ? [block.nodeId] : [])).toEqual(['root-note'])
+    expect(blocks.flatMap((block) => (block.kind === 'paragraph' ? [block.text] : []))).toEqual(['前文', '注'])
+    expect(blocks.flatMap((block) => (block.kind === 'link' ? [block.nodeId] : []))).toEqual(['root-note'])
   })
 
   it('keeps an image-only block between the paragraphs that surround it', () => {
@@ -239,40 +376,67 @@ describe('Moyu stream projection', () => {
       documentId: 'doc-image-order',
       nodes: [
         {
-          kind: 'element', id: 'p-one', tag: 'p', children: [{ kind: 'text', text: '第一段' }],
-          rowSpan: null, colSpan: null, start: null, value: null,
+          kind: 'element',
+          id: 'p-one',
+          tag: 'p',
+          children: [{ kind: 'text', text: '第一段' }],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
         {
-          kind: 'element', id: 'image-only', tag: 'div',
+          kind: 'element',
+          id: 'image-only',
+          tag: 'div',
           children: [{ kind: 'image', id: 'middle-image', resourceId: 'middle.png', alt: '', width: 10, height: 10 }],
-          rowSpan: null, colSpan: null, start: null, value: null,
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
         {
-          kind: 'element', id: 'p-two', tag: 'p', children: [{ kind: 'text', text: '第二段' }],
-          rowSpan: null, colSpan: null, start: null, value: null,
+          kind: 'element',
+          id: 'p-two',
+          tag: 'p',
+          children: [{ kind: 'text', text: '第二段' }],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
       ],
     }
-    expect(extractMoyuTurnBlocks(rich).map((block) => block.kind === 'paragraph' ? block.text : block.nodeId))
-      .toEqual(['第一段', 'middle-image', '第二段'])
+    expect(
+      extractMoyuTurnBlocks(rich).map((block) => (block.kind === 'paragraph' ? block.text : block.nodeId)),
+    ).toEqual(['第一段', 'middle-image', '第二段'])
   })
 
   it('reuses canonical inline whitespace when rebuilding clickable link segments', () => {
     const rich: ChapterContent = {
       kind: 'rich',
       documentId: 'doc-inline-space',
-      nodes: [{
-        kind: 'element', id: 'p-space', tag: 'p',
-        children: [
-          { kind: 'text', text: '甲  1 ' },
-          {
-            kind: 'link', id: 'inline-note', role: 'noteref',
-            target: { kind: 'supplement', documentId: 'note', anchorId: null },
-            children: [{ kind: 'text', text: ' 注\t' }],
-          },
-        ],
-        rowSpan: null, colSpan: null, start: null, value: null,
-      }],
+      nodes: [
+        {
+          kind: 'element',
+          id: 'p-space',
+          tag: 'p',
+          children: [
+            { kind: 'text', text: '甲  1 ' },
+            {
+              kind: 'link',
+              id: 'inline-note',
+              role: 'noteref',
+              target: { kind: 'supplement', documentId: 'note', anchorId: null },
+              children: [{ kind: 'text', text: ' 注\t' }],
+            },
+          ],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
+        },
+      ],
     }
     const block = extractMoyuTurnBlocks(rich)[0]
     expect(block?.kind).toBe('paragraph')
@@ -287,27 +451,39 @@ describe('Moyu stream projection', () => {
       documentId: 'doc-multiline',
       nodes: [
         {
-          kind: 'element', id: 'p-multi', tag: 'p', children: [
+          kind: 'element',
+          id: 'p-multi',
+          tag: 'p',
+          children: [
             { kind: 'text', text: '甲' },
             { kind: 'break', id: 'br-1' },
             { kind: 'image', id: 'img-1', resourceId: 'a.png', alt: '插图', width: 10, height: 10 },
             { kind: 'break', id: 'br-2' },
             { kind: 'text', text: '乙' },
-          ], rowSpan: null, colSpan: null, start: null, value: null,
+          ],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
         {
-          kind: 'element', id: 'p-single', tag: 'p', children: [
+          kind: 'element',
+          id: 'p-single',
+          tag: 'p',
+          children: [
             { kind: 'image', id: 'img-2', resourceId: 'b.png', alt: '', width: 10, height: 10 },
             { kind: 'text', text: '图注' },
-          ], rowSpan: null, colSpan: null, start: null, value: null,
+          ],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
       ],
     }
     const blocks = extractMoyuTurnBlocks(rich)
-    expect(blocks.flatMap((block) => block.kind === 'paragraph' ? [block.text] : []))
-      .toEqual(['甲', '乙', '图注'])
-    expect(blocks.flatMap((block) => block.kind === 'image' ? [block.resourceId] : []))
-      .toEqual(['a.png', 'b.png'])
+    expect(blocks.flatMap((block) => (block.kind === 'paragraph' ? [block.text] : []))).toEqual(['甲', '乙', '图注'])
+    expect(blocks.flatMap((block) => (block.kind === 'image' ? [block.resourceId] : []))).toEqual(['a.png', 'b.png'])
   })
 })
 
@@ -318,20 +494,19 @@ describe('formatMoyuBodyNodes（宿主 Markdown 原语排版）', () => {
       paraBlock('“第二句对话。”', 1),
       paraBlock('“第三句对话。”', 2),
       paraBlock('“第四句对话，超过三段应拆开或走下一轮。”', 3),
-      paraBlock('过渡旁白段落，需要足够长才能避免被并入短句列表，这里写满四十九个汉字来撑开普通叙事段落的宽度边界。', 4),
+      paraBlock(
+        '过渡旁白段落，需要足够长才能避免被并入短句列表，这里写满四十九个汉字来撑开普通叙事段落的宽度边界。',
+        4,
+      ),
       paraBlock('“冷却期内不应进引用。”', 5),
-      paraBlock('第二段叙事过渡，同样超过四十八字以验证冷却两段之后再出现对话行时能够重新进入引用块结构，保证节律自然。', 6),
+      paraBlock(
+        '第二段叙事过渡，同样超过四十八字以验证冷却两段之后再出现对话行时能够重新进入引用块结构，保证节律自然。',
+        6,
+      ),
       paraBlock('“冷却结束后重新成引用。”', 7),
     ]
     const nodes = formatMoyuBodyNodes(visible, 'dsh')
-    expect(nodes.map((node) => node.kind)).toEqual([
-      'p',
-      'blockquote',
-      'p',
-      'p',
-      'p',
-      'blockquote',
-    ])
+    expect(nodes.map((node) => node.kind)).toEqual(['p', 'blockquote', 'p', 'p', 'p', 'blockquote'])
     const firstBq = nodes[1]
     if (firstBq?.kind !== 'blockquote') throw new Error('expected blockquote')
     expect(firstBq.items.map((item) => item.text)).toEqual([
@@ -355,11 +530,7 @@ describe('formatMoyuBodyNodes（宿主 Markdown 原语排版）', () => {
     expect(nodes.map((node) => node.kind)).toEqual(['p', 'ul', 'p', 'p', 'p'])
     const list = nodes[1]
     if (list?.kind !== 'ul') throw new Error('expected ul')
-    expect(list.items.map((item) => item.text)).toEqual([
-      '他推开木门。',
-      '院中无人应声。',
-      '风吹过石阶。',
-    ])
+    expect(list.items.map((item) => item.text)).toEqual(['他推开木门。', '院中无人应声。', '风吹过石阶。'])
   })
 
   it('识别场景分隔线与长章节结构分隔线，并对后续首句加粗', () => {
@@ -396,7 +567,10 @@ describe('formatMoyuBodyNodes（宿主 Markdown 原语排版）', () => {
       '脚步声渐渐远去。',
       '远处的钟声敲了三下，提示众人夜巡已至尾声，城门即将落锁，各营各哨各自归位休息。',
     ]
-    const nodes = formatMoyuBodyNodes(inputs.map((t, i) => paraBlock(t, i)), 'dsh')
+    const nodes = formatMoyuBodyNodes(
+      inputs.map((t, i) => paraBlock(t, i)),
+      'dsh',
+    )
     const flattened = nodes.flatMap((node) => {
       if (node.kind === 'p') return [node.item.text]
       if (node.kind === 'blockquote' || node.kind === 'ul') return node.items.map((item) => item.text)

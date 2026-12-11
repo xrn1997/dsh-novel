@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { evaluate } from '../../src/engine/index.js'
-import type { EvalContext } from '../../src/engine/index.js'
+import { evaluate } from '@dsh-novel/engine/index.js'
+import type { EvalContext } from '@dsh-novel/engine/index.js'
 
 /**
  * 回归钉子（目录面上的两个静默 bug 形态）：
@@ -47,25 +47,35 @@ describe('JSON.parse 对象幂等 + 编译期 SyntaxError 判别', () => {
 /** 走 worker 路的上下文：fetch 计数自证真进了 worker（主线程那条路不碰 fetch）。 */
 function workerCtx(counts: { fetch: number }): EvalContext {
   return {
-    html: '', baseUrl: 'https://x.com', source: 'https://x.com',
-    fetch: async () => { counts.fetch++; return { body: 'BODY' } },
+    html: '',
+    baseUrl: 'https://x.com',
+    source: 'https://x.com',
+    fetch: async () => {
+      counts.fetch++
+      return { body: 'BODY' }
+    },
   }
 }
 
 describe('worker 路与主线程同口径（运行时 SyntaxError 不靠重跑判别）', () => {
   it('运行时 SyntaxError → 如实上抛，脚本只执行一遍（fetch 计数为 1）', async () => {
     const counts = { fetch: 0 }
-    const run = evaluate('@js:java.ajax("https://x.com/p"); JSON.parse("{bad"); "done"',
-      workerCtx(counts), 'detail', 'list')
+    const run = evaluate(
+      '@js:java.ajax("https://x.com/p"); JSON.parse("{bad"); "done"',
+      workerCtx(counts),
+      'detail',
+      'list',
+    )
     await expect(run).rejects.toThrow()
     expect(counts.fetch).toBe(1)
   })
 
   it('脚本自带状态、第二遍不抛时，也不许把首遍的运行时 SyntaxError 洗成 Miss', async () => {
     const counts = { fetch: 0 }
-    const code = 'java.ajax("https://x.com/p");'
-      + ' source.put("attempt", String(Number(source.get("attempt") || "0") + 1));'
-      + ' if (source.get("attempt") === "1") JSON.parse("{bad"); "done";'
+    const code =
+      'java.ajax("https://x.com/p");' +
+      ' source.put("attempt", String(Number(source.get("attempt") || "0") + 1));' +
+      ' if (source.get("attempt") === "1") JSON.parse("{bad"); "done";'
     const run = evaluate('@js:' + code, workerCtx(counts), 'detail', 'list')
     await expect(run).rejects.toThrow()
     expect(counts.fetch).toBe(1)
@@ -73,8 +83,7 @@ describe('worker 路与主线程同口径（运行时 SyntaxError 不靠重跑�
 
   it('worker 路的顶层 return 仍回落 wrapped，且回落不多打站点', async () => {
     const counts = { fetch: 0 }
-    const v = await evaluate('@js:java.ajax("https://x.com/p"); return "ret-ok"',
-      workerCtx(counts), 'detail', 'list')
+    const v = await evaluate('@js:java.ajax("https://x.com/p"); return "ret-ok"', workerCtx(counts), 'detail', 'list')
     expect(v).toEqual({ kind: 'value', text: 'ret-ok' })
     expect(counts.fetch).toBe(1)
   })
@@ -82,30 +91,46 @@ describe('worker 路与主线程同口径（运行时 SyntaxError 不靠重跑�
 
 describe('JSON.parse 保留自定义 toString() 对象语义（不破坏 Java 字符串 / Response / 元素包装）', () => {
   it('Packages.java.lang.String / StrResponse / Jsoup 元素 / Response 与纯对象/数组各自正确解析', async () => {
-    const v = await evaluate(`@js:
+    const v = await evaluate(
+      `@js:
       const js = JSON.parse(new Packages.java.lang.String('{"a":1}'));
       const sr = JSON.parse(new Packages.io.legado.app.help.http.StrResponse('https://x', '{"b":2}'));
       const el = JSON.parse(org.jsoup.Jsoup.parse('{"c":3}'));
       const plainObj = JSON.parse({ d: 4 });
       const plainArr = JSON.parse([5, 6]);
       JSON.stringify([js.a, sr.b, el.c, plainObj.d, plainArr[1]])
-    `, ctx(), 'detail', 'list')
+    `,
+      ctx(),
+      'detail',
+      'list',
+    )
     expect(v).toEqual({ kind: 'value', text: '[1,2,3,4,6]' })
   })
 
   it('java.get 返回的 Response 对象过 JSON.parse 走 body 字符串，不序列化内部 __host 壳', async () => {
-    const v = await evaluate(`@js:
+    const v = await evaluate(
+      `@js:
       const resp = java.get('https://x.com/api', {});
       const data = JSON.parse(resp);
       data.title
-    `, {
-      html: '',
-      baseUrl: 'https://x.com',
-      fetchGet: async () => ({
-        url: 'https://x.com/api', statusCode: 200, statusMessage: 'OK',
-        headers: {}, body: '{"title":"测试书"}', contentType: 'application/json', charset: 'utf-8', cookies: {},
-      }),
-    }, 'detail', 'list')
+    `,
+      {
+        html: '',
+        baseUrl: 'https://x.com',
+        fetchGet: async () => ({
+          url: 'https://x.com/api',
+          statusCode: 200,
+          statusMessage: 'OK',
+          headers: {},
+          body: '{"title":"测试书"}',
+          contentType: 'application/json',
+          charset: 'utf-8',
+          cookies: {},
+        }),
+      },
+      'detail',
+      'list',
+    )
     expect(v).toEqual({ kind: 'value', text: '测试书' })
   })
 })

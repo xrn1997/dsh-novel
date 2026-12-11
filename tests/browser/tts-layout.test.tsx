@@ -2,13 +2,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
-import { NOVEL_CSS, NovelStyles } from '../../src/client/styles.js'
-import { ChapterBody } from '../../src/client/reader/views/ChapterBody.js'
-import { TtsBar } from '../../src/client/tts/TtsBar.js'
-import { TtsMiniBar } from '../../src/client/tts/TtsMiniBar.js'
-import { TtsSettingsPanel, TtsSettingsRows } from '../../src/client/tts/TtsSettings.js'
-import { MINI_BAR_EDGES, miniBarStore, type MiniBarEdge } from '../../src/client/tts/mini-bar-state.js'
-import { ttsPlayer, ttsProgress } from '../../src/client/tts/player.js'
+import { NOVEL_CSS, NovelStyles } from '../../packages/client/src/styles.js'
+import { ChapterBody } from '../../packages/client/src/reader/views/ChapterBody.js'
+import { TtsBar } from '../../packages/client/src/tts/TtsBar.js'
+import { TtsMiniBar } from '../../packages/client/src/tts/TtsMiniBar.js'
+import { TtsSettingsPanel, TtsSettingsRows } from '../../packages/client/src/tts/TtsSettings.js'
+import { MINI_BAR_EDGES, miniBarStore, type MiniBarEdge } from '../../packages/client/src/tts/mini-bar-state.js'
+import { ttsPlayer, ttsProgress } from '../../packages/client/src/tts/player.js'
 import { must } from '../support/fixture.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { launchBrowser } from './epub-host.js'
@@ -25,7 +25,14 @@ import { launchBrowser } from './epub-host.js'
 
 const ENABLED = BROWSER_GATE_ENABLED
 
-interface Rect { left: number; right: number; top: number; bottom: number; width: number; height: number }
+interface Rect {
+  left: number
+  right: number
+  top: number
+  bottom: number
+  width: number
+  height: number
+}
 interface Read {
   viewport: { width: number; height: number }
   mini: Rect
@@ -66,7 +73,10 @@ interface Read {
   paragraphs: Rect[]
   /** 听书设置卡的头行读数：卡名与关闭钮的盒子（jsdom 量不到「X 左边是不是空白」） */
   settings: {
-    panel: Rect; title: Rect; close: Rect; titleText: string
+    panel: Rect
+    title: Rect
+    close: Rect
+    titleText: string
     /** 设置卡自己的 touch-action：外层浮窗是拖面（none），卡里的触屏滚动必须还回来 */
     touchAction: string
   } | null
@@ -248,25 +258,36 @@ function markup(listening = true, view = PAGE_VIEW, centered = false): string {
 }
 
 const pageHtml = (listening = true, view = PAGE_VIEW, centered = false): string =>
-  '<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">'
-  + markup(listening, view, centered) + '</body></html>'
+  '<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">' +
+  markup(listening, view, centered) +
+  '</body></html>'
 
 describe.skipIf(!ENABLED)('浏览器几何：听书条 / 迷你条 / 跟读高亮', () => {
   let browser: Browser
 
   beforeAll(async () => {
     ttsPlayer.set({
-      active: true, bookKey: 'k1', sourceId: 's1', title: '样本书',
-      chapterIndex: 1, paragraphCount: 4, paragraphIndex: 1,
-      paragraphText: '第二段正文，正在被念的那一段。', playing: true,
-      engineId: 'builtin:baidu', mode: 'bytes', chapterNames: ['第一章', '第二章'],
+      active: true,
+      bookKey: 'k1',
+      sourceId: 's1',
+      title: '样本书',
+      chapterIndex: 1,
+      paragraphCount: 4,
+      paragraphIndex: 1,
+      paragraphText: '第二段正文，正在被念的那一段。',
+      playing: true,
+      engineId: 'builtin:baidu',
+      mode: 'bytes',
+      chapterNames: ['第一章', '第二章'],
     })
     ttsProgress.set({ position: 5, duration: 20 })
     miniBarStore.set({ cx: null, cy: null, w: null, h: null, collapsed: false })
     browser = await launchBrowser()
   }, 90_000)
   // 冷启动的 Chromium 收尾可超过缺省 10s 钩子时限：只延这一颗，判据不动
-  afterAll(async () => { await browser.close() }, 90_000)
+  afterAll(async () => {
+    await browser.close()
+  }, 90_000)
 
   async function measure(listening = true, view = PAGE_VIEW, centered = false): Promise<Read> {
     const page = await (await browser.newContext({ viewport: { ...view } })).newPage()
@@ -478,9 +499,7 @@ describe.skipIf(!ENABLED)('浏览器几何：听书条 / 迷你条 / 跟读高�
       `getComputedStyle(document.querySelector('.novel-tts-mini-panel, .novel-tts-mini-capsule')).backgroundColor`,
     )
     expect(fallback, '宿主 token 缺席时落暗底缺省，不是透明').toBe('rgb(43, 43, 46)')
-    await page.evaluate(
-      `document.body.style.setProperty('--dsw-alias-button-floating-fill', '#ffffff')`,
-    )
+    await page.evaluate(`document.body.style.setProperty('--dsw-alias-button-floating-fill', '#ffffff')`)
     const followed = await page.evaluate(
       `getComputedStyle(document.querySelector('.novel-tts-mini-panel, .novel-tts-mini-capsule')).backgroundColor`,
     )
@@ -507,7 +526,9 @@ describe.skipIf(!ENABLED)('浏览器几何：听书条 / 迷你条 / 跟读高�
         const of = (sel: string): string => getComputedStyle(document.querySelector(sel) as Element).backgroundColor
         const colorOf = (sel: string): string => getComputedStyle(document.querySelector(sel) as Element).color
         return {
-          bar: of('.novel-rdr-bar'), tts: of('.novel-tts-bar'), paper: of('.novel-rdr-main'),
+          bar: of('.novel-rdr-bar'),
+          tts: of('.novel-tts-bar'),
+          paper: of('.novel-rdr-main'),
           pill: colorOf('#listen-pill'),
         }
       })
@@ -523,7 +544,9 @@ describe.skipIf(!ENABLED)('浏览器几何：听书条 / 迷你条 / 跟读高�
       const of = (sel: string): string => getComputedStyle(document.querySelector(sel) as Element).backgroundColor
       const colorOf = (sel: string): string => getComputedStyle(document.querySelector(sel) as Element).color
       return {
-        bar: of('.novel-rdr-bar'), tts: of('.novel-tts-bar'), paper: of('.novel-rdr-main'),
+        bar: of('.novel-rdr-bar'),
+        tts: of('.novel-tts-bar'),
+        paper: of('.novel-rdr-main'),
         pill: colorOf('#listen-pill'),
       }
     })
@@ -539,13 +562,16 @@ describe.skipIf(!ENABLED)('浏览器几何：听书条 / 迷你条 / 跟读高�
     expect(r.liveBackground, '不加底色').toBe(r.plainBackground)
     expect(r.liveDescendants, '高亮段内不画进度线（0 个子元素）').toBe(0)
     // 纯换色在「正文与高亮同侧且都够读」的纸上感知差太小——字形标记是第二条腿，必须真画出来
-    expect(must(r.marker, '段首三角画出来了（::before absolute + 实心 border-left）').width, '三角有宽').toBeGreaterThan(0)
+    expect(
+      must(r.marker, '段首三角画出来了（::before absolute + 实心 border-left）').width,
+      '三角有宽',
+    ).toBeGreaterThan(0)
     expect(r.markerColor, '三角跟着 currentColor 走（与 --novel-live-ink 同源）').toBe(r.liveColor)
     // 关掉高亮再量一遍：逐段几何必须一致——只换颜色 + 框外伪元素，不动盒模型（ADR-0076）
     const off = await measure(false)
     expect(r.paragraphs, '高亮进出不改布局').toEqual(off.paragraphs)
     expect(off.marker, '不在听的段没有三角').toBeNull()
-    // 滚动条两条路径互斥（`styles/shell.ts`）：Chromium 认 `::-webkit-scrollbar`，标准属性必须留
+    // 滚动条两条路径互斥（`styles/shell.css`）：Chromium 认 `::-webkit-scrollbar`，标准属性必须留
     // auto——一旦非 auto，Chromium/Safari 会把伪元素规则整块丢掉。主题义务由伪元素那一路承担：
     // 宽走插件档 5px、thumb 读宿主滚动条 token 的缺省（不是浏览器默认灰条）。
     expect(r.scrollerScrollbarWidth, '伪元素路在场时标准属性留 auto（互斥）').toBe('auto')

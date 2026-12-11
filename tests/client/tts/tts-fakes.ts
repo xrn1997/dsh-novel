@@ -34,9 +34,13 @@ export class FakeAudio {
   ontimeupdate: (() => void) | null = null
   onloadedmetadata: (() => void) | null = null
 
-  constructor() { FakeAudio.instances.push(this) }
+  constructor() {
+    FakeAudio.instances.push(this)
+  }
 
-  get src(): string { return this.srcValue }
+  get src(): string {
+    return this.srcValue
+  }
 
   set src(value: string) {
     this.srcValue = value
@@ -50,7 +54,9 @@ export class FakeAudio {
     this.onplaying?.()
   })
 
-  pause = vi.fn(() => { this.paused = true })
+  pause = vi.fn(() => {
+    this.paused = true
+  })
 
   /** 停播时播放层会摘 `src` 松开缓冲（`removeAttribute` + `load` 那一对，不是赋空串） */
   removeAttribute = vi.fn()
@@ -87,7 +93,9 @@ export class FakeVoice {
 export class FakeUtterance {
   static instances: FakeUtterance[] = []
 
-  static reset(): void { FakeUtterance.instances = [] }
+  static reset(): void {
+    FakeUtterance.instances = []
+  }
 
   readonly text: string
   voice: FakeVoice | null = null

@@ -1,19 +1,19 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { zhTranslate } from '../../../src/client/copy/index.js'
-import type { FieldState } from '../../../src/client/sources/config-draft.js'
-import { FIELD_NAMES, type FieldName } from '../../../src/client/sources/config-fields.js'
-import { NovelConfigPageView } from '../../../src/client/sources/config-page.js'
+import { zhTranslate } from '../../../packages/client/src/copy/index.js'
+import type { FieldState } from '../../../packages/client/src/sources/config-draft.js'
+import { FIELD_NAMES, type FieldName } from '../../../packages/client/src/sources/config-fields.js'
+import { NovelConfigPageView } from '../../../packages/client/src/sources/config-page.js'
 import {
   modelChoices,
   modelKnown,
   modelsOf,
   providerChoices,
   providerKnown,
-} from '../../../src/client/sources/director-models.js'
-import type { DirectorModelCatalog } from '../../../src/shared/wire.js'
-import { ROUTES } from '../../../src/shared/wire.js'
+} from '../../../packages/client/src/sources/director-models.js'
+import type { DirectorModelCatalog } from '@dsh-novel/shared/wire.js'
+import { ROUTES } from '@dsh-novel/shared/wire.js'
 
 /**
  * 章节导演模型目录（`director-models.ts`）四种界面态守卫：
@@ -36,12 +36,14 @@ function makeFields(overrides: Partial<Record<FieldName, Partial<FieldState>>> =
   return Object.fromEntries(entries) as Record<FieldName, FieldState>
 }
 
-function renderDirectorPage(opts: {
-  initialSection?: 'config.group.search' | 'config.group.ttsDirector'
-  provider?: string
-  model?: string
-  onEdit?: (name: FieldName, text: string) => void
-} = {}) {
+function renderDirectorPage(
+  opts: {
+    initialSection?: 'config.group.search' | 'config.group.ttsDirector'
+    provider?: string
+    model?: string
+    onEdit?: (name: FieldName, text: string) => void
+  } = {},
+) {
   const onEdit = opts.onEdit ?? vi.fn()
   const utils = render(
     <NovelConfigPageView
@@ -87,10 +89,10 @@ const SAMPLE_CATALOG: DirectorModelCatalog = {
 }
 
 function jsonOk(value: DirectorModelCatalog): Response {
-  return new Response(
-    JSON.stringify({ ok: true, value }),
-    { status: 200, headers: { 'content-type': 'application/json' } },
-  )
+  return new Response(JSON.stringify({ ok: true, value }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
 }
 
 describe('director-models 纯助手', () => {
@@ -127,7 +129,10 @@ describe('章节导演模型目录四种界面态', () => {
   })
 
   it('② loading：读取期间显示加载提示且禁用服务商与模型下拉', () => {
-    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => undefined)))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>(() => undefined)),
+    )
 
     renderDirectorPage()
     expect(screen.getByText('正在读取宿主模型清单…')).toBeTruthy()
@@ -136,7 +141,8 @@ describe('章节导演模型目录四种界面态', () => {
   })
 
   it('③ failed：读取失败不折叠成空目录，支持点「重试」切回 ready', async () => {
-    const fetchMock = vi.fn()
+    const fetchMock = vi
+      .fn()
       .mockRejectedValueOnce(new Error('llm service timeout'))
       .mockResolvedValueOnce(jsonOk(SAMPLE_CATALOG))
     vi.stubGlobal('fetch', fetchMock)
@@ -155,7 +161,10 @@ describe('章节导演模型目录四种界面态', () => {
   })
 
   it('④ ready（available=false）：宿主没有可用 llm 服务时禁用服务商下拉并提示不可用', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonOk({ available: false, providers: [], failedProviders: 0 })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonOk({ available: false, providers: [], failedProviders: 0 })),
+    )
 
     renderDirectorPage()
     expect(await screen.findByText('宿主没有可用的 llm 服务，无法启用章节导演。')).toBeTruthy()
@@ -163,14 +172,20 @@ describe('章节导演模型目录四种界面态', () => {
   })
 
   it('④ ready（empty）：服务在但未登记任何模型时给出空目录提示', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonOk({ available: true, providers: [], failedProviders: 0 })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonOk({ available: true, providers: [], failedProviders: 0 })),
+    )
 
     renderDirectorPage()
     expect(await screen.findByText('宿主的 llm 服务没有登记任何模型。')).toBeTruthy()
   })
 
   it('④ ready（partial / stale / providerEmpty / 换服务商清空旧模型）', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonOk({ ...SAMPLE_CATALOG, failedProviders: 2 })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonOk({ ...SAMPLE_CATALOG, failedProviders: 2 })),
+    )
 
     const { rerender, onEdit } = renderDirectorPage({ provider: 'removed-p', model: 'removed-m' })
     expect(await screen.findByText('另有 2 个服务商的模型清单读取失败，未列入下拉。')).toBeTruthy()

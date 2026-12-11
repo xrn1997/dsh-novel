@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
-  RULE_VERSION, RuleCompiler, compileRulePlan, isPutOnlyRule, subRuleOf, usageOfChain,
-} from '../../src/engine/compiler.js'
-import { UnsupportedRuleError } from '../../src/engine/errors.js'
+  RULE_VERSION,
+  RuleCompiler,
+  compileRulePlan,
+  isPutOnlyRule,
+  subRuleOf,
+  usageOfChain,
+} from '@dsh-novel/engine/compiler.js'
+import { UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
 import { CASES } from './rule-conformance/cases.js'
 
 /**
@@ -35,8 +40,12 @@ describe('RuleCompiler 产物版本与缓存键', () => {
     const listWithoutHint = compiler.compile(rule, 'rule', 'list')
     // 四个键 = 四种产物：用途两档体现在 plan.usage，modeHint 两档体现在 JSON 支的 jsonpath 段
     expect(compiler.size, '四组形参应各自成键').toBe(4)
-    expect([withHint.usage, withoutHint.usage, listWithHint.usage, listWithoutHint.usage])
-      .toEqual(['value', 'value', 'list', 'list'])
+    expect([withHint.usage, withoutHint.usage, listWithHint.usage, listWithoutHint.usage]).toEqual([
+      'value',
+      'value',
+      'list',
+      'list',
+    ])
     expect(withHint.branches[0]?.segments[0]?.kind, 'value+json 的 JSONPath 支').toBe('jsonpath')
     expect(listWithHint.branches[0]?.segments[0]?.kind, 'list+json 的 JSONPath 支').toBe('jsonpath')
     expect(withoutHint.branches[0]?.segments[0]?.kind, '无 modeHint 的 compat 读法').not.toBe('jsonpath')
@@ -51,8 +60,9 @@ describe('RuleCompiler 产物版本与缓存键', () => {
     if (c === undefined) throw new Error('语料 C 没有 throw case')
     const compiler = new RuleCompiler()
     for (let attempt = 0; attempt < 2; attempt++) {
-      expect(() => compiler.compile(c.rule, 'rule', c.usage ?? 'list', c.mode), `第 ${attempt + 1} 次拒收`)
-        .toThrow(UnsupportedRuleError)
+      expect(() => compiler.compile(c.rule, 'rule', c.usage ?? 'list', c.mode), `第 ${attempt + 1} 次拒收`).toThrow(
+        UnsupportedRuleError,
+      )
     }
     expect(compiler.size, '拒收后缓存仍空').toBe(0)
   })

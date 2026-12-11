@@ -1,0 +1,4 @@
+# 排版门（biome）按 LF 校验，开发机与 CI 都统一到 LF。
+# 不写这一行时 Windows 的 core.autocrlf=true 会在每次 checkout 后把工作区写成
+# CRLF，`pnpm format:check` 会把每一行都报成排版错误。
+* text=auto eol=lf

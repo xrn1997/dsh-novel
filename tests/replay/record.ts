@@ -1,5 +1,5 @@
-import { decodeBody } from '../../src/services/http/fetcher.js'
-import type { FetchedPage } from '../../src/services/http/fetcher.js'
+import { decodeBody } from '@dsh-novel/server/services/http/fetcher.js'
+import type { FetchedPage } from '@dsh-novel/server/services/http/fetcher.js'
 
 /**
  * 采集侧「响应 → 落盘文本」的**唯一实现**：与生产**同一条解码链**
@@ -20,7 +20,12 @@ export function declaredCharsetOf(contentType: string | undefined): string | und
 /** 采集落盘文本：与生产解码同源 */
 export function recordBodyOf(raw: Buffer, finalUrl: string, contentType: string | undefined, status = 200): string {
   const page: FetchedPage = {
-    raw, finalUrl, contentType, charset: undefined, status, setCookie: [],
+    raw,
+    finalUrl,
+    contentType,
+    charset: undefined,
+    status,
+    setCookie: [],
   }
   return decodeBody(page, declaredCharsetOf(contentType))
 }

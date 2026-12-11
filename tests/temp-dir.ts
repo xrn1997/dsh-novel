@@ -61,14 +61,16 @@ export function debugWarn(msg: string): void {
 
 /**
  * **清理失败**专用告警：**默认打印**（不受 NOVEL_TEST_DEBUG 门控）——
-  * 清理失败是观测性问题，默认静默等于零断言；常规进展用 debugLog。
+ * 清理失败是观测性问题，默认静默等于零断言；常规进展用 debugLog。
  */
 export function cleanupWarn(msg: string): void {
   console.warn(msg)
 }
 
 /** 任何带 flush() 的服务（Shelf / SourceRegistry / ReadingService）——只取删目录前必须等落地的那一面。 */
-interface Flushable { flush(): Promise<void> }
+interface Flushable {
+  flush(): Promise<void>
+}
 
 /**
  * 服务登记守卫：每个实例只登记一次写侧收尾，幂等——同一个 Service 在多处被接住也不会重复 flush。
@@ -80,7 +82,9 @@ const registered = new WeakSet<object>()
 export function trackService<T extends Flushable>(svc: T): T {
   if (!registered.has(svc)) {
     registered.add(svc)
-    registerCleanup(async () => { await svc.flush() })
+    registerCleanup(async () => {
+      await svc.flush()
+    })
   }
   return svc
 }

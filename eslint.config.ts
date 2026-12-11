@@ -1,7 +1,10 @@
+import { fileURLToPath } from 'node:url'
 import js from '@eslint/js'
 import globals from 'globals'
 import tseslint from 'typescript-eslint'
 import reactHooks from 'eslint-plugin-react-hooks'
+import boundaries from 'eslint-plugin-boundaries'
+import type { DependenciesPolicy } from 'eslint-plugin-boundaries'
 import type { Linter } from 'eslint'
 
 /**
@@ -17,14 +20,306 @@ const disableTypeChecked = tseslint.configs.disableTypeChecked as Linter.Config
  */
 type GlobalsAccess = boolean | 'readonly' | 'writable'
 
-const flatGlobals = (
-  set: Readonly<Record<string, GlobalsAccess>>,
-): Record<string, 'readonly' | 'writable'> => Object.fromEntries(
-  Object.entries(set).map(([name, access]): [string, 'readonly' | 'writable'] => [
-    name,
-    access === true || access === 'writable' ? 'writable' : 'readonly',
-  ]),
-)
+const flatGlobals = (set: Readonly<Record<string, GlobalsAccess>>): Record<string, 'readonly' | 'writable'> =>
+  Object.fromEntries(
+    Object.entries(set).map(([name, access]): [string, 'readonly' | 'writable'] => [
+      name,
+      access === true || access === 'writable' ? 'writable' : 'readonly',
+    ]),
+  )
+
+// ── 仓内分层与纯度门（eslint-plugin-boundaries）───────────────────────────────
+
+/**
+ * 为什么把方向门搬进 lint：`tests/layering.test.ts` 曾用 1018 行手写 TypeScript AST
+ * 自己认 import、自己解析 specifier、自己维护允许表——规则一改就得同步改探测器，而且只
+ * 在 `pnpm test` 时才变红。改用 eslint-plugin-boundaries 后，方向与纯度变成普通 lint
+ * 错误：编辑器里当场红，CI 与 `pnpm lint` 同一条命令，`src/` 之外不再有第二套 import 解析器。
+ *
+ * 值环与动态 import 白名单 boundaries 不表达（它逐条看依赖、不看整张图），留在
+ * `tests/boundaries.test.ts`。
+ *
+ * 解析器适配：本仓 import 写 `.js` 后缀而磁盘是 `.ts`，三个 workspace 包经 `exports` 映射；
+ * 宿主自带的 node 解析器两处都不认，`scripts/eslint-boundaries-resolver.cjs` 只补这一小截。
+ * 不补它，boundaries 对相对 import 的目标一律「未知本地面」——方向规则会静默失明。
+ */
+const ENGINE_SRC = 'packages/engine/src'
+const RESOLVER = fileURLToPath(new URL('./scripts/eslint-boundaries-resolver.cjs', import.meta.url))
+
+/** 前端能取的引擎判据单点：模块名 + 允许取的符号（空 = 该模块只许 `import type`）。 */
+type EngineModuleGrant = { module: string; symbols: readonly string[] }
+
+/**
+ * 编译前端的一行：文件名（`rule/` 下的短名，或组合根 `compiler.ts`）、允许的兄弟、
+ * 其中允许**值**取用的兄弟、允许取用的引擎判据单点、理由。
+ *
+ * 为什么按文件而不是按层：前端八枚文件的阶段次序是文件级事实（`lexer → parser → semantic`，
+ * `lowering` / `printer` 只消费下游产物，`constants` 是判据叶子），按 `src/` 一级目录判层的
+ * 层规则看不见「`ir` 反过来够 `semantic`」这种同层反边。
+ *
+ * 条目按**真实 import 图**登记：`semantic → lexer` 是 `+` 还原重切的直连捷径，登记为允许边，
+ * 不得按「lexer→parser→semantic」的相邻链假设建表。允许表还自带「新增依赖必须显式登记」口径。
+ */
+type FrontendRow = {
+  file: string
+  siblings: readonly string[]
+  valueSiblings: readonly string[]
+  modules: readonly EngineModuleGrant[]
+  why: string
+}
+
+const ENGINE_FRONTEND: readonly FrontendRow[] = [
+  {
+    file: `${ENGINE_SRC}/rule/ir.ts`,
+    siblings: [],
+    valueSiblings: [],
+    modules: [{ module: 'types', symbols: [] }],
+    why: 'ir 是类型根：谁都能取它，它不 import 任何兄弟',
+  },
+  {
+    file: `${ENGINE_SRC}/rule/constants.ts`,
+    siblings: [],
+    valueSiblings: [],
+    modules: [{ module: 'grammar', symbols: ['braceRegion', 'jsRegionEnd', 'putRegionEnd'] }],
+    why: '前端常量与受保护区掩码的唯一住址：只吃文法区界（引擎判据单点），不依赖任何兄弟',
+  },
+  {
+    file: `${ENGINE_SRC}/rule/diagnostics.ts`,
+    siblings: ['ir'],
+    valueSiblings: [],
+    modules: [],
+    why: '诊断名册只借 IR 的严重级类型',
+  },
+  {
+    file: `${ENGINE_SRC}/rule/lexer.ts`,
+    siblings: ['ir'],
+    valueSiblings: [],
+    modules: [{ module: 'grammar', symbols: ['braceRegion', 'jsBlockEnd', 'putRegionEnd'] }],
+    why: '词法器只产 token 与 IR 的 Pos/Span',
+  },
+  {
+    file: `${ENGINE_SRC}/rule/parser.ts`,
+    siblings: ['constants', 'ir', 'lexer'],
+    valueSiblings: ['constants'],
+    modules: [
+      {
+        module: 'grammar',
+        symbols: ['braceRegion', 'jsRegionEnd', 'protectedRegionEnd', 'putRegionEnd', 'splitRulePieces'],
+      },
+      { module: 'types', symbols: [] },
+    ],
+    why: 'parser 吃词法 token（类型面）、产 CST；模板标记与受保护区掩码取常量单点',
+  },
+  {
+    file: `${ENGINE_SRC}/rule/cst.ts`,
+    siblings: ['ir', 'parser'],
+    valueSiblings: [],
+    modules: [{ module: 'rule-lexeme', symbols: ['pairTailSlices'] }],
+    why: 'CST 读法的共享实现：只吃 parser / ir 的形状，尾配对复用 rule-lexeme 单点',
+  },
+  {
+    file: `${ENGINE_SRC}/rule/semantic.ts`,
+    siblings: ['constants', 'cst', 'diagnostics', 'ir', 'lexer', 'parser'],
+    valueSiblings: ['constants', 'cst', 'diagnostics', 'ir', 'lexer', 'parser'],
+    modules: [
+      { module: 'grammar', symbols: ['isXPathForm'] },
+      {
+        module: 'rule-lexeme',
+        symbols: [
+          'ATTR_NAME_RE',
+          'HTML_TAGS',
+          'KNOWN_MODES',
+          'isCssWordChain',
+          'isImplicitCss',
+          'splitBracketSuffix',
+          'splitExclude',
+          'splitIndexSuffix',
+        ],
+      },
+      { module: 'errors', symbols: ['UnsupportedRuleError'] },
+      { module: 'literal', symbols: ['isLiteralForm'] },
+      { module: 'jsonpath', symbols: ['normalizeJsonPath'] },
+      { module: 'regex-row', symbols: ['GROUP_TOKEN'] },
+      { module: 'types', symbols: [] },
+    ],
+    why: '语义层消费词法与 CST；`+` 还原重切直连 lexer（真实边，非相邻链），模板标记与掩码取常量单点',
+  },
+  {
+    file: `${ENGINE_SRC}/rule/lowering.ts`,
+    siblings: ['ir'],
+    valueSiblings: [],
+    modules: [{ module: 'types', symbols: [] }],
+    why: 'lowering 只吃 IR、产 ParsedRule',
+  },
+  {
+    file: `${ENGINE_SRC}/rule/printer.ts`,
+    siblings: ['constants', 'cst', 'ir', 'parser'],
+    valueSiblings: ['constants', 'cst'],
+    modules: [{ module: 'grammar', symbols: ['appendTail', 'braceRegion', 'jsRegionEnd', 'putRegionEnd'] }],
+    why: 'printer 只读 IR 与 CST 类型，不回头调语义；模板态与掩码取常量单点，片头 `@js:` 判据取 cst 共享实现',
+  },
+  {
+    file: `${ENGINE_SRC}/rule/extended.ts`,
+    siblings: ['cst', 'ir', 'lexer', 'lowering', 'parser', 'printer', 'semantic'],
+    valueSiblings: ['cst', 'lexer', 'lowering', 'parser', 'printer', 'semantic'],
+    modules: [
+      { module: 'errors', symbols: ['UnsupportedRuleError'] },
+      { module: 'types', symbols: [] },
+    ],
+    why: 'extended 前端只做 opt-in：lex → parseCst(extended) → 逐支 analyzeBranchNode → Pratt 树 + 规范打印',
+  },
+  {
+    file: `${ENGINE_SRC}/compiler.ts`,
+    siblings: ['extended', 'ir', 'lexer', 'lowering', 'parser', 'semantic'],
+    valueSiblings: ['extended', 'lexer', 'lowering', 'parser', 'semantic'],
+    modules: [
+      { module: 'grammar', symbols: ['hasExplicitValueHead', 'hasListEntryMarker', 'parseTails'] },
+      { module: 'select', symbols: ['isValueTerminal'] },
+      { module: 'lru', symbols: ['lruInsert', 'lruTouch'] },
+      { module: 'types', symbols: [] },
+    ],
+    why: '组合根按 lex→parseCst→analyze→lower 串四段，另持 extended 独立入口（不进缓存）；只许向下',
+  },
+]
+
+/** 层方向表：`from` 层不许够到 `to` 层（允许向下、向 shared、组合根够一切）。 */
+const LAYER_DIRECTIONS: readonly { from: string; to: readonly string[]; why: string }[] = [
+  { from: 'engine', to: ['services', 'api', 'tools', 'client', 'epub'], why: '规则引擎不认识服务与界面' },
+  { from: 'services', to: ['api', 'tools', 'client'], why: '服务层不许够路由面与工具面' },
+  { from: 'api', to: ['tools', 'client'], why: 'HTTP 面与 AI 工具面各自独立，不许互抄' },
+  { from: 'tools', to: ['api', 'client'], why: '同上' },
+  { from: 'shared', to: ['engine', 'services', 'api', 'tools', 'client', 'epub'], why: 'shared 是两半共同的叶子' },
+  {
+    from: 'client',
+    to: ['api', 'services', 'engine', 'tools', 'epub'],
+    why: '浏览器半只经 shared/wire 与 Node 半对话',
+  },
+  { from: 'epub', to: ['services', 'api', 'tools', 'client'], why: 'EPUB 子树不认识书架与 HTTP' },
+]
+
+/** 每个前端文件的允许目标（兄弟 + 引擎判据单点）；类型面与值面共用这张允许表。 */
+const allowedTargetsOf = (row: FrontendRow): { allowed: string[]; value: string[] } => ({
+  allowed: [
+    ...row.siblings.map((name) => `${ENGINE_SRC}/rule/${name}.ts`),
+    ...row.modules.map((grant) => `${ENGINE_SRC}/${grant.module}.ts`),
+  ],
+  value: [
+    ...row.valueSiblings.map((name) => `${ENGINE_SRC}/rule/${name}.ts`),
+    ...row.modules.filter((grant) => grant.symbols.length > 0).map((grant) => `${ENGINE_SRC}/${grant.module}.ts`),
+  ],
+})
+
+const BOUNDARY_POLICIES: DependenciesPolicy[] = [
+  // 前端区：先兜底禁掉「够到引擎内任何东西」，再按文件允许表放行；这样新增前端文件或新依赖
+  // 不登记就红（原来那条「前端文件全集 == 方向表」判据由这条兜底 + 方向表本身承担）。
+  {
+    from: { file: { categories: 'engine-frontend' } },
+    disallow: { to: { element: { type: 'engine' } } },
+    message: '编译前端只许取用方向表里登记的兄弟与引擎判据单点；新文件/新依赖必须先登记',
+  },
+  { from: { file: { categories: 'engine-frontend' } }, allow: { to: { module: { origin: ['external', 'core'] } } } },
+  // 反向：判据叶子不得 import 前端内部（类型面也算——那会把两模块绑成双向概念依赖）。
+  {
+    from: { file: { categories: 'engine-criterion' } },
+    disallow: { to: { file: { path: `${ENGINE_SRC}/rule/**` } } },
+    message: '文法/模式判据单点不得反向 import 前端内部',
+  },
+  // 越层：前端区之外的引擎文件与 services 只许经 compiler.ts 用前端，不得够前端内部。
+  {
+    from: { element: { type: ['engine', 'services'] } },
+    disallow: { to: { file: { path: `${ENGINE_SRC}/rule/**` } } },
+    message: '前端内部只许经 compiler.ts 取用（services 与引擎其余文件不得直连规则前端）',
+  },
+  ...ENGINE_FRONTEND.flatMap((row): DependenciesPolicy[] => {
+    const { allowed, value } = allowedTargetsOf(row)
+    const typeOnly = allowed.filter((target) => !value.includes(target))
+    const from = { file: { categories: 'engine-frontend', path: row.file } }
+    const policies: DependenciesPolicy[] = [{ from, allow: { to: { file: { path: allowed } } }, message: row.why }]
+    if (typeOnly.length > 0) {
+      policies.push({
+        from,
+        disallow: { dependency: { kind: 'value' }, to: { file: { path: typeOnly } } },
+        message: '该依赖只许类型面取用：值边会把下游阶段反向绑死',
+      })
+    }
+    return policies
+  }),
+
+  // 六组层方向（类型面反边同样算方向违例——「只是类型」不是绕过这张表的理由）。
+  ...LAYER_DIRECTIONS.map(
+    (rule): DependenciesPolicy => ({
+      from: { element: { type: rule.from } },
+      disallow: { to: { element: { type: [...rule.to] } } },
+      message: rule.why,
+    }),
+  ),
+
+  // 浏览器半的外部运行时面：值 import 只认平台表里的 react，以及构建期内联的 `zustand/vanilla`
+  // （后者由 tsdown 的 alwaysBundle 打进单文件，构建期纯度门证明 require 集合没变）；宿主私有包
+  // 只许 `import type` 借契约。
+  {
+    from: { element: { type: 'client' } },
+    disallow: { dependency: { kind: 'value' }, to: { module: { origin: 'core' } } },
+    message: '浏览器半不许 value-import Node 内建',
+  },
+  {
+    from: { element: { type: 'client' } },
+    disallow: { dependency: { kind: 'value' }, to: { module: { origin: 'external' } } },
+    message: '浏览器半的运行时 import 只许来自平台模块表（react）或构建期内联的 zustand/vanilla',
+  },
+  { from: { element: { type: 'client' } }, allow: { to: { module: { origin: 'external', source: 'react' } } } },
+  {
+    from: { element: { type: 'client' } },
+    allow: { to: { module: { origin: 'external', source: ['zustand', 'zustand/*'] } } },
+  },
+  {
+    from: { element: { type: 'client' } },
+    allow: { dependency: { kind: 'type' }, to: { module: { origin: 'external', source: '@deepseek-ai/*' } } },
+  },
+
+  // `tools` 只 `import type` 服务门面（value import 会把投影面钉死在服务实现上）。
+  {
+    from: { element: { type: 'tools' } },
+    disallow: { dependency: { kind: 'value' }, to: { element: { type: 'services' } } },
+    message: 'tools 只许 `import type` 服务门面（value import 禁止）',
+  },
+  // 组合根是唯一入口：服务层不许回头 import `packages/plugin/src/index.ts`。
+  {
+    from: { element: { type: 'services' } },
+    disallow: { to: { file: { categories: 'entry' } } },
+    message: '服务层不许反向 import 组合根 packages/plugin/src/index.ts',
+  },
+
+  // wire 家族零外部运行时依赖：值边只许同目录 wire-* 模块互引（类型面擦除，不受本判据管）。
+  {
+    from: { file: { categories: 'shared-wire' } },
+    disallow: { dependency: { kind: 'value' } },
+    message: 'wire 家族只许本目录 wire-* 模块互引，不得带外部/跨目录值边进浏览器半',
+  },
+  { from: { file: { categories: 'shared-wire' } }, allow: { to: { file: { path: 'packages/shared/src/wire*.ts' } } } },
+]
+
+/** 前端判据单点的符号面：`boundaries` 管「能不能够到这个模块」，允许取哪些符号只有
+ *  ESLint 核心 `no-restricted-imports` 的 `allowImportNames` 能表达；`allowTypeImports`
+ *  让整条 `import type` 与行内 `type` 标记豁免（擦除后不留运行期耦合）。 */
+const FRONTEND_SYMBOL_CONFIGS: Linter.Config[] = ENGINE_FRONTEND.flatMap((row) => {
+  const paths = row.modules
+    .filter((grant) => grant.symbols.length > 0)
+    .map((grant) => ({
+      name: `../${grant.module}.js`,
+      allowImportNames: [...grant.symbols],
+      allowTypeImports: true,
+      message: `${row.file} 没被授权取这个符号（${row.why}）`,
+    }))
+  return paths.length === 0
+    ? []
+    : [
+        {
+          files: [row.file],
+          rules: { 'no-restricted-imports': ['error', { paths }] },
+        },
+      ]
+})
 
 /**
  * 本仓的机器门。
@@ -43,13 +338,25 @@ const flatGlobals = (
  * 加大括号，改完可观察行为不变）。
  */
 export default tseslint.config(
-  { ignores: ['lib/**', 'node_modules/**', '.qoder/**', '.task-scratch/**', '.superpowers/**', '.worktrees/**', 'docs/**'] },
+  {
+    ignores: [
+      'lib/**',
+      'packages/*/lib/**',
+      '**/node_modules/**',
+      'node_modules/**',
+      '.qoder/**',
+      '.task-scratch/**',
+      '.superpowers/**',
+      '.worktrees/**',
+      'docs/**',
+    ],
+  },
 
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
 
   {
-    files: ['src/**/*.{ts,tsx}', 'tests/**/*.{ts,tsx}'],
+    files: ['packages/**/*.{ts,tsx}', 'tests/**/*.{ts,tsx}', 'e2e/**/*.{ts,tsx}'],
     languageOptions: {
       globals: { ...globals.browser, ...globals.node },
       parserOptions: {
@@ -77,6 +384,84 @@ export default tseslint.config(
   },
 
   {
+    // ── 分层与纯度门 ─────────────────────────────────────────────────────────
+    // 射程：仓内 TS 源码。`packages/plugin/src/index.ts` / `packages/server/src/config.ts` 是组合根与配置缝，没有层元素，
+    // 只由 file 描述符（entry / config）参与判据——组合根够一切，服务层不许回头够 entry。
+    files: ['packages/*/src/**/*.{ts,tsx}'],
+    plugins: { boundaries },
+    settings: {
+      'import/resolver': { [RESOLVER]: {} },
+      'boundaries/root-path': import.meta.dirname,
+      'boundaries/include': ['packages/*/src/**/*.{ts,tsx}'],
+      'boundaries/elements': [
+        { type: 'client', pattern: 'packages/client/src' },
+        { type: 'services', pattern: 'packages/server/src/services' },
+        { type: 'api', pattern: 'packages/server/src/api' },
+        { type: 'tools', pattern: 'packages/server/src/tools' },
+        { type: 'shared', pattern: 'packages/shared/src' },
+        { type: 'engine', pattern: 'packages/engine/src' },
+        { type: 'epub', pattern: 'packages/epub/src' },
+      ],
+      'boundaries/files': [
+        { pattern: 'packages/plugin/src/index.ts', category: 'entry' },
+        { pattern: 'packages/server/src/config.ts', category: 'config' },
+        { pattern: 'packages/shared/src/wire*.ts', category: 'shared-wire' },
+        { pattern: 'packages/engine/src/rule/*.ts', category: 'engine-frontend' },
+        { pattern: 'packages/engine/src/compiler.ts', category: 'engine-frontend' },
+        { pattern: 'packages/engine/src/grammar.ts', category: 'engine-criterion' },
+        { pattern: 'packages/engine/src/mode.ts', category: 'engine-criterion' },
+      ],
+    },
+    rules: {
+      // `checkInternals: true`：前端兄弟边同属 engine 元素，不开它这些边会被当成「元素内部」跳过。
+      // `checkAllOrigins: true`：wire 零外部依赖与浏览器半的 node/宿主私有包判据都落在外部/内建
+      // 目标上，不开它这类依赖整类被跳过（本地面判据不受影响）。
+      'boundaries/dependencies': [
+        'error',
+        {
+          default: 'allow',
+          checkInternals: true,
+          checkAllOrigins: true,
+          policies: BOUNDARY_POLICIES,
+        },
+      ],
+    },
+  },
+
+  // 前端判据单点的符号面（每文件一张允许表）。
+  ...FRONTEND_SYMBOL_CONFIGS,
+
+  {
+    // egress 白名单：`TRUSTED_EGRESS` 与手写 `{ mode: 'trusted' }` 只许出现在 egress 判据主人
+    // 与两家登记用途（TTS 传输、订阅导入）里——与 `ADR-0170` 同一条判据，原来在 AST 测试里。
+    files: ['packages/*/src/**/*.{ts,tsx}'],
+    ignores: [
+      'packages/server/src/services/http/egress.ts',
+      'packages/server/src/services/tts/tts.ts',
+      'packages/server/src/services/reading/tts-admin.ts',
+    ],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "Identifier[name='TRUSTED_EGRESS']",
+          message: 'TRUSTED_EGRESS 只许 egress.ts 与 TTS / 订阅导入两家登记用途使用',
+        },
+        {
+          selector: "Property[key.name='mode'] > Literal[value='trusted']",
+          message: '不得手写 { mode: "trusted" }：trusted 出站只许经 egress.ts 的 TRUSTED_EGRESS',
+        },
+      ],
+    },
+  },
+
+  {
+    // packages 也吃同一条红线：拆包不等于把超大文件藏到 src 之外。上限沿用旧 src 档的 1200；下一轮把协议表与两个状态机拆到 800 以下后再统一收紧。
+    files: ['packages/**/*.{ts,tsx}'],
+    rules: { 'max-lines': ['error', { max: 1200 }] },
+  },
+
+  {
     // `scripts/` 的审计脚本与 lint 配置入口不进产物、不承载运行时不变量：类型形状归 `tsc`
     // （这两种已在 tsconfig 内），这里只跑非类型感知的规则集——`no-unsafe-*` 与悬浮 Promise
     // **不在**这批文件上；`tsdown.config.ts` 与 `vitest*.config.ts` 仍在类型面之外，同走这一档。
@@ -86,7 +471,16 @@ export default tseslint.config(
     // 预设自带的 `languageOptions`（关类型感知用的 parserOptions）要显式并进来：它整块替换，
     // 不是深合并。
     ...disableTypeChecked,
-    files: ['**/*.js', '**/*.mjs', 'scripts/**/*.ts', 'eslint.config.ts', 'tsdown.config.ts', 'vitest.config.ts', 'vitest.*.config.ts'],
+    files: [
+      '**/*.js',
+      '**/*.mjs',
+      '**/*.cjs',
+      'scripts/**/*.ts',
+      'eslint.config.ts',
+      'tsdown.config.ts',
+      'vitest.config.ts',
+      'vitest.*.config.ts',
+    ],
     languageOptions: {
       ...(disableTypeChecked.languageOptions ?? {}),
       globals: flatGlobals(globals.node),
@@ -98,5 +492,12 @@ export default tseslint.config(
     // 体内没有 await 是正确形态。生产代码保持这条规则在线。
     files: ['tests/**/*.{ts,tsx}'],
     rules: { '@typescript-eslint/require-await': 'off' },
+  },
+
+  {
+    // `scripts/eslint-boundaries-resolver.cjs` 是 CommonJS 解析器适配（eslint-module-utils
+    // 用 `require()` 装载它），require 是契约而非风格选择。
+    files: ['**/*.cjs'],
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
   },
 )

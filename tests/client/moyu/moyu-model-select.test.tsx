@@ -2,9 +2,9 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { MoyuEffortChoice, MoyuModelRoute } from '../../../src/client/moyu/choices.js'
-import { MOYU_CSS } from '../../../src/client/styles/moyu.js'
-import { MoyuModelSelect } from '../../../src/client/moyu/views/moyu-model-select.js'
+import type { MoyuEffortChoice, MoyuModelRoute } from '../../../packages/client/src/moyu/choices.js'
+import { MOYU_CSS } from '../../../packages/client/src/styles.js'
+import { MoyuModelSelect } from '../../../packages/client/src/moyu/views/moyu-model-select.js'
 
 afterEach(cleanup)
 
@@ -148,10 +148,11 @@ function winningDeclaration(css: string, classes: readonly string[], property: s
       const selector = raw.trim()
       // 元素带上的类 ⊇ 选择器点名的类才算命中（`.a.b` 不命中只有 `.a` 的元素），
       // 前缀不算同名（`.a-x` 不等于 `.a`）。
-      const selectorClasses = [...selector.matchAll(/\.([\w-]+)(?![\w-])/g)]
-        .flatMap(one => one[1] === undefined ? [] : [one[1]])
+      const selectorClasses = [...selector.matchAll(/\.([\w-]+)(?![\w-])/g)].flatMap((one) =>
+        one[1] === undefined ? [] : [one[1]],
+      )
       if (selectorClasses.length === 0) continue
-      if (!selectorClasses.every(one => classes.includes(one))) continue
+      if (!selectorClasses.every((one) => classes.includes(one))) continue
       const weight = selectorClasses.length
       if (best === null || weight > best.weight || (weight === best.weight && order >= best.order)) {
         best = { weight, order, value: value.trim() }
@@ -173,12 +174,13 @@ describe('MoyuModelSelect 菜单面定位', () => {
   // 同优先级把 absolute 盖成 fixed，`bottom: calc(100% + 6px)` 随之按视口算，菜单落到视口上方
   // 外侧被裁掉。定位必须由复合选择器持有：与共享面的先后顺序无关。
   it('模型菜单的定位归自己：绝对定位贴着触发器，不被共享菜单面盖成 fixed', () => {
-    expect(winningDeclaration(MOYU_CSS, ['novel-moyu-menu-surface', 'novel-moyu-model-menu'], 'position'))
-      .toBe('absolute')
-    expect(winningDeclaration(MOYU_CSS, ['novel-moyu-menu-surface', 'novel-moyu-model-menu'], 'z-index'))
-      .toBe('1120')
-    expect(winningDeclaration(MOYU_CSS, ['novel-moyu-menu-surface', 'novel-moyu-model-menu'], 'bottom'))
-      .toBe('calc(100% + 6px)')
+    expect(winningDeclaration(MOYU_CSS, ['novel-moyu-menu-surface', 'novel-moyu-model-menu'], 'position')).toBe(
+      'absolute',
+    )
+    expect(winningDeclaration(MOYU_CSS, ['novel-moyu-menu-surface', 'novel-moyu-model-menu'], 'z-index')).toBe('1120')
+    expect(winningDeclaration(MOYU_CSS, ['novel-moyu-menu-surface', 'novel-moyu-model-menu'], 'bottom')).toBe(
+      'calc(100% + 6px)',
+    )
     // 共享菜单面自身仍是 fixed（moyu-menu.tsx 用 moyuMenuPlacementOf 写 left/top）。
     expect(winningDeclaration(MOYU_CSS, ['novel-moyu-menu-surface'], 'position')).toBe('fixed')
   })

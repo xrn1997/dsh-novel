@@ -118,12 +118,27 @@ describe('release-notes：Release 正文从 CHANGELOG 与 package.json 投影', 
     expect(notes).toContain('dsh plugin --profile <profile> add ./acme-demo-0.2.0.tgz')
     expect(notes).toContain('[README「安装」](https://github.com/acme/demo#安装)')
     expect(notes).toContain('[V0.1.0...V0.2.0](https://github.com/acme/demo/compare/V0.1.0...V0.2.0)')
-    expect(notes).toContain('[ADR-0049](https://github.com/acme/demo/blob/main/docs/adr/0049-release-artifact-channel.md)')
+    expect(notes).toContain(
+      '[ADR-0049](https://github.com/acme/demo/blob/main/docs/adr/0049-release-artifact-channel.md)',
+    )
     expect(notes).toContain('未建档引用保持原样（ADR-0050）')
     expect(notes).not.toContain('[ADR-0050](')
     expect(notes).toContain('保留已有链接 [ADR-0049](https://example.com/custom)')
     expect(notes).toContain('[翻页裁决（ADR-0049）](https://example.com/wrapped)')
     expect(notes).toContain('与行内代码 `参见 ADR-0049`')
+  })
+
+  it('归档 ADR 的引用补成可点链接（docs/archive/adr 兜底）', () => {
+    const root = fixture({
+      'package.json': JSON.stringify(BASE_PKG),
+      'CHANGELOG.md': SAMPLE_CHANGELOG,
+      [join('docs', 'archive', 'adr', '0049-release-artifact-channel.md')]: '# release channel\n',
+    })
+    const { status, notes } = generate(root)
+    expect(status).toBe(0)
+    expect(notes).toContain(
+      '[ADR-0049](https://github.com/acme/demo/blob/main/docs/archive/adr/0049-release-artifact-channel.md)',
+    )
   })
 
   it('兼容 CRLF + BOM、预发布版本号与方括号连字符标题并输出纯 LF', () => {
@@ -218,7 +233,10 @@ describe('release-notes：Release 正文从 CHANGELOG 与 package.json 投影', 
   })
 
   it('仓上干跑：真实 package.json 与 CHANGELOG.md 能投影出四段正文', () => {
-    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as PackageFacts
+    const manifest = existsSync(join(ROOT, 'packages', 'plugin', 'package.json'))
+      ? join(ROOT, 'packages', 'plugin', 'package.json')
+      : join(ROOT, 'package.json')
+    const pkg = JSON.parse(readFileSync(manifest, 'utf8')) as PackageFacts
     const changelog = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8').replace(/\r\n?/g, '\n')
     const headings = changelog
       .split('\n')

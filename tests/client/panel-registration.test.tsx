@@ -2,13 +2,13 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { apply, inject as clientInject, name as clientName } from '../../src/client/index.js'
+import { apply, inject as clientInject, name as clientName } from '../../packages/client/src/index.js'
 import { fakeCtx, fakeHost } from './fake-host.js'
 
 /**
  * 客户端注册面：小说 = **全局面板**，不是对话区 tab。
  * 座位形状以本仓的镜像声明为准（平台模块表住 `tsdown.config.ts`，宿主契约的窄镜像住
- * `src/client/index.tsx`）：`sidebar.panellist` 每条 entry 是侧栏一行（注册 `{ id, order?, label? }`，
+ * `packages/client/src/index.tsx`）：`sidebar.panellist` 每条 entry 是侧栏一行（注册 `{ id, order?, label? }`，
  * 占用者只收 owner props `{ size, active }`）；`main` 是同 id 选中后按 `{ key }` 渲染的占用者。
  * 选中的 id 在 main 侧必须有对应条目，缺一条整块面板就开不出来 ⇒ 两个座位必须同批注册
  * （apply 内同步完成）。
@@ -32,7 +32,7 @@ describe('客户端注册面：小说 = 全局面板（main keyed + sidebar.pane
     apply(fakeCtx(s) as never)
     expect(s.injected).toContain('sidebar.panellist')
     expect(s.injected).toContain('main')
-    expect(s.injected).toContain('shell.overlay')                 // 常驻状态层不变
+    expect(s.injected).toContain('shell.overlay') // 常驻状态层不变
     expect(s.injected).not.toContain('conversation.view')
 
     const icon = s.registrations.find((r) => r.name === 'sidebar.panellist')
@@ -44,13 +44,15 @@ describe('客户端注册面：小说 = 全局面板（main keyed + sidebar.pane
 
     const panel = s.registrations.find((r) => r.name === 'main')
     expect(panel, 'main 未注册').toBeDefined()
-    expect(panel?.options.key).toBe('@xrn1997/dsh-novel.panel')   // 与 panellist id 同一个词
+    expect(panel?.options.key).toBe('@xrn1997/dsh-novel.panel') // 与 panellist id 同一个词
     // main 的 inject 缝：宿主槽位按它取 t，缺了这个函数面板就没有字典（回退中文只算兜底）
     expect(typeof panel?.options.inject).toBe('function')
     const panelSeams = (panel?.options.inject as () => { t: (key: string) => string })()
     expect(panelSeams.t('nav.panel')).toBe('小说')
 
-    const overlay = s.registrations.find((r) => r.name === 'shell.overlay' && r.options.id === '@xrn1997/dsh-novel.status')
+    const overlay = s.registrations.find(
+      (r) => r.name === 'shell.overlay' && r.options.id === '@xrn1997/dsh-novel.status',
+    )
     expect(overlay, 'shell.overlay 未注册').toBeDefined()
     // 常驻状态层同样两条缝：行标签是读字典的函数，inject 交回同一个 t
     const overlayLabel = overlay?.options.label
@@ -70,7 +72,7 @@ describe('客户端注册面：小说 = 全局面板（main keyed + sidebar.pane
     const svg = c1.querySelector('svg')
     expect(svg, '图标组件未渲染 svg').not.toBeNull()
     expect(svg?.getAttribute('width')).toBe('16')
-    expect(svg?.getAttribute('aria-hidden')).toBe('true')          // 无障碍名归宿主行的 label
+    expect(svg?.getAttribute('aria-hidden')).toBe('true') // 无障碍名归宿主行的 label
     const { container: c2 } = render(createElement(icon, { size: 18, active: true }))
     expect(c2.querySelector('svg')?.getAttribute('width')).toBe('18')
   })
@@ -89,7 +91,7 @@ describe('客户端注册面：小说 = 全局面板（main keyed + sidebar.pane
     const svg = container.querySelector('svg')
     expect(svg?.getAttribute('viewBox')).toBe('0 0 1025 1025')
     const path = container.querySelector('path')
-    expect(path?.getAttribute('d')?.startsWith('M410.74,19.6')).toBe(true)   // 前景 pathData 原样
+    expect(path?.getAttribute('d')?.startsWith('M410.74,19.6')).toBe(true) // 前景 pathData 原样
     expect(path?.getAttribute('d')?.includes('M749.71,264.67')).toBe(true)
     expect(path?.getAttribute('fill')).toBe('currentColor')
   })

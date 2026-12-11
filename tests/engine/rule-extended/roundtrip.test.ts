@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { CombineNodeIR, ExtendedRuleIR } from '../../../src/engine/rule/extended.js'
-import { parseExtended, printExtended } from '../../../src/engine/rule/extended.js'
+import type { CombineNodeIR, ExtendedRuleIR } from '@dsh-novel/engine/rule/extended.js'
+import { parseExtended, printExtended } from '@dsh-novel/engine/rule/extended.js'
 import { EXTENDED_CASES } from './cases.js'
 
 /**

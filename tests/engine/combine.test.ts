@@ -1,23 +1,52 @@
 import { describe, expect, it } from 'vitest'
 import * as cheerio from 'cheerio'
 import type { Element } from 'domhandler'
-import { combine, reverseList } from '../../src/engine/combine.js'
-import type { EngineValue } from '../../src/engine/types.js'
-import { UnsupportedRuleError } from '../../src/engine/errors.js'
+import { combine, reverseList } from '@dsh-novel/engine/combine.js'
+import type { EngineValue } from '@dsh-novel/engine/types.js'
+import { UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
 
 describe('|| 首个非空', () => {
   it('miss 跳过，空 list 跳过', () => {
-    expect(combine([{ kind: 'miss', detail: 'x' }, { kind: 'value', text: '乙' }], 'first'))
-      .toEqual({ kind: 'value', text: '乙' })
-    expect(combine([{ kind: 'list', items: [] }, { kind: 'value', text: '乙' }], 'first'))
-      .toEqual({ kind: 'value', text: '乙' })
+    expect(
+      combine(
+        [
+          { kind: 'miss', detail: 'x' },
+          { kind: 'value', text: '乙' },
+        ],
+        'first',
+      ),
+    ).toEqual({ kind: 'value', text: '乙' })
+    expect(
+      combine(
+        [
+          { kind: 'list', items: [] },
+          { kind: 'value', text: '乙' },
+        ],
+        'first',
+      ),
+    ).toEqual({ kind: 'value', text: '乙' })
   })
   it('全 miss → miss', () => {
-    expect(combine([{ kind: 'miss', detail: 'a' }, { kind: 'miss', detail: 'b' }], 'first').kind).toBe('miss')
+    expect(
+      combine(
+        [
+          { kind: 'miss', detail: 'a' },
+          { kind: 'miss', detail: 'b' },
+        ],
+        'first',
+      ).kind,
+    ).toBe('miss')
   })
   it('全空 list（无 miss）→ 空 list，不折叠成 miss', () => {
-    expect(combine([{ kind: 'list', items: [] }, { kind: 'list', items: [] }], 'first'))
-      .toEqual({ kind: 'list', items: [] })
+    expect(
+      combine(
+        [
+          { kind: 'list', items: [] },
+          { kind: 'list', items: [] },
+        ],
+        'first',
+      ),
+    ).toEqual({ kind: 'list', items: [] })
   })
   it('matches 透传', () => {
     const m: EngineValue = { kind: 'matches', rows: [['a', 'b']] }
@@ -27,18 +56,47 @@ describe('|| 首个非空', () => {
 
 describe('&& 合并', () => {
   it('全 value → \\n 连接的 value', () => {
-    expect(combine([{ kind: 'value', text: '甲' }, { kind: 'value', text: '乙' }], 'and'))
-      .toEqual({ kind: 'value', text: '甲\n乙' })
+    expect(
+      combine(
+        [
+          { kind: 'value', text: '甲' },
+          { kind: 'value', text: '乙' },
+        ],
+        'and',
+      ),
+    ).toEqual({ kind: 'value', text: '甲\n乙' })
   })
   it('混合 → 摊平 list；miss 分支静默跳过（&& 是多规则取并集，非全命中）', () => {
-    expect(combine([{ kind: 'value', text: '甲' }, { kind: 'list', items: ['乙', '丙'] }], 'and'))
-      .toEqual({ kind: 'list', items: ['甲', '乙', '丙'] })
+    expect(
+      combine(
+        [
+          { kind: 'value', text: '甲' },
+          { kind: 'list', items: ['乙', '丙'] },
+        ],
+        'and',
+      ),
+    ).toEqual({ kind: 'list', items: ['甲', '乙', '丙'] })
     // miss 分支不参与合并（空结果不入合并集）
-    expect(combine([{ kind: 'value', text: '甲' }, { kind: 'miss', detail: 'x' }], 'and'))
-      .toEqual({ kind: 'value', text: '甲' })
+    expect(
+      combine(
+        [
+          { kind: 'value', text: '甲' },
+          { kind: 'miss', detail: 'x' },
+        ],
+        'and',
+      ),
+    ).toEqual({ kind: 'value', text: '甲' })
   })
   it('全 miss/空 → miss', () => {
-    expect(combine([{ kind: 'miss', detail: 'a' }, { kind: 'list', items: [] }], 'and').kind).toBe('miss')
+    expect(
+      combine(
+        [
+          { kind: 'miss', detail: 'a' },
+          { kind: 'list', items: [] },
+        ],
+        'and',
+      ).kind,
+    ).toBe('miss')
   })
   it('matches 透传（不摊平、不丢弃）', () => {
     const m: EngineValue = { kind: 'matches', rows: [['a', 'b']] }
@@ -63,8 +121,16 @@ describe('&& 合并', () => {
   })
   it('&& 列表用途混节点与字符串 → UnsupportedRuleError（宁炸，不静默丢其中一侧）', () => {
     const $ = cheerio.load('<ul><li>A</li></ul>')
-    expect(() => combine([{ kind: 'nodes', nodes: $('li') }, { kind: 'value', text: '乙' }], 'and', { usage: 'list' }))
-      .toThrow(UnsupportedRuleError)
+    expect(() =>
+      combine(
+        [
+          { kind: 'nodes', nodes: $('li') },
+          { kind: 'value', text: '乙' },
+        ],
+        'and',
+        { usage: 'list' },
+      ),
+    ).toThrow(UnsupportedRuleError)
   })
 })
 
@@ -72,43 +138,86 @@ describe('%% 交叉合并', () => {
   it('驱动长度 = **首个参与分支**的长度，更长分支的尾项不产出', () => {
     // 改这里注意：驱动长度只看第一支，别按最长支循环（那会把 b2x 也带出来）。
     // 尾项**被丢弃**——交叉合并的产物长度由第一支决定，这是规则作者用来对齐条数的机制。
-    const v = combine([
-      { kind: 'list', items: ['a1', 'a2'] },
-      { kind: 'list', items: ['b1', 'b2', 'b2x'] },
-      { kind: 'list', items: ['c1'] },
-    ], 'zip')
+    const v = combine(
+      [
+        { kind: 'list', items: ['a1', 'a2'] },
+        { kind: 'list', items: ['b1', 'b2', 'b2x'] },
+        { kind: 'list', items: ['c1'] },
+      ],
+      'zip',
+    )
     expect(v).toEqual({ kind: 'list', items: ['a1', 'b1', 'c1', 'a2', 'b2'] })
   })
   it('首支为空时由下一个非空支驱动（取值路径 results 只收非空分支）', () => {
-    expect(combine([
-      { kind: 'list', items: [] },
-      { kind: 'list', items: ['b1', 'b2'] },
-      { kind: 'value', text: 'c1' },
-    ], 'zip')).toEqual({ kind: 'list', items: ['b1', 'c1', 'b2'] })
+    expect(
+      combine(
+        [
+          { kind: 'list', items: [] },
+          { kind: 'list', items: ['b1', 'b2'] },
+          { kind: 'value', text: 'c1' },
+        ],
+        'zip',
+      ),
+    ).toEqual({ kind: 'list', items: ['b1', 'c1', 'b2'] })
   })
   it('列表用途：节点集交叉合并后仍是节点集；首支为空 ⇒ 整体为空', () => {
-    const $ = cheerio.load('<ul><li class="a">A1</li><li class="a">A2</li><li class="b">B1</li><li class="b">B2</li></ul>')
-    const v = combine([{ kind: 'nodes', nodes: $('li.a') }, { kind: 'nodes', nodes: $('li.b') }], 'zip', { usage: 'list' })
+    const $ = cheerio.load(
+      '<ul><li class="a">A1</li><li class="a">A2</li><li class="b">B1</li><li class="b">B2</li></ul>',
+    )
+    const v = combine(
+      [
+        { kind: 'nodes', nodes: $('li.a') },
+        { kind: 'nodes', nodes: $('li.b') },
+      ],
+      'zip',
+      { usage: 'list' },
+    )
     expect(v.kind).toBe('nodes')
     if (v.kind !== 'nodes') return
     expect(v.nodes.toArray().map((n) => $(n).text())).toEqual(['A1', 'B1', 'A2', 'B2'])
     // 列表用途把**每个**分支结果都收进集（空的也收），驱动长度取首支
-    const emptyFirst = combine([
-      { kind: 'nodes', nodes: $('li.nope') },
-      { kind: 'nodes', nodes: $('li.b') },
-    ], 'zip', { usage: 'list' })
+    const emptyFirst = combine(
+      [
+        { kind: 'nodes', nodes: $('li.nope') },
+        { kind: 'nodes', nodes: $('li.b') },
+      ],
+      'zip',
+      { usage: 'list' },
+    )
     expect(emptyFirst.kind).toBe('miss')
   })
   it('miss 分支静默跳过（只有非空分支参与交叉）', () => {
-    expect(combine([{ kind: 'list', items: ['a'] }, { kind: 'miss', detail: 'x' }], 'zip'))
-      .toEqual({ kind: 'list', items: ['a'] })
+    expect(
+      combine(
+        [
+          { kind: 'list', items: ['a'] },
+          { kind: 'miss', detail: 'x' },
+        ],
+        'zip',
+      ),
+    ).toEqual({ kind: 'list', items: ['a'] })
   })
   it('全 miss → miss', () => {
-    expect(combine([{ kind: 'miss', detail: 'a' }, { kind: 'miss', detail: 'b' }], 'zip').kind).toBe('miss')
+    expect(
+      combine(
+        [
+          { kind: 'miss', detail: 'a' },
+          { kind: 'miss', detail: 'b' },
+        ],
+        'zip',
+      ).kind,
+    ).toBe('miss')
   })
   it('zip 遇 matches（AllInOne 2-D）→ UnsupportedRuleError（宁炸不猜）', () => {
-    expect(() => combine([{ kind: 'list', items: ['a'] }, { kind: 'matches', rows: [['x']] }], 'zip'))
-      .toThrow(UnsupportedRuleError)
+    expect(() =>
+      combine(
+        [
+          { kind: 'list', items: ['a'] },
+          { kind: 'matches', rows: [['x']] },
+        ],
+        'zip',
+      ),
+    ).toThrow(UnsupportedRuleError)
   })
 })
 
@@ -118,8 +227,7 @@ describe('反序', () => {
     expect(reverseList({ kind: 'value', text: 'x' })).toEqual({ kind: 'value', text: 'x' })
   })
   it('matches 行反序，miss 原样', () => {
-    expect(reverseList({ kind: 'matches', rows: [['a'], ['b']] }))
-      .toEqual({ kind: 'matches', rows: [['b'], ['a']] })
+    expect(reverseList({ kind: 'matches', rows: [['a'], ['b']] })).toEqual({ kind: 'matches', rows: [['b'], ['a']] })
     expect(reverseList({ kind: 'miss', detail: 'x' })).toEqual({ kind: 'miss', detail: 'x' })
   })
   it('nodes 节点集反序', () => {

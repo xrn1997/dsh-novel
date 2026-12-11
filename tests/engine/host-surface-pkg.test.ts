@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
-import { PKG_OPS, pkgHostOp, pkgWrapperSource } from '../../src/engine/host-surface-pkg.js'
+import { PKG_OPS, pkgHostOp, pkgWrapperSource } from '@dsh-novel/engine/host-surface-pkg.js'
 import { must } from '../support/fixture.js'
 
 /**
@@ -47,8 +47,11 @@ function scopeOf(): (code: string) => unknown {
   // g 必须是 vm realm 的 globalThis（真实引导里它就是 `})(globalThis)` 那个对象）：片段把
   // Packages / JavaImporter / importClass 挂到 g 上，探针脚本才按脚本可见的全局名读得到。
   vm.runInContext('globalThis.g = globalThis', context)
-  vm.runInContext(`(function (g, call, callHost, ser, msg, materialize, mkElem, sync) {\n${pkgWrapperSource()}\n})(
-    g, call, callHost, ser, msg, materialize, mkElem, sync)`, context)
+  vm.runInContext(
+    `(function (g, call, callHost, ser, msg, materialize, mkElem, sync) {\n${pkgWrapperSource()}\n})(
+    g, call, callHost, ser, msg, materialize, mkElem, sync)`,
+    context,
+  )
   return (code: string): unknown => {
     const raw: unknown = vm.runInContext(code, context)
     return raw
@@ -71,7 +74,10 @@ describe('包面的 op 名册与沙箱侧 wrapper 同源', () => {
   })
 
   it('片段已搬出 js-sandbox：BOOTSTRAP 只在加载时插一次，求值文件里不再有第二份', () => {
-    const sandboxSrc = readFileSync(fileURLToPath(new URL('../../src/engine/js-sandbox.ts', import.meta.url)), 'utf8')
+    const sandboxSrc = readFileSync(
+      fileURLToPath(new URL('../../packages/engine/src/js-sandbox-bootstrap.ts', import.meta.url)),
+      'utf8',
+    )
     expect(sandboxSrc.match(/\$\{pkgWrapperSource\(\)\}/g), 'BOOTSTRAP 必须恰好插一次').toHaveLength(1)
     expect(sandboxSrc, '片段本体还留在求值文件里').not.toContain('g.loadClass = function')
   })
@@ -109,16 +115,20 @@ describe('包面宿主分派（op 名 + JSON → JSON）', () => {
 describe('包面 wrapper 片段的 vm 级行为（逐函数可测，不再只靠整页集成）', () => {
   it('纯 vm 内的轻活：Arrays.copyOfRange / URL / 未知路径惰性点名', () => {
     const runIn = scopeOf()
-    expect(JSON.parse(String(runIn('JSON.stringify(Packages.java.util.Arrays.copyOfRange([1,2,3,4], 1, 3))'))))
-      .toEqual([2, 3])
+    expect(JSON.parse(String(runIn('JSON.stringify(Packages.java.util.Arrays.copyOfRange([1,2,3,4], 1, 3))')))).toEqual(
+      [2, 3],
+    )
     expect(String(runIn("String(new Packages.java.net.URL('https://x.test/a'))"))).toBe('https://x.test/a')
     expect(() => runIn('new Packages.com.example.Foo()')).toThrow(/未知 Packages 包路径：com\.example\.Foo/)
   })
 
   it('JavaImporter 只枚举已挂载的包路径（with 作用域里拿得到类）', () => {
     const runIn = scopeOf()
-    expect(String(runIn("(function () { var ji = new JavaImporter(Packages.java.util); with (ji) { return typeof Arrays } })()")))
-      .toBe('object')
+    expect(
+      String(
+        runIn('(function () { var ji = new JavaImporter(Packages.java.util); with (ji) { return typeof Arrays } })()'),
+      ),
+    ).toBe('object')
   })
 
   it('Jsoup.parse 经 mkElem 承接（Packages 前缀与裸 org.* 同一份实现）', () => {
@@ -131,7 +141,8 @@ describe('包面 wrapper 片段的 vm 级行为（逐函数可测，不再只靠
     // Base64 复用协议表的同步桥（这里 sync 是桩，验证的是「走通道」而不是解码值）
     expect(String(runIn("String(Packages.android.util.Base64.decode('QQ==', 0))"))).toBe('null')
     // cookie jar 未接线：宿主侧如实抛，片段把消息带回脚本侧
-    expect(() => runIn("Packages.android.webkit.CookieManager.getInstance().getCookie('https://a/')"))
-      .toThrow(/cookie jar 未接线/)
+    expect(() => runIn("Packages.android.webkit.CookieManager.getInstance().getCookie('https://a/')")).toThrow(
+      /cookie jar 未接线/,
+    )
   })
 })

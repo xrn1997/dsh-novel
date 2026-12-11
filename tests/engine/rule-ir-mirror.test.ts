@@ -1,17 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { irOfParsed, wholeSpan } from '../../src/engine/rule/ir.js'
-import { lower } from '../../src/engine/rule/lowering.js'
+import { irOfParsed, wholeSpan } from '@dsh-novel/engine/rule/ir.js'
+import { lower } from '@dsh-novel/engine/rule/lowering.js'
 import type {
-  BranchIR, Diagnostic, IndexSpecIR, ReplaceIR, RuleIR, RulePieceIR, SegmentIR, Span,
-} from '../../src/engine/rule/ir.js'
-import type { Branch, IndexSpec, ParsedRule, ReplaceStep, RulePiece, Segment } from '../../src/engine/types.js'
+  BranchIR,
+  Diagnostic,
+  IndexSpecIR,
+  ReplaceIR,
+  RuleIR,
+  RulePieceIR,
+  SegmentIR,
+  Span,
+} from '@dsh-novel/engine/rule/ir.js'
+import type { Branch, IndexSpec, ParsedRule, ReplaceStep, RulePiece, Segment } from '@dsh-novel/engine/types.js'
 import { CASES } from './rule-conformance/cases.js'
 
 /**
  * IR v1 的**镜像门**：IR 是现状 `ParsedRule` 的类型化镜像，不是重设计。本文件把它钉成四条：
  * 1. **编译期两向**：`keyof ParsedRule` ↔ RuleIR 投影键集、`Branch` ↔ BranchIR、`Segment` 十种 kind
  *    的字段集、`IndexSpec` 四变体——任一侧加/删字段或换 kind，`pnpm typecheck` 当场红（手法照
- *    `tests/tools/schema-contract.test.ts` 的 `_ShelfWire`）。
+ *    `tests/server/tools/schema-contract.test.ts` 的 `_ShelfWire`）。
  * 2. **运行时键集**：对语料 C 的每条 plan case 真跑 `irOfParsed`，逐支、逐段比 `Object.keys`
  *    （含可选字段的**缺席**——`exactOptionalPropertyTypes` 下不许写 `undefined` 充数）。
  * 3. **整树投影**：`irOfParsed(plan, wholeSpan(rule))` 逐字段等于「plan 各字段 + 调用方给的整串 span」；
@@ -27,7 +34,16 @@ type Assert<T extends true> = T
 
 /** 段的 kind 全集：AST 与 IR 各持一份声明，下面三条 Eq 把两份声明与这个字面表两两钉住。 */
 const SEGMENT_KINDS = [
-  'default', 'css', 'jsonpath', 'xpath', 'allinone', 'js', 'put', 'getvar', 'literal', 'regexRow',
+  'default',
+  'css',
+  'jsonpath',
+  'xpath',
+  'allinone',
+  'js',
+  'put',
+  'getvar',
+  'literal',
+  'regexRow',
 ] as const
 const INDEX_SPEC_KINDS = ['all', 'index', 'range', 'multi'] as const
 /** IR 相对现状 AST 多出的三键：方言、文法模式、整串区间（其余键必须逐一同名）。 */
@@ -35,7 +51,7 @@ const IR_ONLY_KEYS = ['dialect', 'mode', 'span'] as const
 const IR_ONLY_KEY_SET: ReadonlySet<string> = new Set(IR_ONLY_KEYS)
 const IR_ONLY_SORTED = [...IR_ONLY_KEYS].sort()
 
-type IrOnlyKey = typeof IR_ONLY_KEYS[number]
+type IrOnlyKey = (typeof IR_ONLY_KEYS)[number]
 
 // ── 编译期：RuleIR / BranchIR / ReplaceIR 与现状 AST 逐键对齐 ──────────────
 export type _RuleKeys = Assert<Eq<keyof ParsedRule, Exclude<keyof RuleIR, IrOnlyKey>>>
@@ -64,8 +80,8 @@ export type _RulePieceShape = Assert<Eq<RulePieceIR, PieceWithSpans>>
 
 // ── 编译期：Segment 十种 kind 与字段集两向对齐（多一种、少一种、多/少一个键都红） ──
 export type _SegmentKindsTogether = Assert<Eq<Segment['kind'], SegmentIR['kind']>>
-export type _SegmentKindsAst = Assert<Eq<Segment['kind'], typeof SEGMENT_KINDS[number]>>
-export type _SegmentKindsIr = Assert<Eq<SegmentIR['kind'], typeof SEGMENT_KINDS[number]>>
+export type _SegmentKindsAst = Assert<Eq<Segment['kind'], (typeof SEGMENT_KINDS)[number]>>
+export type _SegmentKindsIr = Assert<Eq<SegmentIR['kind'], (typeof SEGMENT_KINDS)[number]>>
 type SegmentFieldMirror = {
   [K in Segment['kind']]: Eq<
     Exclude<keyof Extract<SegmentIR, { kind: K }>, 'span'>,
@@ -75,22 +91,16 @@ type SegmentFieldMirror = {
 export type _SegmentFields = Assert<SegmentFieldMirror[Segment['kind']] extends true ? true : false>
 /** 每种 kind 的整段形状也必须只是「现状变体 + span」：字段值类型漂了同样红。 */
 type SegmentVariantMirror = {
-  [K in Segment['kind']]: Eq<
-    Extract<SegmentIR, { kind: K }>,
-    Extract<Segment, { kind: K }> & { span: Span }
-  >
+  [K in Segment['kind']]: Eq<Extract<SegmentIR, { kind: K }>, Extract<Segment, { kind: K }> & { span: Span }>
 }
 export type _SegmentVariants = Assert<SegmentVariantMirror[Segment['kind']] extends true ? true : false>
 
 // ── 编译期：IndexSpec 四变体（含 range.step 可选与 multi 递归） ─────────────
 export type _IndexKindsTogether = Assert<Eq<IndexSpec['kind'], IndexSpecIR['kind']>>
-export type _IndexKindsAst = Assert<Eq<IndexSpec['kind'], typeof INDEX_SPEC_KINDS[number]>>
-export type _IndexKindsIr = Assert<Eq<IndexSpecIR['kind'], typeof INDEX_SPEC_KINDS[number]>>
+export type _IndexKindsAst = Assert<Eq<IndexSpec['kind'], (typeof INDEX_SPEC_KINDS)[number]>>
+export type _IndexKindsIr = Assert<Eq<IndexSpecIR['kind'], (typeof INDEX_SPEC_KINDS)[number]>>
 type IndexFieldMirror = {
-  [K in IndexSpec['kind']]: Eq<
-    keyof Extract<IndexSpecIR, { kind: K }>,
-    keyof Extract<IndexSpec, { kind: K }>
-  >
+  [K in IndexSpec['kind']]: Eq<keyof Extract<IndexSpecIR, { kind: K }>, keyof Extract<IndexSpec, { kind: K }>>
 }
 export type _IndexFields = Assert<IndexFieldMirror[IndexSpec['kind']] extends true ? true : false>
 type IndexVariantMirror = {
@@ -100,7 +110,11 @@ export type _IndexVariants = Assert<IndexVariantMirror[IndexSpec['kind']] extend
 
 // ── 运行时取样 ───────────────────────────────────────────────────────────
 
-interface PlanCase { id: string; rule: string; plan: ParsedRule }
+interface PlanCase {
+  id: string
+  rule: string
+  plan: ParsedRule
+}
 
 function planCases(): PlanCase[] {
   const out: PlanCase[] = []
@@ -156,7 +170,13 @@ const INDEX_SPEC_FIXTURES: IndexSpec[] = [
   { kind: 'index', value: 2 },
   { kind: 'range', from: 0, to: -1 },
   { kind: 'range', from: -1, to: 0, step: -1 },
-  { kind: 'multi', entries: [{ kind: 'index', value: 0 }, { kind: 'range', from: 2, to: 0, step: -1 }] },
+  {
+    kind: 'multi',
+    entries: [
+      { kind: 'index', value: 0 },
+      { kind: 'range', from: 2, to: 0, step: -1 },
+    ],
+  },
 ]
 
 describe('IR v1 键集镜像（对现状 AST）', () => {
@@ -232,31 +252,35 @@ describe('IR v1 键集镜像（对现状 AST）', () => {
         dialect: 'legado-text',
         mode: 'compat',
         span,
-        ...(plan.pieces === undefined ? {} : {
-          pieces: plan.pieces.map((piece) => ({
-            branches: piece.branches.map((branch) => ({
-              segments: branch.segments.map((segment) => ({ ...segment, span })),
-              raws: branch.raws,
-              span,
-            })),
-            combinator: piece.combinator,
-            reverse: piece.reverse,
-            replaces: piece.replaces.map((step) => ({
-              pattern: step.pattern,
-              flags: step.flags,
-              replacement: step.replacement,
-            })),
-            onlyOne: piece.onlyOne,
-            span,
-          })),
-        }),
+        ...(plan.pieces === undefined
+          ? {}
+          : {
+              pieces: plan.pieces.map((piece) => ({
+                branches: piece.branches.map((branch) => ({
+                  segments: branch.segments.map((segment) => ({ ...segment, span })),
+                  raws: branch.raws,
+                  span,
+                })),
+                combinator: piece.combinator,
+                reverse: piece.reverse,
+                replaces: piece.replaces.map((step) => ({
+                  pattern: step.pattern,
+                  flags: step.flags,
+                  replacement: step.replacement,
+                })),
+                onlyOne: piece.onlyOne,
+                span,
+              })),
+            }),
       }
       expect(ir, `语料 C ${id}：整树镜像`).toEqual(expected)
       for (const [branchIndex, branch] of plan.branches.entries()) {
         const irBranch = ir.branches[branchIndex]
         if (irBranch === undefined) throw new Error(`语料 C ${id}：第 ${branchIndex} 支缺席`)
-        expect(irBranch.segments.map((segment) => segment.kind), `语料 C ${id} 第 ${branchIndex} 支：kind 序列`)
-          .toEqual(branch.segments.map((segment) => segment.kind))
+        expect(
+          irBranch.segments.map((segment) => segment.kind),
+          `语料 C ${id} 第 ${branchIndex} 支：kind 序列`,
+        ).toEqual(branch.segments.map((segment) => segment.kind))
         expect(irBranch.raws, `语料 C ${id} 第 ${branchIndex} 支：raws`).toEqual(branch.raws)
       }
     }

@@ -1,0 +1,309 @@
+import { InvalidRequestError, SourceNotFoundError } from '../http/errors.js'
+import { capabilitiesOf } from '../sources/capabilities.js'
+import { loginUiOf } from '../sources/sources.js'
+import type { SourceRegistry } from '../sources/sources.js'
+import { SourceIntake } from '../sources/intake.js'
+import { abortProbe, applyProbeResult, beginProbe, probeSource } from '../sources/probe.js'
+import type { ProbeOutcome, ProbeResult } from '../sources/probe.js'
+import { withSourceRuntime } from '@dsh-novel/engine/source-runtime.js'
+import { firstValue } from '../bridge.js'
+import { parseCookieString } from '@dsh-novel/shared/cookies.js'
+import type { NovelSource, SourceAuth } from '../types.js'
+import type { NormalizeIssue } from '../sources/normalize.js'
+import type { SourceRequest } from '../sources/source-request.js'
+import type { ResolvedConfig } from '../../config.js'
+import type { LoginActionReceipt, SourceCapabilities, SourceCapabilityPatch } from '@dsh-novel/shared/wire.js'
+
+/**
+ * 书源**写侧动词**（启停 / AI 标记 / 能力授权 / 删源 / 登录态落盘）：只做「改注册表 + 失败语义」，
+ * 不碰搜索、阅读、TTS。`ReadingService` 保留同名门面方法并委托到这里，HTTP/tools 面的契约不变。
+ *
+ * 单独成文件是为了让 reading.ts 只留编排：这些动词的判据是「未知 id 抛 SourceNotFoundError / 批量幂等 /
+ * 删源顺手清脚本会话」，与阅读面无关。会话键按脚本侧 `baseUrl` 认，不是 registry id。
+ */
+export interface SourceAdminDeps {
+  registry: SourceRegistry
+  sourceRequest: SourceRequest
+  /** 探针与导入的预算读数（与搜索同源，避免同一源两处探针两个 verdict）。 */
+  live: Pick<ResolvedConfig, 'searchTimeoutMs' | 'jsTimeoutMs'>
+  /** 删源时清脚本侧会话（按 `baseUrl`）；缺省由装配方给 no-op。 */
+  forgetSourceSession: (key: string) => void
+}
+
+export interface ImportOutcome {
+  sourceId: string | null
+  name: string
+  ok: boolean
+  missing: NormalizeIssue[]
+  warnings: NormalizeIssue[]
+  probe: ProbeResult | null
+  /** 按址去重命中（intake 入库规则，矩阵行 `k-import-dedup`）：同 baseUrl 已有可用源则保留已有条目、
+   *  未新增，sourceId 给可用的那条（同步与任务两条路都必须去重，否则可重复入库）。 */
+  dupSkipped?: boolean
+}
+
+/** run-login 的 outcome 判别联合：两条失败结局是**值**不是异常——路由翻成 400 / 422，文案主人在路由层。 */
+export type LoginOutcome =
+  | { kind: 'manual'; loginUrl: string } // URL 形态：不执行沙箱，回传 UI 开新 tab + cookie 录入
+  | { kind: 'authed' } // JS 形态且产出登录态（已落盘 setAuth + persist）
+  | { kind: 'no-login-url' } // 未声明 loginUrl（路由翻 400「该源未声明 loginUrl」）
+  | { kind: 'empty-output' } // 脚本未 return 或为空产出（路由翻 422 LoginFailed）
+
+/** runLogin 两条自卫 Error 的私有类型（未声明 loginUrl / URL 形态进沙箱）：前置判别已吸收，正常路径到不了。 */
+class LoginScriptAbsentError extends Error {}
+
+export class SourceAdmin {
+  private readonly deps: SourceAdminDeps
+
+  constructor(deps: SourceAdminDeps) {
+    this.deps = deps
+  }
+
+  /** 单源启停：未知 id → 抛 SourceNotFoundError（路由面经 classify 拿 404，工具面不再预检）。 */
+  async setEnabled(id: string, enabled: boolean): Promise<void> {
+    const found = await this.deps.registry.edit((tx) => tx.setEnabled(id, enabled))
+    if (!found) throw new SourceNotFoundError(id)
+  }
+
+  /** 启停批量：未知 id 静默跳过、重复 id 幂等；返回找到并写入的条数（含已在目标态的幂等重写——
+   *  不是「实际变更数」）；一次 edit 一次合并落盘。 */
+  async setEnabledMany(ids: string[], enabled: boolean): Promise<number> {
+    return this.deps.registry.edit((tx) => {
+      let n = 0
+      for (const id of new Set(ids)) if (tx.setEnabled(id, enabled)) n++
+      return n
+    })
+  }
+
+  /** 单源 AI 搜索标记：与启停同一条存在性语义（未知 id 抛 SourceNotFoundError） */
+  async setAiSearch(id: string, aiSearch: boolean): Promise<void> {
+    const found = await this.deps.registry.edit((tx) => tx.setAiSearch(id, aiSearch))
+    if (!found) throw new SourceNotFoundError(id)
+  }
+
+  /** 能力授权（grant/revoke）：未知 id 抛 SourceNotFoundError；回执是改完的整表，客户端据此热更。 */
+  async setCapabilities(id: string, patch: SourceCapabilityPatch): Promise<SourceCapabilities> {
+    const next = await this.deps.registry.edit((tx) => {
+      if (!tx.setCapabilities(id, patch)) return null
+      const s = this.deps.registry.get(id)
+      return s === undefined ? null : capabilitiesOf(s)
+    })
+    if (next === null) throw new SourceNotFoundError(id)
+    return next
+  }
+
+  /** 批量 AI 搜索标记：未知 id 静默跳过、重复 id 幂等；返回找到并写入的条数（同一口径见 setEnabledMany）。 */
+  async setAiSearchMany(ids: string[], aiSearch: boolean): Promise<number> {
+    return this.deps.registry.edit((tx) => {
+      let n = 0
+      for (const id of new Set(ids)) if (tx.setAiSearch(id, aiSearch)) n++
+      return n
+    })
+  }
+
+  /** 删单源；不存在 → false。**缺席在本动词是幂等成功**（与更新路径把缺席翻成错误相对）。 */
+  async removeSource(id: string): Promise<boolean> {
+    const key = this.deps.registry.get(id)?.baseUrl
+    const removed = await this.deps.registry.edit((tx) => tx.remove(id))
+    if (removed && key !== undefined) this.deps.forgetSourceSession(key)
+    return removed
+  }
+
+  /** 批量删源；返回实际删除数 */
+  async removeSources(ids: string[]): Promise<number> {
+    const keys = new Set(
+      ids.map((id) => this.deps.registry.get(id)?.baseUrl).filter((k): k is string => k !== undefined),
+    )
+    const n = await this.deps.registry.edit((tx) => tx.removeAll(ids))
+    for (const key of keys) this.deps.forgetSourceSession(key)
+    return n
+  }
+
+  /** cookie 录入（auth 路由的录入形态）：acquiredAt 由门面盖章——调用方不再手拼 SourceAuth */
+  async saveAuth(
+    id: string,
+    cookies: Record<string, string>,
+    headers?: Record<string, string>,
+    loginInfo?: Record<string, string>,
+  ): Promise<void> {
+    this.requireSource(id)
+    const auth: SourceAuth = {
+      cookies,
+      acquiredAt: Date.now(),
+      ...(headers === undefined ? {} : { headers }),
+      ...(loginInfo === undefined ? {} : { loginInfo }),
+    }
+    await this.deps.registry.edit((tx) => tx.setAuth(id, auth))
+  }
+
+  /** loginUi 表单录入：只更新 loginInfo，保留既有 cookie/header（不拿空 cookie 覆盖登录态）。 */
+  async saveLoginInfo(id: string, loginInfo: Record<string, string>): Promise<void> {
+    const s = this.requireSource(id)
+    const prev = s.auth
+    const auth: SourceAuth = {
+      cookies: prev?.cookies ?? {},
+      ...(prev?.headers === undefined ? {} : { headers: prev.headers }),
+      loginInfo,
+      acquiredAt: Date.now(),
+    }
+    await this.deps.registry.edit((tx) => tx.setAuth(id, auth))
+  }
+
+  // ── 导入与探针 ───────────────────────────────────────────────────────
+
+  /** 对象或数组 → 逐条导入（数组项独立 try/catch，单条炸不拖垮整批）。 */
+  async importSource(raw: unknown): Promise<ImportOutcome[]> {
+    const items = Array.isArray(raw) ? raw : [raw]
+    const intake = new SourceIntake(this.deps.registry)
+    const out: ImportOutcome[] = []
+    for (const item of items) {
+      try {
+        out.push(await this.projectIntake(intake, item))
+      } catch (e) {
+        out.push({
+          sourceId: null,
+          name: '(未命名)',
+          ok: false,
+          missing: [{ field: '(异常)', message: String(e) }],
+          warnings: [],
+          probe: null,
+        })
+      }
+    }
+    return out
+  }
+
+  /** 单对象：交 SourceIntake 入库（normalize → 按址去重 → add/replace）；不探针。 */
+  async importOne(raw: unknown): Promise<ImportOutcome> {
+    return this.projectIntake(new SourceIntake(this.deps.registry), raw)
+  }
+
+  private async projectIntake(intake: SourceIntake, raw: unknown): Promise<ImportOutcome> {
+    const d = await intake.intake(raw)
+    switch (d.kind) {
+      case 'failed':
+        return { sourceId: null, name: d.name, ok: false, missing: d.missing, warnings: d.warnings, probe: null }
+      case 'skipped':
+        return {
+          sourceId: d.existing?.id ?? null,
+          name: d.name,
+          ok: true,
+          dupSkipped: true,
+          missing: [],
+          warnings: d.warnings,
+          probe: null,
+        }
+      case 'added':
+      case 'replaced':
+        return { sourceId: d.source.id, name: d.source.name, ok: true, missing: [], warnings: d.warnings, probe: null }
+    }
+  }
+
+  /** 探针已有源：与 importOne 的探针段同口径；verdict→status 的判定只算一次。 */
+  async probe(id: string, opts?: { signal?: AbortSignal }): Promise<ProbeOutcome> {
+    const s = this.requireSource(id)
+    const prev = await beginProbe(this.deps.registry, id)
+    let r: ProbeResult
+    try {
+      // 一次探针 = 一个源操作：模板与列表字段的多次 @js 求值共用同一枚 worker。
+      r = await withSourceRuntime(() =>
+        probeSource(s, this.deps.sourceRequest, {
+          timeoutMs: this.deps.live.searchTimeoutMs,
+          jsTimeoutMs: this.deps.live.jsTimeoutMs,
+          ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
+        }),
+      )
+      opts?.signal?.throwIfAborted()
+    } catch (e) {
+      await abortProbe(this.deps.registry, id, prev)
+      throw e
+    }
+    return await applyProbeResult(this.deps.registry, id, r, prev)
+  }
+
+  // ── 登录脚本 ─────────────────────────────────────────────────────────
+
+  /** loginUrl JS 形态：沙箱执行取 cookie 串 → 解析 k=v; → setAuth + persist；空产出不算登录。 */
+  private async runLogin(id: string): Promise<SourceAuth | null> {
+    const s = this.requireSource(id)
+    const loginUrl = s.rules.loginUrl
+    if (loginUrl === null) throw new LoginScriptAbsentError(`源「${s.name}」未声明 loginUrl`)
+    if (/^https?:\/\//i.test(loginUrl))
+      throw new LoginScriptAbsentError(`源「${s.name}」的登录地址是 URL，不是 JS 登录脚本`)
+    const v = await withSourceRuntime(() =>
+      this.deps.sourceRequest.evalFor(s).evaluate('@js:' + stripLoginPrefix(loginUrl), { baseUrl: s.baseUrl }),
+    )
+    const cookies = parseCookieString(firstValue(v, 'rule') ?? '')
+    if (Object.keys(cookies).length === 0) return null
+    const prev = s.auth
+    const auth: SourceAuth = {
+      cookies,
+      ...(prev?.headers === undefined ? {} : { headers: prev.headers }),
+      ...(prev?.loginInfo === undefined ? {} : { loginInfo: prev.loginInfo }),
+      acquiredAt: Date.now(),
+    }
+    await this.deps.registry.edit((tx) => tx.setAuth(id, auth))
+    return auth
+  }
+
+  /** `loginUi` 按钮动作：绝对 URL 回传 UI；其余拼 loginUrl 脚本后执行，`result` 绑定 loginInfo。 */
+  async runLoginAction(id: string, name: string): Promise<LoginActionReceipt> {
+    const s = this.requireSource(id)
+    const row = (loginUiOf(s.raw) ?? []).find((r) => r.type === 'button' && r.name === name)
+    if (row === undefined || row.type !== 'button') {
+      throw new InvalidRequestError(`源「${s.name}」没有名为「${name}」的登录按钮`)
+    }
+    const action = row.action.trim()
+    if (/^https?:\/\//i.test(action)) return { mode: 'external', url: action }
+    const loginUrl = s.rules.loginUrl
+    const loginJs = loginUrl === null || /^https?:\/\//i.test(loginUrl) ? '' : stripLoginPrefix(loginUrl)
+    const code = loginJs === '' ? action : `${loginJs}\n${action}`
+    await withSourceRuntime(() =>
+      this.deps.sourceRequest.evalFor(s).runScript(code, {
+        baseUrl: s.baseUrl,
+        facet: 'rule',
+        resultMap: s.auth?.loginInfo ?? {},
+        loc: { segmentIndex: 0, segmentRaw: action },
+        scriptForm: true,
+      }),
+    )
+    return { mode: 'script' }
+  }
+
+  private loginPlan(id: string): { mode: 'manual'; loginUrl: string } | { mode: 'js' } | null {
+    const s = this.requireSource(id)
+    const loginUrl = s.rules.loginUrl
+    if (loginUrl === null) return null
+    return /^https?:\/\//i.test(loginUrl) ? { mode: 'manual', loginUrl } : { mode: 'js' }
+  }
+
+  /** run-login 深动词：未声明 → no-login-url、空产出 → empty-output；manual 形态不碰沙箱。 */
+  async login(id: string): Promise<LoginOutcome> {
+    const plan = this.loginPlan(id)
+    if (plan === null) return { kind: 'no-login-url' }
+    if (plan.mode === 'manual') return { kind: 'manual', loginUrl: plan.loginUrl }
+    let auth: SourceAuth | null
+    try {
+      auth = await this.runLogin(id)
+    } catch (e) {
+      if (e instanceof LoginScriptAbsentError) return { kind: 'no-login-url' }
+      throw e
+    }
+    return auth === null ? { kind: 'empty-output' } : { kind: 'authed' }
+  }
+
+  private requireSource(id: string): NovelSource {
+    const s = this.deps.registry.get(id)
+    if (s === undefined) throw new SourceNotFoundError(id)
+    return s
+  }
+}
+
+/** `<js>…</js>` 与 `@js:` 两种登录脚本前缀的唯一切法。 */
+function stripLoginPrefix(raw: string): string {
+  const t = raw.trim()
+  const lower = t.toLowerCase()
+  if (lower.startsWith('<js>') && lower.endsWith('</js>')) return t.slice(4, -5)
+  if (/^@js:/i.test(t)) return t.slice(4)
+  return t
+}

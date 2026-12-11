@@ -28,7 +28,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const LIB_ENTRY = path.join(ROOT, 'lib', 'index.js')
+const LIB_ENTRY = path.join(ROOT, 'packages', 'plugin', 'lib', 'index.js')
 const API_PREFIX = '/novel-api'
 const DEFAULT_ENGINE = 'builtin:baidu'
 const BROWSER_ENGINE = 'browser:local'
@@ -116,12 +116,16 @@ function createHost(): Host {
   /** 宿主替身的 error / warn 留痕：初始化失败常常只表现为「迟迟等不到路由」，失败退出前
    *  把这些行打印出来，别让 30s 的等待成为唯一读数。 */
   const logs: HostLog[] = []
-  const collect = (level: HostLog['level']) => (...args: unknown[]): void => {
-    logs.push({ level, text: args.map(argText).join(' ') })
-  }
+  const collect =
+    (level: HostLog['level']) =>
+    (...args: unknown[]): void => {
+      logs.push({ level, text: args.map(argText).join(' ') })
+    }
   let registered: RouteHandler | null = null
   let resolveReady: (() => void) | null = null
-  const ready = new Promise<void>((resolve) => { resolveReady = resolve })
+  const ready = new Promise<void>((resolve) => {
+    resolveReady = resolve
+  })
   const ctx: Record<string, unknown> = {
     logger: () => ({ info: () => undefined, warn: collect('warn'), error: collect('error') }),
     effect: (fn: () => unknown) => {
@@ -141,7 +145,12 @@ function createHost(): Host {
       },
     },
     tools: { register: () => () => undefined },
-    jobs: { attachController: () => () => undefined, start: () => { throw new Error('审计不启动后台任务') } },
+    jobs: {
+      attachController: () => () => undefined,
+      start: () => {
+        throw new Error('审计不启动后台任务')
+      },
+    },
   }
   return {
     ctx,
@@ -150,7 +159,11 @@ function createHost(): Host {
     routeHandler: () => registered,
     dispose: () => {
       for (const dispose of disposers) {
-        try { dispose() } catch { /* 收尾失败不盖住审计结论 */ }
+        try {
+          dispose()
+        } catch {
+          /* 收尾失败不盖住审计结论 */
+        }
       }
     },
   }
@@ -185,7 +198,9 @@ function startServer(handler: RouteHandler): Promise<{ server: http.Server; base
 }
 
 function closeServer(server: http.Server): Promise<void> {
-  return new Promise((resolve) => { server.close(() => resolve()) })
+  return new Promise((resolve) => {
+    server.close(() => resolve())
+  })
 }
 
 function clip(text: string): string {
@@ -232,7 +247,7 @@ async function readAudio(url: string): Promise<{ status: number; contentType: st
 }
 
 /** 音频读口的类型判据比产品契约**更宽一格**：服务端把缺 Content-Type 的响应按
- *  `application/octet-stream` 回（`src/services/tts/tts-request.ts` 的 assertAudioContentType——
+ *  `application/octet-stream` 回（`packages/server/src/services/tts/tts-request.ts` 的 assertAudioContentType——
  *  缺席不是「声明不符」，读成中性二进制类型），那是合法音频产物，不能当不可用。
  *  于是判据是「audio/* 或 application/octet-stream」，字节非零另判。 */
 function isAudioContentType(contentType: string | null): boolean {
@@ -250,7 +265,9 @@ function errorOf(body: string): { code: string; message: string } | null {
       const message = pick(error, 'message')
       return { code, message: typeof message === 'string' ? message : '' }
     }
-  } catch { /* 非 JSON 响应原样进结论 */ }
+  } catch {
+    /* 非 JSON 响应原样进结论 */
+  }
   return null
 }
 
@@ -284,13 +301,14 @@ async function audit(host: Host, engineId: string, dataDir: string): Promise<num
       console.log(`ENGINE: ${engineId}`)
       console.log(`TEXT: ${AUDIT_TEXT}`)
       const synth = await postJson(`${base}${API_PREFIX}/tts/synthesize`, {
-        engineId, text: AUDIT_TEXT, rate: 1,
+        engineId,
+        text: AUDIT_TEXT,
+        rate: 1,
       })
       if (synth.status !== 200) {
         const error = errorOf(synth.body)
-        const reason = error === null
-          ? `HTTP ${synth.status}: ${clip(synth.body)}`
-          : `${error.code}: ${clip(error.message)}`
+        const reason =
+          error === null ? `HTTP ${synth.status}: ${clip(synth.body)}` : `${error.code}: ${clip(error.message)}`
         console.log(`SYNTHESIZE: HTTP ${synth.status}`)
         if (error?.code === 'TTS_ENGINE_MISSING') {
           // 两种主语分开说：插件自有前缀（内置 / 直出 / 宿主服务）的 id 不存在是 --engine 参数错，
@@ -331,14 +349,20 @@ async function audit(host: Host, engineId: string, dataDir: string): Promise<num
       console.log(`RECEIPT: key=${key} playbackRate=${String(playbackRate)}`)
       const audioUrl = `${base}${API_PREFIX}/tts/audio?key=${encodeURIComponent(key)}`
       const audio = await readAudio(audioUrl)
-      console.log(`AUDIO: HTTP ${audio.status} content-type=${String(audio.contentType)} bytes=${String(audio.bytes.length)}`)
+      console.log(
+        `AUDIO: HTTP ${audio.status} content-type=${String(audio.contentType)} bytes=${String(audio.bytes.length)}`,
+      )
       if (audio.status !== 200) {
         const error = errorOf(audio.bytes.toString('utf8'))
-        console.log(`UNUSABLE: 音频读口 HTTP ${audio.status}${error === null ? '' : `（${error.code}: ${clip(error.message)}）`}`)
+        console.log(
+          `UNUSABLE: 音频读口 HTTP ${audio.status}${error === null ? '' : `（${error.code}: ${clip(error.message)}）`}`,
+        )
         return 1
       }
       if (!isAudioContentType(audio.contentType)) {
-        console.log(`UNUSABLE: 音频读口的 content-type 既不是 audio/* 也不是 application/octet-stream（${String(audio.contentType)}）`)
+        console.log(
+          `UNUSABLE: 音频读口的 content-type 既不是 audio/* 也不是 application/octet-stream（${String(audio.contentType)}）`,
+        )
         return 1
       }
       if (audio.bytes.length === 0) {

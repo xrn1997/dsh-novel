@@ -1,12 +1,15 @@
+packages:
+  - "packages/*"
+
 allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:
-  - '@deepseek-ai/dsh-*'
+  - "@deepseek-ai/dsh-*"
   # 宿主编译所依的传递依赖：pnpm 按发布冷却闸自动追加，由 frozen lockfile 的
   # supply-chain 校验兜底；满 24h 后可删。
-  - '@deepseek-ai/cordis@4.1.0'
-  - '@deepseek-ai/cosmokit@1.9.0'
-  - '@deepseek-ai/schemastery@3.19.0'
+  - "@deepseek-ai/cordis@4.1.0"
+  - "@deepseek-ai/cosmokit@1.9.0"
+  - "@deepseek-ai/schemastery@3.19.0"
 
 # 传递依赖里的 undici / ws 收敛到修好 advisory 的那一版：
 #   · undici：dsh-xiaomi-tts（dev-only，只借契约类型）自带 7.30.0，cheerio 的 ^7.19 也落在 7.x，
@@ -15,5 +18,7 @@ minimumReleaseAgeExclude:
 # 这条只改解析、不改任何包声明的意图：8.x 的 undici（jsdom 31 带一份，dev-only）不与 7.x 合并。
 # 根 `dependencies.undici` 升级时记得同步这里的值。
 overrides:
-  'undici@>=7.0.0 <8.0.0': 7.30.5
-  'ws@>=8.0.0 <8.23.0': 8.23.0
+  "@deepseek-ai/dsh-brand": "0.2.3-alpha.4"
+  "@deepseek-ai/dsh-session": "0.2.3-alpha.4"
+  "undici@>=7.0.0 <8.0.0": 7.30.5
+  "ws@>=8.0.0 <8.23.0": 8.23.0

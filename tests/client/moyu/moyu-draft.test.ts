@@ -17,10 +17,10 @@ import {
   setMoyuDraftText,
   submitMoyuDraft,
   watchMoyuDraftLifecycle,
-} from '../../../src/client/moyu/draft.js'
-import { zhTranslate } from '../../../src/client/copy/index.js'
-import { moyuWorkspaceStore } from '../../../src/client/moyu/host.js'
-import type { MoyuHostPort } from '../../../src/client/moyu/host.js'
+} from '../../../packages/client/src/moyu/draft.js'
+import { zhTranslate } from '../../../packages/client/src/copy/index.js'
+import { moyuWorkspaceStore } from '../../../packages/client/src/moyu/host.js'
+import type { MoyuHostPort } from '../../../packages/client/src/moyu/host.js'
 import { makeFakeMoyuHost } from './fake-moyu-host.js'
 import type { FakeMoyuHost } from './fake-moyu-host.js'
 
@@ -231,7 +231,9 @@ describe('摸鱼工作区会话草稿', () => {
   it('插件 fiber 收口时释放隐藏租约', async () => {
     const cleanups: Array<() => void> = []
     watchMoyuDraftLifecycle({
-      effect: (setup: () => () => void) => { cleanups.push(setup()) },
+      effect: (setup: () => () => void) => {
+        cleanups.push(setup())
+      },
     } as unknown as Context)
     await bindMoyuDraft(host.port, 'w-1')
     cleanups[0]?.()
@@ -241,11 +243,15 @@ describe('摸鱼工作区会话草稿', () => {
   it('发送前依次应用预设、权限与模型', async () => {
     await bindMoyuDraft(host.port, 'w-1')
     setMoyuDraftText('run')
-    const result = await submitMoyuDraft(host.port, {
-      agentPreset: 'ptc',
-      permission: 'read-only',
-      model: { provider: 'deepseek', model: 'v4', reasoningEffort: 'high' },
-    }, t)
+    const result = await submitMoyuDraft(
+      host.port,
+      {
+        agentPreset: 'ptc',
+        permission: 'read-only',
+        model: { provider: 'deepseek', model: 'v4', reasoningEffort: 'high' },
+      },
+      t,
+    )
     expect(result.kind).toBe('submitted')
     expect(host.launch.presetSelectCalls).toEqual([{ sessionId: 's-1', preset: 'ptc' }])
     expect(host.sessions.commandCalls).toEqual([{ sessionId: 's-1', line: '/permission read-only' }])
@@ -277,7 +283,11 @@ describe('摸鱼工作区会话草稿', () => {
     expect(host.openSessionCalls).toEqual([])
     expect(host.sessions.releasedSessionIds).toEqual([])
     expect(moyuDraftStore.get()).toMatchObject({
-      status: 'ready', sessionId: 's-1', draft: '', claim: undefined, phase: 'plain',
+      status: 'ready',
+      sessionId: 's-1',
+      draft: '',
+      claim: undefined,
+      phase: 'plain',
     })
   })
 
@@ -291,7 +301,10 @@ describe('摸鱼工作区会话草稿', () => {
     expect(host.openSessionCalls).toEqual([])
     expect(host.sessions.releasedSessionIds).toEqual([])
     expect(moyuDraftStore.get()).toMatchObject({
-      status: 'ready', sessionId: 's-1', draft: '/goal 描述', phase: 'claimed',
+      status: 'ready',
+      sessionId: 's-1',
+      draft: '/goal 描述',
+      phase: 'claimed',
     })
   })
 
@@ -324,9 +337,17 @@ describe('摸鱼工作区会话草稿', () => {
   it('claim 与引用 chip 并存时删到只剩空白：整枚 chip 随删除落定，claim 释放（不经「改写落成字面量」护栏）', async () => {
     await bindMoyuDraft(host.port, 'w-1')
     host.conversation.setClaim('s-1', { name: 'goal', token: '/goal ' }, '/goal 描述')
-    host.conversation.seedOccurrences('s-1', [{
-      occurrenceId: 1, source: 'file', ref: 'a.md', offset: 6, length: 2, label: '描述', clipboardText: '描述',
-    }])
+    host.conversation.seedOccurrences('s-1', [
+      {
+        occurrenceId: 1,
+        source: 'file',
+        ref: 'a.md',
+        offset: 6,
+        length: 2,
+        label: '描述',
+        clipboardText: '描述',
+      },
+    ])
     // 全空白结果不含 chip 字面：chip 的文本跨度随这次删除被整枚删掉，整份落定不丢东西
     expect(setMoyuDraftText('')).toBe(true)
     expect(host.sessions.bailCalls).toHaveLength(0)
@@ -335,7 +356,12 @@ describe('摸鱼工作区会话草稿', () => {
 
   it('热词表随宿主输入触发器同步进快照（草稿 token 的着色依据）', async () => {
     await bindMoyuDraft(host.port, 'w-1')
-    host.conversation.setLexicon(new Map([['/', ['goal', 'plan']], ['@', ['a.ts']]]))
+    host.conversation.setLexicon(
+      new Map([
+        ['/', ['goal', 'plan']],
+        ['@', ['a.ts']],
+      ]),
+    )
     expect(moyuDraftStore.get().lexicon.get('/')).toEqual(['goal', 'plan'])
     expect(moyuDraftStore.get().lexicon.get('@')).toEqual(['a.ts'])
   })
@@ -371,23 +397,44 @@ describe('摸鱼工作区会话草稿', () => {
   it('含引用 chip 时整枚命令替换：chip 与引用整枚删除、claim 释放', async () => {
     await bindMoyuDraft(host.port, 'w-1')
     host.conversation.setClaim('s-1', { name: 'goal', token: '/goal ' }, '/goal 描述')
-    host.conversation.seedOccurrences('s-1', [{
-      occurrenceId: 1, source: 'file', ref: 'a.md', offset: 6, length: 2, label: '描述', clipboardText: '描述',
-    }])
+    host.conversation.seedOccurrences('s-1', [
+      {
+        occurrenceId: 1,
+        source: 'file',
+        ref: 'a.md',
+        offset: 6,
+        length: 2,
+        label: '描述',
+        clipboardText: '描述',
+      },
+    ])
     await waitFor(() => expect(moyuDraftStore.get().occurrences).toHaveLength(1))
     expect(setMoyuDraftText('换成一段话')).toBe(true)
     // 剪贴板 [0,8) → detect [0,3)：两枚 chip 各占一个 U+FFFC，替换覆盖整枚。
     expect(host.sessions.bailCalls.at(-1)?.payload).toMatchObject({ text: '换成一段话', span: { start: 0, end: 3 } })
     expect(host.conversation.draftOf('s-1')).toBe('换成一段话')
-    expect(moyuDraftStore.get()).toMatchObject({ draft: '换成一段话', claim: undefined, phase: 'plain', occurrences: [] })
+    expect(moyuDraftStore.get()).toMatchObject({
+      draft: '换成一段话',
+      claim: undefined,
+      phase: 'plain',
+      occurrences: [],
+    })
   })
 
   it('含引用 chip 时整枚命令 chip 可替换：引用保留并平移到新偏移', async () => {
     await bindMoyuDraft(host.port, 'w-1')
     host.conversation.setClaim('s-1', { name: 'goal', token: '/goal ' }, '/goal 描述')
-    host.conversation.seedOccurrences('s-1', [{
-      occurrenceId: 1, source: 'file', ref: 'a.md', offset: 6, length: 2, label: '描述', clipboardText: '描述',
-    }])
+    host.conversation.seedOccurrences('s-1', [
+      {
+        occurrenceId: 1,
+        source: 'file',
+        ref: 'a.md',
+        offset: 6,
+        length: 2,
+        label: '描述',
+        clipboardText: '描述',
+      },
+    ])
     await waitFor(() => expect(moyuDraftStore.get().occurrences).toHaveLength(1))
     expect(setMoyuDraftText('x 描述')).toBe(true)
     expect(host.sessions.bailCalls.at(-1)?.payload).toMatchObject({ text: 'x', span: { start: 0, end: 1 } })
@@ -436,9 +483,17 @@ describe('摸鱼工作区会话草稿', () => {
   it('中间删改按 detect 坐标映射回剪贴板：引用 chip 之后的偏移随之平移', async () => {
     await bindMoyuDraft(host.port, 'w-1')
     expect(setMoyuDraftText('ab描述cd')).toBe(true)
-    host.conversation.seedOccurrences('s-1', [{
-      occurrenceId: 1, source: 'file', ref: 'a.md', offset: 2, length: 2, label: '描述', clipboardText: '描述',
-    }])
+    host.conversation.seedOccurrences('s-1', [
+      {
+        occurrenceId: 1,
+        source: 'file',
+        ref: 'a.md',
+        offset: 2,
+        length: 2,
+        label: '描述',
+        clipboardText: '描述',
+      },
+    ])
     await waitFor(() => expect(moyuDraftStore.get().occurrences).toHaveLength(1))
     // 删掉 chip 前一个字：插件事先把 [1,2) 译成 detect [1,2)，宿主假体再映回剪贴板 [1,2)。
     expect(setMoyuDraftText('a描述cd')).toBe(true)
@@ -453,9 +508,17 @@ describe('摸鱼工作区会话草稿', () => {
   it('整枚引用 chip 在中间被删除：detect 单字符跨度映回整枚剪贴板跨度', async () => {
     await bindMoyuDraft(host.port, 'w-1')
     expect(setMoyuDraftText('ab描述cd')).toBe(true)
-    host.conversation.seedOccurrences('s-1', [{
-      occurrenceId: 1, source: 'file', ref: 'a.md', offset: 2, length: 2, label: '描述', clipboardText: '描述',
-    }])
+    host.conversation.seedOccurrences('s-1', [
+      {
+        occurrenceId: 1,
+        source: 'file',
+        ref: 'a.md',
+        offset: 2,
+        length: 2,
+        label: '描述',
+        clipboardText: '描述',
+      },
+    ])
     await waitFor(() => expect(moyuDraftStore.get().occurrences).toHaveLength(1))
     expect(setMoyuDraftText('abcd')).toBe(true)
     expect(host.sessions.bailCalls.at(-1)?.payload).toMatchObject({ text: '', span: { start: 2, end: 3 } })
@@ -472,7 +535,9 @@ describe('摸鱼工作区会话草稿', () => {
     expect(host.openSessionCalls).toEqual([])
     expect(host.sessions.releasedSessionIds).toEqual([])
     expect(moyuDraftStore.get()).toMatchObject({
-      status: 'accepted', sessionId: 's-1', message: t('reader.moyu.err.uiWorkspace'),
+      status: 'accepted',
+      sessionId: 's-1',
+      message: t('reader.moyu.err.uiWorkspace'),
     })
     // 租约仍在（打开入口可用）；宿主会话由后一次点击导航过去。
     expect(openMoyuDraftSession()).toBe(true)
@@ -487,7 +552,11 @@ describe('摸鱼工作区会话草稿', () => {
     expect(result).toMatchObject({ kind: 'accepted', sessionId: 's-1' })
     host.failNextOpenSession = new Error('navigation failed again')
     expect(openMoyuDraftSession()).toBe(false)
-    expect(moyuDraftStore.get()).toMatchObject({ status: 'accepted', sessionId: 's-1', message: 'navigation failed again' })
+    expect(moyuDraftStore.get()).toMatchObject({
+      status: 'accepted',
+      sessionId: 's-1',
+      message: 'navigation failed again',
+    })
     expect(host.sessions.releasedSessionIds).toEqual([])
   })
 
@@ -495,13 +564,14 @@ describe('摸鱼工作区会话草稿', () => {
     await bindMoyuDraft(host.port, 'w-1')
     setMoyuDraftText('send me')
     const withoutNavigation: MoyuHostPort = { ...host.port, uiWorkspace: undefined }
-    expect(await submitMoyuDraft(withoutNavigation, undefined, t))
-      .toMatchObject({ kind: 'accepted', sessionId: 's-1' })
+    expect(await submitMoyuDraft(withoutNavigation, undefined, t)).toMatchObject({ kind: 'accepted', sessionId: 's-1' })
     // 宿主收下消息后清空草稿：内容判据为假，但 accepted 现场仍在等用户点「打开宿主会话」。
     expect(moyuDraftStore.get()).toMatchObject({ status: 'accepted', sessionId: 's-1', draft: '' })
     releaseMoyuDraftKeepingContent('services gone')
     expect(moyuDraftStore.get()).toMatchObject({
-      status: 'accepted', sessionId: 's-1', message: 'services gone',
+      status: 'accepted',
+      sessionId: 's-1',
+      message: 'services gone',
     })
     // 端口与入口一起留下：同一枚会话仍可导航过去（不是点了没反应的死现场）。
     expect(openMoyuDraftSession()).toBe(true)
@@ -515,7 +585,10 @@ describe('摸鱼工作区会话草稿', () => {
     const result = await bindMoyuDraft(host.port, 'w-1')
     expect(result).toMatchObject({ ok: false, reason: 'busy' })
     expect(moyuDraftStore.get()).toMatchObject({
-      status: 'accepted', sessionId: 's-1', draft: 'keep me', message: 'services gone',
+      status: 'accepted',
+      sessionId: 's-1',
+      draft: 'keep me',
+      message: 'services gone',
     })
     expect(host.connectCalls).toHaveLength(1)
   })
@@ -524,8 +597,7 @@ describe('摸鱼工作区会话草稿', () => {
     await bindMoyuDraft(host.port, 'w-1')
     setMoyuDraftText('send me')
     const withoutNavigation: MoyuHostPort = { ...host.port, uiWorkspace: undefined }
-    expect(await submitMoyuDraft(withoutNavigation, undefined, t))
-      .toMatchObject({ kind: 'accepted', sessionId: 's-1' })
+    expect(await submitMoyuDraft(withoutNavigation, undefined, t)).toMatchObject({ kind: 'accepted', sessionId: 's-1' })
     expect(await bindMoyuDraft(host.port, 'w-2')).toMatchObject({ ok: false, reason: 'busy' })
     expect(moyuDraftStore.get()).toMatchObject({ status: 'accepted', sessionId: 's-1' })
     expect(host.sessions.releasedSessionIds).toEqual([])
@@ -540,7 +612,10 @@ describe('摸鱼工作区会话草稿', () => {
     setMoyuDraftText('keep me')
     releaseMoyuDraftKeepingContent('services gone')
     expect(moyuDraftStore.get()).toMatchObject({
-      status: 'accepted', sessionId: 's-1', draft: 'keep me', message: 'services gone',
+      status: 'accepted',
+      sessionId: 's-1',
+      draft: 'keep me',
+      message: 'services gone',
     })
     expect(host.sessions.releasedSessionIds).toContain('s-1')
 
@@ -564,7 +639,9 @@ describe('摸鱼工作区会话草稿', () => {
 
   it('代际失效留下孤儿空白会话诊断（console.warn 带 sessionId，不静默）', async () => {
     const seen: string[] = []
-    const warn = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => { seen.push(args.map(String).join(' ')) })
+    const warn = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+      seen.push(args.map(String).join(' '))
+    })
     try {
       host.sessions.holdReady = true
       const first = bindMoyuDraft(host.port, 'w-1')
@@ -582,7 +659,9 @@ describe('摸鱼工作区会话草稿', () => {
   it('工作区选择由非空收敛为空：模块级释放带内容租约并留可恢复现场', async () => {
     const cleanups: Array<() => void> = []
     watchMoyuDraftLifecycle({
-      effect: (setup: () => () => void) => { cleanups.push(setup()) },
+      effect: (setup: () => () => void) => {
+        cleanups.push(setup())
+      },
     } as unknown as Context)
     await bindMoyuDraft(host.port, 'w-1')
     expect(setMoyuDraftText('keep me')).toBe(true)
@@ -590,7 +669,10 @@ describe('摸鱼工作区会话草稿', () => {
     moyuWorkspaceStore.set({ available: true, options: [], boundId: null })
     expect(host.sessions.releasedSessionIds).toContain('s-1')
     expect(moyuDraftStore.get()).toMatchObject({
-      status: 'accepted', sessionId: 's-1', draft: 'keep me', message: t('reader.moyu.workspace.invalidated'),
+      status: 'accepted',
+      sessionId: 's-1',
+      draft: 'keep me',
+      message: t('reader.moyu.workspace.invalidated'),
     })
     cleanups[0]?.()
   })

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { compileRulePlan } from '../../src/engine/compiler.js'
+import { compileRulePlan } from '@dsh-novel/engine/compiler.js'
 import { probeJavaSurface } from '../java-surface.js'
 import { messageSkeleton } from '../content-audit-classify.js'
 import { BRIDGE_GAP_NAMES } from '../legado-coverage/bridge-gaps.js'
@@ -59,21 +59,24 @@ const KNOWN_RULE_SHAPES: Record<string, string> = {
  * 写在那个文件头上。 */
 
 describe.skipIf(!ON)('解析面全库普查（DSH_PARSE_CENSUS=1）', () => {
-  const sj = process.env.DSH_PARSE_CENSUS_FILE
-    ?? path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'novel', 'sources.json')
+  const sj =
+    process.env.DSH_PARSE_CENSUS_FILE ??
+    path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'novel', 'sources.json')
 
   it('现库全部规则串过编译入口 + 全部脚本的桥调用名比对桥表', async () => {
     if (!fs.existsSync(sj)) {
       throw new Error(
         `解析面普查读不到书源库：${sj}\n` +
-        '  它是在册判据，不做静默跳过——设 DSH_PARSE_CENSUS_FILE 指到 sources.json，' +
-        '或导入书源后再跑。',
+          '  它是在册判据，不做静默跳过——设 DSH_PARSE_CENSUS_FILE 指到 sources.json，' +
+          '或导入书源后再跑。',
       )
     }
     const parsed: unknown = JSON.parse(fs.readFileSync(sj, 'utf8'))
     const entries: unknown[] = Array.isArray(parsed)
-      ? parsed as unknown[]
-      : isRecord(parsed) && Array.isArray(parsed.sources) ? parsed.sources as unknown[] : []
+      ? (parsed as unknown[])
+      : isRecord(parsed) && Array.isArray(parsed.sources)
+        ? (parsed.sources as unknown[])
+        : []
     expect(entries.length, '普查分母为空').toBeGreaterThan(0)
 
     // ── 面 A：规则语法 ──────────────────────────────────────────────
@@ -85,7 +88,8 @@ describe.skipIf(!ON)('解析面全库普查（DSH_PARSE_CENSUS=1）', () => {
       } catch (e) {
         const sk = `${errNameOf(e)} | ${messageSkeleton(errMessageOf(e))}`
         const hit = ruleRejects.get(sk) ?? { n: 0, srcs: new Set<string>(), sample: s.rule.slice(0, 160) }
-        hit.n++; hit.srcs.add(s.src)
+        hit.n++
+        hit.srcs.add(s.src)
         if (hit.sample.startsWith('') && hit.n === 1) hit.sample = `${s.where} ← ${s.rule.slice(0, 160)}`
         ruleRejects.set(sk, hit)
       }
@@ -101,12 +105,16 @@ describe.skipIf(!ON)('解析面全库普查（DSH_PARSE_CENSUS=1）', () => {
           // 正则唯一捕获组匹配成功时必在场；缺席即提取逻辑脱节，当场抛。
           const name = must(m[1], 'java.<方法名> 捕获组')
           const hit = javaCalls.get(name) ?? { n: 0, srcs: new Set<string>() }
-          hit.n++; hit.srcs.add(sourceNameOf(e, `#${i}`)); javaCalls.set(name, hit)
+          hit.n++
+          hit.srcs.add(sourceNameOf(e, `#${i}`))
+          javaCalls.set(name, hit)
         }
         for (const m of text.matchAll(/\bPackages\.((?:[A-Za-z_][A-Za-z0-9_]*\.)*(?:[A-Z][A-Za-z0-9_]*))/g)) {
           const name = must(m[1], 'Packages.<类路径> 捕获组')
           const hit = packages.get(name) ?? { n: 0, srcs: new Set<string>() }
-          hit.n++; hit.srcs.add(sourceNameOf(e, `#${i}`)); packages.set(name, hit)
+          hit.n++
+          hit.srcs.add(sourceNameOf(e, `#${i}`))
+          packages.set(name, hit)
         }
       }
     })
@@ -116,11 +124,13 @@ describe.skipIf(!ON)('解析面全库普查（DSH_PARSE_CENSUS=1）', () => {
 
     // ── 读数（报告，不是通过率）─────────────────────────────────────
     const fmt = (m: Map<string, { n: number; srcs: Set<string> }>) =>
-      [...m.entries()].sort((a, b) => b[1].n - a[1].n)
-        .map(([k, v]) => `    ${String(v.n).padStart(4)}×  ${v.srcs.size}源  ${k}`).join('\n')
+      [...m.entries()]
+        .sort((a, b) => b[1].n - a[1].n)
+        .map(([k, v]) => `    ${String(v.n).padStart(4)}×  ${v.srcs.size}源  ${k}`)
+        .join('\n')
     console.log(
       `\n[parse-census] 分母 ${entries.length} 源 / 规则串 ${sites.length} 条 / ` +
-      `java.* 调用名 ${javaCalls.size} 种（未挂 ${bridgeGaps.length} 种）/ Packages 引用 ${packages.size} 种`,
+        `java.* 调用名 ${javaCalls.size} 种（未挂 ${bridgeGaps.length} 种）/ Packages 引用 ${packages.size} 种`,
     )
     if (ruleRejects.size) {
       console.log(`[parse-census] 本仓拒绝的规则语法形态 ${ruleRejects.size} 种：`)
@@ -142,14 +152,21 @@ describe.skipIf(!ON)('解析面全库普查（DSH_PARSE_CENSUS=1）', () => {
     }
 
     // ── 面 D：需求读数表（登记册那些「N 源带值」的复数入口）────────────
-    const demand = DEMAND_KEYS.map((d) => ({ key: d.key, label: d.label, test: d.test, hits: entries.filter((e) => d.test(rawOf(e))).length }))
+    const demand = DEMAND_KEYS.map((d) => ({
+      key: d.key,
+      label: d.label,
+      test: d.test,
+      hits: entries.filter((e) => d.test(rawOf(e))).length,
+    }))
     // 当下数出 0 的判据，必须在反空转样品上数得出东西来——否则那个 0 分不清「没人用」与「判据坏了」。
     const silentZero = demand.filter((d) => d.hits === 0 && !d.test(KITCHEN_SINK)).map((d) => d.key)
     console.log(`[parse-census] 需求读数（分母 ${entries.length} 源；括号内是判据，不是键名——同一个键常有两种数法）：`)
     for (const d of demand) console.log(`    ${String(d.hits).padStart(4)} 源  ${d.label}`)
     // `##` 这条**故意标注分母**：本表只数「过规则引擎的字段」，矩阵 a-replace-tail-* 是「raw 全容器扫」，
     // 两边数字本就该不同——在这里另写一条更弱的判据就是给同一个量造第二份抄本。
-    console.log(`    ${String(sites.filter((s) => s.rule.includes('##')).length).padStart(4)} 条  含 ## 的规则串（判据=过规则引擎的字段集，窄于矩阵行的 raw 全容器口径）`)
+    console.log(
+      `    ${String(sites.filter((s) => s.rule.includes('##')).length).padStart(4)} 条  含 ## 的规则串（判据=过规则引擎的字段集，窄于矩阵行的 raw 全容器口径）`,
+    )
 
     // ── 面 D 对账：矩阵行上的需求读数绑到可复算的来源 ──────────────────────
     // 键取自本表 hits 与**面 B 已算好的调用名集**（`java.<名>` 走后者，不另立判据）。断言只有一条
@@ -170,30 +187,41 @@ describe.skipIf(!ON)('解析面全库普查（DSH_PARSE_CENSUS=1）', () => {
     for (const row of demandRows) {
       for (const b of row.demand ?? []) {
         const live = hitsByKey.get(b.key)
-        if (live === undefined) { badBinding.push(`${row.id} 绑的键「${b.key}」面 D 与面 B 都算不出来`); continue }
+        if (live === undefined) {
+          badBinding.push(`${row.id} 绑的键「${b.key}」面 D 与面 B 都算不出来`)
+          continue
+        }
         if (live !== b.n) drift.push(`${row.id} · ${b.key}：记的 ${b.n}（截至 ${b.asOf}）→ 现算 ${live}`)
       }
     }
-    console.log(drift.length
-      ? `[parse-census] 需求读数漂移 ${drift.length} 处（只提示，不判红）：\n  ${drift.join('\n  ')}`
-      : `[parse-census] 需求读数对账：${demandRows.length} 行的读数与现算一致`)
+    console.log(
+      drift.length
+        ? `[parse-census] 需求读数漂移 ${drift.length} 处（只提示，不判红）：\n  ${drift.join('\n  ')}`
+        : `[parse-census] 需求读数对账：${demandRows.length} 行的读数与现算一致`,
+    )
     expect(badBinding, `读数绑定指向了不存在的东西：\n  ${badBinding.join('\n  ')}`).toEqual([])
 
     // ── 断言：未知形态为 0 ─────────────────────────────────────────
     // 读数不判红，判据的**形状**判红：表短了、整表全 0、或零读数判据在合成样品上也数不出。
     expect(demand.length, '需求读数表条目过少，判据在空转').toBeGreaterThan(15)
-    expect(demand.some((d) => d.hits > 0), '需求读数表整表为 0：键名或判据错了').toBe(true)
+    expect(
+      demand.some((d) => d.hits > 0),
+      '需求读数表整表为 0：键名或判据错了',
+    ).toBe(true)
     // 逐条零读数防空转：现库数出 0 的判据必须在合成样品上数出非 0——「0 需求方」那几行的裁决
     // 整条架在「0 是真 0」上，而判据接不上东西时也会报 0。
-    expect(silentZero, `这些判据当下为 0、在反空转样品上也为 0（分不清「没人用」与「判据坏了」）：${silentZero.join(', ')}`).toEqual([])
+    expect(
+      silentZero,
+      `这些判据当下为 0、在反空转样品上也为 0（分不清「没人用」与「判据坏了」）：${silentZero.join(', ')}`,
+    ).toEqual([])
     const knownFamilies = Object.keys(KNOWN_RULE_SHAPES)
-    const unknownShapes = [...ruleRejects.keys()].filter(s => !knownFamilies.some(k => s.includes(k)))
+    const unknownShapes = [...ruleRejects.keys()].filter((s) => !knownFamilies.some((k) => s.includes(k)))
     const unknownBridge = bridgeGaps.map(([n]) => n).filter((n) => !BRIDGE_GAP_NAMES.has(n))
     expect(
       { unknownShapes, unknownBridge },
       `出现未在册的新形态。\n  规则语法：${unknownShapes.join(' || ') || '无'}\n` +
-      `  js 桥：${unknownBridge.join(' / ') || '无'}\n` +
-      '  处理：能实现就实现并删掉在册条目；要排队就补矩阵行 + 写进 KNOWN_* 并注明去处。',
+        `  js 桥：${unknownBridge.join(' / ') || '无'}\n` +
+        '  处理：能实现就实现并删掉在册条目；要排队就补矩阵行 + 写进 KNOWN_* 并注明去处。',
     ).toEqual({ unknownShapes: [], unknownBridge: [] })
   })
 })

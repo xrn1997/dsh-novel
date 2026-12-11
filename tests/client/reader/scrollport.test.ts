@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findScrollport, isScrollport } from '../../../src/client/reader/scrollport.js'
+import { findScrollport, isScrollport } from '../../../packages/client/src/reader/scrollport.js'
 
 describe('isScrollport（「谁在滚」的判据）', () => {
   it('overflow-y 可滚 + 内容确实超出 → 是', () => {
@@ -18,8 +18,19 @@ describe('isScrollport（「谁在滚」的判据）', () => {
 })
 
 describe('findScrollport（向上找真正在滚的容器）', () => {
-  interface Fake { overflowY: string; scrollHeight: number; clientHeight: number; parentElement: Fake | null }
-  const node = (o: Partial<Fake>): Fake => ({ overflowY: 'visible', scrollHeight: 0, clientHeight: 0, parentElement: null, ...o })
+  interface Fake {
+    overflowY: string
+    scrollHeight: number
+    clientHeight: number
+    parentElement: Fake | null
+  }
+  const node = (o: Partial<Fake>): Fake => ({
+    overflowY: 'visible',
+    scrollHeight: 0,
+    clientHeight: 0,
+    parentElement: null,
+    ...o,
+  })
   const styleOf = (el: unknown): { overflowY: string } => ({ overflowY: (el as Fake).overflowY })
   const find = (n: Fake | null): unknown => findScrollport(n as unknown as Element | null, styleOf)
 
@@ -28,11 +39,11 @@ describe('findScrollport（向上找真正在滚的容器）', () => {
     expect(find(self)).toBe(self)
   })
   it('自己不是 → 向上落到宿主常驻的滚动层（按宿主各层的职责搭出这条链）', () => {
-    const host = node({ overflowY: 'auto', scrollHeight: 97579, clientHeight: 558 })          // 宿主常驻会话层：唯一在滚的那一个
-    const viewArea = node({ parentElement: host })                                            // 视图区：内容撑高，无 overflow
-    const root = node({ overflowY: 'hidden', parentElement: viewArea })                       // .novel-root
-    const main = node({ overflowY: 'auto', scrollHeight: 97579, clientHeight: 97579, parentElement: root })   // 内容撑高 → 不滚
-    const body = node({ overflowY: 'auto', scrollHeight: 97541, clientHeight: 97541, parentElement: main })   // 正文层 → 不滚
+    const host = node({ overflowY: 'auto', scrollHeight: 97579, clientHeight: 558 }) // 宿主常驻会话层：唯一在滚的那一个
+    const viewArea = node({ parentElement: host }) // 视图区：内容撑高，无 overflow
+    const root = node({ overflowY: 'hidden', parentElement: viewArea }) // .novel-root
+    const main = node({ overflowY: 'auto', scrollHeight: 97579, clientHeight: 97579, parentElement: root }) // 内容撑高 → 不滚
+    const body = node({ overflowY: 'auto', scrollHeight: 97541, clientHeight: 97541, parentElement: main }) // 正文层 → 不滚
     expect(find(body)).toBe(host)
   })
   it('一路到文档根都没有滚动容器 → null（文档自身在滚）', () => {

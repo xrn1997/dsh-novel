@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { locateChapter } from '../../../src/client/reader/progress.js'
-import { currentNodeOf } from '../../../src/client/reader/reader-geometry.js'
-import { readingPositionAt } from '../../../src/client/reader/reader-geometry.js'
-import { clampTopInset, crossedIndex } from '../../../src/client/reader/viewport-top.js'
-import type { ChapterAnchor } from '../../../src/client/reader/progress.js'
+import { locateChapter } from '../../../packages/client/src/reader/progress.js'
+import { currentNodeOf } from '../../../packages/client/src/reader/reader-geometry.js'
+import { readingPositionAt } from '../../../packages/client/src/reader/reader-geometry.js'
+import { clampTopInset, crossedIndex } from '../../../packages/client/src/reader/viewport-top.js'
+import type { ChapterAnchor } from '../../../packages/client/src/reader/progress.js'
 
 /**
  * 「视口顶落在哪一项上」的判据、遮挡夹取与跨 module 等价钉子。
@@ -29,12 +29,27 @@ interface FakeEl {
 }
 
 const fake = (
-  top: number, height = 20, attrs: Record<string, string> = {}, children: FakeEl[] = [], tagName = 'P', inCell = false,
+  top: number,
+  height = 20,
+  attrs: Record<string, string> = {},
+  children: FakeEl[] = [],
+  tagName = 'P',
+  inCell = false,
 ): FakeEl => ({
-  top, height, tagName, attrs, children,
-  getAttribute(name) { return this.attrs[name] ?? null },
-  closest() { return inCell ? (this as unknown as Element) : null },
-  getBoundingClientRect() { return { top: this.top, height: this.height, bottom: this.top + this.height } as DOMRect },
+  top,
+  height,
+  tagName,
+  attrs,
+  children,
+  getAttribute(name) {
+    return this.attrs[name] ?? null
+  },
+  closest() {
+    return inCell ? (this as unknown as Element) : null
+  },
+  getBoundingClientRect() {
+    return { top: this.top, height: this.height, bottom: this.top + this.height } as DOMRect
+  },
   querySelectorAll(selector) {
     // 产品只查 `[attr]` 形态（`novelNodes` / `[data-pidx]`）：假元素的检索面按此收窄，够用即可
     const key = selector.slice(1, -1)
@@ -55,9 +70,17 @@ const asEl = (el: FakeEl): HTMLElement => el as unknown as HTMLElement
 /** 一张合成页面：每章 = 块（内容坐标 [top, top+height)）+ 一个铺满块正文的节点 + 一个铺满块正文的
  *  带 data-pidx 的正文段；`top` 与前一章 `top + height` 之间可有无内容空档。
  *  给各路径的读数都从同一组内容坐标换算（`rect.top = 内容坐标 - scrollTop`，视口顶 = 0）。 */
-interface PageChapter { index: number; top: number; height: number; pid: number }
+interface PageChapter {
+  index: number
+  top: number
+  height: number
+  pid: number
+}
 
-function pageOf(chapters: PageChapter[], scrollTop: number): {
+function pageOf(
+  chapters: PageChapter[],
+  scrollTop: number,
+): {
   anchors: ChapterAnchor[]
   blocks: Array<HTMLElement | null>
 } {
@@ -67,10 +90,18 @@ function pageOf(chapters: PageChapter[], scrollTop: number): {
   const blocks: Array<HTMLElement | null> = new Array<HTMLElement | null>(size).fill(null)
   for (const c of chapters) {
     // 节点与段矩形铺满块内容区（[top, top+height)）：忠实页里块内没有无主带，缝只在块间
-    blocks[c.index] = asEl(fake(c.top - scrollTop, c.height, { 'data-chapter': String(c.index) }, [
-      fake(c.top - scrollTop, c.height, { 'data-novel-node': `n${c.index}` }),
-      fake(c.top - scrollTop, c.height, { 'data-pidx': String(c.pid) }),
-    ], 'DIV'))
+    blocks[c.index] = asEl(
+      fake(
+        c.top - scrollTop,
+        c.height,
+        { 'data-chapter': String(c.index) },
+        [
+          fake(c.top - scrollTop, c.height, { 'data-novel-node': `n${c.index}` }),
+          fake(c.top - scrollTop, c.height, { 'data-pidx': String(c.pid) }),
+        ],
+        'DIV',
+      ),
+    )
   }
   return { anchors, blocks }
 }
@@ -105,15 +136,15 @@ describe('crossedIndex（视口顶判据的唯一一份）', () => {
 
   it('取最后一条起点已越过的；一条都没越过回落文档序第一个；空表 → -1', () => {
     const tops = [-300, -100, 0, 50]
-    expect(crossedIndex(tops, point)).toBe(2)           // 0 正好压在视口顶也算已越过（<=）
-    expect(crossedIndex(tops, (top) => point(top - 50))).toBe(3)   // 全部越过 → 最后一条
-    expect(crossedIndex([50, 80], point)).toBe(0)       // 无命中 → 第一个
+    expect(crossedIndex(tops, point)).toBe(2) // 0 正好压在视口顶也算已越过（<=）
+    expect(crossedIndex(tops, (top) => point(top - 50))).toBe(3) // 全部越过 → 最后一条
+    expect(crossedIndex([50, 80], point)).toBe(0) // 无命中 → 第一个
     expect(crossedIndex([], point)).toBe(-1)
   })
 
   it('跳过空洞：null 显式占位与缺席下标都不参与比较、也不当回落项', () => {
     expect(crossedIndex<number>([null, -10, undefined, -20], point)).toBe(3)
-    expect(crossedIndex<number>([null, 10], point)).toBe(1)     // 首个非空项即回落项
+    expect(crossedIndex<number>([null, 10], point)).toBe(1) // 首个非空项即回落项
     expect(crossedIndex<number>([null, undefined], point)).toBe(-1)
     const sparse: Array<number | null | undefined> = []
     sparse[2] = -5
@@ -121,32 +152,59 @@ describe('crossedIndex（视口顶判据的唯一一份）', () => {
   })
 
   it('空档归下一项：已落项块尾严格在上线之上、下一项起点在下 → 线落空档，归下一项（ADR-0106）', () => {
-    const gapItems = [{ start: -200, end: -100 }, { start: 50, end: 250 }]
+    const gapItems = [
+      { start: -200, end: -100 },
+      { start: 50, end: 250 },
+    ]
     expect(crossedIndex(gapItems, (i) => i)).toBe(1)
     // 没有下一项（缝在表尾 / 未挂载）：留在已落项，不凭空造项
     expect(crossedIndex([{ start: -200, end: -100 }], (i) => i)).toBe(0)
   })
 
   it('块尾正压线仍归本项（起点 `<=`、块尾严格 `<`：正常读到块底不许跳章）', () => {
-    expect(crossedIndex([{ start: -100, end: 0 }, { start: 48, end: 200 }], (i) => i)).toBe(0)
+    expect(
+      crossedIndex(
+        [
+          { start: -100, end: 0 },
+          { start: 48, end: 200 },
+        ],
+        (i) => i,
+      ),
+    ).toBe(0)
   })
 
   it('零高项不占线：整条离线就让位下一项，压线（start == end == 0）才算占线', () => {
-    expect(crossedIndex([{ start: -50, end: -50 }, { start: 10, end: 20 }], (i) => i)).toBe(1)
-    expect(crossedIndex([{ start: 0, end: 0 }, { start: 10, end: 20 }], (i) => i)).toBe(0)
+    expect(
+      crossedIndex(
+        [
+          { start: -50, end: -50 },
+          { start: 10, end: 20 },
+        ],
+        (i) => i,
+      ),
+    ).toBe(1)
+    expect(
+      crossedIndex(
+        [
+          { start: 0, end: 0 },
+          { start: 10, end: 20 },
+        ],
+        (i) => i,
+      ),
+    ).toBe(0)
   })
 
   it('非有限起点（NaN / ±Infinity）不参与越过与空档判断：回落骨架仍按非空项（输入端保证有限，此钉兜腐坏调用方）', () => {
     const nan = { start: Number.NaN, end: Number.NaN }
     const posInf = { start: Number.POSITIVE_INFINITY, end: Number.POSITIVE_INFINITY }
     const negInf = { start: Number.NEGATIVE_INFINITY, end: Number.NEGATIVE_INFINITY }
-    expect(crossedIndex([{ start: -200, end: -100 }, nan], (i) => i)).toBe(0)          // 缝后没有可判的下一项 → 留在本项
+    expect(crossedIndex([{ start: -200, end: -100 }, nan], (i) => i)).toBe(0) // 缝后没有可判的下一项 → 留在本项
     expect(crossedIndex([{ start: -200, end: -100 }, nan, { start: 50, end: 90 }], (i) => i)).toBe(2) // 下一项跳过 NaN
     expect(crossedIndex([{ start: -200, end: -100 }, posInf, { start: 50, end: 90 }], (i) => i)).toBe(2)
     expect(crossedIndex([{ start: -200, end: -100 }, negInf, { start: 50, end: 90 }], (i) => i)).toBe(2)
-    expect(crossedIndex([{ start: -200, end: 50 }, negInf], (i) => i)).toBe(0)         // -Infinity 不顶掉前面占线项
-    expect(crossedIndex([nan], (i) => i)).toBe(0)                                      // 无命中 → 回落仍按非空
-    expect(crossedIndex([negInf], (i) => i)).toBe(0)                                   // 全无效 → 回落仍按非空
+    expect(crossedIndex([{ start: -200, end: 50 }, negInf], (i) => i)).toBe(0) // -Infinity 不顶掉前面占线项
+    expect(crossedIndex([nan], (i) => i)).toBe(0) // 无命中 → 回落仍按非空
+    expect(crossedIndex([negInf], (i) => i)).toBe(0) // 全无效 → 回落仍按非空
   })
 
   it('块尾非有限（NaN / ±Infinity）没有离线证据：按占线处理，不凭空翻到下一项', () => {
@@ -157,47 +215,108 @@ describe('crossedIndex（视口顶判据的唯一一份）', () => {
   })
 
   it('非单调输入：后续项再次越过时复位空档候选，候选永不回取 best 之前的项', () => {
-    expect(crossedIndex([{ start: -200, end: -100 }, { start: 50, end: 100 }, { start: -10, end: 50 }], (i) => i)).toBe(2)
-    expect(crossedIndex([{ start: 100, end: 200 }, { start: -50, end: -20 }, { start: 30, end: 80 }], (i) => i)).toBe(2)
-    expect(crossedIndex([{ start: 100, end: 200 }, { start: -50, end: -20 }], (i) => i)).toBe(1)
+    expect(
+      crossedIndex(
+        [
+          { start: -200, end: -100 },
+          { start: 50, end: 100 },
+          { start: -10, end: 50 },
+        ],
+        (i) => i,
+      ),
+    ).toBe(2)
+    expect(
+      crossedIndex(
+        [
+          { start: 100, end: 200 },
+          { start: -50, end: -20 },
+          { start: 30, end: 80 },
+        ],
+        (i) => i,
+      ),
+    ).toBe(2)
+    expect(
+      crossedIndex(
+        [
+          { start: 100, end: 200 },
+          { start: -50, end: -20 },
+        ],
+        (i) => i,
+      ),
+    ).toBe(1)
   })
 
   it('覆盖项不得被更晚的非覆盖项顶成空档：嵌套块与并排单元格同口径', () => {
     // 父段 [10,200] 尾部仍跨线；段内图 [50,120] 已整条离线；下一段 [220,270] 在下方 → 归父段
-    expect(crossedIndex([
-      { start: -140, end: 50 }, { start: -100, end: -30 }, { start: 70, end: 150 },
-    ], (i) => i)).toBe(0)
+    expect(
+      crossedIndex(
+        [
+          { start: -140, end: 50 },
+          { start: -100, end: -30 },
+          { start: 70, end: 150 },
+        ],
+        (i) => i,
+      ),
+    ).toBe(0)
     // 覆盖项内部的子块缝仍归下一子项：[90,210] 内 refpart1 已离线、refpart2 在下方
-    expect(crossedIndex([
-      { start: -50, end: 70 }, { start: -50, end: -10 }, { start: 10, end: 70 },
-    ], (i) => i)).toBe(2)
+    expect(
+      crossedIndex(
+        [
+          { start: -50, end: 70 },
+          { start: -50, end: -10 },
+          { start: 10, end: 70 },
+        ],
+        (i) => i,
+      ),
+    ).toBe(2)
     // 并排单元格形状：左格高段跨线、右格短段离线、下一行在下方 → 归覆盖线的高段
-    expect(crossedIndex([
-      { start: -150, end: 150 }, { start: -150, end: -50 }, { start: 150, end: 250 },
-    ], (i) => i)).toBe(0)
+    expect(
+      crossedIndex(
+        [
+          { start: -150, end: 150 },
+          { start: -150, end: -50 },
+          { start: 150, end: 250 },
+        ],
+        (i) => i,
+      ),
+    ).toBe(0)
     // 纵向重叠但不被覆盖项包含（rowspan 形状）：下一项块尾出了覆盖项块尾 → 仍归覆盖项
-    expect(crossedIndex([
-      { start: -150, end: 100 }, { start: -150, end: -50 }, { start: 80, end: 140 },
-    ], (i) => i)).toBe(0)
+    expect(
+      crossedIndex(
+        [
+          { start: -150, end: 100 },
+          { start: -150, end: -50 },
+          { start: 80, end: 140 },
+        ],
+        (i) => i,
+      ),
+    ).toBe(0)
   })
 })
 
 describe('readingPositionAt（章内段间空档同口径）', () => {
   it('段间空档落下一段；末段离线且无下段时留在末段', () => {
-    const block = asEl(fake(0, 500, {}, [
-      fake(20, 40, { 'data-pidx': '0' }),
-      fake(100, 60, { 'data-pidx': '1' }),
-    ], 'DIV'))
+    const block = asEl(
+      fake(0, 500, {}, [fake(20, 40, { 'data-pidx': '0' }), fake(100, 60, { 'data-pidx': '1' })], 'DIV'),
+    )
     expect(readingPositionAt([block], 80)).toEqual({ chapterIndex: 0, paragraphIndex: 1 })
     expect(readingPositionAt([block], 200)).toEqual({ chapterIndex: 0, paragraphIndex: 1 })
   })
 
   it('并排单元格：左格高段仍跨线时，段号不得被右格离线短段带翻到下一行', () => {
-    const block = asEl(fake(0, 500, {}, [
-      fake(0, 300, { 'data-pidx': '0' }),     // 左格高段 [0,300] 跨线
-      fake(0, 100, { 'data-pidx': '3' }),     // 右格短段 [0,100] 已离线
-      fake(300, 100, { 'data-pidx': '1' }),   // 下一行 [300,400] 在下方
-    ], 'DIV'))
+    const block = asEl(
+      fake(
+        0,
+        500,
+        {},
+        [
+          fake(0, 300, { 'data-pidx': '0' }), // 左格高段 [0,300] 跨线
+          fake(0, 100, { 'data-pidx': '3' }), // 右格短段 [0,100] 已离线
+          fake(300, 100, { 'data-pidx': '1' }), // 下一行 [300,400] 在下方
+        ],
+        'DIV',
+      ),
+    )
     expect(readingPositionAt([block], 150)).toEqual({ chapterIndex: 0, paragraphIndex: 0 })
   })
 })
@@ -259,11 +378,14 @@ describe('三条数据路边界一致（锚点 / 节点 rect / 听书块 rect）
     for (const scrollTop of [0, 500, 999, 1000, 1500]) {
       const { anchors, blocks } = pageOf(holed, scrollTop)
       const expected = scrollTop >= 1000 ? 2 : 0
-      expect([
-        locateChapter(anchors, scrollTop).chapterIndex,
-        currentNodeOf(blocks, 0)?.index ?? -1,
-        readingPositionAt(blocks, 0)?.chapterIndex ?? -1,
-      ], `scrollTop=${scrollTop}`).toEqual([expected, expected, expected])
+      expect(
+        [
+          locateChapter(anchors, scrollTop).chapterIndex,
+          currentNodeOf(blocks, 0)?.index ?? -1,
+          readingPositionAt(blocks, 0)?.chapterIndex ?? -1,
+        ],
+        `scrollTop=${scrollTop}`,
+      ).toEqual([expected, expected, expected])
     }
   })
 
@@ -284,17 +406,31 @@ describe('三条数据路边界一致（锚点 / 节点 rect / 听书块 rect）
       { index: 1, start: 548, height: 400 },
     ]
     const makeRichBlocks = (scrollTop: number): HTMLElement[] => [
-      asEl(fake(0 - scrollTop, 500, { 'data-chapter': '0' }, [
-        fake(0 - scrollTop, 200, { 'data-novel-node': 'c0-p0', 'data-pidx': '0' }),
-        fake(220 - scrollTop, 280, { 'data-novel-node': 'c0-p1', 'data-pidx': '1' }, [
-          fake(224 - scrollTop, 20, { 'data-novel-node': 'c0-em' }, [], 'EM'),
-          fake(244 - scrollTop, 0, { 'data-novel-node': 'c0-br' }, [], 'BR'),
-          fake(250 - scrollTop, 20, { 'data-novel-node': 'c0-lnk', class: 'novel-ref' }, [], 'BUTTON'),
-        ]),
-      ], 'DIV')),
-      asEl(fake(548 - scrollTop, 400, { 'data-chapter': '1' }, [
-        fake(548 - scrollTop, 400, { 'data-novel-node': 'c1-p0', 'data-pidx': '0' }),
-      ], 'DIV')),
+      asEl(
+        fake(
+          0 - scrollTop,
+          500,
+          { 'data-chapter': '0' },
+          [
+            fake(0 - scrollTop, 200, { 'data-novel-node': 'c0-p0', 'data-pidx': '0' }),
+            fake(220 - scrollTop, 280, { 'data-novel-node': 'c0-p1', 'data-pidx': '1' }, [
+              fake(224 - scrollTop, 20, { 'data-novel-node': 'c0-em' }, [], 'EM'),
+              fake(244 - scrollTop, 0, { 'data-novel-node': 'c0-br' }, [], 'BR'),
+              fake(250 - scrollTop, 20, { 'data-novel-node': 'c0-lnk', class: 'novel-ref' }, [], 'BUTTON'),
+            ]),
+          ],
+          'DIV',
+        ),
+      ),
+      asEl(
+        fake(
+          548 - scrollTop,
+          400,
+          { 'data-chapter': '1' },
+          [fake(548 - scrollTop, 400, { 'data-novel-node': 'c1-p0', 'data-pidx': '0' })],
+          'DIV',
+        ),
+      ),
     ]
     // scrollTop = 320：行内节点（224~270）已滚出视口，但末段 c0-p1 [220, 500] 仍在屏上 → 三条路同判第 0 章
     const midBlocks = makeRichBlocks(320)

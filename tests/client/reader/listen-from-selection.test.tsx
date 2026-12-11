@@ -3,7 +3,7 @@ import { useRef } from 'react'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useListenFromSelection } from '../../../src/client/reader/views/listen-from-selection.js'
+import { useListenFromSelection } from '../../../packages/client/src/reader/views/listen-from-selection.js'
 import { must } from '../../support/fixture.js'
 
 /**
@@ -29,10 +29,20 @@ function Probe({ onListen }: { onListen: (chapterIndex: number, paragraphIndex: 
       </div>
       <p data-pidx={1}>容器之外的段</p>
       <span data-testid="at">{at === null ? '' : `${at.chapterIndex}:${at.paragraphIndex}`}</span>
-      <button type="button" onClick={() => { if (at !== null) { onListen(at.chapterIndex, at.paragraphIndex); clear() } }}>
+      <button
+        type="button"
+        onClick={() => {
+          if (at !== null) {
+            onListen(at.chapterIndex, at.paragraphIndex)
+            clear()
+          }
+        }}
+      >
         起播
       </button>
-      <button type="button" onClick={clear}>收起</button>
+      <button type="button" onClick={clear}>
+        收起
+      </button>
     </div>
   )
 }
@@ -47,14 +57,18 @@ function selectIn(element: Element, fire: () => void): void {
   fire()
 }
 
-afterEach(() => { cleanup() })
+afterEach(() => {
+  cleanup()
+})
 
 describe('选区起播的落点判定', () => {
   it('鼠标收尾（mouseup）：落点带上最近的 [data-chapter] 与 [data-pidx]', () => {
     const onListen = vi.fn()
     render(<Probe onListen={onListen} />)
     const p = must(document.querySelector('[data-pidx="7"]'), '甲段')
-    selectIn(p, () => { fireEvent.mouseUp(p) })
+    selectIn(p, () => {
+      fireEvent.mouseUp(p)
+    })
 
     expect(screen.getByTestId('at').textContent).toBe('3:7')
     fireEvent.click(screen.getByRole('button', { name: '起播' }))
@@ -66,7 +80,9 @@ describe('选区起播的落点判定', () => {
     const onListen = vi.fn()
     render(<Probe onListen={onListen} />)
     const p = must(document.querySelector('[data-pidx="9"]'), '乙段')
-    selectIn(p, () => { fireEvent(document, new Event('selectionchange')) })
+    selectIn(p, () => {
+      fireEvent(document, new Event('selectionchange'))
+    })
 
     expect(screen.getByTestId('at').textContent).toBe('3:9')
     fireEvent.click(screen.getByRole('button', { name: '起播' }))
@@ -76,12 +92,16 @@ describe('选区起播的落点判定', () => {
   it('选区在正文容器之外 / 塌陷：不出落点', () => {
     render(<Probe onListen={vi.fn()} />)
     const outside = must(document.querySelectorAll('[data-pidx]')[2], '容器之外的段')
-    selectIn(outside, () => { fireEvent.mouseUp(outside) })
+    selectIn(outside, () => {
+      fireEvent.mouseUp(outside)
+    })
     expect(screen.getByTestId('at').textContent, '容器外不算').toBe('')
 
     // 塌陷选区（只有光标没有范围）也收掉
     const p = must(document.querySelector('[data-pidx="7"]'), '甲段')
-    selectIn(p, () => { fireEvent.mouseUp(p) })
+    selectIn(p, () => {
+      fireEvent.mouseUp(p)
+    })
     expect(screen.getByTestId('at').textContent).toBe('3:7')
     window.getSelection()?.removeAllRanges()
     fireEvent(document, new Event('selectionchange'))
@@ -91,7 +111,9 @@ describe('选区起播的落点判定', () => {
   it('一滚就收：捕获阶段接住滚动，浮钮不跟着正文跑', () => {
     render(<Probe onListen={vi.fn()} />)
     const p = must(document.querySelector('[data-pidx="7"]'), '甲段')
-    selectIn(p, () => { fireEvent.mouseUp(p) })
+    selectIn(p, () => {
+      fireEvent.mouseUp(p)
+    })
     expect(screen.getByTestId('at').textContent).toBe('3:7')
 
     // scroll 不冒泡，但捕获阶段仍经过 document——监听挂的就是 capture
@@ -102,7 +124,9 @@ describe('选区起播的落点判定', () => {
   it('收起钮清掉落点（点击与清空是同一件事）', () => {
     render(<Probe onListen={vi.fn()} />)
     const p = must(document.querySelector('[data-pidx="7"]'), '甲段')
-    selectIn(p, () => { fireEvent.mouseUp(p) })
+    selectIn(p, () => {
+      fireEvent.mouseUp(p)
+    })
     fireEvent.click(screen.getByRole('button', { name: '收起' }))
     expect(screen.getByTestId('at').textContent).toBe('')
   })

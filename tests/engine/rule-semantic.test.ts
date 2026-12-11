@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { EngineError, UnsupportedRuleError } from '../../src/engine/errors.js'
-import { isCssWordChain } from '../../src/engine/rule-lexeme.js'
-import { splitRulePieces } from '../../src/engine/grammar.js'
-import { LEX_UNCLOSED_JS_BLOCK, lex } from '../../src/engine/rule/lexer.js'
-import { PARSE_MIXED_COMBINATOR, parseCst } from '../../src/engine/rule/parser.js'
-import type { CstNode } from '../../src/engine/rule/parser.js'
-import { HEURISTIC_SYMBOLS, analyze } from '../../src/engine/rule/semantic.js'
-import { DIAG_CODES } from '../../src/engine/rule/diagnostics.js'
-import { EXT_UNSUPPORTED_BRANCH, parseExtended } from '../../src/engine/rule/extended.js'
-import type { CombineNodeIR } from '../../src/engine/rule/extended.js'
-import { irOfParsed, wholeSpan } from '../../src/engine/rule/ir.js'
-import type { Diagnostic, Pos, RuleIR, Span } from '../../src/engine/rule/ir.js'
-import type { RuleUsage } from '../../src/engine/types.js'
+import { EngineError, UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
+import { isCssWordChain } from '@dsh-novel/engine/rule-lexeme.js'
+import { splitRulePieces } from '@dsh-novel/engine/grammar.js'
+import { LEX_UNCLOSED_JS_BLOCK, lex } from '@dsh-novel/engine/rule/lexer.js'
+import { PARSE_MIXED_COMBINATOR, parseCst } from '@dsh-novel/engine/rule/parser.js'
+import type { CstNode } from '@dsh-novel/engine/rule/parser.js'
+import { HEURISTIC_SYMBOLS, analyze } from '@dsh-novel/engine/rule/semantic.js'
+import { DIAG_CODES } from '@dsh-novel/engine/rule/diagnostics.js'
+import { EXT_UNSUPPORTED_BRANCH, parseExtended } from '@dsh-novel/engine/rule/extended.js'
+import type { CombineNodeIR } from '@dsh-novel/engine/rule/extended.js'
+import { irOfParsed, wholeSpan } from '@dsh-novel/engine/rule/ir.js'
+import type { Diagnostic, Pos, RuleIR, Span } from '@dsh-novel/engine/rule/ir.js'
+import type { RuleUsage } from '@dsh-novel/engine/types.js'
 import { CASES, type ConformanceCase } from './rule-conformance/cases.js'
 import { stripSpans } from '../support/rule-spans.js'
 
@@ -79,8 +79,9 @@ function expectSpanSanity(rule: string, ir: RuleIR): void {
   let branchCursor = 0
   for (const [branchIndex, branch] of ir.branches.entries()) {
     checkPos(branch.span, `第 ${branchIndex} 支`)
-    expect(branch.span.start.offset, `第 ${branchIndex} 支起点不早于上一支终点（或根起点）`)
-      .toBeGreaterThanOrEqual(branchCursor)
+    expect(branch.span.start.offset, `第 ${branchIndex} 支起点不早于上一支终点（或根起点）`).toBeGreaterThanOrEqual(
+      branchCursor,
+    )
     expect(branch.span.end.offset, `第 ${branchIndex} 支终点 ⊂ 根`).toBeLessThanOrEqual(rule.length)
     expect(branch.raws, `第 ${branchIndex} 支 raws 与 segments 一一对应`).toHaveLength(branch.segments.length)
 
@@ -154,7 +155,6 @@ describe('语义分析：语料 C 全量等价（去 span 投影）', () => {
   })
 })
 
-
 // ── ② 片级定位与尾配对的结构断言（等价性由 conformance CASES 承担）──
 
 describe('语义分析：片级定位与尾配对的结构断言', () => {
@@ -166,8 +166,20 @@ describe('语义分析：片级定位与尾配对的结构断言', () => {
       { rule: 'a##', replaces: [] },
       { rule: 'a##甲', replaces: [{ pattern: '甲', flags: '', replacement: '' }] },
       { rule: 'a##甲##', replaces: [{ pattern: '甲', flags: '', replacement: '' }] },
-      { rule: 'a##甲##乙##丙', replaces: [{ pattern: '甲', flags: '', replacement: '乙' }, { pattern: '丙', flags: '', replacement: '' }] },
-      { rule: 'a##甲##乙##丙##丁', replaces: [{ pattern: '甲', flags: '', replacement: '乙' }, { pattern: '丙', flags: '', replacement: '丁' }] },
+      {
+        rule: 'a##甲##乙##丙',
+        replaces: [
+          { pattern: '甲', flags: '', replacement: '乙' },
+          { pattern: '丙', flags: '', replacement: '' },
+        ],
+      },
+      {
+        rule: 'a##甲##乙##丙##丁',
+        replaces: [
+          { pattern: '甲', flags: '', replacement: '乙' },
+          { pattern: '丙', flags: '', replacement: '丁' },
+        ],
+      },
     ]
     for (const c of cases) {
       const { ir } = analyze(parseCst(lex(c.rule), 'rule'), 'rule', 'value')
@@ -201,7 +213,9 @@ describe('语义分析：片级定位与尾配对的结构断言', () => {
 // ── ③ 诊断名册：code 在册、名册不空转、半径/severity 基线 ───────────────
 
 /** 名册基线（只减不增）：新增/删除 code 必须同批改这里与 DIAG_CODES。 */
-const EXPECTED_CODES: Readonly<Record<string, { severity: 'error' | 'warning' | 'info'; radius: 'field-drop' | 'entry-skip' | 'throw' }>> = {
+const EXPECTED_CODES: Readonly<
+  Record<string, { severity: 'error' | 'warning' | 'info'; radius: 'field-drop' | 'entry-skip' | 'throw' }>
+> = {
   [LEX_UNCLOSED_JS_BLOCK]: { severity: 'error', radius: 'throw' },
   [PARSE_MIXED_COMBINATOR]: { severity: 'error', radius: 'throw' },
   [EXT_UNSUPPORTED_BRANCH]: { severity: 'error', radius: 'throw' },
@@ -217,7 +231,12 @@ const EXPECTED_CODES: Readonly<Record<string, { severity: 'error' | 'warning' | 
  * throw = 该 code 属拒收路径（CST error 节点 → analyze 换算成 UnsupportedRuleError），不产诊断对象；
  * extended = extended opt-in 前端的延迟错误叶（解析期不抛，求值期才由 T5 求值树按需抛）。
  */
-interface CodeFixture { rule: string; usage: RuleUsage; mode?: 'json'; outcome: 'diagnostic' | 'throw' | 'extended' }
+interface CodeFixture {
+  rule: string
+  usage: RuleUsage
+  mode?: 'json'
+  outcome: 'diagnostic' | 'throw' | 'extended'
+}
 
 const CODE_FIXTURES: Readonly<Record<string, CodeFixture>> = {
   [LEX_UNCLOSED_JS_BLOCK]: { rule: 'a<js>b{{x}}', usage: 'value', outcome: 'diagnostic' },

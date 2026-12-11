@@ -1,11 +1,58 @@
 import { configDefaults, defineConfig } from 'vitest/config'
+
+const setupFiles = ['tests/setup.ts']
+
+/**
+ * 单一配置源：`node`（Node 端）与 `client`（jsdom）是默认门的两条腿；
+ * `compat`（回放）与 `pack`（构建产物自检）需要显式选跑，免得 `pnpm test` 依赖先构建或抓取。
+ */
 export default defineConfig({
   test: {
-    include: ['tests/**/*.test.{ts,tsx}'],
-    // 常规集与 compat 回放集互斥（回放由 vitest.compat.config.ts / pnpm test:compat 驱动）；
-    // packaging-build 需要先 pnpm build（由 pnpm test:pack 驱动）
-    exclude: [...configDefaults.exclude, 'tests/replay/**', 'tests/packaging-build.test.ts'],
-    environment: 'node',
-    setupFiles: ['tests/setup.ts'],
+    projects: [
+      {
+        test: {
+          name: 'node',
+          include: ['tests/**/*.test.{ts,tsx}'],
+          exclude: [...configDefaults.exclude, 'tests/client/**', 'tests/replay/**', 'tests/packaging-build.test.ts'],
+          environment: 'node',
+          setupFiles,
+        },
+      },
+      {
+        test: {
+          name: 'client',
+          include: ['tests/client/**/*.test.{ts,tsx}'],
+          environment: 'jsdom',
+          setupFiles,
+          // 样式以 `.css?inline` 字符串进包；不开这一档 Vitest 会把 CSS 模块当空模块，
+          // 断言样式的测试会读到 undefined（不是样式回归）。
+          css: true,
+        },
+      },
+      {
+        test: {
+          name: 'compat',
+          include: ['tests/replay/**/*.test.{ts,tsx}'],
+          environment: 'node',
+          setupFiles,
+        },
+      },
+      {
+        test: {
+          name: 'pack',
+          include: ['tests/packaging-build.test.ts'],
+          environment: 'node',
+          setupFiles,
+        },
+      },
+      {
+        test: {
+          name: 'e2e',
+          include: ['e2e/**/*.test.{ts,tsx}'],
+          environment: 'node',
+          setupFiles,
+        },
+      },
+    ],
   },
 })

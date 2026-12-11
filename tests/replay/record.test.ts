@@ -11,7 +11,7 @@ describe('采集落盘解码（与生产同链）', () => {
     const gbk = iconv.encode('第一章 初入江湖', 'gbk')
     const stored = recordBodyOf(gbk, 'https://x/y.html', 'text/html; charset=gbk')
     expect(stored).toBe('第一章 初入江湖')
-    expect(gbk.toString('utf8')).not.toBe('第一章 初入江湖')   // 旧写法确实错（红检的等价物）
+    expect(gbk.toString('utf8')).not.toBe('第一章 初入江湖') // 旧写法确实错（红检的等价物）
   })
 
   it('无 content-type 时走 meta 嗅探（GBK 页声明在 <meta> 里）', () => {

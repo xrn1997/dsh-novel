@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest'
+import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
+import type { NormalizedSpeechSynthesis } from '@dsh-novel/server/services/tts/tts.js'
+import { CORDIS_TTS_ENGINE_ID } from '@dsh-novel/shared/wire.js'
+import type { TtsSourceProfile } from '@dsh-novel/shared/wire.js'
+import { makeTempDir, trackService } from '../../../temp-dir.js'
+import { must } from '../../../support/fixture.js'
+import { requestUrl } from '../../api/helpers.js'
+
+/**
+ * 插件卸载时的导出收口：`ReadingService.dispose` 必须先取消在途导出、`flush` 等它落定。
+ * 否则后台合成会越过插件生命周期继续跑（宿主任务条永远停在 running，还可能写盘）。
+ */
+
+const BASE = 'https://shutdown.example'
+const BOOK_URL = `${BASE}/book/1/`
+const TOC_HTML = '<html><body><div class="ch"><a href="/c/1.html">第一章</a></div></body></html>'
+const CONTENT_HTML =
+  '<html><body><div id="content">第一段旁白。<p>“你来了。”他怒道。</p><p>“嗯。”我答。</p></div></body></html>'
+
+const rawSource = {
+  bookSourceName: '卸载源',
+  bookSourceUrl: BASE,
+  ruleTocUrl: `${BASE}/book/1/`,
+  ruleChapterList: '@css:.ch',
+  ruleChapterName: 'tag.a@text',
+  ruleChapterUrl: 'tag.a@href',
+  ruleContent: '@css:#content@textNodes',
+}
+
+const fetchImpl = async (input: Parameters<typeof globalThis.fetch>[0]): Promise<Response> => {
+  const url = requestUrl(input)
+  const body = url.includes('/book/1/') ? TOC_HTML : url.includes('/c/1.html') ? CONTENT_HTML : null
+  return body === null
+    ? new Response('', { status: 404 })
+    : new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+}
+
+const voiceDesignProfile: TtsSourceProfile = {
+  tier: 'T0',
+  voiceCountSameLang: 0,
+  instructionKind: 'none',
+  hasAudioTags: false,
+  hasServerRate: false,
+  hasVoiceDesign: true,
+  profileFingerprint: '5d5a000000000002',
+}
+
+describe('ReadingService 生命周期 × 整章导出', () => {
+  it('dispose 取消在途导出并等它收口：任务翻 cancelled，合成不再继续', async () => {
+    let synthCalls = 0
+    let aborted = false
+    const speech: NormalizedSpeechSynthesis = {
+      profile: voiceDesignProfile,
+      ready: true,
+      synthesize: (_request, opts) => {
+        synthCalls += 1
+        return new Promise((_resolve, reject) => {
+          opts?.signal?.addEventListener(
+            'abort',
+            () => {
+              aborted = true
+              reject(new Error('aborted'))
+            },
+            { once: true },
+          )
+        })
+      },
+    }
+    const dir = await makeTempDir('novel-drama-shutdown-')
+    const svc = trackService(
+      await ReadingService.create({
+        dir,
+        fetchImpl,
+        tts: { speechSynthesis: () => speech },
+      }),
+    )
+    const imported = await svc.importOne(rawSource)
+    svc.shelfAdd(BOOK_URL, { sourceId: must(imported.sourceId, '导入源 id'), title: '卸载之书', author: '某作者' })
+
+    const started = await svc.ttsDramaExportStart({
+      bookKey: BOOK_URL,
+      chapterIndex: 0,
+      engineId: CORDIS_TTS_ENGINE_ID,
+    })
+    expect(started.phase).toBe('running')
+    // 等第一发合成真的发出去，再模拟插件卸载：否则取消只是「还没开始就取消」，证明不了在途收口。
+    for (let attempt = 0; attempt < 200 && synthCalls === 0; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    expect(synthCalls, '导出已进入合成阶段').toBeGreaterThan(0)
+
+    svc.dispose()
+    await svc.flush()
+
+    expect(aborted, '在途合成收到取消位').toBe(true)
+    expect(svc.ttsDramaExportStatus()?.phase, '卸载后任务不许停在 running').toBe('cancelled')
+    expect(synthCalls).toBeGreaterThan(0)
+  })
+})

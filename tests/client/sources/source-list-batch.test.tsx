@@ -3,14 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock, MockInstance } from 'vitest'
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { CopyProvider, enTranslate } from '../../../src/client/copy/index.js'
-import { useJobPolling } from '../../../src/client/app/jobs.js'
-import { MENU_ITEM_COUNT, SourceList } from '../../../src/client/sources/views/SettingsSourceList.js'
+import { CopyProvider, enTranslate } from '../../../packages/client/src/copy/index.js'
+import { useJobPolling } from '../../../packages/client/src/app/jobs.js'
+import { MENU_ITEM_COUNT, SourceList } from '../../../packages/client/src/sources/views/SettingsSourceList.js'
 import { makeDeps } from '../fake-deps.js'
 import type { FakeSettingsDeps } from '../fake-deps.js'
-import { resetSourceListUi } from '../../../src/client/sources/source-list.js'
-import { paramOps, ROUTES } from '../../../src/shared/wire.js'
-import type { JobState, SourcePublic } from '../../../src/shared/wire.js'
+import { resetSourceListUi } from '../../../packages/client/src/sources/source-list.js'
+import { DEFAULT_CAPABILITIES } from '@dsh-novel/server/services/sources/capabilities.js'
+import { paramOps, ROUTES } from '@dsh-novel/shared/wire.js'
+import type { JobState, SourcePublic } from '@dsh-novel/shared/wire.js'
 import { must, pick } from '../../support/fixture.js'
 
 /**
@@ -25,8 +26,19 @@ import { must, pick } from '../../support/fixture.js'
  */
 
 const src = (over: Partial<SourcePublic> & { id: string }): SourcePublic => ({
-  name: over.id, baseUrl: `https://${over.id}.com`, enabled: true, aiSearch: false, groups: [],
-  type: 'text', status: 'verified', importedAt: 0, hasHeader: false, hasAuth: false, authExpired: false, hasLoginUrl: false,
+  name: over.id,
+  baseUrl: `https://${over.id}.com`,
+  enabled: true,
+  aiSearch: false,
+  groups: [],
+  type: 'text',
+  status: 'verified',
+  importedAt: 0,
+  hasHeader: false,
+  hasAuth: false,
+  authExpired: false,
+  hasLoginUrl: false,
+  capabilities: DEFAULT_CAPABILITIES,
   ...over,
 })
 
@@ -35,16 +47,27 @@ const S2 = src({ id: 's2', name: '源二' })
 const S3 = src({ id: 's3', name: '源三', hasAuth: true })
 
 const runningProbe: JobState = {
-  id: 'p1', kind: 'batch-probe', phase: 'running', total: 3, done: 1,
+  id: 'p1',
+  kind: 'batch-probe',
+  phase: 'running',
+  total: 3,
+  done: 1,
   counts: { ok: 1, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
-  issues: [], fileErrors: [], startedAt: 0,
+  issues: [],
+  fileErrors: [],
+  startedAt: 0,
 }
 
 /** 「重取源列表」出口 Mock：启停/删除成功后必须被调（验证的「催任务读面」不走 props） */
 let onChanged: Mock<() => void>
 
-const view = (deps: FakeSettingsDeps, sources: SourcePublic[] = [S1, S2, S3], job: JobState | null = null): ReactNode =>
+const view = (
+  deps: FakeSettingsDeps,
+  sources: SourcePublic[] = [S1, S2, S3],
+  job: JobState | null = null,
+): ReactNode => (
   <SourceList sources={sources} job={job} onChanged={onChanged} onProbe={() => {}} onImport={() => {}} deps={deps} />
+)
 
 /** 进编辑态并勾选指定行（复选框 aria-label = `选择 ${name}`） */
 function selectRows(names: string[]): void {
@@ -61,7 +84,10 @@ function selbarButton(label: string): HTMLElement {
   return btn as HTMLElement
 }
 
-beforeEach(() => { resetSourceListUi(); onChanged = vi.fn<() => void>() })
+beforeEach(() => {
+  resetSourceListUi()
+  onChanged = vi.fn<() => void>()
+})
 afterEach(cleanup)
 
 describe('选中动作条：启用/停用/验证所选（写口载荷 + 成功重读对出口 + 失败上报）', () => {
@@ -72,16 +98,17 @@ describe('选中动作条：启用/停用/验证所选（写口载荷 + 成功�
     selectRows(['源一', '源二'])
     fireEvent.click(screen.getByText('启用所选'))
 
-    await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(
-      ROUTES.sourcesBatchEnabled, { ids: ['s1', 's2'], enabled: true }))
+    await waitFor(() =>
+      expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.sourcesBatchEnabled, { ids: ['s1', 's2'], enabled: true }),
+    )
     // 启停改的是源本身 → 必须重取 sources（onChanged），不能只重启任务轮询——否则写成功后
     // 没人重读，界面停在旧值、要重开视图才对；
     // 对向断言（验证 → 催任务读面、不重取源列表）在「验证所选」用例，经轮询取数计数观测。
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
-    expect(deps.pushOk).toHaveBeenCalledWith('已启用 1 个源')   // 批量必须有条：被改的行可能在屏幕外
+    expect(deps.pushOk).toHaveBeenCalledWith('已启用 1 个源') // 批量必须有条：被改的行可能在屏幕外
     // 这批源做完启停**还在列表里**，勾选就是它们的现场：留着才能连着点「验证所选」/改主意
     // 再停用，不必重勾（清勾选「不应该」）
-    expect(screen.getByText('完成')).toBeTruthy()                      // 还在编辑态
+    expect(screen.getByText('完成')).toBeTruthy() // 还在编辑态
     expect(document.querySelector('[data-novel-selbar]')).not.toBeNull()
     expect(screen.getByLabelText<HTMLInputElement>('选择 源一').checked).toBe(true)
     expect(screen.getByLabelText<HTMLInputElement>('选择 源二').checked).toBe(true)
@@ -93,8 +120,9 @@ describe('选中动作条：启用/停用/验证所选（写口载荷 + 成功�
     render(view(deps))
     selectRows(['源三'])
     fireEvent.click(screen.getByText('停用所选'))
-    await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(
-      ROUTES.sourcesBatchEnabled, { ids: ['s3'], enabled: false }))
+    await waitFor(() =>
+      expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.sourcesBatchEnabled, { ids: ['s3'], enabled: false }),
+    )
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
     expect(document.querySelector('[data-novel-selbar]')).not.toBeNull()
   })
@@ -104,15 +132,17 @@ describe('选中动作条：启用/停用/验证所选（写口载荷 + 成功�
     render(view(deps))
     selectRows(['源一', '源二'])
     fireEvent.click(screen.getByText('加入 AI 搜索'))
-    await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(
-      ROUTES.sourcesBatchAiSearch, { ids: ['s1', 's2'], aiSearch: true }))
+    await waitFor(() =>
+      expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.sourcesBatchAiSearch, { ids: ['s1', 's2'], aiSearch: true }),
+    )
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
-    expect(deps.pushOk).toHaveBeenCalledWith('已开启 2 个源的 AI 搜索')   // 计数是「找到并写入数」（幂等重写也计），措辞不许写成「已加入 n 个」
-    expect(document.querySelector('[data-novel-selbar]')).not.toBeNull()   // 留在编辑态且勾选保留
+    expect(deps.pushOk).toHaveBeenCalledWith('已开启 2 个源的 AI 搜索') // 计数是「找到并写入数」（幂等重写也计），措辞不许写成「已加入 n 个」
+    expect(document.querySelector('[data-novel-selbar]')).not.toBeNull() // 留在编辑态且勾选保留
 
     fireEvent.click(screen.getByText('移出 AI 搜索'))
-    await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(
-      ROUTES.sourcesBatchAiSearch, { ids: ['s1', 's2'], aiSearch: false }))
+    await waitFor(() =>
+      expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.sourcesBatchAiSearch, { ids: ['s1', 's2'], aiSearch: false }),
+    )
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2))
     expect(deps.pushOk).toHaveBeenCalledWith('已关闭 2 个源的 AI 搜索')
     expect(deps.pushError).not.toHaveBeenCalled()
@@ -122,7 +152,7 @@ describe('选中动作条：启用/停用/验证所选（写口载荷 + 成功�
     const fetchJobStatus = vi.fn(async () => null)
     const deps = makeDeps()
     render(view(deps))
-    renderHook(() => useJobPolling({ fetchJobStatus }))   // 观测面：常驻轮询驱动（生产同款读面）
+    renderHook(() => useJobPolling({ fetchJobStatus })) // 观测面：常驻轮询驱动（生产同款读面）
     await waitFor(() => expect(fetchJobStatus).toHaveBeenCalledTimes(1))
     selectRows(['源一', '源三'])
     fireEvent.click(screen.getByText('验证所选'))
@@ -136,7 +166,11 @@ describe('选中动作条：启用/停用/验证所选（写口载荷 + 成功�
 
   it('验证所选失败：与其余入口同一份反馈「启动验证失败：…」；任务读面与源列表都不动，勾选留着可重试', async () => {
     const fetchJobStatus = vi.fn(async () => null)
-    const deps = makeDeps({ startBatchProbeJob: vi.fn(async () => { throw new Error('boom') }) })
+    const deps = makeDeps({
+      startBatchProbeJob: vi.fn(async () => {
+        throw new Error('boom')
+      }),
+    })
     render(view(deps))
     renderHook(() => useJobPolling({ fetchJobStatus }))
     await waitFor(() => expect(fetchJobStatus).toHaveBeenCalledTimes(1))
@@ -147,7 +181,7 @@ describe('选中动作条：启用/停用/验证所选（写口载荷 + 成功�
     expect(String(pick(pick(deps.pushError.mock.calls, 0), 0))).toContain('boom')
     expect(onChanged).not.toHaveBeenCalled()
     await new Promise((r) => setTimeout(r, 20))
-    expect(fetchJobStatus).toHaveBeenCalledTimes(1)                     // 失败不催读面
+    expect(fetchJobStatus).toHaveBeenCalledTimes(1) // 失败不催读面
     expect(document.querySelector('[data-novel-selbar]')).not.toBeNull() // 勾选留着：失败不许清现场
   })
 
@@ -156,8 +190,8 @@ describe('选中动作条：启用/停用/验证所选（写口载荷 + 成功�
     selectRows(['源一'])
     fireEvent.click(screen.getByText('清空选择'))
     expect(document.querySelector('[data-novel-selbar]')).toBeNull()
-    expect(screen.getByText('完成')).toBeTruthy()          // 还在编辑态
-    fireEvent.click(screen.getByLabelText('选择 源二'))      // 复选框仍在，直接接着勾
+    expect(screen.getByText('完成')).toBeTruthy() // 还在编辑态
+    fireEvent.click(screen.getByLabelText('选择 源二')) // 复选框仍在，直接接着勾
     expect(document.querySelector('[data-novel-selbar]')).not.toBeNull()
   })
 
@@ -170,7 +204,7 @@ describe('选中动作条：启用/停用/验证所选（写口载荷 + 成功�
     expect(String(pick(pick(deps.pushError.mock.calls, 0), 0))).toContain('操作失败')
     expect(String(pick(pick(deps.pushError.mock.calls, 0), 0))).toContain('boom')
     expect(onChanged).not.toHaveBeenCalled()
-    expect(document.querySelector('[data-novel-selbar]')).not.toBeNull()   // 勾选留着：失败不许把现场一起清掉
+    expect(document.querySelector('[data-novel-selbar]')).not.toBeNull() // 勾选留着：失败不许把现场一起清掉
   })
 
   it('在途防重复提交：批量任务运行中（probing）三个写按钮禁用；删除走模态确认仍可打开（可先攒着）', async () => {
@@ -193,11 +227,10 @@ describe('删除：统一模态二次确认（没有手输口令，也没有危�
 
     expect(screen.getByRole('dialog')).toBeTruthy()
     expect(screen.getByText('删除所选 2 个源？')).toBeTruthy()
-    expect(screen.queryByText(/带登录态/)).toBeNull()          // 无登录态源：不虚构提示
+    expect(screen.queryByText(/带登录态/)).toBeNull() // 无登录态源：不虚构提示
 
     fireEvent.click(screen.getByText('确认删除'))
-    await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(
-      ROUTES.sourcesBatchDelete, { ids: ['s1', 's2'] }))
+    await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.sourcesBatchDelete, { ids: ['s1', 's2'] }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(onChanged).toHaveBeenCalledTimes(1)
     expect(deps.pushOk).toHaveBeenCalledWith('已删除 2 个源')
@@ -205,7 +238,7 @@ describe('删除：统一模态二次确认（没有手输口令，也没有危�
     // 已删 id 留在选择集里 = 幽灵勾选：动作条还喊「已选 2」而表里只剩 1 行，
     // 下一轮批量动作会把死 id 一起提交
     await waitFor(() => expect(document.querySelector('[data-novel-selbar]')).toBeNull())
-    expect(screen.getByText('完成')).toBeTruthy()               // 删除也不弹回浏览态（与启停同口径）
+    expect(screen.getByText('完成')).toBeTruthy() // 删除也不弹回浏览态（与启停同口径）
   })
 
   it('带登录态源点名：模态提示 cookie 失效（authCount 经派生 view-model）', () => {
@@ -241,7 +274,7 @@ describe('删除：统一模态二次确认（没有手输口令，也没有危�
     render(view(deps))
     selectRows(['源一'])
     const opener = screen.getByText('删除所选')
-    opener.focus()                                       // jsdom 的 click 不聚焦（真实浏览器会）——焦点断言先显式聚焦
+    opener.focus() // jsdom 的 click 不聚焦（真实浏览器会）——焦点断言先显式聚焦
     fireEvent.click(opener)
     expect(document.activeElement?.textContent).toBe('取消')
     fireEvent.keyDown(document, { key: 'Escape' })
@@ -258,19 +291,28 @@ describe('删除：统一模态二次确认（没有手输口令，也没有危�
     await waitFor(() => expect(deps.pushError).toHaveBeenCalledTimes(1))
     expect(String(pick(pick(deps.pushError.mock.calls, 0), 0))).toContain('批量删除失败')
     expect(String(pick(pick(deps.pushError.mock.calls, 0), 0))).toContain('磁盘只读')
-    expect(screen.queryByRole('dialog')).toBeNull()       // 失败也收模态（错误进全局条，可重开）
+    expect(screen.queryByRole('dialog')).toBeNull() // 失败也收模态（错误进全局条，可重开）
     expect(onChanged).not.toHaveBeenCalled()
-    expect(document.querySelector('[data-novel-selbar]')).not.toBeNull()   // 没删成就不清勾选（现场留着重试）
+    expect(document.querySelector('[data-novel-selbar]')).not.toBeNull() // 没删成就不清勾选（现场留着重试）
   })
 
   it('确认在途防重：双击「确认删除」只发一次 POST（危险动作不许有双写窗口——与书架 delBusy 同款口径）', async () => {
-    let resolveSend: (v: unknown) => void = () => { /* replaced below */ }
-    const deps = makeDeps({ apiSend: vi.fn(() => new Promise((res) => { resolveSend = res })) })
+    let resolveSend: (v: unknown) => void = () => {
+      /* replaced below */
+    }
+    const deps = makeDeps({
+      apiSend: vi.fn(
+        () =>
+          new Promise((res) => {
+            resolveSend = res
+          }),
+      ),
+    })
     render(view(deps))
     selectRows(['源一'])
     fireEvent.click(screen.getByText('删除所选'))
     fireEvent.click(screen.getByText('确认删除'))
-    fireEvent.click(screen.getByText('确认删除'))         // 第二击：即使事件到达，confirmDelete 的 delBusy 闸也拒之门外
+    fireEvent.click(screen.getByText('确认删除')) // 第二击：即使事件到达，confirmDelete 的 delBusy 闸也拒之门外
     expect(deps.apiSend).toHaveBeenCalledTimes(1)
     resolveSend({ removed: 1 })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -281,10 +323,9 @@ describe('删除：统一模态二次确认（没有手输口令，也没有危�
     render(view(deps))
     selectRows(['源一', '源二'])
     fireEvent.click(screen.getByText('删除所选'))
-    fireEvent.click(screen.getByLabelText('选择 源三'))   // 模态开着：现场再勾一个（jsdom 无遮罩命中测试，事件直达复选框）
+    fireEvent.click(screen.getByLabelText('选择 源三')) // 模态开着：现场再勾一个（jsdom 无遮罩命中测试，事件直达复选框）
     fireEvent.click(screen.getByText('确认删除'))
-    await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(
-      ROUTES.sourcesBatchDelete, { ids: ['s1', 's2'] }))   // 不含 s3——pending.ids 是开模时的快照
+    await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.sourcesBatchDelete, { ids: ['s1', 's2'] })) // 不含 s3——pending.ids 是开模时的快照
   })
 
   it('重渲染不扰焦点：父层 re-render（任务轮询 1s 一次的新闭包）不重抢焦点，Esc 关闭后焦点仍还给触发件', () => {
@@ -292,10 +333,10 @@ describe('删除：统一模态二次确认（没有手输口令，也没有危�
     const { rerender } = render(view(deps))
     selectRows(['源一'])
     const opener = screen.getByText('删除所选')
-    opener.focus()                                       // jsdom 的 click 不聚焦（真实浏览器会）——先显式聚焦
+    opener.focus() // jsdom 的 click 不聚焦（真实浏览器会）——先显式聚焦
     fireEvent.click(opener)
-    expect(document.activeElement?.textContent).toBe('取消')   // 入场焦点
-    ;screen.getByText('确认删除').focus()      // 用户把焦点移进模态
+    expect(document.activeElement?.textContent).toBe('取消') // 入场焦点
+    screen.getByText('确认删除').focus() // 用户把焦点移进模态
     expect(document.activeElement?.textContent).toBe('确认删除')
     // 壳层重渲染 × 2（模拟 useJobPolling 轮询 tick：新 job 对象 → SourceList 重渲染 → 新 onCancel 闭包）。
     // 挂载作用域化：焦点 effect 不得依赖 onCancel，否则每次重渲染 cleanup+重跑 → 焦点被劫回
@@ -304,7 +345,7 @@ describe('删除：统一模态二次确认（没有手输口令，也没有危�
     rerender(view(deps))
     expect(document.activeElement?.textContent).toBe('确认删除')
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(document.activeElement?.textContent).toBe('删除所选')   // 还焦给触发件（opener 由调用方传入）
+    expect(document.activeElement?.textContent).toBe('删除所选') // 还焦给触发件（opener 由调用方传入）
   })
 
   it('行内「⋯ → 删除」单源：模态点名书名《源一》；「停用 ≠ 删除」提示在场', () => {
@@ -337,25 +378,38 @@ describe('⋯ 菜单的开合方向：下方放不下就朝上开（长列表滚
   // jsdom 无排版：滚动口身份靠 overflow-y + 可滚高度认（与 `scrollport.findScrollport` 同一判据），
   // 几何由用例给——这里让 body 当那个滚动口，触发件与它的 rect 按用例摆布。
   // 原型上的实现按属性描述符保存/还原：直接抄一份方法引用会在 lint 面上成为游离方法
-  const realGBCR = must(Object.getOwnPropertyDescriptor(Element.prototype, 'getBoundingClientRect'), 'getBoundingClientRect 的描述符')
+  const realGBCR = must(
+    Object.getOwnPropertyDescriptor(Element.prototype, 'getBoundingClientRect'),
+    'getBoundingClientRect 的描述符',
+  )
   const realScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
   const realClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')
   let port: { top: number; bottom: number }
   let trigger: { top: number; bottom: number }
 
   beforeEach(() => {
-    vi.spyOn(window, 'getComputedStyle').mockImplementation(
-      ((el: Element) => ({ overflowY: el === document.body ? 'auto' : 'visible' })) as unknown as typeof window.getComputedStyle)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation(((el: Element) => ({
+      overflowY: el === document.body ? 'auto' : 'visible',
+    })) as unknown as typeof window.getComputedStyle)
     Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
-      configurable: true, get(this: HTMLElement): number { return this === document.body ? 1000 : 0 },
+      configurable: true,
+      get(this: HTMLElement): number {
+        return this === document.body ? 1000 : 0
+      },
     })
     Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
-      configurable: true, get(this: HTMLElement): number { return this === document.body ? 100 : 0 },
+      configurable: true,
+      get(this: HTMLElement): number {
+        return this === document.body ? 100 : 0
+      },
     })
     Element.prototype.getBoundingClientRect = function (this: Element): DOMRect {
-      const box = this === document.body ? port
-        : this.getAttribute('aria-label')?.startsWith('更多动作') === true ? trigger
-          : { top: 0, bottom: 0 }
+      const box =
+        this === document.body
+          ? port
+          : this.getAttribute('aria-label')?.startsWith('更多动作') === true
+            ? trigger
+            : { top: 0, bottom: 0 }
       return { ...box, left: 0, right: 0, width: 0, height: 0, x: 0, y: box.top, toJSON: () => ({}) }
     }
   })
@@ -378,7 +432,7 @@ describe('⋯ 菜单的开合方向：下方放不下就朝上开（长列表滚
 
   it('末行落在滚动口底（下方放不下、上方更宽裕）→ 加 up', () => {
     port = { top: 0, bottom: 600 }
-    trigger = { top: 560, bottom: 590 }        // 下方只剩 10px，放不下
+    trigger = { top: 560, bottom: 590 } // 下方只剩 10px，放不下
     render(view(makeDeps()))
     fireEvent.click(screen.getByLabelText('更多动作 源一'))
     expect(menuClass()).toContain('up')
@@ -386,7 +440,7 @@ describe('⋯ 菜单的开合方向：下方放不下就朝上开（长列表滚
 
   it('行在滚动口中部（下方放得下）→ 维持向下（不加 up）', () => {
     port = { top: 0, bottom: 600 }
-    trigger = { top: 100, bottom: 130 }        // 下方 470px，够
+    trigger = { top: 100, bottom: 130 } // 下方 470px，够
     render(view(makeDeps()))
     fireEvent.click(screen.getByLabelText('更多动作 源一'))
     expect(menuClass()).not.toContain('up')
@@ -394,7 +448,7 @@ describe('⋯ 菜单的开合方向：下方放不下就朝上开（长列表滚
 
   it('上方也不比下方宽裕时维持向下（不来回跳）', () => {
     port = { top: 0, bottom: 100 }
-    trigger = { top: 30, bottom: 60 }          // 下方 40 不够，但上方 30 更窄
+    trigger = { top: 30, bottom: 60 } // 下方 40 不够，但上方 30 更窄
     render(view(makeDeps()))
     fireEvent.click(screen.getByLabelText('更多动作 源一'))
     expect(menuClass()).not.toContain('up')
@@ -405,8 +459,12 @@ describe('「去登录」接线（runLogin 两形态 / 未声明回站点）', (
   // 「去登录」不问 baseUrl 直开，也不在客户端猜分支：先向服务端要真 loginUrl / 触发 JS 登录脚本，
   // 再看服务端投影出来的事实 `hasLoginUrl`。
   let openSpy: MockInstance<typeof window.open>
-  beforeEach(() => { openSpy = vi.spyOn(window, 'open').mockImplementation(() => null) })
-  afterEach(() => { vi.restoreAllMocks() })
+  beforeEach(() => {
+    openSpy = vi.spyOn(window, 'open').mockImplementation(() => null)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
 
   const openAuthPane = (): void => {
     fireEvent.click(screen.getByLabelText('更多动作 源一'))
@@ -419,7 +477,9 @@ describe('「去登录」接线（runLogin 两形态 / 未声明回站点）', (
     openAuthPane()
     fireEvent.click(screen.getByText('去登录'))
     await waitFor(() => expect(apiSend).toHaveBeenCalledWith(paramOps.sourceAuth.at('s1'), { runLogin: true }))
-    await waitFor(() => expect(openSpy).toHaveBeenCalledWith('https://login.example/x', '_blank', 'noopener,noreferrer'))
+    await waitFor(() =>
+      expect(openSpy).toHaveBeenCalledWith('https://login.example/x', '_blank', 'noopener,noreferrer'),
+    )
     expect(openSpy).not.toHaveBeenCalledWith('https://s1.com', '_blank', 'noopener,noreferrer')
   })
 
@@ -447,7 +507,12 @@ describe('「去登录」接线（runLogin 两形态 / 未声明回站点）', (
     render(view(deps, [src({ id: 's1', name: '源一', hasLoginUrl: true })]))
     openAuthPane()
     fireEvent.click(screen.getByText('去登录'))
-    await waitFor(() => expect(deps.pushError).toHaveBeenCalledWith(expect.stringContaining('去登录失败：loginUrl 未产出 cookie'), expect.anything()))
+    await waitFor(() =>
+      expect(deps.pushError).toHaveBeenCalledWith(
+        expect.stringContaining('去登录失败：loginUrl 未产出 cookie'),
+        expect.anything(),
+      ),
+    )
     expect(openSpy).not.toHaveBeenCalled()
   })
 })

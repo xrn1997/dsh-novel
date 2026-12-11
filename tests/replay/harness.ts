@@ -1,16 +1,16 @@
 import { existsSync, promises as fs, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { ReadingService } from '../../src/services/reading/reading.js'
+import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { makeTempDir, trackService } from '../temp-dir.js'
 import { must } from '../support/fixture.js'
 import { requestUrlOf } from '../support/fetch-input.js'
 
 /**
  * compat 回放 harness：源 + 脱敏页面 fixture 的离线回放（全程零网络）。
-  * 「全链路跑通」口径：import 探针 verified → 聚合搜索命中 ≥1 → **详情书名为空即失败** →
-  * 首本 getToc 非空 → 首章 getChapter 非空文本；另按**声明即须到货**断言详情面的 kind/wordCount
-  * （与正文链路审计的字段到货读数同口径——fixture 的意义是冻结一次真实读数，
-  * 所以「源声明了、站点给过」的字段必须一直给）。
+ * 「全链路跑通」口径：import 探针 verified → 聚合搜索命中 ≥1 → **详情书名为空即失败** →
+ * 首本 getToc 非空 → 首章 getChapter 非空文本；另按**声明即须到货**断言详情面的 kind/wordCount
+ * （与正文链路审计的字段到货读数同口径——fixture 的意义是冻结一次真实读数，
+ * 所以「源声明了、站点给过」的字段必须一直给）。
  */
 
 export interface CompatCase {
@@ -34,8 +34,11 @@ export interface CaseResult {
   fromCapture: boolean
   /** 详情面读数（`null` = 该源没声明这条规则）：与审计的字段到货口径一致，断言了什么就报什么 */
   stats: {
-    searchHits: number; tocChapters: number; chapterChars: number
-    detailKind: boolean | null; detailWordCount: boolean | null
+    searchHits: number
+    tocChapters: number
+    chapterChars: number
+    detailKind: boolean | null
+    detailWordCount: boolean | null
   }
 }
 
@@ -75,7 +78,7 @@ export function loadCases(root: string): CompatCase[] {
 
 /** manifest 精确 URL 匹配的回放 fetch（响应 content-type 按扩展名）；未命中 → 确定性报错指引重跑 capture */
 export function makeReplayFetch(c: CompatCase): typeof globalThis.fetch {
-  return (async (input: RequestInfo | URL): Promise<Response> => {
+  return async (input: RequestInfo | URL): Promise<Response> => {
     const url = requestUrlOf(input)
     const rel = c.manifest.pages[url]
     if (rel === undefined) throw new Error(`fixture 缺失: ${url}（重跑 capture 补齐）`)
@@ -83,7 +86,7 @@ export function makeReplayFetch(c: CompatCase): typeof globalThis.fetch {
     return new Response(body, {
       headers: { 'content-type': rel.endsWith('.json') ? 'application/json' : 'text/html; charset=utf-8' },
     })
-  })
+  }
 }
 
 const faceOrder: CompatFace[] = ['import', 'search', 'detail', 'toc', 'chapter']
@@ -97,7 +100,13 @@ export function declaresDetail(source: unknown, field: 'name' | 'kind' | 'wordCo
   const raw = source as Record<string, unknown>
   const nonEmpty = (v: unknown) => typeof v === 'string' && v.trim() !== ''
   let box = raw.ruleBookInfo
-  if (typeof box === 'string') { try { box = JSON.parse(box) } catch { box = null } }
+  if (typeof box === 'string') {
+    try {
+      box = JSON.parse(box)
+    } catch {
+      box = null
+    }
+  }
   const nested = box !== null && typeof box === 'object' ? (box as Record<string, unknown>)[field] : undefined
   if (nonEmpty(nested)) return true
   const flat = field === 'name' ? ['ruleDetailName'] : [field === 'kind' ? 'ruleKind' : 'ruleWordCount']
@@ -109,7 +118,11 @@ export async function runCase(c: CompatCase): Promise<CaseResult> {
   const tmp = await makeTempDir('compat-run-')
   const steps: CaseStep[] = []
   const stats: CaseResult['stats'] = {
-    searchHits: 0, tocChapters: 0, chapterChars: 0, detailKind: null, detailWordCount: null,
+    searchHits: 0,
+    tocChapters: 0,
+    chapterChars: 0,
+    detailKind: null,
+    detailWordCount: null,
   }
   let ok = true
   /** 取首行（报告的「错误」列只放一行）：不靠 split 的下标，空串与无换行都给原文 */
@@ -119,7 +132,14 @@ export async function runCase(c: CompatCase): Promise<CaseResult> {
   }
   const fail = (face: CompatFace, e: unknown): void => {
     ok = false
-    steps.push({ face, ok: false, error: { code: e instanceof Error ? e.constructor.name : 'Error', message: e instanceof Error ? firstLine(e.message) : String(e) } })
+    steps.push({
+      face,
+      ok: false,
+      error: {
+        code: e instanceof Error ? e.constructor.name : 'Error',
+        message: e instanceof Error ? firstLine(e.message) : String(e),
+      },
+    })
   }
   try {
     const svc = trackService(await ReadingService.create({ dir: tmp, fetchImpl: makeReplayFetch(c) }))
@@ -199,7 +219,7 @@ export function renderReport(results: CaseResult[], keyword?: string): string {
     '',
     `> 分母 = \`tests/replay/fixtures/\` 下的 fixture（本批 ${captured} 条真站采集 + ${total - captured} 条合成基线；离线回放，零网络）。`,
     '> **回放跑通率不是站点可用率**——fixture 冻结的是**采集那一刻**的页面，站点后来变了它照样绿。',
-    '> 站点可用率请看真机重探：`$env:DSH_REPROBE=\'1\'; pnpm vitest run tests/reprobe.test.ts`。',
+    "> 站点可用率请看真机重探：`$env:DSH_REPROBE='1'; pnpm vitest run tests/reprobe.test.ts`。",
     '',
   ]
   if (keyword !== undefined) lines.push(`- 关键词：${keyword}`)
@@ -222,10 +242,18 @@ export function renderReport(results: CaseResult[], keyword?: string): string {
     const [face, code] = key.split(' | ')
     lines.push(`| ${face} | ${code} | ${e.count} | ${e.cases.join('、')} |`)
   }
-  lines.push('', '## 逐源明细', '', '| 源 | 结果 | 首个失败面 | 错误 | 搜索命中 | 目录章数 | 正文字数 | 详情 kind/wordCount |', '|---|---|---|---|---|---|---|---|')
+  lines.push(
+    '',
+    '## 逐源明细',
+    '',
+    '| 源 | 结果 | 首个失败面 | 错误 | 搜索命中 | 目录章数 | 正文字数 | 详情 kind/wordCount |',
+    '|---|---|---|---|---|---|---|---|',
+  )
   for (const r of results) {
     const failStep = r.steps.find((s) => !s.ok)
-    lines.push(`| ${r.caseName} | ${r.ok ? '✅' : '❌'} | ${failStep?.face ?? '—'} | ${failStep === undefined ? '—' : `${failStep.error?.code}: ${failStep.error?.message}`.slice(0, 120)} | ${r.stats.searchHits} | ${r.stats.tocChapters} | ${r.stats.chapterChars} | ${r.stats.detailKind === null ? '·' : r.stats.detailKind ? '✓' : '✗'}/${r.stats.detailWordCount === null ? '·' : r.stats.detailWordCount ? '✓' : '✗'} |`)
+    lines.push(
+      `| ${r.caseName} | ${r.ok ? '✅' : '❌'} | ${failStep?.face ?? '—'} | ${failStep === undefined ? '—' : `${failStep.error?.code}: ${failStep.error?.message}`.slice(0, 120)} | ${r.stats.searchHits} | ${r.stats.tocChapters} | ${r.stats.chapterChars} | ${r.stats.detailKind === null ? '·' : r.stats.detailKind ? '✓' : '✗'}/${r.stats.detailWordCount === null ? '·' : r.stats.detailWordCount ? '✓' : '✗'} |`,
+    )
   }
   return lines.join('\n') + '\n'
 }

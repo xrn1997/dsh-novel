@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { evalJsonPath } from '../../src/engine/jsonpath.js'
-import { UnsupportedRuleError } from '../../src/engine/errors.js'
+import { evalJsonPath } from '@dsh-novel/engine/jsonpath.js'
+import { UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
 
 const L = { segmentIndex: 0, segmentRaw: '$' }
 
@@ -61,30 +61,50 @@ describe('JSONPath 子集', () => {
         nested: { deep: [{ novelName: '深层书目', ok: true }] },
       },
     }
-    expect(evalJsonPath('$.data.list[?(@.novelName)].novelName', books, L, 'search'))
-      .toEqual({ kind: 'value', text: '诡秘之主' })
-    expect(evalJsonPath('$.data.list[?(@.novelName)]', books, L, 'search'))
-      .toEqual({ kind: 'list', items: [JSON.stringify({ novelName: '诡秘之主', volume: false, score: 9.8, tag: '玄幻' })] })
-    expect(evalJsonPath('$.data.list[?(@.volume==false && @.score>=8.5)].tag', books, L, 'search'))
-      .toEqual({ kind: 'list', items: ['玄幻', '科幻-硬核'] })
-    expect(evalJsonPath('$.data.list[?(@.tag =~ /^科幻/ || !@.volume)].novelName', books, L, 'search'))
-      .toEqual({ kind: 'value', text: '诡秘之主' })
-    expect(evalJsonPath('$..[?(@.novelName)].novelName', books, L, 'search'))
-      .toEqual({ kind: 'list', items: ['诡秘之主', '深层书目'] })
-    expect(evalJsonPath("$['data']['list'][0]['novelName']", books, L, 'search'))
-      .toEqual({ kind: 'value', text: '诡秘之主' })
-    expect(evalJsonPath('$.data.nested..*', { data: { nested: { a: 1, b: [2, 3] } } }, L, 'search'))
-      .toEqual({ kind: 'list', items: ['1', '[2,3]', '2', '3'] })
-    expect(() => evalJsonPath('$.items[?(@.tag =~ /(a+)+$/)]', { items: [{ tag: 'a'.repeat(32) + '!' }] }, L, 'search')).toThrow()
+    expect(evalJsonPath('$.data.list[?(@.novelName)].novelName', books, L, 'search')).toEqual({
+      kind: 'value',
+      text: '诡秘之主',
+    })
+    expect(evalJsonPath('$.data.list[?(@.novelName)]', books, L, 'search')).toEqual({
+      kind: 'list',
+      items: [JSON.stringify({ novelName: '诡秘之主', volume: false, score: 9.8, tag: '玄幻' })],
+    })
+    expect(evalJsonPath('$.data.list[?(@.volume==false && @.score>=8.5)].tag', books, L, 'search')).toEqual({
+      kind: 'list',
+      items: ['玄幻', '科幻-硬核'],
+    })
+    expect(evalJsonPath('$.data.list[?(@.tag =~ /^科幻/ || !@.volume)].novelName', books, L, 'search')).toEqual({
+      kind: 'value',
+      text: '诡秘之主',
+    })
+    expect(evalJsonPath('$..[?(@.novelName)].novelName', books, L, 'search')).toEqual({
+      kind: 'list',
+      items: ['诡秘之主', '深层书目'],
+    })
+    expect(evalJsonPath("$['data']['list'][0]['novelName']", books, L, 'search')).toEqual({
+      kind: 'value',
+      text: '诡秘之主',
+    })
+    expect(evalJsonPath('$.data.nested..*', { data: { nested: { a: 1, b: [2, 3] } } }, L, 'search')).toEqual({
+      kind: 'list',
+      items: ['1', '[2,3]', '2', '3'],
+    })
+    expect(() =>
+      evalJsonPath('$.items[?(@.tag =~ /(a+)+$/)]', { items: [{ tag: 'a'.repeat(32) + '!' }] }, L, 'search'),
+    ).toThrow()
   })
 
   it('过滤器正则的 Java 行内标志经唯一构造口归一化（字面量与字符串两种操作数形态）', () => {
     const books = { data: { list: [{ tag: '科幻-硬核' }, { tag: 'SciFi' }, { tag: '玄幻' }] } }
     // 单条命中按既有取位口径给 Value（不是 List）
-    expect(evalJsonPath('$.data.list[?(@.tag =~ /(?i)^scifi/)].tag', books, L, 'search'))
-      .toEqual({ kind: 'value', text: 'SciFi' })
-    expect(evalJsonPath('$.data.list[?(@.tag =~ "(?i)^科幻")].tag', books, L, 'search'))
-      .toEqual({ kind: 'value', text: '科幻-硬核' })
+    expect(evalJsonPath('$.data.list[?(@.tag =~ /(?i)^scifi/)].tag', books, L, 'search')).toEqual({
+      kind: 'value',
+      text: 'SciFi',
+    })
+    expect(evalJsonPath('$.data.list[?(@.tag =~ "(?i)^科幻")].tag', books, L, 'search')).toEqual({
+      kind: 'value',
+      text: '科幻-硬核',
+    })
     // 只剩行内标志组（归一化后为空）：如实报非法，不编译成空正则让过滤器全通过
     expect(() => evalJsonPath('$.data.list[?(@.tag =~ /(?i)/)]', books, L, 'search')).toThrow(UnsupportedRuleError)
   })
@@ -95,16 +115,21 @@ describe('JSONPath 子集', () => {
   })
 
   it('无点下标与尾通配（冗余点 .[*]）', () => {
-    expect(
-      evalJsonPath('$.chapterInfo.chapters.[*]', { chapterInfo: { chapters: ['x'] } }, L, 'toc'),
-    ).toEqual({ kind: 'list', items: ['x'] }) // 允许 `.[*]` 的冗余点
+    expect(evalJsonPath('$.chapterInfo.chapters.[*]', { chapterInfo: { chapters: ['x'] } }, L, 'toc')).toEqual({
+      kind: 'list',
+      items: ['x'],
+    }) // 允许 `.[*]` 的冗余点
   })
 
   it('属性通配 .*（$.data.* / $.comics.*——对象取全部值、数组取全部元素）', () => {
-    expect(evalJsonPath('$.data.*', { data: { a: 'x', b: 'y' } }, L, 'search'))
-      .toEqual({ kind: 'list', items: ['x', 'y'] })
-    expect(evalJsonPath('$.comics.*', { comics: ['c1', 'c2'] }, L, 'search'))
-      .toEqual({ kind: 'list', items: ['c1', 'c2'] })
+    expect(evalJsonPath('$.data.*', { data: { a: 'x', b: 'y' } }, L, 'search')).toEqual({
+      kind: 'list',
+      items: ['x', 'y'],
+    })
+    expect(evalJsonPath('$.comics.*', { comics: ['c1', 'c2'] }, L, 'search')).toEqual({
+      kind: 'list',
+      items: ['c1', 'c2'],
+    })
     // 零命中（data 缺失）→ Miss，不误产
     expect(evalJsonPath('$.data.*', { other: 1 }, L, 'search').kind).toBe('miss')
   })
@@ -115,25 +140,30 @@ describe('JSONPath 子集', () => {
   })
 
   it('裸路径按 $ 根归一（JSON 模式的有意放宽）', () => {
-    expect(evalJsonPath('data[*]', { data: ['a', 'b'] }, L, 'search'))
-      .toEqual({ kind: 'list', items: ['a', 'b'] })
-    expect(evalJsonPath('.data[*]', { data: ['a'] }, L, 'search'))
-      .toEqual({ kind: 'list', items: ['a'] })
-    expect(evalJsonPath('data.name', { data: { name: 'A' } }, L, 'search'))
-      .toEqual({ kind: 'value', text: 'A' })
+    expect(evalJsonPath('data[*]', { data: ['a', 'b'] }, L, 'search')).toEqual({ kind: 'list', items: ['a', 'b'] })
+    expect(evalJsonPath('.data[*]', { data: ['a'] }, L, 'search')).toEqual({ kind: 'list', items: ['a'] })
+    expect(evalJsonPath('data.name', { data: { name: 'A' } }, L, 'search')).toEqual({ kind: 'value', text: 'A' })
   })
 
   // Jayway 的归一：不以 `$`/`@` 开头的路径前缀 `"$."`，故 `.BookCard` = `$..BookCard`（递归下降），
   // `.data[*]` = `$..data[*]`。显式写 `$.` 的路径不受影响（`$.chapterInfo.chapters.[*]` 的尾通配照旧）。
   it('前导单点等同递归下降（Jayway 归一）：嵌套字段不再零命中', () => {
-    expect(evalJsonPath('.data[*]', { nested: { data: ['WRONG'] }, data: ['RIGHT'] }, L, 'search'))
-      .toEqual({ kind: 'list', items: ['WRONG', 'RIGHT'] })
-    expect(evalJsonPath('.BookCard', { data: [{ BookCard: 'x' }] }, L, 'search'))
-      .toEqual({ kind: 'list', items: ['x'] })
-    expect(evalJsonPath('.[?(@.bookName)]', { data: [{ bookName: '书旗书' }] }, L, 'search'))
-      .toEqual({ kind: 'list', items: [JSON.stringify({ bookName: '书旗书' })] })
-    expect(evalJsonPath('$.data[*]', { nested: { data: ['WRONG'] }, data: ['RIGHT'] }, L, 'search'))
-      .toEqual({ kind: 'list', items: ['RIGHT'] })
+    expect(evalJsonPath('.data[*]', { nested: { data: ['WRONG'] }, data: ['RIGHT'] }, L, 'search')).toEqual({
+      kind: 'list',
+      items: ['WRONG', 'RIGHT'],
+    })
+    expect(evalJsonPath('.BookCard', { data: [{ BookCard: 'x' }] }, L, 'search')).toEqual({
+      kind: 'list',
+      items: ['x'],
+    })
+    expect(evalJsonPath('.[?(@.bookName)]', { data: [{ bookName: '书旗书' }] }, L, 'search')).toEqual({
+      kind: 'list',
+      items: [JSON.stringify({ bookName: '书旗书' })],
+    })
+    expect(evalJsonPath('$.data[*]', { nested: { data: ['WRONG'] }, data: ['RIGHT'] }, L, 'search')).toEqual({
+      kind: 'list',
+      items: ['RIGHT'],
+    })
   })
 
   it('过滤器边界：g 标志不跨项串状态、字符类含 / 不截断、缺失/null 大小比较恒假、不读原型链', () => {
@@ -145,16 +175,20 @@ describe('JSONPath 子集', () => {
         { name: 'd/book' },
       ],
     }
-    expect(evalJsonPath('$.list[?(@.name =~ /book/g)].name', items, L, 'search'))
-      .toEqual({ kind: 'list', items: ['a/book', 'b/book', 'd/book'] })
-    expect(evalJsonPath('$.list[?(@.name =~ /[/]book/)].name', items, L, 'search'))
-      .toEqual({ kind: 'list', items: ['a/book', 'b/book', 'd/book'] })
-    expect(evalJsonPath('$.list[?(@.score > 5)].name', items, L, 'search'))
-      .toEqual({ kind: 'value', text: 'a/book' })
-    expect(evalJsonPath('$.list[?(@.score <= 999)].name', items, L, 'search'))
-      .toEqual({ kind: 'list', items: ['a/book', 'b/book'] })
+    expect(evalJsonPath('$.list[?(@.name =~ /book/g)].name', items, L, 'search')).toEqual({
+      kind: 'list',
+      items: ['a/book', 'b/book', 'd/book'],
+    })
+    expect(evalJsonPath('$.list[?(@.name =~ /[/]book/)].name', items, L, 'search')).toEqual({
+      kind: 'list',
+      items: ['a/book', 'b/book', 'd/book'],
+    })
+    expect(evalJsonPath('$.list[?(@.score > 5)].name', items, L, 'search')).toEqual({ kind: 'value', text: 'a/book' })
+    expect(evalJsonPath('$.list[?(@.score <= 999)].name', items, L, 'search')).toEqual({
+      kind: 'list',
+      items: ['a/book', 'b/book'],
+    })
     expect(evalJsonPath('$.toString', items, L, 'search').kind).toBe('miss')
-    expect(evalJsonPath('$.list[?(@.constructor)].name', items, L, 'search'))
-      .toEqual({ kind: 'list', items: [] })
+    expect(evalJsonPath('$.list[?(@.constructor)].name', items, L, 'search')).toEqual({ kind: 'list', items: [] })
   })
 })

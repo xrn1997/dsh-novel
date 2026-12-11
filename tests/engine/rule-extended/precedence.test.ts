@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { UnsupportedRuleError } from '../../../src/engine/errors.js'
-import { analyze } from '../../../src/engine/rule/semantic.js'
-import type { CombineNodeIR } from '../../../src/engine/rule/extended.js'
-import { parseExtended } from '../../../src/engine/rule/extended.js'
-import { lex } from '../../../src/engine/rule/lexer.js'
-import { parseCst } from '../../../src/engine/rule/parser.js'
+import { UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
+import { analyze } from '@dsh-novel/engine/rule/semantic.js'
+import type { CombineNodeIR } from '@dsh-novel/engine/rule/extended.js'
+import { parseExtended } from '@dsh-novel/engine/rule/extended.js'
+import { lex } from '@dsh-novel/engine/rule/lexer.js'
+import { parseCst } from '@dsh-novel/engine/rule/parser.js'
 import { EXTENDED_CASES } from './cases.js'
 
 /**
@@ -139,10 +139,7 @@ describe('extended 错误分支：只在 || 的非最左操作数留 error 叶',
     expect(treeOf('a||:badge(')).toMatchObject({
       kind: 'combine',
       op: '||',
-      operands: [
-        { kind: 'branch' },
-        { kind: 'error', raw: ':badge(', loc: { segmentRaw: ':badge(' } },
-      ],
+      operands: [{ kind: 'branch' }, { kind: 'error', raw: ':badge(', loc: { segmentRaw: ':badge(' } }],
     })
   })
 

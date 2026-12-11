@@ -28,7 +28,7 @@ Status: accepted
 ## 后果
 
 - 宿主契约包进 devDependencies（名单与同号断言住 `tests/packaging.test.ts`），跟版时一起抬。
-- `lib/types` 的 d.ts 会带这些 import；公开类型入口不引用它们，但遍历全量 d.ts 的工具要能解析这几个包。
+- 打包后的 `lib/index.d.ts` / `lib/client.d.ts` 会带这些 import；公开类型入口不引用它们，但遍历声明的工具要能解析这几个包。
 - `ADR-0067` 的「不 import 任何宿主 client 包」收窄为「不 import 值」：配置页仍零宿主包值依赖，平台模块表仍两条。
 
-锚点：`package.json`（devDependencies）；`src/client/moyu/host.ts` 的 `MoyuHostPort`；`tests/packaging.test.ts`；`tsdown.config.ts` 的 `PLATFORM_MODULES`；`ADR-0020`（决定④ 被本篇收窄）、`ADR-0067`、`ADR-0112`（取代 `ADR-0108`）。
+锚点：`package.json`（devDependencies）；`packages/client/src/moyu/host.ts` 的 `MoyuHostPort`；`tests/packaging.test.ts`；`tsdown.config.ts` 的 `PLATFORM_MODULES`；`ADR-0020`（决定④ 被本篇收窄）、`ADR-0067`、`ADR-0112`（取代 `ADR-0108`）。

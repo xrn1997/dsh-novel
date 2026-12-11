@@ -3,8 +3,8 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ReadingService } from '../src/services/reading/reading.js'
-import { readSystemProxy, resolveProxyUrl } from '../src/services/http/proxy.js'
+import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
+import { readSystemProxy, resolveProxyUrl } from '@dsh-novel/server/services/http/proxy.js'
 import { makeTempDir, trackService } from './temp-dir.js'
 import { classifyAudits, messageSkeleton, searchFaceStageOf } from './content-audit-classify.js'
 import type { ClassifiedReport } from './content-audit-classify.js'
@@ -35,7 +35,13 @@ interface ErrInfo {
   status?: number
 }
 
-interface ChapterSample { index: number; ok: boolean; length?: number; preview?: string; error?: ErrInfo }
+interface ChapterSample {
+  index: number
+  ok: boolean
+  length?: number
+  preview?: string
+  error?: ErrInfo
+}
 
 interface SourceAudit {
   id: string | null
@@ -67,7 +73,15 @@ interface AuditSource {
 }
 
 function errInfo(e: unknown): ErrInfo {
-  const info = e as { name?: string; message?: string; facet?: string; segmentIndex?: number; segmentRaw?: string; url?: string; status?: number }
+  const info = e as {
+    name?: string
+    message?: string
+    facet?: string
+    segmentIndex?: number
+    segmentRaw?: string
+    url?: string
+    status?: number
+  }
   return {
     name: info.name ?? 'Unknown',
     message: String(info.message ?? e).slice(0, 400),
@@ -113,7 +127,10 @@ async function prepareSources(sj: string): Promise<{ raws: Array<Record<string, 
 /** 桶级复跑：DSH_AUDIT_ONLY 只审名字含任一子串的源——没有过滤口就只能整轮重打，
  * 网络噪声还会把复跑读数冲掉。 */
 function selectSources(ids: readonly AuditSource[]): AuditSource[] {
-  const only = (process.env.DSH_AUDIT_ONLY ?? '').split(',').map((s) => s.trim()).filter((s) => s !== '')
+  const only = (process.env.DSH_AUDIT_ONLY ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s !== '')
   return only.length === 0 ? [...ids] : ids.filter((s) => only.some((o) => s.name.includes(o)))
 }
 
@@ -135,18 +152,20 @@ async function auditArm(
   const workers = Number(process.env.DSH_AUDIT_WORKERS ?? '5')
   const queue = [...selected.entries()]
   let done = 0
-  await Promise.all(Array.from({ length: workers }, async () => {
-    for (;;) {
-      const entry = queue.shift()
-      if (entry === undefined) return
-      const [, src] = entry
-      const audit = await auditOne(svc, src, keywords, chapterIdxs)
-      audits.push(audit)
-      done++
-      // 进度分母用**库总数**：桶级复跑时也要看得出全局走了多少（与原口径一致）。
-      if (done % 20 === 0 || done === progressTotal) console.log(`[audit] 进度 ${done}/${progressTotal}`)
-    }
-  }))
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      for (;;) {
+        const entry = queue.shift()
+        if (entry === undefined) return
+        const [, src] = entry
+        const audit = await auditOne(svc, src, keywords, chapterIdxs)
+        audits.push(audit)
+        done++
+        // 进度分母用**库总数**：桶级复跑时也要看得出全局走了多少（与原口径一致）。
+        if (done % 20 === 0 || done === progressTotal) console.log(`[audit] 进度 ${done}/${progressTotal}`)
+      }
+    }),
+  )
   await svc.flush()
   return audits
 }
@@ -156,9 +175,15 @@ interface AuditSummary {
   stageCount: Map<string, number>
   buckets: Map<string, number>
   classified: ClassifiedReport
-  fieldArrival: Record<'kind' | 'wordCount', {
-    declares: number; searchedWithHits: number; arrivedSources: number; hitRatio: string
-  }>
+  fieldArrival: Record<
+    'kind' | 'wordCount',
+    {
+      declares: number
+      searchedWithHits: number
+      arrivedSources: number
+      hitRatio: string
+    }
+  >
 }
 
 function summarizeAudits(audits: SourceAudit[]): AuditSummary {
@@ -176,20 +201,26 @@ function summarizeAudits(audits: SourceAudit[]): AuditSummary {
   // 书目字段到货读数（只算搜索面）：字段级异常被吞成 null，失败分桶看不见——量的是「值真的到了」
   // 而非「接进了链路」；分母用 `ruleSearch.kind` 非空（详情面的 kind 不在这条链路）。
   const arrival = (field: 'withKind' | 'withWordCount', declares: 'declaresKind' | 'declaresWordCount') => {
-    const withHits = audits.filter(a => a.fields?.[declares] === true && a.fields.hits > 0)
-    const arrived = withHits.filter(a => (a.fields?.[field] ?? 0) > 0)
-    const declaredTotal = audits.filter(a => a.fields?.[declares] === true).length
+    const withHits = audits.filter((a) => a.fields?.[declares] === true && a.fields.hits > 0)
+    const arrived = withHits.filter((a) => (a.fields?.[field] ?? 0) > 0)
+    const declaredTotal = audits.filter((a) => a.fields?.[declares] === true).length
     return {
       declares: declaredTotal,
       searchedWithHits: withHits.length,
       arrivedSources: arrived.length,
-      hitRatio: `${withHits.reduce((n, a) => n + (a.fields?.[field] ?? 0), 0)}`
-        + `/${withHits.reduce((n, a) => n + (a.fields?.hits ?? 0), 0)}`,
+      hitRatio:
+        `${withHits.reduce((n, a) => n + (a.fields?.[field] ?? 0), 0)}` +
+        `/${withHits.reduce((n, a) => n + (a.fields?.hits ?? 0), 0)}`,
     }
   }
   return {
-    stageCount, buckets, classified,
-    fieldArrival: { kind: arrival('withKind', 'declaresKind'), wordCount: arrival('withWordCount', 'declaresWordCount') },
+    stageCount,
+    buckets,
+    classified,
+    fieldArrival: {
+      kind: arrival('withKind', 'declaresKind'),
+      wordCount: arrival('withWordCount', 'declaresWordCount'),
+    },
   }
 }
 
@@ -208,7 +239,9 @@ function buildAuditReport(
     stageCount: Object.fromEntries(summary.stageCount),
     attribution: { byKind: summary.classified.byAttribution, residual: summary.classified.residual },
     fieldArrival: summary.fieldArrival,
-    residualItems: summary.classified.items.filter((i) => i.attribution === 'host-gap' || i.attribution === 'unattributed'),
+    residualItems: summary.classified.items.filter(
+      (i) => i.attribution === 'host-gap' || i.attribution === 'unattributed',
+    ),
     buckets: Object.fromEntries([...summary.buckets].sort((a, b) => b[1] - a[1])),
     audits: audits.sort((a, b) => a.stage.localeCompare(b.stage) || a.name.localeCompare(b.name)),
   }
@@ -224,10 +257,17 @@ describe.skipIf(process.env.DSH_CONTENT_AUDIT !== '1')('正文链路全量审计
 
     const keywords = process.env.DSH_AUDIT_KEYWORDS?.split(',').filter((s) => s !== '') ?? ['小说', '完本', '的']
     const chapterIdxs = (process.env.DSH_AUDIT_CHAPTERS ?? '0,2,5,mid')
-      .split(',').map((s) => s.trim()).filter((s) => s !== '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s !== '')
     const selected = selectSources(ids)
-    const only = (process.env.DSH_AUDIT_ONLY ?? '').split(',').map((s) => s.trim()).filter((s) => s !== '')
-    console.log(`[audit] 待审源 ${selected.length}/${ids.length}${only.length === 0 ? '' : `（DSH_AUDIT_ONLY=${only.join('|')}）`}`)
+    const only = (process.env.DSH_AUDIT_ONLY ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s !== '')
+    console.log(
+      `[audit] 待审源 ${selected.length}/${ids.length}${only.length === 0 ? '' : `（DSH_AUDIT_ONLY=${only.join('|')}）`}`,
+    )
     // fail-open：DSH_AUDIT_ONLY 拼错/零匹配时 selected 为空，不许拿「审了 0 条」当完整审计。
     expect(selected.length).toBeGreaterThan(0)
 
@@ -248,12 +288,20 @@ describe.skipIf(process.env.DSH_CONTENT_AUDIT !== '1')('正文链路全量审计
     console.log(`阶段分布：${[...summary.stageCount].map(([k, v]) => `${k}=${v}`).join('  ')}`)
     console.log('失败分桶（前 40）：')
     for (const [k, v] of [...summary.buckets].sort((a, b) => b[1] - a[1]).slice(0, 40)) console.log(`  [${v}] ${k}`)
-    console.log(`引擎类归因：${Object.entries(summary.classified.byAttribution).map(([k, v]) => `${k}=${v}`).join('  ')}`)
+    console.log(
+      `引擎类归因：${Object.entries(summary.classified.byAttribution)
+        .map(([k, v]) => `${k}=${v}`)
+        .join('  ')}`,
+    )
     console.log(`residual（host-gap + unattributed，兼容目标判据读这一条）：${summary.classified.residual}`)
     for (const [k, v] of Object.entries(summary.fieldArrival)) {
-      console.log(`字段到货率[${k}]：声明 ${v.declares} 源 → 本轮出条目 ${v.searchedWithHits} 源，其中取到值的 ${v.arrivedSources} 源；逐条 ${v.hitRatio}`)
+      console.log(
+        `字段到货率[${k}]：声明 ${v.declares} 源 → 本轮出条目 ${v.searchedWithHits} 源，其中取到值的 ${v.arrivedSources} 源；逐条 ${v.hitRatio}`,
+      )
     }
-    for (const i of summary.classified.items.filter((x) => x.attribution === 'host-gap' || x.attribution === 'unattributed')) {
+    for (const i of summary.classified.items.filter(
+      (x) => x.attribution === 'host-gap' || x.attribution === 'unattributed',
+    )) {
       console.log(`  ! ${i.name} [${i.attribution}] ${messageSkeleton(i.message)}`)
     }
     console.log(`报告：${reportPath}`)
@@ -263,7 +311,6 @@ describe.skipIf(process.env.DSH_CONTENT_AUDIT !== '1')('正文链路全量审计
   })
 })
 
-
 async function auditOne(
   svc: ReadingService,
   src: AuditSource,
@@ -271,7 +318,8 @@ async function auditOne(
   chapterIdxs: readonly string[],
 ): Promise<SourceAudit> {
   const base: SourceAudit = { id: src.id, name: src.name, baseUrl: src.baseUrl, stage: 'ok' }
-  if (src.id === null) return { ...base, stage: 'import', error: { name: 'ImportFailed', message: '导入失败（normalize 不 ok）' } }
+  if (src.id === null)
+    return { ...base, stage: 'import', error: { name: 'ImportFailed', message: '导入失败（normalize 不 ok）' } }
 
   // ── 搜索面（逐词重试，口径同 probe）────────────────────────────────────
   let hit: { title: string; url: string | null } | null = null
@@ -286,7 +334,12 @@ async function auditOne(
       const g = groups[0]
       if (g === undefined) continue
       if (g.error !== undefined) {
-        return { ...base, stage: 'search', searchKeyword: kw, error: { name: g.error.code, message: g.error.message.slice(0, 400) } }
+        return {
+          ...base,
+          stage: 'search',
+          searchKeyword: kw,
+          error: { name: g.error.code, message: g.error.message.slice(0, 400) },
+        }
       }
       maxHits = Math.max(maxHits, g.hits.length)
       const h = g.hits.find((x) => x.url !== null) ?? null
@@ -310,7 +363,13 @@ async function auditOne(
   if (hit === null || hit.url === null) {
     return { ...base, stage: searchFaceStageOf(maxHits), searchKeyword: keywords.join('/'), hits: maxHits }
   }
-  const withBook = { ...base, searchKeyword: usedKeyword, bookTitle: hit.title, bookKey: hit.url, ...(fields === undefined ? {} : { fields }) }
+  const withBook = {
+    ...base,
+    searchKeyword: usedKeyword,
+    bookTitle: hit.title,
+    bookKey: hit.url,
+    ...(fields === undefined ? {} : { fields }),
+  }
 
   let toc: Array<{ name: string; url: string }>
   try {

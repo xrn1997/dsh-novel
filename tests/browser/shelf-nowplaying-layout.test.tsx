@@ -3,14 +3,14 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
-import { LOCAL_SOURCE_ID } from '../../src/shared/wire.js'
-import type { ShelfEntry } from '../../src/shared/wire.js'
-import { NovelView } from '../../src/client/app/views/NovelView.js'
-import { routeStore } from '../../src/client/app/store.js'
-import { NOVEL_CSS, NovelStyles } from '../../src/client/styles.js'
-import { ShelfView } from '../../src/client/shelf/views/ShelfView.js'
-import { panelShelf, resetPanelShelf } from '../../src/client/shelf/panel-shelf.js'
-import { ttsPlayer } from '../../src/client/tts/player.js'
+import { LOCAL_SOURCE_ID } from '@dsh-novel/shared/wire.js'
+import type { ShelfEntry } from '@dsh-novel/shared/wire.js'
+import { NovelView } from '../../packages/client/src/app/views/NovelView.js'
+import { routeStore } from '../../packages/client/src/app/store.js'
+import { NOVEL_CSS, NovelStyles } from '../../packages/client/src/styles.js'
+import { ShelfView } from '../../packages/client/src/shelf/views/ShelfView.js'
+import { panelShelf, resetPanelShelf } from '../../packages/client/src/shelf/panel-shelf.js'
+import { ttsPlayer } from '../../packages/client/src/tts/player.js'
 import { makeCoreDeps } from '../client/fake-deps.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { launchBrowser } from './epub-host.js'
@@ -40,10 +40,21 @@ const LONG_TITLE = '全球高考倒计时'
 /** 长到一排放不下的源名：徽标挪到顶左后，它不该再被徽标挤 */
 const LONG_SOURCE = '某某书源·聚合搜索测试源ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 
-interface Box { width: number; height: number; left: number; right: number; top: number; bottom: number }
+interface Box {
+  width: number
+  height: number
+  left: number
+  right: number
+  top: number
+  bottom: number
+}
 
 /** 角标 / 文字行一类：除几何外还带自己的省略号读数（超长时必须省略，不是溢出） */
-interface Overlay extends Box { client: number; scroll: number; text: string }
+interface Overlay extends Box {
+  client: number
+  scroll: number
+  text: string
+}
 
 interface Row {
   text: string
@@ -91,7 +102,9 @@ type Kind = 'online' | 'local'
 
 function entry(title: string, kind: Kind): ShelfEntry {
   return {
-    sourceId: kind === 'local' ? LOCAL_SOURCE_ID : 's1', bookKey: 'k1', title,
+    sourceId: kind === 'local' ? LOCAL_SOURCE_ID : 's1',
+    bookKey: 'k1',
+    title,
     sourceName: kind === 'local' ? null : LONG_SOURCE,
     progress: { chapterIndex: 1, offsetRatio: 0.5, updatedAt: 2 },
     addedAt: 0,
@@ -101,10 +114,18 @@ function entry(title: string, kind: Kind): ShelfEntry {
 function markup(title: string, playing: boolean, kind: Kind = 'online'): string {
   panelShelf.set({ books: [entry(title, kind)], error: null, filter: 'all', keyword: '' })
   ttsPlayer.set({
-    active: true, bookKey: 'k1', sourceId: 's1', title,
-    chapterIndex: 1, paragraphCount: 4, paragraphIndex: 1,
-    paragraphText: '第二段正文。', playing,
-    engineId: 'builtin:baidu', mode: 'bytes', chapterNames: ['第一章', '第二章'],
+    active: true,
+    bookKey: 'k1',
+    sourceId: 's1',
+    title,
+    chapterIndex: 1,
+    paragraphCount: 4,
+    paragraphIndex: 1,
+    paragraphText: '第二段正文。',
+    playing,
+    engineId: 'builtin:baidu',
+    mode: 'bytes',
+    chapterNames: ['第一章', '第二章'],
   })
   // 书架渲染路径不读 window（对照 tts-layout：那里是迷你条渲染时读 innerWidth 才需要垫）
   return renderToStaticMarkup(
@@ -116,8 +137,9 @@ function markup(title: string, playing: boolean, kind: Kind = 'online'): string 
 }
 
 const pageHtml = (title: string, playing: boolean, kind: Kind = 'online'): string =>
-  '<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">'
-  + markup(title, playing, kind) + '</body></html>'
+  '<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">' +
+  markup(title, playing, kind) +
+  '</body></html>'
 
 /** 两盒是否叠到一处（1px 容差：边框与亚像素取整不算叠） */
 function overlap(a: Box, b: Box): boolean {
@@ -127,9 +149,13 @@ function overlap(a: Box, b: Box): boolean {
 describe.skipIf(!ENABLED)('浏览器几何：书架「正在听」徽标 vs 书名行与来源 chip', () => {
   let browser: Browser
 
-  beforeAll(async () => { browser = await launchBrowser() }, 90_000)
+  beforeAll(async () => {
+    browser = await launchBrowser()
+  }, 90_000)
   // 冷启动的 Chromium 收尾可超过缺省 10s 钩子时限：只延这一颗，判据不动
-  afterAll(async () => { await browser.close() }, 90_000)
+  afterAll(async () => {
+    await browser.close()
+  }, 90_000)
 
   async function measure(title: string, playing: boolean, width = 1280, kind: Kind = 'online'): Promise<Row[]> {
     const page = await (await browser.newContext({ viewport: { width, height: 800 } })).newPage()
@@ -142,7 +168,8 @@ describe.skipIf(!ENABLED)('浏览器几何：书架「正在听」徽标 vs 书�
   /** 取那一本有书名的卡（网格末位还有导入引导卡） */
   function book(rows: Row[]): Row {
     const row = rows.find((r) => r.text === LONG_TITLE)
-    if (row === undefined) throw new Error(`书架网格里没有「${LONG_TITLE}」这一张卡：${JSON.stringify(rows.map((r) => r.text))}`)
+    if (row === undefined)
+      throw new Error(`书架网格里没有「${LONG_TITLE}」这一张卡：${JSON.stringify(rows.map((r) => r.text))}`)
     return row
   }
 
@@ -167,7 +194,10 @@ describe.skipIf(!ENABLED)('浏览器几何：书架「正在听」徽标 vs 书�
     if (bareChip === null || taggedChip === null) throw new Error('在线书的封面底左没有来源 chip')
     expect(taggedChip.client, '来源 chip 可用宽度（挂徽标 vs 不挂）').toBeCloseTo(bareChip.client, 0)
     expect(taggedChip.scroll - taggedChip.client, '超长源名照样是省略号（全名走 title），不是溢出').toBeGreaterThan(0)
-    expect(tagged.cellScroll - tagged.cellClient, '卡片不横向溢出（撑破列宽就没有省略号而是滚动条）').toBeLessThanOrEqual(0.5)
+    expect(
+      tagged.cellScroll - tagged.cellClient,
+      '卡片不横向溢出（撑破列宽就没有省略号而是滚动条）',
+    ).toBeLessThanOrEqual(0.5)
   })
 
   it('徽标自己不许被挤：完整可见、待在卡内、不与书名行 / 进度行 / 任何角标叠', async () => {
@@ -203,8 +233,12 @@ describe.skipIf(!ENABLED)('浏览器几何：书架「正在听」徽标 vs 书�
 describe.skipIf(!ENABLED)('浏览器视觉：顶部 Tab 与书架深色模式勾选对比度', () => {
   let browser: Browser
 
-  beforeAll(async () => { browser = await launchBrowser() }, 90_000)
-  afterAll(async () => { await browser.close() }, 90_000)
+  beforeAll(async () => {
+    browser = await launchBrowser()
+  }, 90_000)
+  afterAll(async () => {
+    await browser.close()
+  }, 90_000)
   afterEach(() => {
     cleanup()
     resetPanelShelf()
@@ -235,8 +269,8 @@ describe.skipIf(!ENABLED)('浏览器视觉：顶部 Tab 与书架深色模式勾
     `
     const page = await (await browser.newContext({ viewport: { width: 1200, height: 860 } })).newPage()
     await page.setContent(
-      `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}body{${darkVars}}${NOVEL_CSS}</style></head>`
-      + `<body><div class="novel-root" data-novel-root data-novel-scope>${tabsMarkup}<div class="novel-main">${shelfMarkup}</div></div></body></html>`,
+      `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}body{${darkVars}}${NOVEL_CSS}</style></head>` +
+        `<body><div class="novel-root" data-novel-root data-novel-scope>${tabsMarkup}<div class="novel-main">${shelfMarkup}</div></div></body></html>`,
     )
     const res = await page.evaluate(() => {
       const check = document.querySelector('.novel-cell.on .novel-check')

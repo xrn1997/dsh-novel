@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { resetJobSurface, startSourceVerification, useJobPolling } from '../../../src/client/app/jobs.js'
+import { resetJobSurface, startSourceVerification, useJobPolling } from '../../../packages/client/src/app/jobs.js'
 import { pick } from '../../support/fixture.js'
 
 /**
@@ -21,7 +21,7 @@ describe('startSourceVerification：验证提交的编排单点', () => {
     const pushError = vi.fn()
     const ids = ['s1', 's2']
     const p = startSourceVerification(ids, { startBatchProbeJob, pushError, refresh })
-    ids.push('s3')                                   // 调用方数组事后变异不许进已提交载荷
+    ids.push('s3') // 调用方数组事后变异不许进已提交载荷
     await p
     expect(startBatchProbeJob).toHaveBeenCalledWith(['s1', 's2'])
     expect(refresh).toHaveBeenCalledTimes(1)
@@ -32,7 +32,9 @@ describe('startSourceVerification：验证提交的编排单点', () => {
     const refresh = vi.fn()
     const pushError = vi.fn()
     await startSourceVerification(['s1'], {
-      startBatchProbeJob: vi.fn(async () => { throw new Error('boom') }),
+      startBatchProbeJob: vi.fn(async () => {
+        throw new Error('boom')
+      }),
       pushError,
       refresh,
     })
@@ -45,11 +47,12 @@ describe('startSourceVerification：验证提交的编排单点', () => {
   it('refresh 缺省 = 生产口径 refreshJob：常驻轮询驱动立刻重拉一次（不等下一个 1s 拍）', async () => {
     const fetchJobStatus = vi.fn(async () => null)
     renderHook(() => useJobPolling({ fetchJobStatus }))
-    await waitFor(() => expect(fetchJobStatus).toHaveBeenCalledTimes(1))   // 挂载即拉
-    await startSourceVerification(['s1'], {                                 // 不传 refresh
+    await waitFor(() => expect(fetchJobStatus).toHaveBeenCalledTimes(1)) // 挂载即拉
+    await startSourceVerification(['s1'], {
+      // 不传 refresh
       startBatchProbeJob: vi.fn(async () => ({ jobId: 'p1' })),
       pushError: vi.fn(),
     })
-    await waitFor(() => expect(fetchJobStatus).toHaveBeenCalledTimes(2))   // 缺省 refreshJob → 立刻重拉
+    await waitFor(() => expect(fetchJobStatus).toHaveBeenCalledTimes(2)) // 缺省 refreshJob → 立刻重拉
   })
 })

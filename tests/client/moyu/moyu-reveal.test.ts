@@ -5,10 +5,12 @@ import {
   moyuRevealMemoryOf,
   moyuRevealSecondsOf,
   resetMoyuRevealForTests,
-} from '../../../src/client/moyu/reveal.js'
+} from '../../../packages/client/src/moyu/reveal.js'
 
 describe('摸鱼揭示台账', () => {
-  beforeEach(() => { resetMoyuRevealForTests() })
+  beforeEach(() => {
+    resetMoyuRevealForTests()
+  })
 
   it('记过的章就是已揭示：重进不再要求流一遍，耗时原样取回', () => {
     const memory = moyuRevealMemoryOf('book-a')

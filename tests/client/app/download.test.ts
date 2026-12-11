@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiClientError } from '../../../src/client/app/api.js'
-import { streamExport } from '../../../src/client/app/download.js'
+import { ApiClientError } from '../../../packages/client/src/app/api.js'
+import { streamExport } from '../../../packages/client/src/app/download.js'
 
 /**
  * 导出流的响应头口径：`x-novel-total-chapters` 是本仓服务端写的（`dispatch` 的
@@ -9,7 +9,10 @@ import { streamExport } from '../../../src/client/app/download.js'
  */
 
 function stubFetch(res: Response): void {
-  vi.stubGlobal('fetch', vi.fn(async () => res))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => res),
+  )
 }
 
 function streamOf(chunks: string[]): ReadableStream<Uint8Array> {
@@ -28,7 +31,9 @@ async function totalsFor(header: string | null): Promise<Array<string | null>> {
   stubFetch(new Response(streamOf(['ab', 'c']), init))
   const seen: Array<string | null> = []
   const blob = await streamExport({
-    sourceId: 's', bookKey: 'k', title: 't',
+    sourceId: 's',
+    bookKey: 'k',
+    title: 't',
     onProgress: (_bytes, total) => seen.push(total),
     signal: new AbortController().signal,
   })
@@ -37,7 +42,9 @@ async function totalsFor(header: string | null): Promise<Array<string | null>> {
 }
 
 describe('导出的 total 头解析', () => {
-  afterEach(() => { vi.unstubAllGlobals() })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
 
   it('纯数字头 → 逐包回调带上章数', async () => {
     expect(await totalsFor('7')).toEqual(['7', '7'])
@@ -55,11 +62,16 @@ describe('导出的 total 头解析', () => {
   })
 
   it('首包前失败 → JSON 错误信封翻成 ApiClientError（不落字节）', async () => {
-    stubFetch(new Response(JSON.stringify({ error: { code: 'NotFound', message: '没这本书' } }), {
-      status: 404, headers: { 'content-type': 'application/json' },
-    }))
+    stubFetch(
+      new Response(JSON.stringify({ error: { code: 'NotFound', message: '没这本书' } }), {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
     const p = streamExport({
-      sourceId: 's', bookKey: 'k', title: 't',
+      sourceId: 's',
+      bookKey: 'k',
+      title: 't',
       onProgress: () => undefined,
       signal: new AbortController().signal,
     })

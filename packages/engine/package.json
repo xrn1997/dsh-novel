@@ -1,0 +1,17 @@
+{
+  "name": "@dsh-novel/engine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dsh-novel/shared": "workspace:*",
+    "cheerio": "^1.0.0",
+    "domhandler": "^5.0.3",
+    "iconv-lite": "^0.7.3",
+    "opencc-js": "^1.4.2"
+  },
+  "exports": {
+    "./*.js": "./src/*.ts",
+    "./*": "./src/*.ts"
+  }
+}

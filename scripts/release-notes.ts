@@ -14,7 +14,7 @@
  *
  * 用法：node scripts/release-notes.ts [--root <仓根>] [--version <版本>] <输出文件>
  */
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -92,9 +92,10 @@ function changelogSection(markdown: string, version: string): Section | undefine
 
   const current = must(headings[index], `${version} 的标题`)
   const start = must(current.index, `${version} 标题起点`) + must(current[0], `${version} 标题原文`).length
-  const end = index + 1 < headings.length
-    ? must(must(headings[index + 1], '下一条标题').index, '下一条标题起点')
-    : normalized.length
+  const end =
+    index + 1 < headings.length
+      ? must(must(headings[index + 1], '下一条标题').index, '下一条标题起点')
+      : normalized.length
   const body = normalized.slice(start, end).trim()
   if (body.length === 0) {
     fail(`CHANGELOG.md 里 ${version} 的条目为空；先补写发布记录再发。`)
@@ -105,7 +106,7 @@ function changelogSection(markdown: string, version: string): Section | undefine
 
 /** 将 `package.json` 的 `repository` 字段规约为仓库 Web URL。 */
 function repoWebUrl(repository: PackageFacts['repository']): string {
-  const raw = typeof repository === 'string' ? repository : repository?.url ?? ''
+  const raw = typeof repository === 'string' ? repository : (repository?.url ?? '')
   return raw
     .trim()
     .replace(/^git\+/, '')
@@ -114,16 +115,18 @@ function repoWebUrl(repository: PackageFacts['repository']): string {
     .replace(/\/+$/, '')
 }
 
-/** 读取 `docs/adr/` 下的篇号 → 文件名映射；目录缺席时返回空表。 */
+/** 读取 ADR 篇号 → 相对仓根路径；现行篇优先，`docs/archive/adr/` 兜底。 */
 function adrFileMap(root: string): Map<string, string> {
   const map = new Map<string, string>()
-  try {
-    for (const name of readdirSync(join(root, 'docs', 'adr'))) {
-      const number = /^(\d{4})-.+\.md$/.exec(name)?.[1]
-      if (number !== undefined) map.set(number, name)
+  for (const dir of ['docs/archive/adr', 'docs/adr']) {
+    try {
+      for (const name of readdirSync(join(root, dir))) {
+        const number = /^(\d{4})-.+\.md$/.exec(name)?.[1]
+        if (number !== undefined) map.set(number, `${dir}/${name}`)
+      }
+    } catch {
+      // 目录缺席：另一处仍可读。
     }
-  } catch {
-    return map
   }
   return map
 }
@@ -137,12 +140,17 @@ function linkifyAdr(text: string, root: string, repoUrl: string): string {
     (whole: string, protectedSpan: string | undefined, num: string): string => {
       if (protectedSpan !== undefined) return whole
       const file = files.get(num)
-      return file === undefined ? whole : `[${whole}](${repoUrl}/blob/main/docs/adr/${file})`
+      return file === undefined ? whole : `[${whole}](${repoUrl}/blob/main/${file})`
     },
   )
 }
 
-function buildNotes({ pkg, version, section, root }: {
+function buildNotes({
+  pkg,
+  version,
+  section,
+  root,
+}: {
   pkg: PackageFacts
   version: string
   section: Section
@@ -214,7 +222,17 @@ function buildNotes({ pkg, version, section, root }: {
 }
 
 const options = parseArgs(process.argv.slice(2))
-const pkg = JSON.parse(readFileSync(join(options.root, 'package.json'), 'utf8')) as PackageFacts
+const pluginManifest = join(options.root, 'packages', 'plugin', 'package.json')
+const workspaceManifest = join(options.root, 'package.json')
+// 兼容两种仓形：workspace（packages/plugin 是发布包）与旧单包（根即发布包）。
+const pluginPkg = JSON.parse(
+  readFileSync(existsSync(pluginManifest) ? pluginManifest : workspaceManifest, 'utf8'),
+) as PackageFacts
+const workspacePkg = JSON.parse(readFileSync(workspaceManifest, 'utf8')) as PackageFacts
+const pkg: PackageFacts = {
+  ...pluginPkg,
+  ...(workspacePkg.scripts === undefined ? {} : { scripts: workspacePkg.scripts }),
+}
 const version = options.version ?? pkg.version
 if (!version) fail('package.json 缺 version，且未传 --version')
 const changelog = readFileSync(join(options.root, 'CHANGELOG.md'), 'utf8')
@@ -225,4 +243,6 @@ const notes = buildNotes({ pkg, version, section, root: options.root })
 const out = resolve(options.out)
 mkdirSync(dirname(out), { recursive: true })
 writeFileSync(out, notes, 'utf8')
-console.log(`Release 正文已写入 ${out}（${version}${section.previous ? `，上一版 ${section.previous}` : '，首个版本无 compare 段'}）`)
+console.log(
+  `Release 正文已写入 ${out}（${version}${section.previous ? `，上一版 ${section.previous}` : '，首个版本无 compare 段'}）`,
+)

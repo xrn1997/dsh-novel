@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { firstLineOf } from '../../src/shared/message.js'
+import { firstLineOf } from '@dsh-novel/shared/message.js'
 
 describe('firstLineOf', () => {
   it('单行原样返回；多行只取第一行（LF / CRLF 同口径）', () => {

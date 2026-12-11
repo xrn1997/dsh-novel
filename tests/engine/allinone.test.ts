@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { evalAllInOne } from '../../src/engine/allinone.js'
-import { engineValueToString, engineValueToStrings } from '../../src/engine/js-utils.js'
-import { RuleEvalError } from '../../src/engine/errors.js'
+import { evalAllInOne } from '@dsh-novel/engine/allinone.js'
+import { engineValueToString, engineValueToStrings } from '@dsh-novel/engine/js-utils.js'
+import { RuleEvalError } from '@dsh-novel/engine/errors.js'
 import { pick } from '../support/fixture.js'
 import { rowsOf } from './value.js'
 
@@ -12,19 +12,30 @@ const tocHtml = `<a href="/read/30394_20940996.html">第一章 初入江湖</a>
 
 describe('AllInOne 整页正则（二维产物不压平）', () => {
   it('二维捕获：条目×(group 0 + 组 1..n)，不压平', () => {
-    const v = evalAllInOne({ kind: 'allinone', pattern: 'href="(/read[^"]*html)">([^<]*)', flags: '' },
-      tocHtml, L, 'toc')
-    expect(v).toEqual({ kind: 'matches', rows: [
-      ['href="/read/30394_20940996.html">第一章 初入江湖', '/read/30394_20940996.html', '第一章 初入江湖'],
-      ['href="/read/30394_20940997.html">第二章 风云再起', '/read/30394_20940997.html', '第二章 风云再起'],
-    ] })
+    const v = evalAllInOne(
+      { kind: 'allinone', pattern: 'href="(/read[^"]*html)">([^<]*)', flags: '' },
+      tocHtml,
+      L,
+      'toc',
+    )
+    expect(v).toEqual({
+      kind: 'matches',
+      rows: [
+        ['href="/read/30394_20940996.html">第一章 初入江湖', '/read/30394_20940996.html', '第一章 初入江湖'],
+        ['href="/read/30394_20940997.html">第二章 风云再起', '/read/30394_20940997.html', '第二章 风云再起'],
+      ],
+    })
   })
 
   it('未参与的捕获组落空串（不是 undefined）——`$n` 绑定要拿到可拼接的串', () => {
     // 可选组 `(isvip)?` 第二行不参与：不参与时给空串是另一种口径，本仓 JS 求值给 undefined——
     // 行绑定统一收成空串，`$n` 拿到的才是可拼接的串。
-    const v = evalAllInOne({ kind: 'allinone', pattern: '(\\d+)" class="(isvip)?[^"]*name[^>]*>([^<]*)', flags: '' },
-      '7" class="isvip name">第一章< 8" class=" name">第二章<', L, 'toc')
+    const v = evalAllInOne(
+      { kind: 'allinone', pattern: '(\\d+)" class="(isvip)?[^"]*name[^>]*>([^<]*)', flags: '' },
+      '7" class="isvip name">第一章< 8" class=" name">第二章<',
+      L,
+      'toc',
+    )
     expect(rowsOf(v)).toEqual([
       ['7" class="isvip name">第一章', '7', 'isvip', '第一章'],
       ['8" class=" name">第二章', '8', '', '第二章'],
@@ -45,14 +56,21 @@ describe('AllInOne 整页正则（二维产物不压平）', () => {
 
   it('AllInOne 值走 js 宿主面：整段（group 0）排在每行最前——第三读侧的现状钉子', () => {
     // 行含 group 0 之后，沙箱的串化读侧会把整段一起序列化；服务面的条目取值走 rowParts 剥掉
-    // （`tests/services/reading/toc-allinone.test.ts` 钉着那一半）。两侧不同形是有意的：整段只供字段规则
+    // （`tests/server/services/reading/toc-allinone.test.ts` 钉着那一半）。两侧不同形是有意的：整段只供字段规则
     // 的 `$n` 绑定。**这条只钉本仓现状**——js 面该不该剥尚无定论，改它之前先核对 `getAll`
     // 返回值形状（口径住矩阵行 a-allinone-group-zero）。
-    const v = evalAllInOne({ kind: 'allinone', pattern: 'href="(/read[^"]*html)">([^<]*)', flags: '' }, tocHtml, L, 'toc')
-    expect(engineValueToString(v)).toBe([
-      'href="/read/30394_20940996.html">第一章 初入江湖\t/read/30394_20940996.html\t第一章 初入江湖',
-      'href="/read/30394_20940997.html">第二章 风云再起\t/read/30394_20940997.html\t第二章 风云再起',
-    ].join('\n'))
+    const v = evalAllInOne(
+      { kind: 'allinone', pattern: 'href="(/read[^"]*html)">([^<]*)', flags: '' },
+      tocHtml,
+      L,
+      'toc',
+    )
+    expect(engineValueToString(v)).toBe(
+      [
+        'href="/read/30394_20940996.html">第一章 初入江湖\t/read/30394_20940996.html\t第一章 初入江湖',
+        'href="/read/30394_20940997.html">第二章 风云再起\t/read/30394_20940997.html\t第二章 风云再起',
+      ].join('\n'),
+    )
     const lines = engineValueToStrings(v)
     expect(lines).toHaveLength(2)
     expect(pick(lines, 0).startsWith('href="'), '整段没排在最前——读侧形状变了，先回矩阵行改口径再动代码').toBe(true)
@@ -76,9 +94,14 @@ describe('AllInOne 整页正则（二维产物不压平）', () => {
   })
 
   it('多阶段 &&：非末段把该阶段 group(0) 顺序拼接后递归到下一段（末段每匹配一行）', () => {
-    const page = '<dt>正文卷</dt><dl><dd><a href ="/read/1.html">第一章</a></dd><dd><a href ="/read/2.html">第二章</a></dd></dl>'
+    const page =
+      '<dt>正文卷</dt><dl><dd><a href ="/read/1.html">第一章</a></dd><dd><a href ="/read/2.html">第二章</a></dd></dl>'
     const v = evalAllInOne(
-      { kind: 'allinone', pattern: '正文卷[\\s\\S]*?/dl&&href ="([^"]+)">([^<]+)', flags: '' }, page, L, 'toc')
+      { kind: 'allinone', pattern: '正文卷[\\s\\S]*?/dl&&href ="([^"]+)">([^<]+)', flags: '' },
+      page,
+      L,
+      'toc',
+    )
     expect(rowsOf(v)).toEqual([
       ['href ="/read/1.html">第一章', '/read/1.html', '第一章'],
       ['href ="/read/2.html">第二章', '/read/2.html', '第二章'],
@@ -88,10 +111,15 @@ describe('AllInOne 整页正则（二维产物不压平）', () => {
   it('多阶段 &&：非末段多匹配按文档序拼接后进下一段，末段行序与行数不变', () => {
     // 首段命中两处（两个「正文卷」区块）：`rows.map(r => r[0] ?? '').join('')` 的拼接序若反了，
     // 末段行序会倒；若漏掉其中一段，行数会少——这条钉住「多匹配拼接」而不是只有单匹配的既有用例。
-    const page = '<dt>正文卷</dt><dl><dd><a href ="/read/1.html">第一章</a></dd></dl>'
-      + '<dt>正文卷</dt><dl><dd><a href ="/read/2.html">第二章</a></dd></dl>'
+    const page =
+      '<dt>正文卷</dt><dl><dd><a href ="/read/1.html">第一章</a></dd></dl>' +
+      '<dt>正文卷</dt><dl><dd><a href ="/read/2.html">第二章</a></dd></dl>'
     const v = evalAllInOne(
-      { kind: 'allinone', pattern: '正文卷[\\s\\S]*?/dl&&href ="([^"]+)">([^<]+)', flags: '' }, page, L, 'toc')
+      { kind: 'allinone', pattern: '正文卷[\\s\\S]*?/dl&&href ="([^"]+)">([^<]+)', flags: '' },
+      page,
+      L,
+      'toc',
+    )
     expect(rowsOf(v)).toEqual([
       ['href ="/read/1.html">第一章', '/read/1.html', '第一章'],
       ['href ="/read/2.html">第二章', '/read/2.html', '第二章'],
@@ -109,7 +137,9 @@ describe('AllInOne 整页正则（二维产物不压平）', () => {
     const err = (() => {
       try {
         evalAllInOne({ kind: 'allinone', pattern: '&&', flags: '' }, tocHtml, L, 'toc')
-      } catch (e) { return e }
+      } catch (e) {
+        return e
+      }
       return null
     })()
     expect(err).toBeInstanceOf(RuleEvalError)
@@ -130,7 +160,9 @@ describe('AllInOne 死线（灾难回溯）', () => {
     const err = (() => {
       try {
         evalAllInOne({ kind: 'allinone', pattern: '^(?:a+)+$', flags: '' }, `${'a'.repeat(40)}b`, L, 'toc')
-      } catch (e) { return e }
+      } catch (e) {
+        return e
+      }
       return null
     })()
     expect(err).toBeInstanceOf(RuleEvalError)

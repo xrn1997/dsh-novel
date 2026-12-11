@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import * as semver from 'semver'
-import { NOVEL_GLYPH_PATH, NOVEL_GLYPH_VIEWBOX } from '../src/client/app/novel-glyph.js'
+import { NOVEL_GLYPH_PATH, NOVEL_GLYPH_VIEWBOX } from '../packages/client/src/app/novel-glyph.js'
 import { must } from './support/fixture.js'
 
 /**
@@ -48,8 +48,8 @@ function stringsAt(root: unknown, ...path: string[]): string[] {
 
 const jsonOf = (file: string): unknown => JSON.parse(readFileSync(file, 'utf8'))
 
-const pkg = jsonOf('package.json')
-const patch = readFileSync('cordis.patch.yml', 'utf8')
+const pkg = jsonOf('packages/plugin/package.json')
+const patch = readFileSync('packages/plugin/cordis.patch.yml', 'utf8')
 
 /** 宿主版本号 → 可比较元组 `[major, minor, patch, 预发布档, 预发布序号]`。
  *  预发布档：无预发布(2) > rc(1) > alpha(0)——DSH 已发过 alpha / rc 两档。
@@ -81,11 +81,11 @@ const cmpVer = (a: number[], b: number[]): number => {
 describe('包形态声明', () => {
   it('入口与 exports', () => {
     expect(at(pkg, 'main')).toBe('lib/index.js')
-    expect(at(pkg, 'types')).toBe('lib/types/index.d.ts')
-    expect(at(pkg, 'exports', './client', 'types')).toBe('./lib/types/client/index.d.ts')
+    expect(at(pkg, 'types')).toBe('lib/index.d.ts')
+    expect(at(pkg, 'exports', './client', 'types')).toBe('./lib/client.d.ts')
     expect(at(pkg, 'exports', './client', 'default')).toBe('./lib/client.js')
     expect(at(pkg, 'exports', '.', 'default')).toBe('./lib/index.js')
-    expect(at(pkg, 'exports', '.', 'types')).toBe('./lib/types/index.d.ts')
+    expect(at(pkg, 'exports', '.', 'types')).toBe('./lib/index.d.ts')
   })
   it('dsh 声明（嵌套形态，client-modules 与 plugin add 依赖它）', () => {
     expect(at(pkg, 'dsh', 'bundle', 'patch')).toBe('./cordis.patch.yml')
@@ -108,7 +108,7 @@ describe('包形态声明', () => {
     // 编译所依的 dsh-tools 号 = 宿主号（官方包同号下发）：它必须自己就在册，
     // 否则就是拿一版没声明过的类型面在编译
     const dev = textAt(pkg, 'devDependencies', '@deepseek-ai/dsh-tools')
-    expect(at(releases, dev)).toBe('compatible')   // 在册即声称实测过：每一版「真跑了什么」住把它加进册的那次提交正文，注释不抄那份读数
+    expect(at(releases, dev)).toBe('compatible') // 在册即声称实测过：每一版「真跑了什么」住把它加进册的那次提交正文，注释不抄那份读数
     // 只许出现已验过的状态词：多一个 'unknown' / 'incompatible' 就是把「没验过」写进兼容门面
     expect([...new Set(Object.values(recordAt(releases)))]).toEqual(['compatible'])
   })
@@ -137,13 +137,13 @@ describe('包形态声明', () => {
     expect(at(pkg, 'exports', './icon')).toBe('./icon.svg')
     expect(at(pkg, 'exports', './locale/*.json')).toBe('./locale/*.json')
     expect(stringsAt(pkg, 'files')).toEqual(expect.arrayContaining(['locale', 'icon.svg']))
-    const icon = readFileSync('icon.svg', 'utf8')
+    const icon = readFileSync('packages/plugin/icon.svg', 'utf8')
     expect(icon).toContain('<svg')
     // 宿主把解析后的主题写成根节点 color-scheme，SVG 内部据此切换深浅两档颜色
     expect(icon).toContain('prefers-color-scheme: dark')
     expect(Buffer.byteLength(icon)).toBeLessThanOrEqual(256 * 1024)
     for (const lang of ['zh', 'en']) {
-      const meta = recordAt(jsonOf(`locale/${lang}.json`), 'meta')
+      const meta = recordAt(jsonOf(`packages/plugin/locale/${lang}.json`), 'meta')
       expect(typeof meta.title).toBe('string')
       expect(textAt(meta, 'title').trim().length).toBeGreaterThan(0)
       expect(typeof meta.description).toBe('string')
@@ -157,37 +157,41 @@ describe('包形态声明', () => {
   it('详情页短文档：每语言 meta.detail 点名、随包发布、插图也在清单里', () => {
     const files = stringsAt(pkg, 'files')
     for (const lang of ['zh', 'en']) {
-      const detail = textAt(recordAt(jsonOf(`locale/${lang}.json`), 'meta'), 'detail')
+      const detail = textAt(recordAt(jsonOf(`packages/plugin/locale/${lang}.json`), 'meta'), 'detail')
       // 包根相对、`/` 分隔、不带盘符与空白；宿主还挡掉 `.` / `..` 段
-      expect(detail, `${lang} 的 meta.detail 不是包根相对、/ 分隔的 .md 路径`)
-        .toMatch(/^[^/\s:\\]+(?:\/[^/\s:\\]+)*\.md$/)
-      expect(detail.split('/').every((seg) => seg !== '.' && seg !== '..'),
-        `${lang} 的 meta.detail 含 . 或 .. 段`).toBe(true)
+      expect(detail, `${lang} 的 meta.detail 不是包根相对、/ 分隔的 .md 路径`).toMatch(
+        /^[^/\s:\\]+(?:\/[^/\s:\\]+)*\.md$/,
+      )
+      expect(
+        detail.split('/').every((seg) => seg !== '.' && seg !== '..'),
+        `${lang} 的 meta.detail 含 . 或 .. 段`,
+      ).toBe(true)
       // 宿主的插件文档规范只认住在子目录里的详情文档：根级文档的邻居图片不会随包发布。
       // 宿主那条发布校验只扫它自己的 packages/，所以这条判据由本门自持。
       expect(detail.split('/').length, `${lang} 的详情文档必须住在子目录`).toBeGreaterThan(1)
-      expect(existsSync(detail), `${lang} 的 meta.detail 指向不存在的文件`).toBe(true)
+      const detailPath = `packages/plugin/${detail}`
+      expect(existsSync(detailPath), `${lang} 的 meta.detail 指向不存在的文件`).toBe(true)
       expect(files, `${lang} 的详情文档不进发布清单，装好的包读不到`).toContain(detail)
 
-      const markdown = readFileSync(detail, 'utf8')
-      // 短文档只有插图行：散文的家是 README，这里抄一份就是第二份事实源（分层表见 docs/AGENTS.md）
-      expect(markdown.trim(), `${lang} 的详情文档只许写插图行，散文住 README`)
-        .toMatch(/^(?:!\[[^\]]*\]\([^)\s]+\)\s*)+$/)
-      const images = [...markdown.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)]
-        .map((match) => must(match[1], '插图目标'))
+      const markdown = readFileSync(detailPath, 'utf8')
+      // 短文档只有插图行：散文的家是 README，这里抄一份就是第二份事实源（分层表见 AGENTS.md）
+      expect(markdown.trim(), `${lang} 的详情文档只许写插图行，散文住 README`).toMatch(
+        /^(?:!\[[^\]]*\]\([^)\s]+\)\s*)+$/,
+      )
+      const images = [...markdown.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map((match) => must(match[1], '插图目标'))
       expect(images.length, `${lang} 的详情文档没有插图，详情页就只剩一段文字`).toBeGreaterThan(0)
       for (const image of images) {
         expect(image, `${lang} 的详情文档引了远程图片`).not.toMatch(/^(?:https?:|data:)/)
         const path = `${detail.slice(0, detail.lastIndexOf('/') + 1)}${image}`
         expect(files, `${lang} 的插图 ${path} 不进发布清单，详情页就是一张破图`).toContain(path)
-        expect(existsSync(path), `${lang} 的插图 ${path} 本地就没有`).toBe(true)
+        expect(existsSync(`packages/plugin/${path}`), `${lang} 的插图 ${path} 本地就没有`).toBe(true)
       }
     }
   })
   // 详情插图按**图片**读（宿主给响应挂 CSP sandbox，不解析内容），所以必须自包含：不引外部资源、
   // 不带脚本与事件处理器。形状钉 640×300：详情页给图片的位置就这么多，超尺寸只会被缩放。
   it('详情插图自包含、640×300、深浅两档各一套配色', () => {
-    for (const path of ['docs/preview.svg', 'docs/preview.zh.svg']) {
+    for (const path of ['packages/plugin/docs/preview.svg', 'packages/plugin/docs/preview.zh.svg']) {
       const svg = readFileSync(path, 'utf8')
       expect(svg).toContain('width="640"')
       expect(svg).toContain('height="300"')
@@ -199,13 +203,20 @@ describe('包形态声明', () => {
     }
   })
   it('图标字形与侧栏组件同一份 pathData（静态资源不能 import 单点，测试对齐）', () => {
-    const icon = readFileSync('icon.svg', 'utf8')
+    const icon = readFileSync('packages/plugin/icon.svg', 'utf8')
     expect(icon).toContain(`viewBox="${NOVEL_GLYPH_VIEWBOX}"`)
     expect(icon).toContain(`d="${NOVEL_GLYPH_PATH}"`)
   })
   it('peerDeps 覆盖宿主面：官方 @deepseek-ai/* 一律 peer，不进 dependencies', () => {
     expect(Object.keys(recordAt(pkg, 'peerDependencies'))).toEqual(
-      expect.arrayContaining(['@deepseek-ai/cordis', '@deepseek-ai/dsh-tools', '@deepseek-ai/schemastery', 'react', 'react-dom']))
+      expect.arrayContaining([
+        '@deepseek-ai/cordis',
+        '@deepseek-ai/dsh-tools',
+        '@deepseek-ai/schemastery',
+        'react',
+        'react-dom',
+      ]),
+    )
     // 官方包由宿主提供（收录规范：官方 @deepseek-ai/* 用 peerDependencies 声明）
     expect(Object.keys(recordAt(pkg, 'dependencies')).filter((name) => name.startsWith('@deepseek-ai/'))).toEqual([])
   })
@@ -225,15 +236,15 @@ describe('包形态声明', () => {
     // 字节游标拉 `read(fromByte)`）；更早的 0.1 宿主只有 hooks 上的消费式 `readOutput`，本插件按
     // 新契约接线，装进去任务过程行会静默丢失。区间与实测名单的事实源都在 `package.json`
     // （两层的关系见 `ADR-0020`），这里只钉区间语义：低于下限必须挡，实测名单最早的 rc 必须放行。
-    expect(asHost('0.1.5-rc.3')).toBe(false)      // 旧契约：hooks 上的 readOutput
-    expect(asHost('0.1.6-alpha.2')).toBe(false)   // 同上，仍未出现 output 拉源
-    expect(asHost('0.1.7-rc.1')).toBe(true)       // output 拉源从这一版开始
+    expect(asHost('0.1.5-rc.3')).toBe(false) // 旧契约：hooks 上的 readOutput
+    expect(asHost('0.1.6-alpha.2')).toBe(false) // 同上，仍未出现 output 拉源
+    expect(asHost('0.1.7-rc.1')).toBe(true) // output 拉源从这一版开始
   })
   it('cordis.patch.yml：单条 insert，name=包名', () => {
     expect(patch.trimStart().startsWith('- insert:')).toBe(true)
     expect(patch).toContain('id: dsh-novel')
     expect(patch).toContain("name: '@xrn1997/dsh-novel'")
-    expect(patch.match(/- insert:/g)).toHaveLength(1)   // 双挂载 = 整树 boot 失败（调研 §风险 5）
+    expect(patch.match(/- insert:/g)).toHaveLength(1) // 双挂载 = 整树 boot 失败（调研 §风险 5）
   })
 })
 
@@ -262,9 +273,9 @@ describe('依赖边界：宿主语音服务的类型只借不依赖', () => {
     // 下一个 import/export 关键字。
     const stmt = '(?:(?!\\b(?:import|export)\\b)[^;])*?'
     return new RegExp(
-      `\\b(?:import|export)\\s+(?!type\\b)${stmt}\\bfrom\\s*${spec}`
-      + `|\\bimport\\s*\\(\\s*${spec}`
-      + `|(?:^|[\\s;])import\\s+${spec}`,
+      `\\b(?:import|export)\\s+(?!type\\b)${stmt}\\bfrom\\s*${spec}` +
+        `|\\bimport\\s*\\(\\s*${spec}` +
+        `|(?:^|[\\s;])import\\s+${spec}`,
     )
   }
 
@@ -276,7 +287,7 @@ describe('依赖边界：宿主语音服务的类型只借不依赖', () => {
   it('`dsh-xiaomi-tts` 只以 type-only import/re-export 出现，且留在 devDependencies', () => {
     // 社区服务包只借类型：运行时 import 会让构建产物依赖一个没进 dependencies 的包。
     const valueImport = valueImportOf('dsh-xiaomi-tts')
-    const offenders = sourceFiles('src').filter((file) => valueImport.test(sourceOf(file)))
+    const offenders = sourceFiles('packages/server/src').filter((file) => valueImport.test(sourceOf(file)))
     expect(offenders, '以下源文件把 dsh-xiaomi-tts 当运行时依赖引入了').toEqual([])
     const deps = at(pkg, 'dependencies')
     expect(isRecord(deps) ? deps['dsh-xiaomi-tts'] : undefined).toBeUndefined()
@@ -299,12 +310,14 @@ describe('依赖边界：宿主语音服务的类型只借不依赖', () => {
     const dev = recordAt(pkg, 'devDependencies')
     // 防再漏：宿主契约家族（dsh-api-* / dsh-client-ui-*）的每一枚 devDep 都必须在册——
     // 上面这张手工名单漏一枚，那枚的同号断言与值 import 扫描就整枚失明。
-    const family = Object.keys(dev).filter((name) => /^@deepseek-ai\/dsh-(?:api|client)-/.test(name)).sort()
+    const family = Object.keys(dev)
+      .filter((name) => /^@deepseek-ai\/dsh-(?:api|client)-/.test(name))
+      .sort()
     expect([...hostTypePackages].sort(), '宿主契约家族新增 devDep 时要同步补进 hostTypePackages').toEqual(family)
     const dshTools = textAt(pkg, 'devDependencies', '@deepseek-ai/dsh-tools')
     for (const name of hostTypePackages) {
       const valueImport = valueImportOf(name)
-      const offenders = sourceFiles('src').filter((file) => valueImport.test(sourceOf(file)))
+      const offenders = sourceFiles('packages/server/src').filter((file) => valueImport.test(sourceOf(file)))
       expect(offenders, `以下源文件把 ${name} 当运行时依赖引入了`).toEqual([])
       expect(recordAt(pkg, 'dependencies')[name]).toBeUndefined()
       expect(typeof dev[name]).toBe('string')

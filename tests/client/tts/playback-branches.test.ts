@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { BytesBranch } from '../../../src/client/tts/playback-branches.js'
+import { BytesBranch } from '../../../packages/client/src/tts/playback-branches.js'
 import type {
-  BranchHost, BytesListenOutput, BytesSegment, OutputHandlers, PlaybackBranch,
-} from '../../../src/client/tts/output-contract.js'
-import type { TtsDegradedReceipt } from '../../../src/shared/wire.js'
+  BranchHost,
+  BytesListenOutput,
+  BytesSegment,
+  OutputHandlers,
+  PlaybackBranch,
+} from '../../../packages/client/src/tts/output-contract.js'
+import type { TtsDegradedReceipt } from '@dsh-novel/shared/wire.js'
 
 /**
  * 单片降级的客户端半径（不变量 7）：BytesBranch 拿到带 `degraded` 的回执时照常起播，
@@ -14,15 +18,33 @@ function output(): BytesListenOutput & { starts: BytesSegment[] } {
   const starts: BytesSegment[] = []
   return {
     starts,
-    start(seg) { starts.push(seg) },
-    pause() { /* 无介质 */ },
-    stop() { /* 无介质 */ },
-    release() { /* 无介质 */ },
-    setVolume() { /* 无介质 */ },
-    preload() { /* 无预载 */ },
-    dropPreload() { /* 无预载 */ },
-    holds() { return true },
-    invalidate() { /* 无槽 */ },
+    start(seg) {
+      starts.push(seg)
+    },
+    pause() {
+      /* 无介质 */
+    },
+    stop() {
+      /* 无介质 */
+    },
+    release() {
+      /* 无介质 */
+    },
+    setVolume() {
+      /* 无介质 */
+    },
+    preload() {
+      /* 无预载 */
+    },
+    dropPreload() {
+      /* 无预载 */
+    },
+    holds() {
+      return true
+    },
+    invalidate() {
+      /* 无槽 */
+    },
   }
 }
 
@@ -41,7 +63,11 @@ function peer(): PlaybackBranch {
     dropPreload: () => undefined,
     held: () => false,
     capabilities: {
-      segmentProgress: true, prefetch: false, receiptResume: false, selfHeal: false, voiceTable: 'engine',
+      segmentProgress: true,
+      prefetch: false,
+      receiptResume: false,
+      selfHeal: false,
+      voiceTable: 'engine',
     },
   }
 }
@@ -54,8 +80,12 @@ describe('BytesBranch：degraded 回执正常出声 + 黄标，不是失败', ()
     let failed = 0
     const handlers: OutputHandlers = {
       done: () => undefined,
-      fail: () => { failed += 1 },
-      degraded: (d) => { degraded.push(d) },
+      fail: () => {
+        failed += 1
+      },
+      degraded: (d) => {
+        degraded.push(d)
+      },
     }
     const host: BranchHost = {
       receipt: async () => ({
@@ -65,7 +95,11 @@ describe('BytesBranch：degraded 回执正常出声 + 黄标，不是失败', ()
       }),
       voice: () => ({ voice: 'character', rate: 1, volume: 0.6 }),
     }
-    const outcome = await branch.start({ index: 0, text: '“别走。”', signal: new AbortController().signal }, handlers, host)
+    const outcome = await branch.start(
+      { index: 0, text: '“别走。”', signal: new AbortController().signal },
+      handlers,
+      host,
+    )
     expect(outcome).toBe('started')
     expect(degraded).toEqual([{ reason: 'HTTP 400: invalid voice', fellBackToNarrator: true, usedVoice: 'narrator' }])
     expect(bytes.starts, '降级不是失败，字节仍交给介质').toEqual([
@@ -80,7 +114,13 @@ describe('BytesBranch：degraded 回执正常出声 + 黄标，不是失败', ()
     let degradedCount = 0
     const outcome = await branch.start(
       { index: 0, text: '普通一段', signal: new AbortController().signal },
-      { done: () => undefined, fail: () => undefined, degraded: () => { degradedCount += 1 } },
+      {
+        done: () => undefined,
+        fail: () => undefined,
+        degraded: () => {
+          degradedCount += 1
+        },
+      },
       { receipt: async () => ({ key: 'k2', playbackRate: 1 }), voice: () => ({ voice: null, rate: 1, volume: 1 }) },
     )
     expect(outcome).toBe('started')

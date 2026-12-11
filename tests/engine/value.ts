@@ -12,7 +12,7 @@
 import type { Cheerio } from 'cheerio'
 import { isTag } from 'domhandler'
 import type { AnyNode, Element } from 'domhandler'
-import type { EngineValue } from '../../src/engine/types.js'
+import type { EngineValue } from '@dsh-novel/engine/types.js'
 
 function variant<K extends EngineValue['kind']>(v: EngineValue, kind: K): Extract<EngineValue, { kind: K }> {
   if (v.kind !== kind) throw new Error(`期望 ${kind}，实际 ${v.kind}`)

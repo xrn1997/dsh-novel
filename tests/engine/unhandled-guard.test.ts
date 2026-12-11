@@ -5,10 +5,10 @@ import {
   SANDBOX_REALM_MARK,
   acquireRejectionGuard,
   hostWantsFatalRejections,
-} from '../../src/engine/rejection-guard.js'
-import { JsSandboxError, RegexDeadlineError, RuleEvalError, UnsupportedRuleError } from '../../src/engine/errors.js'
-import * as sandbox from '../../src/engine/js-sandbox.js'
-import { runScript } from '../../src/engine/js-sandbox.js'
+} from '@dsh-novel/engine/rejection-guard.js'
+import { JsSandboxError, RegexDeadlineError, RuleEvalError, UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
+import * as sandbox from '@dsh-novel/engine/js-sandbox.js'
+import { runScript } from '@dsh-novel/engine/js-sandbox.js'
 import { pick } from '../support/fixture.js'
 import { withoutComments } from '../without-comments.js'
 
@@ -24,8 +24,7 @@ import { withoutComments } from '../without-comments.js'
 
 /** 沙箱 promise 的假体：只带 realm 标（识别判据就是它，见 `SANDBOX_REALM_MARK`）。
  *  真沙箱里的标由 BOOTSTRAP 打在 `Promise.prototype` 上，`Symbol.keyFor` 与源码字符串两条用例钉住没漂。 */
-const sandboxPromise = (mark: symbol): Promise<unknown> =>
-  ({ [mark]: true }) as unknown as Promise<unknown>
+const sandboxPromise = (mark: symbol): Promise<unknown> => ({ [mark]: true }) as unknown as Promise<unknown>
 
 const noopSink = (): { warn: () => void } => ({ warn: () => undefined })
 
@@ -48,9 +47,16 @@ describe('unhandledRejection guard 的注入 sink', () => {
     const error = vi.fn()
     const detach = acquireRejectionGuard({ warn, error })
     try {
-      process.emit('unhandledRejection', new RuleEvalError('炸了', {
-        facet: 'content', segmentIndex: 0, segmentRaw: 'x', hits: 0,
-      }), sandboxPromise(SANDBOX_REALM_MARK))
+      process.emit(
+        'unhandledRejection',
+        new RuleEvalError('炸了', {
+          facet: 'content',
+          segmentIndex: 0,
+          segmentRaw: 'x',
+          hits: 0,
+        }),
+        sandboxPromise(SANDBOX_REALM_MARK),
+      )
       expect(error).toHaveBeenCalledTimes(1)
       expect(String(pick(error.mock.calls, 0)[0]), '读数要说清是谁家的错').toContain('插件内部错误')
       expect(warn, '同一条不该两档都出声').not.toHaveBeenCalled()
@@ -63,9 +69,16 @@ describe('unhandledRejection guard 的注入 sink', () => {
     const warn = vi.fn()
     const detach = acquireRejectionGuard({ warn })
     try {
-      process.emit('unhandledRejection', new JsSandboxError('脚本炸了', {
-        facet: 'content', segmentIndex: 0, segmentRaw: '@js:1', script: '1',
-      }), sandboxPromise(SANDBOX_REALM_MARK))
+      process.emit(
+        'unhandledRejection',
+        new JsSandboxError('脚本炸了', {
+          facet: 'content',
+          segmentIndex: 0,
+          segmentRaw: '@js:1',
+          script: '1',
+        }),
+        sandboxPromise(SANDBOX_REALM_MARK),
+      )
       expect(warn).toHaveBeenCalledTimes(1)
     } finally {
       detach()
@@ -103,9 +116,15 @@ describe('unhandledRejection guard 的注入 sink', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const detach = acquireRejectionGuard()
     try {
-      process.emit('unhandledRejection', new UnsupportedRuleError('认不出这语法', {
-        facet: 'content', segmentIndex: 0, segmentRaw: '???',
-      }), sandboxPromise(SANDBOX_REALM_MARK))
+      process.emit(
+        'unhandledRejection',
+        new UnsupportedRuleError('认不出这语法', {
+          facet: 'content',
+          segmentIndex: 0,
+          segmentRaw: '???',
+        }),
+        sandboxPromise(SANDBOX_REALM_MARK),
+      )
       expect(errorSpy).toHaveBeenCalledTimes(1)
       expect(pick(errorSpy.mock.calls, 0)[0], '缺省 sink 自己缀前缀（注入方的前缀归那条腿）').toBe('[dsh-novel]')
       expect(String(pick(errorSpy.mock.calls, 0)[1])).toContain('插件内部错误')
@@ -186,7 +205,9 @@ describe('unhandledRejection guard 的来源识别与订阅生命周期', () => 
     const detach = acquireRejectionGuard({ warn: vi.fn() })
     expect(process.listenerCount('unhandledRejection'), '顶替时又挂了一条监听器').toBe(baseline + 1)
     detach()
-    expect(process.listenerCount('unhandledRejection'), '兜底残留把监听器留在进程里（插件卸载后还替宿主收场）').toBe(baseline)
+    expect(process.listenerCount('unhandledRejection'), '兜底残留把监听器留在进程里（插件卸载后还替宿主收场）').toBe(
+      baseline,
+    )
   })
 })
 
@@ -198,15 +219,19 @@ describe('宿主未处理 rejection 策略与致命语义恢复', () => {
     expect(hostWantsFatalRejections(['--unhandled-rejections=none'], undefined)).toBe(false)
     expect(hostWantsFatalRejections([], '--unhandled-rejections=warn')).toBe(false)
     expect(hostWantsFatalRejections([], '--inspect --unhandled-rejections=throw')).toBe(true)
-    expect(hostWantsFatalRejections(['--unhandled-rejections=warn'], '--unhandled-rejections=throw'),
-      'execArgv 优先于 NODE_OPTIONS（与 Node 的优先级一致）').toBe(false)
+    expect(
+      hostWantsFatalRejections(['--unhandled-rejections=warn'], '--unhandled-rejections=throw'),
+      'execArgv 优先于 NODE_OPTIONS（与 Node 的优先级一致）',
+    ).toBe(false)
     // Node 启动器同时收空格写法；只认等号会把宿主显式选的 warn/none 误判回致命。
     expect(hostWantsFatalRejections(['--unhandled-rejections', 'warn'], undefined), 'argv 空格写法').toBe(false)
     expect(hostWantsFatalRejections(['--unhandled-rejections', 'throw'], undefined)).toBe(true)
     expect(hostWantsFatalRejections([], '--unhandled-rejections warn'), 'NODE_OPTIONS 空格写法').toBe(false)
     expect(hostWantsFatalRejections([], '--unhandled-rejections="warn"'), 'NODE_OPTIONS 引号写法').toBe(false)
-    expect(hostWantsFatalRejections(['--unhandled-rejections=warn', '--unhandled-rejections=throw'], undefined),
-      '同一来源多次出现：后者覆盖前者（Node 同序）').toBe(true)
+    expect(
+      hostWantsFatalRejections(['--unhandled-rejections=warn', '--unhandled-rejections=throw'], undefined),
+      '同一来源多次出现：后者覆盖前者（Node 同序）',
+    ).toBe(true)
   })
 
   it('唯一监听者 + 缺省策略：原 reason 在 nextTick 抛出（恢复致命语义）', () => {
@@ -215,8 +240,10 @@ describe('宿主未处理 rejection 策略与致命语义恢复', () => {
     vi.stubEnv('NODE_OPTIONS', '')
     const listeners = vi.spyOn(process, 'listenerCount').mockReturnValue(1)
     // 同步执行回调：把「抛在下一轮」变成「抛在当场」，测试进程不必真死一次
-    const tick = vi.spyOn(process, 'nextTick')
-      .mockImplementation(((fn: () => void) => { fn(); return process }) as typeof process.nextTick)
+    const tick = vi.spyOn(process, 'nextTick').mockImplementation(((fn: () => void) => {
+      fn()
+      return process
+    }) as typeof process.nextTick)
     const detach = acquireRejectionGuard(noopSink())
     try {
       expect(
@@ -237,8 +264,10 @@ describe('宿主未处理 rejection 策略与致命语义恢复', () => {
     process.execArgv = ['--unhandled-rejections=warn']
     const listeners = vi.spyOn(process, 'listenerCount').mockReturnValue(1)
     // 同步执行的 nextTick：若防线误恢复致命语义，这一发 emit 会当场抛出来
-    const tick = vi.spyOn(process, 'nextTick')
-      .mockImplementation(((fn: () => void) => { fn(); return process }) as typeof process.nextTick)
+    const tick = vi.spyOn(process, 'nextTick').mockImplementation(((fn: () => void) => {
+      fn()
+      return process
+    }) as typeof process.nextTick)
     const error = vi.fn()
     const warn = vi.fn()
     const detach = acquireRejectionGuard({ warn, error })
@@ -261,9 +290,16 @@ describe('宿主未处理 rejection 策略与致命语义恢复', () => {
     const error = vi.fn()
     const detach = acquireRejectionGuard({ warn, error })
     try {
-      process.emit('unhandledRejection', new RuleEvalError('炸了', {
-        facet: 'content', segmentIndex: 0, segmentRaw: 'x', hits: 0,
-      }), Promise.resolve())
+      process.emit(
+        'unhandledRejection',
+        new RuleEvalError('炸了', {
+          facet: 'content',
+          segmentIndex: 0,
+          segmentRaw: 'x',
+          hits: 0,
+        }),
+        Promise.resolve(),
+      )
       expect(error).toHaveBeenCalledTimes(1)
       expect(String(pick(error.mock.calls, 0)[0])).toContain('插件内部错误')
       expect(warn).not.toHaveBeenCalled()
@@ -277,13 +313,25 @@ describe('宿主未处理 rejection 策略与致命语义恢复', () => {
 
 describe('守卫不再是沙箱的导出面（组合根直接 import 守卫 module）', () => {
   it('js-sandbox 不再导出任何守卫符号', () => {
-    for (const name of ['SANDBOX_REALM_MARK', 'GuardSink', 'hostWantsFatalRejections', 'restoreDefault', 'ensureUnhandledGuard', 'acquireRejectionGuard']) {
+    for (const name of [
+      'SANDBOX_REALM_MARK',
+      'GuardSink',
+      'hostWantsFatalRejections',
+      'restoreDefault',
+      'ensureUnhandledGuard',
+      'acquireRejectionGuard',
+    ]) {
       expect(Object.keys(sandbox), `js-sandbox 又长出了守卫导出 ${name}`).not.toContain(name)
     }
   })
 
   it('realm 标的 key 与 BOOTSTRAP 源码里那个串一致（模板串不能 import，只能靠这条钉）', () => {
-    const source = withoutComments(readFileSync(fileURLToPath(new URL('../../src/engine/js-sandbox.ts', import.meta.url)), 'utf8'))
+    const source = withoutComments(
+      readFileSync(
+        fileURLToPath(new URL('../../packages/engine/src/js-sandbox-bootstrap.ts', import.meta.url)),
+        'utf8',
+      ),
+    )
     const keys = [...source.matchAll(/Symbol\.for\('([^']+)'\)/g)].map((m) => pick(m, 1))
     expect(keys, 'BOOTSTRAP 里应当恰好一个 realm 标 key（多一个是第二份抄本）').toEqual(['dsh-novel.sandbox-realm'])
     expect(Symbol.keyFor(SANDBOX_REALM_MARK)).toBe(pick(keys, 0))
@@ -299,7 +347,8 @@ describe('真沙箱集成：守卫与求值入口的接线', () => {
       // 脚本正常返回 1，另起一条链在稍后 reject：这是「悬空」的真实形态（不是在返回值里递错）
       const out = await runScript({
         code: 'Promise.resolve().then(function () { throw new Error("悬空") }); 1',
-        loc: { segmentIndex: -1, segmentRaw: '(test)' }, facet: 'search',
+        loc: { segmentIndex: -1, segmentRaw: '(test)' },
+        facet: 'search',
       })
       expect(out.value).toMatchObject({ kind: 'value' })
       await new Promise((resolve) => setTimeout(resolve, 50))
@@ -315,7 +364,8 @@ describe('真沙箱集成：守卫与求值入口的接线', () => {
     const key = Symbol.keyFor(SANDBOX_REALM_MARK)
     const out = await runScript({
       code: `return String(Promise.prototype[Symbol.for(${JSON.stringify(key)})])`,
-      loc: { segmentIndex: -1, segmentRaw: '(test)' }, facet: 'search',
+      loc: { segmentIndex: -1, segmentRaw: '(test)' },
+      facet: 'search',
     })
     expect(out.value).toMatchObject({ kind: 'value', text: 'true' })
   })
@@ -324,9 +374,13 @@ describe('真沙箱集成：守卫与求值入口的接线', () => {
     const key = Symbol.keyFor(SANDBOX_REALM_MARK)
     const out = await runScript({
       code: `return String((async function () {})()[Symbol.for(${JSON.stringify(key)})])`,
-      loc: { segmentIndex: -1, segmentRaw: '(test)' }, facet: 'search',
+      loc: { segmentIndex: -1, segmentRaw: '(test)' },
+      facet: 'search',
     })
-    expect(out.value, 'async 函数用的是 intrinsic %Promise%，给构造器打标会漏掉它').toMatchObject({ kind: 'value', text: 'true' })
+    expect(out.value, 'async 函数用的是 intrinsic %Promise%，给构造器打标会漏掉它').toMatchObject({
+      kind: 'value',
+      text: 'true',
+    })
   })
 
   it('求值入口的兜底：离线直用时悬空 rejection 经 console 兜底出声，不炸进程', async () => {
@@ -334,11 +388,15 @@ describe('真沙箱集成：守卫与求值入口的接线', () => {
     try {
       await runScript({
         code: 'Promise.resolve().then(function () { throw new Error("离线悬空") }); 1',
-        loc: { segmentIndex: -1, segmentRaw: '(test)' }, facet: 'search',
+        loc: { segmentIndex: -1, segmentRaw: '(test)' },
+        facet: 'search',
       })
       await new Promise((resolve) => setTimeout(resolve, 50))
       const lines = warnSpy.mock.calls.map((call) => call.map(String).join(' '))
-      expect(lines.some((line) => line.includes('沙箱脚本产生')), '求值入口没挂兜底（悬空 rejection 会落到宿主）').toBe(true)
+      expect(
+        lines.some((line) => line.includes('沙箱脚本产生')),
+        '求值入口没挂兜底（悬空 rejection 会落到宿主）',
+      ).toBe(true)
     } finally {
       warnSpy.mockRestore()
       // 兜底那份订阅没有释放点（求值入口每次 acquire 一份）：真 sink 出场顶替它，再释放回基线

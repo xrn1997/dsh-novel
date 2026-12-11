@@ -2,24 +2,34 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement } from 'react'
-import { ROUTES } from '../../../src/shared/wire.js'
+import { ROUTES } from '@dsh-novel/shared/wire.js'
 import type {
-  ChapterContent, ChapterEntry, ContentNode, RouteTarget, ShelfEntry, WriteMethod,
-} from '../../../src/shared/wire.js'
-import { apiGet, apiSend } from '../../../src/client/app/api.js'
-import { resetPanelShelf } from '../../../src/client/shelf/panel-shelf.js'
-import { DEFAULT_PREFS, prefsStore } from '../../../src/client/app/store.js'
-import { paperLiveInk } from '../../../src/client/app/util.js'
+  ChapterContent,
+  ChapterEntry,
+  ContentNode,
+  RouteTarget,
+  ShelfEntry,
+  WriteMethod,
+} from '@dsh-novel/shared/wire.js'
+import { apiGet, apiSend } from '../../../packages/client/src/app/api.js'
+import { resetPanelShelf } from '../../../packages/client/src/shelf/panel-shelf.js'
+import { DEFAULT_PREFS, prefsStore } from '../../../packages/client/src/app/store.js'
+import { paperLiveInk } from '../../../packages/client/src/app/util.js'
 import {
   TTS_MAX_CONSECUTIVE_FAILURES,
-  jumpToChapter, resetTtsPlayerForTests, seekParagraph, startListening, ttsPlayer, ttsProgress,
-} from '../../../src/client/tts/player.js'
-import { listenParagraphElement, paragraphSlotOf } from '../../../src/client/reader/reader-paragraph.js'
-import { TtsBar } from '../../../src/client/tts/TtsBar.js'
-import { TtsMiniBar } from '../../../src/client/tts/TtsMiniBar.js'
-import { clampSelectOptionLabel, SELECT_OPTION_MAX_UNITS } from '../../../src/client/tts/TtsSettings.js'
-import { NOVEL_CSS } from '../../../src/client/styles.js'
-import { ReaderView } from '../../../src/client/reader/views/ReaderView.js'
+  jumpToChapter,
+  resetTtsPlayerForTests,
+  seekParagraph,
+  startListening,
+  ttsPlayer,
+  ttsProgress,
+} from '../../../packages/client/src/tts/player.js'
+import { listenParagraphElement, paragraphSlotOf } from '../../../packages/client/src/reader/reader-paragraph.js'
+import { TtsBar } from '../../../packages/client/src/tts/TtsBar.js'
+import { TtsMiniBar } from '../../../packages/client/src/tts/TtsMiniBar.js'
+import { clampSelectOptionLabel, SELECT_OPTION_MAX_UNITS } from '../../../packages/client/src/tts/TtsSettings.js'
+import { NOVEL_CSS } from '../../../packages/client/src/styles.js'
+import { ReaderView } from '../../../packages/client/src/reader/views/ReaderView.js'
 import { makeReaderDeps } from '../fake-deps.js'
 import type { FakeReaderDeps } from '../fake-deps.js'
 import { readerRouteGet, readerRouteGetMock } from '../reader/reader-fakes.js'
@@ -34,7 +44,7 @@ import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from './tts-
  * ③ 跟读高亮按段号命中正文块（文字章与图文章同一条判据），高亮只标记、不写位置；视口跟随另测；
  * ④ 起播章选择与「定位到正在念的段」接得上，定位重新接上跟随；自动跟随 / 让位有独立用例。
  */
-vi.mock('../../../src/client/app/api.js', () => ({
+vi.mock('../../../packages/client/src/app/api.js', () => ({
   apiGet: vi.fn(),
   apiSend: vi.fn(),
   apiUpload: vi.fn(),
@@ -84,27 +94,42 @@ function renderReader(deps: FakeReaderDeps): ReturnType<typeof render> {
 
 /** 写口里带 progress 的 body（高亮与 seek 都不许碰阅读进度） */
 function progressBodies(): Record<string, unknown>[] {
-  return vi.mocked(apiSend).mock.calls
-    .filter(([target]) => target.path.startsWith('shelf/'))
+  return vi
+    .mocked(apiSend)
+    .mock.calls.filter(([target]) => target.path.startsWith('shelf/'))
     .map(([, body]) => (body ?? {}) as Record<string, unknown>)
     .filter((body) => 'progress' in body)
 }
 
 function synthTexts(): string[] {
-  return vi.mocked(apiSend).mock.calls
-    .filter(([target]) => target.path === ROUTES.ttsSynthesize.path)
+  return vi
+    .mocked(apiSend)
+    .mock.calls.filter(([target]) => target.path === ROUTES.ttsSynthesize.path)
     .map(([, body]) => ((body ?? {}) as { text?: string }).text ?? '')
 }
 
 const paragraph = (id: string, text: string): ContentNode => ({
-  kind: 'element', id, tag: 'p', children: [{ kind: 'text', text }],
-  rowSpan: null, colSpan: null, start: null, value: null,
+  kind: 'element',
+  id,
+  tag: 'p',
+  children: [{ kind: 'text', text }],
+  rowSpan: null,
+  colSpan: null,
+  start: null,
+  value: null,
 })
 
 /** 几何用例自给的盒读数：jsdom 不做布局，滚动容器的可视高与目标段的位置都得自己造。 */
 function rect(top: number, height: number): DOMRect {
   return {
-    top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top,
+    top,
+    bottom: top + height,
+    height,
+    left: 0,
+    right: 0,
+    width: 0,
+    x: 0,
+    y: top,
     toJSON: () => ({}),
   }
 }
@@ -123,13 +148,15 @@ beforeEach(() => {
   ]
   richChapters = new Map()
   shelf = []
-  vi.mocked(apiGet).mockImplementation(readerRouteGet({
-    chapters: chapterEntries,
-    chapter: contentOf,
-    ttsSources: () => ({ sources: [], hostSpeech: { state: 'absent' } }),
-    shelf: () => shelf,
-    strict: true,
-  }))
+  vi.mocked(apiGet).mockImplementation(
+    readerRouteGet({
+      chapters: chapterEntries,
+      chapter: contentOf,
+      ttsSources: () => ({ sources: [], hostSpeech: { state: 'absent' } }),
+      shelf: () => shelf,
+      strict: true,
+    }),
+  )
   vi.mocked(apiSend).mockImplementation(async (target: RouteTarget<WriteMethod>, body?: unknown) => {
     if (target.path === ROUTES.ttsSynthesize.path) {
       const text = ((body ?? {}) as { text?: string }).text ?? ''
@@ -161,7 +188,11 @@ describe('段号命中判据（高亮与定位共用）', () => {
 
   it('DOM 落点按 data-pidx 找块：量不到返回 null（调用方不动滚动）', () => {
     const block = document.createElement('div')
-    for (const [pidx, text] of [['0', '甲'], ['2', '乙'], ['5', '丙']] as const) {
+    for (const [pidx, text] of [
+      ['0', '甲'],
+      ['2', '乙'],
+      ['5', '丙'],
+    ] as const) {
       const p = document.createElement('p')
       p.setAttribute('data-pidx', pidx)
       p.textContent = text
@@ -175,7 +206,11 @@ describe('段号命中判据（高亮与定位共用）', () => {
 
   it('坏 data-pidx 不参与命中：非整数只当这块没有起点，不许落到它上面', () => {
     const block = document.createElement('div')
-    for (const [pidx, text] of [['0', '甲'], ['坏值', '蚀'], ['5', '丙']] as const) {
+    for (const [pidx, text] of [
+      ['0', '甲'],
+      ['坏值', '蚀'],
+      ['5', '丙'],
+    ] as const) {
       const p = document.createElement('p')
       p.setAttribute('data-pidx', pidx)
       p.textContent = text
@@ -192,7 +227,9 @@ describe('播放层 seek：章内段滑杆', () => {
     await act(async () => {
       await startListening({ sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 0, paragraphIndex: 0 })
     })
-    await act(async () => { seekParagraph(2) })
+    await act(async () => {
+      seekParagraph(2)
+    })
     expect(ttsPlayer.get()).toMatchObject({ chapterIndex: 0, paragraphIndex: 2, paragraphText: '第三段。' })
     expect(synthTexts()).toContain('第三段。')
     expect(progressBodies()).toEqual([])
@@ -205,45 +242,69 @@ describe('播放层 seek：章内段滑杆', () => {
       await startListening({ sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 0, paragraphIndex: 0 })
     })
     const before = synthTexts().length
-    await act(async () => { seekParagraph(0) })
+    await act(async () => {
+      seekParagraph(0)
+    })
     expect(synthTexts().length).toBe(before)
-    await act(async () => { seekParagraph(99) })
+    await act(async () => {
+      seekParagraph(99)
+    })
     expect(ttsPlayer.get().paragraphIndex).toBe(2)
 
     // 章正文在途（真窗口：把第二章正文的读取悬住）：段域还是上一章的读数，落点不接
     const realGet = vi.mocked(apiGet).getMockImplementation()
     if (realGet === undefined) throw new Error('apiGet 缺实现')
-    let releaseChapter = (): void => { throw new Error('章正文闸未就绪') }
-    const chapterGate = new Promise<void>((resolve) => { releaseChapter = resolve })
+    let releaseChapter = (): void => {
+      throw new Error('章正文闸未就绪')
+    }
+    const chapterGate = new Promise<void>((resolve) => {
+      releaseChapter = resolve
+    })
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path.startsWith('chapter') && indexOf(path) === 1) await chapterGate
       return realGet(path)
     })
     const jumping = jumpToChapter(1)
-    await act(async () => { await Promise.resolve() })
+    await act(async () => {
+      await Promise.resolve()
+    })
     expect(ttsPlayer.get().loading, '章正文在途').toBe(true)
-    await act(async () => { seekParagraph(0) })
+    await act(async () => {
+      seekParagraph(0)
+    })
     expect(ttsPlayer.get().paragraphIndex, '章正文在途不接滑杆落点').toBe(2)
     releaseChapter()
-    await act(async () => { await jumping })
+    await act(async () => {
+      await jumping
+    })
     expect(ttsPlayer.get().chapterIndex).toBe(1)
 
     // 本段合成在途（loading=true，且不是章正文在途）：照跳——playSeq 会作废在途那一发。
     // 落点取预取窗外的段，合成请求才真的悬在闸上而不是命中回执。
     const realSend = vi.mocked(apiSend).getMockImplementation()
     if (realSend === undefined) throw new Error('apiSend 缺实现')
-    let releaseSynth = (): void => { throw new Error('合成闸未就绪') }
-    const synthGate = new Promise<void>((resolve) => { releaseSynth = resolve })
+    let releaseSynth = (): void => {
+      throw new Error('合成闸未就绪')
+    }
+    const synthGate = new Promise<void>((resolve) => {
+      releaseSynth = resolve
+    })
     vi.mocked(apiSend).mockImplementation(async (target, body) => {
       if (target.path === ROUTES.ttsSynthesize.path) await synthGate
       return realSend(target, body)
     })
-    await act(async () => { seekParagraph(11) })
+    await act(async () => {
+      seekParagraph(11)
+    })
     expect(ttsPlayer.get().loading, '本段合成在途').toBe(true)
-    await act(async () => { seekParagraph(0) })
+    await act(async () => {
+      seekParagraph(0)
+    })
     expect(ttsPlayer.get().paragraphIndex, '本段合成在途照跳').toBe(0)
     releaseSynth()
-    await act(async () => { await Promise.resolve() })
+    await act(async () => {
+      await Promise.resolve()
+    })
     vi.mocked(apiGet).mockImplementation(realGet)
     vi.mocked(apiSend).mockImplementation(realSend)
   })
@@ -273,16 +334,26 @@ describe('播放层 seek：章内段滑杆', () => {
       await startListening({ sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 0, paragraphIndex: 0 })
     })
     const active = must(FakeAudio.instances[0], '活槽')
-    act(() => { active.duration = 10; active.currentTime = 6; active.ontimeupdate?.() })
+    act(() => {
+      active.duration = 10
+      active.currentTime = 6
+      active.ontimeupdate?.()
+    })
     expect(ttsProgress.get().position).toBe(6)
-    await act(async () => { seekParagraph(1) })
+    await act(async () => {
+      seekParagraph(1)
+    })
     expect(ttsProgress.get()).toEqual({ position: 0, duration: 0 })
 
     vi.stubGlobal('speechSynthesis', directSpeech())
     vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance)
     await act(async () => {
       await startListening({
-        sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 0, paragraphIndex: 0,
+        sourceId: 's1',
+        bookKey: 'k1',
+        title: '书一',
+        chapterIndex: 0,
+        paragraphIndex: 0,
         engineId: 'browser:local',
       })
     })
@@ -295,11 +366,17 @@ describe('播放层 seek：章内段滑杆', () => {
       await startListening({ sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 0, paragraphIndex: 1 })
     })
     expect(ttsPlayer.get().chapterNames).toEqual(['第一章', '第二章', '第三章'])
-    await act(async () => { void jumpToChapter(2) })
+    await act(async () => {
+      void jumpToChapter(2)
+    })
     expect(ttsPlayer.get()).toMatchObject({ chapterIndex: 2, paragraphIndex: 0, paragraphText: '第三章第一段。' })
-    await act(async () => { void jumpToChapter(2) })
+    await act(async () => {
+      void jumpToChapter(2)
+    })
     expect(ttsPlayer.get().paragraphIndex).toBe(0)
-    await act(async () => { void jumpToChapter(0) })
+    await act(async () => {
+      void jumpToChapter(0)
+    })
     expect(ttsPlayer.get()).toMatchObject({ chapterIndex: 0, paragraphIndex: 0 })
     expect(progressBodies()).toEqual([])
   })
@@ -319,7 +396,9 @@ describe('从本段听：选区落点归阅读器一处（监听不按已载章�
     fireEvent.mouseUp(p)
 
     const button = await screen.findByRole('button', { name: '从本段听' })
-    await act(async () => { fireEvent.click(button) })
+    await act(async () => {
+      fireEvent.click(button)
+    })
     await waitFor(() => expect(ttsPlayer.get().active).toBe(true))
     expect(ttsPlayer.get()).toMatchObject({ bookKey: 'k1', chapterIndex: 0, paragraphIndex: 1 })
     expect(screen.queryByRole('button', { name: '从本段听' }), '起播后浮钮收起').toBeNull()
@@ -336,12 +415,17 @@ describe('听书条与迷你条的进度面', () => {
     })
     const chapterSlider = screen.getByLabelText('章内进度')
     expect(chapterSlider.getAttribute('max')).toBe('2')
-    await act(async () => { fireEvent.change(chapterSlider, { target: { value: '2' } }) })
+    await act(async () => {
+      fireEvent.change(chapterSlider, { target: { value: '2' } })
+    })
     expect(ttsPlayer.get().paragraphIndex).toBe(2)
 
     // 字节型计时到场也不摆第二条进度（ADR-0075）：条上只有章内这一条
     const active = must(FakeAudio.instances[0], '活槽')
-    act(() => { active.duration = 20; active.onloadedmetadata?.() })
+    act(() => {
+      active.duration = 20
+      active.onloadedmetadata?.()
+    })
     expect(screen.queryByLabelText('本段进度')).toBeNull()
     // 正向读数：条上 range 只有章内这一条——段内时间滑杆若回来，条数会变 2，这条当场红
     expect(container.querySelectorAll('.novel-tts-bar input[type="range"]'), '条上只剩章内一条滑杆').toHaveLength(1)
@@ -356,9 +440,14 @@ describe('听书条与迷你条的进度面', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
     const select = screen.getByLabelText('起播章')
-    expect([...select.querySelectorAll('option')].map((o) => o.textContent))
-      .toEqual(['第 1 章 第一章', '第 2 章 第二章', '第 3 章 第三章'])
-    await act(async () => { fireEvent.change(select, { target: { value: '1' } }) })
+    expect([...select.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
+      '第 1 章 第一章',
+      '第 2 章 第二章',
+      '第 3 章 第三章',
+    ])
+    await act(async () => {
+      fireEvent.change(select, { target: { value: '1' } })
+    })
     expect(ttsPlayer.get()).toMatchObject({ chapterIndex: 1, paragraphIndex: 0 })
   })
 
@@ -378,7 +467,9 @@ describe('听书条与迷你条的进度面', () => {
     const truncated = options[1]?.textContent ?? ''
     expect(truncated.endsWith('…')).toBe(true)
     expect(truncated.length).toBeLessThan(dirtyLong.length)
-    expect(options[1]?.getAttribute('title')).toBe('第 2 章 超级无敌非常非常长 的小说章节标题包含很多副标题说明内容以及额外描述文字')
+    expect(options[1]?.getAttribute('title')).toBe(
+      '第 2 章 超级无敌非常非常长 的小说章节标题包含很多副标题说明内容以及额外描述文字',
+    )
     expect(select.getAttribute('title')).toBe(options[1]?.getAttribute('title'))
     expect(clampSelectOptionLabel('😀'.repeat(20), SELECT_OPTION_MAX_UNITS).endsWith('…')).toBe(true)
     expect(clampSelectOptionLabel('   普通   标题  ')).toBe('普通 标题')
@@ -394,21 +485,32 @@ describe('听书条与迷你条的进度面', () => {
     expect(screen.queryByLabelText('本段进度')).toBeNull()
     const chapterSlider = screen.getByLabelText('章内进度')
     expect(chapterSlider.getAttribute('max'), '连续刻度整条 = 本章').toBe('3')
-    await act(async () => { fireEvent.change(chapterSlider, { target: { value: '2.4' } }) })
+    await act(async () => {
+      fireEvent.change(chapterSlider, { target: { value: '2.4' } })
+    })
     expect(ttsPlayer.get().paragraphIndex, '落点 floor 到所在段').toBe(2)
-    await act(async () => { fireEvent.keyDown(chapterSlider, { key: 'ArrowLeft' }) })
+    await act(async () => {
+      fireEvent.keyDown(chapterSlider, { key: 'ArrowLeft' })
+    })
     expect(ttsPlayer.get().paragraphIndex, '方向键按段走').toBe(1)
 
     // 字节型计时到场也不在浮窗上摆段内滑杆（浮窗与条同口径，ADR-0074 / ADR-0075）
     const active = must(FakeAudio.instances[0], '活槽')
-    act(() => { active.duration = 8; active.onloadedmetadata?.() })
+    act(() => {
+      active.duration = 8
+      active.onloadedmetadata?.()
+    })
     expect(screen.queryByLabelText('本段进度')).toBeNull()
 
     vi.stubGlobal('speechSynthesis', directSpeech())
     vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance)
     await act(async () => {
       await startListening({
-        sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 0, paragraphIndex: 0,
+        sourceId: 's1',
+        bookKey: 'k1',
+        title: '书一',
+        chapterIndex: 0,
+        paragraphIndex: 0,
         engineId: 'browser:local',
       })
     })
@@ -419,21 +521,36 @@ describe('听书条与迷你条的进度面', () => {
 
   it('章内滑杆受控值夹在 max=count-1：末段念到段尾也不把越界值写进控件', () => {
     // 末段 + 段内比例 1 → 连续 value = count（就是那一下越界）
-    act(() => { ttsProgress.set({ position: 12, duration: 12 }) })
+    act(() => {
+      ttsProgress.set({ position: 12, duration: 12 })
+    })
     act(() => {
       ttsPlayer.set({
         ...ttsPlayer.get(),
-        active: true, bookKey: 'k1', sourceId: 's1', title: '书一',
-        chapterIndex: 0, chapterNames: ['第一章', '第二章', '第三章'], paragraphCount: 3, paragraphIndex: 2,
-        paragraphText: '第三段。', playing: true, mode: 'bytes',
+        active: true,
+        bookKey: 'k1',
+        sourceId: 's1',
+        title: '书一',
+        chapterIndex: 0,
+        chapterNames: ['第一章', '第二章', '第三章'],
+        paragraphCount: 3,
+        paragraphIndex: 2,
+        paragraphText: '第三段。',
+        playing: true,
+        mode: 'bytes',
       })
     })
     // 监听受控写入：原生 range 会把越界值静默夹到 max，但写进去的那一个才是受控值与读屏读数
     const valueSpy = vi.spyOn(HTMLInputElement.prototype, 'value', 'set')
     try {
-      render(createElement(TtsBar, {
-        darkController: false, apiGet: async () => [] as never, pushError: () => {}, onLocate: () => {},
-      }))
+      render(
+        createElement(TtsBar, {
+          darkController: false,
+          apiGet: async () => [] as never,
+          pushError: () => {},
+          onLocate: () => {},
+        }),
+      )
       const slider = must(screen.getByLabelText<HTMLInputElement>('章内进度'), '章内滑杆')
       expect(slider.getAttribute('max')).toBe('2')
       const assigned = valueSpy.mock.calls.map(([value]) => value)
@@ -442,23 +559,38 @@ describe('听书条与迷你条的进度面', () => {
     } finally {
       valueSpy.mockRestore()
     }
-    act(() => { ttsProgress.set({ position: 0, duration: 0 }) })
+    act(() => {
+      ttsProgress.set({ position: 0, duration: 0 })
+    })
   })
 
   it('连续失败到阈值且暂停：条上给一行 role=status 读数，真开口后消失', () => {
     act(() => {
       ttsPlayer.set({
         ...ttsPlayer.get(),
-        active: true, bookKey: 'k1', sourceId: 's1', title: '书一',
-        chapterIndex: 0, chapterNames: ['第一章', '第二章', '第三章'], paragraphCount: 3, paragraphIndex: 1,
-        paragraphText: '第二段。', playing: false, mode: 'bytes',
+        active: true,
+        bookKey: 'k1',
+        sourceId: 's1',
+        title: '书一',
+        chapterIndex: 0,
+        chapterNames: ['第一章', '第二章', '第三章'],
+        paragraphCount: 3,
+        paragraphIndex: 1,
+        paragraphText: '第二段。',
+        playing: false,
+        mode: 'bytes',
         consecutiveFailures: TTS_MAX_CONSECUTIVE_FAILURES,
         halt: { reason: 'consecutive-failures', failures: TTS_MAX_CONSECUTIVE_FAILURES },
       })
     })
-    render(createElement(TtsBar, {
-      darkController: false, apiGet: async () => [] as never, pushError: () => {}, onLocate: () => {},
-    }))
+    render(
+      createElement(TtsBar, {
+        darkController: false,
+        apiGet: async () => [] as never,
+        pushError: () => {},
+        onLocate: () => {},
+      }),
+    )
     const status = screen.getByRole('status')
     expect(status.textContent).toContain('连续 5 段播放失败，已暂停')
     expect(status.textContent, '错误码翻人话，不裸露 TTS_*').not.toContain('TTS_')
@@ -470,7 +602,9 @@ describe('听书条与迷你条的进度面', () => {
     expect(screen.queryByRole('status')).toBeNull()
 
     // 真开口（计数清零 + 在放）后提示自然消失
-    act(() => { ttsPlayer.set({ ...ttsPlayer.get(), consecutiveFailures: 0, playing: true }) })
+    act(() => {
+      ttsPlayer.set({ ...ttsPlayer.get(), consecutiveFailures: 0, playing: true })
+    })
     expect(screen.queryByRole('status')).toBeNull()
   })
 })
@@ -485,10 +619,14 @@ describe('跟读高亮：只标记不写位置', () => {
     })
     const liveOf = (): Element | null => container.querySelector('.novel-tts-live')
     expect(liveOf()?.getAttribute('data-pidx')).toBe('0')
-    await act(async () => { seekParagraph(1) })
+    await act(async () => {
+      seekParagraph(1)
+    })
     expect(liveOf()?.getAttribute('data-pidx')).toBe('1')
     expect(container.querySelectorAll('.novel-tts-live')).toHaveLength(1)
-    await act(async () => { void jumpToChapter(1) })
+    await act(async () => {
+      void jumpToChapter(1)
+    })
     await waitFor(() => expect(container.querySelector('[data-chapter="1"]')).not.toBeNull())
     expect(liveOf()?.closest('[data-chapter="1"]')).not.toBeNull()
     expect(liveOf()?.getAttribute('data-pidx')).toBe('0')
@@ -507,7 +645,11 @@ describe('跟读高亮：只标记不写位置', () => {
     expect(live.classList.contains('novel-tts-live')).toBe(true)
     // 字节型计时到场也不长出第二条进度（ADR-0076：段内没有逐字时间戳，不画进度）
     const active = must(FakeAudio.instances[0], '活槽')
-    act(() => { active.duration = 10; active.currentTime = 5; active.ontimeupdate?.() })
+    act(() => {
+      active.duration = 10
+      active.currentTime = 5
+      active.ontimeupdate?.()
+    })
     // 正向读数：高亮段内没有子元素——段内进度线若回来必是子元素，这条当场红
     expect(live.querySelectorAll('*'), '命中段内不塞进度节点（ADR-0076）').toHaveLength(0)
 
@@ -516,13 +658,20 @@ describe('跟读高亮：只标记不写位置', () => {
     vi.stubGlobal('SpeechSynthesisUtterance', FakeUtterance)
     await act(async () => {
       await startListening({
-        sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 0, paragraphIndex: 0,
+        sourceId: 's1',
+        bookKey: 'k1',
+        title: '书一',
+        chapterIndex: 0,
+        paragraphIndex: 0,
         engineId: 'browser:local',
       })
     })
     // 真开口（而不是造句失败后被失败径自动跳过）：跳段会带着高亮离开本章，读数不再可归因
     expect(ttsPlayer.get(), '直出型应停在起播段且已开口').toMatchObject({
-      active: true, chapterIndex: 0, paragraphIndex: 0, playing: true,
+      active: true,
+      chapterIndex: 0,
+      paragraphIndex: 0,
+      playing: true,
     })
     expect(container.querySelector('.novel-tts-live')).not.toBeNull()
     const directLive = must(container.querySelector('.novel-tts-live'), '直出型命中段')
@@ -537,17 +686,47 @@ describe('跟读高亮：只标记不写位置', () => {
         paragraph('n1', '第一块。'),
         paragraph('n2', '第二块。'),
         {
-          kind: 'element', id: 't1', tag: 'table', children: [
+          kind: 'element',
+          id: 't1',
+          tag: 'table',
+          children: [
             {
-              kind: 'element', id: 'b1', tag: 'tbody', children: [
+              kind: 'element',
+              id: 'b1',
+              tag: 'tbody',
+              children: [
                 {
-                  kind: 'element', id: 'r1', tag: 'tr', children: [
-                    { kind: 'element', id: 'c1', tag: 'td', children: [{ kind: 'text', text: '表行。' }], rowSpan: null, colSpan: null, start: null, value: null },
-                  ], rowSpan: null, colSpan: null, start: null, value: null,
+                  kind: 'element',
+                  id: 'r1',
+                  tag: 'tr',
+                  children: [
+                    {
+                      kind: 'element',
+                      id: 'c1',
+                      tag: 'td',
+                      children: [{ kind: 'text', text: '表行。' }],
+                      rowSpan: null,
+                      colSpan: null,
+                      start: null,
+                      value: null,
+                    },
+                  ],
+                  rowSpan: null,
+                  colSpan: null,
+                  start: null,
+                  value: null,
                 },
-              ], rowSpan: null, colSpan: null, start: null, value: null,
+              ],
+              rowSpan: null,
+              colSpan: null,
+              start: null,
+              value: null,
             },
-          ], rowSpan: null, colSpan: null, start: null, value: null,
+          ],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
         },
       ],
     })
@@ -560,7 +739,9 @@ describe('跟读高亮：只标记不写位置', () => {
     const live = must(container.querySelector('.novel-tts-live'), '图文高亮块')
     expect(live.getAttribute('data-novel-node')).toBe('n2')
     // 表行是第三个播放单元：高亮进表，但不往任何块里塞进度节点（ADR-0076）
-    await act(async () => { seekParagraph(2) })
+    await act(async () => {
+      seekParagraph(2)
+    })
     const tableLive = must(container.querySelector('.novel-tts-live'), '表格高亮块')
     expect(tableLive.closest('table'), '高亮落在表内的行块上').not.toBeNull()
     expect(progressBodies()).toEqual([])
@@ -573,10 +754,14 @@ describe('跟读高亮：只标记不写位置', () => {
     expect(root.style.getPropertyValue('--novel-live-ink')).toBe(paperLiveInk(DEFAULT_PREFS.paperColor))
     const prev = prefsStore.get()
     try {
-      await act(async () => { prefsStore.set({ ...prev, paperColor: '#1e1e1e' }) })
+      await act(async () => {
+        prefsStore.set({ ...prev, paperColor: '#1e1e1e' })
+      })
       expect(root.style.getPropertyValue('--novel-live-ink'), '深纸换成深纸那一档').toBe(paperLiveInk('#1e1e1e'))
     } finally {
-      await act(async () => { prefsStore.set(prev) })
+      await act(async () => {
+        prefsStore.set(prev)
+      })
     }
   })
 
@@ -603,10 +788,9 @@ describe('跟读高亮：只标记不写位置', () => {
     document.body.append(scrollport)
 
     const deps = readerDeps()
-    const { container } = render(
-      createElement(ReaderView, { sourceId: 's1', bookKey: 'k1', title: '书一', deps }),
-      { container: scrollport },
-    )
+    const { container } = render(createElement(ReaderView, { sourceId: 's1', bookKey: 'k1', title: '书一', deps }), {
+      container: scrollport,
+    })
     await waitFor(() => expect(container.querySelector('[data-chapter="0"]')).not.toBeNull())
     await act(async () => {
       await startListening({ sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 0, paragraphIndex: 1 })
@@ -617,12 +801,12 @@ describe('跟读高亮：只标记不写位置', () => {
 
     // 目标章已在已载窗口内：按钮只滚阅读滚动容器自己，把正在念的那一段顶到带顶。
     vi.spyOn(scrollport, 'getBoundingClientRect').mockReturnValue(rect(0, 600))
-    const target = must(
-      container.querySelector<HTMLElement>('[data-chapter="0"] [data-pidx="1"]'), '正在念的段',
-    )
+    const target = must(container.querySelector<HTMLElement>('[data-chapter="0"] [data-pidx="1"]'), '正在念的段')
     vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(rect(500, 20))
     const locate = screen.getByRole('button', { name: '定位到正在念的段' })
-    await act(async () => { fireEvent.click(locate) })
+    await act(async () => {
+      fireEvent.click(locate)
+    })
     expect(scrollport.scrollTop).toBe(500)
 
     // jsdom 的程序化 scrollTop 写入不派发 scroll 事件，所以这里量不到随后的进度落盘。
@@ -639,10 +823,9 @@ describe('跟读高亮：只标记不写位置', () => {
     vi.spyOn(scrollport, 'getBoundingClientRect').mockReturnValue(rect(0, 600))
 
     const deps = readerDeps()
-    const { container } = render(
-      createElement(ReaderView, { sourceId: 's1', bookKey: 'k1', title: '书一', deps }),
-      { container: scrollport },
-    )
+    const { container } = render(createElement(ReaderView, { sourceId: 's1', bookKey: 'k1', title: '书一', deps }), {
+      container: scrollport,
+    })
     await waitFor(() => expect(container.querySelector('[data-chapter="0"]')).not.toBeNull())
     const p = (idx: number): HTMLElement =>
       must(container.querySelector<HTMLElement>(`[data-chapter="0"] [data-pidx="${idx}"]`), `paragraph ${idx}`)
@@ -651,8 +834,7 @@ describe('跟读高亮：只标记不写位置', () => {
     // 断言才区分得开「让位」与「本来就不用滚」。
     const tops = [100, 700, 2000]
     for (const i of [0, 1, 2]) {
-      vi.spyOn(p(i), 'getBoundingClientRect').mockImplementation(() =>
-        rect((tops[i] ?? 0) - scrollport.scrollTop, 20))
+      vi.spyOn(p(i), 'getBoundingClientRect').mockImplementation(() => rect((tops[i] ?? 0) - scrollport.scrollTop, 20))
     }
 
     await act(async () => {
@@ -660,22 +842,29 @@ describe('跟读高亮：只标记不写位置', () => {
     })
     expect(scrollport.scrollTop, '起播首拍顶对齐：当前段就是视口顶').toBe(100)
     // 段推进到视口下方：跟读翻页，把它顶到带顶（内容坐标 700）。
-    await act(async () => { seekParagraph(1) })
+    await act(async () => {
+      seekParagraph(1)
+    })
     await waitFor(() => expect(scrollport.scrollTop).toBe(700))
 
     // 读者在正文上滚动 = 接管视口：后续段推进不再拽回去。
     fireEvent.wheel(p(1), { deltaY: 120 })
-    await act(async () => { seekParagraph(2) })
+    await act(async () => {
+      seekParagraph(2)
+    })
     expect(scrollport.scrollTop, '手动滚动后跟读让位').toBe(700)
 
     // 定位按钮重新接上跟随，并把这颗段顶到带顶（内容坐标 2000）。
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' })) })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' }))
+    })
     expect(scrollport.scrollTop).toBe(2000)
 
     // 回退到第 0 段：不是自然推进，按显式跳转处理——也顶到带顶（内容坐标 2600）。
     tops[0] = 2600
-    await act(async () => { seekParagraph(0) })
+    await act(async () => {
+      seekParagraph(0)
+    })
     await waitFor(() => expect(scrollport.scrollTop).toBe(2600))
   })
 })
-

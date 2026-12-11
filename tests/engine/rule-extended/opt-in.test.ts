@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { UnsupportedRuleError } from '../../../src/engine/errors.js'
-import { defaultRuleCompiler, RULE_VERSION, compileExtendedRule } from '../../../src/engine/compiler.js'
-import { evaluate } from '../../../src/engine/evaluate.js'
-import { lex } from '../../../src/engine/rule/lexer.js'
-import { parseCst } from '../../../src/engine/rule/parser.js'
-import type { CstNode } from '../../../src/engine/rule/parser.js'
+import { UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
+import { defaultRuleCompiler, RULE_VERSION, compileExtendedRule } from '@dsh-novel/engine/compiler.js'
+import { evaluate } from '@dsh-novel/engine/evaluate.js'
+import { lex } from '@dsh-novel/engine/rule/lexer.js'
+import { parseCst } from '@dsh-novel/engine/rule/parser.js'
+import type { CstNode } from '@dsh-novel/engine/rule/parser.js'
 
 /**
  * opt-in 隔离门：extended 只能经 `compiler.compileExtendedRule`（唯一独立入口）进入，

@@ -2,13 +2,18 @@ import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  ANCHOR_FREE_TEXT, CODE_ANCHORS, attributeError, classifyAudits, isEngineKind, searchFaceStageOf,
+  ANCHOR_FREE_TEXT,
+  CODE_ANCHORS,
+  attributeError,
+  classifyAudits,
+  isEngineKind,
+  searchFaceStageOf,
 } from './content-audit-classify.js'
 
 /**
  * 归因器的两条钉子：
  *  1. 每种成因各判各的（消息取自真机审计报告原文）；
- *  2. 凡是**本仓自己写下的**抛错锚点，必须在 src/ 里真实存在——锚点失配会让归因静默跑偏，
+ *  2. 凡是**本仓自己写下的**抛错锚点，必须在源码树里真实存在——锚点失配会让归因静默跑偏，
  *     把本仓缺口读成站点侧，等于给自己放水。
  */
 
@@ -23,7 +28,7 @@ const realMessages = {
   },
   guardTocFallback: {
     name: 'RuleEvalError',
-    message: "[toc#段0] 目录 URL 规则未取到任何章节地址（段 ruleChapterUrl: href；1 条全部回退目录页 https://x.com/a）",
+    message: '[toc#段0] 目录 URL 规则未取到任何章节地址（段 ruleChapterUrl: href；1 条全部回退目录页 https://x.com/a）',
   },
   guardAndroid: {
     name: 'JsSandboxError',
@@ -31,7 +36,8 @@ const realMessages = {
   },
   hostGapWebviewUnwired: {
     name: 'JsSandboxError',
-    message: '[search#段0] 脚本编译/同步执行失败：java.startBrowserAwait 需要真浏览器 WebView（ctx.webView 未接线）（第39行）',
+    message:
+      '[search#段0] 脚本编译/同步执行失败：java.startBrowserAwait 需要真浏览器 WebView（ctx.webView 未接线）（第39行）',
   },
   hostGapWebviewMissing: {
     name: 'JsSandboxError',
@@ -117,7 +123,11 @@ describe('审计失败归因', () => {
       { name: 'E', stage: 'ok' },
     ])
     expect(r.byAttribution).toEqual({
-      'host-gap': 1, guard: 1, 'site-side': 1, network: 0, unattributed: 0,
+      'host-gap': 1,
+      guard: 1,
+      'site-side': 1,
+      network: 0,
+      unattributed: 0,
     })
     expect(r.residual).toBe(1)
     // 明细只收引擎类：非引擎类（这里是 FetchError）不进清单，否则「目录 0 章」这类会混进 residual 视图
@@ -134,16 +144,20 @@ describe('审计失败归因', () => {
   })
 
   it('本仓抛错锚点逐条在 src/ 里真实存在（锚点失配＝归因静默跑偏）', () => {
-    const root = path.resolve(process.cwd(), 'src')
+    // 锚点来源横跨根包与已拆出的 workspace 包（engine / shared）。
+    const roots = ['packages'].map((p) => path.resolve(process.cwd(), p))
     const texts: string[] = []
     const walk = (dir: string): void => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const p = path.join(dir, entry.name)
-        if (entry.isDirectory()) { walk(p); continue }
+        if (entry.isDirectory()) {
+          walk(p)
+          continue
+        }
         if (p.endsWith('.ts')) texts.push(fs.readFileSync(p, 'utf8'))
       }
     }
-    walk(root)
+    for (const root of roots) walk(root)
     const all = texts.join('\n')
     const dead: string[] = []
     for (const anchors of Object.values(CODE_ANCHORS)) {
@@ -152,6 +166,6 @@ describe('审计失败归因', () => {
         if (!all.includes(a)) dead.push(a)
       }
     }
-    expect(dead, `这些锚点在 src/ 里找不到，归因会把对应失败读成别的成因：${dead.join(' / ')}`).toEqual([])
+    expect(dead, `这些锚点在源码树里找不到，归因会把对应失败读成别的成因：${dead.join(' / ')}`).toEqual([])
   })
 })

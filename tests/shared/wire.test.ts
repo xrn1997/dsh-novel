@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import {
-  BODY, PARAMS, bodies, isTtsEmotionTag, queries, readBodies, ROUTES, TTS_EMOTION_TAGS,
-} from '../../src/shared/wire.js'
-import type { TtsMode, TtsPlanFragment } from '../../src/shared/wire.js'
+import { BODY, PARAMS, bodies, isTtsEmotionTag, queries, ROUTES, TTS_EMOTION_TAGS } from '@dsh-novel/shared/wire.js'
+import { readBodies } from '@dsh-novel/shared/body-readers.js'
+import type { TtsMode, TtsPlanFragment } from '@dsh-novel/shared/wire.js'
 
 /**
  * 跨半契约的钉子：`tts/plan` 路由与 `ttsSynthesize` 的新增参数只在 `shared/wire.ts` 长一次。
- * `wire.ts` 的零运行时依赖由 `tests/layering.test.ts` 单点把守，这里不另抄一份扫描。
+ * `wire.ts` 的零运行时依赖由 `eslint.config.ts` 的 boundaries 规则单点把守，这里不另抄一份扫描。
  */
 
 describe('tts/plan 路由与 query 构造器', () => {
@@ -21,29 +20,48 @@ describe('tts/plan 路由与 query 构造器', () => {
     expect(PARAMS.voice).toBe('voice')
     expect(PARAMS.mode).toBe('mode')
     const p = {
-      bookKey: 'https://a/b?x=1', chapterIndex: 3, engineId: 'cordis:speechSynthesis',
-      voice: 'v1', mode: 'expressive' as TtsMode,
+      bookKey: 'https://a/b?x=1',
+      chapterIndex: 3,
+      engineId: 'cordis:speechSynthesis',
+      voice: 'v1',
+      mode: 'expressive' as TtsMode,
     }
     expect(queries.ttsPlan(p)).toBe(
       'tts/plan?bookKey=https%3A%2F%2Fa%2Fb%3Fx%3D1&chapter=3&engine=cordis%3AspeechSynthesis&voice=v1&mode=expressive',
     )
     // 可选位缺席就不出现在 query 里（null 与 undefined 同口径）
-    expect(queries.ttsPlan({ bookKey: 'k', chapterIndex: 0, engineId: 'e' })).toBe('tts/plan?bookKey=k&chapter=0&engine=e')
-    expect(queries.ttsPlan({ bookKey: 'k', chapterIndex: 0, engineId: 'e', voice: null })).toBe('tts/plan?bookKey=k&chapter=0&engine=e')
+    expect(queries.ttsPlan({ bookKey: 'k', chapterIndex: 0, engineId: 'e' })).toBe(
+      'tts/plan?bookKey=k&chapter=0&engine=e',
+    )
+    expect(queries.ttsPlan({ bookKey: 'k', chapterIndex: 0, engineId: 'e', voice: null })).toBe(
+      'tts/plan?bookKey=k&chapter=0&engine=e',
+    )
   })
 
   it('ttsCastPut / ttsCastConstraint 拒收原型污染键名（__proto__ / constructor / prototype）', () => {
     // 形状必须走到守卫那一层：`ttsCastPut` 读 `engine` 与嵌套的 `voiceLock`，`ttsCastConstraint` 读 `action` 与
     // 嵌套的 `constraint`；少写必填位只会先撞「缺字段」，守卫其实一次都没跑。
     for (const key of ['__proto__', 'constructor', 'prototype']) {
-      expect(() => readBodies.ttsCastPut({
-        bookKey: 'b', engine: 'e', voiceLock: { entityId: key, voiceId: 'v1' },
-      }), key).toThrow(new RegExp(BODY.voiceLock))
+      expect(
+        () =>
+          readBodies.ttsCastPut({
+            bookKey: 'b',
+            engine: 'e',
+            voiceLock: { entityId: key, voiceId: 'v1' },
+          }),
+        key,
+      ).toThrow(new RegExp(BODY.voiceLock))
       for (const field of [BODY.a, BODY.b, BODY.value]) {
-        expect(() => readBodies.ttsCastConstraint({
-          bookKey: 'b', engine: 'e', action: 'add',
-          constraint: { [PARAMS.kind]: 'alias', [BODY.a]: 'e1', [field]: key },
-        }), `${key}@${field}`).toThrow(new RegExp(`${BODY.constraint}\\.${field}`))
+        expect(
+          () =>
+            readBodies.ttsCastConstraint({
+              bookKey: 'b',
+              engine: 'e',
+              action: 'add',
+              constraint: { [PARAMS.kind]: 'alias', [BODY.a]: 'e1', [field]: key },
+            }),
+          `${key}@${field}`,
+        ).toThrow(new RegExp(`${BODY.constraint}\\.${field}`))
       }
     }
   })
@@ -78,10 +96,13 @@ describe('ttsSynthesize body：instruction / fallbackVoice / speakerId 成对住
 
   it('非字符串或超长指令拒收（不把参数错误带进合成链）', () => {
     for (const field of [BODY.instruction, BODY.fallbackVoice, BODY.speakerId]) {
-      expect(() => readBodies.ttsSynthesize({ engineId: 'e', text: 'x', rate: 1, [field]: 42 }), field)
-        .toThrow(new RegExp(field))
-      expect(() => readBodies.ttsSynthesize({ engineId: 'e', text: 'x', rate: 1, [field]: 'x'.repeat(501) }), field)
-        .toThrow(new RegExp(field))
+      expect(() => readBodies.ttsSynthesize({ engineId: 'e', text: 'x', rate: 1, [field]: 42 }), field).toThrow(
+        new RegExp(field),
+      )
+      expect(
+        () => readBodies.ttsSynthesize({ engineId: 'e', text: 'x', rate: 1, [field]: 'x'.repeat(501) }),
+        field,
+      ).toThrow(new RegExp(field))
     }
   })
 })
@@ -97,9 +118,19 @@ describe('计划值形状：片段与会话回执共用 wire', () => {
 
   it('TtsPlanFragment 平移到线上时字段齐全（类型面用例，运行期只证明模块可导入）', () => {
     const fragment: TtsPlanFragment = {
-      id: 'ch0:p1:f0', paragraphIndex: 1, fragmentIndex: 0, charStart: 0, charEnd: 3,
-      text: '你好。', kind: 'narration', speakerId: '__narrator__', speakerName: 'narrator',
-      emotionTag: 'neutral', pauseBeforeMs: 0, pauseAfterMs: 150, confidence: 1,
+      id: 'ch0:p1:f0',
+      paragraphIndex: 1,
+      fragmentIndex: 0,
+      charStart: 0,
+      charEnd: 3,
+      text: '你好。',
+      kind: 'narration',
+      speakerId: '__narrator__',
+      speakerName: 'narrator',
+      emotionTag: 'neutral',
+      pauseBeforeMs: 0,
+      pauseAfterMs: 150,
+      confidence: 1,
     }
     expect(fragment.text).toBe('你好。')
   })

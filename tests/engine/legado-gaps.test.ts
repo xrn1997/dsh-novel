@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import crypto from 'node:crypto'
 import zlib from 'node:zlib'
-import { SANDBOX_MOUNTS, invokeJavaMethod } from '../../src/engine/js-protocol.js'
-import type { BridgeDeps } from '../../src/engine/js-protocol.js'
-import { createSourceSession, runScript } from '../../src/engine/js-sandbox.js'
-import { decodePngToArgb, javaDecode, javaEncode, normalizeCharset } from '../../src/engine/js-utils.js'
-import { compileRulePlan } from '../../src/engine/compiler.js'
-import { JsSandboxError } from '../../src/engine/errors.js'
-import type { EvalContext, Facet, SegmentLoc } from '../../src/engine/types.js'
+import { SANDBOX_MOUNTS, invokeJavaMethod } from '@dsh-novel/engine/js-protocol.js'
+import type { BridgeDeps } from '@dsh-novel/engine/js-protocol.js'
+import { createSourceSession, runScript } from '@dsh-novel/engine/js-sandbox.js'
+import { decodePngToArgb, javaDecode, javaEncode, normalizeCharset } from '@dsh-novel/engine/js-utils.js'
+import { compileRulePlan } from '@dsh-novel/engine/compiler.js'
+import { JsSandboxError } from '@dsh-novel/engine/errors.js'
+import type { EvalContext, Facet, SegmentLoc } from '@dsh-novel/engine/types.js'
 import { pick } from '../support/fixture.js'
 
 /**
@@ -111,7 +111,9 @@ describe('E-2. downloadFile ↔ readTxtFile（进程内暂存，不暴露真实�
   it('下载字节 → readTxtFile 按 charset 解码回文本（往返闭环）', async () => {
     const png = Buffer.from('89504e47', 'hex') // 内容无所谓，只验往返
     const ctx = { fetchRaw: async () => png } as EvalContext
-    const path = (await invokeJavaMethod(depsOf({ ctx }), 'downloadFile', ['https://x.com/a/key.png'])) as Promise<string>
+    const path = (await invokeJavaMethod(depsOf({ ctx }), 'downloadFile', [
+      'https://x.com/a/key.png',
+    ])) as Promise<string>
     const p = await path
     expect(p).toMatch(/^\/dsh-cache\/[0-9a-f]{32}\.png$/)
     const txt = invokeJavaMethod(depsOf({ ctx }), 'readTxtFile', [p, 'ISO8859_1']) as string
@@ -124,17 +126,20 @@ describe('E-2. downloadFile ↔ readTxtFile（进程内暂存，不暴露真实�
     // 回归钉子：扩展名推断与 request 同源，前导空格必须一起吃掉——带空格的 URL 会把尾空格
     // 带进扩展名匹配 → 回落 `.bin`。
     const ctx = { fetchRaw: async () => Buffer.from('89504e47', 'hex') } as EvalContext
-    const p = (await invokeJavaMethod(depsOf({ ctx }), 'downloadFile', ['https://x.com/a/key.png ,{"method":"POST"}'])) as Promise<string>
+    const p = (await invokeJavaMethod(depsOf({ ctx }), 'downloadFile', [
+      'https://x.com/a/key.png ,{"method":"POST"}',
+    ])) as Promise<string>
     expect(p).toMatch(/^\/dsh-cache\/[0-9a-f]{32}\.png$/)
   })
   it('缺 fetchRaw → downloadFile 如实报网络能力缺席', async () => {
-    await expect(invokeJavaMethod(depsOf(), 'downloadFile', ['https://x.com/a.png']))
-      .rejects.toThrow(/fetchRaw 缺失/)
+    await expect(invokeJavaMethod(depsOf(), 'downloadFile', ['https://x.com/a.png'])).rejects.toThrow(/fetchRaw 缺失/)
   })
   it('vm 形态：downloadFile 走 worker 同步桥（主线程哨兵换道后成功返回路径）', async () => {
     const r = await run(
       'var p = java.downloadFile("https://x.com/k.png"); p.indexOf("/dsh-cache/") === 0 ? "ok:" + p.length : "bad"',
-      { fetchRaw: async () => Buffer.from([1, 2, 3]) },
+      {
+        fetchRaw: async () => Buffer.from([1, 2, 3]),
+      },
     )
     expect((r.value as { text?: string }).text ?? '').toMatch(/^ok:\d+$/)
   })
@@ -150,24 +155,35 @@ function crc32(buf: Buffer): number {
   return ~c >>> 0
 }
 function chunk(type: string, data: Buffer): Buffer {
-  const len = Buffer.alloc(4); len.writeUInt32BE(data.length)
+  const len = Buffer.alloc(4)
+  len.writeUInt32BE(data.length)
   const body = Buffer.concat([Buffer.from(type, 'latin1'), data])
-  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body))
+  const crc = Buffer.alloc(4)
+  crc.writeUInt32BE(crc32(body))
   return Buffer.concat([len, body, crc])
 }
 /** 构造非隔行 PNG：colorType 6（RGBA8）或 0（灰度8），滤波全 0 */
 function makePng(width: number, height: number, colorType: 0 | 6, px: number[][]): Buffer {
   const ch = colorType === 6 ? 4 : 1
   const ihdr = Buffer.alloc(13)
-  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4)
-  ihdr[8] = 8; ihdr[9] = colorType; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8
+  ihdr[9] = colorType
+  ihdr[10] = 0
+  ihdr[11] = 0
+  ihdr[12] = 0
   const rows: Buffer[] = []
   for (let y = 0; y < height; y++) {
     const row = Buffer.alloc(1 + width * ch)
     for (let x = 0; x < width; x++) {
       const p = pick(pick(px, y), x)
-      if (colorType === 6) { row[1 + x * 4] = (p >> 16) & 0xff; row[2 + x * 4] = (p >> 8) & 0xff; row[3 + x * 4] = p & 0xff; row[4 + x * 4] = (p >>> 24) & 0xff }
-      else row[1 + x] = p & 0xff
+      if (colorType === 6) {
+        row[1 + x * 4] = (p >> 16) & 0xff
+        row[2 + x * 4] = (p >> 8) & 0xff
+        row[3 + x * 4] = p & 0xff
+        row[4 + x * 4] = (p >>> 24) & 0xff
+      } else row[1 + x] = p & 0xff
     }
     rows.push(row)
   }
@@ -200,13 +216,15 @@ describe('E-3. decodePngToArgb（BitmapFactory 宿主实现）', () => {
   })
   it('像素上限在 IHDR 处判：声明尺寸超限即抛，不等整图解完（重活之前挡住）', () => {
     const png = makePng(1, 1, 6, [[0]])
-    png.writeUInt32BE(4000, 16); png.writeUInt32BE(4000, 20) // IHDR 声明 1600 万像素，IDAT 仍只有 1 像素
+    png.writeUInt32BE(4000, 16)
+    png.writeUInt32BE(4000, 20) // IHDR 声明 1600 万像素，IDAT 仍只有 1 像素
     // 若上限判在解码之后，这里先撞的是 IDAT 那两条错（数据不足 / 膨胀失败）——断言的是判定次序
     expect(() => decodePngToArgb(new Uint8Array(png), 4_000_000)).toThrow(/超过 4000000 像素上限/)
   })
   it('不设上限即不拦（策略值归调用方）：同一张超声明 PNG 照旧走到像素解码', () => {
     const png = makePng(1, 1, 6, [[0]])
-    png.writeUInt32BE(4000, 16); png.writeUInt32BE(4000, 20)
+    png.writeUInt32BE(4000, 16)
+    png.writeUInt32BE(4000, 20)
     expect(() => decodePngToArgb(new Uint8Array(png))).toThrow(/IDAT 数据不足/)
   })
 })
@@ -248,8 +266,10 @@ describe('E-4. Packages.* 沙箱面（爱腐文密钥图解密链的载体）', 
     const realUrl = 'https://higequ.com/play/12345'
     const b64 = Buffer.from(realUrl, 'utf8').toString('base64')
     const r = await run(
-      'var bytes = Packages.android.util.Base64.decode(' + JSON.stringify(b64) + ', 0);' +
-      "String(new Packages.java.lang.String(bytes, 'UTF-8'))",
+      'var bytes = Packages.android.util.Base64.decode(' +
+        JSON.stringify(b64) +
+        ', 0);' +
+        "String(new Packages.java.lang.String(bytes, 'UTF-8'))",
     )
     expect(String((r.value as { text?: string }).text)).toBe(realUrl)
   })
@@ -261,18 +281,23 @@ describe('E-4. Packages.* 沙箱面（爱腐文密钥图解密链的载体）', 
     // （读数见矩阵 h-packages-android-base64 行），因此不为此加一条 stricter-than-needed 的校验
     // （宁缺毋滥的反面是给没需求方的形态发明行为）。
     const bytes = [0xfb, 0xff, 0xbf, 0x7f, 0x00]
-    const std = Buffer.from(bytes).toString('base64')     // 含 + 与 /
+    const std = Buffer.from(bytes).toString('base64') // 含 + 与 /
     const urlAlph = Buffer.from(bytes).toString('base64url') // 含 - 与 _
-    for (const [flag, input] of [[0, std], [8, urlAlph], [8, std], [0, urlAlph]] as const) {
+    for (const [flag, input] of [
+      [0, std],
+      [8, urlAlph],
+      [8, std],
+      [0, urlAlph],
+    ] as const) {
       const r = await run(`JSON.stringify(Packages.android.util.Base64.decode(${JSON.stringify(input)}, ${flag}))`)
       expect(JSON.parse(String((r.value as { text?: string }).text)), `flag=${flag} input=${input}`).toEqual(bytes)
     }
   })
   it('decode 容忍缺填充与内嵌换行（与设备侧解码器同向）', async () => {
-    const six = [104, 105, 103, 101, 113, 117]   // 'higequ'
+    const six = [104, 105, 103, 101, 113, 117] // 'higequ'
     const a = await run('JSON.stringify(Packages.android.util.Base64.decode("aGlnZXF1", 2))')
     expect(JSON.parse(String((a.value as { text?: string }).text))).toEqual(six)
-    const b = await run('JSON.stringify(Packages.android.util.Base64.decode("aGlnZXF", 1))')   // 无 padding
+    const b = await run('JSON.stringify(Packages.android.util.Base64.decode("aGlnZXF", 1))') // 无 padding
     expect(JSON.parse(String((b.value as { text?: string }).text))).toEqual(six.slice(0, 5))
     const c = await run('JSON.stringify(Packages.android.util.Base64.decode("aGln\\nZXF1", 0))') // 折行
     expect(JSON.parse(String((c.value as { text?: string }).text))).toEqual(six)
@@ -285,7 +310,7 @@ describe('E-4. Packages.* 沙箱面（爱腐文密钥图解密链的载体）', 
     // 未实现路径会取到 `undefined`、抛裸 TypeError：既没说是哪条包路径，也让审计归因认不出
     // （那条消息不在任何锚点里 → 会落 `unattributed` 而不是 `host-gap`）。
     const probe = await run('String(typeof Packages.java.net)')
-    expect(String((probe.value as { text?: string }).text)).not.toBe('undefined')  // 包名可探测
+    expect(String((probe.value as { text?: string }).text)).not.toBe('undefined') // 包名可探测
     // java.net.URL 走 ctx.fetchConn 挂载（安全重开），不在未实现路径集合里
     const u = await run("String(new Packages.java.net.URL('https://x'))")
     expect(String((u.value as { text?: string }).text)).toBe('https://x')
@@ -321,7 +346,12 @@ describe('E-4. Packages.* 沙箱面（爱腐文密钥图解密链的载体）', 
     expect(String((r.value as { text?: string }).text)).toBe('你好AES|hiDES')
   })
   it('HmacSHA256：与 Node crypto 同值', async () => {
-    const expectMac = Array.from(crypto.createHmac('sha256', Buffer.from([1, 2, 3])).update(Buffer.from([4, 5])).digest())
+    const expectMac = Array.from(
+      crypto
+        .createHmac('sha256', Buffer.from([1, 2, 3]))
+        .update(Buffer.from([4, 5]))
+        .digest(),
+    )
     const r = await run(`
       var m = Packages.javax.crypto.Mac.getInstance('HmacSHA256');
       m.init(new Packages.javax.crypto.spec.SecretKeySpec([1,2,3], 'HmacSHA256'));
@@ -332,7 +362,12 @@ describe('E-4. Packages.* 沙箱面（爱腐文密钥图解密链的载体）', 
   })
   it('Mac.doFinal(byte[]) 与 update(byte) 都算数：与 Java 同义（曾静默吞实参 → 对零字节签名）', async () => {
     const whole = Buffer.from([4, 5, 6, 7])
-    const expectMac = Array.from(crypto.createHmac('sha256', Buffer.from([1, 2, 3])).update(whole).digest())
+    const expectMac = Array.from(
+      crypto
+        .createHmac('sha256', Buffer.from([1, 2, 3]))
+        .update(whole)
+        .digest(),
+    )
     const r = await run(`
       var m = Packages.javax.crypto.Mac.getInstance('HmacSHA256');
       m.init(new Packages.javax.crypto.spec.SecretKeySpec([1,2,3], 'HmacSHA256'));
@@ -342,7 +377,12 @@ describe('E-4. Packages.* 沙箱面（爱腐文密钥图解密链的载体）', 
     expect(JSON.parse(String((r.value as { text?: string }).text))).toEqual(expectMac)
   })
   it('Mac.doFinal 结算后复位（Java 语义：同实例可再签，不把上一轮字节算进来）', async () => {
-    const expectSecond = Array.from(crypto.createHmac('sha256', Buffer.from([1, 2, 3])).update(Buffer.from([9])).digest())
+    const expectSecond = Array.from(
+      crypto
+        .createHmac('sha256', Buffer.from([1, 2, 3]))
+        .update(Buffer.from([9]))
+        .digest(),
+    )
     const r = await run(`
       var m = Packages.javax.crypto.Mac.getInstance('HmacSHA256');
       m.init(new Packages.javax.crypto.spec.SecretKeySpec([1,2,3], 'HmacSHA256'));

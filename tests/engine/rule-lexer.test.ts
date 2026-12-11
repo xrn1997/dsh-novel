@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { LEX_UNCLOSED_JS_BLOCK, lex } from '../../src/engine/rule/lexer.js'
-import type { Token } from '../../src/engine/rule/lexer.js'
-import type { Diagnostic } from '../../src/engine/rule/ir.js'
+import { LEX_UNCLOSED_JS_BLOCK, lex } from '@dsh-novel/engine/rule/lexer.js'
+import type { Token } from '@dsh-novel/engine/rule/lexer.js'
+import type { Diagnostic } from '@dsh-novel/engine/rule/ir.js'
 
 /**
  * 规则 lexer 的门：**无损前置**（`concat(token.text) === 原串`、每个 token 的 offset 区间切片等于其 text、

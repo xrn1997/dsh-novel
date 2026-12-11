@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { stripLeadingTitle } from '../../../src/client/app/util.js'
-import type { ChapterContent, ContentNode, ContentTag } from '../../../src/shared/wire.js'
+import { stripLeadingTitle } from '../../../packages/client/src/app/util.js'
+import type { ChapterContent, ContentNode, ContentTag } from '@dsh-novel/shared/wire.js'
 
 /**
  * 章名在屏幕上连着打两遍的修法：h2 已经渲染 `toc[i].name`，而本项目输入的正文里
@@ -15,21 +15,28 @@ import type { ChapterContent, ContentNode, ContentTag } from '../../../src/share
 
 const text = (s: string): ChapterContent => ({ kind: 'text', text: s })
 const t = (s: string): ContentNode => ({ kind: 'text', text: s })
-const el = (id: string, tag: ContentTag, children: ContentNode[]): ContentNode =>
-  ({ kind: 'element', id, tag, children, rowSpan: null, colSpan: null, start: null, value: null })
-const img = (id: string): ContentNode =>
-  ({ kind: 'image', id, resourceId: 'r1', alt: '', width: 400, height: 300 })
+const el = (id: string, tag: ContentTag, children: ContentNode[]): ContentNode => ({
+  kind: 'element',
+  id,
+  tag,
+  children,
+  rowSpan: null,
+  colSpan: null,
+  start: null,
+  value: null,
+})
+const img = (id: string): ContentNode => ({ kind: 'image', id, resourceId: 'r1', alt: '', width: 400, height: 300 })
 const rich = (...nodes: ContentNode[]): ChapterContent => ({ kind: 'rich', documentId: 'd1', nodes })
 
 describe('stripLeadingTitle：正文首行等于章名才丢', () => {
   it('文字章：首行等于章名 → 丢掉那一行，其余按原序留', () => {
-    expect(stripLeadingTitle(text('第1章 雪地遇袭\n午后，雪落下来。'), '第1章 雪地遇袭'))
-      .toEqual(text('午后，雪落下来。'))
+    expect(stripLeadingTitle(text('第1章 雪地遇袭\n午后，雪落下来。'), '第1章 雪地遇袭')).toEqual(
+      text('午后，雪落下来。'),
+    )
   })
 
   it('章名前的空白行随章名一起走（空白行不是内容）', () => {
-    expect(stripLeadingTitle(text('\n\n  \n第1章 雪地遇袭\n第一段。'), '第1章 雪地遇袭'))
-      .toEqual(text('第一段。'))
+    expect(stripLeadingTitle(text('\n\n  \n第1章 雪地遇袭\n第一段。'), '第1章 雪地遇袭')).toEqual(text('第一段。'))
   })
 
   it('归一化只去空白：全角空格与无空格的变体算同一句章名', () => {
@@ -73,8 +80,11 @@ describe('stripLeadingTitle：正文首行等于章名才丢', () => {
     const withImage = rich(img('i1'), el('n2', 'p', [t('第一段。')]))
     expect(stripLeadingTitle(withImage, '第1章 雪地遇袭')).toBe(withImage)
     const link: ContentNode = {
-      kind: 'link', id: 'l1', role: 'normal',
-      target: { kind: 'chapter', index: 1, anchorId: null }, children: [t('第1章 雪地遇袭')],
+      kind: 'link',
+      id: 'l1',
+      role: 'normal',
+      target: { kind: 'chapter', index: 1, anchorId: null },
+      children: [t('第1章 雪地遇袭')],
     }
     const withLink = rich(link, el('n2', 'p', [t('第一段。')]))
     expect(stripLeadingTitle(withLink, '第1章 雪地遇袭')).toBe(withLink)

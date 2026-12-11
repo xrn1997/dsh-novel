@@ -2,14 +2,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
-import { DEFAULT_PREFS } from '../../src/client/app/store.js'
-import type { ReaderSceneState } from '../../src/client/reader/reader-scene.js'
-import type { ReaderSessionState } from '../../src/client/reader/reader-session.js'
-import { NovelStyles } from '../../src/client/styles.js'
-import { resetTtsPlayerForTests, ttsPlayer } from '../../src/client/tts/player.js'
-import { MoyuStage, measureMoyuStageRect } from '../../src/client/moyu/views/MoyuStage.js'
+import { DEFAULT_PREFS } from '../../packages/client/src/app/store.js'
+import type { ReaderSceneState } from '../../packages/client/src/reader/reader-scene.js'
+import type { ReaderSessionState } from '../../packages/client/src/reader/reader-session.js'
+import { NovelStyles } from '../../packages/client/src/styles.js'
+import { resetTtsPlayerForTests, ttsPlayer } from '../../packages/client/src/tts/player.js'
+import { MoyuStage, measureMoyuStageRect } from '../../packages/client/src/moyu/views/MoyuStage.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
-import { attachMoyuHost, refreshMoyuWorkspaces, resetMoyuHostForTests } from '../../src/client/moyu/host.js'
+import { attachMoyuHost, refreshMoyuWorkspaces, resetMoyuHostForTests } from '../../packages/client/src/moyu/host.js'
 import { makeFakeMoyuHost } from '../client/moyu/fake-moyu-host.js'
 import { launchBrowser } from './epub-host.js'
 
@@ -44,16 +44,20 @@ const sceneState: ReaderSceneState = {
   escOwner: 'none',
 }
 
-function markup(
-  width = 1280, height = 900, left = 200, top = 40, dockOpen = true, listening = false,
-): string {
+function markup(width = 1280, height = 900, left = 200, top = 40, dockOpen = true, listening = false): string {
   const session = { requestJump: () => {} }
   const scene = { toggle: () => {}, exitToShelf: () => {} }
   // 听书控制器的进料：真播放层的 store 先落到「正在听」状态，使第四格渲染出在听态读数。
   if (listening) {
     ttsPlayer.set({
-      active: true, bookKey: 'k1', sourceId: 's1',
-      chapterIndex: 0, paragraphIndex: 1, paragraphCount: 3, playing: false, rate: 1,
+      active: true,
+      bookKey: 'k1',
+      sourceId: 's1',
+      chapterIndex: 0,
+      paragraphIndex: 1,
+      paragraphCount: 3,
+      playing: false,
+      rate: 1,
     })
   } else {
     resetTtsPlayerForTests()
@@ -61,7 +65,10 @@ function markup(
   return renderToStaticMarkup(
     <div data-novel-scope style={{ display: 'flex', width: `${width}px`, height: `${height}px` }}>
       <div style={{ width: `${left}px`, height: `${height}px` }} />
-      <div data-novel-main style={{ position: 'relative', width: `${width - left}px`, height: `${height - top}px`, marginTop: `${top}px` }}>
+      <div
+        data-novel-main
+        style={{ position: 'relative', width: `${width - left}px`, height: `${height - top}px`, marginTop: `${top}px` }}
+      >
         <NovelStyles />
         <MoyuStage
           session={session}
@@ -80,7 +87,9 @@ function markup(
           onClose={() => {}}
           onNavigate={() => {}}
           onTtsError={() => {}}
-          apiGet={async () => { throw new Error('no api in layout gate') }}
+          apiGet={async () => {
+            throw new Error('no api in layout gate')
+          }}
           defaultDockOpen={dockOpen}
         />
       </div>
@@ -88,7 +97,14 @@ function markup(
   )
 }
 
-interface Rect { left: number; right: number; top: number; bottom: number; width: number; height: number }
+interface Rect {
+  left: number
+  right: number
+  top: number
+  bottom: number
+  width: number
+  height: number
+}
 interface Read {
   stage: Rect
   stagePosition: string
@@ -151,21 +167,35 @@ const PROBE = `() => {
 describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
   let browser: Browser
 
-  beforeAll(async () => { browser = await launchBrowser() }, 90_000)
-  afterAll(async () => { await browser.close() }, 90_000)
+  beforeAll(async () => {
+    browser = await launchBrowser()
+  }, 90_000)
+  afterAll(async () => {
+    await browser.close()
+  }, 90_000)
 
   it('宽屏固定铺满插件主内容区，头 76px、坞默认 ~45% + 0 宽分隔条、状态坞在卡外、正文列与输入卡同轴', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
     const page = await context.newPage()
-    await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup()}</body></html>`)
+    await page.setContent(
+      `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup()}</body></html>`,
+    )
     const stage = await page.$('.novel-moyu-stage')
     if (stage === null) throw new Error('missing Moyu stage')
     const measured = await page.evaluate(measureMoyuStageRect, stage)
     if (measured === null) throw new Error('missing novel main rect')
     expect(measured).toEqual({ left: 200, top: 40, width: 1080, height: 860 })
-    await page.evaluate(({ element, rect }) => {
-      Object.assign(element.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` })
-    }, { element: stage, rect: measured })
+    await page.evaluate(
+      ({ element, rect }) => {
+        Object.assign(element.style, {
+          left: `${rect.left}px`,
+          top: `${rect.top}px`,
+          width: `${rect.width}px`,
+          height: `${rect.height}px`,
+        })
+      },
+      { element: stage, rect: measured },
+    )
     const read = await page.evaluate<Read>(`(${PROBE})()`)
     await context.close()
 
@@ -194,7 +224,9 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
     if (read.column === null) throw new Error('missing chat column')
     expect(read.column.width).toBeLessThanOrEqual(880)
     if (read.composerCard === null) throw new Error('missing composer card')
-    expect(Math.abs((read.column.left + read.column.right) / 2 - (read.composerCard.left + read.composerCard.right) / 2)).toBeLessThanOrEqual(1.5)
+    expect(
+      Math.abs((read.column.left + read.column.right) / 2 - (read.composerCard.left + read.composerCard.right) / 2),
+    ).toBeLessThanOrEqual(1.5)
     if (read.composerDock === null) throw new Error('missing composer dock')
     expect(read.composerDock.top).toBeGreaterThanOrEqual(read.composerCard.bottom)
 
@@ -213,7 +245,9 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
   it('文件坞的短标签完整显示“文件”，不套长文件名的渐隐遮罩', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
     const page = await context.newPage()
-    await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup()}</body></html>`)
+    await page.setContent(
+      `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup()}</body></html>`,
+    )
     const read = await page.evaluate(() => {
       const title = document.querySelector('.novel-moyu-dock-tab.is-on .novel-moyu-dock-tab-title')
       if (title === null) throw new Error('missing files tab title')
@@ -221,7 +255,10 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
       range.selectNodeContents(title)
       const textRect = range.getBoundingClientRect()
       const titleRect = title.getBoundingClientRect()
-      const closeRect = title.closest('.novel-moyu-dock-tab')?.querySelector('.novel-moyu-dock-tab-close')?.getBoundingClientRect()
+      const closeRect = title
+        .closest('.novel-moyu-dock-tab')
+        ?.querySelector('.novel-moyu-dock-tab-close')
+        ?.getBoundingClientRect()
       return {
         text: title.textContent,
         textRight: textRect.right,
@@ -241,7 +278,9 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
   it('窄屏文件坞不渲染时，正文列与输入卡仍铺满可用宽度', async () => {
     const context = await browser.newContext({ viewport: { width: 420, height: 700 } })
     const page = await context.newPage()
-    await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(420, 700, 0, 0, false)}</body></html>`)
+    await page.setContent(
+      `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(420, 700, 0, 0, false)}</body></html>`,
+    )
     const read = await page.evaluate<Read>(`(${PROBE})()`)
     await context.close()
 
@@ -259,7 +298,9 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
   it('窄屏打开文件坞＝整栏覆盖舞台（覆盖抽屉，不挤正文列）', async () => {
     const context = await browser.newContext({ viewport: { width: 420, height: 700 } })
     const page = await context.newPage()
-    await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(420, 700, 0, 0, true)}</body></html>`)
+    await page.setContent(
+      `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(420, 700, 0, 0, true)}</body></html>`,
+    )
     const read = await page.evaluate<Read>(`(${PROBE})()`)
     await context.close()
 
@@ -276,15 +317,25 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
     const page = await context.newPage()
     // 视口宽 1280 是「宽屏」，但宿主主内容区被左右挤到 480：判据必须跟舞台宽走。
-    await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(1280, 900, 800, 0, true)}</body></html>`)
+    await page.setContent(
+      `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(1280, 900, 800, 0, true)}</body></html>`,
+    )
     const stage = await page.$('.novel-moyu-stage')
     if (stage === null) throw new Error('missing Moyu stage')
     const measured = await page.evaluate(measureMoyuStageRect, stage)
     if (measured === null) throw new Error('missing novel main rect')
     if (Math.round(measured.width) !== 480) throw new Error(`主内容区应为 480，实测 ${measured.width}`)
-    await page.evaluate(({ element, rect }) => {
-      Object.assign(element.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` })
-    }, { element: stage, rect: measured })
+    await page.evaluate(
+      ({ element, rect }) => {
+        Object.assign(element.style, {
+          left: `${rect.left}px`,
+          top: `${rect.top}px`,
+          width: `${rect.width}px`,
+          height: `${rect.height}px`,
+        })
+      },
+      { element: stage, rect: measured },
+    )
     const read = await page.evaluate<Read>(`(${PROBE})()`)
     await context.close()
 
@@ -300,18 +351,31 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
   it('窄屏断点边界读容器宽：767 走覆盖抽屉、768 走内联坞', async () => {
     // 断点判据是「舞台内容宽 < 768」，CSS 容器查询写的是同一条范围判据（width < 768px）。
     // 边界两侧各量一次：窄侧坞整栏覆盖、正文列不被挤；宽侧坞内联、正文列让位。
-    for (const [width, overlay] of [[767, true], [768, false]] as const) {
+    for (const [width, overlay] of [
+      [767, true],
+      [768, false],
+    ] as const) {
       const context = await browser.newContext({ viewport: { width, height: 700 } })
       const page = await context.newPage()
-      await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(width, 700, 0, 0, true)}</body></html>`)
+      await page.setContent(
+        `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(width, 700, 0, 0, true)}</body></html>`,
+      )
       const stage = await page.$('.novel-moyu-stage')
       if (stage === null) throw new Error('missing Moyu stage')
       const measured = await page.evaluate(measureMoyuStageRect, stage)
       if (measured === null) throw new Error('missing novel main rect')
       if (Math.round(measured.width) !== width) throw new Error(`主内容区应为 ${width}，实测 ${measured.width}`)
-      await page.evaluate(({ element, rect }) => {
-        Object.assign(element.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` })
-      }, { element: stage, rect: measured })
+      await page.evaluate(
+        ({ element, rect }) => {
+          Object.assign(element.style, {
+            left: `${rect.left}px`,
+            top: `${rect.top}px`,
+            width: `${rect.width}px`,
+            height: `${rect.height}px`,
+          })
+        },
+        { element: stage, rect: measured },
+      )
       const read = await page.evaluate<Read>(`(${PROBE})()`)
       await context.close()
 
@@ -340,16 +404,28 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
     try {
       const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
       const page = await context.newPage()
-      await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(1280, 900, 200, 40, true, true)}</body></html>`)
+      await page.setContent(
+        `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(1280, 900, 200, 40, true, true)}</body></html>`,
+      )
       const stage = await page.$('.novel-moyu-stage')
       if (stage === null) throw new Error('missing Moyu stage')
       const measured = await page.evaluate(measureMoyuStageRect, stage)
       if (measured === null) throw new Error('missing novel main rect')
-      await page.evaluate(({ element, rect }) => {
-        Object.assign(element.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` })
-      }, { element: stage, rect: measured })
+      await page.evaluate(
+        ({ element, rect }) => {
+          Object.assign(element.style, {
+            left: `${rect.left}px`,
+            top: `${rect.top}px`,
+            width: `${rect.width}px`,
+            height: `${rect.height}px`,
+          })
+        },
+        { element: stage, rect: measured },
+      )
       const read = await page.evaluate(() => {
-        const rect = (el: Element | null): { left: number; right: number; top: number; bottom: number; width: number; height: number } | null => {
+        const rect = (
+          el: Element | null,
+        ): { left: number; right: number; top: number; bottom: number; width: number; height: number } | null => {
           if (el === null) return null
           const r = el.getBoundingClientRect()
           return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
@@ -399,16 +475,21 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
   it('窄屏状态坞：四格齐全、隐去副读数、不横向溢出', async () => {
     const context = await browser.newContext({ viewport: { width: 375, height: 700 } })
     const page = await context.newPage()
-    await page.setContent(`<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(375, 700, 0, 0, false, true)}</body></html>`)
+    await page.setContent(
+      `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(375, 700, 0, 0, false, true)}</body></html>`,
+    )
     const read = await page.evaluate(() => {
       const q = (sel: string): Element | null => document.querySelector(sel)
       const dockEl = q('.novel-moyu-composer-dock')
-      const secondaryDisplays = [...document.querySelectorAll('.novel-moyu-stat-secondary')]
-        .map((el) => getComputedStyle(el).display)
-      const sepDisplays = [...document.querySelectorAll('.novel-moyu-stat-sep')]
-        .map((el) => getComputedStyle(el).display)
-      const cells = [...document.querySelectorAll('.novel-moyu-composer-dock [data-composer-stat]')]
-        .map((el) => Math.round(el.getBoundingClientRect().top))
+      const secondaryDisplays = [...document.querySelectorAll('.novel-moyu-stat-secondary')].map(
+        (el) => getComputedStyle(el).display,
+      )
+      const sepDisplays = [...document.querySelectorAll('.novel-moyu-stat-sep')].map(
+        (el) => getComputedStyle(el).display,
+      )
+      const cells = [...document.querySelectorAll('.novel-moyu-composer-dock [data-composer-stat]')].map((el) =>
+        Math.round(el.getBoundingClientRect().top),
+      )
       return {
         count: cells.length,
         uniqueRows: new Set(cells).size,
@@ -475,17 +556,19 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
         scrollW: el.scrollWidth,
         clientW: el.clientWidth,
       }))
-      const transportBtns = [...document.querySelectorAll('#active-surface .novel-moyu-listen-transport button')].map((el) => {
-        const r = el.getBoundingClientRect()
-        const span = el.querySelector('span')
-        return {
-          top: r.top,
-          width: r.width,
-          height: r.height,
-          textScrollW: span === null ? 0 : span.scrollWidth,
-          textClientW: span === null ? 0 : span.clientWidth,
-        }
-      })
+      const transportBtns = [...document.querySelectorAll('#active-surface .novel-moyu-listen-transport button')].map(
+        (el) => {
+          const r = el.getBoundingClientRect()
+          const span = el.querySelector('span')
+          return {
+            top: r.top,
+            width: r.width,
+            height: r.height,
+            textScrollW: span === null ? 0 : span.scrollWidth,
+            textClientW: span === null ? 0 : span.clientWidth,
+          }
+        },
+      )
       const toggleRect = document.querySelector('#active-surface .novel-moyu-listen-toggle')?.getBoundingClientRect()
       const stopRect = document.querySelector('#active-surface .novel-moyu-listen-stop')?.getBoundingClientRect()
       const surface = document.querySelector('#settings-surface')
@@ -499,7 +582,10 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
         stopWidth: stopRect?.width ?? 0,
         vals,
         surfaceRect: sr === undefined ? null : { left: sr.left, right: sr.right, top: sr.top, bottom: sr.bottom },
-        panelRect: pr === undefined ? null : { left: pr.left, right: pr.right, top: pr.top, bottom: pr.bottom, width: pr.width, height: pr.height },
+        panelRect:
+          pr === undefined
+            ? null
+            : { left: pr.left, right: pr.right, top: pr.top, bottom: pr.bottom, width: pr.width, height: pr.height },
       }
     })
     await context.close()

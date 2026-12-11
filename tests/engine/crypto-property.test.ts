@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SymmetricCryptoEngine } from '../../src/engine/crypto.js'
+import { SymmetricCryptoEngine } from '@dsh-novel/engine/crypto.js'
 
 /**
  * 对称加解密引擎的性质测试（PBT 的**离线版**：自带确定性 LCG，不引第三方依赖）。
@@ -42,13 +42,28 @@ function randomTextOf(seed: number): () => string {
   }
 }
 
-interface EngineCase { name: string; transformation: string; key: string; iv?: string }
+interface EngineCase {
+  name: string
+  transformation: string
+  key: string
+  iv?: string
+}
 
 const CASES: readonly EngineCase[] = [
-  { name: 'AES-128-CBC/PKCS5', transformation: 'AES/CBC/PKCS5Padding', key: '0123456789abcdef', iv: 'fedcba9876543210' },
+  {
+    name: 'AES-128-CBC/PKCS5',
+    transformation: 'AES/CBC/PKCS5Padding',
+    key: '0123456789abcdef',
+    iv: 'fedcba9876543210',
+  },
   { name: 'AES-128-ECB/PKCS5', transformation: 'AES/ECB/PKCS5Padding', key: '0123456789abcdef' },
   { name: 'DES-ECB/PKCS5', transformation: 'DES/ECB/PKCS5Padding', key: '12345678' },
-  { name: 'DESede-CBC/PKCS5', transformation: 'DESede/CBC/PKCS5Padding', key: '123456789012345678901234', iv: '12345678' },
+  {
+    name: 'DESede-CBC/PKCS5',
+    transformation: 'DESede/CBC/PKCS5Padding',
+    key: '123456789012345678901234',
+    iv: '12345678',
+  },
 ]
 
 describe('SymmetricCryptoEngine 性质（P1 互逆 / P2 确定 / P3 IV 敏感）', () => {
@@ -74,7 +89,11 @@ describe('SymmetricCryptoEngine 性质（P1 互逆 / P2 确定 / P3 IV 敏感）
       const plain = randomText()
       const cipher = base.encryptStr(plain)
       let decoded: string | null
-      try { decoded = other.decryptStr(cipher) } catch { decoded = null }
+      try {
+        decoded = other.decryptStr(cipher)
+      } catch {
+        decoded = null
+      }
       expect(decoded).not.toBe(plain)
     }
   })

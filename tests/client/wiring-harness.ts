@@ -2,11 +2,11 @@ import { cleanup, fireEvent, render } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, beforeEach, vi } from 'vitest'
 import type { Mock } from 'vitest'
-import { resetPanelShelf } from '../../src/client/shelf/panel-shelf.js'
-import { SearchView } from '../../src/client/search/views/SearchView.js'
-import type { SearchHit } from '../../src/shared/wire.js'
-import { ROUTES } from '../../src/shared/wire.js'
-import type { SearchJobSnapshot } from '../../src/shared/wire.js'
+import { resetPanelShelf } from '../../packages/client/src/shelf/panel-shelf.js'
+import { SearchView } from '../../packages/client/src/search/views/SearchView.js'
+import type { SearchHit } from '@dsh-novel/shared/wire.js'
+import { ROUTES } from '@dsh-novel/shared/wire.js'
+import type { SearchJobSnapshot } from '@dsh-novel/shared/wire.js'
 import { makeCoreDeps } from './fake-deps.js'
 import type { DepsOverrides, FakeViewDeps } from './fake-deps.js'
 
@@ -27,20 +27,25 @@ export const installWiringLifecycle = (): void => {
 /** 视图束（`FakeViewDeps`）工厂：`over` 覆写束成员，缺省全是确定性假实现（零网络） */
 export const coreDeps = (over: DepsOverrides): FakeViewDeps => makeCoreDeps(over)
 
+/** 搜索快照读口：书架基线一发（`ADR-0046`）+ 任务快照。用例只关心「快照是什么」。 */
+export const readsOf = (job: SearchJobSnapshot | null) =>
+  vi.fn(async (path: string) => (path === ROUTES.shelf.path ? [] : { job }))
+
 /** `apiSend` 桩的签名：两参（目标 + body）钉在泛型上——`mock.calls` 才能按下标取到 method/path/body，
  *  实现体则不必声明用不到的形参（这些用例只读调用记录，不读实参）。 */
 export type ApiSendStub = (target: { method: string; path: string }, body?: unknown) => Promise<unknown>
 
 /** 假依赖束里的 Mock 未参数化（见 fake-deps.ts 的收口说明）：调用记录在这里按桩签名读一次，
  *  之后 method / path / body 都是窄类型（读错字段即编译错，而不是 any 蒙过去）。 */
-export type SentCall = [ { method: string; path: string }, unknown ]
+export type SentCall = [{ method: string; path: string }, unknown]
 export const sentCalls = (deps: { readonly apiSend: Mock }): SentCall[] => deps.apiSend.mock.calls as SentCall[]
 
 /** 快照轮询的读数：搜索结果页挂载还会向投影问一次书架基线（`ADR-0046`），
  *  「本轮到底打了几发读取」按任务状态那一条路径数，别把基线那一发混进轮询账。 */
 export const snapshotReads = (apiGet: unknown): number =>
-  ((apiGet as ReturnType<typeof vi.fn>).mock.calls
-    .filter((c) => String(c[0]).startsWith(`${ROUTES.searchJobStatus.path}?`)).length)
+  (apiGet as ReturnType<typeof vi.fn>).mock.calls.filter((c) =>
+    String(c[0]).startsWith(`${ROUTES.searchJobStatus.path}?`),
+  ).length
 
 /**
  * 挂搜索页：整页形状只有「`SearchView` + 注入 deps」一种；要换字典的用例自己包 `CopyProvider`。
@@ -51,7 +56,14 @@ export const mountSearch = (deps: FakeViewDeps): ReturnType<typeof render> =>
 /** 命中行（`SearchHit`）：调用点只写自己在意的那几项，其余元数据一律 null——缺省形状与服务端
  *  给出的空字段同形。 */
 export const hit = (over: Partial<SearchHit> & { title: string }): SearchHit => ({
-  author: null, url: null, coverUrl: null, intro: null, lastChapterName: null, kind: null, wordCount: null, ...over,
+  author: null,
+  url: null,
+  coverUrl: null,
+  intro: null,
+  lastChapterName: null,
+  kind: null,
+  wordCount: null,
+  ...over,
 })
 
 /** 命中分组桩（`SearchGroup` 的最小可渲染形态）。
@@ -65,16 +77,29 @@ export const hit = (over: Partial<SearchHit> & { title: string }): SearchHit => 
  *  注意：默认视野现在有两轴（按书在前、按源在页尾折叠），同一个标题在两轴各现一次，
  *  用例按容器取用（见 booksAxis / perSourceAxis）。 */
 export const hitGroup = (title: string, sourceId = 's1', over: { inView?: boolean; url?: string } = {}) => ({
-  sourceId, sourceName: 'S', status: 'verified' as const,
-  hits: [hit({
-    title: over.inView === false ? `与关键词无关的${title}` : title,
-    url: over.url ?? 'https://s.com/book/1',
-  })],
+  sourceId,
+  sourceName: 'S',
+  status: 'verified' as const,
+  hits: [
+    hit({
+      title: over.inView === false ? `与关键词无关的${title}` : title,
+      url: over.url ?? 'https://s.com/book/1',
+    }),
+  ],
 })
 
 /** 后台搜索任务快照桩：默认「已结束、一家源、零增量」，各用例只覆写自己在意的那几项 */
 export const snap = (over: Partial<SearchJobSnapshot> = {}): SearchJobSnapshot => ({
-  id: 'j1', keyword: '斗罗', phase: 'done', cancelled: false, total: 1, done: 1, added: [], next: 0, startedAt: 0, ...over,
+  id: 'j1',
+  keyword: '斗罗',
+  phase: 'done',
+  cancelled: false,
+  total: 1,
+  done: 1,
+  added: [],
+  next: 0,
+  startedAt: 0,
+  ...over,
 })
 
 /** 结果页现在有两条轴（按书在前、按源在页尾折叠），同一个书名会在两轴各现一次；而 jsdom 没有
@@ -116,8 +141,9 @@ export const openBookFold = (): void => {
 }
 /** 按书那一档「行上」那一个书名：同一本书在行首与它的展开区各写一次，取行首那份才是在说「一行」 */
 export const bookRow = (title: string): HTMLElement => {
-  const row = [...document.querySelectorAll('[data-novel-books] [data-novel-book]')]
-    .find((r) => r.querySelector('.novel-book-main strong')?.textContent === title)
+  const row = [...document.querySelectorAll('[data-novel-books] [data-novel-book]')].find(
+    (r) => r.querySelector('.novel-book-main strong')?.textContent === title,
+  )
   if (row === undefined) throw new Error(`按书视图没有「${title}」那一行`)
   return row as HTMLElement
 }

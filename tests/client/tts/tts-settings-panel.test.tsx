@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
-import { TtsSettingsPanel } from '../../../src/client/tts/TtsSettings.js'
+import { TtsSettingsPanel } from '../../../packages/client/src/tts/TtsSettings.js'
 
 afterEach(cleanup)
 
@@ -14,13 +14,14 @@ describe('TtsSettingsPanel：返回与关闭是两种语义', () => {
   it('演员表子视图：← 只退回，✕ 收整张卡', () => {
     const onBack = vi.fn()
     const onClose = vi.fn()
-    render(createElement(
-      TtsSettingsPanel,
-      {
-        label: '演员表和纠错', onBack, onClose,
+    render(
+      createElement(TtsSettingsPanel, {
+        label: '演员表和纠错',
+        onBack,
+        onClose,
         children: createElement('div', null, '内容'),
-      },
-    ))
+      }),
+    )
 
     fireEvent.click(screen.getByRole('button', { name: '返回听书设置' }))
     expect(onBack).toHaveBeenCalledTimes(1)
@@ -33,10 +34,7 @@ describe('TtsSettingsPanel：返回与关闭是两种语义', () => {
   it('Esc 跟返回同义：有二级视图先退，没有才收卡', () => {
     const onBack = vi.fn()
     const onClose = vi.fn()
-    const first = render(createElement(
-      TtsSettingsPanel,
-      { label: '演员表和纠错', onBack, onClose, children: null },
-    ))
+    const first = render(createElement(TtsSettingsPanel, { label: '演员表和纠错', onBack, onClose, children: null }))
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(onBack).toHaveBeenCalledTimes(1)
     expect(onClose).not.toHaveBeenCalled()

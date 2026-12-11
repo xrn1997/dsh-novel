@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { EngineError } from '../../src/engine/errors.js'
-import { compileRulePlan } from '../../src/engine/compiler.js'
-import type { ParsedRule } from '../../src/engine/types.js'
+import { EngineError } from '@dsh-novel/engine/errors.js'
+import { compileRulePlan } from '@dsh-novel/engine/compiler.js'
+import type { ParsedRule } from '@dsh-novel/engine/types.js'
 import { CASES, type ConformanceCase } from './rule-conformance/cases.js'
 
 /**

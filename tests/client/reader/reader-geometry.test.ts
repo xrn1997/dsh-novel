@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createReaderGeometry, currentNodeOf } from '../../../src/client/reader/reader-geometry.js'
+import { createReaderGeometry, currentNodeOf } from '../../../packages/client/src/reader/reader-geometry.js'
 
 /** 只实现几何读取用到的面：rect.top/bottom/height、滚动读数、按 data-novel-node / data-pidx 取节点 */
 interface FakeNode {
@@ -12,16 +12,26 @@ interface FakeNode {
   getBoundingClientRect(): DOMRect
 }
 
-interface NodeOpts { tagName?: string; className?: string; inCell?: boolean }
+interface NodeOpts {
+  tagName?: string
+  className?: string
+  inCell?: boolean
+}
 
 const elNode = (attrs: Record<string, string>, top: number, height = 20, opts: NodeOpts = {}): FakeNode => ({
   attrs: opts.className === undefined ? attrs : { ...attrs, class: opts.className },
   tagName: opts.tagName ?? 'P',
   top,
   height,
-  getAttribute(name) { return this.attrs[name] ?? null },
-  closest() { return opts.inCell === true ? (this as unknown as Element) : null },
-  getBoundingClientRect() { return { top: this.top, bottom: this.top + this.height, height: this.height } as DOMRect },
+  getAttribute(name) {
+    return this.attrs[name] ?? null
+  },
+  closest() {
+    return opts.inCell === true ? (this as unknown as Element) : null
+  },
+  getBoundingClientRect() {
+    return { top: this.top, bottom: this.top + this.height, height: this.height } as DOMRect
+  },
 })
 
 const node = (nodeId: string, top: number, height = 20, opts?: NodeOpts): FakeNode =>
@@ -40,8 +50,7 @@ interface FakeBlock extends FakeNode {
 
 const matchesSelector = (el: FakeNode, selector: string): boolean => {
   if (selector === 'h2.novel-rdr-mark') {
-    return el.tagName.toUpperCase() === 'H2'
-      && (el.attrs['class']?.split(/\s+/).includes('novel-rdr-mark') ?? false)
+    return el.tagName.toUpperCase() === 'H2' && (el.attrs['class']?.split(/\s+/).includes('novel-rdr-mark') ?? false)
   }
   if (selector.startsWith('[') && selector.endsWith(']')) {
     return selector.slice(1, -1) in el.attrs
@@ -52,7 +61,9 @@ const matchesSelector = (el: FakeNode, selector: string): boolean => {
 const block = (top: number, height: number, nodes: FakeNode[] = []): FakeBlock => ({
   ...elNode({}, top, height, { tagName: 'DIV' }),
   nodes,
-  querySelectorAll(selector: string) { return this.nodes.filter((n) => matchesSelector(n, selector)) },
+  querySelectorAll(selector: string) {
+    return this.nodes.filter((n) => matchesSelector(n, selector))
+  },
 })
 
 interface FakePort extends FakeNode {
@@ -63,17 +74,17 @@ interface FakePort extends FakeNode {
 
 const port = (top: number, scrollTop: number, scrollHeight = 5000, clientHeight = 800): FakePort => ({
   ...node('', top, clientHeight, { tagName: 'DIV' }),
-  scrollTop, scrollHeight, clientHeight,
-  getBoundingClientRect() { return { top: this.top, bottom: this.top + this.clientHeight, height: this.clientHeight } as DOMRect },
+  scrollTop,
+  scrollHeight,
+  clientHeight,
+  getBoundingClientRect() {
+    return { top: this.top, bottom: this.top + this.clientHeight, height: this.clientHeight } as DOMRect
+  },
 })
 
 const asEl = (el: FakeNode): HTMLElement => el as unknown as HTMLElement
 
-function geometryOf(parts: {
-  port: FakePort
-  sentinel?: FakeNode | null
-  chapters?: Array<FakeBlock | null>
-}) {
+function geometryOf(parts: { port: FakePort; sentinel?: FakeNode | null; chapters?: Array<FakeBlock | null> }) {
   const chapters = parts.chapters ?? []
   return createReaderGeometry({
     port: () => asEl(parts.port),
@@ -194,8 +205,8 @@ describe('createReaderGeometry（ReaderPort 的纯几何实现）', () => {
 
   it('currentNodeOf：富文本多行段含已滚出的行内节点时不触发假空档，且不跨章错位', () => {
     const c0 = block(0, 200, [
-      node('p1', 10, 190),                                               // 多行父段 [10, 200]，仍在屏上
-      node('em1', 12, 18, { tagName: 'EM' }),                            // 第 1 行内嵌行内节点，已滚出 viewTop=80
+      node('p1', 10, 190), // 多行父段 [10, 200]，仍在屏上
+      node('em1', 12, 18, { tagName: 'EM' }), // 第 1 行内嵌行内节点，已滚出 viewTop=80
       node('b1', 32, 18, { tagName: 'STRONG' }),
       node('br1', 50, 0, { tagName: 'BR' }),
       node('sp1', 52, 16, { tagName: 'SPAN', className: 'inline' }),
@@ -222,9 +233,9 @@ describe('createReaderGeometry（ReaderPort 的纯几何实现）', () => {
 
   it('currentNodeOf：段内插图已整条离线、父段尾部仍跨线时，不翻到下一段（嵌套块不造假空档）', () => {
     const c0 = block(0, 300, [
-      node('p1', 10, 190),                                                // 父段 [10,200] 尾部跨线
-      node('fig1', 50, 70, { tagName: 'SPAN', className: 'novel-fig' }),  // 段内图 [50,120] 已离线
-      node('p2', 220, 50),                                                // 下一段 [220,270] 在下方
+      node('p1', 10, 190), // 父段 [10,200] 尾部跨线
+      node('fig1', 50, 70, { tagName: 'SPAN', className: 'novel-fig' }), // 段内图 [50,120] 已离线
+      node('p2', 220, 50), // 下一段 [220,270] 在下方
     ])
     expect(currentNodeOf([asEl(c0)], 150)).toEqual({ index: 0, nodeId: 'p1', offsetWithinNode: 140 })
   })

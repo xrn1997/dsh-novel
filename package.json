@@ -1,112 +1,26 @@
 {
-  "name": "@xrn1997/dsh-novel",
-  "version": "0.16.0",
-  "description": "在 DeepSeek Harness（DSH）里读网络小说：legado 书源导入、书架与连续滚动阅读，也能让它念给你听，附六个 AI 助手工具（dshnovel_ 前缀）",
-  "keywords": [
-    "dsh-plugin",
-    "deepseek-harness",
-    "novel",
-    "ebook",
-    "legado",
-    "reader"
-  ],
-  "author": "xrn1997",
-  "license": "Apache-2.0",
-  "publishConfig": {
-    "access": "public"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/xrn1997/dsh-novel.git"
-  },
-  "homepage": "https://github.com/xrn1997/dsh-novel#readme",
-  "bugs": {
-    "url": "https://github.com/xrn1997/dsh-novel/issues"
-  },
+  "name": "dsh-novel-workspace",
+  "version": "0.0.0",
+  "private": true,
+  "description": "dsh-novel 的 pnpm workspace 根：发布包在 packages/plugin",
   "type": "module",
   "packageManager": "pnpm@11.25.0",
-  "main": "lib/index.js",
-  "types": "lib/types/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./lib/types/index.d.ts",
-      "default": "./lib/index.js"
-    },
-    "./client": {
-      "types": "./lib/types/client/index.d.ts",
-      "default": "./lib/client.js"
-    },
-    "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg",
-    "./package.json": "./package.json"
-  },
-  "icon": "./icon.svg",
-  "files": [
-    "lib",
-    "locale",
-    "icon.svg",
-    "cordis.patch.yml",
-    "README.md",
-    "LICENSE",
-    "docs/DETAIL.zh.md",
-    "docs/DETAIL.md",
-    "docs/preview.zh.svg",
-    "docs/preview.svg"
-  ],
-  "dsh": {
-    "bundle": {
-      "patch": "./cordis.patch.yml"
-    },
-    "client": {
-      "inject": [
-        "@deepseek-ai/dsh-client-locale"
-      ],
-      "platform": "web"
-    },
-    "compatibility": {
-      "dshReleases": {
-        "0.1.7-rc.1": "compatible",
-        "0.1.7-rc.2": "compatible",
-        "0.2.0-rc.2": "compatible",
-        "0.2.1-rc.1": "compatible",
-        "0.2.1-rc.2": "compatible",
-        "0.2.1-rc.3": "compatible",
-        "0.2.1-rc.5": "compatible",
-        "0.2.2-rc.1": "compatible",
-        "0.2.2-rc.3": "compatible",
-        "0.2.2-rc.5": "compatible",
-        "0.2.3-alpha.4": "compatible"
-      }
-    }
-  },
   "scripts": {
-    "build": "tsdown && tsc -p tsconfig.build.json",
-    "dev": "tsdown --watch",
-    "prepack": "npm run build",
-    "test": "vitest run",
+    "build": "pnpm --filter @xrn1997/dsh-novel build",
+    "dev": "pnpm --filter @xrn1997/dsh-novel dev",
+    "test": "vitest run --project node --project client",
     "lint": "eslint .",
-    "test:watch": "vitest",
-    "test:compat": "vitest run --config vitest.compat.config.ts",
-    "test:pack": "pnpm build && vitest run --config vitest.pack.config.ts",
-    "gates": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:pack && pnpm test:compat",
+    "test:watch": "vitest --project node --project client",
+    "test:e2e": "vitest run --project e2e",
+    "test:compat": "vitest run --project compat",
+    "test:pack": "pnpm build && vitest run --project pack",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "gates": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm test:pack && pnpm test:compat",
     "typecheck": "tsc --noEmit"
   },
-  "dependencies": {
-    "buffer-crc32": "1.0.0",
-    "cheerio": "^1.0.0",
-    "dom-serializer": "^3.2.0",
-    "domhandler": "^5.0.3",
-    "entities": "^8.1.0",
-    "iconv-lite": "^0.7.3",
-    "image-size": "2.3.0",
-    "opencc-js": "^1.4.2",
-    "undici": "7.30.5",
-    "yauzl": "3.4.0"
-  },
-  "optionalDependencies": {
-    "playwright-core": "1.65.2"
-  },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@deepseek-ai/cordis": "^4.2.0-alpha.3",
     "@deepseek-ai/dsh-api-session-controller": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-api-workspace-controller": "0.2.3-alpha.4",
@@ -116,6 +30,11 @@
     "@deepseek-ai/dsh-client-ui-workspace": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-tools": "0.2.3-alpha.4",
     "@deepseek-ai/schemastery": "^3.20.0-alpha.3",
+    "@dsh-novel/client": "workspace:*",
+    "@dsh-novel/engine": "workspace:*",
+    "@dsh-novel/epub": "workspace:*",
+    "@dsh-novel/server": "workspace:*",
+    "@dsh-novel/shared": "workspace:*",
     "@eslint/js": "^10.0.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
@@ -124,39 +43,40 @@
     "@types/react-dom": "~19.3.0",
     "@types/semver": "^7.5.0",
     "@types/yauzl": "3.4.0",
+    "buffer-crc32": "1.0.0",
+    "cheerio": "^1.0.0",
+    "dom-serializer": "^3.2.0",
+    "domhandler": "^5.0.3",
     "dsh-xiaomi-tts": "^5.7.2",
+    "entities": "^8.1.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
+    "eslint-plugin-boundaries": "7.4.5",
     "eslint-plugin-react-hooks": "^7.1.1",
     "fflate": "0.8.4",
     "globals": "^17.15.0",
+    "iconv-lite": "^0.7.3",
+    "image-size": "2.3.0",
     "jiti": "^2.7.0",
     "jsdom": "^31.0.1",
+    "opencc-js": "^1.4.2",
     "playwright": "1.65.2",
+    "playwright-core": "1.65.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "semver": "^7.8.6",
+    "tldts": "7.6.6",
     "tsdown": "^0.23.8",
     "typescript": "^5.9.0",
     "typescript-eslint": "^8.74.0",
-    "vitest": "^5.1.2"
-  },
-  "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.0.2",
-    "@deepseek-ai/dsh-tools": ">=0.1.7-rc.1 <0.3.0-0",
-    "@deepseek-ai/schemastery": "^3.18.2",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "undici": "7.30.5",
+    "vitest": "^5.1.2",
+    "yauzl": "3.4.0",
+    "zustand": "5.1.0",
+    "@deepseek-ai/dsh-session": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-brand": "0.2.3-alpha.4"
   },
   "engines": {
     "node": ">=24"
-  },
-  "peerDependenciesMeta": {
-    "react": {
-      "optional": true
-    },
-    "react-dom": {
-      "optional": true
-    }
   }
 }

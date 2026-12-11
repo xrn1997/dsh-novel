@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { zhTranslate } from '../../../src/client/copy/index.js'
-import { ReaderScene } from '../../../src/client/reader/reader-scene.js'
-import type { ReaderSession, VisibleNode } from '../../../src/client/reader/reader-session.js'
-import type { ShelfAddOutcome, ShelfSeatInput } from '../../../src/client/shelf/shelf-action.js'
-import type { ReadingTarget, SupplementTarget } from '../../../src/shared/wire.js'
+import { zhTranslate } from '../../../packages/client/src/copy/index.js'
+import { ReaderScene } from '../../../packages/client/src/reader/reader-scene.js'
+import type { ReaderSession, VisibleNode } from '../../../packages/client/src/reader/reader-session.js'
+import type { ShelfAddOutcome, ShelfSeatInput } from '../../../packages/client/src/shelf/shelf-model.js'
+import type { ReadingTarget, SupplementTarget } from '@dsh-novel/shared/wire.js'
 
 /**
  * 阅读场景的交互律：互斥、返回句柄、Esc 归属、离开一问、入架写入。
@@ -27,11 +27,13 @@ interface Harness {
   pushOk: ReturnType<typeof vi.fn>
 }
 
-function makeScene(over: {
-  onShelf?: 'on' | 'off' | 'unknown'
-  addSeat?: (input: ShelfSeatInput) => Promise<ShelfAddOutcome>
-  tocLength?: () => number | null
-} = {}): Harness {
+function makeScene(
+  over: {
+    onShelf?: 'on' | 'off' | 'unknown'
+    addSeat?: (input: ShelfSeatInput) => Promise<ShelfAddOutcome>
+    tocLength?: () => number | null
+  } = {},
+): Harness {
   const session = {
     onShelf: over.onShelf ?? 'off',
     followLink: vi.fn(() => entry),
@@ -40,14 +42,21 @@ function makeScene(over: {
     requestJump: vi.fn(),
   }
   const navigate = vi.fn()
-  const addSeat = vi.fn(over.addSeat ?? (async (input: ShelfSeatInput): Promise<ShelfAddOutcome> =>
-    ({ ok: true as const, bookKey: input.url })))
+  const addSeat = vi.fn(
+    over.addSeat ??
+      (async (input: ShelfSeatInput): Promise<ShelfAddOutcome> => ({ ok: true as const, bookKey: input.url })),
+  )
   const pushOk = vi.fn()
   const scene = new ReaderScene({
     session: session as unknown as ReaderSession,
-    sourceId: 's1', bookKey: 'b1', title: '书',
+    sourceId: 's1',
+    bookKey: 'b1',
+    title: '书',
     tocLength: over.tocLength ?? (() => 3),
-    navigate, addSeat, pushOk, t: zhTranslate,
+    navigate,
+    addSeat,
+    pushOk,
+    t: zhTranslate,
   })
   return { scene, session, navigate, addSeat, pushOk }
 }
@@ -98,9 +107,9 @@ describe('ReaderScene', () => {
     scene.openNote(target, entry)
     const first = scene.state.note?.seq ?? 0
     scene.openNote(target, entry)
-    expect(scene.state.note?.seq).toBe(first + 1)       // 同一脚注再点一次也算「外层重新指向」
+    expect(scene.state.note?.seq).toBe(first + 1) // 同一脚注再点一次也算「外层重新指向」
 
-    scene.toggle('toc')                                  // 开目录 = 只收面板那一档
+    scene.toggle('toc') // 开目录 = 只收面板那一档
     expect(scene.state.surface).toBe('toc')
     expect(scene.state.note).toBeNull()
     expect(session.closeSupplement).not.toHaveBeenCalled()
@@ -166,8 +175,9 @@ describe('ReaderScene', () => {
     const check = (): void => {
       const s = scene.state
       expect(s.mask, `面=${String(s.surface)} 的遮罩投影`).toBe(s.surface === 'prefs' || s.surface === 'export')
-      expect(s.escOwner, `面=${String(s.surface)}、入架一问=${String(s.askShelf)} 的 Esc 归属`)
-        .toBe(s.askShelf ? 'modal' : s.surface === null ? 'none' : 'surface')
+      expect(s.escOwner, `面=${String(s.surface)}、入架一问=${String(s.askShelf)} 的 Esc 归属`).toBe(
+        s.askShelf ? 'modal' : s.surface === null ? 'none' : 'surface',
+      )
     }
     const stop = scene.subscribe(check)
     scene.toggle('prefs')
@@ -185,7 +195,7 @@ describe('ReaderScene', () => {
     expect(scene.state.escOwner).toBe('none')
     scene.toggle('toc')
     expect(scene.state.escOwner).toBe('surface')
-    scene.exitToShelf()                                  // 缺省 onShelf='off'：问到入架一问
+    scene.exitToShelf() // 缺省 onShelf='off'：问到入架一问
     expect(scene.state.escOwner).toBe('modal')
     scene.dismissAsk()
     expect(scene.state.escOwner, '模态退场后浮层重新持有 Esc').toBe('surface')
@@ -202,7 +212,10 @@ describe('ReaderScene', () => {
   it('dismissing the leave prompt is refused while the write is in flight', async () => {
     let release!: (outcome: ShelfAddOutcome) => void
     const { scene } = makeScene({
-      addSeat: () => new Promise<ShelfAddOutcome>((resolve) => { release = resolve }),
+      addSeat: () =>
+        new Promise<ShelfAddOutcome>((resolve) => {
+          release = resolve
+        }),
     })
     scene.exitToShelf()
     const pending = scene.joinAndBack()

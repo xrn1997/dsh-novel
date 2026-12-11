@@ -1,4 +1,4 @@
-import type { JobHost, JobHostSpec, JobOutcome } from '../../src/services/jobs/job-holder.js'
+import type { JobHost, JobHostSpec, JobOutcome } from '@dsh-novel/server/services/jobs/job-holder.js'
 
 /** 宿主 `JobOutputSource.read` 的返回值：独立抄本，不 import 生产 `JobTailRead`——
  *  生产形状变了，这里要人工对齐一次，而不是跟着类型定义一起漂。 */
@@ -50,7 +50,9 @@ export function jobHostDouble(): JobHostDouble {
       spec,
       hooks,
       done: hooks.done,
-      cancel: (reason?: string): void => { hooks.cancel(reason) },
+      cancel: (reason?: string): void => {
+        hooks.cancel(reason)
+      },
       readFrom(from: number): HostReadResult {
         const sources = spec.output
         if (sources === undefined || sources.length === 0) return { text: '', nextOffset: from, lossy: false }
@@ -67,7 +69,9 @@ export function jobHostDouble(): JobHostDouble {
         return result.text
       },
     }
-    void hooks.done.then((outcome) => { settled.push(outcome.status) })
+    void hooks.done.then((outcome) => {
+      settled.push(outcome.status)
+    })
     return self
   }
   return {

@@ -11,7 +11,7 @@ Superseded-by: ADR-0163（决定2 的「判据逐 step 读当前档」收窄为�
 
 ## 决定
 
-1. **三档活值配置 `agentTools`**：`always` / `on-demand`（缺省）/ `off`。取值表 `AGENT_TOOLS_MODES` 是唯一清单：schema 与类型由它派生；三档判据在 `tools/exposure.ts` 按档实现（新增一档要同批改判据）；配置页候选在浏览器半镜像（`src/client/sources/config-fields.ts` 的 `FIELDS`），由 `tests/client/sources/config-fields.test.ts` 对读——浏览器半不 import Node 半配置。它是 volatile 字段：设置 tab 的「运行参数」里改完即生效，不重启。
+1. **三档活值配置 `agentTools`**：`always` / `on-demand`（缺省）/ `off`。取值表 `AGENT_TOOLS_MODES` 是唯一清单：schema 与类型由它派生；三档判据在 `tools/exposure.ts` 按档实现（新增一档要同批改判据）；配置页候选在浏览器半镜像（`packages/client/src/sources/config-fields.ts` 的 `FIELDS`），由 `tests/client/sources/config-fields.test.ts` 对读——浏览器半不 import Node 半配置。它是 volatile 字段：设置 tab 的「运行参数」里改完即生效，不重启。
 2. **三档都不在注册期取舍**：六个工具恒注册，判据逐 step 读当前档——`always` 恒 true，`off` 恒 false，`on-demand` 看打标。热切档位不重挂工具，只换判据答案。
 3. **`on-demand` 由内嵌 skill `novel-reading` 触发**：模型可加载，也允许用户在输入框直接打 `/novel-reading`；两条路给的是同一份正文与同一条暴露判据（`skill` 工具结果按 agent 打标，用户直调的 `user/message` 只有 session 身份，故按会话打标、判据再认 `agent.session`）。正文只写「何时加载 + 调用顺序 + 口径」，不复述工具 schema。用户直调比模型自加载多一条消息的延迟：宿主在 step 准备期先定工具表、后由 `agent/pre-step` 注入用户 skill 正文，所以注入那一步的工具表里还没有 `dshnovel_`；正文与 README 都写明这一点。skill 的在场跟着档位走（档位热更时 `sync` 挂上或摘掉）；可选服务的发现与更替交给宿主公开的 `ctx.inject` 生命周期（服务出现时挂、卸装 / 换实例时随子 fiber 卸载并重跑）。宿主 `skills` 服务缺席时按需档退化为常驻并留痕，注册抛错同样退化——宁可常驻，不留永远不可达的工具。
 4. **打标与可见性**：`tools/result` 里成功的 `skill` 调用命中 `novel-reading` → 记该 agent；判据 = 已打标 ∨ 上一份 request header 已声明 `dshnovel_` 工具。宿主在 step 准备期求值，所以第一步加载、下一步可见。
@@ -39,4 +39,4 @@ Superseded-by: ADR-0163（决定2 的「判据逐 step 读当前档」收窄为�
 - **`deferLoading` / PTC**：见「边界」。
 - **砍描述了事**：省得有限，还动到「空结果不冒充没找到」这类判据文案，风险不对等。
 
-锚点：`src/config.ts`（`AGENT_TOOLS_MODES` / `agentTools` / `choiceField` / `VOLATILE_CONSUMERS`）；`src/tools/exposure.ts`（`NOVEL_TOOL_SKILL` / `installExposure` / `headerDeclaresNovelTools`）；`src/tools/tools.ts`（`buildTools` / `registerTools` / `ToolWhen`）；`src/client/sources/config-fields.ts`（`FIELDS` 的 `agentTools` 项）；`src/client/sources/config-page.tsx`；`tests/tools/exposure.test.ts`；`tests/client/sources/config-page.test.tsx`；`tests/index.test.ts`。
+锚点：`packages/server/src/config.ts`（`AGENT_TOOLS_MODES` / `agentTools` / `choiceField` / `VOLATILE_CONSUMERS`）；`packages/server/src/tools/exposure.ts`（`NOVEL_TOOL_SKILL` / `installExposure` / `headerDeclaresNovelTools`）；`packages/server/src/tools/tools.ts`（`buildTools` / `registerTools` / `ToolWhen`）；`packages/client/src/sources/config-fields.ts`（`FIELDS` 的 `agentTools` 项）；`packages/client/src/sources/config-page.tsx`；`tests/server/tools/exposure.test.ts`；`tests/client/sources/config-page.test.tsx`；`tests/plugin/index.test.ts`。

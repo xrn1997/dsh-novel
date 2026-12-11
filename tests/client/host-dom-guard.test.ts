@@ -37,12 +37,16 @@ describe('宿主 DOM 边界守卫（client 不读宿主私有属性）', () => {
     for (const { file, text } of sources) {
       for (const selector of scanHostSelectors(text)) bad.push(`${file}: ${selector}`)
     }
-    expect(bad, `client 代码引用了宿主私有 DOM 属性（要动宿主布局请先有槽位契约；注释里点名不算）：\n${bad.join('\n')}`).toEqual([])
+    expect(
+      bad,
+      `client 代码引用了宿主私有 DOM 属性（要动宿主布局请先有槽位契约；注释里点名不算）：\n${bad.join('\n')}`,
+    ).toEqual([])
   })
 
   it('负断言：真选择器抓得住，注释里的点名与自家 data-novel-* 不抓', () => {
-    expect(scanHostSelectors('.x [data-conversation-scroll] .y { display: none }'))
-      .toEqual(['data-conversation-scroll'])
+    expect(scanHostSelectors('.x [data-conversation-scroll] .y { display: none }')).toEqual([
+      'data-conversation-scroll',
+    ])
     expect(scanHostSelectors('/* 解释：别用 data-width-handle */ .x { color: red }')).toEqual([])
     expect(scanHostSelectors('.novel-root[data-novel-view="shelf"] { color: red }')).toEqual([])
   })

@@ -1,5 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { AgentContext, ISessions, SessionBinding, SessionReference, SessionRetainOptions } from '@deepseek-ai/dsh-api-session-controller/client'
+import type {
+  AgentContext,
+  ISessions,
+  SessionBinding,
+  SessionReference,
+  SessionRetainOptions,
+} from '@deepseek-ai/dsh-api-session-controller/client'
 import type { IWorkspaces, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { MenuState } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { PopupState } from '@deepseek-ai/dsh-client-ui-commands/client'
@@ -10,8 +16,15 @@ import type {
   InputState,
   SessionInput,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { MoyuCommandUiPort, MoyuHostPort, MoyuInputTriggerController, MoyuInputTriggersPort, MoyuPopupController, MoyuSessionId } from '../../../src/client/moyu/host.js'
-import { clipboardSpanToDetect } from '../../../src/client/moyu/input.js'
+import type {
+  MoyuCommandUiPort,
+  MoyuHostPort,
+  MoyuInputTriggerController,
+  MoyuInputTriggersPort,
+  MoyuPopupController,
+  MoyuSessionId,
+} from '../../../packages/client/src/moyu/host.js'
+import { clipboardSpanToDetect } from '../../../packages/client/src/moyu/input.js'
 
 /**
  * 宿主公开服务面的假体（`tests/client/fake-host.ts` 先例）。
@@ -79,7 +92,10 @@ export class FakeSessions implements ISessions {
   /** `slash/input-insert-text` 的落地钩子：宿主编辑器的 revision-guarded 差量替换。 */
   onInsertText: ((sessionId: string, request: FakeInsertTextRequest) => boolean) | null = null
   private readonly scopeCache = new Map<string, AgentContext>()
-  private readonly projectionData = new Map<string, { plan?: unknown; modelSelection?: unknown; permissions?: unknown }>()
+  private readonly projectionData = new Map<
+    string,
+    { plan?: unknown; modelSelection?: unknown; permissions?: unknown }
+  >()
   private readonly projectionListeners = new Map<string, Set<() => void>>()
 
   private notifyProjection(sessionId: string, face: string): void {
@@ -94,7 +110,10 @@ export class FakeSessions implements ISessions {
     this.notifyProjection(sessionId, 'plan')
   }
 
-  setModelProjection(sessionId: string, next: { provider: string; model: string; reasoningEffort?: string } | undefined): void {
+  setModelProjection(
+    sessionId: string,
+    next: { provider: string; model: string; reasoningEffort?: string } | undefined,
+  ): void {
     const prev = this.projectionData.get(sessionId) ?? {}
     this.projectionData.set(sessionId, { ...prev, modelSelection: next === undefined ? {} : { next } })
     this.notifyProjection(sessionId, 'modelSelection')
@@ -102,7 +121,10 @@ export class FakeSessions implements ISessions {
 
   setPermissionProjection(sessionId: string, currentValue: string | undefined): void {
     const prev = this.projectionData.get(sessionId) ?? {}
-    this.projectionData.set(sessionId, { ...prev, permissions: currentValue === undefined ? undefined : { currentValue } })
+    this.projectionData.set(sessionId, {
+      ...prev,
+      permissions: currentValue === undefined ? undefined : { currentValue },
+    })
     this.notifyProjection(sessionId, 'permissions')
   }
 
@@ -134,15 +156,28 @@ export class FakeSessions implements ISessions {
       __sessionId: sessionId,
       bail: (first: unknown, second?: unknown, third?: unknown) => {
         const subject = typeof first === 'string' ? null : first
-        const event = typeof first === 'string' ? first : (typeof second === 'string' ? second : '')
+        const event = typeof first === 'string' ? first : typeof second === 'string' ? second : ''
         const payload = typeof first === 'string' ? second : third
         this.bailCalls.push({ subject, event, payload })
         if (event !== 'slash/input-insert-text') return false
-        const request = payload as { text?: unknown; span?: { start?: unknown; end?: unknown; draftRev?: unknown } } | undefined
+        const request = payload as
+          | { text?: unknown; span?: { start?: unknown; end?: unknown; draftRev?: unknown } }
+          | undefined
         if (request === undefined || typeof request.text !== 'string') return false
         const span = request.span
-        if (span === undefined || typeof span.start !== 'number' || typeof span.end !== 'number' || typeof span.draftRev !== 'number') return false
-        return this.onInsertText?.(sessionId, { text: request.text, span: { start: span.start, end: span.end, draftRev: span.draftRev } }) === true
+        if (
+          span === undefined ||
+          typeof span.start !== 'number' ||
+          typeof span.end !== 'number' ||
+          typeof span.draftRev !== 'number'
+        )
+          return false
+        return (
+          this.onInsertText?.(sessionId, {
+            text: request.text,
+            span: { start: span.start, end: span.end, draftRev: span.draftRev },
+          }) === true
+        )
       },
     } as unknown as AgentContext
     this.scopeCache.set(sessionId, scopeObj)
@@ -166,7 +201,9 @@ export class FakeSessions implements ISessions {
         const set = this.projectionListeners.get(key) ?? new Set<() => void>()
         set.add(listener)
         this.projectionListeners.set(key, set)
-        return () => { set.delete(listener) }
+        return () => {
+          set.delete(listener)
+        }
       },
     })
     const session = {
@@ -178,10 +215,17 @@ export class FakeSessions implements ISessions {
         this.beginSubmissionCalls.push({ sessionId, mode: input.mode, text: input.text })
         return {
           requestId,
-          abandon: () => { this.abandonedRequests.push(requestId) },
+          abandon: () => {
+            this.abandonedRequests.push(requestId)
+          },
         }
       },
-      prompt: async (content: Array<{ type: string; text?: string }>, mode: string, _signal?: AbortSignal, requestId?: string) => {
+      prompt: async (
+        content: Array<{ type: string; text?: string }>,
+        mode: string,
+        _signal?: AbortSignal,
+        requestId?: string,
+      ) => {
         const text = content.map((part) => part.text ?? '').join('')
         this.promptCalls.push({ sessionId, text, mode, requestId })
         if (this.failNextPrompt !== null) {
@@ -316,7 +360,10 @@ export class FakeConversation {
   /** detect 坐标 → 剪贴板坐标：扫剪贴板边界、拿生产侧 `clipboardSpanToDetect` 倒推——坐标口径
    *  只有一份，假体不再自建 chip 表与逆映射（两边会悄悄漂移）。chip 内部 / 越界边界生产侧返回
    *  null，这里同样跳过。 */
-  private detectToClipboard(sessionId: string, span: { start: number; end: number }): { start: number; end: number } | null {
+  private detectToClipboard(
+    sessionId: string,
+    span: { start: number; end: number },
+  ): { start: number; end: number } | null {
     const draft = this.drafts.get(sessionId) ?? ''
     const occurrences = this.occurrences.get(sessionId) ?? []
     const command = this.claims.get(sessionId)?.token.trimEnd() ?? ''
@@ -337,7 +384,8 @@ export class FakeConversation {
    *  宿主里退格删到 chip 就是整枚消失，而不是「编辑非法」。 */
   applyInputText(sessionId: string, request: FakeInsertTextRequest): boolean {
     if (request.span.draftRev !== this.draftRevision) return false
-    if (request.text === '' && request.span.start === 0 && request.span.end === 1 && this.dropCommandChip(sessionId)) return true
+    if (request.text === '' && request.span.start === 0 && request.span.end === 1 && this.dropCommandChip(sessionId))
+      return true
     const mapped = this.detectToClipboard(sessionId, request.span)
     if (mapped === null) return false
     this.replaceClipboardSpan(sessionId, mapped, request.text)
@@ -400,7 +448,9 @@ export class FakeConversation {
     getSnapshot: (): ReadonlyMap<'/' | '@', readonly string[]> => this.lexicon,
     subscribe: (listener: () => void): (() => void) => {
       this.lexiconListeners.add(listener)
-      return () => { this.lexiconListeners.delete(listener) }
+      return () => {
+        this.lexiconListeners.delete(listener)
+      }
     },
   }
 
@@ -430,11 +480,17 @@ export class FakeConversation {
     getSnapshot: (): DraftFileUploads => this.uploadStates,
     subscribe: (listener: () => void): (() => void) => {
       this.uploadListeners.add(listener)
-      return () => { this.uploadListeners.delete(listener) }
+      return () => {
+        this.uploadListeners.delete(listener)
+      }
     },
   }
 
-  createDrafts = (sessionId: MoyuSessionId, files: readonly File[], uploadImages: boolean): readonly ComposerAttachment[] => {
+  createDrafts = (
+    sessionId: MoyuSessionId,
+    files: readonly File[],
+    uploadImages: boolean,
+  ): readonly ComposerAttachment[] => {
     this.createdDrafts.push({ sessionId: String(sessionId), files, uploadImages })
     const created = files.map((file, index): ComposerAttachment => {
       const id = `draft-${String(sessionId)}-${this.attachments.size + index + 1}` as DraftAttachmentId
@@ -460,7 +516,11 @@ export class FakeConversation {
     this.attachments.delete(id)
     const next = Object.fromEntries(Object.entries(this.uploadStates).filter(([key]) => key !== id))
     this.uploadStates = next
-    for (const [sessionId, ids] of this.attachmentIds) this.attachmentIds.set(sessionId, ids.filter((item) => item !== id))
+    for (const [sessionId, ids] of this.attachmentIds)
+      this.attachmentIds.set(
+        sessionId,
+        ids.filter((item) => item !== id),
+      )
     for (const listener of [...this.uploadListeners]) listener()
   }
 
@@ -474,7 +534,9 @@ export class FakeConversation {
       const sessionId = (actx as unknown as { __sessionId?: string }).__sessionId ?? 'unknown'
       const listeners = this.inputListeners.get(sessionId) ?? new Set<() => void>()
       this.inputListeners.set(sessionId, listeners)
-      const publish = (): void => { for (const listener of [...listeners]) listener() }
+      const publish = (): void => {
+        for (const listener of [...listeners]) listener()
+      }
       const snapshot = (): InputState => {
         const claim = this.claims.get(sessionId)
         return {
@@ -482,7 +544,7 @@ export class FakeConversation {
           attachmentIds: this.attachmentIds.get(sessionId) ?? [],
           draftRev: this.draftRevision,
           phase: this.inputPhase,
-          ...claim === undefined ? {} : { claim },
+          ...(claim === undefined ? {} : { claim }),
           occurrences: this.occurrences.get(sessionId) ?? [],
           queue: [],
         }
@@ -490,7 +552,12 @@ export class FakeConversation {
       return {
         state: {
           getSnapshot: snapshot,
-          subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+          subscribe: (listener: () => void) => {
+            listeners.add(listener)
+            return () => {
+              listeners.delete(listener)
+            }
+          },
         },
         setDraft: (text: string) => {
           this.drafts.set(sessionId, text)
@@ -507,7 +574,10 @@ export class FakeConversation {
           return true
         },
         removeAttachment: (id: DraftAttachmentId) => {
-          this.attachmentIds.set(sessionId, (this.attachmentIds.get(sessionId) ?? []).filter((item) => item !== id))
+          this.attachmentIds.set(
+            sessionId,
+            (this.attachmentIds.get(sessionId) ?? []).filter((item) => item !== id),
+          )
           publish()
           return true
         },
@@ -572,7 +642,10 @@ export class FakeConversation {
         },
       } as unknown as SessionInput
     },
-    requestDraftInitialization: (binding: SessionBinding, options: { prompt?: string; whenDraftExists?: 'replace' | 'append' | 'keep' }) => {
+    requestDraftInitialization: (
+      binding: SessionBinding,
+      options: { prompt?: string; whenDraftExists?: 'replace' | 'append' | 'keep' },
+    ) => {
       const sessionId = String(binding.sessionId)
       const hasDraft = (this.drafts.get(sessionId) ?? '') !== '' || (this.attachmentIds.get(sessionId) ?? []).length > 0
       if (hasDraft && options.whenDraftExists !== 'replace' && options.whenDraftExists !== 'append') return 'preserved'
@@ -600,25 +673,35 @@ export class FakeWorkspaces implements IWorkspaces {
   readonly list = {
     getSnapshot: () => {
       if (this.failSnapshot) throw new Error('workspace snapshot failed')
-      return this.override !== null ? this.override : ({
-      items: this.items,
-      archivedSessionIds: [],
-      pinnedSessionIds: [],
-      state: this.phase === 'ready' ? 'idle' : 'loading',
-      phase: this.phase,
-      error: null,
-    })
+      return this.override !== null
+        ? this.override
+        : {
+            items: this.items,
+            archivedSessionIds: [],
+            pinnedSessionIds: [],
+            state: this.phase === 'ready' ? 'idle' : 'loading',
+            phase: this.phase,
+            error: null,
+          }
     },
     subscribe: (listener: () => void) => {
       if (this.failSubscribe) throw new Error('workspace subscribe failed')
       this.listeners.add(listener)
-      return () => { this.listeners.delete(listener) }
+      return () => {
+        this.listeners.delete(listener)
+      }
     },
   } as unknown as IWorkspaces['list']
 
   /** 测试推手：换工作区行并通知（枚举面的「快照变即推」语义）。`phase=pending` 是未就绪首帧。 */
   setItems(items: Array<{ workspaceId: string; title: string }>, phase: 'pending' | 'ready' = 'ready'): void {
-    this.items = items.map((item) => ({ ...item, path: `/w/${item.workspaceId}`, sessionIds: [], createdAt: 0, updatedAt: 0 })) as unknown as WorkspaceView[]
+    this.items = items.map((item) => ({
+      ...item,
+      path: `/w/${item.workspaceId}`,
+      sessionIds: [],
+      createdAt: 0,
+      updatedAt: 0,
+    })) as unknown as WorkspaceView[]
     this.phase = phase
     for (const listener of [...this.listeners]) listener()
   }
@@ -689,7 +772,9 @@ class FakeInputTriggers implements MoyuInputTriggersPort {
     getSnapshot: (): MenuState => this.menuState,
     subscribe: (listener: () => void): (() => void) => {
       this.menuListeners.add(listener)
-      return () => { this.menuListeners.delete(listener) }
+      return () => {
+        this.menuListeners.delete(listener)
+      }
     },
   }
 
@@ -697,7 +782,9 @@ class FakeInputTriggers implements MoyuInputTriggersPort {
     getSnapshot: () => this.headersValue,
     subscribe: (listener: () => void): (() => void) => {
       this.headerListeners.add(listener)
-      return () => { this.headerListeners.delete(listener) }
+      return () => {
+        this.headerListeners.delete(listener)
+      }
     },
   }
 
@@ -736,8 +823,17 @@ class FakeCommandUi implements MoyuCommandUiPort {
   /** 宿主 `select(index)` 收到的下标：本地行号与 baseIndex 的区分靠它。 */
   readonly selectCalls: number[] = []
   private popupState: PopupState = {
-    open: false, command: null, status: 'pending', options: [], search: '', searchLabels: null,
-    active: 0, submitting: false, confirming: null, acknowledged: false, error: null,
+    open: false,
+    command: null,
+    status: 'pending',
+    options: [],
+    search: '',
+    searchLabels: null,
+    active: 0,
+    submitting: false,
+    confirming: null,
+    acknowledged: false,
+    error: null,
   }
   private readonly listeners = new Set<() => void>()
 
@@ -752,21 +848,38 @@ class FakeCommandUi implements MoyuCommandUiPort {
         getSnapshot: (): PopupState => this.popupState,
         subscribe: (listener: () => void): (() => void) => {
           this.listeners.add(listener)
-          return () => { this.listeners.delete(listener) }
+          return () => {
+            this.listeners.delete(listener)
+          }
         },
       },
-      setSearch: (search: string) => { this.popupState = { ...this.popupState, search }; for (const listener of [...this.listeners]) listener() },
+      setSearch: (search: string) => {
+        this.popupState = { ...this.popupState, search }
+        for (const listener of [...this.listeners]) listener()
+      },
       move: () => undefined,
       highlight: () => undefined,
       select: async (index: number) => {
         this.selectCalls.push(index)
         // 宿主 settle 成功后写回 CLOSED：`command` 也清空（调用点必须提前捕获命令）。
         this.seedPopup({
-          open: false, command: null, status: 'pending', options: [], search: '', searchLabels: null,
-          active: 0, submitting: false, confirming: null, acknowledged: false, error: null,
+          open: false,
+          command: null,
+          status: 'pending',
+          options: [],
+          search: '',
+          searchLabels: null,
+          active: 0,
+          submitting: false,
+          confirming: null,
+          acknowledged: false,
+          error: null,
         })
       },
-      acknowledge: (acknowledged: boolean) => { this.popupState = { ...this.popupState, acknowledged }; for (const listener of [...this.listeners]) listener() },
+      acknowledge: (acknowledged: boolean) => {
+        this.popupState = { ...this.popupState, acknowledged }
+        for (const listener of [...this.listeners]) listener()
+      },
       cancelConfirmation: () => undefined,
       confirm: async () => undefined,
       retry: () => undefined,
@@ -806,10 +919,7 @@ export function makeFakeMoyuHost(options: { launchFaces?: boolean } = {}): FakeM
   const workspaces = new FakeWorkspaces()
   const launch: FakeLaunchFaces = {
     presetRoster: {
-      presets: [
-        { id: 'standard', isDefault: true },
-        { id: 'ptc' },
-      ],
+      presets: [{ id: 'standard', isDefault: true }, { id: 'ptc' }],
     },
     permissionCatalog: {
       options: [
@@ -886,7 +996,7 @@ export function makeFakeMoyuHost(options: { launchFaces?: boolean } = {}): FakeM
           host.connectCalls.push({
             workspaceId: String(workspaceId),
             sessionId,
-            ...options?.agentPreset === undefined ? {} : { agentPreset: options.agentPreset },
+            ...(options?.agentPreset === undefined ? {} : { agentPreset: options.agentPreset }),
           })
           return sessionId as MoyuSessionId
         },
@@ -901,28 +1011,35 @@ export function makeFakeMoyuHost(options: { launchFaces?: boolean } = {}): FakeM
           }
         },
       },
-      pluginNavigation: { openList: () => { host.openListCalls += 1 } },
+      pluginNavigation: {
+        openList: () => {
+          host.openListCalls += 1
+        },
+      },
     },
   }
   if (options.launchFaces === true) {
     host.port.agentPresets = {
-      list: async () => launch.failPresetList
-        ? { ok: false, error: { message: 'preset roster unavailable' } }
-        : { ok: true, value: launch.presetRoster },
+      list: async () =>
+        launch.failPresetList
+          ? { ok: false, error: { message: 'preset roster unavailable' } }
+          : { ok: true, value: launch.presetRoster },
       select: async (sessionId, preset) => {
         launch.presetSelectCalls.push({ sessionId: String(sessionId), preset })
         return { ok: true, value: undefined }
       },
     }
     host.port.permissionPresets = {
-      catalog: async () => launch.failPermissionCatalog
-        ? { ok: false, error: { message: 'permission catalog unavailable' } }
-        : { ok: true, value: launch.permissionCatalog },
+      catalog: async () =>
+        launch.failPermissionCatalog
+          ? { ok: false, error: { message: 'permission catalog unavailable' } }
+          : { ok: true, value: launch.permissionCatalog },
     }
     host.port.modelsRemote = {
-      catalog: async () => launch.failModelCatalog
-        ? { ok: false, error: { message: 'model catalog unavailable' } }
-        : { ok: true, value: launch.modelCatalogValue },
+      catalog: async () =>
+        launch.failModelCatalog
+          ? { ok: false, error: { message: 'model catalog unavailable' } }
+          : { ok: true, value: launch.modelCatalogValue },
     }
     host.port.sessionRemote = {
       selectModel: async (request) => {

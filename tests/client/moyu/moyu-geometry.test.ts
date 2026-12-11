@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
-import { moyuReadingPositionAt } from '../../../src/client/moyu/geometry.js'
+import { moyuReadingPositionAt } from '../../../packages/client/src/moyu/geometry.js'
 
 /**
  * 舞台阅读位置的钉子：摸鱼只有一章摊在同一根滚动区里，段号按视口顶判（与阅读器滚动模式
@@ -10,7 +10,14 @@ import { moyuReadingPositionAt } from '../../../src/client/moyu/geometry.js'
 
 function rect(top: number, height: number): DOMRect {
   return {
-    top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top,
+    top,
+    bottom: top + height,
+    height,
+    left: 0,
+    right: 0,
+    width: 0,
+    x: 0,
+    y: top,
     toJSON: () => ({}),
   }
 }

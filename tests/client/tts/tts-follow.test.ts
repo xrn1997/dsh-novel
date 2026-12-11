@@ -1,13 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
-import { classifyFollow, createFollowController } from '../../../src/client/tts/follow-controller.js'
-import type { FollowLive } from '../../../src/client/tts/follow-controller.js'
+import { classifyFollow, createFollowController } from '../../../packages/client/src/tts/follow-controller.js'
+import type { FollowLive } from '../../../packages/client/src/tts/follow-controller.js'
 
 /**
  * 跟读策略的行为网（零 React / 零 DOM）：只钉「什么时候 reveal、用哪个 target、
  * 要不要写位置」；阅读器视图与会话的接线另有整页用例。
  */
 const live = (over: Partial<FollowLive> = {}): FollowLive => ({
-  active: true, bookKey: 'k1', chapterIndex: 0, paragraphIndex: 1, ...over,
+  active: true,
+  bookKey: 'k1',
+  chapterIndex: 0,
+  paragraphIndex: 1,
+  ...over,
 })
 
 function make() {
@@ -128,14 +132,15 @@ describe('跟读 controller：跟随 / 让位 / 重接', () => {
       { mode: 'locate', write: true, bottomInset: 0 },
     )
   })
-
 })
 
 describe('跟读 controller：让位状态机是三种阅读方式共用的一个（视图只订阅它）', () => {
   it('takeOver / resume 翻转 yielded，并只在翻转时通知订阅者', () => {
     const { controller } = make()
     const seen: boolean[] = []
-    const off = controller.subscribe(() => { seen.push(controller.getSnapshot()) })
+    const off = controller.subscribe(() => {
+      seen.push(controller.getSnapshot())
+    })
     expect(controller.getSnapshot(), '默认跟随（未让位）').toBe(false)
 
     controller.takeOver()

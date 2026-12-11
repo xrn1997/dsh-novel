@@ -1,0 +1,123 @@
+{
+  "name": "@xrn1997/dsh-novel",
+  "version": "0.16.0",
+  "description": "在 DeepSeek Harness（DSH）里读网络小说：legado 书源导入、书架与连续滚动阅读，也能让它念给你听，附六个 AI 助手工具（dshnovel_ 前缀）",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "novel",
+    "ebook",
+    "legado",
+    "reader"
+  ],
+  "author": "xrn1997",
+  "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xrn1997/dsh-novel.git"
+  },
+  "homepage": "https://github.com/xrn1997/dsh-novel#readme",
+  "bugs": {
+    "url": "https://github.com/xrn1997/dsh-novel/issues"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "types": "./lib/client.d.ts",
+      "default": "./lib/client.js"
+    },
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "icon": "./icon.svg",
+  "files": [
+    "lib",
+    "locale",
+    "icon.svg",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "docs/DETAIL.zh.md",
+    "docs/DETAIL.md",
+    "docs/preview.zh.svg",
+    "docs/preview.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-locale"
+      ],
+      "platform": "web"
+    },
+    "compatibility": {
+      "dshReleases": {
+        "0.1.7-rc.1": "compatible",
+        "0.1.7-rc.2": "compatible",
+        "0.2.0-rc.2": "compatible",
+        "0.2.1-rc.1": "compatible",
+        "0.2.1-rc.2": "compatible",
+        "0.2.1-rc.3": "compatible",
+        "0.2.1-rc.5": "compatible",
+        "0.2.2-rc.1": "compatible",
+        "0.2.2-rc.3": "compatible",
+        "0.2.2-rc.5": "compatible",
+        "0.2.3-alpha.4": "compatible"
+      }
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "prepack": "node ../../scripts/sync-package-docs.ts && npm run build"
+  },
+  "optionalDependencies": {
+    "playwright-core": "1.65.2"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.2.0-alpha.3",
+    "@deepseek-ai/dsh-api-session-controller": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-api-workspace-controller": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-commands": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-conversation": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-input-trigger": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-ui-workspace": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.4",
+    "@deepseek-ai/schemastery": "^3.20.0-alpha.3",
+    "@dsh-novel/client": "workspace:*",
+    "@dsh-novel/server": "workspace:*",
+    "@dsh-novel/shared": "workspace:*",
+    "dsh-xiaomi-tts": "^5.7.2"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.2",
+    "@deepseek-ai/dsh-tools": ">=0.1.7-rc.1 <0.3.0-0",
+    "@deepseek-ai/schemastery": "^3.18.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  },
+  "dependencies": {}
+}

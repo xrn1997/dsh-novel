@@ -1,0 +1,138 @@
+import iconv from 'iconv-lite'
+import { Worker } from 'node:worker_threads'
+import type { ChapterSpan } from './local-meta.js'
+
+export class LocalImportError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = new.target.name
+  }
+}
+
+/** 本地文件解码链（不复用 fetcher.decodeBody——其兜底是 UTF-8，GBK 会乱码；本地文件也没有 Content-Type）：
+ *  BOM 优先 → UTF-8 严格探测 → GBK 回退。 */
+export function decodeLocalText(buf: Buffer): { text: string; encoding: string } {
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    return { text: buf.subarray(3).toString('utf8'), encoding: 'utf-8-bom' }
+  }
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return { text: iconv.decode(buf.subarray(2), 'utf16-le'), encoding: 'utf-16le' }
+  }
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    return { text: iconv.decode(buf.subarray(2), 'utf16-be'), encoding: 'utf-16be' }
+  }
+  // Buffer.toString('utf8') 会把非法字节静默换成 U+FFFD——必须用 fatal TextDecoder
+  try {
+    return { text: new TextDecoder('utf-8', { fatal: true }).decode(buf), encoding: 'utf-8' }
+  } catch {
+    return { text: iconv.decode(buf, 'gbk'), encoding: 'gbk' } // 启发式固有误差（GBK 猜错即乱码）
+  }
+}
+
+/** 章节标题行（钉死的正则）：第X章/卷/回/节/集/部/篇（中文数字含大写，含「卷二」单位在前形态）+ 序章楔子番外尾声后记 + Chapter N */
+export const CHAPTER_RE =
+  /^\s*(?:第[0-9零一二三四五六七八九十百千万亿两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+[章卷回节集部篇]|[章卷回节集部篇][0-9零一二三四五六七八九十百千万亿两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+|序章|楔子|番外|尾声|后记|Chapter\s*\d+)\s*[:：.、\s]*(.*)$/
+
+/** 按标题行切章，返回字符偏移表（start=标题行之后，end=下一标题行之前/EOF） */
+export function splitChapters(text: string): ChapterSpan[] {
+  const spans: ChapterSpan[] = []
+  let segStart = 0
+  let name: string | null = null
+  let offset = 0
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    if (CHAPTER_RE.test(line)) {
+      if (name !== null)
+        spans.push({ name, start: segStart, end: offset - 1 }) // 上一段：结束于本行行首前
+      else if (offset > 0 && text.slice(0, offset).trim() !== '') {
+        spans.push({ name: '正文', start: 0, end: offset - 1 }) // 标题前的引言段
+      }
+      name = line.trim()
+      segStart = offset + rawLine.length + 1 // 标题行之后（+1 = \n）
+    }
+    offset += rawLine.length + 1
+  }
+  if (name !== null) spans.push({ name, start: segStart, end: text.length })
+  else spans.push({ name: '正文', start: 0, end: text.length }) // 无标题 → 单章
+  return spans
+}
+
+/** 解码后的可读性判据：空字符与全空白都拒，但保留原有错误文案（导入失败类目）。 */
+export function assertReadableDecodedText(text: string): void {
+  if (text.includes('\u0000')) {
+    throw new LocalImportError(
+      '文件解码后含空字符（U+0000）：这不是可读文本（可能是被清零/截断的二进制，或本插件不支持的无 BOM 的 UTF-16 一类编码）',
+    )
+  }
+  if (text.trim() === '') {
+    throw new LocalImportError('文件里没有可读的内容（全文只有空白）：不按「一章空白正文」入架')
+  }
+}
+
+/** 超过这个字节数才 offload：小文件同步解码更快，也不为每本书付一次 worker 启动。 */
+export const TEXT_IMPORT_WORKER_MIN_BYTES = 4 * 1024 * 1024
+
+/** 工作线程源码：把生产函数原样序列化进去（同一份实现，不复制第二套解码/切章判据）。 */
+const WORKER_SRC = `
+const fs = require('node:fs')
+const iconv = require('iconv-lite')
+class LocalImportError extends Error {}
+const decodeLocalText = ${decodeLocalText.toString()}
+const CHAPTER_RE = ${CHAPTER_RE.toString()}
+const splitChapters = ${splitChapters.toString()}
+const assertReadableDecodedText = ${assertReadableDecodedText.toString()}
+const { parentPort, workerData } = require('node:worker_threads')
+try {
+  const buf = fs.readFileSync(workerData.file)
+  const { text, encoding } = decodeLocalText(buf)
+  assertReadableDecodedText(text)
+    const chapters = splitChapters(text)
+  const meta = { title: workerData.title, originalName: workerData.originalName, importedAt: workerData.importedAt, encoding, chapters, length: text.length }
+  const json = JSON.stringify(meta, null, 2)
+  const file = workerData.jsonPath
+  const tmp = file + '.' + process.pid + '.' + Math.random().toString(36).slice(2) + '.tmp'
+  fs.writeFileSync(tmp, json, 'utf8')
+  try { fs.renameSync(tmp, file) } catch (e) { try { fs.rmSync(tmp, { force: true }) } catch {} ; throw e }
+  parentPort.postMessage({ ok: true, encoding, chapterCount: chapters.length })
+} catch (e) {
+  parentPort.postMessage({ ok: false, message: e instanceof Error ? e.message : String(e) })
+}
+`
+
+export interface TextImportData {
+  encoding: string
+  chapterCount: number
+}
+
+/** 在 worker 里解码 + 校验 + 切章：100MB 级 TXT 的主线程只付一次 worker 启动与落盘。 */
+export function splitTextInWorker(input: {
+  file: string
+  title: string
+  originalName: string
+  importedAt: number
+  jsonPath: string
+}): Promise<TextImportData> {
+  return new Promise((resolve, reject) => {
+    const { file, title, originalName, importedAt, jsonPath } = input
+    const worker = new Worker(WORKER_SRC, {
+      eval: true,
+      workerData: { file, title, originalName, importedAt, jsonPath },
+    })
+    let settled = false
+    worker.once('message', (message: unknown) => {
+      settled = true
+      const m = message as { ok: boolean; encoding?: string; chapterCount?: number; message?: string }
+      if (m.ok && m.encoding !== undefined && m.chapterCount !== undefined) {
+        resolve({ encoding: m.encoding, chapterCount: m.chapterCount })
+      } else {
+        reject(new LocalImportError(m.message ?? 'TXT 导入 worker 失败'))
+      }
+    })
+    worker.once('error', (e: Error) => {
+      if (!settled) reject(e)
+    })
+    worker.once('exit', (code) => {
+      if (!settled) reject(new Error(`TXT 导入 worker 提前退出（${code}）`))
+    })
+  })
+}

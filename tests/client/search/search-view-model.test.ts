@@ -1,22 +1,37 @@
 import { describe, expect, it } from 'vitest'
-import type { SearchGroup, SearchHit } from '../../../src/shared/wire.js'
+import type { SearchGroup, SearchHit } from '@dsh-novel/shared/wire.js'
 import {
-  addAllReceipt, bookRowKey, bookRows, deriveRound, isSeatLanded, newlyLandedSeats, rowId, rowKeys,
-  rowMeta, shelfSeats, shortAuthor,
-} from '../../../src/client/search/search-view-model.js'
-import type { RowRef } from '../../../src/client/search/search-view-model.js'
+  addAllReceipt,
+  bookRowKey,
+  bookRows,
+  deriveRound,
+  isSeatLanded,
+  newlyLandedSeats,
+  rowId,
+  rowKeys,
+  rowMeta,
+  shelfSeats,
+  shortAuthor,
+} from '../../../packages/client/src/search/search-view-model.js'
+import type { RowRef } from '../../../packages/client/src/search/search-view-model.js'
 import { pick } from '../../support/fixture.js'
 
 /**
- * 搜索结果页派生的钉子（判据的「为什么」住 `CONTEXT.md` 的单位律词条与 `ADR-0032` / `ADR-0033`，
+ * 搜索结果页派生的钉子（判据的「为什么」住 `AGENTS.md` 的单位律词条与 `ADR-0032` / `ADR-0033`，
  * 这里只钉算式本身）。单位律、行身份与逐源回读各自一条钉子，都不必起 DOM——视图只消费
  * 这一层的派生结果。
  */
 
 function hit(partial: Partial<SearchHit> & { title: string }): SearchHit {
   return {
-    author: null, url: null, coverUrl: null, intro: null,
-    lastChapterName: null, kind: null, wordCount: null, ...partial,
+    author: null,
+    url: null,
+    coverUrl: null,
+    intro: null,
+    lastChapterName: null,
+    kind: null,
+    wordCount: null,
+    ...partial,
   }
 }
 
@@ -48,8 +63,8 @@ describe('轮级读数：条／本／家三条读数绝不折叠', () => {
     expect(onlyEmpty).toEqual({ searched: 1, answered: 1, failed: 0, hits: 0, kept: 0, suspect: 0 })
   })
   it('kept 只汇总分区结果，不在此写第二份判据（收口与组头因此对得上）', () => {
-    expect(s.kept).toBe(2)                     // s2 那一条被判 suspect，移出默认视野
-    expect(s.kept).toBeLessThan(s.hits)        // 两个数不一致 → 收口行必须并报
+    expect(s.kept).toBe(2) // s2 那一条被判 suspect，移出默认视野
+    expect(s.kept).toBeLessThan(s.hits) // 两个数不一致 → 收口行必须并报
   })
 })
 
@@ -71,10 +86,12 @@ describe('行身份：(源, 地址) 只喂 React key 与元数据回读；架位
     expect(before[0]).not.toBe(after[0])
   })
   it('rowMeta：同址两行取第一条的元数据（同一地址的封面本就是一份）', () => {
-    const meta = rowMeta([group('s1', [
-      hit({ title: '甲', url: 'u1', coverUrl: 'c-first' }),
-      hit({ title: '甲', url: 'u1', coverUrl: 'c-second' }),
-    ])])
+    const meta = rowMeta([
+      group('s1', [
+        hit({ title: '甲', url: 'u1', coverUrl: 'c-first' }),
+        hit({ title: '甲', url: 'u1', coverUrl: 'c-second' }),
+      ]),
+    ])
     expect(meta.get(rowId('s1', 'u1'))?.coverUrl).toBe('c-first')
     expect(meta.size).toBe(1)
   })
@@ -84,7 +101,9 @@ describe('按书轴：行 key 认名字对、逐源行回读命中', () => {
   const view = deriveRound({
     keyword: '斗罗',
     groups: [
-      group('s1', [hit({ title: '斗罗大陆', author: '唐家三少', url: 'u1', coverUrl: 'c1', lastChapterName: '第 1 章' })]),
+      group('s1', [
+        hit({ title: '斗罗大陆', author: '唐家三少', url: 'u1', coverUrl: 'c1', lastChapterName: '第 1 章' }),
+      ]),
       group('s2', [hit({ title: '斗罗大陆', author: '唐家三少', url: 'u2' })], { statusDetail: 'ok' }),
     ],
   })
@@ -96,16 +115,28 @@ describe('按书轴：行 key 认名字对、逐源行回读命中', () => {
     expect(bookRowKey({ ...book, title: '别的书' })).not.toBe(bookRowKey(book))
   })
   it('bookRows：名字用归并带来的那一份，其余从本轮命中回读；回读不到给 null，不发明缺键', () => {
-    const rows = bookRows(book, rowMeta([
-      group('s1', [hit({ title: '斗罗大陆', author: '唐家三少', url: 'u1', coverUrl: 'c1', lastChapterName: '第 1 章' })]),
-      group('s2', [hit({ title: '斗罗大陆', author: '唐家三少', url: 'u2' })], { statusDetail: 'ok' }),
-    ]))
-    expect(rows).toHaveLength(2)
-    expect(pick(rows, 1).hit.coverUrl).toBeNull()          // s2 那条命中没有封面
-    expect(pick(rows, 0).hit.coverUrl).toBe('c1')
-    expect(Object.keys(pick(rows, 1).hit).sort()).toEqual(
-      ['author', 'coverUrl', 'intro', 'kind', 'lastChapterName', 'title', 'url', 'wordCount'],
+    const rows = bookRows(
+      book,
+      rowMeta([
+        group('s1', [
+          hit({ title: '斗罗大陆', author: '唐家三少', url: 'u1', coverUrl: 'c1', lastChapterName: '第 1 章' }),
+        ]),
+        group('s2', [hit({ title: '斗罗大陆', author: '唐家三少', url: 'u2' })], { statusDetail: 'ok' }),
+      ]),
     )
+    expect(rows).toHaveLength(2)
+    expect(pick(rows, 1).hit.coverUrl).toBeNull() // s2 那条命中没有封面
+    expect(pick(rows, 0).hit.coverUrl).toBe('c1')
+    expect(Object.keys(pick(rows, 1).hit).sort()).toEqual([
+      'author',
+      'coverUrl',
+      'intro',
+      'kind',
+      'lastChapterName',
+      'title',
+      'url',
+      'wordCount',
+    ])
   })
 })
 
@@ -153,8 +184,8 @@ describe('架位：凭地址认，数架位不数 PUT', () => {
   const bad = { ok: false, error: new Error('只读') } as const
   const rows: RowRef[] = [
     { sourceId: 's1', hit: hit({ title: 'a', url: 'u1' }) },
-    { sourceId: 's2', hit: hit({ title: 'a', url: 'u1' }) },   // 跨源同址 = 一行一 PUT，但只有一个架位
-    { sourceId: 's1', hit: hit({ title: 'a', url: null }) },   // 没地址的那条进不了架
+    { sourceId: 's2', hit: hit({ title: 'a', url: 'u1' }) }, // 跨源同址 = 一行一 PUT，但只有一个架位
+    { sourceId: 's1', hit: hit({ title: 'a', url: null }) }, // 没地址的那条进不了架
   ]
   it('shelfSeats 只数有地址的行，且跨源同址也折叠成一个架位', () => {
     expect([...shelfSeats(rows)]).toEqual(['u1'])
@@ -166,10 +197,16 @@ describe('架位：凭地址认，数架位不数 PUT', () => {
     expect(newlyLandedSeats(rows.slice(0, 2), [bad, ok])).toEqual(['u1'])
   })
   it('addAllReceipt 一次给 newly / stillMissing / noAddress', () => {
-    expect(addAllReceipt({ rows, landed: new Set(), todo: rows.slice(0, 2), outcomes: [bad, ok] }))
-      .toEqual({ newly: ['u1'], stillMissing: 0, noAddress: 1 })
-    expect(addAllReceipt({ rows, landed: new Set(), todo: rows.slice(0, 2), outcomes: [bad, bad] }))
-      .toEqual({ newly: [], stillMissing: 1, noAddress: 1 })
+    expect(addAllReceipt({ rows, landed: new Set(), todo: rows.slice(0, 2), outcomes: [bad, ok] })).toEqual({
+      newly: ['u1'],
+      stillMissing: 0,
+      noAddress: 1,
+    })
+    expect(addAllReceipt({ rows, landed: new Set(), todo: rows.slice(0, 2), outcomes: [bad, bad] })).toEqual({
+      newly: [],
+      stillMissing: 1,
+      noAddress: 1,
+    })
   })
   it('入架态按地址认：源不同但地址相同算已落；无地址永远未落', () => {
     expect(isSeatLanded(new Set(['u1']), hit({ title: 'a', url: 'u1' }))).toBe(true)

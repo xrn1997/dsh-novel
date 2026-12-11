@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
-import { ELEM_OPS, elemHostOp, elemWrapperSource } from '../../src/engine/host-surface-elem.js'
+import { ELEM_OPS, elemHostOp, elemWrapperSource } from '@dsh-novel/engine/host-surface-elem.js'
 import { must } from '../support/fixture.js'
 
 /**
@@ -27,7 +27,8 @@ function scopeOf(): (code: string) => unknown {
   const context = vm.createContext({
     call: hostCall,
     ser: (v: unknown): string => JSON.stringify(v),
-    msg: (e: unknown): string => (e !== null && typeof e === 'object' && 'message' in e ? String(e.message) : String(e)),
+    msg: (e: unknown): string =>
+      e !== null && typeof e === 'object' && 'message' in e ? String(e.message) : String(e),
   })
   // g 必须是 vm realm 的 globalThis（真实引导里它就是 `})(globalThis)` 那个对象）：片段把
   // `__mkElem__` 挂到 g 上，探针脚本才能按脚本可见的形状读到它。
@@ -54,7 +55,10 @@ describe('元素面的 op 名册与沙箱侧 wrapper 同源', () => {
   })
 
   it('片段已搬出 js-sandbox：BOOTSTRAP 只在加载时插一次，不再有第二份抄本', () => {
-    const sandboxSrc = readFileSync(fileURLToPath(new URL('../../src/engine/js-sandbox.ts', import.meta.url)), 'utf8')
+    const sandboxSrc = readFileSync(
+      fileURLToPath(new URL('../../packages/engine/src/js-sandbox-bootstrap.ts', import.meta.url)),
+      'utf8',
+    )
     expect(sandboxSrc.match(/\$\{elemWrapperSource\(\)\}/g), 'BOOTSTRAP 必须恰好插一次').toHaveLength(1)
     expect(sandboxSrc, '片段本体还留在求值文件里').not.toContain('g.__wrapElems__ = wrapElems')
   })
@@ -63,7 +67,9 @@ describe('元素面的 op 名册与沙箱侧 wrapper 同源', () => {
 describe('元素面宿主分派（op 名 + JSON → JSON）', () => {
   it('名册里的每个 op 都真的可达（不落到「未知元素桥操作」）', () => {
     for (const op of ELEM_OPS) {
-      expect(() => elemHostOp(op, { html: '', rule: '', name: '' }), `名册有 ${op} 而分派不认`).not.toThrow(/未知元素桥操作/)
+      expect(() => elemHostOp(op, { html: '', rule: '', name: '' }), `名册有 ${op} 而分派不认`).not.toThrow(
+        /未知元素桥操作/,
+      )
     }
   })
 
@@ -129,8 +135,9 @@ describe('元素面 wrapper 片段的 vm 级行为（逐函数可测，不再只
 
 describe('remove 的整页判据（前导注释 + doctype 的整页不回写成 body 内容）', () => {
   it('前导注释的整页文档串化整份文档（含 html/doctype），不是 body 顶层子节点', () => {
-    const html = '<!-- 前导注释 --><!doctype html><html><head></head>'
-      + '<body><div id="root"><p id="gone">y</p><p>留</p></div></body></html>'
+    const html =
+      '<!-- 前导注释 --><!doctype html><html><head></head>' +
+      '<body><div id="root"><p id="gone">y</p><p>留</p></div></body></html>'
     const out = String(elemHostOp('remove', { html, rule: '#gone' }))
     expect(out).toContain('<html')
     expect(out).toContain('</html>')

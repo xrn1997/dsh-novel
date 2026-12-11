@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ROUTES, TTS_DEFAULTS, ttsAudioUrl } from '../../../src/shared/wire.js'
-import type { RouteTarget, ShelfEntry, WriteMethod } from '../../../src/shared/wire.js'
-import { apiGet, apiSend } from '../../../src/client/app/api.js'
-import { resetPanelShelf } from '../../../src/client/shelf/panel-shelf.js'
+import { ROUTES, TTS_DEFAULTS, ttsAudioUrl } from '@dsh-novel/shared/wire.js'
+import type { RouteTarget, ShelfEntry, WriteMethod } from '@dsh-novel/shared/wire.js'
+import { apiGet, apiSend } from '../../../packages/client/src/app/api.js'
+import { resetPanelShelf } from '../../../packages/client/src/shelf/panel-shelf.js'
 import {
   TTS_MAX_CONSECUTIVE_FAILURES,
   browserTtsVoices,
@@ -19,8 +19,8 @@ import {
   startListening,
   stopListening,
   ttsPlayer,
-} from '../../../src/client/tts/player.js'
-import type { StartListeningInput } from '../../../src/client/tts/player.js'
+} from '../../../packages/client/src/tts/player.js'
+import type { StartListeningInput } from '../../../packages/client/src/tts/player.js'
 import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from './tts-fakes.js'
 import { readerRouteGet } from '../reader/reader-fakes.js'
 
@@ -32,7 +32,7 @@ import { readerRouteGet } from '../reader/reader-fakes.js'
  * 事件靠播放代际（`playSeq`）作废；带活 token 的 `canceled` / `interrupted` 是平台侧中断，
  * 走失败径。两面都各有用例钉住。
  */
-vi.mock('../../../src/client/app/api.js', () => ({
+vi.mock('../../../packages/client/src/app/api.js', () => ({
   apiGet: vi.fn(),
   apiSend: vi.fn(),
 }))
@@ -65,7 +65,10 @@ function textOf(body: unknown): string {
   return typeof record?.text === 'string' ? record.text : ''
 }
 
-interface SynthCall { text: string; engineId: string }
+interface SynthCall {
+  text: string
+  engineId: string
+}
 
 function synthCalls(): SynthCall[] {
   const send = vi.mocked(apiSend)
@@ -89,7 +92,8 @@ function shelfPuts(): Record<string, unknown>[] {
 
 function lastListen(): Record<string, unknown> {
   const put = must(
-    [...shelfPuts()].reverse().find((body) => 'listen' in body), 'shelfPut listen',
+    [...shelfPuts()].reverse().find((body) => 'listen' in body),
+    'shelfPut listen',
   )
   return must(put.listen, 'listen') as Record<string, unknown>
 }
@@ -104,7 +108,11 @@ async function microtasks(count = 30): Promise<void> {
 
 function start(over: Partial<StartListeningInput> = {}): Promise<void> {
   return startListening({
-    sourceId: 's1', bookKey: 'b1', title: '书一', chapterIndex: 0, paragraphIndex: 0,
+    sourceId: 's1',
+    bookKey: 'b1',
+    title: '书一',
+    chapterIndex: 0,
+    paragraphIndex: 0,
     ...over,
   })
 }
@@ -135,23 +143,28 @@ beforeEach(() => {
   vi.clearAllMocks()
   fixture = {
     names: ['第一章', '第二章'],
-    texts: [['第一段。', '第二段。', '第三段。'], ['第二章第一段。', '第二章第二段。']],
+    texts: [
+      ['第一段。', '第二段。', '第三段。'],
+      ['第二章第一段。', '第二章第二段。'],
+    ],
   }
   synthKeys = new Map()
   synthCount = 0
   shelfReads = []
   chapterGate = null
 
-  vi.mocked(apiGet).mockImplementation(readerRouteGet({
-    chapters: () => fixture.names.map((name, i) => ({ name, url: `u${i}` })),
-    chapter: async (index) => {
-      if (index === 1 && chapterGate !== null) await chapterGate
-      return { kind: 'text', text: must(fixture.texts[index], `chapter ${index}`).join('\n') }
-    },
-    navigation: () => [],
-    shelf: () => shelfReads,
-    strict: true,
-  }))
+  vi.mocked(apiGet).mockImplementation(
+    readerRouteGet({
+      chapters: () => fixture.names.map((name, i) => ({ name, url: `u${i}` })),
+      chapter: async (index) => {
+        if (index === 1 && chapterGate !== null) await chapterGate
+        return { kind: 'text', text: must(fixture.texts[index], `chapter ${index}`).join('\n') }
+      },
+      navigation: () => [],
+      shelf: () => shelfReads,
+      strict: true,
+    }),
+  )
   vi.mocked(apiSend).mockImplementation(async (target: RouteTarget<WriteMethod>, body?: unknown) => {
     if (target.path === ROUTES.ttsSynthesize.path) {
       const text = textOf(body)
@@ -218,7 +231,9 @@ describe('直出型引擎：起播与 utterance 映射', () => {
     await start({ engineId: 'builtin:baidu' })
     synth.voices = []
     // 平台交表了，表是空的（真机上 voiceschanged 已发过）——这时才该判「没有语音」
-    setTimeout(() => { synth.emitVoicesChanged() }, 10)
+    setTimeout(() => {
+      synth.emitVoicesChanged()
+    }, 10)
     await expect(setListenEngine('browser:local')).rejects.toMatchObject({ code: 'TTS_NO_VOICES' })
     // 源级的事实按源级半径报：不能留给逐段尝试（那会连跳五段再无声暂停，一句人话都出不来）
     expect(ttsPlayer.get()).toMatchObject({ engineId: 'builtin:baidu', mode: 'bytes' })
@@ -264,7 +279,10 @@ describe('直出型引擎：起播与 utterance 映射', () => {
     await startDirect()
     speakNow()
     expect(ttsPlayer.get()).toMatchObject({
-      paragraphIndex: 0, playing: true, loading: false, consecutiveFailures: 0,
+      paragraphIndex: 0,
+      playing: true,
+      loading: false,
+      consecutiveFailures: 0,
     })
 
     lastUtterance().onend?.()
@@ -279,11 +297,15 @@ describe('直出型引擎：起播与 utterance 映射', () => {
     const puts = shelfPuts()
     expect(puts.some((body) => 'listen' in body)).toBe(true)
     expect(puts.filter((body) => 'progress' in body).at(-1)?.progress).toEqual({
-      chapterIndex: 0, offsetRatio: 0.5,
+      chapterIndex: 0,
+      offsetRatio: 0.5,
     })
     expect(lastListen()).toMatchObject({
-      engineId: 'browser:local', paragraphIndex: 1, rate: TTS_DEFAULTS.rate,
-      voice: null, volume: TTS_DEFAULTS.volume,
+      engineId: 'browser:local',
+      paragraphIndex: 1,
+      rate: TTS_DEFAULTS.rate,
+      voice: null,
+      volume: TTS_DEFAULTS.volume,
     })
   })
 
@@ -294,8 +316,9 @@ describe('直出型引擎：起播与 utterance 映射', () => {
     lastUtterance().onend?.()
     await microtasks(50)
     expect(synthCalls()).toHaveLength(0)
-    const chapterReads = vi.mocked(apiGet).mock.calls
-      .filter(([path]) => path.startsWith('chapter'))
+    const chapterReads = vi
+      .mocked(apiGet)
+      .mock.calls.filter(([path]) => path.startsWith('chapter'))
       .map(([path]) => indexOfPath(path))
     expect(chapterReads).toEqual([0])
   })
@@ -308,7 +331,10 @@ describe('直出型引擎：失败半径与结构化错误', () => {
     lastUtterance().onerror?.({ error: 'synthesis-failed' })
     await microtasks()
     expect(ttsPlayer.get()).toMatchObject({
-      halt: null, paragraphIndex: 1, consecutiveFailures: 1, playing: false,
+      halt: null,
+      paragraphIndex: 1,
+      consecutiveFailures: 1,
+      playing: false,
     })
     expect(lastUtterance().text).toBe('第二段。')
     speakNow()
@@ -328,7 +354,8 @@ describe('直出型引擎：失败半径与结构化错误', () => {
     const st = ttsPlayer.get()
     expect(st.consecutiveFailures).toBe(TTS_MAX_CONSECUTIVE_FAILURES)
     expect(st.halt, '到线暂停要公布停因与次数').toEqual({
-      reason: 'consecutive-failures', failures: TTS_MAX_CONSECUTIVE_FAILURES,
+      reason: 'consecutive-failures',
+      failures: TTS_MAX_CONSECUTIVE_FAILURES,
     })
     expect(st.paragraphIndex).toBe(4)
     expect(st.playing).toBe(false)
@@ -345,7 +372,10 @@ describe('直出型引擎：失败半径与结构化错误', () => {
       lastUtterance().onerror?.({ error: reason })
       await microtasks()
       expect(ttsPlayer.get()).toMatchObject({
-        halt: null, paragraphIndex: 1, consecutiveFailures: 1, playing: false,
+        halt: null,
+        paragraphIndex: 1,
+        consecutiveFailures: 1,
+        playing: false,
       })
       expect(lastUtterance().text).toBe('第二段。')
       expect(synth.speak).toHaveBeenCalledTimes(2)
@@ -367,7 +397,9 @@ describe('直出型引擎：失败半径与结构化错误', () => {
     speakNow()
     pauseListening()
     expect(ttsPlayer.get()).toMatchObject({
-      halt: null, consecutiveFailures: 0, paragraphIndex: 0,
+      halt: null,
+      consecutiveFailures: 0,
+      paragraphIndex: 0,
     })
     resumeListening()
     await microtasks()
@@ -375,14 +407,18 @@ describe('直出型引擎：失败半径与结构化错误', () => {
     void skipParagraph(1)
     await microtasks()
     expect(ttsPlayer.get()).toMatchObject({
-      paragraphIndex: 1, halt: null, consecutiveFailures: 0,
+      paragraphIndex: 1,
+      halt: null,
+      consecutiveFailures: 0,
     })
     expect(lastUtterance().text).toBe('第二段。')
   })
 
   it('getVoices() 等过语音表仍为空 → startListening reject（code 与 message 都只放码）', async () => {
     synth.voices = []
-    setTimeout(() => { synth.emitVoicesChanged() }, 10)
+    setTimeout(() => {
+      synth.emitVoicesChanged()
+    }, 10)
     await expect(startDirect()).rejects.toMatchObject({
       name: 'TtsPlayerError',
       code: 'TTS_NO_VOICES',
@@ -462,7 +498,9 @@ describe('直出型引擎：暂停/继续/跳段/定时/停止', () => {
 
   it('skipChapter 先撤掉当前 utterance，等新章正文回来再开口', async () => {
     let release: (() => void) | null = null
-    chapterGate = new Promise<void>((resolve) => { release = resolve })
+    chapterGate = new Promise<void>((resolve) => {
+      release = resolve
+    })
     await startDirect()
     speakNow()
     void skipChapter(1)
@@ -495,7 +533,10 @@ describe('直出型引擎：暂停/继续/跳段/定时/停止', () => {
     stopListening()
     expect(synth.cancel).toHaveBeenCalled()
     expect(ttsPlayer.get()).toMatchObject({
-      active: false, playing: false, engineId: 'browser:local', mode: 'direct',
+      active: false,
+      playing: false,
+      engineId: 'browser:local',
+      mode: 'direct',
     })
   })
 
@@ -519,9 +560,14 @@ describe('直出型引擎：暂停/继续/跳段/定时/停止', () => {
     }
     for (const put of listens) {
       const listen = must(put.listen, 'listen') as Record<string, unknown>
-      expect(Object.keys(listen).sort()).toEqual(
-        ['chapterIndex', 'engineId', 'paragraphIndex', 'rate', 'voice', 'volume'],
-      )
+      expect(Object.keys(listen).sort()).toEqual([
+        'chapterIndex',
+        'engineId',
+        'paragraphIndex',
+        'rate',
+        'voice',
+        'volume',
+      ])
       expect(listen.engineId).toBe('browser:local')
     }
     for (const put of progresses) {
@@ -590,9 +636,17 @@ describe('直出型引擎：字节↔直出切换', () => {
   })
 
   it('切换直出后，上一模式在途的预取不再以浏览器引擎发合成请求', async () => {
-    fixture = { names: ['第一章', '第二章'], texts: [['a。', 'b。', 'c。'], ['n0。', 'n1。']] }
+    fixture = {
+      names: ['第一章', '第二章'],
+      texts: [
+        ['a。', 'b。', 'c。'],
+        ['n0。', 'n1。'],
+      ],
+    }
     let release: (() => void) | null = null
-    chapterGate = new Promise<void>((resolve) => { release = resolve })
+    chapterGate = new Promise<void>((resolve) => {
+      release = resolve
+    })
     await start({ paragraphIndex: 2 })
     await setListenEngine('browser:local')
     must<() => void>(release, 'gate release')()
@@ -602,4 +656,3 @@ describe('直出型引擎：字节↔直出切换', () => {
     expect(calls.map((c) => c.text)).toEqual(['c。'])
   })
 })
-

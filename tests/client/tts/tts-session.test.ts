@@ -1,17 +1,24 @@
 import { describe, expect, it, vi } from 'vitest'
-import { BROWSER_TTS_ENGINE_ID, TTS_DEFAULTS } from '../../../src/shared/wire.js'
-import type { ListenState, SynthesisRequest } from '../../../src/shared/wire.js'
+import { BROWSER_TTS_ENGINE_ID, TTS_DEFAULTS } from '@dsh-novel/shared/wire.js'
+import type { ListenState, SynthesisRequest } from '@dsh-novel/shared/wire.js'
 import {
-  ListenSession, PARAMS_RESTART_DEBOUNCE_MS, TTS_MAX_CONSECUTIVE_FAILURES,
-} from '../../../src/client/tts/listen-session.js'
-import type { Debounced, ListenPlatform, TtsDefaults } from '../../../src/client/tts/listen-session.js'
-import { setReadingProbe } from '../../../src/client/reader/reading-probe.js'
+  ListenSession,
+  PARAMS_RESTART_DEBOUNCE_MS,
+  TTS_MAX_CONSECUTIVE_FAILURES,
+} from '../../../packages/client/src/tts/listen-session.js'
+import type { Debounced, ListenPlatform, TtsDefaults } from '../../../packages/client/src/tts/listen-session.js'
+import { setReadingProbe } from '../../../packages/client/src/reader/reading-probe.js'
 import type {
-  BranchHost, BranchStartOutcome, ListenBranches, OutputHandlers, PlaybackBranch, SegmentJob,
-} from '../../../src/client/tts/output-contract.js'
-import { DirectBranch } from '../../../src/client/tts/playback-branches.js'
-import { DirectOutput } from '../../../src/client/tts/direct-output.js'
-import type { DirectSpeechFace, PlatformUtterance } from '../../../src/client/tts/direct-output.js'
+  BranchHost,
+  BranchStartOutcome,
+  ListenBranches,
+  OutputHandlers,
+  PlaybackBranch,
+  SegmentJob,
+} from '../../../packages/client/src/tts/output-contract.js'
+import { DirectBranch } from '../../../packages/client/src/tts/playback-branches.js'
+import { DirectOutput } from '../../../packages/client/src/tts/direct-output.js'
+import type { DirectSpeechFace, PlatformUtterance } from '../../../packages/client/src/tts/direct-output.js'
 import { last, must } from '../../support/fixture.js'
 
 /**
@@ -36,16 +43,16 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     after(ms: number, cb: () => void): () => void {
       const entry = { at: this.now + ms, cb, cancelled: false }
       this.timers.push(entry)
-      return () => { entry.cancelled = true }
+      return () => {
+        entry.cancelled = true
+      }
     }
 
     /** 推进 ms：到点的回调按时刻序放行，回调里新排的 timer 参与同一轮。 */
     advance(ms: number): void {
       const until = this.now + ms
       for (;;) {
-        const due = this.timers
-          .filter((t) => !t.cancelled && t.at <= until)
-          .sort((a, b) => a.at - b.at)[0]
+        const due = this.timers.filter((t) => !t.cancelled && t.at <= until).sort((a, b) => a.at - b.at)[0]
         if (due === undefined) break
         this.timers = this.timers.filter((t) => t !== due)
         this.now = Math.max(this.now, due.at)
@@ -98,7 +105,12 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
 
     /** `volume` = 分支在起播那一刻从 `BranchHost.voice()` **活读**到的音量（真分支把它交给介质；
      *  会话「合成在途改音量、出声用新值」这条口径靠它钉，不靠读会话自己的 state）。 */
-    starts: { job: SegmentJob; receipt: { key: string; playbackRate: number } | null; handlers: OutputHandlers; volume: number }[] = []
+    starts: {
+      job: SegmentJob
+      receipt: { key: string; playbackRate: number } | null
+      handlers: OutputHandlers
+      volume: number
+    }[] = []
     preloaded: string | null = null
     preloads: string[] = []
     pauseCount = 0
@@ -109,7 +121,9 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     volumes: number[] = []
     failOnStart = false
 
-    ready(): true { return true }
+    ready(): true {
+      return true
+    }
 
     async start(job: SegmentJob, handlers: OutputHandlers, host: BranchHost): Promise<BranchStartOutcome> {
       // 字节型的准备：先求回执（缓存与代际归会话）；取消不是失败（ADR-0082 决定 5）。
@@ -124,7 +138,9 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
       this.starts.push({ job, receipt, handlers, volume: host.voice().volume })
       if (this.failOnStart) {
         // 介质没开口：异步到达，与真适配器的 play 拒绝同形
-        queueMicrotask(() => { handlers.fail() })
+        queueMicrotask(() => {
+          handlers.fail()
+        })
         return 'started'
       }
       handlers.prepared?.()
@@ -133,28 +149,47 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     }
 
     /** 本假分支没有介质槽：续播一律交回会话重新起播。 */
-    resume(): boolean { return false }
+    resume(): boolean {
+      return false
+    }
 
-    yieldForLoad(): void { /* 字节型旧音频继续放 */ }
+    yieldForLoad(): void {
+      /* 字节型旧音频继续放 */
+    }
 
-    pause(): void { this.pauseCount += 1 }
+    pause(): void {
+      this.pauseCount += 1
+    }
 
-    stop(): void { this.stopCount += 1 }
+    stop(): void {
+      this.stopCount += 1
+    }
 
-    release(): void { this.releaseCount += 1 }
+    release(): void {
+      this.releaseCount += 1
+    }
 
-    setVolume(volume: number): void { this.volumes.push(volume) }
+    setVolume(volume: number): void {
+      this.volumes.push(volume)
+    }
 
-    invalidate(): void { this.invalidateCount += 1 }
+    invalidate(): void {
+      this.invalidateCount += 1
+    }
 
     preload(key: string): void {
       if (this.preloaded !== key) this.preloads.push(key)
       this.preloaded = key
     }
 
-    dropPreload(): void { this.dropPreloadCount += 1; this.preloaded = null }
+    dropPreload(): void {
+      this.dropPreloadCount += 1
+      this.preloaded = null
+    }
 
-    held(): boolean { return false }
+    held(): boolean {
+      return false
+    }
   }
 
   /** 假 speech 面：喂给真 `DirectOutput`——开口后一个事件都不回，演被平台整支吞掉的开口。 */
@@ -180,14 +215,25 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
         handlers.push(handlersOfSegment)
         return u
       },
-      speak: () => { speaks += 1 },
-      cancel: () => { /* 假平台不补发 canceled */ },
+      speak: () => {
+        speaks += 1
+      },
+      cancel: () => {
+        /* 假平台不补发 canceled */
+      },
       speaking: () => false,
       pending: () => false,
     }
     return {
-      face, utterances, handlers, get speaks() { return speaks },
-      setVoices: (next) => { voices = next },
+      face,
+      utterances,
+      handlers,
+      get speaks() {
+        return speaks
+      },
+      setVoices: (next) => {
+        voices = next
+      },
     }
   }
 
@@ -262,9 +308,18 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     const listenBranches: ListenBranches = {
       branch: (mode) => (mode === 'direct' ? branches.direct : branches.bytes),
       held: () => branches.direct.held() || branches.bytes.held(),
-      pauseAll: () => { branches.bytes.pause(); branches.direct.pause() },
-      stopAll: () => { branches.direct.stop(); branches.bytes.stop() },
-      releaseAll: () => { branches.direct.release(); branches.bytes.release() },
+      pauseAll: () => {
+        branches.bytes.pause()
+        branches.direct.pause()
+      },
+      stopAll: () => {
+        branches.direct.stop()
+        branches.bytes.stop()
+      },
+      releaseAll: () => {
+        branches.direct.release()
+        branches.bytes.release()
+      },
     }
     const platform: ListenPlatform = {
       fetchChapters: async () => fixture.names.map((name, i) => ({ name, url: `u${i}` })),
@@ -275,7 +330,9 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
         return must(fixture.texts[index], `第 ${index} 章正文`)
       },
       shelfEntryOf: async () => null,
-      saveListen: async (bookKey, listen) => { saves.push({ bookKey, listen }) },
+      saveListen: async (bookKey, listen) => {
+        saves.push({ bookKey, listen })
+      },
       saveProgress: async (bookKey, chapterIndex, offsetRatio) => {
         progressSaves.push({ bookKey, chapterIndex, offsetRatio })
       },
@@ -297,40 +354,85 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
       branches: listenBranches,
       now: () => clock.now,
       after,
-      watchPageHide: () => () => { /* 假平台不挂宿主事件 */ },
-      debounce: <A extends unknown[]>(fn: (...args: A) => void, ms: number): Debounced<A> => fakeDebounce(clock, fn, ms),
+      watchPageHide: () => () => {
+        /* 假平台不挂宿主事件 */
+      },
+      debounce: <A extends unknown[]>(fn: (...args: A) => void, ms: number): Debounced<A> =>
+        fakeDebounce(clock, fn, ms),
       defaults: () => ({ ...TTS_DEFAULTS, ...ttsDefaults }),
     }
     return {
       session: new ListenSession(platform),
-      clock, speech, bytes, branches, saves, progressSaves, synthCalls, synthSignals, fixture,
-      setSynthPlaybackRate: (engineId, rate) => { synthRates.set(engineId, rate) },
-      failSynth: (text) => { failing.add(text) },
-      failSynthOnce: (text) => { failOnce.add(text) },
+      clock,
+      speech,
+      bytes,
+      branches,
+      saves,
+      progressSaves,
+      synthCalls,
+      synthSignals,
+      fixture,
+      setSynthPlaybackRate: (engineId, rate) => {
+        synthRates.set(engineId, rate)
+      },
+      failSynth: (text) => {
+        failing.add(text)
+      },
+      failSynthOnce: (text) => {
+        failOnce.add(text)
+      },
       holdSynth: (text) => {
-        let release = (): void => { throw new Error('合成闸未就绪') }
-        holds.set(text, new Promise<void>((resolve) => { release = resolve }))
+        let release = (): void => {
+          throw new Error('合成闸未就绪')
+        }
+        holds.set(
+          text,
+          new Promise<void>((resolve) => {
+            release = resolve
+          }),
+        )
         return release
       },
       holdFetch: (index) => {
-        let release = (): void => { throw new Error('正文闸未就绪') }
-        fetchHolds.set(index, new Promise<void>((resolve) => { release = resolve }))
+        let release = (): void => {
+          throw new Error('正文闸未就绪')
+        }
+        fetchHolds.set(
+          index,
+          new Promise<void>((resolve) => {
+            release = resolve
+          }),
+        )
         return release
       },
-      failFetch: (index) => { fetchFailures.add(index) },
+      failFetch: (index) => {
+        fetchFailures.add(index)
+      },
       holdVoices: () => {
-        let release: (ready: boolean) => void = () => { throw new Error('语音闸未就绪') }
-        voiceHold = new Promise<boolean>((resolve) => { release = resolve })
+        let release: (ready: boolean) => void = () => {
+          throw new Error('语音闸未就绪')
+        }
+        voiceHold = new Promise<boolean>((resolve) => {
+          release = resolve
+        })
         return release
       },
-      setReaderPresent: (present) => { readerPresent = present },
-      setTtsDefaults: (p) => { Object.assign(ttsDefaults, p) },
+      setReaderPresent: (present) => {
+        readerPresent = present
+      },
+      setTtsDefaults: (p) => {
+        Object.assign(ttsDefaults, p)
+      },
     }
   }
 
   function start(h: Harness): Promise<void> {
     return h.session.startListening({
-      sourceId: 's1', bookKey: 'b1', title: '书一', chapterIndex: 0, paragraphIndex: 0,
+      sourceId: 's1',
+      bookKey: 'b1',
+      title: '书一',
+      chapterIndex: 0,
+      paragraphIndex: 0,
     })
   }
 
@@ -353,7 +455,9 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     release()
     await started
     expect(h.session.state.get()).toMatchObject({
-      active: false, consecutiveFailures: 0, halt: null,
+      active: false,
+      consecutiveFailures: 0,
+      halt: null,
     })
   })
 
@@ -376,23 +480,29 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
   it('跳段只作废当前段那一发：同章预取不受牵连，跳回去仍命中暖好的回执', async () => {
     const h = makeHarness()
     h.fixture.texts[0] = ['p0。', 'p1。', 'p2。', 'p3。', 'p4。', 'p5。']
-    await start(h)                                // p0 起播，顺带暖 p1..p4
+    await start(h) // p0 起播，顺带暖 p1..p4
     await microtasks()
     const prefetched = ['p1。', 'p2。'].map((text) => must(h.synthSignals.get(text), `${text} 的预取`))
     expect(prefetched.every((s) => !s.aborted)).toBe(true)
 
     const release = h.holdSynth('p5。')
-    h.session.seekParagraph(5)                    // p5 在同章最大预取窗外，合成在途
+    h.session.seekParagraph(5) // p5 在同章最大预取窗外，合成在途
     await microtasks()
     const inFlight = must(h.synthSignals.get('p5。'), 'p5 那一发')
     expect(inFlight.aborted).toBe(false)
 
-    h.session.seekParagraph(2)                    // 再跳走：没人听的是 p5 这一发
+    h.session.seekParagraph(2) // 再跳走：没人听的是 p5 这一发
     expect(inFlight.aborted, '跳段要把这一发停在上游').toBe(true)
-    expect(prefetched.every((s) => !s.aborted), '同章预取不该被跳段连坐').toBe(true)
+    expect(
+      prefetched.every((s) => !s.aborted),
+      '同章预取不该被跳段连坐',
+    ).toBe(true)
 
     await microtasks()
-    expect(h.synthCalls.filter((c) => c.text === 'p2。'), '跳回已暖好的段不该重新合成').toHaveLength(1)
+    expect(
+      h.synthCalls.filter((c) => c.text === 'p2。'),
+      '跳回已暖好的段不该重新合成',
+    ).toHaveLength(1)
     expect(last(h.bytes.starts).receipt?.key, '用的是预取时存下的回执').toContain('p2。')
 
     release()
@@ -421,7 +531,7 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
 
   it('跳章取消上一章的在途预取：迟到的字节不为没人听的章继续合成', async () => {
     const h = makeHarness()
-    const releaseAhead = h.holdSynth('第二段。')     // 起播后的同章预取挂在这一段上
+    const releaseAhead = h.holdSynth('第二段。') // 起播后的同章预取挂在这一段上
     await start(h)
     await microtasks()
     const ahead = must(h.synthSignals.get('第二段。'), '预取应已发出')
@@ -449,8 +559,13 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     const h = makeHarness()
     await start(h)
     expect(h.session.state.get()).toMatchObject({
-      active: true, chapterIndex: 0, chapterNames: ['第一章', '第二章'],
-      paragraphIndex: 0, paragraphText: '第一段。', playing: true, mode: 'bytes',
+      active: true,
+      chapterIndex: 0,
+      chapterNames: ['第一章', '第二章'],
+      paragraphIndex: 0,
+      paragraphText: '第一段。',
+      playing: true,
+      mode: 'bytes',
     })
     expect(must(h.synthCalls[0], '首段合成').text).toBe('第一段。')
     expect(h.bytes.starts).toHaveLength(1)
@@ -467,7 +582,9 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     expect(saved.listen).toMatchObject({ chapterIndex: 0, paragraphIndex: 1 })
     // 同一节拍也写共用消费位置：3 段里的第 1 段按两端对齐 = 章内 0.5
     expect(must(h.progressSaves[0], '防抖到点的进度落盘')).toEqual({
-      bookKey: 'b1', chapterIndex: 0, offsetRatio: 0.5,
+      bookKey: 'b1',
+      chapterIndex: 0,
+      offsetRatio: 0.5,
     })
   })
 
@@ -487,8 +604,8 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     expect(h.saves, 'listen 照常落盘').toHaveLength(1)
     expect(h.progressSaves, 'progress 不由播放层写').toHaveLength(0)
 
-    h.session.setListenVolume(0.4)                    // 排一笔待落盘
-    h.session.pauseListening()                        // 暂停 flush 它
+    h.session.setListenVolume(0.4) // 排一笔待落盘
+    h.session.pauseListening() // 暂停 flush 它
     expect(h.saves.length, '暂停 flush 仍写 listen').toBe(2)
     expect(h.progressSaves, '暂停 flush 也不越权写 progress').toHaveLength(0)
 
@@ -509,7 +626,8 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     })
     const st = h.session.state.get()
     expect(st.halt, '到线暂停要公布停因与次数').toEqual({
-      reason: 'consecutive-failures', failures: TTS_MAX_CONSECUTIVE_FAILURES,
+      reason: 'consecutive-failures',
+      failures: TTS_MAX_CONSECUTIVE_FAILURES,
     })
     expect(st.paragraphIndex, '到线停在最后一段，不再往下跳').toBe(4)
     expect(st.playing).toBe(false)
@@ -520,13 +638,14 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     const h = makeHarness()
     await start(h)
     const oldKey = must(h.bytes.starts[0], '首段').receipt?.key
-    expect(h.synthCalls.filter((c) => c.text === '第一段。').map((c) => c.engineId))
-      .toEqual([TTS_DEFAULTS.engineId])
+    expect(h.synthCalls.filter((c) => c.text === '第一段。').map((c) => c.engineId)).toEqual([TTS_DEFAULTS.engineId])
 
     await h.session.setListenEngine('http:other')
     await microtasks()
-    expect(h.synthCalls.filter((c) => c.text === '第一段。').map((c) => c.engineId))
-      .toEqual([TTS_DEFAULTS.engineId, 'http:other'])
+    expect(h.synthCalls.filter((c) => c.text === '第一段。').map((c) => c.engineId)).toEqual([
+      TTS_DEFAULTS.engineId,
+      'http:other',
+    ])
     const replay = last(h.bytes.starts)
     expect(replay.receipt?.key, '旧键作废，新引擎的新键才起播').not.toBe(oldKey)
     expect(h.session.state.get()).toMatchObject({ engineId: 'http:other', mode: 'bytes', playing: true })
@@ -564,14 +683,18 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
   it('失败收口：切引擎后合成落空，旧介质不许替失败的段继续响（读数说停就不许再响）', async () => {
     const h = makeHarness()
     await h.session.startListening({
-      sourceId: 's1', bookKey: 'b1', title: '书一', chapterIndex: 0, paragraphIndex: 0,
+      sourceId: 's1',
+      bookKey: 'b1',
+      title: '书一',
+      chapterIndex: 0,
+      paragraphIndex: 0,
       engineId: BROWSER_TTS_ENGINE_ID,
     })
     expect(h.branches.direct.held(), '直出型旧 utterance 进了平台队列').toBe(true)
 
     h.failSynth('第一段。')
-    h.holdSynth('第二段。')                       // 重试那一发挂起：连败计数不被「真开口清零」抹掉
-    await h.session.setListenEngine('e-bytes')      // 切字节引擎：按新参数重取当前段，合成落空
+    h.holdSynth('第二段。') // 重试那一发挂起：连败计数不被「真开口清零」抹掉
+    await h.session.setListenEngine('e-bytes') // 切字节引擎：按新参数重取当前段，合成落空
     await microtasks()
 
     expect(h.session.state.get().consecutiveFailures, '落空记一格连败').toBe(1)
@@ -588,14 +711,20 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     h.clock.advance(60_000)
     expect(h.clock.now).toBe(armed + 60_000)
     expect(h.session.state.get()).toMatchObject({
-      playing: false, timerEndAt: null, timerChoice: null,
+      playing: false,
+      timerEndAt: null,
+      timerChoice: null,
     })
   })
 
   it('直出型开口无事件：兜底到点问平台，答「没在念」即走失败径留痕推进', async () => {
     const h = makeHarness()
     await h.session.startListening({
-      sourceId: 's1', bookKey: 'b1', title: '书一', chapterIndex: 0, paragraphIndex: 0,
+      sourceId: 's1',
+      bookKey: 'b1',
+      title: '书一',
+      chapterIndex: 0,
+      paragraphIndex: 0,
       engineId: BROWSER_TTS_ENGINE_ID,
     })
     const before = h.session.state.get()
@@ -617,7 +746,11 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
   it('直出源起播先等平台语音表：等不到才报 TTS_NO_VOICES，等待里有表就起播', async () => {
     const h = makeHarness()
     const direct = {
-      sourceId: 's1', bookKey: 'b1', title: '书一', chapterIndex: 0, paragraphIndex: 0,
+      sourceId: 's1',
+      bookKey: 'b1',
+      title: '书一',
+      chapterIndex: 0,
+      paragraphIndex: 0,
       engineId: BROWSER_TTS_ENGINE_ID,
     }
     h.speech.setVoices([])
@@ -640,7 +773,8 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     })
     const st = h.session.state.get()
     expect(st.halt, '到线暂停要公布停因与次数').toEqual({
-      reason: 'consecutive-failures', failures: TTS_MAX_CONSECUTIVE_FAILURES,
+      reason: 'consecutive-failures',
+      failures: TTS_MAX_CONSECUTIVE_FAILURES,
     })
     expect(st.paragraphIndex, '到线停在第五段，不再往下跳').toBe(4)
     expect(st.playing).toBe(false)
@@ -656,7 +790,10 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     h.speech.setVoices([])
     const release = h.holdVoices()
     const pending = h.session.startListening({
-      sourceId: 's1', bookKey: 'b1', title: '书一', engineId: BROWSER_TTS_ENGINE_ID,
+      sourceId: 's1',
+      bookKey: 'b1',
+      title: '书一',
+      engineId: BROWSER_TTS_ENGINE_ID,
     })
     await microtasks()
     // 换书：第二发在等待窗口里起飞并落地（字节型没有语音表闸）
@@ -673,11 +810,14 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
 
   it('直出源起播在途时停止：等待落空同样不抛假错误', async () => {
     const h = makeHarness()
-    await start(h)                                  // 先有可停的会话现场
+    await start(h) // 先有可停的会话现场
     h.speech.setVoices([])
     const release = h.holdVoices()
     const pending = h.session.startListening({
-      sourceId: 's1', bookKey: 'b2', title: '书二', engineId: BROWSER_TTS_ENGINE_ID,
+      sourceId: 's1',
+      bookKey: 'b2',
+      title: '书二',
+      engineId: BROWSER_TTS_ENGINE_ID,
     })
     await microtasks()
     h.session.stopListening()
@@ -692,21 +832,21 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     const h = makeHarness()
     h.fixture.texts[0] = ['A0。', 'A1。', 'A2。', 'A3。', 'A4。', 'A5。']
     h.fixture.texts[1] = ['B0。', 'B1。', 'B2。', 'B3。', 'B4。', 'B5。']
-    await start(h)                              // 第一章 A0 起播
-    const release = h.holdSynth('A5。')          // 挂起第一章 index5 的合成（预取窗外）
+    await start(h) // 第一章 A0 起播
+    const release = h.holdSynth('A5。') // 挂起第一章 index5 的合成（预取窗外）
     h.session.seekParagraph(5)
     await microtasks()
     expect(h.session.state.get().loading, '第一章 A5 合成在途').toBe(true)
 
-    void h.session.jumpToChapter(1)                  // 跳第二章：清 receipts、起播 B0
+    void h.session.jumpToChapter(1) // 跳第二章：清 receipts、起播 B0
     await microtasks()
     expect(h.session.state.get()).toMatchObject({ chapterIndex: 1, paragraphIndex: 0 })
     expect(last(h.bytes.starts).receipt?.key).toContain('B0。')
 
-    release()                                   // 旧章 index5 的合成迟到落地
+    release() // 旧章 index5 的合成迟到落地
     await microtasks()
 
-    h.session.seekParagraph(5)                  // 第二章 index5 应合成 B5，不命中旧章回执
+    h.session.seekParagraph(5) // 第二章 index5 应合成 B5，不命中旧章回执
     await microtasks()
     expect(last(h.bytes.starts).receipt?.key, '旧章回执不得污染新章同号段').toContain('B5。')
   })
@@ -716,11 +856,11 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     h.fixture.texts[0] = ['p0。', 'p1。', 'p2。', 'p3。', 'p4。', 'p5。']
     await start(h)
     const progress = must(h.bytes.starts[0], '首段').handlers.progress
-    must(progress, '进度事件面')(3, 10)   // 首段已出声一会儿
+    must(progress, '进度事件面')(3, 10) // 首段已出声一会儿
     expect(h.session.progress.get()).toEqual({ position: 3, duration: 10 })
 
-    const release = h.holdSynth('p5。')          // p5 在同章最大预取窗外
-    h.session.seekParagraph(5)                   // 跳到 p5，合成在途
+    const release = h.holdSynth('p5。') // p5 在同章最大预取窗外
+    h.session.seekParagraph(5) // 跳到 p5，合成在途
     await microtasks()
     expect(h.session.state.get()).toMatchObject({ paragraphIndex: 5, loading: true })
     expect(h.session.progress.get(), '换段即归零，不等合成落地').toEqual({ position: 0, duration: 0 })
@@ -732,11 +872,12 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     const h = makeHarness()
     h.fixture.texts[0] = ['p0。', 'p1。', 'p2。', 'p3。', 'p4。', 'p5。']
     await start(h)
-    const releaseSynth = h.holdSynth('p5。')     // p5 在同章最大预取窗外
+    const releaseSynth = h.holdSynth('p5。') // p5 在同章最大预取窗外
     h.session.seekParagraph(5)
     await microtasks()
     expect(h.session.state.get()).toMatchObject({
-      paragraphIndex: 5, loading: true,
+      paragraphIndex: 5,
+      loading: true,
     })
 
     // 合成在途窗口里再跳一次照跳：playSeq 会把在途那一发作废，不该按了没反应
@@ -764,37 +905,40 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
   it('自动跨空章时用户暂停：不被下一可读章吞掉（空章载入期间 playSeq 被抬即停住）', async () => {
     const h = makeHarness()
     h.fixture.names = ['第一章', '第二章', '第三章']
-    h.fixture.texts = [['A0。'], [], ['C0。']]   // 第二章是空章（只有图 / 分隔符，无可朗读单元）
-    await start(h)                              // 第一章 A0 起播
-    const release = h.holdFetch(1)              // 挂起空章（第二章）的正文拉取
-    must(h.bytes.starts[0], '首段').handlers.done()   // A0 播完 → finishChapter 自动推进到第二章
+    h.fixture.texts = [['A0。'], [], ['C0。']] // 第二章是空章（只有图 / 分隔符，无可朗读单元）
+    await start(h) // 第一章 A0 起播
+    const release = h.holdFetch(1) // 挂起空章（第二章）的正文拉取
+    must(h.bytes.starts[0], '首段').handlers.done() // A0 播完 → finishChapter 自动推进到第二章
     await microtasks()
     expect(h.session.state.get().loading, '空章正文在途').toBe(true)
 
-    h.session.pauseListening()                  // 用户在空章载入期间按暂停
-    release()                                   // 空章正文落地（空）
+    h.session.pauseListening() // 用户在空章载入期间按暂停
+    release() // 空章正文落地（空）
     await microtasks()
 
     const st = h.session.state.get()
     expect(st.playing, '暂停不被空章自动推进吞掉').toBe(false)
     expect(st.chapterIndex, '停在空章，不自动跳到第三章起播').toBe(1)
-    expect(h.synthCalls.some((c) => c.text === 'C0。'), '第三章不该被自动起播').toBe(false)
+    expect(
+      h.synthCalls.some((c) => c.text === 'C0。'),
+      '第三章不该被自动起播',
+    ).toBe(false)
   })
 
   it('章正文在途按暂停再按继续：不拿上一章续播，也不把新章进度写坏', async () => {
     const h = makeHarness()
-    await start(h)                                  // 第一章首段起播
-    const release = h.holdFetch(1)                  // 挂起第二章正文
+    await start(h) // 第一章首段起播
+    const release = h.holdFetch(1) // 挂起第二章正文
     const jumping = h.session.jumpToChapter(1)
     await microtasks()
     expect(h.session.state.get()).toMatchObject({ chapterIndex: 0, loading: true })
 
-    h.session.pauseListening()                      // 载入在途按暂停
+    h.session.pauseListening() // 载入在途按暂停
     expect(h.session.state.get()).toMatchObject({ playing: false, loading: false })
     const startsBefore = h.bytes.starts.length
     const writesBefore = h.progressSaves.length
 
-    h.session.resumeListening()                     // 守卫：章正文在途不接 resume
+    h.session.resumeListening() // 守卫：章正文在途不接 resume
     await microtasks()
     expect(h.bytes.starts.length, '不拿上一章的段域续播').toBe(startsBefore)
     expect(h.progressSaves.length, '不写新章进度').toBe(writesBefore)
@@ -804,12 +948,18 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     await microtasks()
     // 载入落地时 playSeq 已因暂停抬过：停在新章段首，不自动起播
     expect(h.session.state.get()).toMatchObject({
-      chapterIndex: 1, paragraphIndex: 0, playing: false, loading: false,
+      chapterIndex: 1,
+      paragraphIndex: 0,
+      playing: false,
+      loading: false,
     })
     // 暂停期间不自动起播新章：只数「出声」——下一章的预取（暖缓存）不受暂停影响，不算播放
-    expect(h.bytes.starts.every((s) => !s.receipt?.key.includes('第二章第一段。')), '暂停期间不自动起播新章').toBe(true)
+    expect(
+      h.bytes.starts.every((s) => !s.receipt?.key.includes('第二章第一段。')),
+      '暂停期间不自动起播新章',
+    ).toBe(true)
 
-    h.session.resumeListening()                     // 载入收口之后这一次才有效
+    h.session.resumeListening() // 载入收口之后这一次才有效
     await microtasks()
     expect(last(h.bytes.starts).receipt?.key).toContain('第二章第一段。')
     expect(h.session.state.get()).toMatchObject({ chapterIndex: 1, playing: true })
@@ -822,12 +972,20 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     const oldStarts = h.bytes.starts.length
     h.failFetch(1)
 
-    await expect(h.session.startListening({
-      sourceId: 's1', bookKey: 'b1', title: '书一', chapterIndex: 1, paragraphIndex: 0,
-    })).rejects.toThrow()
+    await expect(
+      h.session.startListening({
+        sourceId: 's1',
+        bookKey: 'b1',
+        title: '书一',
+        chapterIndex: 1,
+        paragraphIndex: 0,
+      }),
+    ).rejects.toThrow()
 
     expect(h.session.state.get(), '旧会话没被停掉').toMatchObject({
-      active: true, chapterIndex: 0, playing: true,
+      active: true,
+      chapterIndex: 0,
+      playing: true,
     })
     expect(h.bytes.starts.length, '没有多起一段').toBe(oldStarts)
     expect(last(h.bytes.starts).receipt?.key).toBe(oldKey)
@@ -860,7 +1018,7 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
       h.session.setListenTimer(15)
       expect(h.session.state.get().timerEndAt).toBe(armedAt + 15 * 60_000)
 
-      h.clock.advance(5 * 60_000)                  // 已听 5 分钟
+      h.clock.advance(5 * 60_000) // 已听 5 分钟
       await h.session.playFromReadingPosition()
       await microtasks()
       expect(h.session.state.get()).toMatchObject({
@@ -869,9 +1027,9 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
         paragraphIndex: 1,
       })
 
-      h.clock.advance(10 * 60_000 - 1)             // 距原到点还剩 1ms：仍在放
+      h.clock.advance(10 * 60_000 - 1) // 距原到点还剩 1ms：仍在放
       expect(h.session.state.get().playing).toBe(true)
-      h.clock.advance(1)                           // 跨过原到点即收口
+      h.clock.advance(1) // 跨过原到点即收口
       expect(h.session.state.get().playing).toBe(false)
     } finally {
       setReadingProbe(null)
@@ -895,11 +1053,14 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     expect(playingDirect, '放音中收口：直出介质放掉').toHaveBeenCalledTimes(1)
     expect(playing.saves.length, '收口先 flush 最后一笔听书位置').toBe(playingSaves + 1)
     expect(playing.saves.at(-1)).toMatchObject({
-      bookKey: 'b1', listen: { chapterIndex: 0, paragraphIndex: 0 },
+      bookKey: 'b1',
+      listen: { chapterIndex: 0, paragraphIndex: 0 },
     })
     expect(playing.progressSaves.length, '同一节拍也写共用消费位置').toBe(playingProgress + 1)
     expect(playing.progressSaves.at(-1)).toEqual({
-      bookKey: 'b1', chapterIndex: 0, offsetRatio: 0,
+      bookKey: 'b1',
+      chapterIndex: 0,
+      offsetRatio: 0,
     })
 
     // ② 暂停中卸载：读数已说「不在放」，介质照样要放（暂停中的 Audio 槽不留）
@@ -949,7 +1110,11 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     const h = makeHarness()
     const release = h.holdVoices()
     const started = h.session.startListening({
-      sourceId: 's1', bookKey: 'b1', title: '书一', chapterIndex: 0, paragraphIndex: 0,
+      sourceId: 's1',
+      bookKey: 'b1',
+      title: '书一',
+      chapterIndex: 0,
+      paragraphIndex: 0,
       engineId: BROWSER_TTS_ENGINE_ID,
     })
     h.session.dispose()
@@ -974,7 +1139,10 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     must(h.bytes.starts[0], 'p0').handlers.done()
     await microtasks()
     expect(h.session.state.get()).toMatchObject({ paragraphIndex: 1, loading: true })
-    expect(h.synthCalls.filter((c) => c.text === 'p1。'), '不重复合成在途预取段').toHaveLength(1)
+    expect(
+      h.synthCalls.filter((c) => c.text === 'p1。'),
+      '不重复合成在途预取段',
+    ).toHaveLength(1)
 
     // 在等待 p1 时跳往 p5：只作废本次主播放等待，p1 的后台预取保持存活（ADR-0082）
     const releaseP5 = h.holdSynth('p5。')
@@ -1005,7 +1173,10 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     h.session.pauseListening()
     h.session.resumeListening()
     await microtasks()
-    expect(h.synthCalls.filter((c) => c.text === '第一段。'), '续播合流在途请求').toHaveLength(1)
+    expect(
+      h.synthCalls.filter((c) => c.text === '第一段。'),
+      '续播合流在途请求',
+    ).toHaveLength(1)
 
     releaseP0()
     await started
@@ -1024,7 +1195,10 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     await microtasks()
     h2.session.resumeListening()
     await microtasks()
-    expect(h2.synthCalls.filter((c) => c.text === '第一段。'), '暂停期间落地的回执直接复用').toHaveLength(1)
+    expect(
+      h2.synthCalls.filter((c) => c.text === '第一段。'),
+      '暂停期间落地的回执直接复用',
+    ).toHaveLength(1)
     expect(h2.session.state.get().playing).toBe(true)
   })
 
@@ -1038,10 +1212,7 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
 
     must(h.bytes.starts[0], 'p0').handlers.done()
     await microtasks()
-    expect(h.bytes.preloads).toEqual([
-      'k:builtin:baidu:1::p1。',
-      'k:builtin:baidu:1::p2。',
-    ])
+    expect(h.bytes.preloads).toEqual(['k:builtin:baidu:1::p1。', 'k:builtin:baidu:1::p2。'])
 
     must(h.bytes.starts[1], 'p1').handlers.done()
     await microtasks()
@@ -1095,11 +1266,17 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     expect(h.session.state.get()).toMatchObject({ chapterIndex: 1, paragraphIndex: 0, playing: true })
     expect(b1Signal.aborted, '自动跨入目标章时在途 b1 不许被掐').toBe(false)
     expect(h.bytes.dropPreloadCount, '已预载的下章首段保留不作废').toBe(dropsBeforeCross)
-    expect(h.synthCalls.filter((c) => c.text === 'b0。'), 'b0 不重复合成').toHaveLength(1)
+    expect(
+      h.synthCalls.filter((c) => c.text === 'b0。'),
+      'b0 不重复合成',
+    ).toHaveLength(1)
 
     releaseB1()
     await microtasks(40)
-    expect(h.synthCalls.filter((c) => c.text === 'b1。'), 'b1 不重复合成').toHaveLength(1)
+    expect(
+      h.synthCalls.filter((c) => c.text === 'b1。'),
+      'b1 不重复合成',
+    ).toHaveLength(1)
     expect(h.bytes.preloads.at(-1), 'b1 完成后立即预载进槽').toBe('k:builtin:baidu:1::b1。')
 
     // 若跳往并非正在预取的目标章，则旧的 nextChapter 必须立即取消
@@ -1119,7 +1296,10 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
   it('跨章交接要求正文一致：目标章正文变了就作废旧预取、按新正文重取', async () => {
     const h = makeHarness()
     h.fixture.names = ['第一章', '第二章']
-    h.fixture.texts = [['a0。', 'a1。'], ['b0。', 'b1。']]
+    h.fixture.texts = [
+      ['a0。', 'a1。'],
+      ['b0。', 'b1。'],
+    ]
     h.setTtsDefaults({ prefetchParagraphs: 2 })
     await start(h)
     await microtasks(40)
@@ -1135,16 +1315,24 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
 
     expect(h.session.state.get()).toMatchObject({ chapterIndex: 1, paragraphIndex: 0 })
     expect(prefetchedB0.aborted, '正文对不上：旧预取当场作废').toBe(true)
-    expect(h.synthCalls.filter((c) => c.text === 'B0新。'), '按新正文重新合成').toHaveLength(1)
-    expect(h.synthCalls.filter((c) => c.text === 'b0。'), '旧正文只发过预取那一发').toHaveLength(1)
-    expect(h.bytes.starts.at(-1)?.receipt?.key, '起播用的是新正文的字节')
-      .toBe('k:builtin:baidu:1::B0新。')
+    expect(
+      h.synthCalls.filter((c) => c.text === 'B0新。'),
+      '按新正文重新合成',
+    ).toHaveLength(1)
+    expect(
+      h.synthCalls.filter((c) => c.text === 'b0。'),
+      '旧正文只发过预取那一发',
+    ).toHaveLength(1)
+    expect(h.bytes.starts.at(-1)?.receipt?.key, '起播用的是新正文的字节').toBe('k:builtin:baidu:1::B0新。')
   })
 
   it('下一章预取段数改成 0：已发起的下一章预取当场作废，不等到下一次换章', async () => {
     const h = makeHarness()
     h.fixture.names = ['第一章', '第二章']
-    h.fixture.texts = [['a0。', 'a1。'], ['b0。', 'b1。']]
+    h.fixture.texts = [
+      ['a0。', 'a1。'],
+      ['b0。', 'b1。'],
+    ]
     h.setTtsDefaults({ prefetchParagraphs: 2 })
     await start(h)
     await microtasks(40)
@@ -1159,7 +1347,10 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     must(h.bytes.starts[1], 'a1').handlers.done()
     await microtasks(40)
     expect(h.session.state.get()).toMatchObject({ chapterIndex: 1, paragraphIndex: 0 })
-    expect(h.synthCalls.filter((c) => c.text === 'b0。'), '跨章按需重新合成').toHaveLength(2)
+    expect(
+      h.synthCalls.filter((c) => c.text === 'b0。'),
+      '跨章按需重新合成',
+    ).toHaveLength(2)
   })
 
   it('预取偶发失败不锁死且不在同段自旋：停留期间不重试，推进到下一段补预取成功', async () => {
@@ -1176,12 +1367,16 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     // 推进到 p1：触发新一轮 pumpPrefetch，此时应补试 p2 并成功入槽
     must(h.bytes.starts[0], 'p0').handlers.done()
     await microtasks(40)
-    expect(h.synthCalls.filter((c) => c.text === 'p2。'), '推进后补试失败的预取段').toHaveLength(2)
+    expect(
+      h.synthCalls.filter((c) => c.text === 'p2。'),
+      '推进后补试失败的预取段',
+    ).toHaveLength(2)
     expect(h.bytes.preloads.at(-1)).toBe('k:builtin:baidu:1::p2。')
   })
 
   it('同章自适应预取与并发上限：长段只预取 2 段，短对话延至 4 段且并发不超过 2', async () => {
-    const longText = (prefix: string): string => `${prefix}${'这是一段长度超过四十字的正常小说正文内容用于测试。'.repeat(2)}`
+    const longText = (prefix: string): string =>
+      `${prefix}${'这是一段长度超过四十字的正常小说正文内容用于测试。'.repeat(2)}`
     const hLong = makeHarness()
     hLong.fixture.texts[0] = [longText('L0'), longText('L1'), longText('L2'), longText('L3'), longText('L4')]
     hLong.setTtsDefaults({ prefetchParagraphs: 0 })
@@ -1207,11 +1402,17 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
 
     r1()
     await microtasks()
-    expect(hShort.synthCalls.map((c) => c.text), '空出一个槽位后按升序补发 p3').toEqual(['p0', 'p1', 'p2', 'p3'])
+    expect(
+      hShort.synthCalls.map((c) => c.text),
+      '空出一个槽位后按升序补发 p3',
+    ).toEqual(['p0', 'p1', 'p2', 'p3'])
 
     r2()
     await microtasks()
-    expect(hShort.synthCalls.map((c) => c.text), '短句最多延至后 4 段（不含 p5）').toEqual(['p0', 'p1', 'p2', 'p3', 'p4'])
+    expect(
+      hShort.synthCalls.map((c) => c.text),
+      '短句最多延至后 4 段（不含 p5）',
+    ).toEqual(['p0', 'p1', 'p2', 'p3', 'p4'])
 
     r3()
     r4()

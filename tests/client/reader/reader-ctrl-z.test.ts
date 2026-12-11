@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { CTRL_Z, PrefsPanel, ReaderView } from '../../../src/client/reader/views/ReaderView.js'
+import { CTRL_Z, PrefsPanel, ReaderView } from '../../../packages/client/src/reader/views/ReaderView.js'
 
 /**
  * Aa 控制器层 z 序守卫——「能弹出但点不了」防回归。
@@ -27,7 +28,8 @@ describe('Aa 控制器层 z 序守卫（「能弹出但点不了」防回归）'
     const panel = renderToString(createElement(PrefsPanel, { zIndex: CTRL_Z.panel }))
     expect(panel).toContain(`z-index:${CTRL_Z.panel}`)
     // 遮罩只在需要它收场的那两面渲染（视图读阅读场景的 `mask` 投影，判据仍是 `reader-surfaces.maskFor`），renderToString（闭态）拿不到——扫源码确认用的是常量而非散写字面量
-    const src = readFileSync(fileURLToPath(new URL('../../../src/client/reader/views/ReaderView.tsx', import.meta.url)), 'utf8')
+    const here = dirname(fileURLToPath(import.meta.url))
+    const src = readFileSync(join(here, '../../../packages/client/src/reader/views/ReaderView.tsx'), 'utf8')
     expect(src).toContain('zIndex: CTRL_Z.mask')
   })
 })

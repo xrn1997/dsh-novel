@@ -2,13 +2,13 @@
 import { createElement } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { NOVEL_CSS } from '../../src/client/styles.js'
-import { resetPanelShelf } from '../../src/client/shelf/panel-shelf.js'
-import { CTRL_Z, ReaderView } from '../../src/client/reader/views/ReaderView.js'
-import { ShelfView } from '../../src/client/shelf/views/ShelfView.js'
-import { SearchView } from '../../src/client/search/views/SearchView.js'
-import { routeStore } from '../../src/client/app/store.js'
-import { planarNavigation, ROUTES } from '../../src/shared/wire.js'
+import { NOVEL_CSS } from '../../packages/client/src/styles.js'
+import { resetPanelShelf } from '../../packages/client/src/shelf/panel-shelf.js'
+import { CTRL_Z, ReaderView } from '../../packages/client/src/reader/views/ReaderView.js'
+import { ShelfView } from '../../packages/client/src/shelf/views/ShelfView.js'
+import { SearchView } from '../../packages/client/src/search/views/SearchView.js'
+import { routeStore } from '../../packages/client/src/app/store.js'
+import { planarNavigation, ROUTES } from '@dsh-novel/shared/wire.js'
 import { makeCoreDeps, makeReaderDeps } from './fake-deps.js'
 import { must } from '../support/fixture.js'
 import { clientSources } from '../support/source-scan.js'
@@ -36,7 +36,8 @@ const VIEW_OR_UI = /(^|\/)(views|ui)\//
 
 const viewSource = (name: string): string => {
   const hits = clientSources().filter((source) => source.file.split('/').pop() === name && VIEW_OR_UI.test(source.file))
-  if (hits.length !== 1) throw new Error(`客户端源码里按文件名 ${name} 命中 ${hits.length} 条（须恰好一条，且位于 views/ 或 ui/ 下）`)
+  if (hits.length !== 1)
+    throw new Error(`客户端源码里按文件名 ${name} 命中 ${hits.length} 条（须恰好一条，且位于 views/ 或 ui/ 下）`)
   return must(hits[0], `按文件名 ${name} 命中的客户端源码`).text
 }
 
@@ -75,7 +76,8 @@ afterEach(cleanup)
 describe('token 层自足守卫（引用未定义的本层 token 即红）', () => {
   it('NOVEL_CSS 与视图里每个 var(--novel-*) 都在 token 层有定义', () => {
     const defined = new Set<string>()
-    for (const m of NOVEL_CSS.matchAll(/(--novel-[\w-]+)\s*:/g)) defined.add(must(m[1], '正则捕获组 1（--novel-* 定义名）'))
+    for (const m of NOVEL_CSS.matchAll(/(--novel-[\w-]+)\s*:/g))
+      defined.add(must(m[1], '正则捕获组 1（--novel-* 定义名）'))
     const bad: string[] = []
     for (const m of strip(NOVEL_CSS).matchAll(/var\(\s*(--novel-[\w-]+)/g)) {
       const token = must(m[1], '正则捕获组 1（--novel-* 引用名）')
@@ -90,39 +92,44 @@ describe('token 层自足守卫（引用未定义的本层 token 即红）', () 
         if (!defined.has(token)) bad.push(`${file}: ${token}`)
       }
     }
-    expect(bad, `引用了本层不存在的 token（background 等简写会整条落 unset，即静默无底）：\n${bad.join('\n')}`).toEqual([])
+    expect(bad, `引用了本层不存在的 token（background 等简写会整条落 unset，即静默无底）：\n${bad.join('\n')}`).toEqual(
+      [],
+    )
   })
 
   it('条底直接由行内纸色派生：不收进自定义属性（纸色变了条底要跟着变）', () => {
     for (const sel of ['.novel-rdr-bar', '.novel-tts-bar']) {
-      expect(ruleBody(sel), `${sel} 的条底要直写 color-mix`)
-        .toMatch(/background:\s*color-mix\(in srgb,\s*var\(--novel-paper-ink\)\s*6%,\s*var\(--novel-paper\)\)/)
+      expect(ruleBody(sel), `${sel} 的条底要直写 color-mix`).toMatch(
+        /background:\s*color-mix\(in srgb,\s*var\(--novel-paper-ink\)\s*6%,\s*var\(--novel-paper\)\)/,
+      )
     }
     expect(NOVEL_CSS, '条底派生不得经过自定义属性缓存').not.toMatch(/--novel-bar-(bg|line)\s*:/)
   })
 
   it('听书选中态跟纸色：读跟读字色，强制深色才让回宿主 brand', () => {
-    expect(ruleBody('.novel-rdr-ctl.novel-tts-on'), '听书 pill 的选中态要读随纸现算的跟读字色')
-      .toMatch(/color:\s*var\(--novel-live-ink\)/)
+    expect(ruleBody('.novel-rdr-ctl.novel-tts-on'), '听书 pill 的选中态要读随纸现算的跟读字色').toMatch(
+      /color:\s*var\(--novel-live-ink\)/,
+    )
     for (const sel of [
       '.novel-rdr-bar.novel-dark .novel-rdr-ctl.novel-tts-on',
       '.novel-tts-bar.novel-dark .novel-rdr-ctl.novel-tts-on',
     ]) {
-      expect(ruleBody(sel), `${sel} 在强制深色时回退宿主 brand`)
-        .toMatch(/color:\s*var\(--novel-brand\)/)
+      expect(ruleBody(sel), `${sel} 在强制深色时回退宿主 brand`).toMatch(/color:\s*var\(--novel-brand\)/)
     }
   })
 
   it('设置卡高度：承载面上的卡 60vh；迷你浮窗的居中卡放宽到 80vh', () => {
     expect(ruleBody('.novel-tts-panel')).toMatch(/max-height:\s*60vh/)
-    expect(ruleBody('.novel-tts-mini-card-layer > .novel-tts-panel'))
-      .toMatch(/max-height:\s*min\(80vh,\s*calc\(100vh - 32px\)\)/)
+    expect(ruleBody('.novel-tts-mini-card-layer > .novel-tts-panel')).toMatch(
+      /max-height:\s*min\(80vh,\s*calc\(100vh - 32px\)\)/,
+    )
   })
 
   it('负断言：守卫自身别空转——假 token 引用必须被抓出来', () => {
     const defined = new Set<string>()
-    for (const m of NOVEL_CSS.matchAll(/(--novel-[\w-]+)\s*:/g)) defined.add(must(m[1], '正则捕获组 1（--novel-* 定义名）'))
-    expect(defined.has('--novel-layer')).toBe(false)               // 本层没有裸 --novel-layer
+    for (const m of NOVEL_CSS.matchAll(/(--novel-[\w-]+)\s*:/g))
+      defined.add(must(m[1], '正则捕获组 1（--novel-* 定义名）'))
+    expect(defined.has('--novel-layer')).toBe(false) // 本层没有裸 --novel-layer
     expect(defined.has('--novel-layer-2')).toBe(true)
     expect(NOVEL_CSS).toMatch(/\.novel-searchbox\s*\{[^}]*background:\s*var\(--novel-layer-[12]\)/)
   })
@@ -152,7 +159,7 @@ describe('z 序单表（控制器层 CTRL_Z 与样式层浮层只从这一张表
   it('视图不得写裸 z-index 数字（z 只从 CTRL_Z 或 --novel-z-* 出）', () => {
     const bad: string[] = []
     for (const { file, text } of clientSources()) {
-      if (file === 'styles.tsx' || file.startsWith('styles/')) continue   // z 值的唯一住址就是样式层（拼装点 + styles/ 各块）
+      if (file === 'styles.tsx' || file.startsWith('styles/')) continue // z 值的唯一住址就是样式层（拼装点 + styles/ 各块）
       const code = strip(text)
       for (const m of code.matchAll(/zIndex:\s*(\d+)/g)) bad.push(`${file}: zIndex:${m[1]}`)
       for (const m of code.matchAll(/z-index:\s*(\d+)/g)) bad.push(`${file}: z-index:${m[1]}`)
@@ -171,7 +178,7 @@ describe('布局单位与视口约束（阅读器不能被正文高度绑架）'
 
   it('纸张色涂在阅读区，不涂在正文列上（full-bleed：窄带飘在宿主底色里 = 纸没铺开）', () => {
     expect(ruleBody('.novel-rdr-body')).not.toMatch(/(^|;)\s*background:/)
-    expect(ruleBody('.novel-rdr')).toMatch(/min-height:\s*100vh/)   // 正文短于一屏时也不许下面漏底
+    expect(ruleBody('.novel-rdr')).toMatch(/min-height:\s*100vh/) // 正文短于一屏时也不许下面漏底
   })
 
   it('内容列上限按场景分：画廊 fill、文字列表留可读行长', () => {
@@ -207,7 +214,7 @@ describe('布局单位与视口约束（阅读器不能被正文高度绑架）'
 
   it('窄列不溢出：书架头可折行，搜索框独行且弹性宽', () => {
     expect(ruleBody('.novel-shelf-head')).toMatch(/flex-wrap:\s*wrap/)
-    expect(ruleBody('.novel-shelf-title')).toMatch(/white-space:\s*nowrap/)   // 窄列下标题会被压成一个字一行
+    expect(ruleBody('.novel-shelf-title')).toMatch(/white-space:\s*nowrap/) // 窄列下标题会被压成一个字一行
     expect(ruleBody('.novel-search-bar')).toMatch(/flex-wrap:\s*wrap/)
     // 搜索框单独一行（IA：聚合搜索是找新书入口，不与书架筛选同簇）——独占行靠 flex-basis 100%；
     // 与标题同行的写法会让框按 min-content 解析主尺寸，簇内折行
@@ -219,10 +226,12 @@ describe('布局单位与视口约束（阅读器不能被正文高度绑架）'
   })
 
   it('横向溢出守卫：box-sizing reset 圈住插件两棵树（content-box 下 .novel-wrap 外廓恒超容器 → 窄列底部横滚条）', () => {
-    expect(NOVEL_CSS, '缺 .novel-root 侧 border-box reset——窄列横向滚动条会复发')
-      .toMatch(/\.novel-root[^{]*\{[^}]*box-sizing:\s*border-box/)
-    expect(strip(NOVEL_CSS), '缺 [data-novel-scope] 侧 reset（书源管理区块同树，设壳自足性口径）')
-      .toMatch(/\[data-novel-scope\][^{]*\{[^}]*box-sizing:\s*border-box/)
+    expect(NOVEL_CSS, '缺 .novel-root 侧 border-box reset——窄列横向滚动条会复发').toMatch(
+      /\.novel-root[^{]*\{[^}]*box-sizing:\s*border-box/,
+    )
+    expect(strip(NOVEL_CSS), '缺 [data-novel-scope] 侧 reset（书源管理区块同树，设壳自足性口径）').toMatch(
+      /\[data-novel-scope\][^{]*\{[^}]*box-sizing:\s*border-box/,
+    )
   })
 
   it('源列表尾三轨（操作/AI/启停）定宽：表头是文字、表体是控件，auto 轨会让两者右缘错位', () => {
@@ -240,35 +249,52 @@ describe('布局单位与视口约束（阅读器不能被正文高度绑架）'
   it('状态带：容器查询退化在位（窄列掉 .slim 留「共 N · 已启用 M」），但整条带子不许被隐藏', () => {
     // 状态带是读数的唯一住址（待办卡可忽略，读数不能跟着提示一起消失）——
     // 窄列只能牺牲 .slim 那几项，把它们全隐了等于把整块台账抹掉。
-    expect(ruleBody('.novel-list-head'), '列表头必须是容器查询锚（量自身宽度，会话列可拖——与 .novel-table 收地址列同一理由）')
-      .toMatch(/container-type:\s*inline-size/)
+    expect(
+      ruleBody('.novel-list-head'),
+      '列表头必须是容器查询锚（量自身宽度，会话列可拖——与 .novel-table 收地址列同一理由）',
+    ).toMatch(/container-type:\s*inline-size/)
     const degrade = strip(NOVEL_CSS).match(/@container[^{]*\{\s*\.novel-src-stats \.slim\s*\{([^}]*)\}/)
     expect(degrade, '缺窄列退化规则（.novel-src-stats .slim）').not.toBeNull()
     expect(must(degrade, '窄列退化规则')[1], '退化=隐藏 .slim 那几项').toMatch(/display:\s*none/)
-    expect(ruleBody('.novel-src-stats'), '状态带本体不能被整体隐藏/绝对定位（读数必须常驻列表头）')
-      .not.toMatch(/display:\s*none|position:\s*absolute/)
+    expect(ruleBody('.novel-src-stats'), '状态带本体不能被整体隐藏/绝对定位（读数必须常驻列表头）').not.toMatch(
+      /display:\s*none|position:\s*absolute/,
+    )
   })
 
   it('书源管理：待办箱 = auto-fit 任务卡网格（长条在宽列下是悬浮碎片）；⋯菜单是浮层；导入弹层宽档', () => {
     const grid = ruleBody('.novel-inbox-grid')
-    expect(grid, '待办必须是 auto-fit 卡片网格——横跨整列的长条在宽内容列下中间空、动作钮孤悬列尾')
-      .toMatch(/grid-template-columns:\s*repeat\(auto-fit/)
+    expect(grid, '待办必须是 auto-fit 卡片网格——横跨整列的长条在宽内容列下中间空、动作钮孤悬列尾').toMatch(
+      /grid-template-columns:\s*repeat\(auto-fit/,
+    )
     expect(ruleBody('.novel-todo-card'), '任务卡自包含（读数 + 名单 + 处置动作）').toMatch(/display:\s*flex/)
-    expect(ruleBody('.novel-menu'), '行内「⋯」菜单是浮层（锚点 .novel-actions position:relative）').toMatch(/position:\s*absolute/)
-    expect(ruleBody('.novel-menu.up'), '向下放不下时朝上开：`.up` 必须锚底（top 让位）——长列表滚到滚动口底那档')
-      .toMatch(/bottom:\s*calc\(100% - 6px\)/)
+    expect(ruleBody('.novel-menu'), '行内「⋯」菜单是浮层（锚点 .novel-actions position:relative）').toMatch(
+      /position:\s*absolute/,
+    )
+    expect(
+      ruleBody('.novel-menu.up'),
+      '向下放不下时朝上开：`.up` 必须锚底（top 让位）——长列表滚到滚动口底那档',
+    ).toMatch(/bottom:\s*calc\(100% - 6px\)/)
     expect(ruleBody('.novel-modal.wide'), '导入弹层用宽档（删除确认保持 400px 紧凑档）').toMatch(/width:\s*min\(680px/)
-    expect(ruleBody('.novel-modal.form'), '引擎编辑用 520px 表单档：比确认框宽、比宽档窄').toMatch(/width:\s*min\(520px/)
+    expect(ruleBody('.novel-modal.form'), '引擎编辑用 520px 表单档：比确认框宽、比宽档窄').toMatch(
+      /width:\s*min\(520px/,
+    )
   })
 
   it('源列表表格不许自己裁：圆角落首/末行，不靠 .novel-table 的 overflow:hidden', () => {
     // 表格不许自裁：⋯ 菜单的包含块 .novel-actions 在表内，表格一 overflow:hidden 收圆角
     // 就把它锁进表格盒，超表底的部分点不到。圆角改由首/末行自持；残余风险是长列表滚到底
     // 仍被 .novel-main 裁。
-    expect(ruleBody('.novel-table'), '表格一裁，行内浮层就出不去（菜单/将来的下拉同族）').not.toMatch(/overflow:\s*hidden/)
+    expect(ruleBody('.novel-table'), '表格一裁，行内浮层就出不去（菜单/将来的下拉同族）').not.toMatch(
+      /overflow:\s*hidden/,
+    )
     expect(ruleBody('.novel-table'), '圆角仍在——裁剪换成首/末行自持，不等于放弃圆角').toMatch(/border-radius:/)
-    for (const [sel, corner] of [['.novel-table > .novel-tr:first-child', 'top'], ['.novel-table > .novel-tr:last-child', 'bottom']] as const) {
-      expect(ruleBody(sel), `缺 ${corner} 行圆角（${sel}）——少了它表头/末行底色会溢出表格圆角`).toMatch(new RegExp(`border-${corner}`))
+    for (const [sel, corner] of [
+      ['.novel-table > .novel-tr:first-child', 'top'],
+      ['.novel-table > .novel-tr:last-child', 'bottom'],
+    ] as const) {
+      expect(ruleBody(sel), `缺 ${corner} 行圆角（${sel}）——少了它表头/末行底色会溢出表格圆角`).toMatch(
+        new RegExp(`border-${corner}`),
+      )
     }
   })
 
@@ -286,7 +312,21 @@ describe('布局单位与视口约束（阅读器不能被正文高度绑架）'
 describe('焦点与指针无关可达（键盘/触屏与指针同等可达）', () => {
   it('交互件各有 :focus-visible 规则', () => {
     const focusRules = [...NOVEL_CSS.matchAll(/[^{}]*:focus-visible[^{]*\{[^}]*\}/g)].map((m) => m[0]).join('\n')
-    for (const sel of ['.novel-card', '.novel-chip', '.novel-drawer-item', '.novel-input', '.novel-rdr-ctl', '.novel-seg button', '.novel-tabs button', '.novel-menu button', '.novel-switch', '.novel-ai-input', '.novel-tts-ictl', '.novel-tts-chip', '.novel-tts-ringplay']) {
+    for (const sel of [
+      '.novel-card',
+      '.novel-chip',
+      '.novel-drawer-item',
+      '.novel-input',
+      '.novel-rdr-ctl',
+      '.novel-seg button',
+      '.novel-tabs button',
+      '.novel-menu button',
+      '.novel-switch',
+      '.novel-ai-input',
+      '.novel-tts-ictl',
+      '.novel-tts-chip',
+      '.novel-tts-ringplay',
+    ]) {
       expect(focusRules, `缺 ${sel} 的焦点环`).toContain(sel)
     }
   })
@@ -324,7 +364,9 @@ describe('呈现层的单点（两处抄同一串东西必漂移）', () => {
     // CSS（.novel-warn-list / -code）归样式层，**标记**只住 bits.tsx——
     // 阅读器的导入说明面板与书架的导入回执各写一遍一条告警长什么样。
     for (const view of ['ReaderView.tsx', 'ShelfView.tsx']) {
-      expect(viewSource(view), `${view} 里又出现一份告警清单的 JSX——改一条口径必漏另一处`).not.toContain('novel-warn-list')
+      expect(viewSource(view), `${view} 里又出现一份告警清单的 JSX——改一条口径必漏另一处`).not.toContain(
+        'novel-warn-list',
+      )
     }
     expect(viewSource('bits.tsx')).toContain('novel-warn-list')
   })
@@ -338,11 +380,12 @@ describe('呈现层的单点（两处抄同一串东西必漂移）', () => {
     expect(panel, '缺省就得有完整描边（贴边形态另由 data-flush 收）').toMatch(/border:\s*1px solid/)
     expect(panel.replace(/\s/g, ''), '缺省态不许预先收掉某一条边').not.toMatch(/border-(left|right):0/)
     for (const side of ['left', 'right'] as const) {
-      const docked = ruleBody(`.novel-tts-mini-dock[data-flush='${side}'] .novel-tts-mini-panel`)
+      const docked = ruleBody(`.novel-tts-mini-dock[data-flush="${side}"] .novel-tts-mini-panel`)
       expect(docked, `贴${side}缘该收掉靠屏幕那一条边框`).toMatch(new RegExp(`border-${side}:\\s*0`))
     }
-    expect(strip(NOVEL_CSS), 'data-side 只是呈现方向读数，不再参与定位 / 弹层开向')
-      .not.toMatch(/\.novel-tts-mini-dock\[data-side='[a-z]+'\]\s+\.novel-tts-mini-panel/)
+    expect(strip(NOVEL_CSS), 'data-side 只是呈现方向读数，不再参与定位 / 弹层开向').not.toMatch(
+      /\.novel-tts-mini-dock\[data-side=["'][a-z]+["']\]\s+\.novel-tts-mini-panel/,
+    )
   })
 })
 
@@ -373,8 +416,13 @@ describe('目录抽屉：当前章可见 + 打开即定位到当前章', () => {
     // 几何由本用例给出（jsdom 无排版）：抽屉容器视口 0..400、当前项中心 910 → 该滚 710。
     // 「开抽屉不得改写主阅读位置并落盘」的端到端判据在 tests/browser/epub-reader.test.ts；
     // 这里钉的是组件用的是哪一个 API——scrollIntoView 一旦被叫，可滚祖先就跑不掉。
-    const stub = stubLayout((el) => el.classList.contains('novel-drawer') ? rect(0, 400)
-      : el.matches('.novel-drawer-item[aria-current="true"]') ? rect(900, 20) : null)
+    const stub = stubLayout((el) =>
+      el.classList.contains('novel-drawer')
+        ? rect(0, 400)
+        : el.matches('.novel-drawer-item[aria-current="true"]')
+          ? rect(900, 20)
+          : null,
+    )
     try {
       routeStore.set({ route: { name: 'reader', sourceId: 's1', bookKey: 'k1', title: 'T' } as never })
       const deps = makeReaderDeps({
@@ -396,10 +444,16 @@ describe('目录抽屉：当前章可见 + 打开即定位到当前章', () => {
 })
 
 describe('键盘可达的承载元素（主操作不许只绑鼠标）', () => {
-  afterEach(() => { routeStore.set({ route: { name: 'shelf' } as never }) })
+  afterEach(() => {
+    routeStore.set({ route: { name: 'shelf' } as never })
+  })
 
   const book = {
-    bookKey: 'k1', sourceId: 's1', title: '斗罗', addedAt: 1, totalChapters: 100,
+    bookKey: 'k1',
+    sourceId: 's1',
+    title: '斗罗',
+    addedAt: 1,
+    totalChapters: 100,
     progress: { chapterIndex: 3, offsetRatio: 0.5, updatedAt: 1 },
   }
 
@@ -411,34 +465,67 @@ describe('键盘可达的承载元素（主操作不许只绑鼠标）', () => {
     // 卡片钮的无障碍名是显式 aria-label「阅读 X」：不写的话名字 = 格内文字拼接
     // （「斗斗罗721/1162 章 · 62%」——首字色块那个字也在内），读屏念一遍等于自找噪声
     expect(screen.getByRole('button', { name: '阅读 斗罗' })).toBeTruthy()
-    expect(container.querySelectorAll('button [role="button"], button button'),
-      '嵌套可交互元素：读屏念成「按钮 内含 按钮」').toHaveLength(0)
-    expect(container.querySelectorAll('[role="button"]'),
-      'div[role=button] 只绑 onClick = 键盘不可达').toHaveLength(0)
+    expect(
+      container.querySelectorAll('button [role="button"], button button'),
+      '嵌套可交互元素：读屏念成「按钮 内含 按钮」',
+    ).toHaveLength(0)
+    expect(container.querySelectorAll('[role="button"]'), 'div[role=button] 只绑 onClick = 键盘不可达').toHaveLength(0)
   })
 
   it('命中行是可聚焦按钮，「＋ 加书架」是兄弟而非后代', async () => {
     const group = {
-      sourceId: 's1', sourceName: 'S', status: 'verified',
+      sourceId: 's1',
+      sourceName: 'S',
+      status: 'verified',
       hits: [
-        { title: '斗罗', author: null, url: 'https://s.com/b/1', coverUrl: null, intro: null, lastChapterName: null, kind: null, wordCount: null },
+        {
+          title: '斗罗',
+          author: null,
+          url: 'https://s.com/b/1',
+          coverUrl: null,
+          intro: null,
+          lastChapterName: null,
+          kind: null,
+          wordCount: null,
+        },
         // 带一条 suspect：按源轴会出现疑似折叠，「这一标记只属于按书那一行」的整页计数钉才有
         // 对象可数（变异：按书那一档之外再贴一处 data-novel-book ⇒ 两轴共享同一份呈现口径，计数在此红）
-        { title: '与关键词无关的书', author: null, url: 'https://s.com/b/2', coverUrl: null, intro: null, lastChapterName: null, kind: null, wordCount: null },
+        {
+          title: '与关键词无关的书',
+          author: null,
+          url: 'https://s.com/b/2',
+          coverUrl: null,
+          intro: null,
+          lastChapterName: null,
+          kind: null,
+          wordCount: null,
+        },
       ],
     }
     let reads = 0
     const deps = makeCoreDeps({
-      apiGet: vi.fn(async (path: string) => path === ROUTES.shelf.path
-        ? []                                        // 落架基线那一问不归本用例
-        : ({
-        job: ++reads === 1 ? null : {
-          id: 'j1', keyword: '斗罗', phase: 'done', total: 1, done: 1, added: [group], next: 1, startedAt: 0,
-        },
-      })),
+      apiGet: vi.fn(async (path: string) =>
+        path === ROUTES.shelf.path
+          ? [] // 落架基线那一问不归本用例
+          : {
+              job:
+                ++reads === 1
+                  ? null
+                  : {
+                      id: 'j1',
+                      keyword: '斗罗',
+                      phase: 'done',
+                      total: 1,
+                      done: 1,
+                      added: [group],
+                      next: 1,
+                      startedAt: 0,
+                    },
+            },
+      ),
       apiSend: vi.fn(async () => ({ jobId: 'j1' })),
     })
-    routeStore.set({ route: { name: 'search', keyword: '斗罗' } as never })   // 带关键词挂载即提交一轮后台任务
+    routeStore.set({ route: { name: 'search', keyword: '斗罗' } as never }) // 带关键词挂载即提交一轮后台任务
     const { container } = render(createElement(SearchView, { deps }))
     await waitFor(() => expect(screen.getByText(/1 家源/)).toBeTruthy())
     expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.searchJob, { keyword: '斗罗' })
@@ -461,8 +548,9 @@ describe('键盘可达的承载元素（主操作不许只绑鼠标）', () => {
     // 一行一本的标记打在行上，且只属于这一档：按源轴与页尾折叠借了它，就会共享同一份呈现口径。
     // 按**计数**钉（只钉「存在」抓不住漏贴或连贴）。
     expect(booksEl.querySelectorAll('[data-novel-book]'), '按书那一档的标记恰一条：一本一行').toHaveLength(1)
-    expect(container.querySelectorAll('[data-novel-book]').length,
-      '这一标记只属于按书那一行：按源轴与书城不许借').toBe(1)
+    expect(container.querySelectorAll('[data-novel-book]').length, '这一标记只属于按书那一行：按源轴与书城不许借').toBe(
+      1,
+    )
     // 不借 <details> 的形状：借回来就得把整本逐源行渲染进 DOM 再藏起来，还要背上右端动作钮
     // 从展开区里挤掉的那一条宽度（形状取舍的理由住在 BookRow 的注释头上）
     expect(booksEl.querySelectorAll('details, summary'), '按书那一行不借折叠形').toHaveLength(0)
@@ -476,14 +564,22 @@ describe('键盘可达的承载元素（主操作不许只绑鼠标）', () => {
     expect(expandedHit, '书行展开后的逐源行未渲染').toBeTruthy()
     const bookMain = must(expandedHit, '展开后的命中行标题').closest('button')
     expect(bookMain, '展开后的命中行标题同样要落在真 <button> 里').not.toBeNull()
-    expect(must(bookMain, '展开后的命中行按钮').querySelectorAll('button'), '按钮里不套按钮（按书那一档）').toHaveLength(0)
+    expect(
+      must(bookMain, '展开后的命中行按钮').querySelectorAll('button'),
+      '按钮里不套按钮（按书那一档）',
+    ).toHaveLength(0)
     // 行头主钮与「都加架」是兄弟：主钮只做展开（aria-expanded 已翻面），动作钮不在它肚子里。
     // 「书行整行不是按钮」禁的是整行——行头**就是**一颗按钮，但它不替用户选一家读。
     expect(main.getAttribute('aria-expanded'), '点过之后展开').toBe('true')
     const row = must(booksEl.querySelector('[data-novel-book]'), '按书那一行的标记')
-    expect(must(row, '按书那一行').querySelectorAll(':scope > button'), '行头主钮与「都加架」两颗平级兄弟').toHaveLength(2)
-    expect(container.querySelectorAll('button [role="button"], button button'),
-      '书行的展开区与动作钮都不许嵌进按钮里').toHaveLength(0)
+    expect(
+      must(row, '按书那一行').querySelectorAll(':scope > button'),
+      '行头主钮与「都加架」两颗平级兄弟',
+    ).toHaveLength(2)
+    expect(
+      container.querySelectorAll('button [role="button"], button button'),
+      '书行的展开区与动作钮都不许嵌进按钮里',
+    ).toHaveLength(0)
     expect(container.querySelectorAll('[role="button"]')).toHaveLength(0)
   })
 })
@@ -491,13 +587,15 @@ describe('键盘可达的承载元素（主操作不许只绑鼠标）', () => {
 describe('借折叠的形状，不借折叠的红与灰（按源那一档与书城的疑似折叠）', () => {
   it('页尾那条轴自带正字规则，且 .novel-fail 的灰没被就地改掉', () => {
     const axis = ruleBody('[data-novel-per-source].novel-fail')
-    expect(axis, '按源那一档没有自己的字色规则：源名与命中标题跟着折叠类落到三级灰，'
-      + '「源好坏各自可见」这条排查轴就只剩猜测——灰在灰上')
-      .toMatch(/color:\s*var\(--novel-text\)/)
-    expect(axis, '这一条只管颜色：尺寸已由 .novel-hit-title 与组头 strong 认领')
-      .not.toMatch(/font-size/)
-    expect(ruleBody('.novel-fail'), '就地改折叠类会连带重画失败源折叠与两处疑似折叠（本任务明令不许）')
-      .toMatch(/color:\s*var\(--novel-text-3\)/)
+    expect(
+      axis,
+      '按源那一档没有自己的字色规则：源名与命中标题跟着折叠类落到三级灰，' +
+        '「源好坏各自可见」这条排查轴就只剩猜测——灰在灰上',
+    ).toMatch(/color:\s*var\(--novel-text\)/)
+    expect(axis, '这一条只管颜色：尺寸已由 .novel-hit-title 与组头 strong 认领').not.toMatch(/font-size/)
+    expect(ruleBody('.novel-fail'), '就地改折叠类会连带重画失败源折叠与两处疑似折叠（本任务明令不许）').toMatch(
+      /color:\s*var\(--novel-text-3\)/,
+    )
   })
 
   // 书城浮层跨源列的疑似折叠共用 .novel-city-fail 容器——那口容器画的是真失败的红线条红底，
@@ -505,20 +603,23 @@ describe('借折叠的形状，不借折叠的红与灰（按源那一档与书�
   // 真失败那一条的原样红归 .novel-city-fail 本尊（变异：删这一条 ⇒ 非故障仍住在红失败框里）。
   it('书城的疑似折叠自带回正规则：非故障不画进只属于真失败的红里', () => {
     const fold = ruleBody('[data-novel-city-suspect].novel-city-fail')
-    expect(fold, '疑似折叠没有自己的线条/底色规则：它不是故障，却被容器的红框红底画成故障')
-      .toMatch(/border-color:\s*var\(--novel-border-faint\)/)
+    expect(fold, '疑似折叠没有自己的线条/底色规则：它不是故障，却被容器的红框红底画成故障').toMatch(
+      /border-color:\s*var\(--novel-border-faint\)/,
+    )
     expect(fold).toMatch(/background:\s*var\(--novel-layer-2\)/)
     expect(fold, '这一条只回正线条与底色：疑似行的灰是刻意降级，不许连带请回').not.toMatch(/(^|[^-])color:/)
-    expect(ruleBody('.novel-city-fail'), '真失败的红不许被连带改掉：危险信号只属于未响应那一条')
-      .toMatch(/border:\s*1px solid var\(--novel-err-line\)/)
+    expect(ruleBody('.novel-city-fail'), '真失败的红不许被连带改掉：危险信号只属于未响应那一条').toMatch(
+      /border:\s*1px solid var\(--novel-err-line\)/,
+    )
   })
 })
 
 describe('原生下拉与强制深色浮层配色（悬停实底 + option 自足 + color-scheme）', () => {
   it('select 悬停不用半透 --novel-hover，且 option 与 .novel-dark 各自带实底与配色声明', () => {
     const hover = ruleBody('.novel-tts-select:hover')
-    expect(hover, 'select 悬停不得使用半透 --novel-hover（原生弹层会把半透底合到白底上）')
-      .not.toMatch(/var\(--novel-hover\)/)
+    expect(hover, 'select 悬停不得使用半透 --novel-hover（原生弹层会把半透底合到白底上）').not.toMatch(
+      /var\(--novel-hover\)/,
+    )
     expect(hover).toMatch(/background-color:\s*var\(--novel-layer-3\)/)
     for (const sel of ['.novel-tts-select option', 'select.novel-input option', '.novel-cfg-select option']) {
       const body = ruleBody(sel)
@@ -531,13 +632,16 @@ describe('原生下拉与强制深色浮层配色（悬停实底 + option 自足
     expect(dark, '.novel-dark 开关/强调色不得硬写白字色 #f9fafb（白底白钮）').not.toMatch(/--novel-brand:\s*#f9fafb/)
     expect(ruleBody('.novel-rdr-seg-thumb')).toMatch(/background:\s*var\(--novel-float\)/)
     for (const sel of ['.novel-prefs', '.novel-drawer', '.novel-notes', '.novel-modal']) {
-      expect(ruleBody(sel), `${sel} 必须显式重钉 color: var(--novel-text)，避免从阅读器条继承 --novel-paper-ink`)
-        .toMatch(/color:\s*var\(--novel-text\)/)
+      expect(
+        ruleBody(sel),
+        `${sel} 必须显式重钉 color: var(--novel-text)，避免从阅读器条继承 --novel-paper-ink`,
+      ).toMatch(/color:\s*var\(--novel-text\)/)
     }
     const exportPrimary = ruleBody('.novel-export-actions > .novel-btn.primary')
     expect(exportPrimary).toMatch(/background:\s*var\(--novel-accent\)/)
     expect(exportPrimary).toMatch(/color:\s*var\(--novel-on-solid\)/)
-    expect(ruleBody('.novel-rdr-switch-input:checked + .novel-rdr-switch-track'))
-      .toMatch(/background:\s*var\(--novel-accent\)/)
+    expect(ruleBody('.novel-rdr-switch-input:checked + .novel-rdr-switch-track')).toMatch(
+      /background:\s*var\(--novel-accent\)/,
+    )
   })
 })

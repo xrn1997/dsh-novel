@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { apply } from '../../src/client/index.js'
+import { apply } from '../../packages/client/src/index.js'
 import {
   attachMoyuHost,
   moyuHostPortOf,
@@ -19,7 +19,7 @@ import {
   resetMoyuHostForTests,
   watchMoyuHostServices,
   watchMoyuLaunchFaces,
-} from '../../src/client/moyu/host.js'
+} from '../../packages/client/src/moyu/host.js'
 
 interface ProbeResult {
   error: unknown
@@ -28,14 +28,26 @@ interface ProbeResult {
 }
 
 /** 真 cordis 跟踪器上下文 + 插件 fiber（inject 与 client 入口同款）：在里面跑被测调用。 */
-async function probeUnderTracker(body: (ctx: Context) => unknown, provide?: Record<string, unknown>): Promise<ProbeResult> {
+async function probeUnderTracker(
+  body: (ctx: Context) => unknown,
+  provide?: Record<string, unknown>,
+): Promise<ProbeResult> {
   const root = new Context()
   const injected: string[] = []
   root.reflect.provide('slots', {
-    inject: (name: string, fn: () => () => void) => { injected.push(name); return fn() },
-    register: () => () => { /* 空注册 */ },
+    inject: (name: string, fn: () => () => void) => {
+      injected.push(name)
+      return fn()
+    },
+    register: () => () => {
+      /* 空注册 */
+    },
   })
-  root.reflect.provide('layout', { selectPanel: () => { /* 空动作 */ } })
+  root.reflect.provide('layout', {
+    selectPanel: () => {
+      /* 空动作 */
+    },
+  })
   for (const [name, value] of Object.entries(provide ?? {})) root.reflect.provide(name, value)
   const out: ProbeResult = { error: null, value: undefined, injected }
   root.plugin({
@@ -153,9 +165,15 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
     const root = new Context()
     root.reflect.provide('slots', {
       inject: (_name: string, fn: () => () => void) => fn(),
-      register: () => () => { /* 空注册 */ },
+      register: () => () => {
+        /* 空注册 */
+      },
     })
-    root.reflect.provide('layout', { selectPanel: () => { /* 空动作 */ } })
+    root.reflect.provide('layout', {
+      selectPanel: () => {
+        /* 空动作 */
+      },
+    })
     root.plugin({
       name: 'probe',
       inject: ['slots', 'layout'],
@@ -178,7 +196,12 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
       modelCatalog: async () => ({ ok: true as const, value: { groups: [] } }),
       selectModel: async () => ({ ok: true as const, value: undefined }),
     }
-    root.reflect.provide('remote', { agentPresets: presetsFace, permissionPresets: permissionFace, models: modelsFace, session: sessionFace })
+    root.reflect.provide('remote', {
+      agentPresets: presetsFace,
+      permissionPresets: permissionFace,
+      models: modelsFace,
+      session: sessionFace,
+    })
     root.reflect.provide('remote.agentPresets', presetsFace)
     root.reflect.provide('remote.permissionPresets', permissionFace)
     root.reflect.provide('remote.models', modelsFace)
@@ -189,8 +212,10 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
     expect(moyuHostStore.get().port?.modelsRemote).toBeDefined()
     expect(moyuHostStore.get().port?.sessionRemote).toBeDefined()
     // 旧宿主的目录口应一起桥过来，且调用仍能落到原服务上
-    expect(await moyuHostStore.get().port?.sessionRemote?.modelCatalog?.(), '旧宿主的目录口应一起桥过来')
-      .toEqual({ ok: true, value: { groups: [] } })
+    expect(await moyuHostStore.get().port?.sessionRemote?.modelCatalog?.(), '旧宿主的目录口应一起桥过来').toEqual({
+      ok: true,
+      value: { groups: [] },
+    })
     resetMoyuHostForTests()
   })
 })

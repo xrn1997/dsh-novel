@@ -1,0 +1,485 @@
+import { useEffect, useRef, type ReactNode } from 'react'
+import { dirtyCountOf, useConfigDraft, type FieldState } from './config-draft.js'
+import { FIELDS, type FieldName } from './config-fields.js'
+import type { RemoteSettingsLike } from './config-settings.js'
+import { useConfigIndex, CONFIG_PAGES } from './config-index.js'
+import { TTS_DIRECTOR_GROUP } from './config-groups.js'
+import {
+  modelChoices,
+  modelKnown,
+  modelsOf,
+  providerChoices,
+  providerKnown,
+  useDirectorModelCatalog,
+} from './director-models.js'
+import { CopyProvider, plural, useCopy, zhTranslate, type CopyKey, type Translate } from '../copy/index.js'
+import { NovelStyles } from '../styles.js'
+import { EngineManager } from '../tts/EngineManager.js'
+import { ConfigRow, NavIcon, type ConfigRowSelect } from './config-page-row.js'
+import { ENTRY_ID, type OnEffectiveValue } from './config-page-types.js'
+
+function Unavailable({ reason, withStyles = true }: { reason?: string | undefined; withStyles?: boolean }) {
+  const t = useCopy()
+  return (
+    <section data-novel-scope className="novel-cfg">
+      {withStyles ? <NovelStyles /> : null}
+      {/* 有 reason = 设置面读失败；没有 = 条目不在 describe 的名单里（插件未加载）。 */}
+      <p className="novel-cfg-note" role="status">
+        {t(reason === undefined ? 'config.unavailable' : 'config.loadFailed')}
+      </p>
+      {reason === undefined ? null : <p className="novel-cfg-note novel-cfg-mono">{reason}</p>}
+    </section>
+  )
+}
+
+/**
+ * 表单本体。所有写操作都走宿主设置面：
+ *  · 保存 = 一次 `mutate`（脏字段合成一条原子写，带读到的 revision）；
+ *  · 恢复默认 = 单字段 `unset`（撤的是用户层覆盖，不是把出厂值抄回去）。
+ * 宿主拒绝（值域/冲突/未挂载）时返回 `{ ok: false }`，页面保留草稿并显示它给的理由。
+ */
+function NovelConfigCardBody({
+  remote,
+  onEffectiveValue,
+  withStyles = true,
+}: {
+  remote: RemoteSettingsLike
+  onEffectiveValue: OnEffectiveValue
+  withStyles?: boolean
+}): ReactNode {
+  const t = useCopy()
+  const { state, edit, reset, save, discard } = useConfigDraft({
+    ns: ENTRY_ID,
+    remote,
+    translate: t,
+    onEffectiveValue,
+  })
+
+  if (state.status === 'loading') {
+    return (
+      <section data-novel-scope className="novel-cfg">
+        {withStyles ? <NovelStyles /> : null}
+        <p className="novel-cfg-note" role="status">
+          {t('common.loading')}
+        </p>
+      </section>
+    )
+  }
+  if (state.status === 'unavailable') return <Unavailable reason={state.reason} withStyles={withStyles} />
+
+  return (
+    <NovelConfigPageView
+      t={t}
+      writable={state.writable}
+      fields={state.fields}
+      dirty={state.dirty}
+      invalid={state.invalid}
+      saving={state.saving}
+      failure={state.failure}
+      blocked={state.blocked}
+      onEdit={edit}
+      onReset={reset}
+      onSave={save}
+      onDiscard={discard}
+      engineManager={<EngineManager writable={state.writable} showTitle={false} />}
+      {...(withStyles ? {} : { withStyles: false })}
+    />
+  )
+}
+
+export interface ConfigPageViewProps {
+  t: Translate
+  writable: boolean
+  fields: Record<FieldName, FieldState>
+  dirty: boolean
+  invalid: boolean
+  saving: boolean
+  failure: string | null
+  /** 跨字段阻塞（启用章节导演但没选模型）：保存条常显原因，保存按钮同时禁用。 */
+  blocked?: CopyKey | null
+  onEdit: (name: FieldName, text: string) => void
+  onReset: (name: FieldName) => void
+  onSave: () => void
+  onDiscard: () => void
+  /** 听书组的对象数据管理区（引擎清单）。静态渲染（几何门）不传：那一层不取数。 */
+  engineManager?: ReactNode
+  /** 静态渲染 / 几何门的导航种子：生产不传，落在第一个分区。 */
+  initialSection?: CopyKey
+  /** 样式层是否自带：面板根（`NovelView`）已注入时传 false，避免同一棵树里两份 NOVEL_CSS。 */
+  withStyles?: boolean
+}
+
+/** 保存条吸底时，把宿主滚动区底部的那段留白补进吸附位移（返回清理函数）。
+ *
+ *  滚动区可能把页面底部留白做成 `padding-bottom`（面板的 `.novel-main` 目前为 0）。Chromium 系
+ *  引擎的 sticky 以**内容盒**为界：`bottom: 0` 吸住后保存条停在留白之上，条底下还会露出列表尾部——
+ *  看起来像没贴底。这里在它第一次吸住时量出那条缝（条底边到滚动区可视底边的距离，最多量到
+ *  底部内边距），以负 bottom 写回 `--novel-cfg-pin`，吸附位置就落到真正的可视底边。按规范以
+ *  padding box 吸附的浏览器缝是 0，不写——同一条判据在两种引擎下各得其所。量一次就结算：
+ *  滚动容器的内边距不随滚动变。
+ *
+ *  「吸住」的判据是条被上移：保存条是卡片最后一个子元素，流内底边就是卡片内容盒底边；
+ *  rect 底边高于它才算吸住。只在吸住时量，卡片末尾的静止态不会被误补。
+ *
+ *  注：几何门把这个函数单独注入页面量吸附位置，所以它必须自足（只用 DOM API，不引本模块的
+ *  其它助手）。 */
+export function watchSavebarPin(bar: HTMLElement, card: HTMLElement): () => void {
+  let scroller: HTMLElement | null = null
+  for (let p = bar.parentElement; p !== null; p = p.parentElement) {
+    const overflowY = getComputedStyle(p).overflowY
+    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+      scroller = p
+      break
+    }
+  }
+  if (scroller === null) return () => {}
+  const port = scroller
+
+  let settled = false
+  const settle = (): void => {
+    settled = true
+    port.removeEventListener('scroll', measure)
+  }
+  const measure = (): void => {
+    if (settled) return
+    const barRect = bar.getBoundingClientRect()
+    const cardStyle = getComputedStyle(card)
+    const cardContentBottom =
+      card.getBoundingClientRect().bottom -
+      (parseFloat(cardStyle.paddingBottom) || 0) -
+      (parseFloat(cardStyle.borderBottomWidth) || 0)
+    if (barRect.bottom >= cardContentBottom - 1) return // 还躺在卡片末尾，没吸住
+    const portStyle = getComputedStyle(port)
+    const visibleBottom = port.getBoundingClientRect().bottom - (parseFloat(portStyle.borderBottomWidth) || 0)
+    const gap = Math.max(0, visibleBottom - barRect.bottom)
+    const inset = Math.min(gap, parseFloat(portStyle.paddingBottom) || 0)
+    if (inset > 0) bar.style.setProperty('--novel-cfg-pin', `${-inset}px`)
+    settle()
+  }
+  port.addEventListener('scroll', measure, { passive: true })
+  measure()
+  return () => {
+    port.removeEventListener('scroll', measure)
+  }
+}
+
+/** 纯呈现层（导出以便几何门静态渲染）：状态与动作都由调用方给，不碰宿主服务。
+ *
+ * 版式：**左导航 + 右内容**。导航是分区（带字段数与未保存圆点），分区下的子页（章节导演、朗读引擎
+ * 与订阅）缩进挂在它下面；右侧一次只放当前这一页——15 个字段等权铺成一条纵列时，最常调的两个与
+ * 最不敢调的两个占一样的地方，而一次一屏换来了每个字段整行的横向空间与常显说明。页头只留筛选框与
+ * 「仅看已改」，保存条贴卡片底边，改动计数只在这里出现一次。
+ *
+ * 搜索是跨页的临时视图：搜索词非空时右侧按页列出全部命中项、导航改报命中数；回车跳到第一条命中
+ * （切到它所属的那一页、滚动并聚焦那一行）。
+ */
+export function NovelConfigPageView({
+  t,
+  writable,
+  fields,
+  dirty,
+  invalid,
+  saving,
+  failure,
+  blocked,
+  onEdit,
+  onReset,
+  onSave,
+  onDiscard,
+  engineManager,
+  initialSection,
+  withStyles = true,
+}: ConfigPageViewProps): ReactNode {
+  const disabled = !writable || saving
+  const index = useConfigIndex({
+    t,
+    fields,
+    onSave,
+    ...(initialSection === undefined ? {} : { initialSection }),
+  })
+  const { cardRef, filterRef, page } = index
+  const savebarRef = useRef<HTMLDivElement | null>(null)
+  const changed = dirtyCountOf(fields)
+
+  // 保存条吸住时补掉宿主滚动区的底部留白（吸到真正的可视底边；判据与量法见 watchSavebarPin）。
+  useEffect(() => {
+    const bar = savebarRef.current
+    const card = cardRef.current
+    if (bar === null || card === null) return
+    return watchSavebarPin(bar, card)
+  }, [cardRef])
+
+  // 章节导演的模型目录只在它的子页真的可见时取：停在那一页（含「仅看已改」把行藏起来时）或搜索命中这一页
+  const directorNames = CONFIG_PAGES.find((candidate) => candidate.key === TTS_DIRECTOR_GROUP)?.names ?? []
+  const directorVisible = index.section === TTS_DIRECTOR_GROUP || directorNames.some((name) => index.visibleOf(name))
+  const catalog = useDirectorModelCatalog(directorVisible, t)
+  const providerText = fields.ttsDirectorProvider.text.trim()
+  const modelText = fields.ttsDirectorModel.text.trim()
+  const catalogBusy = catalog.status === 'loading' || catalog.status === 'failed'
+  const retry = (
+    <button type="button" className="novel-cfg-retry" disabled={disabled} onClick={catalog.reload}>
+      {t('config.model.retry')}
+    </button>
+  )
+  const providerNote: ReactNode = (() => {
+    if (catalog.status === 'loading') return t('config.model.loading')
+    if (catalog.status === 'failed')
+      return (
+        <>
+          {catalog.failure} {retry}
+        </>
+      )
+    const data = catalog.catalog
+    if (data === null) return null
+    if (!data.available) return t('config.model.unavailable')
+    if (data.providers.length === 0) return t('config.model.empty')
+    if (data.failedProviders > 0) return t('config.model.partial', { n: data.failedProviders })
+    if (providerText !== '' && !providerKnown(data, providerText)) return t('config.model.staleProvider')
+    return null
+  })()
+  const modelNote: ReactNode = (() => {
+    if (providerText === '') return t('config.model.providerFirst')
+    if (catalog.status !== 'ready' || catalog.catalog === null) return null
+    if (modelsOf(catalog.catalog, providerText).length === 0) return t('config.model.providerEmpty')
+    if (modelText !== '' && !modelKnown(catalog.catalog, providerText, modelText)) return t('config.model.staleModel')
+    return null
+  })()
+  const selectOf = (name: FieldName): ConfigRowSelect | undefined => {
+    if (name === 'ttsDirectorProvider') {
+      const unavailable = catalog.status === 'ready' && catalog.catalog !== null && !catalog.catalog.available
+      return {
+        options: providerChoices(catalog.catalog, providerText),
+        placeholder: t('config.model.providerPlaceholder'),
+        disabled: catalogBusy || unavailable,
+        note: providerNote,
+      }
+    }
+    if (name === 'ttsDirectorModel') {
+      return {
+        options: modelChoices(catalog.catalog, providerText, modelText),
+        placeholder: providerText === '' ? t('config.model.providerFirst') : t('config.model.modelPlaceholder'),
+        disabled: catalog.status !== 'ready' || providerText === '',
+        note: modelNote,
+      }
+    }
+    return undefined
+  }
+  const row = (name: FieldName): ReactNode => {
+    const select = selectOf(name)
+    return (
+      <ConfigRow
+        key={name}
+        spec={FIELDS[name]}
+        field={fields[name]}
+        disabled={disabled}
+        onEdit={(text) => {
+          onEdit(name, text)
+          // 换服务商时，旧模型若不在新服务商的目录里就一并清掉：落盘一对不存在的组合比空着更难查。
+          if (
+            name === 'ttsDirectorProvider' &&
+            (text === '' || !modelsOf(catalog.catalog, text).some((choice) => choice.value === modelText))
+          ) {
+            onEdit('ttsDirectorModel', '')
+          }
+        }}
+        onReset={() => onReset(name)}
+        {...(select === undefined ? {} : { select })}
+      />
+    )
+  }
+  const pageRows = (names: readonly FieldName[]): ReactNode => (
+    <div className="novel-cfg-rows">{names.filter(index.visibleOf).map(row)}</div>
+  )
+
+  return (
+    <CopyProvider value={t}>
+      <section data-novel-scope className="novel-cfg">
+        {/* 本页可以单飞（测试 / 独立挂载），也可能住进 NovelView（它已在根上注入）：按 withStyles 让位。 */}
+        {withStyles ? <NovelStyles /> : null}
+        <header className="novel-cfg-head">
+          <div className="novel-cfg-title">
+            <h3>{t('config.title')}</h3>
+            <p>{t('config.subtitle')}</p>
+          </div>
+          <div className="novel-cfg-tools">
+            <div className="novel-cfg-filter">
+              <svg className="novel-cfg-search" aria-hidden="true" viewBox="0 0 16 16">
+                <circle cx="7" cy="7" r="4.5" />
+                <path d="M10.5 10.5 14 14" />
+              </svg>
+              <input
+                ref={filterRef}
+                className="novel-cfg-searchinput"
+                value={index.query}
+                // 占位符不是可访问名：枚举位（select）同样是 combobox，按名字区分这两个框。
+                aria-label={t('config.filter.aria')}
+                placeholder={t('config.filter.placeholder')}
+                onChange={(event) => {
+                  index.search(event.target.value)
+                }}
+                onKeyDown={index.onFilterKey}
+              />
+              {index.query === '' ? (
+                <kbd className="novel-cfg-kbd">{t('config.filter.shortcut')}</kbd>
+              ) : (
+                <button
+                  type="button"
+                  className="novel-cfg-clear"
+                  aria-label={t('config.filter.clear')}
+                  onClick={index.clearSearch}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+            {index.searching ? (
+              <span className="novel-cfg-hits">
+                {plural(
+                  t,
+                  index.navItems.reduce((sum, item) => sum + item.hits, 0),
+                  'config.filter.hits.one',
+                  'config.filter.hits.other',
+                )}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className={`novel-cfg-only${index.onlyChanged ? ' on' : ''}`}
+              aria-pressed={index.onlyChanged}
+              onClick={index.toggleOnlyChanged}
+            >
+              {t('config.filter.onlyChanged')}
+            </button>
+          </div>
+        </header>
+        {writable ? null : <p className="novel-cfg-note">{t('config.readOnly')}</p>}
+        <div className="novel-cfg-card" ref={cardRef}>
+          <nav className="novel-cfg-nav" aria-label={t('config.nav.aria')}>
+            {index.navItems.map((item) => {
+              const active = !index.searching && item.key === index.section
+              const hasGroupSep =
+                item.parent === undefined && index.navItems.some((candidate) => candidate.parent === item.key)
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  data-novel-cfg-nav={item.key}
+                  className={`novel-cfg-navitem${item.parent === undefined ? '' : ' is-child'}${hasGroupSep ? ' has-group-sep' : ''}${active ? ' on' : ''}`}
+                  aria-current={active ? 'true' : undefined}
+                  onClick={() => {
+                    index.selectSection(item.key)
+                  }}
+                >
+                  <NavIcon section={item.key} />
+                  <span className="novel-cfg-navname">{item.label}</span>
+                  <span className="novel-cfg-navmeta">
+                    {item.changed > 0 ? (
+                      <span
+                        className="novel-cfg-navdot"
+                        role="img"
+                        aria-label={plural(t, item.changed, 'config.filter.changed.one', 'config.filter.changed.other')}
+                      />
+                    ) : null}
+                    {item.manager === true ? null : (
+                      <span className="novel-cfg-navcount">{index.searching ? item.hits : item.count}</span>
+                    )}
+                  </span>
+                </button>
+              )
+            })}
+          </nav>
+          <div className="novel-cfg-main">
+            {index.searching ? (
+              // 搜索：跨页列命中项（按页分组），子页里的命中行也直接摊开（藏起来等于把结果又藏一遍）。
+              CONFIG_PAGES.map((candidate) => {
+                const shown = candidate.names.filter(index.visibleOf)
+                if (shown.length === 0) return null
+                return (
+                  <section key={candidate.key} className="novel-cfg-group" data-novel-cfg-group={candidate.key}>
+                    <h4 className="novel-cfg-grouphead">{t(candidate.key)}</h4>
+                    {pageRows(candidate.names)}
+                  </section>
+                )
+              })
+            ) : page === undefined ? null : (
+              <section className="novel-cfg-group" data-novel-cfg-group={page.key}>
+                <h4 className="novel-cfg-grouphead">{t(page.key)}</h4>
+                {/* 对象数据管理区（引擎清单）：切到这一页才挂载，不进这一屏就一笔网络读都不发。 */}
+                {page.manager === true ? engineManager : pageRows(page.names)}
+              </section>
+            )}
+            {index.anyVisible || page?.manager === true ? null : (
+              <p className="novel-cfg-note novel-cfg-empty">{t('config.filter.noMatch')}</p>
+            )}
+            <p className="novel-cfg-foot">
+              {t('config.footer.before')}
+              <code>dataDir</code>
+              {t('config.footer.between')}
+              <code>cordis.patch.yml</code>
+              {t('config.footer.after')}
+            </p>
+            {failure === null ? null : (
+              <p className="novel-cfg-note" role="alert">
+                {t('config.saveFailed')}
+                <span className="novel-cfg-mono">{failure}</span>
+              </p>
+            )}
+          </div>
+          <div className={`novel-cfg-savebar${changed > 0 ? ' is-dirty' : ''}`} ref={savebarRef}>
+            <span className="novel-cfg-savedot" aria-hidden="true" />
+            <span className={`novel-cfg-savedirty${changed > 0 ? ' on' : ''}`}>
+              {changed > 0
+                ? plural(t, changed, 'config.filter.changed.one', 'config.filter.changed.other')
+                : t('config.filter.noChanges')}
+            </span>
+            {blocked === null || blocked === undefined ? null : (
+              <span className="novel-cfg-blocked" role="alert">
+                {t(blocked)}
+              </span>
+            )}
+            <span className="novel-cfg-grow" />
+            <kbd className="novel-cfg-kbd">{t('config.shortcut.save')}</kbd>
+            <button
+              type="button"
+              className="novel-btn primary"
+              disabled={disabled || !dirty || invalid}
+              onClick={onSave}
+            >
+              {saving ? t('config.saving') : t('config.save')}
+            </button>
+            <button type="button" className="novel-btn" disabled={disabled || !dirty} onClick={onDiscard}>
+              {t('config.discard')}
+            </button>
+          </div>
+        </div>
+      </section>
+    </CopyProvider>
+  )
+}
+
+/** 表单入口：`t`、远程设置面与生效值回调由调用方给（`remote` 或 `onEffectiveValue` 缺席时页面报不可用）。 */
+export function NovelConfigCard({
+  t = zhTranslate,
+  remote,
+  onEffectiveValue,
+  withStyles = true,
+}: {
+  t?: Translate
+  remote?: RemoteSettingsLike
+  onEffectiveValue?: OnEffectiveValue
+  /** 面板根已注入样式层时传 false，避免同一棵树里两份 NOVEL_CSS。 */
+  withStyles?: boolean
+}): ReactNode {
+  if (remote === undefined || onEffectiveValue === undefined) {
+    return (
+      <CopyProvider value={t}>
+        <Unavailable withStyles={withStyles} />
+      </CopyProvider>
+    )
+  }
+  return (
+    <CopyProvider value={t}>
+      <NovelConfigCardBody remote={remote} onEffectiveValue={onEffectiveValue} withStyles={withStyles} />
+    </CopyProvider>
+  )
+}

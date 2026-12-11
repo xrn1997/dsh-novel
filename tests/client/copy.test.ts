@@ -1,18 +1,25 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  COPY_NS, EN, ZH, createTranslate, enTranslate, interpolate, plural, zhTranslate,
-} from '../../src/client/copy/index.js'
-import { COMMON_ZH } from '../../src/client/copy/common.js'
-import { NAVIGATION_ZH } from '../../src/client/copy/navigation.js'
-import { SHELF_ZH } from '../../src/client/copy/shelf.js'
-import { CITY_ZH } from '../../src/client/copy/city.js'
-import { SEARCH_ZH } from '../../src/client/copy/search.js'
-import { READER_ZH } from '../../src/client/copy/reader.js'
-import { SOURCES_ZH, SOURCES_EN, SOURCE_STATUS_LABEL } from '../../src/client/copy/sources.js'
-import { SOURCE_STATUSES } from '../../src/shared/wire.js'
-import { SETTINGS_ZH } from '../../src/client/copy/settings.js'
-import { TTS_ZH } from '../../src/client/copy/tts.js'
-import { MOYU_ZH } from '../../src/client/copy/moyu.js'
+  COPY_NS,
+  EN,
+  ZH,
+  createTranslate,
+  enTranslate,
+  interpolate,
+  plural,
+  zhTranslate,
+} from '../../packages/client/src/copy/index.js'
+import { COMMON_ZH } from '../../packages/client/src/copy/common.js'
+import { NAVIGATION_ZH } from '../../packages/client/src/copy/navigation.js'
+import { SHELF_ZH } from '../../packages/client/src/copy/shelf.js'
+import { CITY_ZH } from '../../packages/client/src/copy/city.js'
+import { SEARCH_ZH } from '../../packages/client/src/copy/search.js'
+import { READER_ZH } from '../../packages/client/src/copy/reader.js'
+import { SOURCES_ZH, SOURCES_EN, SOURCE_STATUS_LABEL } from '../../packages/client/src/copy/sources.js'
+import { SOURCE_STATUSES } from '@dsh-novel/shared/wire.js'
+import { SETTINGS_ZH } from '../../packages/client/src/copy/settings.js'
+import { TTS_ZH } from '../../packages/client/src/copy/tts.js'
+import { MOYU_ZH } from '../../packages/client/src/copy/moyu.js'
 
 type Dicts = { zh: Record<string, string>; en: Record<string, string> }
 
@@ -21,21 +28,30 @@ function fakeLocale() {
   let dicts: Dicts | undefined
   const register = vi.fn((_ns: string, value: Dicts) => {
     dicts = value
-    return () => { dicts = undefined }
+    return () => {
+      dicts = undefined
+    }
   })
   // 语言服务把 ns 交给 bind 再取词；本替身的字典表是整份的，ns 不参与取词，故签名从简
   const bind = vi.fn(() => (key: string, params?: Record<string, string | number>) => {
     const template = dicts?.[active][key] ?? key
     return template.replace(/\{(\w+)\}/g, (match, name: string) =>
-      params?.[name] === undefined ? match : String(params[name]))
+      params?.[name] === undefined ? match : String(params[name]),
+    )
   })
-  return { register, bind, setLocale: (locale: 'zh' | 'en') => { active = locale } }
+  return {
+    register,
+    bind,
+    setLocale: (locale: 'zh' | 'en') => {
+      active = locale
+    },
+  }
 }
 
 function host(service?: ReturnType<typeof fakeLocale>) {
   const effect = vi.fn((execute: () => unknown) => execute())
   return {
-    get: (name: string) => name === 'locale' ? service : undefined,
+    get: (name: string) => (name === 'locale' ? service : undefined),
     effect,
   }
 }
@@ -49,8 +65,16 @@ describe('文案字典', () => {
 
   it('合成没有重复键（十个域键数之和等于 ZH 键数）', () => {
     const modules = [
-      COMMON_ZH, NAVIGATION_ZH, SHELF_ZH, CITY_ZH, SEARCH_ZH,
-      READER_ZH, SOURCES_ZH, SETTINGS_ZH, TTS_ZH, MOYU_ZH,
+      COMMON_ZH,
+      NAVIGATION_ZH,
+      SHELF_ZH,
+      CITY_ZH,
+      SEARCH_ZH,
+      READER_ZH,
+      SOURCES_ZH,
+      SETTINGS_ZH,
+      TTS_ZH,
+      MOYU_ZH,
     ]
     const total = modules.reduce((sum, dict) => sum + Object.keys(dict).length, 0)
     expect(Object.keys(ZH).length).toBe(total)
@@ -114,7 +138,7 @@ describe('源状态文案映射（五态收口）', () => {
       expect(key in SOURCES_ZH).toBe(true)
       expect(key in SOURCES_EN).toBe(true)
       expect(SOURCES_ZH[key], `zh 文案为空：${key}`).not.toBe('')
-      expect(SOURCES_EN[key], `en 文案为空：${key}`).not.toBe('')      // 逐键镜像不许留空壳
+      expect(SOURCES_EN[key], `en 文案为空：${key}`).not.toBe('') // 逐键镜像不许留空壳
     }
     expect(SOURCE_STATUS_LABEL.review).toBe('sources.status.review')
     expect(SOURCE_STATUS_LABEL.probing).toBe('sources.status.probing')

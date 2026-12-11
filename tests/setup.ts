@@ -31,7 +31,14 @@ afterAll(async () => {
   // 此时无人持写侧，删不掉就是真删不掉，不再重试。
   await Promise.allSettled(dirs.map((d) => fs.rm(d, { recursive: true, force: true })))
   const alive: string[] = []
-  for (const d of dirs) { try { await fs.stat(d); alive.push(d) } catch { /* gone */ } }
+  for (const d of dirs) {
+    try {
+      await fs.stat(d)
+      alive.push(d)
+    } catch {
+      /* gone */
+    }
+  }
   debugLog(`[setup] drained=${dirs.length} still-present=${alive.length}`)
   if (alive.length > 0) cleanupWarn(`[setup] ${alive.length} 个临时目录删不掉（写侧仍在写？）：${alive.join(', ')}`)
 })

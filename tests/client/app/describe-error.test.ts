@@ -2,10 +2,10 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ApiClientError, describeError } from '../../../src/client/app/api.js'
-import { CopyProvider, enTranslate, zhTranslate } from '../../../src/client/copy/index.js'
-import { ErrorBanner } from '../../../src/client/ui/bits.js'
-import { Dialog } from '../../../src/client/ui/dialog.js'
+import { ApiClientError, describeError } from '../../../packages/client/src/app/api.js'
+import { CopyProvider, enTranslate, zhTranslate } from '../../../packages/client/src/copy/index.js'
+import { ErrorBanner } from '../../../packages/client/src/ui/bits.js'
+import { Dialog } from '../../../packages/client/src/ui/dialog.js'
 
 /**
  * 错误文案的翻译边界：**只翻客户端自己造的那三条网络错误**（构造时带 `reason`），
@@ -21,11 +21,23 @@ describe('describeError', () => {
     expect(describeError(notJson, enTranslate)).toBe('The response was not JSON (HTTP 502)')
     expect(describeError(notJson, zhTranslate)).toBe('响应不是 JSON（HTTP 502）')
 
-    const requestFailed = new ApiClientError('NetworkError', 0, '网络请求失败: fetch failed', undefined, 'request-failed')
+    const requestFailed = new ApiClientError(
+      'NetworkError',
+      0,
+      '网络请求失败: fetch failed',
+      undefined,
+      'request-failed',
+    )
     expect(describeError(requestFailed, enTranslate)).toBe('Network request failed: fetch failed')
     expect(describeError(requestFailed, zhTranslate)).toBe('网络请求失败: fetch failed')
 
-    const streamDown = new ApiClientError('NetworkError', 503, '事件流不可用（HTTP 503）', undefined, 'stream-unavailable')
+    const streamDown = new ApiClientError(
+      'NetworkError',
+      503,
+      '事件流不可用（HTTP 503）',
+      undefined,
+      'stream-unavailable',
+    )
     expect(describeError(streamDown, enTranslate)).toBe('Event stream unavailable (HTTP 503)')
     expect(describeError(streamDown, zhTranslate)).toBe('事件流不可用（HTTP 503）')
   })
@@ -38,25 +50,35 @@ describe('describeError', () => {
 
 describe('错误面英文渲染', () => {
   it('ErrorBanner 的段徽标、未知错误与重试走 en 字典', () => {
-    render(createElement(CopyProvider, {
-      value: enTranslate,
-      children: createElement(ErrorBanner, {
-        error: { code: 'RuleError', segment: { facet: 'content', segmentIndex: 2 } },
-        onRetry: () => undefined,
+    render(
+      createElement(CopyProvider, {
+        value: enTranslate,
+        children: createElement(ErrorBanner, {
+          error: { code: 'RuleError', segment: { facet: 'content', segmentIndex: 2 } },
+          onRetry: () => undefined,
+        }),
       }),
-    }))
+    )
     expect(screen.getByText('content#segment 2')).toBeTruthy()
     expect(screen.getByText('RuleError: Unknown error')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
   })
 
   it('抽屉档的关闭钮走 en 字典', () => {
-    render(createElement(CopyProvider, {
-      value: enTranslate,
-      children: createElement(Dialog, {
-        title: 'Book details', variant: 'drawer', onClose: () => undefined,
-      }, createElement('div', null, 'body')),
-    }))
+    render(
+      createElement(CopyProvider, {
+        value: enTranslate,
+        children: createElement(
+          Dialog,
+          {
+            title: 'Book details',
+            variant: 'drawer',
+            onClose: () => undefined,
+          },
+          createElement('div', null, 'body'),
+        ),
+      }),
+    )
     expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
   })
 })

@@ -13,16 +13,17 @@
  */
 import { describe, expect, it } from 'vitest'
 import { isTag } from 'domhandler'
-import { evaluate } from '../../src/engine/evaluate.js'
-import { evalCss } from '../../src/engine/css.js'
-import { RuleEvalError } from '../../src/engine/errors.js'
-import { elemHostOp } from '../../src/engine/host-surface-elem.js'
-import { loadHtml } from '../../src/engine/dom.js'
+import { evaluate } from '@dsh-novel/engine/evaluate.js'
+import { evalCss } from '@dsh-novel/engine/css.js'
+import { RuleEvalError } from '@dsh-novel/engine/errors.js'
+import { elemHostOp } from '@dsh-novel/engine/host-surface-elem.js'
+import { loadHtml } from '@dsh-novel/engine/dom.js'
 import { valueTextOf } from './value.js'
 
-const HTML = '<div class="wrap"><ul>'
-  + '<li>第一章 Abc</li><li>第二章 xyz</li><li>第三章</li>'
-  + '</ul><span class="tag">标题 <b>藏在子节点</b></span></div>'
+const HTML =
+  '<div class="wrap"><ul>' +
+  '<li>第一章 Abc</li><li>第二章 xyz</li><li>第三章</li>' +
+  '</ul><span class="tag">标题 <b>藏在子节点</b></span></div>'
 
 const hitTags = async (rule: string, html = HTML): Promise<string[]> => {
   const v = await evaluate(rule, { html }, 'toc')
@@ -80,15 +81,16 @@ describe('文本伪类（:contains 不敏感 / :containsOwn 只看自身文本�
  * - 匹配前文本按**归一空白**取——源码里的换行与连续空白不会把 `^` / `$` / 空白模式拆岔；
  * - 大小写不自动放宽：正则大小写由模式自己决定（与 `:contains` 的字面包含不同）。
  */
-const RHTML = '<div class="wrap"><ul>'
-  + '<li class="chapter hot">第一章 Abc</li>'
-  + '<li class="chapter">第二章 xyz</li>'
-  + '<li class="skip chapter">第三章 abc</li>'
-  + '</ul>'
-  + '<span class="tag">标题 <b>藏在子节点 甲</b></span>'
-  + '<span class="empty"></span>'
-  + '<p class="ws">甲   乙\n丙</p>'
-  + '</div>'
+const RHTML =
+  '<div class="wrap"><ul>' +
+  '<li class="chapter hot">第一章 Abc</li>' +
+  '<li class="chapter">第二章 xyz</li>' +
+  '<li class="skip chapter">第三章 abc</li>' +
+  '</ul>' +
+  '<span class="tag">标题 <b>藏在子节点 甲</b></span>' +
+  '<span class="empty"></span>' +
+  '<p class="ws">甲   乙\n丙</p>' +
+  '</div>'
 
 describe('正则文本伪类（:matches 部分匹配 / :matchesOwn 只看自身文本）', () => {
   it(':matches 按部分匹配（find）语义：整段文本里出现即命中，不是全串匹配', async () => {
@@ -188,19 +190,20 @@ describe('正则文本伪类（:matches 部分匹配 / :matchesOwn 只看自身�
 
 /**
  * 对拍：同一个 jsoup 选择器在**规则面**（`@css:` 求值）与**沙箱元素面**（元素包装对象的 `.select()`）
- * 必须命中同一批元素。两面共用 `src/engine/css.ts` 的同一个入口，这条用例防的是「沙箱侧又退回裸
+ * 必须命中同一批元素。两面共用 `packages/engine/src/css.ts` 的同一个入口，这条用例防的是「沙箱侧又退回裸
  * cheerio」（现库言情小说吧两源与就去看网在 `src.select(...)` 上报 Unknown pseudo-class 的形态）。
  */
-const PARITY_HTML = '<div id="w" class="wrap"><ul>'
-  + '<li class="chapter hot">第一章 Abc</li>'
-  + '<li class="chapter">第二章 xyz</li>'
-  + '<li class="skip chapter">第三章 abc</li>'
-  + '<a class="page" href="/book/2/page2">下一页</a>'
-  + '</ul>'
-  + '<span class="tag">标题 <b>藏在子节点 甲</b></span>'
-  + '<p class="ws">甲   乙\n丙</p>'
-  + '<div class="list"><a href="javascript:void(0)">全文目录</a><a href="javascript:void(0)">最新章节</a></div>'
-  + '</div>'
+const PARITY_HTML =
+  '<div id="w" class="wrap"><ul>' +
+  '<li class="chapter hot">第一章 Abc</li>' +
+  '<li class="chapter">第二章 xyz</li>' +
+  '<li class="skip chapter">第三章 abc</li>' +
+  '<a class="page" href="/book/2/page2">下一页</a>' +
+  '</ul>' +
+  '<span class="tag">标题 <b>藏在子节点 甲</b></span>' +
+  '<p class="ws">甲   乙\n丙</p>' +
+  '<div class="list"><a href="javascript:void(0)">全文目录</a><a href="javascript:void(0)">最新章节</a></div>' +
+  '</div>'
 
 /** 言情小说吧 `ruleTocUrl` 的现库真串（原样；沙箱侧正是这一条抛错）。 */
 const REAL_TOC_RULE = ':matchesOwn(^$)>a[href^=javascript:]:matches(全文|章[節节]|目[錄录]):not(:matches(最新))'
@@ -250,7 +253,8 @@ describe('规则面与沙箱元素面共用同一份 jsoup 选择器实现（对
   })
 
   it('整页形态的 :not(a,b) 两面同解（就去看网详情脚本形态）', async () => {
-    const doc = '<html><head><meta charset="utf-8"><title>T</title><style>.c{}</style></head><body><p>正文</p></body></html>'
+    const doc =
+      '<html><head><meta charset="utf-8"><title>T</title><style>.c{}</style></head><body><p>正文</p></body></html>'
     const ruleHits = await ruleSideHits('head>:not(meta,title)', doc)
     expect(ruleHits).toEqual(['<style>.c{}</style>'])
     expect(elemSideHits('head>:not(meta,title)', doc)).toEqual(ruleHits)
@@ -278,7 +282,14 @@ describe('正则取参与标记的边界（字符类括号 / 页面同名属性�
     // 冒充命中的话这里会拿到 2 个 p（页面属性那条 + 真正命中的那条）
     expect(await hitCount('p:matches(乙)', html)).toBe(1)
     const $ = loadHtml(html)
-    evalCss({ kind: 'css', selector: 'p:matches(乙)' }, $, $('*'), { segmentIndex: 0, segmentRaw: 'p:matches(乙)' }, 'toc', true)
+    evalCss(
+      { kind: 'css', selector: 'p:matches(乙)' },
+      $,
+      $('*'),
+      { segmentIndex: 0, segmentRaw: 'p:matches(乙)' },
+      'toc',
+      true,
+    )
     const first = $('p').get(0)
     if (first === undefined) throw new Error('夹具缺 p 元素')
     expect(isTag(first) && first.attribs['data-dsh-jsoup-t-0']).toBe('page-owned')
@@ -287,7 +298,13 @@ describe('正则取参与标记的边界（字符类括号 / 页面同名属性�
   it('与集合取位伪类连用按 jsoup 的左到右语义（先文本判据、再 :eq 取位）', async () => {
     const $ = loadHtml('<div class="wrap"><ul><li>甲</li><li>章二</li><li>章三</li></ul></div>')
     // 链步口径（非链首）：改前的「先取位后过滤」会先取首个 li（甲）再比文本 → 空；改后先文本判据再取位 → 章二
-    const v = evalCss({ kind: 'css', selector: 'li:matches(章):eq(0)' }, $, $('div.wrap'), { segmentIndex: 0, segmentRaw: 'li:matches(章):eq(0)' }, 'toc')
+    const v = evalCss(
+      { kind: 'css', selector: 'li:matches(章):eq(0)' },
+      $,
+      $('div.wrap'),
+      { segmentIndex: 0, segmentRaw: 'li:matches(章):eq(0)' },
+      'toc',
+    )
     expect(v.kind).toBe('nodes')
     if (v.kind !== 'nodes') return
     expect(v.nodes.text()).toBe('章二')

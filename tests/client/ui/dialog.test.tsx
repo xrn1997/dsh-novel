@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { useRef } from 'react'
-import { Dialog, useDialogContract } from '../../../src/client/ui/dialog.js'
+import { Dialog, useDialogContract } from '../../../packages/client/src/ui/dialog.js'
 
 /**
- * 模态契约的行为钉子（契约的语义与口径见 `src/client/ui/dialog.tsx` 与 `CONTEXT.md` 的
+ * 模态契约的行为钉子（契约的语义与口径见 `packages/client/src/ui/dialog.tsx` 与 `AGENTS.md` 的
  * 「模态契约（dialog）」）。这一族断言只在这一处钉一次，别在各浮层抄第二份——抄本一多就会长出
  * 两种行为。调用点的钉子只负责「该挂的时候挂了、opener 传的是对的触发件」。
  *
@@ -18,12 +18,17 @@ afterEach(cleanup)
 /** 三颗钮的模态：第一颗禁用，用来验「入场焦点落第一颗**未禁用**钮」不是「落第一颗钮」 */
 function threeButtons(close: () => void): ReactNode {
   return (
-    <Dialog title="确认吗？" onClose={close}
-      actions={<>
-        <button disabled>禁用那颗</button>
-        <button>取消</button>
-        <button>确认</button>
-      </>}>
+    <Dialog
+      title="确认吗？"
+      onClose={close}
+      actions={
+        <>
+          <button disabled>禁用那颗</button>
+          <button>取消</button>
+          <button>确认</button>
+        </>
+      }
+    >
       <div className="novel-modal-body">正文一句话</div>
     </Dialog>
   )
@@ -62,8 +67,16 @@ describe('入场焦点与 Tab 圈', () => {
     // 反例当场就在面板里：动作行第一颗是「取消」。焦点落在它上面时，用户填完第一格按回车
     // 就等于点了取消——EngineEditDialog 丢过整张表单，所以显式初始位优先于回退规则。
     render(
-      <Dialog title="编辑引擎" onClose={() => undefined}
-        actions={<><button>取消</button><button>保存</button></>}>
+      <Dialog
+        title="编辑引擎"
+        onClose={() => undefined}
+        actions={
+          <>
+            <button>取消</button>
+            <button>保存</button>
+          </>
+        }
+      >
         <label htmlFor="engine-name">名称</label>
         <input id="engine-name" data-dialog-initial defaultValue="引擎一" />
       </Dialog>,
@@ -75,10 +88,16 @@ describe('入场焦点与 Tab 圈', () => {
   it('没有初始位标记时回退到第一颗未禁用钮——不是「第一个可聚焦件」', () => {
     // 回退档必须仍是钮：表单里的 textarea 排在动作行之前，但它不是这条规则的入口
     render(
-      <Dialog title="粘贴导入" onClose={() => undefined} actions={<>
-        <button disabled>禁用那颗</button>
-        <button>关闭</button>
-      </>}>
+      <Dialog
+        title="粘贴导入"
+        onClose={() => undefined}
+        actions={
+          <>
+            <button disabled>禁用那颗</button>
+            <button>关闭</button>
+          </>
+        }
+      >
         <textarea aria-label="粘贴" />
       </Dialog>,
     )
@@ -100,7 +119,9 @@ describe('入场焦点与 Tab 圈', () => {
   it('Tab 圈把 role=button 的拖放区算进首位（导入弹层的主入口不是 <button>）', () => {
     render(
       <Dialog title="t" onClose={() => undefined} actions={<button>关闭</button>}>
-        <div role="button" tabIndex={0}>拖放区</div>
+        <div role="button" tabIndex={0}>
+          拖放区
+        </div>
       </Dialog>,
     )
     const drop = screen.getByRole('button', { name: '拖放区' })
@@ -145,8 +166,16 @@ describe('退出路：Esc 与遮罩', () => {
   it('Esc 走 onClose，且调的是最新闭包（effect 挂载作用域，闭包却要跟得上重渲染）', () => {
     const first = vi.fn()
     const latest = vi.fn()
-    const { rerender } = render(<Dialog title="t" onClose={first}><div>正文</div></Dialog>)
-    rerender(<Dialog title="t" onClose={latest}><div>正文</div></Dialog>)
+    const { rerender } = render(
+      <Dialog title="t" onClose={first}>
+        <div>正文</div>
+      </Dialog>,
+    )
+    rerender(
+      <Dialog title="t" onClose={latest}>
+        <div>正文</div>
+      </Dialog>,
+    )
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(latest).toHaveBeenCalledTimes(1)
     expect(first).not.toHaveBeenCalled()
@@ -154,7 +183,11 @@ describe('退出路：Esc 与遮罩', () => {
 
   it('点遮罩空处退出；点面板内不退出', () => {
     const close = vi.fn()
-    render(<Dialog title="t" onClose={close}><div className="novel-modal-body">正文</div></Dialog>)
+    render(
+      <Dialog title="t" onClose={close}>
+        <div className="novel-modal-body">正文</div>
+      </Dialog>,
+    )
     fireEvent.click(document.querySelector('.novel-modal') as HTMLElement)
     expect(close).not.toHaveBeenCalled()
     fireEvent.click(document.querySelector('.novel-modal-mask') as HTMLElement)
@@ -175,8 +208,12 @@ describe('关后还焦', () => {
     const trigger = document.createElement('button')
     const ghost = document.createElement('button')
     document.body.append(trigger, ghost)
-    ghost.focus()                                        // 挂载时焦点在 ghost（真实场景里它已卸载）
-    const { unmount } = render(<Dialog title="t" opener={trigger} onClose={() => undefined}><div>b</div></Dialog>)
+    ghost.focus() // 挂载时焦点在 ghost（真实场景里它已卸载）
+    const { unmount } = render(
+      <Dialog title="t" opener={trigger} onClose={() => undefined}>
+        <div>b</div>
+      </Dialog>,
+    )
     unmount()
     expect(document.activeElement).toBe(trigger)
     trigger.remove()
@@ -187,7 +224,11 @@ describe('关后还焦', () => {
     const trigger = document.createElement('button')
     document.body.append(trigger)
     trigger.focus()
-    const { unmount } = render(<Dialog title="t" onClose={() => undefined}><div>b</div></Dialog>)
+    const { unmount } = render(
+      <Dialog title="t" onClose={() => undefined}>
+        <div>b</div>
+      </Dialog>,
+    )
     unmount()
     expect(document.activeElement).toBe(trigger)
     trigger.remove()
@@ -197,9 +238,15 @@ describe('关后还焦', () => {
     const trigger = document.createElement('button')
     document.body.append(trigger)
     trigger.focus()
-    const { unmount } = render(<Dialog title="t" onClose={() => undefined}><div>b</div></Dialog>)
-    trigger.remove()                                     // 触发件先离开文档（列表行被删掉那种）
-    expect(() => { unmount() }).not.toThrow()
+    const { unmount } = render(
+      <Dialog title="t" onClose={() => undefined}>
+        <div>b</div>
+      </Dialog>,
+    )
+    trigger.remove() // 触发件先离开文档（列表行被删掉那种）
+    expect(() => {
+      unmount()
+    }).not.toThrow()
     expect(document.activeElement?.contains(trigger)).toBe(false)
   })
 })
@@ -212,12 +259,12 @@ describe('重渲染不扰焦点', () => {
     const { rerender } = render(threeButtons(() => undefined))
     const confirm = screen.getByText('确认')
     confirm.focus()
-    rerender(threeButtons(() => undefined))              // 与真实轮询同形：tick → 新闭包 → 新 render
-    expect(document.activeElement).toBe(confirm)         // 回归：焦点不得被劫回「取消」
+    rerender(threeButtons(() => undefined)) // 与真实轮询同形：tick → 新闭包 → 新 render
+    expect(document.activeElement).toBe(confirm) // 回归：焦点不得被劫回「取消」
     rerender(threeButtons(() => undefined))
     fireEvent.keyDown(document, { key: 'Escape' })
     cleanup()
-    expect(document.activeElement).toBe(trigger)        // 归还对象仍是挂载时那一位，不是模态内按钮
+    expect(document.activeElement).toBe(trigger) // 归还对象仍是挂载时那一位，不是模态内按钮
     trigger.remove()
   })
 })
@@ -233,7 +280,7 @@ describe('抽屉档（书籍详情浮层的几何）', () => {
     expect(document.querySelector('.novel-city-scrim')).toBeTruthy()
     expect(document.querySelector('.novel-city-drawer .novel-city-drawer-head')).toBeTruthy()
     expect(document.querySelector('.novel-city-drawer .novel-city-bookhead')).toBeTruthy()
-    expect(document.querySelector('.novel-modal-actions')).toBeNull()   // 抽屉档不吃 actions：关闭钮长在标题行右侧
+    expect(document.querySelector('.novel-modal-actions')).toBeNull() // 抽屉档不吃 actions：关闭钮长在标题行右侧
     fireEvent.click(screen.getByRole('button', { name: '关闭' }))
     expect(close).toHaveBeenCalledTimes(1)
   })

@@ -1,4 +1,4 @@
-import type { RuleUsage } from '../../../src/engine/types.js'
+import type { RuleUsage } from '@dsh-novel/engine/types.js'
 
 /**
  * extended 组合符前端的**合成语料**（不进 conformance CASES：compat 产物零变化，两套语料互不冒充）。

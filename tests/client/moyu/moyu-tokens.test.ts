@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { moyuDraftSegments, moyuDraftTokens, scanMoyuPlainTokens } from '../../../src/client/moyu/tokens.js'
+import { moyuDraftSegments, moyuDraftTokens, scanMoyuPlainTokens } from '../../../packages/client/src/moyu/tokens.js'
 
-const LEXICON = new Map<'/' | '@', readonly string[]>([['/', ['plan', 'goal', 'model']], ['@', ['read']]])
+const LEXICON = new Map<'/' | '@', readonly string[]>([
+  ['/', ['plan', 'goal', 'model']],
+  ['@', ['read']],
+])
 
 function tokens(draft: string, extra: { commandToken?: string; lexicon?: typeof LEXICON } = {}) {
   return moyuDraftTokens(draft, { lexicon: extra.lexicon ?? LEXICON, commandToken: extra.commandToken })
@@ -49,9 +52,7 @@ describe('草稿纯文本 token 扫描（宿主 scanTextRefs 口径）', () => {
 
 describe('草稿 token 区间与切段', () => {
   it('领头的激活命令压过同位置的纯文本引用', () => {
-    expect(tokens('/goal 说点什么', { commandToken: '/goal ' })).toEqual([
-      { start: 0, end: 5, kind: 'command' },
-    ])
+    expect(tokens('/goal 说点什么', { commandToken: '/goal ' })).toEqual([{ start: 0, end: 5, kind: 'command' }])
   })
 
   it('命令之后同名的 token 仍按引用着色', () => {
@@ -62,17 +63,24 @@ describe('草稿 token 区间与切段', () => {
   })
 
   it('宿主给的引用出现位与文本扫描重叠时只留一枚（出现位优先）', () => {
-    expect(moyuDraftTokens('@notes/a.md 后面', {
-      lexicon: LEXICON,
-      occurrences: [{ offset: 0, length: 11 }],
-    })).toEqual([{ start: 0, end: 11, kind: 'reference' }])
+    expect(
+      moyuDraftTokens('@notes/a.md 后面', {
+        lexicon: LEXICON,
+        occurrences: [{ offset: 0, length: 11 }],
+      }),
+    ).toEqual([{ start: 0, end: 11, kind: 'reference' }])
   })
 
   it('越界的出现位丢弃，不会切出负区间', () => {
-    expect(moyuDraftTokens('短', {
-      lexicon: LEXICON,
-      occurrences: [{ offset: 1, length: 9 }, { offset: -1, length: 2 }],
-    })).toEqual([])
+    expect(
+      moyuDraftTokens('短', {
+        lexicon: LEXICON,
+        occurrences: [
+          { offset: 1, length: 9 },
+          { offset: -1, length: 2 },
+        ],
+      }),
+    ).toEqual([])
   })
 
   it('切段覆盖整份草稿，空草稿给空表', () => {

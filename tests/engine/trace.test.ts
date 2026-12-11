@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { evaluate, evaluateWithTrace } from '../../src/engine/index.js'
-import type { EvalContext } from '../../src/engine/index.js'
-import { compileRulePlan } from '../../src/engine/compiler.js'   // 内部 seam 直引（编译入口不在对外桶的面）
+import { evaluate, evaluateWithTrace } from '@dsh-novel/engine/index.js'
+import type { EvalContext } from '@dsh-novel/engine/index.js'
+import { compileRulePlan } from '@dsh-novel/engine/compiler.js' // 内部 seam 直引（编译入口不在对外桶的面）
 import { pick } from '../support/fixture.js'
 import { rowsOf } from './value.js'
 
@@ -14,14 +14,14 @@ describe('evaluateWithTrace 端到端', () => {
   it('bookList→name 链，trace 每段一行', async () => {
     const t = await evaluateWithTrace('@css:li.book@css:.name@text', { html: searchHtml }, 'search')
     expect(t.value).toEqual({ kind: 'list', items: ['凡人修仙传', '仙逆'] })
-    expect(t.steps.map(s => s.segmentKind)).toEqual(['css', 'css', 'default'])
+    expect(t.steps.map((s) => s.segmentKind)).toEqual(['css', 'css', 'default'])
     expect(pick(t.steps, 0).hits).toBe(2)
     expect(pick(t.steps, 2).preview).toContain('凡人')
   })
   it('|| 短路：首分支 miss 走次分支', async () => {
     const t = await evaluateWithTrace('@css:.nope@text||@css:.name@text', { html: searchHtml }, 'search')
     expect(t.value).toEqual({ kind: 'list', items: ['凡人修仙传', '仙逆'] })
-    expect(pick(t.steps, 0).error?.code).toBeUndefined()   // css 零命中是 miss，不是 error——miss 在 steps 里以 hits=0 呈现
+    expect(pick(t.steps, 0).error?.code).toBeUndefined() // css 零命中是 miss，不是 error——miss 在 steps 里以 hits=0 呈现
     expect(pick(t.steps, 0).hits).toBe(0)
   })
   it('链尾 (…) 不当 js 改写（切分从不切它：这条形态与 text下一页 同族，如实失败）', async () => {
@@ -29,8 +29,9 @@ describe('evaluateWithTrace 端到端', () => {
     // Default 链末段整串走属性读 → 取空。
     // 改这里注意：别把 (…) 当链尾 js 表达式——切开会把 `/text()`（现库正文规则里的写法）切碎。
     // 这条形态落到「认不出的末段」——与 `text下一页` 同族，抛错而不是静默改写值。
-    await expect(evaluateWithTrace('class.name@text(result.replace(/凡人/,"某凡"))', { html: searchHtml }, 'search'))
-      .rejects.toThrow(/text\(result\.replace/)
+    await expect(
+      evaluateWithTrace('class.name@text(result.replace(/凡人/,"某凡"))', { html: searchHtml }, 'search'),
+    ).rejects.toThrow(/text\(result\.replace/)
   })
   it('段级错误定位：认不出的段在 trace 中带索引与原文（`@weird$` 那一段落进段 1）', async () => {
     await expect(evaluateWithTrace('@css:.x@weird$.thing', { html: searchHtml }, 'toc')).rejects.toThrow(/段1/)
@@ -99,15 +100,15 @@ describe('evaluate 总装（引擎语义复查）', () => {
   it('jsonpath 中链：节点集上游如实求值错；Value 上游按 JSON 求值（上游按值种类分流，即 legado 语义）', async () => {
     // 节点集不是 JSON → 求值期如实 RuleEvalError。别挪回解析期预拒（「非分支首位」那条判据）：
     // js 返回对象也要能进 jsonpath，在解析期拒会把合法形态判死。
-    await expect(evaluate('@css:.name@json:$..x', { html: searchHtml, json: {} }, 'search'))
-      .rejects.toThrow(/无法按 JSON 求值/)
+    await expect(evaluate('@css:.name@json:$..x', { html: searchHtml, json: {} }, 'search')).rejects.toThrow(
+      /无法按 JSON 求值/,
+    )
     // 「js 返回对象再取字段」形态合法：<js> 产出 JSON 文本 → 中链 jsonpath 按 JSON 求值
     const v = await evaluate('<js>JSON.stringify({a:{b:7}})</js>$.a.b', { html: '' }, 'search')
     expect(v).toEqual({ kind: 'value', text: '7' })
   })
   it('选择段接在取值结果上 → RuleEvalError（不是节点集）', async () => {
-    await expect(evaluate('@css:.name@text@css:.x', { html: searchHtml }, 'search'))
-      .rejects.toThrow(/不是节点集/)
+    await expect(evaluate('@css:.name@text@css:.x', { html: searchHtml }, 'search')).rejects.toThrow(/不是节点集/)
   })
   it('evaluate(ParsedRule) 直通不重 parse：改 AST 后结果随动', async () => {
     const parsed = compileRulePlan('@css:.name@text', 'search')
@@ -129,7 +130,10 @@ describe('JSONPath 对 JSON 文本（html 回退）——搜索链路只传 html
   it('$.data[*] 对 html 里的 JSON 文本求值（json 缺席回退）', async () => {
     // jsonpath 段必须首位；List 终值即每条 JSON.stringify 后的字符串
     const v = await evaluate('$.data[*]', { html: apiBody }, 'search')
-    expect(v).toEqual({ kind: 'list', items: ['{"name":"凡人修仙传","author":"忘语"}', '{"name":"仙逆","author":"耳根"}'] })
+    expect(v).toEqual({
+      kind: 'list',
+      items: ['{"name":"凡人修仙传","author":"忘语"}', '{"name":"仙逆","author":"耳根"}'],
+    })
   })
 
   it('ctx.json 显式给时仍优先（回退不覆盖显式）', async () => {
@@ -155,7 +159,12 @@ describe('兜底口径的行为面（解析过≠取对值：钉的是求值结�
     expect(t.value).toEqual({ kind: 'value', text: '乙' })
   })
   it('中文 tag 选择器零命中 → Miss（同样取空，但本仓不在解析期判死整条）', async () => {
-    const t = await evaluateWithTrace('option@value||text下一页@href', { html: '<option value="V1">x</option>' }, 'toc', 'value')
+    const t = await evaluateWithTrace(
+      'option@value||text下一页@href',
+      { html: '<option value="V1">x</option>' },
+      'toc',
+      'value',
+    )
     expect(t.value).toEqual({ kind: 'value', text: 'V1' })
   })
 })

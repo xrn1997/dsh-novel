@@ -9,9 +9,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
-import type { TtsEnginePublic } from '../../src/shared/wire.js'
-import { EngineEditDialog } from '../../src/client/tts/EngineEditDialog.js'
-import { NOVEL_CSS } from '../../src/client/styles.js'
+import type { TtsEnginePublic } from '@dsh-novel/shared/wire.js'
+import { EngineEditDialog } from '../../packages/client/src/tts/EngineEditDialog.js'
+import { NOVEL_CSS } from '../../packages/client/src/styles.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { must } from '../support/fixture.js'
 import { launchBrowser } from './epub-host.js'
@@ -30,7 +30,14 @@ const engine: TtsEnginePublic = {
   hasAuth: true,
 }
 
-interface Rect { x: number; y: number; w: number; h: number; bottom: number; right: number }
+interface Rect {
+  x: number
+  y: number
+  w: number
+  h: number
+  bottom: number
+  right: number
+}
 interface Metrics {
   viewport: { w: number; h: number }
   formStyle: { scrollbarGutter: string; paddingRight: number }
@@ -72,19 +79,21 @@ const PROBE = `(() => {
 describe.skipIf(!ENABLED)('浏览器几何：引擎编辑抽屉', () => {
   let browser: Browser
 
-  beforeAll(async () => { browser = await launchBrowser() }, 90_000)
-  afterAll(async () => { await browser.close() }, 90_000)
+  beforeAll(async () => {
+    browser = await launchBrowser()
+  }, 90_000)
+  afterAll(async () => {
+    await browser.close()
+  }, 90_000)
 
   async function measure(viewport: { width: number; height: number }): Promise<Metrics> {
-    const markup = renderToStaticMarkup(
-      <EngineEditDialog engine={engine} onClose={() => {}} onSaved={() => {}} />,
-    )
+    const markup = renderToStaticMarkup(<EngineEditDialog engine={engine} onClose={() => {}} onSaved={() => {}} />)
     const page = await (await browser.newContext({ viewport })).newPage()
     // 模态有入场动效（scale .98 起步）：关掉动效再量，否则 rect 取在动画中，读数随时刻漂
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.setContent(
       `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>${NOVEL_CSS}</style></head>` +
-      `<body><div class="novel-root" data-novel-view="settings">${markup}</div></body></html>`,
+        `<body><div class="novel-root" data-novel-view="settings">${markup}</div></body></html>`,
     )
     const out = JSON.parse(await page.evaluate(PROBE)) as Metrics
     await page.context().close()

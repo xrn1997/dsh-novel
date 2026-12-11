@@ -1,8 +1,15 @@
 import { describe, expect, it, vi } from 'vitest'
-import { applyPreset, createExportRun, draftOf, matchPreset, parseRange, validRangeOf } from '../../../src/client/app/export-run.js'
-import type { ExportRunDeps, ExportRunState } from '../../../src/client/app/export-run.js'
-import { ApiClientError } from '../../../src/client/app/api.js'
-import { enTranslate, zhTranslate } from '../../../src/client/copy/index.js'
+import {
+  applyPreset,
+  createExportRun,
+  draftOf,
+  matchPreset,
+  parseRange,
+  validRangeOf,
+} from '../../../packages/client/src/app/export-run.js'
+import type { ExportRunDeps, ExportRunState } from '../../../packages/client/src/app/export-run.js'
+import { ApiClientError } from '../../../packages/client/src/app/api.js'
+import { enTranslate, zhTranslate } from '../../../packages/client/src/copy/index.js'
 import { deferred } from '../../support/async.js'
 import { pick } from '../../support/fixture.js'
 
@@ -14,20 +21,32 @@ import { pick } from '../../support/fixture.js'
 /** 在途可观察的假导出流：挂 abort 监听（取消/卸载路径用），进度由用例按需回调 */
 function hangingStream(): { streamExport: ExportRunDeps['streamExport']; aborted: () => boolean } {
   let aborted = false
-  const streamExport = vi.fn((opts: Parameters<ExportRunDeps['streamExport']>[0]) => new Promise<Blob>((_res, rej) => {
-    opts.signal.addEventListener('abort', () => {
-      aborted = true
-      rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))
-    })
-  }))
+  const streamExport = vi.fn(
+    (opts: Parameters<ExportRunDeps['streamExport']>[0]) =>
+      new Promise<Blob>((_res, rej) => {
+        opts.signal.addEventListener('abort', () => {
+          aborted = true
+          rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+        })
+      }),
+  )
   return { streamExport, aborted: () => aborted }
 }
 
-const setup = (deps: ExportRunDeps, t = zhTranslate): { states: ExportRunState[]; run: ReturnType<typeof createExportRun> } => {
+const setup = (
+  deps: ExportRunDeps,
+  t = zhTranslate,
+): { states: ExportRunState[]; run: ReturnType<typeof createExportRun> } => {
   const states: ExportRunState[] = []
   const run = createExportRun({
-    sourceId: 's1', bookKey: 'k1', title: '斗罗', deps, t,
-    onChange: (s) => { states.push(s) },
+    sourceId: 's1',
+    bookKey: 'k1',
+    title: '斗罗',
+    deps,
+    t,
+    onChange: (s) => {
+      states.push(s)
+    },
   })
   return { states, run }
 }
@@ -45,8 +64,8 @@ describe('createExportRun：成功 / 失败（错误类目投影）/ 取消 / �
     await vi.waitFor(() => expect(run.state.running).toBe(false))
 
     expect(saveBlob).toHaveBeenCalledWith(blob, '斗罗.txt')
-    expect(states[0]).toEqual({ running: true, kb: 0, total: '', range: null, error: null })   // 起步即复位（无参 start = 全本）
-    expect(states.some((s) => s.kb === 2 && s.total === '12')).toBe(true)             // 1536B → 2KB
+    expect(states[0]).toEqual({ running: true, kb: 0, total: '', range: null, error: null }) // 起步即复位（无参 start = 全本）
+    expect(states.some((s) => s.kb === 2 && s.total === '12')).toBe(true) // 1536B → 2KB
     expect(run.state.error).toBeNull()
   })
 
@@ -64,7 +83,7 @@ describe('createExportRun：成功 / 失败（错误类目投影）/ 取消 / �
     expect(pick(pick(streamExport.mock.calls, 0), 0)).toMatchObject({ from: 5, to: 80 })
     expect(saveBlob).toHaveBeenCalledWith(blob, '斗罗（第5-80章）.txt')
     expect(pick(states, 0).range).toEqual({ from: 5, to: 80, total: 100 })
-    expect(run.state.total).toBe('76')                     // total-chapters 头 = 段内章数
+    expect(run.state.total).toBe('76') // total-chapters 头 = 段内章数
   })
 
   it('整本范围 start（1..total）→ 文件名仍 书名.txt（全覆盖不是部分导出）', async () => {
@@ -84,7 +103,7 @@ describe('createExportRun：成功 / 失败（错误类目投影）/ 取消 / �
     expect(parseRange('1', '11', 10)).toMatchObject({ ok: false, reason: 'reader.export.reason.outOfRange' })
     expect(parseRange('abc', '2', 10)).toMatchObject({ ok: false, reason: 'reader.export.reason.notInteger' })
     expect(parseRange('', '2', 10)).toMatchObject({ ok: false, reason: 'reader.export.reason.missing' })
-    expect(parseRange('2', '2', 0)).toMatchObject({ ok: false, reason: 'reader.export.reason.tocNotReady' })   // 目录未就绪
+    expect(parseRange('2', '2', 0)).toMatchObject({ ok: false, reason: 'reader.export.reason.tocNotReady' }) // 目录未就绪
     expect(parseRange('5', '80', 100)).toEqual({ ok: true, from: 5, to: 80 })
     expect(enTranslate('reader.export.reason.outOfRange', { total: 10 })).toBe('Range must be within chapters 1–10')
   })
@@ -99,7 +118,9 @@ describe('createExportRun：成功 / 失败（错误类目投影）/ 取消 / �
   })
 
   it('失败（ApiClientError 带 code）：错误类目投影——code + message 都进状态', async () => {
-    const streamExport = vi.fn(async () => { throw new ApiClientError('ExportFailed', 500, '服务端导出失败') })
+    const streamExport = vi.fn(async () => {
+      throw new ApiClientError('ExportFailed', 500, '服务端导出失败')
+    })
     const { run } = setup({ streamExport, saveBlob: vi.fn() })
     run.start()
     await vi.waitFor(() => expect(run.state.running).toBe(false))
@@ -107,7 +128,9 @@ describe('createExportRun：成功 / 失败（错误类目投影）/ 取消 / �
   })
 
   it('失败（普通 Error 无 code）：只投影 message，不伪造 code', async () => {
-    const streamExport = vi.fn(async () => { throw new Error('网络断了') })
+    const streamExport = vi.fn(async () => {
+      throw new Error('网络断了')
+    })
     const { run } = setup({ streamExport, saveBlob: vi.fn() })
     run.start()
     await vi.waitFor(() => expect(run.state.running).toBe(false))
@@ -121,7 +144,7 @@ describe('createExportRun：成功 / 失败（错误类目投影）/ 取消 / �
     run.cancel()
     await vi.waitFor(() => expect(run.state.running).toBe(false))
     expect(aborted()).toBe(true)
-    expect(run.state.error).toBeNull()                   // 取消不是错误，不进错误条
+    expect(run.state.error).toBeNull() // 取消不是错误，不进错误条
   })
 
   it('卸载 abort：dispose() 即断流，不许孤儿抓取', async () => {
@@ -184,7 +207,8 @@ describe('export draft', () => {
   })
   it('validRangeOf 直接透出 parseRange 的判据', () => {
     expect(validRangeOf({ from: '3', to: '1' }, 12)).toEqual({
-      ok: false, reason: 'reader.export.reason.reversed',
+      ok: false,
+      reason: 'reader.export.reason.reversed',
     })
     expect(validRangeOf({ from: '3', to: '5' }, 12)).toEqual({ ok: true, from: 3, to: 5 })
   })

@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { BROWSER_TTS_ENGINE_ID, ROUTES, TTS_DEFAULTS, ttsAudioUrl } from '../../../src/shared/wire.js'
-import type { RouteTarget, ShelfEntry, WriteMethod } from '../../../src/shared/wire.js'
+import { BROWSER_TTS_ENGINE_ID, ROUTES, TTS_DEFAULTS, ttsAudioUrl } from '@dsh-novel/shared/wire.js'
+import type { RouteTarget, ShelfEntry, WriteMethod } from '@dsh-novel/shared/wire.js'
 import { shelfEntry } from '../../support/shelf-fixture.js'
-import { apiGet, apiSend } from '../../../src/client/app/api.js'
-import { panelShelf } from '../../../src/client/shelf/panel-shelf.js'
+import { apiGet, apiSend } from '../../../packages/client/src/app/api.js'
+import { panelShelf } from '../../../packages/client/src/shelf/panel-shelf.js'
 import {
   TTS_MAX_CONSECUTIVE_FAILURES,
   pauseListening,
@@ -25,12 +25,12 @@ import {
   stopListening,
   ttsPlayer,
   voiceTableOf,
-} from '../../../src/client/tts/player.js'
-import type { StartListeningInput, TtsDefaults } from '../../../src/client/tts/player.js'
+} from '../../../packages/client/src/tts/player.js'
+import type { StartListeningInput, TtsDefaults } from '../../../packages/client/src/tts/player.js'
 import { FakeAudio } from './tts-fakes.js'
 import { readerRouteGet } from '../reader/reader-fakes.js'
-import { estimateParagraphIndex, paragraphRatio } from '../../../src/client/reader/progress.js'
-import { setReadingProbe } from '../../../src/client/reader/reading-probe.js'
+import { estimateParagraphIndex, paragraphRatio } from '../../../packages/client/src/reader/progress.js'
+import { setReadingProbe } from '../../../packages/client/src/reader/reading-probe.js'
 
 /** 喂听书缺省：装一条静态来源（读时求值，测试之间由 `resetTtsPlayerForTests` 卸链归 wire）。 */
 function feedDefaults(p: Partial<TtsDefaults>): void {
@@ -43,7 +43,7 @@ function feedDefaults(p: Partial<TtsDefaults>): void {
  * 以及停播时松开缓冲的那一对（`removeAttribute` + `load`）；
  * 测试用 `fireEnded()` 模拟「这一段播完」，用 `paused` 判断哪一只是当前播放器（预载那只不动）。
  */
-vi.mock('../../../src/client/app/api.js', () => ({
+vi.mock('../../../packages/client/src/app/api.js', () => ({
   apiGet: vi.fn(),
   apiSend: vi.fn(),
 }))
@@ -84,7 +84,12 @@ function keyOf(text: string): string {
   return must(synthKeys.get(text), `synth key for ${text}`)
 }
 
-interface SynthCall { text: string; engineId: string; rate: number; voice: string | null }
+interface SynthCall {
+  text: string
+  engineId: string
+  rate: number
+  voice: string | null
+}
 
 function synthCalls(): SynthCall[] {
   const send = vi.mocked(apiSend)
@@ -105,7 +110,10 @@ function synthTexts(): string[] {
   return synthCalls().map((c) => c.text)
 }
 
-interface ShelfPutCall { path: string; body: Record<string, unknown> }
+interface ShelfPutCall {
+  path: string
+  body: Record<string, unknown>
+}
 
 function shelfPuts(): ShelfPutCall[] {
   const send = vi.mocked(apiSend)
@@ -115,7 +123,10 @@ function shelfPuts(): ShelfPutCall[] {
 }
 
 function activeAudio(): FakeAudio {
-  return must(FakeAudio.instances.find((a) => !a.paused), 'playing audio element')
+  return must(
+    FakeAudio.instances.find((a) => !a.paused),
+    'playing audio element',
+  )
 }
 
 /** 让在途 Promise 链（mock 的异步 api + 预取）走完；不改时钟 */
@@ -125,7 +136,11 @@ async function microtasks(count = 30): Promise<void> {
 
 function start(over: Partial<StartListeningInput> = {}): Promise<void> {
   return startListening({
-    sourceId: 's1', bookKey: 'b1', title: '书一', chapterIndex: 0, paragraphIndex: 0,
+    sourceId: 's1',
+    bookKey: 'b1',
+    title: '书一',
+    chapterIndex: 0,
+    paragraphIndex: 0,
     ...over,
   })
 }
@@ -141,7 +156,10 @@ beforeEach(() => {
   vi.clearAllMocks()
   fixture = {
     names: ['第一章', '第二章'],
-    texts: [['第一段。', '第二段。', '第三段。'], ['第二章第一段。', '第二章第二段。']],
+    texts: [
+      ['第一段。', '第二段。', '第三段。'],
+      ['第二章第一段。', '第二章第二段。'],
+    ],
   }
   synthFailures = new Map()
   synthKeys = new Map()
@@ -150,16 +168,18 @@ beforeEach(() => {
   synthCount = 0
   shelfReads = []
 
-  vi.mocked(apiGet).mockImplementation(readerRouteGet({
-    chapters: () => fixture.names.map((name, i) => ({ name, url: `u${i}` })),
-    chapter: (index) => {
-      if (chapterFailures.has(index)) throw Object.assign(new Error('章节取不到'), { code: 'NetworkError' })
-      return { kind: 'text', text: must(fixture.texts[index], `chapter ${index}`).join('\n') }
-    },
-    navigation: () => [],
-    shelf: () => shelfReads,
-    strict: true,
-  }))
+  vi.mocked(apiGet).mockImplementation(
+    readerRouteGet({
+      chapters: () => fixture.names.map((name, i) => ({ name, url: `u${i}` })),
+      chapter: (index) => {
+        if (chapterFailures.has(index)) throw Object.assign(new Error('章节取不到'), { code: 'NetworkError' })
+        return { kind: 'text', text: must(fixture.texts[index], `chapter ${index}`).join('\n') }
+      },
+      navigation: () => [],
+      shelf: () => shelfReads,
+      strict: true,
+    }),
+  )
   vi.mocked(apiSend).mockImplementation(async (target: RouteTarget<WriteMethod>, body?: unknown) => {
     if (target.path === ROUTES.ttsSynthesize.path) {
       const text = textOf(body)
@@ -205,7 +225,8 @@ describe('常驻播放层：起播与自动推进', () => {
   })
 
   it('段播完自动 advance，并预取同章后 2 段（预取命中不重复合成）', async () => {
-    const prose = (prefix: string): string => `${prefix}这是一段长度超过四十字的常规小说正文内容用于验证同章预取窗口保持两段。`.repeat(2)
+    const prose = (prefix: string): string =>
+      `${prefix}这是一段长度超过四十字的常规小说正文内容用于验证同章预取窗口保持两段。`.repeat(2)
     fixture = {
       names: ['第一章', '第二章'],
       texts: [
@@ -230,7 +251,10 @@ describe('常驻播放层：起播与自动推进', () => {
   it('进末 3 段时预取下一章前 N 段（N 读活动缺省快照）', async () => {
     fixture = {
       names: ['第一章', '第二章'],
-      texts: [['a。', 'b。', 'c。', 'd。'], ['n0。', 'n1。', 'n2。']],
+      texts: [
+        ['a。', 'b。', 'c。', 'd。'],
+        ['n0。', 'n1。', 'n2。'],
+      ],
     }
     feedDefaults({ prefetchParagraphs: 2 })
     await start({ paragraphIndex: 1 })
@@ -245,11 +269,22 @@ describe('常驻播放层：起播与自动推进', () => {
   it('手动跳章后在途的下一章预取不再继续（旧目标只留在途那一发）', async () => {
     fixture = {
       names: ['第一章', '第二章', '第三章'],
-      texts: [['a。', 'b。'], ['c。', 'd。', 'e。', 'f。'], ['m0。', 'm1。']],
+      texts: [
+        ['a。', 'b。'],
+        ['c。', 'd。', 'e。', 'f。'],
+        ['m0。', 'm1。'],
+      ],
     }
     feedDefaults({ prefetchParagraphs: 2 })
-    let release = (): void => { throw new Error('m0 gate 未就绪') }
-    synthGate.set('m0。', new Promise<void>((resolve) => { release = resolve }))
+    let release = (): void => {
+      throw new Error('m0 gate 未就绪')
+    }
+    synthGate.set(
+      'm0。',
+      new Promise<void>((resolve) => {
+        release = resolve
+      }),
+    )
     await start({ chapterIndex: 1, paragraphIndex: 1 })
     await microtasks(40)
     // 末 3 段触发下一章预取；m0 在途时用户跳走。
@@ -282,18 +317,26 @@ describe('常驻播放层：起播与自动推进', () => {
       expect(Object.keys(put.body), put.path).toHaveLength(1)
       if ('listen' in put.body) {
         const listen = put.body.listen as Record<string, unknown>
-        expect(Object.keys(listen).sort()).toEqual(
-          ['chapterIndex', 'engineId', 'paragraphIndex', 'rate', 'voice', 'volume'],
-        )
+        expect(Object.keys(listen).sort()).toEqual([
+          'chapterIndex',
+          'engineId',
+          'paragraphIndex',
+          'rate',
+          'voice',
+          'volume',
+        ])
       } else {
         expect(Object.keys(put.body)).toEqual(['progress'])
-        expect(Object.keys(put.body.progress as Record<string, unknown>).sort())
-          .toEqual(['chapterIndex', 'offsetRatio'])
+        expect(Object.keys(put.body.progress as Record<string, unknown>).sort()).toEqual([
+          'chapterIndex',
+          'offsetRatio',
+        ])
       }
     }
     // 停止时已在第二章首段：最后一笔共用位置是章 1、章内 0
     expect(must(progressPuts.at(-1), '末笔 progress').body.progress).toEqual({
-      chapterIndex: 1, offsetRatio: 0,
+      chapterIndex: 1,
+      offsetRatio: 0,
     })
   })
 })
@@ -329,8 +372,15 @@ describe('常驻播放层：存档越界与失败半径', () => {
   })
 
   it('合成在途时换引擎：旧一发作废，当前段按新引擎重新合成', async () => {
-    let release = (): void => { throw new Error('合成闸未就绪') }
-    synthGate.set('第一段。', new Promise<void>((resolve) => { release = resolve }))
+    let release = (): void => {
+      throw new Error('合成闸未就绪')
+    }
+    synthGate.set(
+      '第一段。',
+      new Promise<void>((resolve) => {
+        release = resolve
+      }),
+    )
     const started = start()
     await microtasks()
     expect(ttsPlayer.get().loading, '当前段正在合成').toBe(true)
@@ -338,8 +388,11 @@ describe('常驻播放层：存档越界与失败半径', () => {
     release()
     await started
     await microtasks()
-    expect(synthCalls().filter((c) => c.text === '第一段。').map((c) => c.engineId))
-      .toEqual([TTS_DEFAULTS.engineId, 'http:other'])
+    expect(
+      synthCalls()
+        .filter((c) => c.text === '第一段。')
+        .map((c) => c.engineId),
+    ).toEqual([TTS_DEFAULTS.engineId, 'http:other'])
     const st = ttsPlayer.get()
     expect(st.engineId).toBe('http:other')
     expect(st.playing).toBe(true)
@@ -356,7 +409,8 @@ describe('常驻播放层：存档越界与失败半径', () => {
     const st = ttsPlayer.get()
     expect(st.playing).toBe(false)
     expect(st.halt, '到线暂停要公布停因与次数').toEqual({
-      reason: 'consecutive-failures', failures: TTS_MAX_CONSECUTIVE_FAILURES,
+      reason: 'consecutive-failures',
+      failures: TTS_MAX_CONSECUTIVE_FAILURES,
     })
     expect(st.paragraphIndex).toBe(4)
   })
@@ -364,7 +418,10 @@ describe('常驻播放层：存档越界与失败半径', () => {
   it('连败计数跨章累计：失败串穿过章界仍到线暂停，不把整本走完', async () => {
     fixture = {
       names: ['第一章', '第二章'],
-      texts: [['a0。', 'a1。', 'a2。'], ['b0。', 'b1。', 'b2。']],
+      texts: [
+        ['a0。', 'a1。', 'a2。'],
+        ['b0。', 'b1。', 'b2。'],
+      ],
     }
     for (const text of fixture.texts.flat()) synthFailures.set(text, 'TTS_UPSTREAM')
     await start()
@@ -376,12 +433,14 @@ describe('常驻播放层：存档越界与失败半径', () => {
     expect(st.playing).toBe(false)
     // 停因随失败串一起公布：次数是整趟会话的连败（跨章不清零）
     expect(st.halt).toEqual({
-      reason: 'consecutive-failures', failures: TTS_MAX_CONSECUTIVE_FAILURES,
+      reason: 'consecutive-failures',
+      failures: TTS_MAX_CONSECUTIVE_FAILURES,
     })
     // 到线即停：第二章第 3 段没发合成请求，也没有第三趟章正文读取
     expect(synthTexts()).toEqual(['a0。', 'a1。', 'a2。', 'b0。', 'b1。'])
-    const chapterReads = vi.mocked(apiGet).mock.calls
-      .filter(([path]) => path.startsWith('chapter'))
+    const chapterReads = vi
+      .mocked(apiGet)
+      .mock.calls.filter(([path]) => path.startsWith('chapter'))
       .map(([path]) => indexOfPath(path))
     expect(chapterReads).toEqual([0, 1])
   })
@@ -433,8 +492,10 @@ describe('常驻播放层：存档越界与失败半径', () => {
     expect(st.playing, '重新赋 src 后起播成功').toBe(true)
     expect(activeAudio().src).toBe(key)
     // 内容寻址：同段同参数重合成仍是同一枚键；能再起播靠的是自愈前把槽键作废、重新赋 src
-    expect(activeAudio().srcSets.filter((assigned) => assigned === key), '同键也重赋了 src')
-      .toHaveLength(2)
+    expect(
+      activeAudio().srcSets.filter((assigned) => assigned === key),
+      '同键也重赋了 src',
+    ).toHaveLength(2)
   })
 
   it('预载 404：预载槽 error 清键与预载记录，下一段重新赋 src 起播（不静默跳过）', async () => {
@@ -449,14 +510,13 @@ describe('常驻播放层：存档越界与失败半径', () => {
     expect(ttsPlayer.get().halt, '预载失败不是当前段的失败').toBeNull()
     expect(ttsPlayer.get().paragraphIndex).toBe(0)
 
-    activeAudio().fireEnded()                 // a0。播完 → 推进到 a1。
+    activeAudio().fireEnded() // a0。播完 → 推进到 a1。
     await microtasks()
     const st = ttsPlayer.get()
     expect(st.paragraphIndex, '推进到第二段').toBe(1)
     expect(st.halt, '第二段照常起播，不静默跳过').toBeNull()
     expect(st.playing).toBe(true)
-    const assigned = FakeAudio.instances.flatMap((audio) => audio.srcSets)
-      .filter((value) => value === bUrl)
+    const assigned = FakeAudio.instances.flatMap((audio) => audio.srcSets).filter((value) => value === bUrl)
     expect(assigned.length, '预载 404 之后重新赋过 src').toBeGreaterThanOrEqual(2)
   })
 
@@ -465,15 +525,17 @@ describe('常驻播放层：存档越界与失败半径', () => {
       names: ['第一章', '第二章'],
       texts: [['p0。', 'p1。', 'p2。', 'p3。', 'p4。', 'p5。'], ['n0。']],
     }
-    FakeAudio.playFails = true               // 介质永远起不来：每次 play 都拒绝
+    FakeAudio.playFails = true // 介质永远起不来：每次 play 都拒绝
     await expect(start()).resolves.toBeUndefined()
     await vi.waitFor(() => {
-      expect(ttsPlayer.get().consecutiveFailures, '起播即清零的旧口径会让这里永远是 1')
-        .toBe(TTS_MAX_CONSECUTIVE_FAILURES)
+      expect(ttsPlayer.get().consecutiveFailures, '起播即清零的旧口径会让这里永远是 1').toBe(
+        TTS_MAX_CONSECUTIVE_FAILURES,
+      )
     })
     const st = ttsPlayer.get()
     expect(st.halt, '每段都失败：到线公布停因').toEqual({
-      reason: 'consecutive-failures', failures: TTS_MAX_CONSECUTIVE_FAILURES,
+      reason: 'consecutive-failures',
+      failures: TTS_MAX_CONSECUTIVE_FAILURES,
     })
     expect(st.paragraphIndex, '到线停在第五段').toBe(4)
     expect(st.playing).toBe(false)
@@ -548,7 +610,8 @@ describe('常驻播放层：位置落盘与定时', () => {
       window.dispatchEvent(new Event('pagehide'))
       expect(shelfPuts()).toHaveLength(2)
       const listen = must(
-        shelfPuts().find((put) => 'listen' in put.body), 'pagehide 的 listen 落盘',
+        shelfPuts().find((put) => 'listen' in put.body),
+        'pagehide 的 listen 落盘',
       ).body.listen as Record<string, unknown>
       expect(listen.chapterIndex).toBe(0)
       expect(listen.paragraphIndex).toBe(0)
@@ -572,7 +635,13 @@ describe('常驻播放层：位置落盘与定时', () => {
   })
 
   it("'chapter' 定时在本章末尾暂停，不进入下一章", async () => {
-    fixture = { names: ['第一章', '第二章'], texts: [['a。', 'b。'], ['n0。', 'n1。']] }
+    fixture = {
+      names: ['第一章', '第二章'],
+      texts: [
+        ['a。', 'b。'],
+        ['n0。', 'n1。'],
+      ],
+    }
     await start()
     setListenTimer('chapter')
     expect(ttsPlayer.get().timerEndAt).toBeNull()
@@ -661,73 +730,119 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
     feedDefaults({ engineId: 'http:served', rate: 1.25, volume: 0.45 })
     await start()
     expect(ttsPlayer.get()).toMatchObject({
-      engineId: 'http:served', voice: null, rate: 1.25, volume: 0.45,
+      engineId: 'http:served',
+      voice: null,
+      rate: 1.25,
+      volume: 0.45,
     })
 
     // 第二级：本书 listen 存档（服务端读面）
-    shelfReads = [bookEntry({
-      listen: {
-        chapterIndex: 0, paragraphIndex: 0, engineId: 'http:book', voice: 'vb',
-        rate: 1.6, volume: 0.3,
-      },
-    })]
+    shelfReads = [
+      bookEntry({
+        listen: {
+          chapterIndex: 0,
+          paragraphIndex: 0,
+          engineId: 'http:book',
+          voice: 'vb',
+          rate: 1.6,
+          volume: 0.3,
+        },
+      }),
+    ]
     await start()
     expect(ttsPlayer.get()).toMatchObject({
-      engineId: 'http:book', voice: 'vb', rate: 1.6, volume: 0.3,
+      engineId: 'http:book',
+      voice: 'vb',
+      rate: 1.6,
+      volume: 0.3,
     })
 
     // 第一级：显式传入覆盖存档（voice: null 是显式「不用音色」，不是缺席）
     await start({ engineId: 'http:explicit', voice: null, rate: 2, volume: 1 })
     expect(ttsPlayer.get()).toMatchObject({
-      engineId: 'http:explicit', voice: null, rate: 2, volume: 1,
+      engineId: 'http:explicit',
+      voice: null,
+      rate: 2,
+      volume: 1,
     })
   })
 
   it('resume: archive 以服务端存档续听；读面失败如实抛，不退化成当前章 0 段', async () => {
     resetTtsPlayerForTests()
-    shelfReads = [bookEntry({
-      listen: {
-        chapterIndex: 1, paragraphIndex: 1, engineId: 'http:book', voice: 'vb',
-        rate: 1.6, volume: 0.3,
-      },
-    })]
+    shelfReads = [
+      bookEntry({
+        listen: {
+          chapterIndex: 1,
+          paragraphIndex: 1,
+          engineId: 'http:book',
+          voice: 'vb',
+          rate: 1.6,
+          volume: 0.3,
+        },
+      }),
+    ]
     await start({ chapterIndex: 0, paragraphIndex: 0, resume: 'archive' })
     expect(ttsPlayer.get()).toMatchObject({
-      chapterIndex: 1, paragraphIndex: 1, engineId: 'http:book', voice: 'vb',
+      chapterIndex: 1,
+      paragraphIndex: 1,
+      engineId: 'http:book',
+      voice: 'vb',
     })
   })
 
   it('续听只认服务端存档：面板投影里的旧 listen 不参与（听→停→再听同面板）', async () => {
     // 面板投影是挂载期快照（旧位置或缺 listen）；服务端才是存档真相。
     panelShelf.set({
-      books: [bookEntry({
-        listen: {
-          chapterIndex: 0, paragraphIndex: 0, engineId: null, voice: null,
-          rate: 1, volume: 1,
-        },
-      })],
+      books: [
+        bookEntry({
+          listen: {
+            chapterIndex: 0,
+            paragraphIndex: 0,
+            engineId: null,
+            voice: null,
+            rate: 1,
+            volume: 1,
+          },
+        }),
+      ],
       error: null,
       landed: new Set(),
     })
-    shelfReads = [bookEntry({
-      listen: {
-        chapterIndex: 1, paragraphIndex: 1, engineId: 'http:book', voice: null,
-        rate: 1.4, volume: 0.6,
-      },
-    })]
+    shelfReads = [
+      bookEntry({
+        listen: {
+          chapterIndex: 1,
+          paragraphIndex: 1,
+          engineId: 'http:book',
+          voice: null,
+          rate: 1.4,
+          volume: 0.6,
+        },
+      }),
+    ]
     await start({ chapterIndex: 0, paragraphIndex: 0, resume: 'archive' })
     expect(ttsPlayer.get()).toMatchObject({
-      chapterIndex: 1, paragraphIndex: 1, engineId: 'http:book', rate: 1.4, volume: 0.6,
+      chapterIndex: 1,
+      paragraphIndex: 1,
+      engineId: 'http:book',
+      rate: 1.4,
+      volume: 0.6,
     })
   })
 
   it('resume: position 显式位置优先于存档', async () => {
-    shelfReads = [bookEntry({
-      listen: {
-        chapterIndex: 1, paragraphIndex: 1, engineId: 'http:book', voice: 'vb',
-        rate: 1.6, volume: 0.3,
-      },
-    })]
+    shelfReads = [
+      bookEntry({
+        listen: {
+          chapterIndex: 1,
+          paragraphIndex: 1,
+          engineId: 'http:book',
+          voice: 'vb',
+          rate: 1.6,
+          volume: 0.3,
+        },
+      }),
+    ]
     await start({ chapterIndex: 0, paragraphIndex: 2, resume: 'position' })
     expect(ttsPlayer.get()).toMatchObject({ chapterIndex: 0, paragraphIndex: 2 })
   })
@@ -740,11 +855,15 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
     await setListenEngine('http:other')
     pauseListening()
     const listen = must(
-      shelfPuts().find((put) => 'listen' in put.body), 'setListen* 的 listen 落盘',
+      shelfPuts().find((put) => 'listen' in put.body),
+      'setListen* 的 listen 落盘',
     ).body.listen as Record<string, unknown>
     expect(listen).toMatchObject({
       // 音色 id 不跨引擎互通：换源后回该源缺省，不把上一家的 id 送进新引擎
-      engineId: 'http:other', voice: null, rate: 1.5, volume: 0.4,
+      engineId: 'http:other',
+      voice: null,
+      rate: 1.5,
+      volume: 0.4,
     })
   })
 
@@ -768,8 +887,15 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
       names: ['第一章'],
       texts: [['p0。', 'p1。', 'p2。', 'p3。', 'p4。', 'p5。']],
     }
-    let release = (): void => { throw new Error('p5 gate 未就绪') }
-    synthGate.set('p5。', new Promise<void>((resolve) => { release = resolve }))
+    let release = (): void => {
+      throw new Error('p5 gate 未就绪')
+    }
+    synthGate.set(
+      'p5。',
+      new Promise<void>((resolve) => {
+        release = resolve
+      }),
+    )
     await start({ paragraphIndex: 0 })
     await microtasks()
     const old = activeAudio()
@@ -910,10 +1036,14 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
     await microtasks()
     const realGet = vi.mocked(apiGet).getMockImplementation()
     if (realGet === undefined) throw new Error('apiGet 缺实现')
-    let release = (): void => { throw new Error('章正文闸未就绪') }
+    let release = (): void => {
+      throw new Error('章正文闸未就绪')
+    }
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
       if (path.startsWith('chapter') && indexOfPath(path) === 1) {
-        await new Promise<void>((resolve) => { release = resolve })
+        await new Promise<void>((resolve) => {
+          release = resolve
+        })
       }
       return realGet(path)
     })
@@ -934,10 +1064,19 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
   it('startFromReadingPosition：起播前预设的引擎/音色/语速/音量/定时/起点均落入新会话，并优先于他书现场与存档', async () => {
     // 另一本书 b2 正在放：b1 起播时携带待机预配参数，不得被 b2 或存档覆盖
     await start({ bookKey: 'b2', chapterIndex: 0, paragraphIndex: 0 })
-    shelfReads = [bookEntry({
-      bookKey: 'b1',
-      listen: { engineId: 'builtin:edge', voice: 'stored-v', rate: 0.9, volume: 0.4, chapterIndex: 0, paragraphIndex: 0 },
-    })]
+    shelfReads = [
+      bookEntry({
+        bookKey: 'b1',
+        listen: {
+          engineId: 'builtin:edge',
+          voice: 'stored-v',
+          rate: 0.9,
+          volume: 0.4,
+          chapterIndex: 0,
+          paragraphIndex: 0,
+        },
+      }),
+    ]
     setReadingProbe(() => ({ chapterIndex: 1, paragraphIndex: 1 }))
     await startFromReadingPosition({
       sourceId: 's1',

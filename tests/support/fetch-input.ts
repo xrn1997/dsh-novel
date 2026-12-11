@@ -24,6 +24,7 @@ export function requestUrlOf(input: RequestInfo | URL): string {
 export function requestBodyOf(init?: RequestInit): string {
   const body = init?.body
   if (body === null || body === undefined) return ''
-  if (typeof body !== 'string') throw new Error(`替身 fetch 收到的请求体不是字符串：${Object.prototype.toString.call(body)}`)
+  if (typeof body !== 'string')
+    throw new Error(`替身 fetch 收到的请求体不是字符串：${Object.prototype.toString.call(body)}`)
   return body
 }

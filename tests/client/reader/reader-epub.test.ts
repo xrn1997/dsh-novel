@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { ReaderSession } from '../../../src/client/reader/reader-session.js'
-import type { ReaderSessionDeps } from '../../../src/client/reader/reader-session.js'
-import type { ChapterContent, ChapterEntry, NavigationItem } from '../../../src/shared/wire.js'
+import { ReaderSession } from '../../../packages/client/src/reader/reader-session.js'
+import type { ReaderSessionDeps } from '../../../packages/client/src/reader/reader-session.js'
+import type { ChapterContent, ChapterEntry, NavigationItem } from '@dsh-novel/shared/wire.js'
 import { fakePort } from './reader-fakes.js'
 import { tick } from '../../support/async.js'
 import { last, pick } from '../../support/fixture.js'
@@ -20,19 +20,52 @@ const chapters: ChapterEntry[] = [
   { name: '第三章', url: 'local:c/2' },
 ]
 const rich0: ChapterContent = {
-  kind: 'rich', documentId: 'd0', nodes: [
-    { kind: 'element', id: 'p7', tag: 'p', children: [{ kind: 'text', text: '第一段' }], rowSpan: null, colSpan: null, start: null, value: null },
+  kind: 'rich',
+  documentId: 'd0',
+  nodes: [
+    {
+      kind: 'element',
+      id: 'p7',
+      tag: 'p',
+      children: [{ kind: 'text', text: '第一段' }],
+      rowSpan: null,
+      colSpan: null,
+      start: null,
+      value: null,
+    },
     { kind: 'image', id: 'i1', resourceId: 'r1', alt: '插图', width: 40, height: 30 },
   ],
 }
 const rich1: ChapterContent = {
-  kind: 'rich', documentId: 'd1', nodes: [
-    { kind: 'element', id: 'q1', tag: 'p', children: [{ kind: 'text', text: '第二章正文' }], rowSpan: null, colSpan: null, start: null, value: null },
+  kind: 'rich',
+  documentId: 'd1',
+  nodes: [
+    {
+      kind: 'element',
+      id: 'q1',
+      tag: 'p',
+      children: [{ kind: 'text', text: '第二章正文' }],
+      rowSpan: null,
+      colSpan: null,
+      start: null,
+      value: null,
+    },
   ],
 }
 const rich2: ChapterContent = {
-  kind: 'rich', documentId: 'd2', nodes: [
-    { kind: 'element', id: 's1', tag: 'p', children: [{ kind: 'text', text: '第三章正文' }], rowSpan: null, colSpan: null, start: null, value: null },
+  kind: 'rich',
+  documentId: 'd2',
+  nodes: [
+    {
+      kind: 'element',
+      id: 's1',
+      tag: 'p',
+      children: [{ kind: 'text', text: '第三章正文' }],
+      rowSpan: null,
+      colSpan: null,
+      start: null,
+      value: null,
+    },
   ],
 }
 const docOf = (i: number): ChapterContent => (i === 0 ? rich0 : i === 1 ? rich1 : rich2)
@@ -68,7 +101,9 @@ function makeHarness(opts?: { navigation?: NavigationItem[] }): {
       return docOf(i)
     },
     fetchShelf: async () => [],
-    saveProgress: (i, r) => { saves.push([i, r]) },
+    saveProgress: (i, r) => {
+      saves.push([i, r])
+    },
     saveTotalChapters: () => {},
     afterFrames: (cb) => cb(),
   }
@@ -81,7 +116,7 @@ describe('图文载荷（rich 树进已载表，节点 ID 就是锚点查表键�
     await h.session.open('local:b1', 'local:b1')
     expect(h.session.state.chapters[0]).toEqual(rich0)
     expect(h.session.state.navigation).toEqual(nav)
-    expect(h.session.state.toc).toEqual(chapters)          // 线性序列仍按阅读单元
+    expect(h.session.state.toc).toEqual(chapters) // 线性序列仍按阅读单元
   })
 })
 
@@ -89,30 +124,32 @@ describe('目录高亮：当前章内最近的已登记导航锚点', () => {
   it('同章两个锚点：视口停在第一节内 → 高亮第一节；越过第二节 → 高亮第二节', async () => {
     const h = makeHarness()
     await h.session.open('local:b1', 'local:b1')
-    h.port.targetOffs.set('a1', -200)                      // 视口顶已越过 a1 200px
-    h.port.targetOffs.set('a2', 400)                       // a2 还在视口之下
+    h.port.targetOffs.set('a1', -200) // 视口顶已越过 a1 200px
+    h.port.targetOffs.set('a2', 400) // a2 还在视口之下
     expect(h.session.activeNavId()).toBe('n1')
 
-    h.port.targetOffs.set('a2', -50)                       // 继续滚：a2 也越过了
-    expect(h.session.activeNavId()).toBe('n2')             // 取最近的一个（-50 比 -200 近）
+    h.port.targetOffs.set('a2', -50) // 继续滚：a2 也越过了
+    expect(h.session.activeNavId()).toBe('n2') // 取最近的一个（-50 比 -200 近）
   })
 
   it('导航顺序 ≠ 文档顺序时，下方候选取「最小正偏移」而不是导航序第一条', async () => {
     // 目录允许把靠后的节排在前面（EPUB nav 就是这个形态）。一个锚点都没越过时，
     // 「下一个要读到的锚点」是文档里离视口最近的那个，不是列表里第一条——取后者会在
     // 视口明明停在第二节头上时把高亮打到第四节。
-    const items: NavigationItem[] = [{
-      id: 'g1',
-      label: '卷',
-      target: null,
-      children: [
-        { id: 'far', label: '第四节', target: { kind: 'chapter', index: 0, anchorId: 'a2' }, children: [] },
-        { id: 'near', label: '第二节', target: { kind: 'chapter', index: 0, anchorId: 'a1' }, children: [] },
-      ],
-    }]
+    const items: NavigationItem[] = [
+      {
+        id: 'g1',
+        label: '卷',
+        target: null,
+        children: [
+          { id: 'far', label: '第四节', target: { kind: 'chapter', index: 0, anchorId: 'a2' }, children: [] },
+          { id: 'near', label: '第二节', target: { kind: 'chapter', index: 0, anchorId: 'a1' }, children: [] },
+        ],
+      },
+    ]
     const h = makeHarness({ navigation: items })
     await h.session.open('local:b1', 'local:b1')
-    h.port.targetOffs.set('a1', 120)                       // 文档里更靠前、也离视口更近
+    h.port.targetOffs.set('a1', 120) // 文档里更靠前、也离视口更近
     h.port.targetOffs.set('a2', 900)
     expect(h.session.activeNavId()).toBe('near')
   })
@@ -120,26 +157,33 @@ describe('目录高亮：当前章内最近的已登记导航锚点', () => {
   it('视口在章首条目之后、第一个锚点之前 → 高亮章首条目（不落成「无当前项」）', async () => {
     const h = makeHarness()
     await h.session.open('local:b1', 'local:b1')
-    h.port.chapterOff = -3000                              // 章块顶已在视口之上（正常形态）
-    h.port.targetOffs.set('a1', 120)                       // 第一个锚点还在视口之下
+    h.port.chapterOff = -3000 // 章块顶已在视口之上（正常形态）
+    h.port.targetOffs.set('a1', 120) // 第一个锚点还在视口之下
     h.port.targetOffs.set('a2', 900)
-    expect(h.session.activeNavId()).toBe('n0')             // 章首条目就是「当前所在的最近锚点」
+    expect(h.session.activeNavId()).toBe('n0') // 章首条目就是「当前所在的最近锚点」
 
-    h.port.chapterOff = 200                                // 整章还在视口下方（视口在上一章尾部）
+    h.port.chapterOff = 200 // 整章还在视口下方（视口在上一章尾部）
     // 章块顶是本章**最靠上**的可定位点，所以它的偏移必然 ≤ 章内任何锚点——假 port 也要守这条，
     // 否则测的是「取导航序第一条」而不是「取文档序最近的那个」（下方候选现在按最小正偏移取）。
     h.port.targetOffs.set('a1', 900)
     h.port.targetOffs.set('a2', 1400)
-    expect(h.session.activeNavId()).toBe('n0')             // 一个都没越过 → 取章首那条，不是 null
+    expect(h.session.activeNavId()).toBe('n0') // 一个都没越过 → 取章首那条，不是 null
   })
 
   it('多个条目指向同一目标 → 按导航顺序取第一条（不产生第二个 aria-current）', async () => {
     const dup: NavigationItem[] = [
       {
-        id: 'g1', label: '卷', target: null,
+        id: 'g1',
+        label: '卷',
+        target: null,
         children: [
           { id: 'n1', label: '第一节', target: { kind: 'chapter', index: 0, anchorId: 'a1' }, children: [] },
-          { id: 'n1b', label: '第一节（重复目标）', target: { kind: 'chapter', index: 0, anchorId: 'a1' }, children: [] },
+          {
+            id: 'n1b',
+            label: '第一节（重复目标）',
+            target: { kind: 'chapter', index: 0, anchorId: 'a1' },
+            children: [],
+          },
         ],
       },
     ]
@@ -152,19 +196,19 @@ describe('目录高亮：当前章内最近的已登记导航锚点', () => {
   it('本章没有已登记锚点 / 节点都没挂载 → null（视图不打 aria-current）', async () => {
     const h = makeHarness()
     await h.session.open('local:b1', 'local:b1')
-    h.port.chapterOff = null                               // 章块不在 DOM（视口章在途）
+    h.port.chapterOff = null // 章块不在 DOM（视口章在途）
     expect(h.session.activeNavId()).toBeNull()
   })
 
   it('其它章的条目不是候选：当前章只在本章的锚点里选', async () => {
     const h = makeHarness()
     await h.session.open('local:b1', 'local:b1')
-    h.port.targetOffs.set('a1', -10)                       // 第 1 章的锚点还在表里（旧章被裁前）
-    h.session.requestJump(1)                   // 视口落到第 2 章
+    h.port.targetOffs.set('a1', -10) // 第 1 章的锚点还在表里（旧章被裁前）
+    h.session.requestJump(1) // 视口落到第 2 章
     await tick()
     h.port.chapterOff = -500
     h.session.afterRender()
-    expect(h.session.activeNavId()).toBe('n3')             // 第 2 章自己的章首条目（不是第 1 章的 n1）
+    expect(h.session.activeNavId()).toBe('n3') // 第 2 章自己的章首条目（不是第 1 章的 n1）
   })
 })
 
@@ -173,26 +217,26 @@ describe('正文内链的返回栈（窗口内状态，绝不落盘）', () => {
     const h = makeHarness()
     await h.session.open('local:b1', 'local:b1')
     h.port.anchors = [{ index: 0, start: 0, height: 2000 }]
-    h.port.node = { index: 0, nodeId: 'p7', offsetWithinNode: 64 }   // 视口顶在 p7 内 64px 处
+    h.port.node = { index: 0, nodeId: 'p7', offsetWithinNode: 64 } // 视口顶在 p7 内 64px 处
 
     h.session.followLink({ kind: 'chapter', index: 2, anchorId: null }, 'normal')
     expect(h.session.state.returnDepth).toBe(1)
     expect(h.session.pendingJump).toMatchObject({ index: 2, anchorId: null })
     h.port.chapterOff = 500
-    await tick()                                                     // 第 3 章到货（窗口随之裁到视口章）
+    await tick() // 第 3 章到货（窗口随之裁到视口章）
     h.session.afterRender()
     expect(h.port.top).toBe(500)
-    expect(h.session.state.chapters[0]).toBeNull()                   // 与视口章不相邻：来源章被裁掉
+    expect(h.session.state.chapters[0]).toBeNull() // 与视口章不相邻：来源章被裁掉
 
     h.session.goBack()
     expect(h.session.state.returnDepth).toBe(0)
     expect(h.session.pendingJump).toMatchObject({ index: 0, anchorId: 'p7', offsetWithinNode: 64 })
-    await tick()                                                     // 同一单在途加载路径补回来源章
+    await tick() // 同一单在途加载路径补回来源章
     expect(h.session.state.chapters[0]).toEqual(rich0)
-    h.port.targetOffs.set('p7', 300)                                 // 节点此刻在视口下 300px
+    h.port.targetOffs.set('p7', 300) // 节点此刻在视口下 300px
     h.session.afterRender()
-    expect(h.port.top).toBe(500 + 300 + 64)                          // 回到「节点顶在视口顶上方 64px」
-    expect(pick(last(h.saves), 0)).toBe(0)                              // 位置提交仍归会话
+    expect(h.port.top).toBe(500 + 300 + 64) // 回到「节点顶在视口顶上方 64px」
+    expect(pick(last(h.saves), 0)).toBe(0) // 位置提交仍归会话
     expect(pick(last(h.saves), 1)).toBeCloseTo((500 + 300 + 64) / 2000)
   })
 
@@ -205,7 +249,7 @@ describe('正文内链的返回栈（窗口内状态，绝不落盘）', () => {
 
     h.port.node = { index: 1, nodeId: 'q1', offsetWithinNode: 8 }
     h.session.followLink({ kind: 'chapter', index: 0, anchorId: 'a1' }, 'backlink')
-    expect(h.session.state.returnDepth).toBe(0)                      // 回归：返回动作不得再压一条
+    expect(h.session.state.returnDepth).toBe(0) // 回归：返回动作不得再压一条
     expect(h.session.pendingJump).toMatchObject({ index: 0, anchorId: 'a1' })
   })
 
@@ -240,8 +284,8 @@ describe('正文内链的返回栈（窗口内状态，绝不落盘）', () => {
     h.session.followLink({ kind: 'supplement', documentId: 'd9', anchorId: 'f1' }, 'noteref')
     expect(h.session.state.returnDepth).toBe(1)
 
-    h.session.followLink({ kind: 'chapter', index: 1, anchorId: null }, 'normal')   // 面板里点到主序列
-    expect(h.session.state.returnDepth).toBe(1)                       // 回归：同一处只许一条（第二份抄本多一步返回）
+    h.session.followLink({ kind: 'chapter', index: 1, anchorId: null }, 'normal') // 面板里点到主序列
+    expect(h.session.state.returnDepth).toBe(1) // 回归：同一处只许一条（第二份抄本多一步返回）
   })
 
   it('关闭面板只消费「开面板时压入的那一条」：栈顶已换人时只关面板，不动主序列', async () => {
@@ -252,24 +296,24 @@ describe('正文内链的返回栈（窗口内状态，绝不落盘）', () => {
     await h.session.open('local:b1', 'local:b1')
     h.port.anchors = [{ index: 0, start: 0, height: 2000 }]
     h.port.node = { index: 0, nodeId: 'p7', offsetWithinNode: 64 }
-    h.session.followLink({ kind: 'chapter', index: 2, anchorId: null }, 'normal')     // ① 押下 E1
-    await tick()                                                     // 第 3 章到货
+    h.session.followLink({ kind: 'chapter', index: 2, anchorId: null }, 'normal') // ① 押下 E1
+    await tick() // 第 3 章到货
     expect(h.session.state.returnDepth).toBe(1)
 
     h.port.node = { index: 2, nodeId: 's1', offsetWithinNode: 12 }
     const entry = h.session.followLink({ kind: 'supplement', documentId: 'd9', anchorId: 'f1' }, 'noteref')
-    expect(h.session.state.returnDepth).toBe(2)                      // ② 面板打开时压入 E2
+    expect(h.session.state.returnDepth).toBe(2) // ② 面板打开时压入 E2
 
-    h.session.goBack()                                     // ③ 工具栏返回：消费 E2（面板还开着）
+    h.session.goBack() // ③ 工具栏返回：消费 E2（面板还开着）
     expect(h.session.state.returnDepth).toBe(1)
     h.port.targetOffs.set('s1', 100)
-    h.session.afterRender()                              // 落回引用节点，落位收口
+    h.session.afterRender() // 落回引用节点，落位收口
     expect(h.session.pendingJump).toBeNull()
 
     const saves = [...h.saves]
-    h.session.closeSupplement(entry)                     // ④ 关面板：栈顶已是 E1（别人的原处）
-    expect(h.session.pendingJump).toBeNull()                   // 回归：关面板不得跳到别章
-    expect(h.saves).toEqual(saves)                                   // 回归：关面板不得写存档
+    h.session.closeSupplement(entry) // ④ 关面板：栈顶已是 E1（别人的原处）
+    expect(h.session.pendingJump).toBeNull() // 回归：关面板不得跳到别章
+    expect(h.saves).toEqual(saves) // 回归：关面板不得写存档
     expect(h.session.state.returnDepth).toBe(1)
   })
 })
@@ -280,27 +324,27 @@ describe('补充文档（脚注/附录）不碰主阅读进度', () => {
     await h.session.open('local:b1', 'local:b1')
     h.port.node = { index: 0, nodeId: 'p7', offsetWithinNode: 64 }
     const entry = h.session.followLink({ kind: 'supplement', documentId: 'd9', anchorId: 'f1' }, 'noteref')
-    expect(h.session.pendingJump).toBeNull()           // 面板是浮层：主序列位置一动不动
+    expect(h.session.pendingJump).toBeNull() // 面板是浮层：主序列位置一动不动
     expect(h.port.tops).toEqual([])
     expect(h.saves).toEqual([])
-    expect(h.session.state.returnDepth).toBe(1)              // 引用处已采点（关闭面板即回这里）
+    expect(h.session.state.returnDepth).toBe(1) // 引用处已采点（关闭面板即回这里）
 
-    h.session.closeSupplement(entry)             // 关闭面板 = 回引用处（栈顶仍是那一条 → 消费它）
+    h.session.closeSupplement(entry) // 关闭面板 = 回引用处（栈顶仍是那一条 → 消费它）
     expect(h.session.state.returnDepth).toBe(0)
     h.port.targetOffs.set('p7', 300)
     h.session.afterRender()
-    expect(h.port.top).toBe(300 + 64)                        // 落回「节点顶在视口顶上方 64px」
+    expect(h.port.top).toBe(300 + 64) // 落回「节点顶在视口顶上方 64px」
   })
 
   it('目录直接打开的补充文档：没有引用处 → 关面板不消费任何返回项', async () => {
     const h = makeHarness()
     await h.session.open('local:b1', 'local:b1')
     h.port.node = { index: 0, nodeId: 'p7', offsetWithinNode: 64 }
-    h.session.followLink({ kind: 'chapter', index: 1, anchorId: null }, 'normal')   // 先垫一条别人的原处
+    h.session.followLink({ kind: 'chapter', index: 1, anchorId: null }, 'normal') // 先垫一条别人的原处
     await tick()
     expect(h.session.state.returnDepth).toBe(1)
-    h.session.closeSupplement(null)              // 目录路径：视图没有「开面板时压入的那条」
+    h.session.closeSupplement(null) // 目录路径：视图没有「开面板时压入的那条」
     expect(h.session.state.returnDepth).toBe(1)
-    expect(h.session.pendingJump).toMatchObject({ index: 1, anchorId: null })   // 第 0 条的原处还在
+    expect(h.session.pendingJump).toMatchObject({ index: 1, anchorId: null }) // 第 0 条的原处还在
   })
 })

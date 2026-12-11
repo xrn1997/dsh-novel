@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { evalGetVar, evalPut, getScopedVar, getRuleVar } from '../../src/engine/variables.js'
-import { UnsupportedRuleError } from '../../src/engine/errors.js'
-import type { EvalContext } from '../../src/engine/types.js'
+import { evalGetVar, evalPut, getScopedVar, getRuleVar } from '@dsh-novel/engine/variables.js'
+import { UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
+import type { EvalContext } from '@dsh-novel/engine/types.js'
 import { must } from '../support/fixture.js'
 
 const L = { segmentIndex: 0, segmentRaw: '@put' }
@@ -59,7 +59,7 @@ describe('@put / @get 变量', () => {
   })
 
   it('值为规则串（CSS + @content 终端）→ 走子规则求值落盘（`ruleBookInfo.init` 形态）', async () => {
-    const { evaluate } = await import('../../src/engine/evaluate.js')
+    const { evaluate } = await import('@dsh-novel/engine/evaluate.js')
     const ctx: EvalContext = {
       vars: {},
       html: '<head><meta property="og:novel:book_name" content="凡人修仙传"></head>',
@@ -70,16 +70,15 @@ describe('@put / @get 变量', () => {
   })
 
   it('值为规则串且子规则命中多值 → 变量存 \n 拼接', async () => {
-    const { evaluate } = await import('../../src/engine/evaluate.js')
+    const { evaluate } = await import('@dsh-novel/engine/evaluate.js')
     const ctx: EvalContext = { vars: {}, html: '<i>a</i><i>b</i>' }
     const res = await evaluate('@put:{t:"i@text"}@get:t', ctx, 'detail')
     expect(res).toEqual({ kind: 'value', text: 'a\nb' })
   })
 
   it('值为 js 形态 → 同步子环路不支持，如实抛（不静默取空）', async () => {
-    const { evaluate } = await import('../../src/engine/evaluate.js')
-    await expect(evaluate('@put:{t:"<js>1+1</js>"}@get:t', { vars: {} }, 'detail'))
-      .rejects.toThrow(/js 段/)
+    const { evaluate } = await import('@dsh-novel/engine/evaluate.js')
+    await expect(evaluate('@put:{t:"<js>1+1</js>"}@get:t', { vars: {} }, 'detail')).rejects.toThrow(/js 段/)
   })
 
   it('get 未 put → Miss（detail 提到键名）', () => {
@@ -121,10 +120,10 @@ describe('@put / @get 变量', () => {
     // 键访问分支接管，静默变成条目里的 pic 字段，用户写的字面量拿不到。
     const quoted: EvalContext = { vars: {}, html: JSON.stringify({ pic: '不该被取到' }) }
     evalPut('{img:"pic"}', quoted, L, 'search')
-    expect(must(quoted.vars, 'vars').img).toBe('pic')                       // 字面量原样落盘
+    expect(must(quoted.vars, 'vars').img).toBe('pic') // 字面量原样落盘
     const bare: EvalContext = { vars: {}, html: JSON.stringify({ pic: '键访问值' }) }
     evalPut('{img:pic}', bare, L, 'search')
-    expect(must(bare.vars, 'vars').img).toBe('键访问值')                      // 裸值仍走键访问，两种值不折叠
+    expect(must(bare.vars, 'vars').img).toBe('键访问值') // 裸值仍走键访问，两种值不折叠
   })
 
   it('值引号未闭合 → UnsupportedRuleError', () => {
@@ -183,13 +182,17 @@ describe('变量读链的 source 层兜底（每级空串继续下找）', () =>
   })
 })
 
-describe("内建伪变量（bookName / title 两个特例）", () => {
-  it("bookName → book.name；title → chapter.title（宿主在场才生效）", () => {
-    const ctx = { vars: { bookName: '本层的假值' }, book: { name: '剑来' }, chapter: { title: '第 3 章' } } as EvalContext
+describe('内建伪变量（bookName / title 两个特例）', () => {
+  it('bookName → book.name；title → chapter.title（宿主在场才生效）', () => {
+    const ctx = {
+      vars: { bookName: '本层的假值' },
+      book: { name: '剑来' },
+      chapter: { title: '第 3 章' },
+    } as EvalContext
     expect(getRuleVar(ctx, 'bookName')).toBe('剑来')
     expect(getRuleVar(ctx, 'title')).toBe('第 3 章')
   })
-  it("宿主缺席 → 不猜，落回读链", () => {
+  it('宿主缺席 → 不猜，落回读链', () => {
     const ctx = { vars: { bookName: '兜底值' } } as EvalContext
     expect(getRuleVar(ctx, 'bookName')).toBe('兜底值')
     expect(getRuleVar(ctx, 'title')).toBeUndefined()
