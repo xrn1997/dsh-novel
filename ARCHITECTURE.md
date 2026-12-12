@@ -94,8 +94,8 @@ packages/plugin/src/index.ts  组合根：配置解析 → 部件装配 → 三�
 | 契约 / 路由 / body                    | `packages/shared/src/wire.ts` 与 `wire-` 模块                                                      |
 | 面板与交互                            | `packages/client/src/<特性>/`；界面状态与层级见 `README.md`「界面」                                |
 | 打包 / 宿主兼容 / 发布                | `packages/plugin/package.json`、`.../tsdown.config.ts`、`.../cordis.patch.yml`；流程见 `AGENTS.md` |
-| 裁决与被否方案                        | `docs/adr/`（现行 15 篇）；历史裁决在 `docs/archive/adr/INDEX.md`                                  |
+| 裁决与被否方案                        | `docs/adr/`（全量索引；ADR 记决策当时，锚点不回改）                                                |
 
 ## 8. 文档
 
-四份：`README.md`（用户）、`ARCHITECTURE.md`（本文，开发者）、`AGENTS.md`（AI 协作与门禁）、`CHANGELOG.md`（发布历史）。`docs/DETAIL*.md` 与 `docs/preview*.svg` 是宿主插件详情页的插图资产，不是文档。ADR 只记不可逆、影响全局的决策（`docs/adr/`，现行 15 篇上限）。
+四份：`README.md`（用户）、`ARCHITECTURE.md`（本文，开发者）、`AGENTS.md`（AI 协作与门禁）、`CHANGELOG.md`（发布历史）。`docs/DETAIL*.md` 与 `docs/preview*.svg` 是宿主插件详情页的插图资产，不是文档。ADR 只记难逆、影响全局、当初真有过替代方案的决策（`docs/adr/` 全量索引，篇数不设上限；旧篇锚点按决策当时的布局，不回改）。

@@ -115,18 +115,16 @@ function repoWebUrl(repository: PackageFacts['repository']): string {
     .replace(/\/+$/, '')
 }
 
-/** 读取 ADR 篇号 → 相对仓根路径；现行篇优先，`docs/archive/adr/` 兜底。 */
+/** 读取 ADR 篇号 → 相对仓根路径；ADR 全量住 `docs/adr/`。 */
 function adrFileMap(root: string): Map<string, string> {
   const map = new Map<string, string>()
-  for (const dir of ['docs/archive/adr', 'docs/adr']) {
-    try {
-      for (const name of readdirSync(join(root, dir))) {
-        const number = /^(\d{4})-.+\.md$/.exec(name)?.[1]
-        if (number !== undefined) map.set(number, `${dir}/${name}`)
-      }
-    } catch {
-      // 目录缺席：另一处仍可读。
+  try {
+    for (const name of readdirSync(join(root, 'docs/adr'))) {
+      const number = /^(\d{4})-.+\.md$/.exec(name)?.[1]
+      if (number !== undefined) map.set(number, `docs/adr/${name}`)
     }
+  } catch {
+    // 目录缺席：没有可补的链接。
   }
   return map
 }

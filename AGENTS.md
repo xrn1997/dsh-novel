@@ -18,7 +18,7 @@ DeepSeek Harness（DSH）的「小说」插件：导入 legado 书源 → 聚合
 | 系统分成哪几块、核心数据怎么流、改动先看哪 | `ARCHITECTURE.md`                                                 |
 | 怎么构建、怎么验、怎么提交、有哪些环境坑   | 本文                                                              |
 | 每个版本改了什么、升级注意                 | `CHANGELOG.md`                                                    |
-| 当初为什么这么定、否掉了什么               | `docs/adr/`（现行 15 篇；历史裁决在 `docs/archive/adr/INDEX.md`） |
+| 当初为什么这么定、否掉了什么               | `docs/adr/`（全量索引；ADR 记决策当时，正文与锚点不回改）         |
 
 **一条事实只住一个家**：代码与测试是最终真相；文档与代码冲突时改文档。写第二份之前先搜一遍仓内引用。
 
@@ -85,7 +85,7 @@ pnpm test:e2e      # 需 DSH_BROWSER_GATE=1；e2e/ 真浏览器用户流程，�
 ## 文档与格式
 
 - **只有四份文档**：`README.md`（用户）、`ARCHITECTURE.md`（开发者，≤200 行，只画模块关系与数据流）、`AGENTS.md`（本文）、`CHANGELOG.md`。`docs/DETAIL*.md` 与 `docs/preview*.svg` 是宿主插件详情页的插图资产（`locale/*.json` 的 `meta.detail` 点名，`package.json#files` 精确列出），不是文档。
-- **ADR 准入门槛**：只记不可逆、影响全局架构的决策，现行总数 ≤15；历史裁决在 `docs/archive/adr/INDEX.md`，不再参与任何门禁。别为按钮位置、局部交互、bug 修复或文案新建 ADR。
+- **ADR 准入门槛**：只记难逆、影响全局架构、当初真有过替代方案的决策；篇数不设上限，按主题进 `docs/adr/README.md`，每篇恰好一行。别为按钮位置、局部交互、bug 修复或文案新建 ADR。ADR 是决策当时的记录，正文与锚点都不随重构回改——现行结构与路径以 `ARCHITECTURE.md` 为准。
 - **文档一致性靠评审**：改路径、符号或 ADR 编号时同批搜一遍引用；原 `docs-liveness` / `context-terms` / `doc-anchors` / `copy-guard` 元测试已退役，不要加回来。
 - **排版**：新代码交给 `pnpm format`（biome）；ESLint 不管排版。
 

@@ -128,7 +128,7 @@ describe('release-notes：Release 正文从 CHANGELOG 与 package.json 投影', 
     expect(notes).toContain('与行内代码 `参见 ADR-0049`')
   })
 
-  it('归档 ADR 的引用补成可点链接（docs/archive/adr 兜底）', () => {
+  it('ADR 只认 docs/adr：归档目录不再是兜底', () => {
     const root = fixture({
       'package.json': JSON.stringify(BASE_PKG),
       'CHANGELOG.md': SAMPLE_CHANGELOG,
@@ -136,9 +136,8 @@ describe('release-notes：Release 正文从 CHANGELOG 与 package.json 投影', 
     })
     const { status, notes } = generate(root)
     expect(status).toBe(0)
-    expect(notes).toContain(
-      '[ADR-0049](https://github.com/acme/demo/blob/main/docs/archive/adr/0049-release-artifact-channel.md)',
-    )
+    expect(notes).toContain('ADR-0049')
+    expect(notes).not.toContain('docs/archive/adr')
   })
 
   it('兼容 CRLF + BOM、预发布版本号与方括号连字符标题并输出纯 LF', () => {
