@@ -1,9 +1,6 @@
 # 模式切换的段落锚在 ReaderSession 的 prefs 同步栈里采
 
 Status: accepted
-Superseded-by: ADR-0127（决定1 收窄：`paragraphAt` 不再按旧模式收 `paged`，三种阅读方式读同一枚探针）
-Superseded-by: ADR-0127（决定2 收窄：取消「旧模式不是 moyu 才采」，切出摸鱼也带段锚）
-Superseded-by: ADR-0127（决定4 的「Moyu 期间不消费、保留进入 Moyu 前的那一枚锚」改为：进出摸鱼都按探针采段）
 
 滚动 ⇄ 翻页 / 摸鱼切换时，位置锚必须在旧 DOM 卸载前的同步 prefs 栈里采；此前会话与视图各订一次 prefs，视图还要把锚作为一次性 prop 加 consume 回调交给 `BookStage`。决定：会话在唯一订阅里同时采排版点与模式锚，视图只取。
 

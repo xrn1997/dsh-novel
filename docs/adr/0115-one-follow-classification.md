@@ -1,7 +1,6 @@
 # 三种阅读模式的自然推进只留一份 classification
 
 Status: accepted
-Superseded-by: ADR-0128（决定3 收窄：摸鱼的让位状态从 `moyuFollowYieldedRef` 挪进 `follow-controller`，三种阅读方式共用同一枚状态机）
 
 滚动、翻页、摸鱼各自判「播放推进算不算自然推进」，同一段播放位置关系有三份写法；摸鱼甚至没有判据，用户从文件树跳章会被下一次播放拍拉回正在念的章。决定：`follow-controller` 输出唯一 classification，三种模式只保留各自的 actuation。
 

@@ -1,7 +1,6 @@
 # 摸鱼舞台的 Esc 层源派生与窄 props
 
 Status: accepted
-Superseded-by: ADR-0169（决定5「只收 Esc 与 props，不改舞台其余结构」收窄为：正文叶 / 文件坞叶 / 菜单叶也搬出，状态与 Esc 装配仍留舞台）
 
 `MoyuStage` 在 Esc 处理处手拼 `escLayerOf({ menuOpen: menu || ctx || composer, detailOpen: trajSelected && tab==='trajectory', previewOpen: dockOpen && tab!=='files', … })`，同一组判据在 `uiRef` 里还维护一份派生镜像；props 又要求整个 `ReaderSession` / `ReaderScene`，测试只能用 `as unknown as` 绕过。决定：层源只写一次、派生一次；props 只收舞台真正调用的动词。
 
@@ -18,6 +17,7 @@ Superseded-by: ADR-0169（决定5「只收 Esc 与 props，不改舞台其余结
 - Esc 层序与双击停止的语义不变（`ADR-0110` / `ADR-0115`）；只换派生的住址。
 - 不拆 `MoyuStage` 的正文/文件坞/工作区草稿；完整拆分仍留给后续。
 - `uiRef` 仍是运行现场 ref（Space / 方向键读 `streaming` / `sceneState`），不是新的状态源。
+- 收窄 `ADR-0107` 的决定 5：Esc 层序由舞台经 `useDialogContract` 只认领一层，层内菜单 / 搜索 / 弹层各自挂局部 `keydown`（原为 `claimKeyLayer` 统一认领）。
 
 ## 被否方案
 

@@ -1,10 +1,6 @@
 # 规则前端三层：词法 → 语法（无损 CST）→ 语义（IR），lowering 收口成 Plan
 
 Status: accepted
-Superseded-by: ADR-0147（决定 4 的「缺省 = legacy」读法收窄为未设环境变量时）
-Superseded-by: ADR-0147（边界「不接前端档位的环境变量」同样收窄）
-Superseded-by: ADR-0159（决定 4 的四档与回退通道收窄为删旧后的 `git revert`）
-Superseded-by: ADR-0159（决定 6 的内部缓存键随删旧取消，缓存只剩共享键）
 
 规则文本此前由手写扫描器一次成型、模式启发式散在几处各持一份判据、解析期失败只有段号；现在把规则前端固定为一条单向流水线——词法 → 语法（产无损 CST）→ 语义（产镜像 IR v1）→ lowering（收口成 Plan），三层表示是 CST / IR / Plan，现状 `ParsedRule` 仍是唯一 Plan 与对外 API，新旧前端以四档开关逐步切流。
 

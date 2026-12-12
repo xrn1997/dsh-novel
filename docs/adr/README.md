@@ -4,6 +4,8 @@
 
 ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬走，正文与锚点都不回改（见 [`ADR-FORMAT.md`](./ADR-FORMAT.md)）；现行路径以 `ARCHITECTURE.md`、`AGENTS.md` 与代码为准。
 
+2026-12 迁移：旧篇里逐条标过的局部收窄，收窄结论已并进对应的取代篇，旧篇回到 `Status: accepted`（只有全部决定都不再成立的 `0125` 整篇标取代）；索引状态列因此只反映整篇取代。
+
 索引负责三件事：每篇的编号、状态与一句话职责（编号表），按改动面从哪读起（导读），以及入口链接。why 正文与被否方案在篇目里，不在这里重复；写作、编号与取代规则见 [`ADR-FORMAT.md`](./ADR-FORMAT.md)。
 
 ## 改什么，先读哪几篇
@@ -16,7 +18,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | 抓取 / 出站 / 书源能力 | [`0015`](./0015-one-door-for-request-and-outbound.md)（请求与出站各一个门口）、[`0170`](./0170-egress-gateway-and-header-scope.md)（出站按调用方分策略）、[`0171`](./0171-source-capability-table.md)（能力表）、[`0172`](./0172-cookie-transport-vs-script-face.md)（Cookie 分口） |
 | 书源导入 / 规则字段 / 存量收敛 | [`0010`](./0010-intake-dedup-by-address.md)（同址去重）、[`0011`](./0011-registry-edit-flush-only.md)（注册表只 edit/flush）、[`0044`](./0044-rule-field-table.md)（规则字段表） |
 | 搜索 / 书架 / 阅读 | [`0018`](./0018-server-side-jobs-and-progress.md)（在途工作归服务端）、[`0033`](./0033-search-book-view.md)（按书归并）、[`0122`](./0122-aggregate-search-runner.md)（SearchRunner）、[`0127`](./0127-one-reading-position.md)（阅读位置单出口） |
-| 听书 / 选角 / 导出 | [`0104`](./0104-tts-defaults-source-chain.md)（起播参数来源链）、[`0125`](./0125-moyu-tts-controls-in-mode-row.md)（听书控制器收进模式行）、[`0129`](./0129-moyu-dock-reader-readouts.md)（状态坞真读数） |
+| 听书 / 选角 / 导出 | [`0104`](./0104-tts-defaults-source-chain.md)（起播参数来源链）、[`0129`](./0129-moyu-dock-reader-readouts.md)（听书控制器收进状态坞）、[`0132`](./0132-tts-rule-first-casting-and-optional-director.md)（选角规则为先） |
 | 契约 / 路由 / body | [`0009`](./0009-wire-single-owner.md)（wire 单点）、[`0051`](./0051-dispatch-derived-matching.md)（路由表派生）、[`0175`](./0175-wire-split-values-routes.md)（wire 拆两段） |
 | 浏览器半 / 面板 / 状态 | [`0023`](./0023-client-disposable-projection.md)（可丢弃投影）、[`0114`](./0114-feature-first-directories.md)（feature-first 目录） |
 | 宿主 / 打包 / 发布 | [`0020`](./0020-host-contract-boundaries.md)（前缀 / peer / 类型镜像）、[`0021`](./0021-platform-modules-intersection.md)（平台模块交集）、[`0049`](./0049-release-artifact-channel.md)（Release tarball）、[`0109`](./0109-host-contract-types-borrowed.md)（type-only 借） |
@@ -150,7 +152,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0122`](./0122-aggregate-search-runner.md) | 生效中 | 聚合搜索的编排为什么收进 `SearchRunner` |
 | [`0123`](./0123-reading-service-assembly-bags.md) | 生效中 | `ReadingService` 总装为什么用共享调参袋与部件袋 |
 | [`0124`](./0124-moyu-esc-layer-source.md) | 生效中 | 摸鱼舞台的 Esc 层源为什么派生一次，props 为什么收窄成动词（决定5 已由 `0169` 收窄） |
-| [`0125`](./0125-moyu-tts-controls-in-mode-row.md) | 生效中 | 摸鱼台听书控制器为什么收进模式行：当前句与可拖段滑杆为什么退场（决定1/2/3/4/5/6 已由 `0129` 收窄） |
+| [`0125`](./0125-moyu-tts-controls-in-mode-row.md) | 被 0129 取代 | 摸鱼台听书控制器为什么收进模式行：当前句与可拖段滑杆为什么退场 |
 | [`0126`](./0126-visual-scale-mirrors-host.md) | 生效中 | 全站视觉标度为什么按宿主 `--dsw-*` 取档：圆角 / 阴影 / 滚动条 / 焦点环为什么不再各写一套 |
 | [`0127`](./0127-one-reading-position.md) | 生效中 | 阅读位置为什么只有一个出口：三种阅读方式为什么只各写量法，消费者为什么不认模式 |
 | [`0128`](./0128-follow-yield-single-home.md) | 生效中 | 跟读让位为什么只留一个状态机：三种阅读方式为什么只调 takeOver / resume，落位为什么各按载体 |

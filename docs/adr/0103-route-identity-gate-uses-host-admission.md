@@ -1,7 +1,6 @@
 # `/novel-api` 的身份门用宿主准入面判 owner，来源判据仍归同源 fence
 
 Status: accepted
-Superseded-by: ADR-0164（决定4 的「按用时重查 `ctx.get('connection')`」收窄为经注入了 `connection` / `connection.authentication` 的子作用域取句柄，裸读降为后备）
 
 宿主给路由的身份面在两条宿主线上形状不同：新线把 `auth` 与 handler Peer 做进路由声明，本仓编译所依的宿主线两样都没有。决定：**身份判据不挂在路由声明上，改用两条线都有的 `ctx.connection.admit` 判凭据身份；来源判据继续住同源 fence**。
 
