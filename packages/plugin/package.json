@@ -79,7 +79,7 @@
     "prepack": "node ../../scripts/sync-package-docs.ts && npm run build"
   },
   "optionalDependencies": {
-    "playwright-core": "1.65.2"
+    "playwright-core": "1.66.0"
   },
   "dependencies": {
     "iconv-lite": "^0.7.3"
