@@ -13,7 +13,17 @@ export default defineConfig({
         test: {
           name: 'node',
           include: ['tests/**/*.test.{ts,tsx}'],
-          exclude: [...configDefaults.exclude, 'tests/client/**', 'tests/replay/**', 'tests/packaging-build.test.ts'],
+          exclude: [
+            ...configDefaults.exclude,
+            'tests/client/**',
+            'tests/replay/**',
+            'tests/bench/**',
+            'tests/packaging-build.test.ts',
+          ],
+          benchmark: {
+            include: ['tests/bench/**/*.bench.ts'],
+            exclude: [...configDefaults.exclude, 'tests/bench/client-*.bench.{ts,tsx}'],
+          },
           environment: 'node',
           // `tests/browser/**` 从 client 半的 `styles.tsx` 取 `NOVEL_CSS`（`.css?inline` 字符串）；
           // 不开这一档，CSS 模块会被当空模块，真浏览器几何门读到零样式后全线假红。
@@ -25,6 +35,9 @@ export default defineConfig({
         test: {
           name: 'client',
           include: ['tests/client/**/*.test.{ts,tsx}'],
+          benchmark: {
+            include: ['tests/bench/client-*.bench.{ts,tsx}'],
+          },
           environment: 'jsdom',
           setupFiles,
           // 样式以 `.css?inline` 字符串进包；不开这一档 Vitest 会把 CSS 模块当空模块，

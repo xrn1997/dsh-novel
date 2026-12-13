@@ -320,6 +320,6 @@ function stripBom(text: string): string {
 
 /** 错误码读数（`code` 不在场就说不在场，不猜）：探针的 broken 标注与状态落盘失败的标注共用这一份。 */
 function errCode(e: unknown): string {
-  const raw = e instanceof Error ? (e as unknown as { code?: unknown }).code : undefined
+  const raw = e instanceof Error && 'code' in e ? e.code : undefined
   return typeof raw === 'string' ? raw : 'Error'
 }

@@ -78,7 +78,8 @@ export class SourceIntake {
       // 无可用者：新条替换 preferred（新导出的规则通常更新），顺带清掉其余同键条目（历史脏数据收敛到一条）
       const rest = existing.filter((s) => s.id !== preferred.id).map((s) => s.id)
       const src = await this.registry.edit((tx) => {
-        const replaced = tx.replace(preferred.id, result)
+        const replaced =
+          this.registry.get(preferred.id) !== undefined ? tx.replace(preferred.id, result) : tx.add(result)
         if (rest.length > 0) tx.removeAll(rest)
         return replaced
       })

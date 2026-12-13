@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it, vi } from 'vitest'
 import { ttsAudioUrl } from '@dsh-novel/shared/wire.js'
 import { AudioGraphOutput, AudioGraphPlayer, replacePendingTail } from '../../../packages/client/src/tts/audio-graph.js'
@@ -221,6 +222,21 @@ describe('AudioGraphOutput：无缝排期', () => {
 })
 
 describe('AudioGraphOutput：播放中改倍率重排', () => {
+  it('连续调速按每段实际倍率累计播放位置，并据此重排下一片', async () => {
+    const { graph, context } = graphOf(new FakeClock())
+    context.durationOf = () => 10
+    await graph.scheduleFragment(schedule({ key: 'k1', fragmentIndex: 0, playbackRate: 2 }))
+    await graph.scheduleFragment(schedule({ key: 'k2', fragmentIndex: 1 }))
+    context.currentTime = 11
+    graph.setPlaybackRate(0.5)
+    expect(context.sources.at(-1)?.starts[0]?.when).toBeCloseTo(19)
+    context.currentTime = 13
+    graph.setPlaybackRate(1.5)
+    expect(context.sources.at(-1)?.starts[0]?.when).toBeCloseTo(15)
+    context.currentTime = 14
+    expect(graph.pause()).toEqual({ fragmentIndex: 0, offsetSec: 7 })
+  })
+
   it('调慢：未起播片按当前片的新结束时刻重建，不与变长的当前片叠音', async () => {
     const clock = new FakeClock()
     const { graph, context } = graphOf(clock)
@@ -606,6 +622,20 @@ describe('AudioGraphPlayer：合成请求的身份是计划数组下标', () => 
 })
 
 describe('AudioGraphPlayer：排期按片序串行（后完成的解码不许抢前一片的时间轴）', () => {
+  it('长片排期抛错后释放缓冲额度，后续片仍会请求合成', async () => {
+    const h = playerOf(new FakeClock())
+    vi.spyOn(h.context, 'createBufferSource').mockImplementationOnce(() => {
+      throw new Error('无法创建音频节点')
+    })
+    h.start([{ ...plannedFragment(0), text: '长'.repeat(10000) }, plannedFragment(1), plannedFragment(2)])
+    await tick()
+    h.resolveReceipt(0, 'k0')
+    await tick()
+    expect(h.events).toContain('error:0')
+    expect(h.synthCalls.map((call) => call.index)).toEqual([0, 1, 2])
+    h.player.stop()
+  })
+
   it('两片并发解码、先片 2 后片 1 完成：起播顺序仍是片 1 → 片 2', async () => {
     const clock = new FakeClock()
     const gate: { release: (() => void) | null } = { release: null }
@@ -818,5 +848,39 @@ describe('AudioGraph 回归：倍率防平方 / suspended 恢复 / stop 清解�
     h.context.decodeAudioData = async () => ({ duration: 1 })
     h.player.resume()
     await vi.waitFor(() => expect(h.events).toContain('active:0:0'))
+  })
+})
+
+describe('音频时间轴的分段积分', () => {
+  it('多次调速后排期不重叠，暂停和续播使用相同的媒体位置', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.tuple(fc.integer({ min: 1, max: 8 }), fc.integer({ min: 1, max: 12 })), {
+          minLength: 2,
+          maxLength: 12,
+        }),
+        async (changes) => {
+          const { graph, context } = graphOf(new FakeClock())
+          context.durationOf = () => 100
+          await graph.scheduleFragment(schedule({ key: 'k1', fragmentIndex: 0 }))
+          await graph.scheduleFragment(schedule({ key: 'k2', fragmentIndex: 1 }))
+          let position = 0
+          let rate = 1
+          for (const [step, next] of changes) {
+            context.currentTime += step / 8
+            position += (step / 8) * rate
+            rate = next / 4
+            graph.setPlaybackRate(rate)
+            expect(context.sources.at(-1)?.starts[0]?.when).toBeCloseTo(context.currentTime + (100 - position) / rate)
+          }
+          expect(graph.pause()?.offsetSec).toBeCloseTo(position)
+          context.currentTime += 2
+          await graph.resume()
+          expect(context.sources.at(-1)?.starts[0]?.offset).toBeCloseTo(position)
+          graph.dispose()
+        },
+      ),
+      { seed: 20261213, numRuns: 40 },
+    )
   })
 })

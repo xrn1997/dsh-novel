@@ -161,14 +161,35 @@ export class CookieJar {
     return headerOf(this.matched(url, true))
   }
 
-  /** 脚本写 cookie：作用域外拒绝、不许覆写已存在的 HttpOnly（会话固定防线），其余按同一张 jar 落。 */
+  /** 脚本写 cookie：作用域外拒绝、不许覆写已存在的 HttpOnly（含父/子路径遮蔽），其余按同一张 jar 落。 */
   scriptSetCookie(url: string, raw: string, scope: string): void {
     if (!sameSiteForCookies(url, scope)) throw new Error(`Cookie 作用域外：${url}（源作用域 ${scope}）`)
+    let parsed: URL
+    try {
+      parsed = new URL(url)
+    } catch {
+      return
+    }
+    const host = parsed.hostname.toLowerCase()
+    const path = parsed.pathname === '' ? '/' : parsed.pathname
+    const now = Date.now()
     const pairs = cookiePairsOf(raw)
     for (const pair of pairs) {
       const name = pair.slice(0, pair.indexOf('=')).trim()
-      const existing = this.matched(url, false).filter((e) => e.name === name && e.httpOnly)
-      if (existing.length > 0) throw new Error(`不允许覆盖 HttpOnly cookie：${name}`)
+      for (const [key, entry] of this.store) {
+        if (entry.expires !== null && entry.expires <= now) {
+          this.store.delete(key)
+          continue
+        }
+        if (
+          entry.httpOnly &&
+          entry.name === name &&
+          hostMatches(host, entry) &&
+          (pathMatches(path, entry.path) || pathMatches(entry.path, path))
+        ) {
+          throw new Error(`不允许覆盖 HttpOnly cookie：${name}`)
+        }
+      }
     }
     if (pairs.length > 0) this.absorb(url, pairs)
   }

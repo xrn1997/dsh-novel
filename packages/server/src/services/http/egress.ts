@@ -100,18 +100,23 @@ function classifyV4([a, b, c, d]: number[]): AddressClass {
 function classifyV6(bytes: number[]): AddressClass {
   const [b0, b1] = bytes
   if (b0 === undefined || b1 === undefined) return 'reserved'
-  // ::ffff:0:0/96：内层 32 位按 IPv4 判（`::ffff:127.0.0.1` 与 `::ffff:7f00:1` 同一条路）
+  // ::ffff:0:0/96（IPv4-mapped）：内层 32 位按 IPv4 判（`::ffff:127.0.0.1` 与 `::ffff:7f00:1` 同一条路）
   if (bytes.slice(0, 10).every((x) => x === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
     return classifyV4(bytes.slice(12))
   }
   if (bytes.every((x) => x === 0)) return 'reserved' // ::
   if (bytes.slice(0, 15).every((x) => x === 0) && bytes[15] === 1) return 'loopback' // ::1
+  // ::/96（废弃 IPv4-compatible IPv6，如 ::127.0.0.1 / ::10.0.0.1）按内层 IPv4 判
+  if (bytes.slice(0, 12).every((x) => x === 0)) return classifyV4(bytes.slice(12))
+  if (b0 === 0x01 && b1 === 0x00 && bytes.slice(2, 8).every((x) => x === 0)) return 'reserved' // 0100::/64 (Discard-Only)
   if ((b0 & 0xfe) === 0xfc) return 'private' // fc00::/7
   if (b0 === 0xfe && (b1 & 0xc0) === 0x80) return 'link-local' // fe80::/10
+  if (b0 === 0xfe && (b1 & 0xc0) === 0xc0) return 'reserved' // fec0::/10 (deprecated site-local)
   if (b0 === 0xff) return 'reserved' // ff00::/8
+  if (b0 === 0x20 && b1 === 0x01 && bytes[2] === 0x00 && bytes[3] === 0x00) return 'reserved' // 2001:0::/32 (Teredo)
   if (b0 === 0x20 && b1 === 0x01 && bytes[2] === 0x0d && bytes[3] === 0xb8) return 'reserved' // 2001:db8::/32
   if (b0 === 0x20 && b1 === 0x02) return 'reserved' // 2002::/16 (6to4)
-  if (b0 === 0x00 && b1 === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b) return 'reserved' // 64:ff9b::/96
+  if (b0 === 0x00 && b1 === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b) return 'reserved' // 64:ff9b::/96 & 64:ff9b:1::/48
   return 'public'
 }
 
@@ -240,7 +245,14 @@ export function createGuardedLookup(policy: Extract<EgressPolicy, { mode: 'sourc
   return (hostname, options, callback) => {
     void (async () => {
       try {
-        const addrs = isIP(hostname) !== 0 ? [hostname] : await resolveHost(hostname, policy)
+        const rawAddrs = isIP(hostname) !== 0 ? [hostname] : await resolveHost(hostname, policy)
+        const wantFamily = options.family === 4 || options.family === 6 ? options.family : 0
+        const addrs = wantFamily === 0 ? rawAddrs : rawAddrs.filter((addr) => isIP(addr) === wantFamily)
+        if (addrs.length === 0) {
+          const notFound = new Error(`DNS 未返回匹配 IPv${wantFamily} 的地址：${hostname}`) as NodeJS.ErrnoException
+          notFound.code = 'ENOTFOUND'
+          throw notFound
+        }
         if (policy.allowPrivate !== true) {
           const blocked = firstNonPublicAddress(addrs)
           if (blocked !== undefined) {

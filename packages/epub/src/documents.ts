@@ -188,7 +188,7 @@ export interface XhtmlConvertOptions {
 export interface SvgOnlyPage {
   readonly element: Element
   /**
-   * 被这棵树顶替掉的容器（body → svg 路径上）各自承载的锚点 ID，外层在前。为什么要带出去：包着 SVG 的
+   * 被这棵树顶替掉的 body 全子树里，各容器承载的锚点 ID，外层在前。为什么要带出去：包着 SVG 的
    * `div` 是普通容器，它们的锚点已铸成 ID；整页被一张图顶替后这些容器不在树上了，不带出去就会绑到**树上
    * 不存在的 ID**。编排层拿这份清单在那张图上逐层包容器，身份这才有着落。
    */
@@ -345,7 +345,7 @@ export function convertXhtml(root: Element, opts: XhtmlConvertOptions): Converte
       title,
       readable: true,
       findings: warnings.entries(),
-      svgOnly: { element: svgOnly, carriedAnchors: droppedAnchorIds(body, svgOnly, ctx) },
+      svgOnly: { element: svgOnly, carriedAnchors: droppedAnchorIds(body, ctx) },
     }
   }
   warnStrippedInlineSvg(ctx)
@@ -398,28 +398,21 @@ function soleInlineSvg(body: Element): Element | null {
 }
 
 /**
- * body → 目标元素这条路径上各容器承载的锚点 ID（外层在前）。与 `soleInlineSvg` 同一处起点与同一条遍历：
- * 整页 SVG 被一张图顶替后，路径上那些容器不在树上了，它们的锚点必须有新落点。`ctx.anchors` 里查不到的
+ * body 全子树里各容器承载的锚点 ID（外层在前）。与 `soleInlineSvg` 同一处起点：整页 SVG 被一张图顶替后，
+ * 整棵 body 都会被替换，不只路径上的容器；这些锚点必须有新落点。`ctx.anchors` 里查不到的
  * 名字（例如 svg 自己的 id——扫描期进了 `strippedAnchors`）不算。
  */
-function droppedAnchorIds(body: Element, target: Element, ctx: Ctx): string[] {
-  const path: Element[] = []
-  const walk = (el: Element): boolean => {
-    if (el === target) return true
+function droppedAnchorIds(body: Element, ctx: Ctx): string[] {
+  const ids: string[] = []
+  const walk = (el: Element): void => {
     for (const child of el.children) {
       if (!isElement(child)) continue
-      path.push(child)
-      if (walk(child)) return true
-      path.pop()
+      const id = mappedAnchorIdOf(child, ctx)
+      if (id !== null && !ids.includes(id)) ids.push(id)
+      walk(child)
     }
-    return false
   }
-  if (!walk(body)) return []
-  const ids: string[] = []
-  for (const el of path) {
-    const id = mappedAnchorIdOf(el, ctx)
-    if (id !== null && !ids.includes(id)) ids.push(id)
-  }
+  walk(body)
   return ids
 }
 

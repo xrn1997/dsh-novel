@@ -93,4 +93,45 @@ describe('任务轮询驱动 useJobPolling（deps seam 驱动，结果进 jobSur
     })
     expect(fetchJobStatus).toHaveBeenCalledTimes(4) // 卸载后零新增
   })
+
+  it('空闲退避：前 4 拍 1s，之后翻倍，封顶 30s', async () => {
+    vi.useFakeTimers()
+    const fetchJobStatus = vi.fn(async () => null)
+    render(<Harness deps={{ fetchJobStatus }} />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3100)
+    })
+    expect(fetchJobStatus).toHaveBeenCalledTimes(4) // 挂载 + 1s/2s/3s
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000) // 5s/9s/17s/33s
+    })
+    expect(fetchJobStatus).toHaveBeenCalledTimes(8)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000) // 63s：已在 30s 上限
+    })
+    expect(fetchJobStatus).toHaveBeenCalledTimes(9)
+  })
+
+  it('页面隐藏时降到 30s；恢复可见立即重拉', async () => {
+    vi.useFakeTimers()
+    const desc = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+    try {
+      const fetchJobStatus = vi.fn(async () => null)
+      render(<Harness deps={{ fetchJobStatus }} />)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000)
+      })
+      expect(fetchJobStatus).toHaveBeenCalledTimes(1) // 隐藏后不再按 1s 空转
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expect(fetchJobStatus).toHaveBeenCalledTimes(2)
+    } finally {
+      if (desc === undefined) Reflect.deleteProperty(document, 'visibilityState')
+      else Object.defineProperty(document, 'visibilityState', desc)
+    }
+  })
 })

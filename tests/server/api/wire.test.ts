@@ -161,21 +161,33 @@ describe('fenceDenialOf：apiAllowHosts 逃生口', () => {
 })
 
 describe('readJsonBody', () => {
+  it.each(['null', '[]', 'true', '42', '"x"'])('拒绝非对象 %s', async (text) => {
+    const s = new PassThrough()
+    const p = readJsonBody(s as unknown as IncomingMessage)
+    s.end(text)
+    await expect(p).rejects.toMatchObject({ status: 400, code: 'BadRequest' })
+  })
+  it('空白请求仍按无 body 处理', async () => {
+    const s = new PassThrough()
+    const p = readJsonBody(s as unknown as IncomingMessage)
+    s.end('  ')
+    expect(await p).toBeNull()
+  })
   it('合法 JSON 解析', async () => {
     const s = new PassThrough()
-    const p = readJsonBody(s as unknown as IncomingMessage, null)
+    const p = readJsonBody(s as unknown as IncomingMessage)
     s.end('{"a":1}')
     expect(await p).toEqual({ a: 1 })
   })
   it('非法 JSON → ApiError 400', async () => {
     const s = new PassThrough()
-    const p = readJsonBody(s as unknown as IncomingMessage, null)
+    const p = readJsonBody(s as unknown as IncomingMessage)
     s.end('{bad')
     await expect(p).rejects.toMatchObject({ name: 'ApiError', status: 400, code: 'BadRequest' })
   })
   it('超 1MiB → ApiError 413', async () => {
     const s = new PassThrough()
-    const p = readJsonBody(s as unknown as IncomingMessage, null)
+    const p = readJsonBody(s as unknown as IncomingMessage)
     s.write('x'.repeat(1024 * 1024 + 1))
     await expect(p).rejects.toMatchObject({ status: 413, code: 'PayloadTooLarge' })
   })

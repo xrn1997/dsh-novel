@@ -239,14 +239,14 @@ export function NovelConfigPageView({
   })()
   const modelNote: ReactNode = (() => {
     if (providerText === '') return t('config.model.providerFirst')
-    if (catalog.status !== 'ready' || catalog.catalog === null) return null
+    if (catalog.status !== 'ready') return null
     if (modelsOf(catalog.catalog, providerText).length === 0) return t('config.model.providerEmpty')
     if (modelText !== '' && !modelKnown(catalog.catalog, providerText, modelText)) return t('config.model.staleModel')
     return null
   })()
   const selectOf = (name: FieldName): ConfigRowSelect | undefined => {
     if (name === 'ttsDirectorProvider') {
-      const unavailable = catalog.status === 'ready' && catalog.catalog !== null && !catalog.catalog.available
+      const unavailable = catalog.status === 'ready' && !catalog.catalog.available
       return {
         options: providerChoices(catalog.catalog, providerText),
         placeholder: t('config.model.providerPlaceholder'),

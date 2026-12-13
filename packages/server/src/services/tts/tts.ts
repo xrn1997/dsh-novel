@@ -105,6 +105,10 @@ type SpeechReadout =
  */
 export const TTS_AUDIO_MAX_BYTES = 8 * 1024 * 1024
 
+/** HTTP TTS 出站的总时限：引擎排队 + 合成可能远慢于源抓取的 15s 缺省；上限仍由 `maxBytes`
+ *  与播放层的取消 signal 兜住，这里只把「长尾合成」从误杀里救出来。 */
+export const TTS_FETCH_TIMEOUT_MS = 120_000
+
 export interface TtsServiceDeps {
   /** 段音频缓存：实例由装配处注入（数据根与容量上限是组合根的事实，与 `PageCache` 同一处装配）。 */
   cache: TtsAudioCache
@@ -167,17 +171,17 @@ const DEGRADED_REASON_LOG_MAX = 240
  */
 function isDegradableSynthesisError(e: unknown): boolean {
   if (!(e instanceof TtsSynthesisError)) return false
-  if (e.code === 'TTS_ENGINE_MISSING' || e.code === 'TTS_ENGINE_UNAVAILABLE') return false
+  if (e.code === 'TTS_ENGINE_MISSING' || e.code === 'TTS_ENGINE_UNAVAILABLE' || e.code === 'TTS_BAD_RESPONSE') {
+    return false
+  }
   const msg = e.message.toLowerCase()
   if (/(^|\D)(401|403|429)(\D|$)/.test(msg)) return false
   // 5xx 是整源不可用，不是「这一片的参数被拒」；上游文案里带 voice / invalid 之类词也不许据此重试。
   if (/(^|\D)5\d\d(\D|$)/.test(msg)) return false
   if (/鉴权|额度|余额|quota|unauthenticated|unauthorized|forbidden|rate limit/.test(msg)) return false
-  // `TTS_BAD_RESPONSE` 本身不降级（0 字节 / 非音频是响应坏了，不是参数被拒）；
-  // 上游错误页原文里点名参数 / 音色 / 指令时才算这一类。
   return (
     /(^|\D)(400|422)(\D|$)/.test(msg) ||
-    /voice|instruction|音色|指令|参数|unsupported|不支持|invalid|not support/.test(msg)
+    /voice|instruction|speaker|model|音色|指令|参数|external-option-unsupported|不支持|not support/.test(msg)
   )
 }
 
@@ -253,12 +257,7 @@ export class TtsService {
         fellBackToNarrator: true,
         ...(fallbackVoice === undefined ? {} : { usedVoice: fallbackVoice }),
       }
-      // 黄标是这份字节的属性：写进缓存侧车，重听命中也能把「这是降级产物」带回来
-      try {
-        await this.deps.cache.markDegraded(receipt.key, degraded)
-      } catch (e) {
-        log.warn(`降级黄标写入缓存侧车失败（本次回执仍带黄标）：${receipt.key}`, e)
-      }
+      // 不把分片降级黄标写入共享缓存侧车，避免直调同一旁白参数时污染原本成功的缓存槽位。
       return { ...receipt, degraded }
     }
   }
@@ -267,7 +266,8 @@ export class TtsService {
   private async synthesizeOnce(p: SynthesisRequest, signal: AbortSignal | undefined): Promise<SynthesisReceipt> {
     if (signal !== undefined && signal.aborted) throw abortReasonOf(signal)
     const target = this.targetOf(p.engineId)
-    const plan = target.kind === 'cordis' ? this.planCordis(p) : await this.planHttp(target.engine, p)
+    const plan = target.kind === 'cordis' ? this.planCordis(p) : await this.planHttp(target.engine, p, signal)
+    if (signal !== undefined && signal.aborted) throw abortReasonOf(signal)
     const key = ttsCacheKey({ engineId: p.engineId, request: plan.identity, text: p.text })
     // 命中只读侧车（`appliedRate` 是这份字节的事实）：打不开流，也不拿「引擎此刻能做什么」重算。
     const cached = await this.deps.cache.meta(key)
@@ -316,9 +316,9 @@ export class TtsService {
       if (released) return
       released = true
       job.waiters -= 1
-      if (job.waiters === 0) {
+      if (job.waiters === 0 && abortReason !== undefined) {
+        job.ctrl.abort(abortReason)
         if (this.inFlight.get(key) === job) this.inFlight.delete(key)
-        if (abortReason !== undefined) job.ctrl.abort(abortReason)
       }
     }
     if (signal === undefined) {
@@ -500,12 +500,14 @@ export class TtsService {
   }
 
   /** HTTP 支的计划：请求求值一次，键材料（求值后的 method/url/body）与 produce 在同一处产出——命中时只读键材料，不再求值。 */
-  private async planHttp(engine: HttpTtsEngine, p: SynthesisRequest): Promise<TtsSynthesisPlan> {
+  private async planHttp(engine: HttpTtsEngine, p: SynthesisRequest, signal?: AbortSignal): Promise<TtsSynthesisPlan> {
+    if (signal !== undefined && signal.aborted) throw abortReasonOf(signal)
     const plan = await planTtsRequest(
       engine,
       { text: p.text, rate: p.rate, ...(p.voice === undefined ? {} : { voice: p.voice }) },
       { fetcher: this.deps.fetcher, jsTimeoutMs: readValue(this.deps.jsTimeoutMs) },
     )
+    if (signal !== undefined && signal.aborted) throw abortReasonOf(signal)
     // 语速归谁：规则里写了 `speakSpeed` 就是引擎自己念的，这份字节记作「引擎应用了请求的那一档」；没写就是原速，
     // 记 1 并把整段倍率交给播放端——否则滑杆就是个假控件。
     const appliedRate = ruleCarriesSpeechRate(engine) ? p.rate : 1
@@ -547,6 +549,7 @@ export class TtsService {
         ...fetchInitOf(plan),
         egress: TRUSTED_EGRESS,
         maxBytes: TTS_AUDIO_MAX_BYTES,
+        timeoutMs: TTS_FETCH_TIMEOUT_MS,
         ...(signal === undefined ? {} : { signal }),
       })
     } catch (e) {

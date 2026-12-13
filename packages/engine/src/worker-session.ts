@@ -89,11 +89,17 @@ function hostCall(name, argsJson) {
     Atomics.wait(respFlag, 0, 0, 1000)
   }
   const len = new DataView(respSab).getInt32(0, true)
+  if (len < 0 || len + 4 > respView.length) {
+    Atomics.store(respFlag, 0, 0)
+    throw new Error('宿主响应帧长度越界（' + len + '）')
+  }
   const json = td.decode(respView.subarray(4, 4 + len))
   Atomics.store(respFlag, 0, 0)
-  const parsed = JSON.parse(json)
-  if (parsed !== null && typeof parsed === 'object' && parsed.__error) throw new Error(String(parsed.__error))
-  return json
+  const env = JSON.parse(json)
+  if (env === null || typeof env !== 'object' || env.ok !== true) {
+    throw new Error(env && env.error ? String(env.error) : '宿主调用失败')
+  }
+  return env.raw
 }
 function postFail(id, e) {
   parentPort.postMessage({
@@ -158,6 +164,7 @@ let nextJobId = 1
 export class RuntimeWorker {
   private worker: Worker | null = null
   private pending: Pending | null = null
+  private activeJobId: number | null = null
   private currentCall: HostCall | null = null
   private dead: Error | null = null
   private disposed = false
@@ -219,10 +226,12 @@ export class RuntimeWorker {
         this.fail(new RuntimeTimeoutError(`js worker 超时（${job.timeout}ms）`))
       }, job.timeout + ASYNC_GRACE_MS)
       timer.unref()
+      const jobId = nextJobId++
+      this.activeJobId = jobId
       this.pending = { resolve, reject, timer }
       worker.postMessage({
         type: 'run',
-        id: nextJobId++,
+        id: jobId,
         ...job,
         rpcDeadlineMs: job.timeout + ASYNC_GRACE_MS + WORKER_RPC_MARGIN_MS,
       })
@@ -277,9 +286,10 @@ export class RuntimeWorker {
       return
     }
     const pending = this.pending
-    if (pending === null) return
+    if (pending === null || m.id !== this.activeJobId) return
     clearTimeout(pending.timer)
     this.pending = null
+    this.activeJobId = null
     // 本轮已结算：不再让 worker 帧持有这次求值的宿主调用闭包（大页面正文随闭包一起滞留）
     this.currentCall = null
     pending.resolve({
@@ -315,18 +325,20 @@ export class RuntimeWorker {
     let out: string
     try {
       const len = reqView.getInt32(0, true)
+      if (len < 0 || len + 4 > reqBytes.length) throw new Error(`js worker 请求帧长度越界（${len}）`)
       const [name, argsJson] = JSON.parse(this.decoder.decode(reqBytes.subarray(4, 4 + len))) as [string, string]
       const call = this.currentCall
       if (call === null) throw new Error('js worker 宿主调用没有服务方')
       const r = await call(name, argsJson)
-      out = typeof r === 'string' ? r : JSON.stringify(r)
+      const raw = typeof r === 'string' ? r : JSON.stringify(r)
+      out = JSON.stringify({ ok: true, raw })
     } catch (e) {
       // 畸形帧也必须回包：否则对端在 Atomics.wait 里挂到死线。
-      out = JSON.stringify({ __error: e instanceof Error ? e.message : String(e) })
+      out = JSON.stringify({ ok: false, error: e instanceof Error ? e.message : String(e) })
     }
     let payload = this.encoder.encode(out)
     if (payload.length + 4 > respSab.byteLength) {
-      payload = this.encoder.encode(JSON.stringify({ __error: `宿主响应超限（${payload.length} 字节）` }))
+      payload = this.encoder.encode(JSON.stringify({ ok: false, error: `宿主响应超限（${payload.length} 字节）` }))
     }
     respView.setInt32(0, payload.length, true)
     respBytes.set(payload, 4)
@@ -340,6 +352,7 @@ export class RuntimeWorker {
     if (pending !== null) {
       clearTimeout(pending.timer)
       this.pending = null
+      this.activeJobId = null
       this.currentCall = null
       pending.reject(error)
     }

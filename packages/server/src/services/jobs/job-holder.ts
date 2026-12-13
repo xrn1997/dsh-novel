@@ -1,3 +1,5 @@
+import { assertNever } from '@dsh-novel/shared/assert-never.js'
+import type { JobProgress } from '@dsh-novel/shared/wire.js'
 import { DEFAULT_JOB_OUTPUT_BYTES, JobTail } from './job-tail.js'
 import type { JobTailRead } from './job-tail.js'
 
@@ -151,5 +153,19 @@ export class ChangeSignal {
   notify(): void {
     // 快照成数组：回调里再 subscribe/unsubscribe 不该让本轮漏发给别人
     for (const listener of [...this.listeners]) listener()
+  }
+}
+
+/** 发现页的局部失败可以和 done 共存。 */
+export function snapshotProgress({ phase, finishedAt, error }: JobTerminalState): JobProgress {
+  switch (phase) {
+    case 'running':
+      return { phase }
+    case 'done':
+    case 'failed':
+      if (finishedAt === undefined) throw new Error('Missing job completion time')
+      return { phase, finishedAt, ...(error === undefined ? {} : { error }) }
+    default:
+      return assertNever(phase)
   }
 }

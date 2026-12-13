@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nextChapterIndex, nextLoadTarget } from '../../../packages/client/src/reader/reader-load.js'
+import { nextChapterIndex, nextLoadTarget, prunableChapters } from '../../../packages/client/src/reader/reader-load.js'
 
 describe('nextChapterIndex（前向窗口：视口章之后第一个未载章）', () => {
   it('目录未就绪（空表）→ -1', () => {
@@ -56,5 +56,26 @@ describe('nextLoadTarget（哨兵进预取区才加载，判据不看高度差�
   })
   it('已滚过哨兵（top 为负）→ 仍然加载（用户跳过头了，把正文跟上）', () => {
     expect(nextLoadTarget(-2000, 500, { chapters, loading: null, from: 0 })).toBe(1)
+  })
+})
+
+describe('prunableChapters（保留窗口 + 可视保护）', () => {
+  const mounted = new Set(Array.from({ length: 14 }, (_, i) => i)) // 0..13
+
+  it('前向超出 KEEP_AHEAD 且不可视 → 裁掉', () => {
+    expect(prunableChapters(mounted, 20, 0, { behind: 6, ahead: 12 }, () => false)).toEqual([13])
+  })
+
+  it('前向超出上界但正被视口覆盖 → 不裁（极短章 + 高视口）', () => {
+    expect(prunableChapters(mounted, 20, 0, { behind: 6, ahead: 12 }, (i) => i === 13)).toEqual([])
+  })
+
+  it('下界之外一律裁：可视保护只作用于前向上界（跳章后旧视口锚点会谎报可视）', () => {
+    expect(prunableChapters(mounted, 20, 10, { behind: 2, ahead: 12 }, () => false)).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+    expect(prunableChapters(mounted, 20, 10, { behind: 2, ahead: 12 }, (i) => i === 5)).toContain(5)
+  })
+
+  it('视口章本身未载 → 不裁（没有可裁的窗口）', () => {
+    expect(prunableChapters(mounted, 20, 15, { behind: 6, ahead: 12 }, () => false)).toEqual([])
   })
 })

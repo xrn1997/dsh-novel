@@ -183,6 +183,7 @@ const jsonTextOf = (v: unknown): string | undefined => JSON.stringify(v)
 export class WebViewRuntime {
   private browser: Browser | null = null
   private launching: Promise<Browser> | null = null
+  private disposed = false
   private readonly opts: WebViewRuntimeOptions
 
   constructor(opts: WebViewRuntimeOptions = {}) {
@@ -190,7 +191,13 @@ export class WebViewRuntime {
   }
 
   private async launch(): Promise<Browser> {
-    if (this.browser !== null) return this.browser
+    if (this.disposed) throw new FetchError('WebViewRuntime 已释放', { url: '' })
+    if (this.browser !== null) {
+      const connected =
+        !('isConnected' in this.browser) || typeof this.browser.isConnected !== 'function' || this.browser.isConnected()
+      if (connected) return this.browser
+      this.browser = null
+    }
     if (this.launching !== null) return this.launching
     this.launching = (async () => {
       // 按需加载：playwright-core 只在「书源真要用浏览器」这条路上才需要。顶层 import 会让
@@ -212,12 +219,18 @@ export class WebViewRuntime {
       const errors: string[] = []
       for (const channel of ['msedge', 'chrome']) {
         try {
-          this.browser = await chromium.launch({
+          const browser = await chromium.launch({
             channel,
             headless: true,
             args: ['--disable-dev-shm-usage', '--no-first-run'],
           })
-          return this.browser
+          if (typeof browser.once === 'function') {
+            browser.once('disconnected', () => {
+              if (this.browser === browser) this.browser = null
+            })
+          }
+          this.browser = browser
+          return browser
         } catch (e) {
           errors.push(`${channel}: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`)
         }
@@ -232,6 +245,7 @@ export class WebViewRuntime {
   }
 
   async fetch(url: string, opts: WebViewOptions = {}): Promise<WebViewPage> {
+    if (this.disposed) throw new FetchError(`WebViewRuntime 已释放：${url}`, { url })
     const egress: EgressPolicy = opts.egress ?? { mode: 'source' }
     const inlineHtml = opts.html !== undefined && opts.html !== '' ? opts.html : undefined
     const hasUrl = url.trim() !== ''
@@ -268,22 +282,26 @@ export class WebViewRuntime {
       if (Object.keys(extraHeaders).length > 0 || isPost) {
         const scoped = Object.fromEntries(Object.entries(extraHeaders).map(([k, v]) => [k.toLowerCase(), v]))
         await context.route('**/*', async (route) => {
-          const req = route.request()
-          const requestUrl = req.url()
-          const scopedHeaders = sameSiteForHeaders(requestUrl, url) ? { ...req.headers(), ...scoped } : undefined
-          if (isPost && !sentPost && req.isNavigationRequest()) {
-            sentPost = true
-            await route.continue({
-              method: 'POST',
-              postData: opts.body ?? '',
-              ...(scopedHeaders === undefined ? {} : { headers: scopedHeaders }),
-            })
-            return
-          }
-          if (scopedHeaders !== undefined) {
-            await route.continue({ headers: scopedHeaders })
-          } else {
-            await route.continue()
+          try {
+            const req = route.request()
+            const requestUrl = req.url()
+            const scopedHeaders = sameSiteForHeaders(requestUrl, url) ? { ...req.headers(), ...scoped } : undefined
+            if (isPost && !sentPost && req.isNavigationRequest()) {
+              sentPost = true
+              await route.continue({
+                method: 'POST',
+                postData: opts.body ?? '',
+                ...(scopedHeaders === undefined ? {} : { headers: scopedHeaders }),
+              })
+              return
+            }
+            if (scopedHeaders !== undefined) {
+              await route.continue({ headers: scopedHeaders })
+            } else {
+              await route.continue()
+            }
+          } catch {
+            // context 已关闭或导航已中止，避免路由回调产出未捕获 rejection
           }
         })
       }
@@ -371,6 +389,7 @@ export class WebViewRuntime {
   }
 
   async dispose(): Promise<void> {
+    this.disposed = true
     // 启动在途时先等它落地，否则 dispose 拿到的 browser 还是 null，启动完成后浏览器进程成孤儿
     await this.launching?.catch(() => undefined)
     const browser = this.browser

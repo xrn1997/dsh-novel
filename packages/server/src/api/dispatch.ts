@@ -9,7 +9,7 @@ import { formatByteLimit } from '../services/cache/size.js'
 import { readValue, type ValueSource } from '../services/sources/value-source.js'
 import { ApiError, fenceAllowlist, fenceDenialOf, readCappedBody, readJsonBody, writeError, writeOk } from './wire.js'
 import type { FenceDenial } from './wire.js'
-import { BODY, isTtsMode, NOVEL_API_PREFIX, PARAMS } from '@dsh-novel/shared/wire.js'
+import { isTtsMode, NOVEL_API_PREFIX, PARAMS } from '@dsh-novel/shared/wire.js'
 import { readBodies } from '@dsh-novel/shared/body-readers.js'
 import { BodyShapeError } from '@dsh-novel/shared/wire.js'
 import type {
@@ -83,21 +83,30 @@ function openJobStream<Job>(
   frame: () => JobEnvelope<Job> & { done: boolean },
 ): void {
   res.writeHead(200, SSE_HEADERS)
+  let closed = false
+  const isClosed = (): boolean => closed
   let off: (() => void) | null = null
+  const cleanup = (): void => {
+    if (isClosed()) return
+    closed = true
+    off?.()
+    res.off('close', cleanup)
+  }
   const pump = (): void => {
-    if (res.writableEnded || res.destroyed) return
+    if (isClosed() || res.writableEnded || res.destroyed) return
     const f = frame()
     res.write(`data: ${JSON.stringify({ job: f.job } satisfies JobEnvelope<Job>)}\n\n`)
-    // `?.` 承重：`subscribe(pump)` 可能在返回退订函数前同步调一次 pump，那时 `off` 还没赋值。
     if (f.done) {
-      off?.()
+      cleanup()
       res.end()
     }
   }
   off = subscribe(pump)
-  res.on('close', () => {
+  if (isClosed()) {
     off()
-  }) // 关页/断连即退订：不给死连接攒帧，也不让监听器长驻持有者
+    return
+  }
+  res.on('close', cleanup) // 关页/断连即退订：不给死连接攒帧，也不让监听器长驻持有者
   pump() // 首帧（可能是 `{job:null}`：还没提交过，流继续等）
 }
 
@@ -172,7 +181,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   },
   sourcesImport: async ({ req, res, service }) => {
     // 全本多源导出是大包：读体上限必须显式放宽，缺省值会把最大的包拒在门外
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null, 32 * 1024 * 1024)
+    const body = await readJsonBody(req, 32 * 1024 * 1024)
     writeOk(res, service.startImportJob(readBodies.import(body).files))
   },
   sourcesJobStatus: ({ res, service }) => {
@@ -180,25 +189,25 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     writeOk(res, { job: service.jobStatus() } satisfies JobEnvelope<JobState>)
   },
   sourcesBatchProbe: async ({ req, res, service }) => {
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     writeOk(res, service.startBatchProbeJob(readBodies.ids(body)))
   },
   sourcesBatchEnabled: async ({ req, res, service }) => {
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     const { ids, enabled } = readBodies.batchEnabled(body)
     // 未知 id 静默跳过、重复 id 幂等；一次 edit 一次合并落盘——配方知识归门面动词
     const updated = await service.setEnabledMany(ids, enabled)
     writeOk(res, { updated } satisfies BatchUpdated)
   },
   sourcesBatchAiSearch: async ({ req, res, service }) => {
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     const { ids, aiSearch } = readBodies.batchAiSearch(body)
     const updated = await service.setAiSearchMany(ids, aiSearch)
     writeOk(res, { updated } satisfies BatchUpdated)
   },
   sourcesBatchDelete: async ({ req, res, service }) => {
     // 批量删除：门面动词（一次 edit 合并落盘），替代逐删逐写的 N 次全量重写
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     const removed = await service.removeSources(readBodies.ids(body))
     writeOk(res, { removed } satisfies BatchRemoved)
   },
@@ -215,7 +224,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   },
   searchJob: async ({ req, res, service }) => {
     // 提交即由 Node 半跑完并持有整轮结果——浏览器半只负责看，切界面不再作废在途搜索
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     const { keyword, sourceIds } = readBodies.searchJob(body)
     writeOk(res, service.startSearchJob(keyword, sourceIds === undefined ? undefined : { sourceIds }))
   },
@@ -228,13 +237,21 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     // 推送不 replay、显式 query 才是真相（since 语义与兜底由 dispatch-reading 测试钉住），客户端合并代码只有一份。
     const raw = Number(url.searchParams.get(PARAMS.since) ?? '0')
     let cursor = Number.isInteger(raw) && raw > 0 ? raw : 0
+    let seenId: string | null = null
     // 游标只在这一面推进：它是 `frame` 闭包私有状态，机械不认识。
     openJobStream<SearchJobSnapshot>(
       res,
       (notify) => service.subscribeSearchJob(notify),
       () => {
-        const job = service.searchJobSnapshot(cursor)
-        if (job !== null) cursor = job.next
+        let job = service.searchJobSnapshot(cursor)
+        if (job !== null && seenId !== null && job.id !== seenId) {
+          cursor = 0
+          job = service.searchJobSnapshot(0)
+        }
+        if (job !== null) {
+          seenId = job.id
+          cursor = job.next
+        }
         return { job, done: job !== null && job.phase !== 'running' }
       },
     )
@@ -254,7 +271,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   exploreList: async ({ req, res, service }) => {
     // 分类轮次复用搜索的「提交 + 快照 + SSE」读面。浏览轴是「先点名一个源、逛它自己的分类」（`ADR-0028`）：
     // 缺 body 字段 = 400，源不存在由门面判据抛错。
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     const { sourceId, kind } = readBodies.exploreList(body)
     writeOk(res, service.startExploreJob(sourceId, kind))
   },
@@ -313,7 +330,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   },
   shelfBatchDelete: async ({ req, res, service }) => {
     // 书架批量删除：一趟删一批；本地书副本 invariant 归门面 `removeBooks`，路由只做 body 校验与信封。
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     writeOk(res, await service.removeBooks(readBodies.keys(body)))
   },
   // ── 章节范围导出（流式，from/to 缺席 = 全本）──────────────────────────
@@ -333,11 +350,24 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     const to = parseEdge(PARAMS.to)
     const delayMs = opts.exportDelayMs === undefined ? DEFAULT_EXPORT_DELAY_MS : readValue(opts.exportDelayMs)
     const ctrl = new AbortController()
-    res.on('close', () => ctrl.abort()) // 浏览器关页/取消 → 停止后续章节
+    const onClose = (): void => ctrl.abort()
+    res.on('close', onClose) // 浏览器关页/取消 → 停止后续章节
     // 区间判据与「目录为空」归门面 `exportRange`；本层只翻 outcome 并做传输机械（toc 失败也在写头前抛，走 502 信封）。
-    const out = await service.exportRange(sourceId, bookUrl, from, to, { title, delayMs, signal: ctrl.signal })
-    if (out.kind === 'empty-toc') throw new ApiError('目录为空，无内容可导出', 422, 'EmptyToc')
-    if (out.kind === 'bad-range') throw new ApiError(`导出范围非法：from(${out.from}) > to(${out.to})`, 422, 'BadRange')
+    let out: Awaited<ReturnType<ReadingService['exportRange']>>
+    try {
+      out = await service.exportRange(sourceId, bookUrl, from, to, { title, delayMs, signal: ctrl.signal })
+    } catch (e) {
+      res.off('close', onClose)
+      throw e
+    }
+    if (out.kind === 'empty-toc') {
+      res.off('close', onClose)
+      throw new ApiError('目录为空，无内容可导出', 422, 'EmptyToc')
+    }
+    if (out.kind === 'bad-range') {
+      res.off('close', onClose)
+      throw new ApiError(`导出范围非法：from(${out.from}) > to(${out.to})`, 422, 'BadRange')
+    }
     const { plan } = out
     res.writeHead(200, {
       'content-type': 'text/plain; charset=utf-8',
@@ -347,23 +377,39 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     })
     try {
       for await (const chunk of plan.stream) {
-        if (res.writableEnded) break
+        if (res.writableEnded || res.destroyed || ctrl.signal.aborted) break
         if (!res.write(chunk)) {
-          // 背压：等 drain 前先查死连接——destroyed 的响应不会再发 'drain'，挂等会吞掉断连取消
-          if (res.destroyed) break
-          await new Promise<void>((r) => res.once('drain', r))
+          // 背压：等 drain 时同步监听 close / error，避免对端断连时 drain 永不触发导致流挂死
+          const resGone = (): boolean => res.destroyed || res.writableEnded
+          if (resGone()) break
+          await new Promise<void>((r) => {
+            const done = (): void => {
+              res.off('drain', done)
+              res.off('close', done)
+              res.off('error', done)
+              r()
+            }
+            res.once('drain', done)
+            res.once('close', done)
+            res.once('error', done)
+            if (resGone()) done()
+          })
         }
       }
     } catch (e) {
       // 200 头已发：不能再走 writeError（二次 writeHead → ERR_HTTP_HEADERS_SENT），就地补中断标记
       if (!res.headersSent) throw e
       try {
-        if (!res.writableEnded) res.write(`\n[导出中断：${e instanceof Error ? e.message : String(e)}]\n`)
+        if (!res.writableEnded && !res.destroyed) {
+          res.write(`\n[导出中断：${e instanceof Error ? e.message : String(e)}]\n`)
+        }
       } catch {
         /* socket 已死，放弃补写 */
       }
+    } finally {
+      res.off('close', onClose)
     }
-    if (!res.writableEnded) res.end()
+    if (!res.writableEnded && !res.destroyed) res.end()
   },
   // ── 本地书（TXT / EPUB）面 ────────────────────────────────────────────
   local: async ({ res, service, url }) => {
@@ -434,16 +480,16 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   },
   ttsCastPut: async ({ req, res, service }) => {
     // 写口：旁白音色 / 模式 / 单条音色锁；写完回最新视图（graphRevision 已递增）。
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     writeOk(res, await service.ttsSaveCast(readBodies.ttsCastPut(body)))
   },
   ttsCastConstraint: async ({ req, res, service }) => {
     // 纠错账：add / remove 各一条；写后整本计划失效（下一次 /tts/plan 重放约束）。
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     writeOk(res, await service.ttsSaveCastConstraint(readBodies.ttsCastConstraint(body)))
   },
   ttsCastOrganize: async ({ req, res, service }) => {
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     const p = readBodies.ttsCastOrganize(body)
     const result = await withDisconnectAbort(res, (signal) => service.ttsOrganizeCast(p, { signal }))
     if (result === undefined) return
@@ -451,7 +497,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   },
   ttsSynthesize: async ({ req, res, service }) => {
     // 段合成：回执带缓存键（字节另走 ttsAudio）；失败经 classify 落 400/502/503，不泄漏堆栈
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     const p = readBodies.ttsSynthesize(body)
     // 断连即取消（跳段/停止/关页都不该让上游念完计费）；监听挂上后立刻补查已断连——读 body 期间可能已走（同 `pipeBinary`）。
     const receipt = await withDisconnectAbort(res, (signal) => service.ttsSynthesize(p, { signal }))
@@ -464,7 +510,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   },
   ttsEnginesImport: async ({ req, res, service }) => {
     // 两条来路恰一（形状判据住 readBodies）；URL 支经门面同一个出站 fetcher 拉取
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     const want = readBodies.ttsEnginesImport(body)
     writeOk(res, 'json' in want ? service.ttsEngineImport(want.json) : await service.ttsEngineImportFromUrl(want.url))
   },
@@ -481,7 +527,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   },
   ttsDramaExport: async ({ req, res, service }) => {
     // 整章导出是后台任务：本臂只交启动快照，进度走 ttsDramaExportStatus / 取消走 ttsDramaExportCancel。
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     writeOk(res, await service.ttsDramaExportStart(readBodies.ttsDramaExport(body)))
   },
   ttsDramaExportStatus: ({ res, service }) => {
@@ -517,7 +563,7 @@ const PARAM_HANDLERS: { [K in ParamRouteName]: (ctx: HandlerCtx) => void | Promi
   },
   sourceEnabled: async ({ req, res, service, params }) => {
     // 单源启停：停用 = 不参与聚合搜索，试跑/验证不受影响
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     const enabled = readBodies.enabled(body)
     // 未知 id 由门面抛 SourceNotFoundError，经 classify 投影成 404；路由不自带第二份判据。
     await service.setEnabled(paramOf(params), enabled)
@@ -525,7 +571,7 @@ const PARAM_HANDLERS: { [K in ParamRouteName]: (ctx: HandlerCtx) => void | Promi
   },
   sourceAiSearch: async ({ req, res, service, params }) => {
     // 单源 AI 搜索标记：只影响 AI 工具面的参与集（界面搜索仍看启停）
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     const aiSearch = readBodies.aiSearch(body)
     await service.setAiSearch(paramOf(params), aiSearch)
     writeOk(res, { aiSearch } satisfies AiSearchReceipt)
@@ -535,7 +581,7 @@ const PARAM_HANDLERS: { [K in ParamRouteName]: (ctx: HandlerCtx) => void | Promi
   },
   sourceCapabilities: async ({ req, res, service, params }) => {
     // 授权位只走这一条写口（普通编辑/导入带不动）：body 只收 net/cookie/webview，回执是改完的整表
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     writeOk(res, await service.setCapabilities(paramOf(params), readBodies.sourceCapabilities(body)))
   },
   sourceDelete: async ({ res, service, params }) => {
@@ -552,7 +598,7 @@ const PARAM_HANDLERS: { [K in ParamRouteName]: (ctx: HandlerCtx) => void | Promi
   ttsEnginePut: async ({ req, res, service, params }) => {
     // 引擎 id 含 `:`：构造器编码成段，这里解码（非法百分号 → 400，不归 500）
     const id = decodeSegKey(paramOf(params))
-    const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+    const body = await readJsonBody(req)
     writeOk(res, service.ttsEnginePut(id, readBodies.ttsEnginePut(body)))
   },
   ttsEngineDelete: ({ res, service, params }) => {
@@ -656,53 +702,37 @@ function pipeBinary(
   stream.pipe(res)
 }
 
-/** PUT /shelf/:key：字段集判别住 `readBodies.shelfPut`，形态分派（title 非空才加书、四形态皆无 → 400）是本臂的
- *  传输关注点（`ADR-0036`）。更新动词缺席各自抛 `BookNotOnShelfError`，三个分支共用 `shelfUpdate` 翻成 400；不预检。
- */
+/** 按共享读口判定的动词调用门面，存在性与值域由门面校验。 */
 async function shelfPut(
   service: ReadingService,
   bookKey: string,
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
-  const body = await readJsonBody<Record<string, unknown> | null>(req, null)
-  if (body === null || typeof body !== 'object') throw new ApiError('body 需为 JSON 对象', 400, 'BadRequest')
-  // 读口只交事实；值域门归门面（同时护 HTTP 面与工具面）。四形态按 title → patch → progress → listen 分派。
+  const body = await readJsonBody(req)
+  if (body === null) throw new ApiError('body 需为 JSON 对象', 400, 'BadRequest')
   const fields = readBodies.shelfPut(body)
-  const title = fields.meta.title
-  if (typeof title === 'string' && title !== '') {
-    writeOk(res, service.shelfAdd(bookKey, { ...fields.meta, title }))
-    return
+  switch (fields.kind) {
+    case 'add':
+      return writeOk(res, service.shelfAdd(bookKey, fields.meta))
+    case 'patch':
+      return writeOk(
+        res,
+        shelfUpdate(() => service.shelfPatch(bookKey, fields.patch)),
+      )
+    case 'progress':
+      return writeOk(
+        res,
+        shelfUpdate(() =>
+          service.shelfSaveProgress(bookKey, fields.progress.chapterIndex, fields.progress.offsetRatio),
+        ),
+      )
+    case 'listen':
+      return writeOk(
+        res,
+        shelfUpdate(() => service.shelfSaveListen(bookKey, fields.listen)),
+      )
   }
-  if (fields.patch !== null) {
-    const { patch } = fields
-    writeOk(
-      res,
-      shelfUpdate(() => service.shelfPatch(bookKey, patch)),
-    )
-    return
-  }
-  if (fields.progress !== null) {
-    const { progress } = fields
-    writeOk(
-      res,
-      shelfUpdate(() => service.shelfSaveProgress(bookKey, progress.chapterIndex, progress.offsetRatio)),
-    )
-    return
-  }
-  if (fields.listen !== null) {
-    const { listen } = fields
-    writeOk(
-      res,
-      shelfUpdate(() => service.shelfSaveListen(bookKey, listen)),
-    )
-    return
-  }
-  throw new ApiError(
-    `body 需带 ${PARAMS.title}（加书）/ ${BODY.patch}（打补丁）/ ${BODY.progress}:{${BODY.chapterIndex},${BODY.offsetRatio}}（更新进度）/ ${BODY.listen}:{${BODY.chapterIndex},${BODY.paragraphIndex},${BODY.engineId},${BODY.voice},${BODY.rate},${BODY.volume}}（存听书位置）`,
-    400,
-    'BadRequest',
-  )
 }
 
 /** auth 路由：run-login 交门面 `login` 后只翻 outcome（loginUrl 判别在门内）；loginAction 按按钮名跑动作；
@@ -714,7 +744,7 @@ async function authRoute(
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> {
-  const body = await readJsonBody<Record<string, unknown> | null>(req, null)
+  const body = await readJsonBody(req)
   const want = readBodies.auth(body)
 
   if (want.mode === 'run-login') {

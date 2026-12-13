@@ -1,3 +1,4 @@
+import { WindowedRows } from '../../app/WindowedRows.js'
 import type { ReactNode } from 'react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import {
@@ -441,34 +442,36 @@ export function SourceList({
                 </span>
                 <span className="novel-cell-right">{t('sources.col.enabled')}</span>
               </div>
-              {shown.map((s) => {
-                const granted = capabilityOverrides[s.id]
-                const rowSource = granted === undefined ? s : { ...s, capabilities: granted }
-                return (
-                  <SourceRow
-                    key={s.id}
-                    source={rowSource}
-                    editMode={ui.editMode}
-                    selected={selection.has(s.id)}
-                    probing={probing}
-                    onChanged={onChanged}
-                    onProbe={onProbe}
-                    onToggleEnabled={toggleEnabled}
-                    onToggleAiSearch={toggleAiSearch}
-                    onCapabilitiesSaved={(capabilities) =>
-                      setCapabilityOverrides((prev) => ({ ...prev, [s.id]: capabilities }))
-                    }
-                    onDelete={(src, opener) =>
-                      setPending({
-                        ids: [src.id],
-                        title: t('sources.delete.confirm.named', { name: src.name }),
-                        opener,
-                      })
-                    }
-                    deps={deps}
-                  />
-                )
-              })}
+              <WindowedRows rows={shown} rowHeight={48}>
+                {(s) => {
+                  const granted = capabilityOverrides[s.id]
+                  const rowSource = granted === undefined ? s : { ...s, capabilities: granted }
+                  return (
+                    <SourceRow
+                      key={s.id}
+                      source={rowSource}
+                      editMode={ui.editMode}
+                      selected={selection.has(s.id)}
+                      probing={probing}
+                      onChanged={onChanged}
+                      onProbe={onProbe}
+                      onToggleEnabled={toggleEnabled}
+                      onToggleAiSearch={toggleAiSearch}
+                      onCapabilitiesSaved={(capabilities) =>
+                        setCapabilityOverrides((prev) => ({ ...prev, [s.id]: capabilities }))
+                      }
+                      onDelete={(src, opener) =>
+                        setPending({
+                          ids: [src.id],
+                          title: t('sources.delete.confirm.named', { name: src.name }),
+                          opener,
+                        })
+                      }
+                      deps={deps}
+                    />
+                  )
+                }}
+              </WindowedRows>
             </div>
             {filtered.length > shown.length && (
               <button className="novel-btn" onClick={() => setLimit(limit + PAGE_SIZE)}>

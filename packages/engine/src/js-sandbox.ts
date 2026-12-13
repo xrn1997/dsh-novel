@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { lruInsert, lruTouch } from '@dsh-novel/shared/lru.js'
 import vm from 'node:vm'
 import { DEFAULT_JS_TIMEOUT_MS } from './types.js'
 import type { EngineValue, EvalContext, Facet, SegmentLoc } from './types.js'
@@ -259,6 +261,7 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
     host.resultKind === 'page' && resultJson === '' && /^[\s\uFEFF]*<(?:!doctype|!--|\?xml|[a-zA-Z])/i.test(pageRaw)
   // init 按 syncAjax 参数化：哨兵路线让 worker 重跑时必须拿 syncAjax:true 那一份，复用主线程的 init 会让
   // worker 里的 ajax 包装再抛一次哨兵。
+  const syncAjaxToken = randomUUID()
   const initOf = (syncAjax: boolean): string =>
     JSON.stringify({
       ...scriptInitOf(activeCtx),
@@ -278,6 +281,7 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
       page: host.page ?? 1,
       header: host.header ?? '{}',
       syncAjax,
+      syncAjaxToken,
       // 沙箱挂载清单从协议表派生（见 js-protocol.SANDBOX_MOUNTS）
       mounts: SANDBOX_MOUNTS,
     })
@@ -295,6 +299,7 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
     wrapped,
     jsLib: jsLibCode,
     timeout,
+    ...(activeCtx.jsMemoryMb === undefined ? {} : { memoryMb: activeCtx.jsMemoryMb }),
     scriptForm,
     call: guardedCall,
     logs,
@@ -322,7 +327,7 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
       facet,
     })
   } catch (e) {
-    if (!needsSyncBridge(e)) throw e
+    if (!needsSyncBridge(e, syncAjaxToken)) throw e
     // 别名写法调 ajax（java["ajax"] / 解构 / 动态键）：主线程给不出同步语义，换 worker 重跑；日志已产生的丢弃。
     logs.length = 0
     return evalJsInWorker({
@@ -332,6 +337,7 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
       wrapped,
       jsLib: jsLibCode,
       timeout,
+      ...(activeCtx.jsMemoryMb === undefined ? {} : { memoryMb: activeCtx.jsMemoryMb }),
       scriptForm,
       call: guardedCall,
       logs,
@@ -476,6 +482,7 @@ export function createSourceSession(): SourceSession {
 // 裸 JS 文本，或 `{"名字":"https://…/x.js"}` URL 字典（下载后按 URL 原文缓存）。解析发生在 evalJs 顶部
 // ——SYNC_WORKER_RE 因此能看到下载后的库代码，库含 java.ajax 的源才会被送进 worker。
 const JSLIB_URL_CACHE_MAX = 32
+const JSLIB_URL_MAX_BYTES = 2 * 1024 * 1024
 const jsLibUrlCache = new Map<string, string>()
 
 /** 值是 URL 字典才返回清单；否则 null（裸 JS 文本里 `{` 开头的对象字面量不当字典解析） */
@@ -511,7 +518,7 @@ async function resolveJsLib(
   }
   const parts: string[] = []
   for (const url of urls) {
-    let body = jsLibUrlCache.get(url)
+    let body = lruTouch(jsLibUrlCache, url)
     if (body === undefined) {
       try {
         body = (await ctx.fetch(url)).body
@@ -523,8 +530,9 @@ async function resolveJsLib(
           script: jsLib.slice(0, 200),
         })
       }
-      if (jsLibUrlCache.size >= JSLIB_URL_CACHE_MAX) jsLibUrlCache.delete(jsLibUrlCache.keys().next().value as string)
-      jsLibUrlCache.set(url, body)
+      if (Buffer.byteLength(body, 'utf8') <= JSLIB_URL_MAX_BYTES) {
+        lruInsert(jsLibUrlCache, url, body, JSLIB_URL_CACHE_MAX)
+      }
     }
     parts.push(body)
   }

@@ -257,6 +257,11 @@ describe('fetchPage', () => {
     const f = createFetcher({ fetchImpl: () => new Promise(() => {}), timeoutMs: 20 })
     await expect(f.fetchPage('https://slow.com')).rejects.toBeInstanceOf(FetchError)
   })
+  it('trusted 的响应体读取同样受本次超时约束（慢速体不挂死）', async () => {
+    const body = new ReadableStream({ start() {} }) // 头已到、体永不结束
+    const f = createFetcher({ fetchImpl: async () => new Response(body), timeoutMs: 20 })
+    await expect(f.fetchPage('https://slow.test/body')).rejects.toThrow(/请求超时 20ms/)
+  })
   // Node 的 fetch（undici）不读系统代理：有代理才通的站点直连会被 302/重置
   it('proxyUrl → 出站带 undici dispatcher', async () => {
     let seen: Record<string, unknown> | undefined

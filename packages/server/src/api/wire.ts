@@ -140,19 +140,23 @@ export async function readCappedBody(
   return Buffer.concat(chunks)
 }
 
-/** 空 body → fallback；超限 → 413；非法 JSON → 400。流读与上限归 `readCappedBody`。 */
-export async function readJsonBody<T>(
+/** 空 body → null；超限 → 413；非法 JSON 或非对象 → 400。流读与上限归 `readCappedBody`。 */
+export async function readJsonBody(
   req: IncomingMessage,
-  fallback: T,
   maxBytes = DEFAULT_JSON_BODY_MAX_BYTES,
-): Promise<T> {
+): Promise<Record<string, unknown> | null> {
   const text = (await readCappedBody(req, maxBytes, (max) => `body 超过 ${max} 字节上限`)).toString('utf8').trim()
-  if (text === '') return fallback
+  if (text === '') return null
+  let value: unknown
   try {
-    return JSON.parse(text) as T
+    value = JSON.parse(text)
   } catch (e) {
     throw new ApiError(`body 不是合法 JSON: ${e instanceof Error ? e.message : String(e)}`, 400, 'BadRequest')
   }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new ApiError('body 需为 JSON 对象', 400, 'BadRequest')
+  }
+  return value as Record<string, unknown>
 }
 
 export function writeJson(res: ServerResponse, status: number, body: unknown): void {

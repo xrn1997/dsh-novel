@@ -167,14 +167,14 @@ describe('reading/shelf 面', () => {
     expect(r.status).toBe(400)
     expect((await errorOf(r)).message).toBe('body 需为 JSON 对象')
   })
-  it('title 非空即按加书分派：同场的 patch 不抢（400 来自加书值域门，不是三形态皆无）', async () => {
+  it('同时加书与打补丁 → 400', async () => {
     const r = await fetch(`${base}/novel-api/shelf/${encodeURIComponent('k-title-wins')}`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ title: 'T', patch: { kind: '玄幻' } }),
     })
     expect(r.status).toBe(400)
-    expect((await errorOf(r)).message).toMatch(/加书需带非空 sourceId/)
+    expect((await errorOf(r)).message).toMatch(/混用/)
   })
   it('加书缺/空 sourceId → 400（此前静默兜底成空串，写入 200、读取才炸）', async () => {
     for (const body of [{ title: 'T' }, { title: 'T', sourceId: '' }, { title: 'T', sourceId: 7 }]) {
@@ -239,7 +239,7 @@ describe('reading/shelf 面', () => {
     expect(row.listen).toMatchObject(listen)
     expect(row.progress).toMatchObject({ chapterIndex: 2, offsetRatio: 0.25 })
   })
-  it('shelf PUT 同时带 progress 与 listen：只落 progress，listen 不动（分派次序 progress → listen）', async () => {
+  it('shelf PUT 同时带 progress 与 listen：拒绝且两轨不变', async () => {
     const key = encodeURIComponent(`${BASE}/book/1/both`)
     await fetch(`${base}/novel-api/shelf/${key}`, {
       method: 'PUT',
@@ -259,9 +259,13 @@ describe('reading/shelf 面', () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ progress: { chapterIndex: 7, offsetRatio: 0.5 }, listen: both }),
     })
-    const saved = await valueOf<ShelfBook>(r)
-    expect(saved.progress).toMatchObject({ chapterIndex: 7, offsetRatio: 0.5 })
-    // 四形态的优先级（title 非空 → patch → progress → listen）是传输关注点：同场时后面的形态不落
+    expect(r.status).toBe(400)
+    const shelf = await valueOf<ShelfEntry[]>(await fetch(`${base}/novel-api/shelf`))
+    const saved = must(
+      shelf.find((b) => b.bookKey === `${BASE}/book/1/both`),
+      '两轨书',
+    )
+    expect(saved.progress).toMatchObject({ chapterIndex: 0, offsetRatio: 0 })
     expect(saved.listen).toEqual(listen)
   })
   it('shelf PUT listen 值域/形状：index 负数、rate/volume 越界、可空位类型错 → 400；不在架 → 400', async () => {

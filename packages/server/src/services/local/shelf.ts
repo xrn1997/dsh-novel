@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import path from 'node:path'
 import type { ShelfBook } from '../types.js'
 import { SHELF_META, type ListenState, type ShelfMetaField, type ShelfMetaPatch } from '@dsh-novel/shared/wire.js'
@@ -45,7 +46,36 @@ function applyPatch(book: ShelfBook, patch: BookPatch): void {
  * 那是**逐源行**的身份，算式在 `client/search/search-view-model.ts` 的 `rowId`；两件事混起来会让
  * 「一本书挂多源」的待裁问题看起来已解决。
  */
+const index = z.int().nonnegative()
+const storedShelf = z
+  .array(
+    z
+      .looseObject({
+        sourceId: z.string(),
+        bookKey: z.string().min(1),
+        title: z.string(),
+        addedAt: z.number(),
+        progress: z.object({ chapterIndex: index, offsetRatio: z.number().min(0).max(1), updatedAt: z.number() }),
+        listen: z
+          .object({
+            chapterIndex: index,
+            paragraphIndex: index,
+            engineId: z.string().nullable(),
+            voice: z.string().nullable(),
+            rate: z.number().positive(),
+            volume: z.number().min(0).max(1),
+          })
+          .optional(),
+      })
+      .refine(
+        (row) => Object.entries(SHELF_META).every(([key, type]) => !(key in row) || typeof row[key] === type),
+        '书目字段类型无效',
+      ),
+  )
+  .refine((rows) => new Set(rows.map((row) => row.bookKey)).size === rows.length, '书架键重复')
+
 export class Shelf {
+  private readonly byKey: Map<string, ShelfBook>
   private readonly dir: string
   private books: ShelfBook[]
   private readonly writer: ReturnType<typeof createDebouncedWriter>
@@ -53,13 +83,16 @@ export class Shelf {
   private constructor(dir: string, books: ShelfBook[], writer: ReturnType<typeof createDebouncedWriter>) {
     this.dir = dir
     this.books = books
+    this.byKey = new Map(books.map((book) => [book.bookKey, book]))
     this.writer = writer
   }
 
   /** dir = novel 根；读 shelf.json（不存在 → 空架；存在但解析失败 → readJson 备份后抛
    *  CorruptJsonError，坏字节不许静默折成空架） */
   static async load(dir: string): Promise<Shelf> {
-    const books = await readJson<ShelfBook[]>(path.join(dir, 'shelf.json'), [])
+    const books = await readJson<ShelfBook[]>(path.join(dir, 'shelf.json'), [], (raw) => {
+      storedShelf.parse(raw)
+    })
     return new Shelf(dir, books, createDebouncedWriter())
   }
 
@@ -68,7 +101,7 @@ export class Shelf {
   }
 
   get(bookKey: string): ShelfBook | undefined {
-    return this.books.find((b) => b.bookKey === bookKey)
+    return this.byKey.get(bookKey)
   }
 
   /** 加书；不在架 → 插入；已在架 → patch 语义（null/undefined 键保值——裸 spread 会把显式
@@ -93,6 +126,7 @@ export class Shelf {
       }
       applyPatch(book, input)
       this.books.push(book)
+      this.byKey.set(book.bookKey, book)
       return book
     })
   }
@@ -151,6 +185,7 @@ export class Shelf {
     if (gone.length === 0) return gone
     return this.edit(() => {
       this.books = kept
+      for (const book of gone) this.byKey.delete(book.bookKey)
       return gone
     })
   }

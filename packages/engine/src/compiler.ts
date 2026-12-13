@@ -1,5 +1,5 @@
 import { hasExplicitValueHead, hasListEntryMarker, parseTails } from './grammar.js'
-import { lruInsert, lruTouch } from './lru.js'
+import { lruInsert, lruTouch } from '@dsh-novel/shared/lru.js'
 import { isValueTerminal } from './select.js'
 import { analyze } from './rule/semantic.js'
 import type { Dialect } from './rule/ir.js'

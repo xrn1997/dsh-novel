@@ -102,26 +102,26 @@ export interface TtsBookCastView {
 // ── 整章有声剧导出（后台任务读面）──────────────────────────────────────
 
 /** 一次整章导出的快照：进度、告警、结构化失败码与下载键都在这一份里。`dl` 不另开第二个读口。 */
-export interface TtsDramaExportView {
+export type TtsDramaExportView = (
+  | { phase: 'running'; finishedAt?: never; downloadKey?: never; error?: never; errorCode?: never }
+  | { phase: 'done'; finishedAt: number; downloadKey: string; error?: never; errorCode?: never }
+  | { phase: 'failed'; finishedAt: number; downloadKey?: never; error: string; errorCode: string }
+  | { phase: 'cancelled'; finishedAt: number; downloadKey?: never; error: string; errorCode?: never }
+) & {
   id: string
   bookKey: string
   chapterIndex: number
   engineId: string
-  phase: 'running' | 'done' | 'failed' | 'cancelled'
   done: number
   total: number
   /** 导出告警（单片旁白兜底、MP3 静音省略等）：失败半径 = 那一片，不阻断整章。 */
   warnings: string[]
   /** `phase === 'failed'` 时的可行动原因与稳定错误码（混编 / 格式不一致 / 空章等）。 */
-  error?: string
-  errorCode?: string
   /** 完成后的下载键（= 任务 id）与文件名；失败 / 取消缺席。 */
-  downloadKey?: string
   fileName?: string
   mediaType?: string
   byteLength?: number
   startedAt: number
-  finishedAt?: number
 }
 
 /** `POST /tts/drama-export` 的请求体：整章定位 + 可选旁白音色 / 模式。 */

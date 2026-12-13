@@ -196,7 +196,7 @@ export function fakeCtx(h: FakeHost): unknown {
       h.effects.push(String(label))
       return fn()
     },
-    inject(deps: string[], callback: (child: unknown) => void): unknown {
+    inject(deps: string[], callback: (child: unknown) => void): void {
       h.injected.push(...deps)
       if (deps.includes('remote.settings') && h.remote?.settings === undefined) return
       callback(ctx)

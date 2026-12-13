@@ -408,11 +408,8 @@ describe('ExploreJobs 同轮续页的守卫', () => {
   })
 })
 
-/** 轮次落定（被取消 / 已结束）之后，同一批迟到的组仍会走到持有者手里——协作式取消不撤回在途请求、
- *  代际也没变。两条口径要同时立住：**条目照旧并入**（结果保留是既有语义），**错误泳道不动**
- *  （迟到那一页的成败是页的事实，不许回头改写「这一轮为什么结束」那一句）。 */
 describe('ExploreJobs 终态之后迟到的批次', () => {
-  it('取消后同批迟到的组：页级失败不盖掉取消说明，条目照旧并入', () => {
+  it('取消后同批迟到的组：页级失败不盖掉取消说明，条目不再并入', () => {
     const jobs = new ExploreJobs()
     let late: (g: SearchGroup) => void = () => {}
     jobs.start('s1', '玄幻', (emit) => {
@@ -426,13 +423,10 @@ describe('ExploreJobs 终态之后迟到的批次', () => {
     expect(s.error).toBe('任务已取消：用户停止') // 终态那句说的是这一轮为什么结束
     expect(s.cancelled).toBe(true)
     expect(s.phase).toBe('failed')
-    expect(s.books.map((b) => b.name)).toEqual(['幽灵书']) // 修复不许顺手把累积也停了
+    expect(s.books.map((b) => b.name)).toEqual([])
   })
 
-  // 源名与错误泳道是同一条边界上的东西：它说的是「这一轮是哪个源」，属于**轮次**的结论，
-  // 而不是条目。写在闸外时，终态后迟到的那一批照样能替这一轮报名——与「迟到批次不拥有这一轮的结论」
-  // 自相矛盾，而读面（`ExploreSnapshot.sourceName`）正是界面那行源名的唯一出处。
-  it('终态后迟到的组不改写轮次的源名：条并进来了，名字仍由这一轮自己说', () => {
+  it('终态后迟到的组不改写轮次的源名：条目与源名都冻结', () => {
     const jobs = new ExploreJobs()
     let late: (g: SearchGroup) => void = () => {}
     jobs.start('s1', '玄幻', (emit) => {
@@ -443,7 +437,7 @@ describe('ExploreJobs 终态之后迟到的批次', () => {
     late({ ...group([hit('幽灵书')]), sourceName: '迟到批次的自我报名' })
     const s = must(jobs.snapshot(), '轮次快照')
     expect(s.sourceName).toBe('')
-    expect(s.books.map((b) => b.name)).toEqual(['幽灵书']) // 条目照旧并入
+    expect(s.books.map((b) => b.name)).toEqual([])
   })
 
   it('有过页级失败 → 取消 → 同批迟到的成功组：取消说明不被清成「没有错误」', async () => {
@@ -468,7 +462,7 @@ describe('ExploreJobs 终态之后迟到的批次', () => {
     await tick(5)
     const s = must(jobs.snapshot(), '轮次快照')
     expect(s.error).toBe('任务已取消：用户停止')
-    expect(s.books.map((b) => b.name)).toEqual(['a', 'z'])
+    expect(s.books.map((b) => b.name)).toEqual(['a'])
   })
 })
 

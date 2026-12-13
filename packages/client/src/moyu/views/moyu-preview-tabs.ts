@@ -24,15 +24,16 @@ export function usePreviewTabs(opts: {
   const [previewTabs, setPreviewTabs] = useState<PreviewTab[]>([])
   const [activeDockTab, setActiveDockTab] = useState<string>('files')
 
+  const { setDockOpen, setQuickOpen } = opts
   const openPreviewTab = useCallback(
     (target: PreviewTarget): void => {
-      opts.setDockOpen(true)
+      setDockOpen(true)
       const id = previewTabIdOf(target)
       setPreviewTabs((prev) => (prev.some((tab) => tab.id === id) ? prev : [...prev, { ...target, id }]))
       setActiveDockTab(id)
-      opts.setQuickOpen(false)
+      setQuickOpen(false)
     },
-    [opts],
+    [setDockOpen, setQuickOpen],
   )
 
   const closePreviewTab = useCallback((id: string): void => {

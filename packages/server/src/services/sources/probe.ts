@@ -306,10 +306,16 @@ export async function applyProbeResult(
       return null
     }
     if (prev !== null && entry !== undefined && entry.baseline.importedAt === prev.importedAt) {
-      map.delete(id)
+      entry.active.delete(prev)
+      if (entry.active.size === 0) map.delete(id)
     }
     // 源在探针在途被删：决定照算（setStatus 对未知 id 是 no-op），快照优先于注册表当前值。
-    const d = decideProbe(prev?.status ?? cur?.status ?? 'unverified', prev?.probeReview ?? cur?.probeReview, r)
+    const baseline = prev === null && cur?.status === 'probing' ? entry?.baseline : undefined
+    const d = decideProbe(
+      prev?.status ?? baseline?.status ?? cur?.status ?? 'unverified',
+      prev?.probeReview ?? baseline?.probeReview ?? cur?.probeReview,
+      r,
+    )
     tx.setStatus(id, d.status, d.statusDetail, r.probedAt, d.probeReview)
     return d
   })

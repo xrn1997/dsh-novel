@@ -89,9 +89,11 @@ export function isStoredEntity(value: unknown): value is StoredEntityRecord {
     Array.isArray(entity.aliases) &&
     entity.aliases.every((alias) => typeof alias === 'string') &&
     typeof entity.mentionCount === 'number' &&
-    Number.isFinite(entity.mentionCount) &&
+    Number.isSafeInteger(entity.mentionCount) &&
+    entity.mentionCount >= 0 &&
     typeof entity.dialogueCount === 'number' &&
-    Number.isFinite(entity.dialogueCount) &&
+    Number.isSafeInteger(entity.dialogueCount) &&
+    entity.dialogueCount >= 0 &&
     typeof entity.genderScore === 'number' &&
     Number.isFinite(entity.genderScore)
   )
@@ -103,9 +105,15 @@ export function isConstraint(value: unknown): value is EntityConstraint {
   return (
     typeof constraint.id === 'string' &&
     typeof constraint.kind === 'string' &&
+    ['alias', 'not-same', 'gender', 'age', 'speaker-override', 'exclude-entity'].includes(constraint.kind) &&
+    (constraint.b === undefined || typeof constraint.b === 'string') &&
+    (constraint.value === undefined || typeof constraint.value === 'string') &&
+    (constraint.fragmentId === undefined || typeof constraint.fragmentId === 'string') &&
+    (constraint.chapterIndex === undefined ||
+      (Number.isSafeInteger(constraint.chapterIndex) && constraint.chapterIndex >= 0)) &&
     typeof constraint.a === 'string' &&
     (constraint.source === 'rule' || constraint.source === 'user' || constraint.source === 'director') &&
-    typeof constraint.createdAt === 'number'
+    Number.isFinite(constraint.createdAt)
   )
 }
 

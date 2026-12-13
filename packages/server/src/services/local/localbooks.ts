@@ -25,7 +25,7 @@ import type { EpubImportData } from '@dsh-novel/epub/import.js'
 import { warningListOf } from '@dsh-novel/epub/findings.js'
 import { decodeLocalMeta, isEpubMeta, LOCAL_META_SCHEMA_VERSION } from './local-meta.js'
 import type { LocalEpubMeta, LocalMeta, LocalTextMeta, StoredEpubMetaV2, StoredTextMeta } from './local-meta.js'
-import { lruGet, lruSet } from '../http/lru.js'
+import { lruInsert, lruTouch } from '@dsh-novel/shared/lru.js'
 import { formatByteLimit } from '../cache/size.js'
 import { readJson, writeJsonAtomic, isAtomicTemp, backupPathOf } from '../cache/storage.js'
 import { readValue, type ValueSource } from '../sources/value-source.js'
@@ -351,10 +351,10 @@ export class LocalBooks {
     if (span === undefined) {
       throw new LocalArtifactNotFoundError(`本地书没有第 ${index} 章（共 ${meta.chapters.length} 章）`)
     }
-    let text = lruGet(this.textCache, bookKey)
+    let text = lruTouch(this.textCache, bookKey)
     if (text === undefined) {
       text = decodeLocalText(await fs.readFile(this.fileOf(this.idOf(bookKey), 'txt')), iconv).text
-      lruSet(this.textCache, bookKey, text, MAX_CACHED_BOOKS)
+      lruInsert(this.textCache, bookKey, text, MAX_CACHED_BOOKS)
     }
     // 退化 span（相邻标题行 / 文末孤标题）可能 start > end——夹紧边界，保证只切出 '' 而非负长度
     const start = Math.max(0, Math.min(span.start, text.length))
@@ -374,7 +374,7 @@ export class LocalBooks {
 
   private async metaOf(bookKey: string): Promise<LocalMeta> {
     if (!isLocalBookKey(bookKey)) throw new LocalArtifactNotFoundError(`非法本地书 key: ${bookKey}`)
-    const hit = lruGet(this.metaCache, bookKey)
+    const hit = lruTouch(this.metaCache, bookKey)
     if (hit !== undefined) return hit
     const inflight = this.metaInflight.get(bookKey)
     if (inflight !== undefined) return inflight
@@ -384,7 +384,7 @@ export class LocalBooks {
       if (raw === null) throw new LocalArtifactNotFoundError(`本地书不存在: ${bookKey}`)
       // 唯一的 meta 读口：磁盘形状 → 当前内存形状（版本判别与旧形状归一都在 codec 里）
       const meta = decodeLocalMeta(raw, bookKey)
-      if (this.metaEpoch === epoch) lruSet(this.metaCache, bookKey, meta, MAX_CACHED_BOOKS)
+      if (this.metaEpoch === epoch) lruInsert(this.metaCache, bookKey, meta, MAX_CACHED_BOOKS)
       return meta
     })()
     this.metaInflight.set(bookKey, p)

@@ -173,10 +173,14 @@ export function hasTightSpeechCue(text: string, offset: number, length: number):
   return TIGHT_SPEECH_RE.test(text.slice(offset + length))
 }
 
+const reactionAt = new RegExp(HARD_REACTION_START_RE.source.slice(1), 'uy')
+const actionAt = new RegExp(ACTION_COLON_RE.source.slice(1), 'uy')
+
 export function hasActionColonAfter(text: string, endOffset: number): boolean {
-  const rest = text.slice(endOffset)
-  if (HARD_REACTION_START_RE.test(rest)) return false
-  return ACTION_COLON_RE.test(rest)
+  reactionAt.lastIndex = endOffset
+  if (reactionAt.test(text)) return false
+  actionAt.lastIndex = endOffset
+  return actionAt.test(text)
 }
 
 function hasContinuationConflict(base: string, text: string, endOffset: number): boolean {
@@ -186,6 +190,7 @@ function hasContinuationConflict(base: string, text: string, endOffset: number):
 }
 
 /** 匹配词元对齐的称谓后缀（兼容单 token `长老` 与切开的 `师 | 兄`）。 */
+const titlesByFirst = Map.groupBy(TITLE_SUFFIXES, (title) => title.charAt(0))
 function matchTitleAfter(
   text: string,
   tokens: readonly SegToken[],
@@ -193,7 +198,7 @@ function matchTitleAfter(
 ): { title: string; endTokenIndex: number } | undefined {
   const startTok = tokens[nextTokenIndex]
   if (startTok === undefined || !startTok.isHan) return undefined
-  for (const title of TITLE_SUFFIXES) {
+  for (const title of titlesByFirst.get(text.charAt(startTok.start)) ?? []) {
     if (!text.startsWith(title, startTok.start)) continue
     const targetEnd = startTok.start + title.length
     let endIdx = nextTokenIndex

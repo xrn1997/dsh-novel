@@ -53,7 +53,12 @@ describe('implemented 行的证据必须现查得到', () => {
         bad.push(`${r.id}: 实现文件不在场 ${file}`)
         continue
       }
-      if (!withoutComments(code).includes(symbol)) bad.push(`${r.id}: ${file} 里查不到 ${symbol}`)
+      if (
+        !withoutComments(code)
+          .replace(/\bmethod\(\s+/g, 'method(')
+          .includes(symbol)
+      )
+        bad.push(`${r.id}: ${file} 里查不到 ${symbol}`)
     }
     expect(bad, `实现证据漂了：\n${bad.join('\n')}`).toEqual([])
   })

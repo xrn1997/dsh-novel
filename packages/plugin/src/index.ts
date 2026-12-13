@@ -293,12 +293,17 @@ export function apply(ctx: Context, config?: NovelConfig): void {
   ): void => {
     let dispose: (() => void) | null = null
     let cancelled = false
+    const isCancelled = (): boolean => cancelled
     // 日志文案用去掉 `[dsh-novel] ` 前缀的短名：label 是 cordis 诊断元数据，前缀由日志缝缀一次。
     const logName = label.replace(/^dsh-novel: /, '')
     void ready
       .then((r) => {
-        if (cancelled || r === null) return
+        if (isCancelled() || r === null) return
         const d = attach(r)
+        if (isCancelled()) {
+          if (typeof d === 'function') d()
+          return
+        }
         dispose = typeof d === 'function' ? d : null
       })
       .catch((e: unknown) => {
@@ -379,10 +384,22 @@ export function apply(ctx: Context, config?: NovelConfig): void {
   // 注册得早 ⇒ 拆得晚。顺手关掉出站 dispatcher（代理连接池不该活过插件实例）。
   ctx.effect(() => {
     let service: ReadingService | null = null
+    let disposed = false
     void ready.then((r) => {
+      if (disposed) {
+        if (r !== null) {
+          void r.service.flush().catch((e: unknown) => {
+            log.error('卸载前落盘失败：', e)
+          })
+          r.service.dispose()
+        }
+        return
+      }
       service = r?.service ?? null
     })
     return () => {
+      disposed = true
+      applied = false
       if (service !== null) {
         void service.flush().catch((e: unknown) => {
           log.error('卸载前落盘失败：', e)

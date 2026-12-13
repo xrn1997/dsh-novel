@@ -1,3 +1,6 @@
+import { z } from 'zod'
+import { SOURCE_STATUSES } from '@dsh-novel/shared/wire.js'
+import { promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import type { NovelSource, ProbeReview, SourceAuth, SourceStatus } from '../types.js'
@@ -5,7 +8,15 @@ import type { NormalizeResult } from './normalize.js'
 import { rehydrateStoredSource } from './normalize.js'
 import { applyCapabilityPatch, capabilitiesOf, DEFAULT_CAPABILITIES, normalizeCapabilities } from './capabilities.js'
 import type { SourceCapabilities, SourceCapabilityPatch } from './capabilities.js'
-import { createDebouncedWriter, PERSIST_WINDOW_MS, readJson } from '../cache/storage.js'
+import {
+  backupPathOf,
+  CorruptJsonError,
+  createDebouncedWriter,
+  PERSIST_WINDOW_MS,
+  quarantinePathOf,
+  readJson,
+  writeJsonAtomic,
+} from '../cache/storage.js'
 import { log } from '../http/log.js'
 
 /**
@@ -77,10 +88,31 @@ export function loginUiOf(raw: unknown): LoginUiRow[] | undefined {
   return out.length === 0 ? undefined : out
 }
 
+const credentials = z.record(z.string(), z.string())
+const storedSource = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  baseUrl: z.string(),
+  importedAt: z.number(),
+  status: z.enum(SOURCE_STATUSES),
+  groups: z.array(z.string()).optional(),
+  enabled: z.boolean().optional(),
+  rules: z.record(z.string(), z.unknown()),
+  auth: z
+    .object({
+      cookies: credentials,
+      headers: credentials.optional(),
+      loginInfo: credentials.optional(),
+      acquiredAt: z.number().optional(),
+      expired: z.boolean().optional(),
+    })
+    .optional(),
+})
+
 export class SourceRegistry {
   /** 落盘调度只住 writer：注册表只排写（调用 schedule）与等 flush，不另持 timer/chain。 */
   private readonly writer: ReturnType<typeof createDebouncedWriter>
-  private readonly tx: SourceEdit
+  private readonly byId = new Map<string, NovelSource>()
   private readonly dir: string
   private readonly sources: NovelSource[]
 
@@ -88,25 +120,49 @@ export class SourceRegistry {
     this.dir = dir
     this.sources = sources
     this.writer = createDebouncedWriter(PERSIST_WINDOW_MS, { threshold: PERSIST_EVERY })
-    // 箭头函数天然捕获本实例的 this：不需要（也不该）先把它别名为一个局部变量
-    this.tx = {
-      add: (r) => this.add(r),
-      replace: (id, r) => this.replace(id, r),
-      remove: (id) => this.remove(id),
-      removeAll: (ids) => this.removeAll(ids),
-      setStatus: (id, s, d, p, r) => this.setStatus(id, s, d, p, r),
-      setEnabled: (id, e) => this.setEnabled(id, e),
-      setAiSearch: (id, e) => this.setAiSearch(id, e),
-      setAuth: (id, a) => this.setAuth(id, a),
-      setCapabilities: (id, p) => this.setCapabilities(id, p),
-    }
+    for (const source of sources) this.byId.set(source.id, source)
   }
 
-  /** dir = novel 根；sources.json **缺失** → 空表（首启常态）；**损坏** → CorruptJsonError 响亮失败（绝不折叠成空表——下一次 edit 会覆盖整文件）。
-   * 存量收敛的逐字段机械住 `normalize.rehydrateStoredSource`；这里只触发一次并落盘。 */
+  /** dir = novel 根；sources.json **缺失** → 空表（首启常态）；**结构损坏**（非 JSON / 非数组）→ CorruptJsonError 响亮失败
+   *  （绝不折叠成空表——下一次 edit 会覆盖整文件）。**单行形状不合法 / id 重复** → 该行隔离到 `.invalid.json`，
+   *  合法行继续加载（失败半径只到那一行）；全部行都读不出时仍整份拒收并留 `.bak`，避免空表被下一次写覆盖。
+   *  存量收敛的逐字段机械住 `normalize.rehydrateStoredSource`；这里只触发一次并落盘。 */
   static async load(dir: string): Promise<SourceRegistry> {
-    const sources = await readJson<NovelSource[]>(path.join(dir, 'sources.json'), [])
-    let changed = false
+    const file = path.join(dir, 'sources.json')
+    const rows = await readJson<unknown[]>(file, [], (raw) => {
+      if (!Array.isArray(raw)) throw new Error('sources.json 顶层必须是数组')
+    })
+    const sources: NovelSource[] = []
+    const rejected: unknown[] = []
+    const seen = new Set<string>()
+    for (const row of rows) {
+      if (!storedSource.safeParse(row).success) {
+        rejected.push(row)
+        continue
+      }
+      const source = row as NovelSource
+      if (seen.has(source.id)) {
+        rejected.push(row)
+        continue
+      }
+      seen.add(source.id)
+      sources.push(source)
+    }
+    if (rejected.length > 0) {
+      const quarantine = quarantinePathOf(file)
+      await writeJsonAtomic(quarantine, rejected)
+      if (sources.length === 0) {
+        // 备份失败不盖过整份拒收的响亮错误，但留痕（隔离文件已保住坏行原文）。
+        await fs.copyFile(file, backupPathOf(file)).catch((e: unknown) => {
+          log.warn(`sources.json 全损备份失败（${backupPathOf(file)}）：${e instanceof Error ? e.message : String(e)}`)
+        })
+        throw new CorruptJsonError(file, new Error(`${rejected.length} 条书源均无法读取（已隔离到 ${quarantine}）`))
+      }
+      log.error(
+        `sources.json 有 ${rejected.length} 条书源无法读取，已隔离到 ${quarantine}；其余 ${sources.length} 条继续加载`,
+      )
+    }
+    let changed = rejected.length > 0
     for (const s of sources) {
       if (rehydrateStoredSource(s)) changed = true
       if (normalizeStoredProbe(s)) changed = true
@@ -125,27 +181,55 @@ export class SourceRegistry {
   /** 原子变更：recipe 同步执行（事件循环下一次 edit 内的多步变更对外不可分割），返回 recipe 的值；recipe 抛错 → edit reject。落盘由内部
    *  合并调度——累计 ≥PERSIST_EVERY 的那次 edit 会**等写落地**，否则 100ms 尾沿防抖；需要立即持久用 flush()。 */
   async edit<T>(recipe: (tx: SourceEdit) => T): Promise<T> {
-    // recipe 的结果先收在手里再落盘：写盘失败要看它是否已成立，但**不在 finally 里抛**（会盖掉 recipe 错误）。
-    let result: { ok: true; value: T } | { ok: false; error: unknown }
-    try {
-      result = { ok: true, value: recipe(this.tx) }
-    } catch (e) {
-      result = { ok: false, error: e }
+    // 仅记录本次写过的行。更新只替换顶层字段，逆序撤销时保留列表和行的活体身份。
+    const undo: (() => void)[] = []
+    const change = (id: string, apply: () => boolean): boolean => {
+      const row = this.get(id)
+      if (!row) return false
+      const before = { ...row }
+      undo.push(() => {
+        for (const key of Object.keys(row)) if (!Object.hasOwn(before, key)) Reflect.deleteProperty(row, key)
+        Object.assign(row, before)
+      })
+      return apply()
     }
+    let result: T
     try {
-      // 阈值到点的那次返回写 promise（失败如实抛）；其余交给 writer 的尾沿防抖。
-      await this.scheduleWrite()
-    } catch (e) {
-      // recipe 已在抛错时，写失败没有交付路径：记进 writer 的失败账，收尾 flush 可见；recipe 的错误优先。recipe 成功时写失败直接抛。
-      if (result.ok) throw e
-      this.writer.retainFailure(this.file, e)
-      log.error('recipe 抛错期间的落盘失败（保留 recipe 错误）:', e)
+      result = recipe({
+        add: (r) => {
+          const row = this.add(r)
+          undo.push(() => {
+            this.sources.pop()
+          })
+          return row
+        },
+        replace: (id, r) => {
+          const before = this.get(id)
+          const row = this.replace(id, r)
+          if (before)
+            undo.push(() => {
+              this.sources[this.sources.indexOf(row)] = before
+            })
+          return row
+        },
+        remove: (id) => this.removeAll([id], undo) > 0,
+        removeAll: (ids) => this.removeAll(ids, undo),
+        setStatus: (id, s, d, p, r) => change(id, () => this.setStatus(id, s, d, p, r)),
+        setEnabled: (id, e) => change(id, () => this.setEnabled(id, e)),
+        setAiSearch: (id, e) => change(id, () => this.setAiSearch(id, e)),
+        setAuth: (id, a) => change(id, () => this.setAuth(id, a)),
+        setCapabilities: (id, p) => change(id, () => this.setCapabilities(id, p)),
+      })
+    } catch (error) {
+      for (const revert of undo.reverse()) revert()
+      this.byId.clear()
+      for (const source of this.sources) this.byId.set(source.id, source)
+      throw error
     }
-    if (!result.ok) throw result.error
-    return result.value
+    await this.scheduleWrite()
+    return result
   }
 
-  /** 排一次写：writer 的 schedule 是唯一写调度入口；阈值返回写 promise，其余返回 undefined。 */
   private scheduleWrite(): Promise<void> | undefined {
     return this.writer.schedule(this.file, this.sources)
   }
@@ -172,7 +256,7 @@ export class SourceRegistry {
   }
 
   get(id: string): NovelSource | undefined {
-    return this.sources.find((s) => s.id === id)
+    return this.byId.get(id)
   }
 
   /** 对外视图：显式字段组装，剥离 raw/rules/auth */
@@ -217,6 +301,7 @@ export class SourceRegistry {
       ...result.source,
     }
     this.sources.push(src)
+    this.byId.set(src.id, src)
     return src
   }
 
@@ -238,24 +323,24 @@ export class SourceRegistry {
       capabilities: normalizeCapabilities(prev?.capabilities),
     }
     this.sources[i] = src
+    this.byId.set(src.id, src)
     return src
   }
 
-  private remove(id: string): boolean {
-    const i = this.sources.findIndex((s) => s.id === id)
-    if (i < 0) return false
-    this.sources.splice(i, 1)
-    return true
-  }
-
   /** 批量删除：返回实删数；未知 id 静默跳过、重复 id 幂等。一次 removeAll + 一次合并落盘，替代逐删逐写的 N 次全量重写。 */
-  private removeAll(ids: string[]): number {
+  private removeAll(ids: string[], undo: (() => void)[]): number {
     const doomed = new Set(ids)
     const before = this.sources.length
     for (let i = this.sources.length - 1; i >= 0; i--) {
       // 倒序 splice：就地删，保持 readonly 引用
       const victim = this.sources[i]
-      if (victim !== undefined && doomed.has(victim.id)) this.sources.splice(i, 1)
+      if (victim !== undefined && doomed.has(victim.id)) {
+        this.sources.splice(i, 1)
+        this.byId.delete(victim.id)
+        undo.push(() => {
+          this.sources.splice(i, 0, victim)
+        })
+      }
     }
     return before - this.sources.length
   }
@@ -341,7 +426,7 @@ function normalizeStoredCapabilities(s: NovelSource): boolean {
 function sameCapabilities(stored: SourceCapabilities, normalized: SourceCapabilities): boolean {
   // 全表逐字段比（含 filesystem 与多余键）：只差一格也要写回收敛，否则手改的
   // `filesystem: "read"` / 未知键会留在盘上。按 unknown 视图比，避免类型把这一格收窄成 `'none'`。
-  const raw = stored as unknown as Record<string, unknown>
+  const raw: Record<keyof SourceCapabilities, unknown> = stored
   const keys = Object.keys(normalized) as Array<keyof SourceCapabilities>
   if (Object.keys(raw).length !== keys.length) return false
   return keys.every((key) => raw[key] === normalized[key])

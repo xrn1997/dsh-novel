@@ -214,11 +214,10 @@ export class DramaExporter {
         this.settleCancelled(job)
         return
       }
-      job.view.phase = 'done'
+      if (job.view.phase !== 'running') return
+      job.view = { ...job.view, phase: 'done', finishedAt: this.now(), downloadKey: job.view.id }
       job.view.done = job.view.total
-      job.view.finishedAt = this.now()
       job.view.warnings = [...job.view.warnings, ...assembled.warnings]
-      job.view.downloadKey = job.view.id
       job.tie?.note(`导出完成：${assembled.bytes.length} 字节（${assembled.codec.toUpperCase()}）`)
       job.tie?.settle({
         status: 'completed',
@@ -288,15 +287,22 @@ export class DramaExporter {
   }
 
   private async persistResult(job: InternalJob, assembled: DramaAudioSuccess): Promise<void> {
+    if (isAborted(job.ctrl)) return
     const extension = assembled.codec
     const fileName = `chapter-${job.view.chapterIndex + 1}.${extension}`
     const key = job.view.id
     if (this.deps.dir === null) {
+      if (isAborted(job.ctrl)) return
       this.remember(key, { bytes: assembled.bytes, mediaType: assembled.mediaType, fileName })
     } else {
       await fs.mkdir(this.deps.dir, { recursive: true })
+      if (isAborted(job.ctrl)) return
       const file = path.join(this.deps.dir, `${key}.${extension}`)
       await (this.deps.writeBytes ?? writeFileAtomicBytes)(file, assembled.bytes)
+      if (isAborted(job.ctrl)) {
+        await fs.rm(file, { force: true }).catch(() => undefined)
+        return
+      }
       this.remember(key, { file, mediaType: assembled.mediaType, fileName })
     }
     job.view.fileName = fileName
@@ -325,9 +331,7 @@ export class DramaExporter {
     // 重复调用是幂等的（第二次找不到结果表条目即无操作）。
     this.dropResult(job.view.id)
     if (job.view.phase !== 'running') return
-    job.view.phase = 'cancelled'
-    job.view.error = reason
-    job.view.finishedAt = this.now()
+    job.view = { ...job.view, phase: 'cancelled', finishedAt: this.now(), error: reason }
     job.tie?.note(`已取消：${reason}`)
     job.tie?.settle({ status: 'killed', detail: reason })
   }
@@ -348,10 +352,7 @@ export class DramaExporter {
 
   private fail(job: InternalJob, code: string, message: string): void {
     if (job.view.phase !== 'running') return
-    job.view.phase = 'failed'
-    job.view.error = message
-    job.view.errorCode = code
-    job.view.finishedAt = this.now()
+    job.view = { ...job.view, phase: 'failed', finishedAt: this.now(), error: message, errorCode: code }
     job.tie?.note(`导出失败（${code}）：${message}`)
     job.tie?.settle({ status: 'failed', detail: `${code}: ${message}` })
   }

@@ -739,6 +739,7 @@ export function createMiniBarController(): MiniBarController {
         observer = null
         chromeObserver?.disconnect()
         chromeObserver = null
+        finishSession()
         detachPointer(win)
       }
     },

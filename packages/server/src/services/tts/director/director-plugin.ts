@@ -689,7 +689,9 @@ export class ChapterDirectorPlugin {
 
   /** 回滚本轮写入的导演约束；只删 director 源，用户同 id 约束不受影响。 */
   private async revertDirectorConstraints(storageKey: string, constraints: readonly EntityConstraint[]): Promise<void> {
+    if (this.isDisposed()) return
     for (const constraint of constraints) {
+      if (this.isDisposed()) return
       try {
         await this.graphStore.removeDirectorConstraint(storageKey, constraint.id)
       } catch (error: unknown) {

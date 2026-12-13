@@ -24,6 +24,11 @@ export function backupPathOf(file: string): string {
   return `${file}${BACKUP_SUFFIX}`
 }
 
+/** 逐行校验失败时的隔离路径：坏行留在这里，合法行仍可加载（失败半径只到那一行）。 */
+export function quarantinePathOf(file: string): string {
+  return `${file}.invalid.json`
+}
+
 /** 目录项 `entry`（**裸文件名**，不带目录）是不是 `file` 那次原子写留下的残留 */
 export function isAtomicTemp(file: string, entry: string): boolean {
   return entry.startsWith(`${path.basename(file)}.`) && entry.endsWith(TEMP_SUFFIX)
@@ -48,7 +53,7 @@ export class CorruptJsonError extends Error {
  * + 打日志 + 抛 CorruptJsonError。解析失败绝不能折叠成 fallback：SourceRegistry.load 会把损坏的 sources.json 读成空注册表，随后任一次
  * edit 落盘都会用新状态覆盖整文件——用户整库的源无告警消失（数据丢失方向）。
  */
-export async function readJson<T>(file: string, fallback: T): Promise<T> {
+export async function readJson<T>(file: string, fallback: T, validate?: (raw: unknown) => void): Promise<T> {
   let raw: string
   try {
     raw = await fs.readFile(file, 'utf8')
@@ -57,7 +62,9 @@ export async function readJson<T>(file: string, fallback: T): Promise<T> {
     throw e // 权限/IO 错误也不许伪装成空结果
   }
   try {
-    return JSON.parse(raw) as T
+    const parsed: unknown = JSON.parse(raw)
+    validate?.(parsed)
+    return parsed as T
   } catch (e) {
     await fs.copyFile(file, backupPathOf(file)).catch(() => undefined)
     log.error(`${file} 解析失败，已备份为 ${backupPathOf(file)}，拒绝按空结果继续：`, e)
@@ -92,23 +99,29 @@ async function renameWithRetry(tmp: string, file: string): Promise<void> {
 /** 临时文件 + rename 原子写（文本与字节共用一条写链）；自动建父目录。入队先于任何 await（含 mkdir）：否则「谁先排进链」由 mkdir 完成
  *  顺序决定，最后调用的那次不保证最后落盘。 */
 async function writeAtomic(file: string, data: string | Uint8Array): Promise<void> {
-  const prev = renameChains.get(file) ?? Promise.resolve()
+  const key = path.resolve(file)
+  const prev = renameChains.get(key) ?? Promise.resolve()
   // 链值 = 上一次写的结果（吞掉其错误——排队者只关心「轮到我」，不被前者的失败带崩）
   const run = prev
     .catch(() => undefined)
     .then(async () => {
       await fs.mkdir(path.dirname(file), { recursive: true })
       const tmp = tempPathOf(file)
-      if (typeof data === 'string') await fs.writeFile(tmp, data, 'utf8')
-      else await fs.writeFile(tmp, data)
-      await renameWithRetry(tmp, file)
+      try {
+        if (typeof data === 'string') await fs.writeFile(tmp, data, 'utf8')
+        else await fs.writeFile(tmp, data)
+        await renameWithRetry(tmp, file)
+      } catch (e) {
+        await fs.rm(tmp, { force: true }).catch(() => undefined)
+        throw e
+      }
     })
   const tail = run.catch(() => undefined)
-  renameChains.set(file, tail)
+  renameChains.set(key, tail)
   try {
     await run
   } finally {
-    if (renameChains.get(file) === tail) renameChains.delete(file) // 自己是链尾才清（有后继排队则留给后继）
+    if (renameChains.get(key) === tail) renameChains.delete(key) // 自己是链尾才清（有后继排队则留给后继）
   }
 }
 
@@ -235,12 +248,7 @@ export function createDebouncedWriter(delayMs = PERSIST_WINDOW_MS, opts: { thres
           if (failure !== undefined) throw failure.error
           return
         }
-        try {
-          await Promise.all(files.map((f) => flushOne(f)))
-        } catch (e) {
-          const failure = takeFailure(file)
-          throw failure === undefined ? e : failure.error
-        }
+        await Promise.all(files.map((f) => flushOne(f)))
       }
     },
   }

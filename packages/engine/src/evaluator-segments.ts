@@ -144,19 +144,19 @@ class GetVarSegmentEvaluator implements SegmentEvaluator<'getvar'> {
 }
 
 export class SegmentRegistry {
-  private readonly evaluators = new Map<ChainSegment['kind'], SegmentEvaluator>()
+  private readonly evaluators: { [K in ChainSegment['kind']]?: SegmentEvaluator<K> } = {}
 
   register<K extends ChainSegment['kind']>(evaluator: SegmentEvaluator<K>): this {
-    this.evaluators.set(evaluator.kind, evaluator as unknown as SegmentEvaluator)
+    Object.assign(this.evaluators, { [evaluator.kind]: evaluator })
     return this
   }
 
   resolve<K extends ChainSegment['kind']>(kind: K): SegmentEvaluator<K> {
-    const evaluator = this.evaluators.get(kind)
+    const evaluator = this.evaluators[kind]
     if (evaluator === undefined) {
       throw new Error(`未注册的链段求值器：${kind}`)
     }
-    return evaluator as unknown as SegmentEvaluator<K>
+    return evaluator
   }
 
   static createDefault(): SegmentRegistry {

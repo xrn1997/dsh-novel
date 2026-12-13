@@ -395,6 +395,7 @@ function startsWithAt(s: string, prefix: string, i: number): boolean {
  * 只在段首成立（链首或前一字符是段界 `@`；`@@` 是字面 @）。
  */
 export function putRegionEnd(s: string, i: number): number | null {
+  if (s[i] !== 'p' && s[i] !== 'P') return null
   const atSegStart = i === 0 || (s[i - 1] === '@' && s[i - 2] !== '@')
   if (!atSegStart) return null
   const rest = s.slice(i)

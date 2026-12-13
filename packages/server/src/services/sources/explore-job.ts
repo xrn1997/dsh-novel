@@ -1,5 +1,5 @@
 import type { ExploreBook, ExploreSnapshot, JobStarted, SearchGroup, SearchHit } from '@dsh-novel/shared/wire.js'
-import { expiredAfter, HostTie } from '../jobs/job-holder.js'
+import { expiredAfter, HostTie, snapshotProgress } from '../jobs/job-holder.js'
 import { RecentJob } from '../jobs/recent-job.js'
 import type { RecentHeld } from '../jobs/recent-job.js'
 import type { JobOutcome } from '../jobs/job-holder.js'
@@ -222,27 +222,21 @@ export class ExploreJobs extends RecentJob<Held> {
    *  **失败的一页不是到底的一页**：这一批带了错误时，错误落进泳道，累积与 `lastNew` 原样留着、也不占号——
    *  一次偶发故障不该冒充「没有更多书了」，也不该把用户刚看到的那批书划掉。
    *
-   *  **终态之后这一批不再拥有这一轮的结论**：协作式取消不撤回在途请求、代际也没变，所以迟到的组**条目照旧并入**
-   *  （结果保留是既有语义），但轮次那一层的说法一个字不改：页级失败不写 `pageError`、不盖 `error`，成功的一页
-   *  也不清掉已有的那次；**源名同理**（它同属轮次读数）——迟到批次只并条目，改不了这一轮的归属与结论。
+   *  终态会递增代际，emit 在进入此处之前已拒绝迟到批次。
    */
   private absorb(h: Held, group: SearchGroup): void {
     const prev = h.accum
-    const running = h.phase === 'running' // 轮次结论只归此刻握着这一轮的那一批写
-    if (running) h.sourceName = group.sourceName // 源名跟着组进来：持有者不查注册表
+    h.sourceName = group.sourceName
     if (group.error !== undefined) {
-      if (running) {
-        prev.pageError = group.error
-        h.error = `${group.sourceName}：这一页没回来（${group.error.code}）—— ${group.error.message}`
-      }
+      prev.pageError = group.error
+      h.error = `${group.sourceName}：这一页没回来（${group.error.code}）—— ${group.error.message}`
       return
     }
-    if (running && prev.pageError !== undefined) {
+    if (prev.pageError !== undefined) {
       prev.pageError = undefined
       h.error = undefined
     }
-    // 成功并入的一刻才占号（终态之后迟到的组不算，它不拥有这一轮的读数）。
-    if (running) h.page = h.attempted
+    h.page = h.attempted
     if (prev.hits.length === 0) {
       h.accum = { ...prev, hits: [...group.hits], lastNew: group.hits.length }
       return
@@ -269,7 +263,7 @@ export class ExploreJobs extends RecentJob<Held> {
       sourceId: h.sourceId,
       sourceName: h.sourceName,
       kind: h.kind,
-      phase: h.phase,
+      ...snapshotProgress(h),
       cancelled: h.cancelled,
       page: h.page,
       // 「现在能不能点」而非「还有没有书」：一批在途时先点不了，服务端让 409 只剩一个意思（现在没得可加载）。
@@ -277,8 +271,6 @@ export class ExploreJobs extends RecentJob<Held> {
       hasMore: h.phase !== 'running' && h.page < MAX_EXPLORE_PAGES && h.accum.lastNew > 0,
       books: booksOf(h.accum.hits),
       startedAt: h.startedAt,
-      ...(h.finishedAt === undefined ? {} : { finishedAt: h.finishedAt }),
-      ...(h.error === undefined ? {} : { error: h.error }),
     }
   }
 
@@ -288,6 +280,7 @@ export class ExploreJobs extends RecentJob<Held> {
   /** explore 的终态额外收回在途批次：`inflight` 归本轮，清它之后谁都不能再拿「还在跑」拦续页。 */
   protected override settleEnd(h: Held, status: JobOutcome['status'], detail?: string, error?: string): void {
     super.settleEnd(h, status, detail, error, (held) => {
+      held.generation += 1
       held.inflight = false
     })
   }

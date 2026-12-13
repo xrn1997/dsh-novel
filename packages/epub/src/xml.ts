@@ -74,8 +74,12 @@ function fail(budget: XmlBudget, message: string): never {
 export function decodeEpubXml(bytes: Buffer, budget: XmlBudget): string {
   if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
     return decodeStrictUtf8(bytes.subarray(3), budget)
-  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return iconv.decode(bytes.subarray(2), 'utf16-le')
-  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return iconv.decode(bytes.subarray(2), 'utf16-be')
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return decodeStrictUtf16(bytes.subarray(2), 'utf-16le', budget)
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return decodeStrictUtf16(bytes.subarray(2), 'utf-16be', budget)
+  }
   const declared = declaredEncoding(bytes)
   if (declared === null || /^utf-?8$/i.test(declared)) return decodeStrictUtf8(bytes, budget)
   if (!encodingKnown(declared)) fail(budget, `XML 声明的编码不认识（不猜、不回退 GBK）：${declared}`)
@@ -91,6 +95,20 @@ function decodeStrictUtf8(bytes: Buffer, budget: XmlBudget): string {
   } catch {
     fail(budget, 'XML 文档不是合法的 UTF-8（不猜 GBK、不拿替换字符冒充正文）')
   }
+}
+
+function decodeStrictUtf16(bytes: Buffer, encoding: 'utf-16le' | 'utf-16be', budget: XmlBudget): string {
+  if (bytes.length % 2 !== 0) {
+    fail(budget, `XML 文档为 ${encoding} 编码但字节数为奇数（尾部截断）`)
+  }
+  let text: string
+  try {
+    text = new TextDecoder(encoding, { fatal: true }).decode(bytes)
+  } catch {
+    fail(budget, `XML 文档不是合法的 ${encoding}（含孤立代理项）`)
+  }
+  if (text.includes('\uFFFD')) fail(budget, `XML 文档按 ${encoding} 解出替换字符 U+FFFD`)
+  return text
 }
 
 /** 从字节开头认 XML 声明里的 encoding 取值；`<?xml-stylesheet` 这类 PI 不算（`xml` 后必须是空白或 `?`） */
@@ -258,11 +276,28 @@ const identity = (s: string): string => s
  */
 function scanXml(text: string, budget: XmlBudget): void {
   const body = stripLiterals(text, budget)
-  const doctype = body.indexOf('<!DOCTYPE')
-  if (doctype >= 0) {
-    const gt = body.indexOf('>', doctype)
-    const bracket = body.indexOf('[', doctype)
-    if (bracket >= 0 && (gt < 0 || bracket < gt)) fail(budget, 'DOCTYPE 带内部子集（实体声明与属性默认值本层不解析）')
+  let doctype = body.indexOf('<!DOCTYPE')
+  while (doctype >= 0) {
+    let quote = ''
+    let closed = false
+    for (let i = doctype + 9; i < body.length; i++) {
+      const ch = body[i]
+      if (quote !== '') {
+        if (ch === quote) quote = ''
+        continue
+      }
+      if (ch === "'" || ch === '"') {
+        quote = ch
+        continue
+      }
+      if (ch === '[') fail(budget, 'DOCTYPE 带内部子集（实体声明与属性默认值本层不解析）')
+      if (ch === '>') {
+        doctype = body.indexOf('<!DOCTYPE', i + 1)
+        closed = true
+        break
+      }
+    }
+    if (!closed) break
   }
   if (body.includes('<!ENTITY')) fail(budget, '含实体声明（本层不解析 DTD 实体，也不做实体展开）')
   for (const m of body.matchAll(ENTITY_REF)) {
@@ -331,9 +366,18 @@ export function descendants(root: Element, local: string, budget: XmlBudget): El
 }
 
 export function firstDescendant(root: Element, local: string, budget: XmlBudget): Element | null {
-  const list = descendants(root, local, budget)
-  const first = list[0]
-  return first === undefined ? null : first
+  const enter = domCounter(budget)
+  const find = (node: Element, depth: number): Element | null => {
+    enter(depth)
+    if (node !== root && localName(node.name) === local) return node
+    for (const child of node.children) {
+      if (!isElement(child)) continue
+      const hit = find(child, depth + 1)
+      if (hit !== null) return hit
+    }
+    return null
+  }
+  return find(root, 1)
 }
 
 /** 子树里的全部文本（文档序拼接）。CDATA 在 domhandler 里是**容器**节点，统一往 `children` 里走：内容按字面文本取，不再当实体/声明看（闸门也先摘 CDATA，两侧口径一致）。 */

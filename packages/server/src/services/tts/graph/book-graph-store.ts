@@ -434,8 +434,11 @@ export class BookGraphStore {
     dropSource: boolean
   }): Promise<void> {
     if (opts.fromStorageKey === opts.toStorageKey || this.disposed) return
-    const source = this.cache.get(opts.fromStorageKey) ?? (await this.readRecordForWrite(opts.fromStorageKey))
-    if (source === null) return
+    const source = await this.withKey(opts.fromStorageKey, async () => {
+      const existing = this.cache.get(opts.fromStorageKey) ?? (await this.readRecordForWrite(opts.fromStorageKey))
+      return existing === null ? null : this.clone(existing)
+    })
+    if (source === null || this.isDisposed()) return
     await this.withKey(opts.toStorageKey, async () => {
       const target = await this.ensureRecord(opts.toStorageKey)
       if (target.identity.title === '') target.identity = opts.targetIdentity
@@ -518,7 +521,7 @@ export class BookGraphStore {
       })
       .finally(() => {
         this.communityScheduled.delete(storageKey)
-        this.communityJobs.delete(storageKey)
+        if (this.communityJobs.get(storageKey) === job) this.communityJobs.delete(storageKey)
       })
     this.communityJobs.set(storageKey, job)
   }
@@ -664,10 +667,11 @@ export class BookGraphStore {
 
   private async persist(record: BookGraphRecord): Promise<void> {
     if (this.disposed) return
+    const snapshot = this.clone(record)
     if (this.dir !== null) {
       await fs.mkdir(this.dir, { recursive: true })
-      await writeFileAtomic(this.fileOf(record.storageKey), JSON.stringify(record, null, 2))
+      await writeFileAtomic(this.fileOf(snapshot.storageKey), JSON.stringify(snapshot, null, 2))
     }
-    this.cache.set(record.storageKey, record)
+    this.cache.set(snapshot.storageKey, snapshot)
   }
 }

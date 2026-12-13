@@ -118,7 +118,15 @@ function setup(
     state: state(over.readerState),
     prefs: { ...DEFAULT_PREFS, readingMode: 'moyu', ...over.prefs },
     scene,
-    sceneState: { ...sceneState, ...over.readerSceneState },
+    sceneState:
+      over.readerSceneState?.joinBusy === true
+        ? { ...sceneState, ...over.readerSceneState, joinBusy: true, joinError: null }
+        : {
+            ...sceneState,
+            ...over.readerSceneState,
+            joinBusy: false,
+            joinError: over.readerSceneState?.joinError ?? sceneState.joinError,
+          },
     listen: { ...listen, ...over.listenScope },
     importNotesCount: 0,
     onOpenExport,

@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import type { LocalImportWarning, NavigationItem } from '@dsh-novel/shared/wire.js'
 import type { FindingEntry } from '@dsh-novel/epub/findings.js'
 import { warningListOf } from '@dsh-novel/epub/findings.js'
@@ -126,7 +127,14 @@ export function decodeLocalMeta(raw: unknown, bookKey: string): LocalMeta {
  * 旧 TXT 形状即当前内存形状：逐格验形只为把「读不了」提前到解码处说清，别让它变成后面某次 `.map` 上的 TypeError。
  * 有 `format` 却无版本号的形态不认识：它可能是丢了版本号的新形状，不能按偏移表读。
  */
+const textChapters = z.array(z.object({ name: z.string(), start: z.int().nonnegative(), end: z.int().nonnegative() }))
+const epubChapters = z.array(
+  z.object({ index: z.int().nonnegative(), documentId: z.string().min(1), label: z.string() }),
+)
+
 function textMetaOf(stored: Record<string, unknown>, bookKey: string): LocalTextMeta {
+  const chapters = textChapters.safeParse(stored.chapters)
+  const length = stored.length
   if (stored.format !== undefined) {
     throw new LocalMetaFormatError(
       `本地书元数据声明了 format=${describe(stored.format)} 但缺 schemaVersion，不能按 TXT 读: ${bookKey}`,
@@ -136,9 +144,15 @@ function textMetaOf(stored: Record<string, unknown>, bookKey: string): LocalText
     typeof stored.title !== 'string' ||
     typeof stored.originalName !== 'string' ||
     typeof stored.importedAt !== 'number' ||
+    !Number.isFinite(stored.importedAt) ||
     typeof stored.encoding !== 'string' ||
-    typeof stored.length !== 'number' ||
-    !isUnknownArray(stored.chapters)
+    typeof length !== 'number' ||
+    !Number.isSafeInteger(length) ||
+    length < 0 ||
+    !chapters.success ||
+    chapters.data.some(
+      (span, i, all) => span.start > span.end + 1 || span.end > length || span.start < (all[i - 1]?.end ?? 0),
+    )
   ) {
     throw new LocalMetaFormatError(`本地书 TXT 元数据缺必填格: ${bookKey}`)
   }
@@ -147,8 +161,9 @@ function textMetaOf(stored: Record<string, unknown>, bookKey: string): LocalText
     originalName: stored.originalName,
     importedAt: stored.importedAt,
     encoding: stored.encoding,
-    chapters: stored.chapters as ChapterSpan[],
-    length: stored.length,
+    // 旧版相邻标题会写出 start = end + 1，按原读法还原为空章。
+    chapters: chapters.data.map((span) => (span.start > span.end ? { ...span, start: span.end } : span)),
+    length,
   }
 }
 
@@ -157,13 +172,16 @@ function textMetaOf(stored: Record<string, unknown>, bookKey: string): LocalText
  * 变成「没有痕」。投影不回写盘。文档索引/序列/导航的形状归导入层，这里只验容器在不在。
  */
 function epubMetaOf(stored: Record<string, unknown>, bookKey: string): LocalEpubMeta {
+  const chapters = epubChapters.safeParse(stored.chapters)
   const author = stored.author
   if (
     typeof stored.title !== 'string' ||
     typeof stored.originalName !== 'string' ||
     typeof stored.importedAt !== 'number' ||
+    !Number.isFinite(stored.importedAt) ||
     (author !== null && typeof author !== 'string') ||
-    !isUnknownArray(stored.chapters) ||
+    !chapters.success ||
+    chapters.data.some((c, i) => c.index !== i) ||
     recordOf(stored.documents) === null ||
     recordOf(stored.resources) === null ||
     !isUnknownArray(stored.navigation)
@@ -184,7 +202,7 @@ function epubMetaOf(stored: Record<string, unknown>, bookKey: string): LocalEpub
     author,
     originalName: stored.originalName,
     importedAt: stored.importedAt,
-    chapters: stored.chapters as EpubChapterRef[],
+    chapters: chapters.data,
     documents: recordOf(stored.documents) as Record<string, EpubDocumentRef>,
     resources: recordOf(stored.resources) as Record<string, EpubResourceRef>,
     navigation: stored.navigation as NavigationItem[],

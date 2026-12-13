@@ -1900,6 +1900,71 @@ describe('ReaderSession 翻页模式（无滚动视口）', () => {
     expect(port.top).toBe(8000)
   })
 
+  it('前向保留上界：超出 KEEP_AHEAD 且不可视的已载章被裁，可视章不裁', async () => {
+    const many: ChapterEntry[] = Array.from({ length: 20 }, (_, i) => ({
+      name: `第${i + 1}章`,
+      url: `https://s.com/c/${i}`,
+    }))
+    const port = fakePort({ scrollH: 100_000 })
+    const session = new ReaderSession(
+      {
+        fetchNavigation: async () => ({ chapters: many, items: planarNavigation(many) }),
+        fetchChapter: async (_s, _b, i) => text(i),
+        fetchShelf: async () => [],
+        saveProgress: () => {},
+        saveTotalChapters: () => {},
+        afterFrames: (cb) => cb(),
+      },
+      port,
+      5,
+    )
+    await session.open('src', 'b')
+    for (let i = 1; i <= 12; i++) await session.load(i)
+    expect(session.state.chapters[12]).not.toBeNull()
+    await session.load(13)
+    expect(session.state.chapters[13], '上界外且不可视 → 裁掉').toBeNull()
+    // 同一章若正被视口覆盖，不能被保留上界抽走
+    port.top = 0
+    port.height = 1000
+    port.anchors = [{ index: 13, start: 0, height: 1000 }]
+    await session.load(13)
+    expect(session.state.chapters[13], '可视章不受保留上界影响').not.toBeNull()
+  })
+
+  it('预取受保留上界约束；视口章前进后上界随之前移，不会永久卡住', async () => {
+    const many: ChapterEntry[] = Array.from({ length: 20 }, (_, i) => ({
+      name: `第${i + 1}章`,
+      url: `https://s.com/c/${i}`,
+    }))
+    const fetched: number[] = []
+    const port = fakePort({ scrollH: 100_000 })
+    const session = new ReaderSession(
+      {
+        fetchNavigation: async () => ({ chapters: many, items: planarNavigation(many) }),
+        fetchChapter: async (_s, _b, i) => {
+          fetched.push(i)
+          return text(i)
+        },
+        fetchShelf: async () => [],
+        saveProgress: () => {},
+        saveTotalChapters: () => {},
+        afterFrames: (cb) => cb(),
+      },
+      port,
+      5,
+    )
+    await session.open('src', 'b')
+    for (let i = 1; i <= 12; i++) await session.load(i)
+    port.sentinel = 0
+    session.afterRender()
+    await new Promise((r) => setTimeout(r, 0))
+    expect(fetched, '视口章 0 的上界是 12，不应预取 13').not.toContain(13)
+    session.reportPosition(1, 0)
+    session.afterRender()
+    await vi.waitFor(() => expect(session.state.chapters[13]).not.toBeNull())
+    expect(fetched).toContain(13)
+  })
+
   it('翻页模式载章失败只清在途槽，不拿旧滚动锚点重记位置', async () => {
     const h = makeSession({ failChapter: 1 })
     h.session.setPaged(true)

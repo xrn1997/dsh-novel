@@ -568,6 +568,8 @@ function classifySegment(element: Element, ctx: ClassifyCtx, isLast: boolean, is
   }
   // 模板字面段（URL 模板 / `{{…}}` / `{$.path}`）——识别判据单点在 engine/literal.ts
   if (isLiteralForm(raw)) return { kind: 'literal', raw, span }
+  // 含 `<js>` 但既非整段 `<js>…</js>` 又非模板字面量：未闭合或嵌入了选择器的非法内联 js，不能落进隐式 CSS
+  if (low.includes('<js>')) throw unsupported('内联 js 标记缺少 </js> 结束标记或非法嵌入选择器段', element, ctx)
   // 隐式 JSONPath（`.[?(@.x)]` / `list[*]` / `data.list[?(@.ok)]`）——避免误判成隐式 CSS
   if (isImplicitJsonPath(raw)) {
     report(

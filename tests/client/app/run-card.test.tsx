@@ -15,18 +15,24 @@ import type { JobState } from '@dsh-novel/shared/wire.js'
  * （含 total=0 防除零与内联 hex 归零）。
  */
 
-const job = (over: Partial<JobState> = {}): JobState => ({
-  id: 'j1',
-  kind: 'batch-probe',
-  phase: 'running',
-  total: 10,
-  done: 4,
-  counts: { ok: 3, failed: 1, dupSkipped: 2, replaced: 0, review: 0 },
-  issues: [],
-  fileErrors: [],
-  startedAt: 0,
-  ...over,
-})
+const job = (over: Partial<JobState> = {}): JobState => {
+  const { phase = 'running', finishedAt, error, ...fields } = over
+  return {
+    id: 'j1',
+    kind: 'batch-probe',
+
+    total: 10,
+    done: 4,
+    counts: { ok: 3, failed: 1, dupSkipped: 2, replaced: 0, review: 0 },
+    issues: [],
+    fileErrors: [],
+    startedAt: 0,
+    ...fields,
+    ...(phase === 'running'
+      ? { phase }
+      : { phase, finishedAt: finishedAt ?? 2, ...(error === undefined ? {} : { error }) }),
+  }
+}
 
 afterEach(cleanup)
 

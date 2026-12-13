@@ -36,18 +36,24 @@ const group = (over: Partial<SearchGroup> & { sourceId: string; sourceName: stri
   ...over,
 })
 
-const snapshot = (over: Partial<SearchJobSnapshot>): SearchJobSnapshot => ({
-  id: 'j1',
-  keyword: '斗罗',
-  phase: 'running',
-  cancelled: false,
-  total: 3,
-  done: 0,
-  added: [],
-  next: 0,
-  startedAt: 0,
-  ...over,
-})
+const snapshot = (over: Partial<SearchJobSnapshot>): SearchJobSnapshot => {
+  const { phase = 'running', finishedAt, error, ...fields } = over
+  return {
+    id: 'j1',
+    keyword: '斗罗',
+
+    cancelled: false,
+    total: 3,
+    done: 0,
+    added: [],
+    next: 0,
+    startedAt: 0,
+    ...fields,
+    ...(phase === 'running'
+      ? { phase }
+      : { phase, finishedAt: finishedAt ?? 2, ...(error === undefined ? {} : { error }) }),
+  }
+}
 
 /** 三组一轮：两台源给同一本（按书归并），其中一家多给一条疑似无关命中，第三家未响应。 */
 const groupsOfRound = (): SearchGroup[] => [

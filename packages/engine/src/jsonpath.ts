@@ -1,6 +1,14 @@
+import {
+  FilterParser,
+  NAME_CHAR,
+  reject,
+  type FilterValue,
+  type FilterExpr,
+  type CompareOp,
+} from './jsonpath-filter.js'
 import type { EngineValue, Facet, SegmentLoc } from './types.js'
 import { RuleEvalError, UnsupportedRuleError } from './errors.js'
-import { compileUserRegex, guardedTest } from './regex-guard.js'
+import { compileUserRegex, guardedFilter, guardedTest } from './regex-guard.js'
 
 /**
  * JSONPath 引擎（零依赖 OOP 实现：词法解析 + AST 缓存 + `[?(…)]` 过滤器 + 求值器）。
@@ -23,24 +31,6 @@ export function normalizeJsonPath(path: string): string {
   return `$.${p}`
 }
 
-// ── AST 定义 ──────────────────────────────────────────────────────────
-
-type PathStep = { kind: 'prop'; name: string } | { kind: 'index'; value: number }
-
-type FilterValue =
-  | { kind: 'literal'; value: unknown }
-  | { kind: 'regex'; regex: RegExp }
-  | { kind: 'path'; root: 'current' | 'document'; steps: PathStep[] }
-
-type CompareOp = '==' | '!=' | '===' | '!==' | '<' | '<=' | '>' | '>=' | '=~'
-
-type FilterExpr =
-  | { kind: 'or'; left: FilterExpr; right: FilterExpr }
-  | { kind: 'and'; left: FilterExpr; right: FilterExpr }
-  | { kind: 'not'; expr: FilterExpr }
-  | { kind: 'exists'; target: FilterValue }
-  | { kind: 'compare'; op: CompareOp; left: FilterValue; right: FilterValue }
-
 type Token =
   | { kind: 'child'; name: string }
   | { kind: 'descend'; name: string }
@@ -50,252 +40,10 @@ type Token =
   | { kind: 'wildcard' }
   | { kind: 'filter'; expr: FilterExpr }
 
-const NAME_CHAR = /[\w$]/
 const DEFAULT_PARSER_CACHE_SIZE = 512
-
-function reject(path: string, loc: SegmentLoc, facet: Facet, reason: string): never {
-  throw new UnsupportedRuleError(`JSONPath 子集不支持该语法：${reason}（路径: ${JSON.stringify(path)}）`, {
-    ...loc,
-    facet,
-  })
-}
 
 function isObjectLike(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null
-}
-
-// ── 过滤器表达式解析器 ────────────────────────────────────────────────
-
-class FilterParser {
-  private pos = 0
-  private readonly src: string
-  private readonly fullPath: string
-  private readonly loc: SegmentLoc
-  private readonly facet: Facet
-
-  constructor(src: string, fullPath: string, loc: SegmentLoc, facet: Facet) {
-    this.src = src
-    this.fullPath = fullPath
-    this.loc = loc
-    this.facet = facet
-  }
-
-  parse(): FilterExpr {
-    this.skipWs()
-    if (this.pos >= this.src.length) {
-      reject(this.fullPath, this.loc, this.facet, '过滤器表达式为空')
-    }
-    const expr = this.parseOr()
-    this.skipWs()
-    if (this.pos < this.src.length) {
-      reject(this.fullPath, this.loc, this.facet, `过滤器语法意外字符 ${JSON.stringify(this.src.slice(this.pos))}`)
-    }
-    return expr
-  }
-
-  private skipWs(): void {
-    while (this.pos < this.src.length && /\s/.test(this.src.charAt(this.pos))) this.pos++
-  }
-
-  private parseOr(): FilterExpr {
-    let left = this.parseAnd()
-    for (;;) {
-      this.skipWs()
-      if (!this.src.startsWith('||', this.pos)) return left
-      this.pos += 2
-      left = { kind: 'or', left, right: this.parseAnd() }
-    }
-  }
-
-  private parseAnd(): FilterExpr {
-    let left = this.parseNot()
-    for (;;) {
-      this.skipWs()
-      if (!this.src.startsWith('&&', this.pos)) return left
-      this.pos += 2
-      left = { kind: 'and', left, right: this.parseNot() }
-    }
-  }
-
-  private parseNot(): FilterExpr {
-    this.skipWs()
-    if (this.src[this.pos] === '!' && this.src[this.pos + 1] !== '=') {
-      this.pos++
-      return { kind: 'not', expr: this.parseNot() }
-    }
-    return this.parsePrimary()
-  }
-
-  private parsePrimary(): FilterExpr {
-    this.skipWs()
-    if (this.src[this.pos] === '(') {
-      this.pos++
-      const inner = this.parseOr()
-      this.skipWs()
-      if (this.src[this.pos] !== ')') {
-        reject(this.fullPath, this.loc, this.facet, '过滤器括号未闭合')
-      }
-      this.pos++
-      return inner
-    }
-    const left = this.parseValue()
-    this.skipWs()
-    const op = this.tryReadOp()
-    if (op === null) return { kind: 'exists', target: left }
-    this.skipWs()
-    const right = op === '=~' ? this.parseRegexOrValue() : this.parseValue()
-    return { kind: 'compare', op, left, right }
-  }
-
-  private tryReadOp(): CompareOp | null {
-    const ops: readonly CompareOp[] = ['===', '!==', '==', '!=', '<=', '>=', '=~', '<', '>']
-    for (const op of ops) {
-      if (this.src.startsWith(op, this.pos)) {
-        this.pos += op.length
-        return op
-      }
-    }
-    return null
-  }
-
-  private parseRegexOrValue(): FilterValue {
-    this.skipWs()
-    if (this.src[this.pos] === '/') return this.parseRegexLiteral()
-    return this.parseValue()
-  }
-
-  private parseRegexLiteral(): FilterValue {
-    this.pos++ // skip opening /
-    let pattern = ''
-    let closed = false
-    let inClass = false
-    while (this.pos < this.src.length) {
-      const ch = this.src.charAt(this.pos)
-      if (ch === '\\' && this.pos + 1 < this.src.length) {
-        pattern += ch + this.src.charAt(this.pos + 1)
-        this.pos += 2
-        continue
-      }
-      if (ch === '[' && !inClass) {
-        inClass = true
-      } else if (ch === ']' && inClass) {
-        inClass = false
-      } else if (ch === '/' && !inClass) {
-        this.pos++
-        closed = true
-        break
-      }
-      pattern += ch
-      this.pos++
-    }
-    if (!closed) reject(this.fullPath, this.loc, this.facet, '过滤器正则字面量未闭合')
-    let flags = ''
-    while (this.pos < this.src.length && /[gimsuy]/.test(this.src.charAt(this.pos))) {
-      flags += this.src.charAt(this.pos++)
-    }
-    try {
-      return { kind: 'regex', regex: compileUserRegex(pattern, flags) }
-    } catch (e) {
-      reject(this.fullPath, this.loc, this.facet, `过滤器正则非法：${(e as Error).message}`)
-    }
-  }
-
-  private parseValue(): FilterValue {
-    this.skipWs()
-    const ch = this.src[this.pos]
-    if (ch === undefined) {
-      reject(this.fullPath, this.loc, this.facet, '过滤器缺少操作数')
-    }
-    if (ch === '@' || ch === '$') {
-      const root = ch === '@' ? 'current' : 'document'
-      this.pos++
-      const steps = this.parsePathSteps()
-      return { kind: 'path', root, steps }
-    }
-    if (ch === '"' || ch === "'") {
-      return { kind: 'literal', value: this.parseString(ch) }
-    }
-    if (ch === '-' || /\d/.test(ch)) {
-      const m = /^-?\d+(?:\.\d+)?/.exec(this.src.slice(this.pos))
-      if (m !== null) {
-        this.pos += m[0].length
-        return { kind: 'literal', value: Number(m[0]) }
-      }
-    }
-    const kw = /^(true|false|null|undefined)\b/.exec(this.src.slice(this.pos))
-    if (kw !== null) {
-      this.pos += kw[0].length
-      const literalMap: Record<string, unknown> = { true: true, false: false, null: null, undefined: undefined }
-      return { kind: 'literal', value: literalMap[kw[0]] }
-    }
-    reject(
-      this.fullPath,
-      this.loc,
-      this.facet,
-      `过滤器无法识别的值起点 ${JSON.stringify(this.src.slice(this.pos, this.pos + 16))}`,
-    )
-  }
-
-  private parseString(quote: string): string {
-    this.pos++
-    let out = ''
-    while (this.pos < this.src.length) {
-      const ch = this.src.charAt(this.pos)
-      if (ch === '\\' && this.pos + 1 < this.src.length) {
-        out += this.src.charAt(this.pos + 1)
-        this.pos += 2
-        continue
-      }
-      if (ch === quote) {
-        this.pos++
-        return out
-      }
-      out += ch
-      this.pos++
-    }
-    reject(this.fullPath, this.loc, this.facet, '过滤器字符串未闭合')
-  }
-
-  private parsePathSteps(): PathStep[] {
-    const steps: PathStep[] = []
-    while (this.pos < this.src.length) {
-      if (this.src[this.pos] === '.') {
-        this.pos++
-        const start = this.pos
-        while (this.pos < this.src.length && NAME_CHAR.test(this.src.charAt(this.pos))) this.pos++
-        if (this.pos === start) {
-          reject(this.fullPath, this.loc, this.facet, '过滤器路径点后缺少属性名')
-        }
-        steps.push({ kind: 'prop', name: this.src.slice(start, this.pos) })
-        continue
-      }
-      if (this.src[this.pos] === '[') {
-        this.pos++
-        this.skipWs()
-        const q = this.src[this.pos]
-        if (q === '"' || q === "'") {
-          const name = this.parseString(q)
-          this.skipWs()
-          if (this.src[this.pos] !== ']') reject(this.fullPath, this.loc, this.facet, '过滤器属性下标未闭合')
-          this.pos++
-          steps.push({ kind: 'prop', name })
-          continue
-        }
-        const m = /^-?\d+/.exec(this.src.slice(this.pos))
-        if (m !== null) {
-          this.pos += m[0].length
-          this.skipWs()
-          if (this.src[this.pos] !== ']') reject(this.fullPath, this.loc, this.facet, '过滤器数字下标未闭合')
-          this.pos++
-          steps.push({ kind: 'index', value: Number(m[0]) })
-          continue
-        }
-        reject(this.fullPath, this.loc, this.facet, '过滤器不支持该下标形态')
-      }
-      break
-    }
-    return steps
-  }
 }
 
 // ── JSONPath 词法解析器（含 AST 缓存）─────────────────────────────────
@@ -394,6 +142,10 @@ export class JsonPathParser {
           tokens.push({ kind: 'filter', expr })
           continue
         }
+        if (isSingleQuotedChildKey(inner)) {
+          tokens.push({ kind: 'child', name: inner.slice(1, -1) })
+          continue
+        }
         if (inner.startsWith('(') || inner.includes('(')) reject(path, loc, facet, '脚本表达式 [()] 不支持')
         if (/^-?\d+$/.test(inner)) {
           tokens.push({ kind: 'index', value: Number(inner) })
@@ -405,10 +157,6 @@ export class JsonPathParser {
           const b = sides[1]
           if (a === undefined || b === undefined) reject(path, loc, facet, `下标内容不合法：${JSON.stringify(inner)}`)
           tokens.push({ kind: 'slice', from: a === '' ? null : Number(a), to: b === '' ? null : Number(b) })
-          continue
-        }
-        if ((inner.startsWith("'") && inner.endsWith("'")) || (inner.startsWith('"') && inner.endsWith('"'))) {
-          tokens.push({ kind: 'child', name: inner.slice(1, -1) })
           continue
         }
         reject(path, loc, facet, `下标内容不合法：${JSON.stringify(inner)}`)
@@ -503,7 +251,7 @@ export class JsonPathEvaluator {
         if (tok.kind === 'slice' && prev.some(Array.isArray)) {
           return { kind: 'miss', detail: `JSONPath 切片裁空：${path}` }
         }
-        if (tok.kind === 'wildcard' && prev.some(Array.isArray)) {
+        if (tok.kind === 'wildcard' && prev.some((v) => Array.isArray(v) || isObjectLike(v))) {
           return { kind: 'list', items: [] }
         }
         if (tok.kind === 'filter' && prev.some((v) => Array.isArray(v) || isObjectLike(v))) {
@@ -575,6 +323,19 @@ export class JsonPathEvaluator {
         }
         case 'filter': {
           if (Array.isArray(v)) {
+            // 仅独立正则字面量可以共用一次受限执行。复合谓词仍逐行短路，动态模式仍按行解析。
+            const expr = tok.expr
+            if (expr.kind === 'compare' && expr.op === '=~' && expr.right.kind === 'regex') {
+              try {
+                const matches = guardedFilter(v as unknown[], expr.right.regex, (row) =>
+                  row == null ? undefined : filterText(resolveFilterValue(expr.left, row, rootData)),
+                )
+                for (const row of matches) out.push(row)
+              } catch (e) {
+                throw new RuleEvalError(e instanceof Error ? e.message : String(e), { ...loc, facet, hits: 0 })
+              }
+              break
+            }
             for (const el of v) {
               if (el !== null && el !== undefined && this.evalFilter(tok.expr, el, rootData, loc, facet)) {
                 out.push(el)
@@ -613,11 +374,8 @@ export class JsonPathEvaluator {
       case 'compare': {
         const leftVal = resolveFilterValue(expr.left, current, rootData)
         if (expr.op === '=~') {
-          if (leftVal === undefined || leftVal === null) return false
-          const text =
-            typeof leftVal === 'string' || typeof leftVal === 'number' || typeof leftVal === 'boolean'
-              ? String(leftVal)
-              : JSON.stringify(leftVal)
+          const text = filterText(leftVal)
+          if (text === undefined) return false
           const re =
             expr.right.kind === 'regex'
               ? expr.right.regex
@@ -635,6 +393,13 @@ export class JsonPathEvaluator {
       }
     }
   }
+}
+
+function filterText(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined
+  return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+    ? String(value)
+    : JSON.stringify(value)
 }
 
 function compileFilterRegex(raw: unknown, loc: SegmentLoc, facet: Facet): RegExp | null {
@@ -783,4 +548,19 @@ export const defaultJsonPathEngine = new JsonPathEngine()
 /** 求值一条 JSONPath 子集路径：`$` 起始，逐 token 走数据。空态口径见文件头。 */
 export function evalJsonPath(path: string, data: unknown, loc: SegmentLoc, facet: Facet): EngineValue {
   return defaultJsonPathEngine.evaluate(path, data, loc, facet)
+}
+
+function isSingleQuotedChildKey(inner: string): boolean {
+  if (inner.length < 2) return false
+  const quote = inner[0]
+  if (quote !== "'" && quote !== '"') return false
+  if (inner[inner.length - 1] !== quote) return false
+  for (let i = 1; i < inner.length - 1; i++) {
+    if (inner[i] === '\\') {
+      i++
+      continue
+    }
+    if (inner[i] === quote) return false
+  }
+  return true
 }

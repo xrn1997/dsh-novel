@@ -16,14 +16,14 @@ const group = (i: number): SearchGroup => ({ sourceId: `s${i}`, sourceName: `s${
 const snapshot = (n: number, phase: 'running' | 'done' = 'running', id = 'J'): SearchJobSnapshot => ({
   id,
   keyword: 'k',
-  phase,
+
   cancelled: false,
   total: 40,
   done: n,
   added: n === 0 ? [] : [group(n)],
   next: n,
   startedAt: 0,
-  ...(phase === 'done' ? { finishedAt: 1 } : {}),
+  ...(phase === 'done' ? { phase, finishedAt: 1 } : { phase }),
 })
 
 const openStream = (frames: Array<(data: string) => void>) =>

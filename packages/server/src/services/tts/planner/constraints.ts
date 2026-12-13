@@ -472,6 +472,14 @@ export function attributeSpeakers(input: AttributeInput): AttributionResult {
     textByParagraph.set(paragraphIndex, list.map((f) => f.text).join(''))
   }
 
+  const mentionsByParagraph = new Map<number, MentionRecord[]>()
+  for (const mention of input.mentions) {
+    const group = mentionsByParagraph.get(mention.paragraphIndex)
+    if (group) group.push(mention)
+    else mentionsByParagraph.set(mention.paragraphIndex, [mention])
+  }
+  const paragraphs = [...textByParagraph.keys()].sort((a, b) => a - b)
+  const nextParagraph = new Map(paragraphs.map((index, i) => [index, paragraphs[i + 1]]))
   const genderByKey = buildGenderMap(input.mentions, input.chapterIndex)
   const recentSubjects: SubjectMemory[] = []
   const recordSubject = (key: string, display: string, paragraphIndex: number): void => {
@@ -517,18 +525,25 @@ export function attributeSpeakers(input: AttributeInput): AttributionResult {
     if (index < 0) return undefined
     // 本段后面还有对白时，下段窥视会张冠李戴
     if (list.slice(index + 1).some((f) => f.kind !== 'narration')) return undefined
-    const nextIndex = [...textByParagraph.keys()].filter((p) => p > fragment.paragraphIndex).sort((a, b) => a - b)[0]
+    const nextIndex = nextParagraph.get(fragment.paragraphIndex)
     if (nextIndex === undefined) return undefined
     const nextText = textByParagraph.get(nextIndex)
     const nextFirst = listByParagraph.get(nextIndex)?.[0]
     if (nextText === undefined || nextFirst === undefined) return undefined
     if (nextFirst.kind !== 'narration' || nextFirst.charStart !== 0) return undefined
     const preview = nextText.slice(0, 24)
-    const nextMentions = mentionsInRange(input.mentions, nextIndex, 0, Math.min(24, nextText.length), false)
+    const nextMentions = mentionsInRange(
+      mentionsByParagraph.get(nextIndex) ?? [],
+      nextIndex,
+      0,
+      Math.min(24, nextText.length),
+      false,
+    )
     return chooseNextLine(preview, nextMentions, input.chapterIndex, nextIndex, recentSubjects)
   }
 
   for (const fragment of input.fragments) {
+    const paragraphMentions = mentionsByParagraph.get(fragment.paragraphIndex) ?? []
     const override = overrideOf(fragment, constraints, input.chapterIndex)
     if (override !== undefined) {
       push(fragment, override)
@@ -554,7 +569,7 @@ export function attributeSpeakers(input: AttributeInput): AttributionResult {
         inCrowdScene = false
       }
       const narMentions = mentionsInRange(
-        input.mentions,
+        paragraphMentions,
         fragment.paragraphIndex,
         fragment.charStart,
         fragment.charEnd,
@@ -592,14 +607,14 @@ export function attributeSpeakers(input: AttributeInput): AttributionResult {
     const after = sentenceEnd >= 0 ? afterRaw.slice(0, sentenceEnd) : afterRaw
     const before = paragraphText.slice(beforeStart, fragment.charStart)
     const beforeMentions = mentionsInRange(
-      input.mentions,
+      paragraphMentions,
       fragment.paragraphIndex,
       beforeStart,
       fragment.charStart,
       false,
     )
     const afterMentions = mentionsInRange(
-      input.mentions,
+      paragraphMentions,
       fragment.paragraphIndex,
       fragment.charEnd,
       fragment.charEnd + after.length,
@@ -611,7 +626,7 @@ export function attributeSpeakers(input: AttributeInput): AttributionResult {
         ? pendingVocative
         : undefined
     pendingVocative = undefined
-    const currentVocative = vocativeOf(fragment, input.mentions, input.chapterIndex)
+    const currentVocative = vocativeOf(fragment, paragraphMentions, input.chapterIndex)
 
     let result: SpeakerResult | undefined
     if (fragment.kind === 'inner-monologue') {

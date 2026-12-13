@@ -42,7 +42,18 @@ function isExportView(value: unknown): value is TtsDramaExportView {
     typeof view.bookKey === 'string' &&
     typeof view.chapterIndex === 'number' &&
     typeof view.engineId === 'string' &&
-    (view.phase === 'running' || view.phase === 'done' || view.phase === 'failed' || view.phase === 'cancelled') &&
+    (view.phase === 'running'
+      ? view.finishedAt === undefined &&
+        view.downloadKey === undefined &&
+        view.error === undefined &&
+        view.errorCode === undefined
+      : Number.isFinite(view.finishedAt) &&
+        (view.phase === 'done'
+          ? typeof view.downloadKey === 'string' && view.error === undefined && view.errorCode === undefined
+          : view.downloadKey === undefined &&
+            typeof view.error === 'string' &&
+            ((view.phase === 'failed' && typeof view.errorCode === 'string') ||
+              (view.phase === 'cancelled' && view.errorCode === undefined)))) &&
     typeof view.done === 'number' &&
     typeof view.total === 'number' &&
     Array.isArray(view.warnings) &&
@@ -58,6 +69,22 @@ function jobOf(payload: unknown): TtsDramaExportView | null {
 
 function belongsTo(view: TtsDramaExportView, bookKey: string, chapterIndex: number, engineId: string): boolean {
   return view.bookKey === bookKey && view.chapterIndex === chapterIndex && view.engineId === engineId
+}
+
+function baseExportView(view: TtsDramaExportView) {
+  return {
+    id: view.id,
+    bookKey: view.bookKey,
+    chapterIndex: view.chapterIndex,
+    engineId: view.engineId,
+    done: view.done,
+    total: view.total,
+    warnings: view.warnings,
+    startedAt: view.startedAt,
+    ...(view.fileName === undefined ? {} : { fileName: view.fileName }),
+    ...(view.mediaType === undefined ? {} : { mediaType: view.mediaType }),
+    ...(view.byteLength === undefined ? {} : { byteLength: view.byteLength }),
+  }
 }
 
 export function TtsDramaExport({
@@ -82,7 +109,13 @@ export function TtsDramaExport({
     setView((current) =>
       current === null
         ? current
-        : { ...current, phase: 'failed' as const, errorCode: 'export-lost', error: t('tts.export.lost') },
+        : {
+            ...baseExportView(current),
+            phase: 'failed',
+            finishedAt: current.finishedAt ?? Date.now(),
+            errorCode: 'export-lost',
+            error: t('tts.export.lost'),
+          },
     )
   }, [t])
 
@@ -132,7 +165,16 @@ export function TtsDramaExport({
       }
       // 取消成功：作废在途轮询的迟到快照，别把刚收口的「已取消」又改回「运行中」
       generation.current += 1
-      setView((current) => (current === null ? current : { ...current, phase: 'cancelled' }))
+      setView((current) =>
+        current === null
+          ? current
+          : {
+              ...baseExportView(current),
+              phase: 'cancelled',
+              finishedAt: Date.now(),
+              error: t('tts.export.cancelled'),
+            },
+      )
     } catch (e) {
       if (generation.current === run) setError(t('tts.export.failed', { detail: messageOf(e) }))
     }
@@ -200,7 +242,6 @@ export function TtsDramaExport({
 
   if (engineId === BROWSER_TTS_ENGINE_ID) return null
 
-  const done = view?.phase === 'done' && view.downloadKey !== undefined
   const pct = view !== null && view.total > 0 ? Math.min(1, Math.max(0, view.done / view.total)) : 0
 
   return (
@@ -220,7 +261,7 @@ export function TtsDramaExport({
             >
               {t('tts.export.cancel')}
             </button>
-          ) : done && view.downloadKey !== undefined ? (
+          ) : view?.phase === 'done' ? (
             <>
               <a
                 className="novel-btn primary sm"
@@ -271,7 +312,7 @@ export function TtsDramaExport({
       )}
       {view !== null && view.phase === 'failed' && (
         <div className="novel-tts-fail" role="alert">
-          {t('tts.export.failed', { detail: view.error ?? view.errorCode ?? '' })}
+          {t('tts.export.failed', { detail: view.error })}
         </div>
       )}
       {error !== null && (

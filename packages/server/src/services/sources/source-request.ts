@@ -117,14 +117,11 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
       // 读面再按目标 URL 收窄一次：HTTP 路径在 `initFor` 已剥过跨站鉴权头，这里把静态头/凭据头
       // 重新叠回去会把那次收窄抵消掉（`ADR-0170` 决定 6 的「防误发」）。
       const base = splitUserAgent(headerOf(source))
+      const rawHeaders = opts.headers === undefined ? base.headers : { ...base.headers, ...opts.headers }
       const headers =
-        opts.headers === undefined
-          ? base.headers
-          : scopedHeaders(
-              { ...base.headers, ...opts.headers },
-              { baseUrl: source.baseUrl, extraSites: extraAllowedSitesOf(source.rules) },
-              url,
-            )
+        url.trim() === ''
+          ? {}
+          : scopedHeaders(rawHeaders, { baseUrl: source.baseUrl, extraSites: extraAllowedSitesOf(source.rules) }, url)
       const userAgent = opts.userAgent ?? base.userAgent
       const page = await deps.webview.fetch(url, {
         ...opts,

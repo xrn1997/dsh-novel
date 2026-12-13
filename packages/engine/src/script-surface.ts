@@ -89,6 +89,7 @@ export const SCRIPT_FIELDS: Readonly<Record<keyof EvalContext, ScriptFieldSpec>>
   fetchGet: { init: 'excluded', why: '宿主能力：经 java.get 双参同步桥出站' },
   fetchConn: { init: 'excluded', why: '宿主能力：经 java.net.URL.openConnection 同步桥出站' },
   jsTimeoutMs: { init: 'excluded', why: '宿主预算：超时由外层 race 控制，不交给脚本' },
+  jsMemoryMb: { init: 'excluded', why: '宿主预算：worker 堆上限（MB），在 evalJsInWorker 装配，脚本不可见' },
   jsLib: { init: 'excluded', why: '宿主能力：jsLib 先于每段 @js 在同上下文执行，不经 init' },
   book: {
     init: 'visible',

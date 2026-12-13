@@ -1,5 +1,5 @@
 /** 搜索 / 发现 / 阅读入口的值形状。 */
-import type { SourceStatus } from './wire-values-source.js'
+import type { JobProgress, SourceStatus } from './wire-values-source.js'
 
 // ── 阅读面 ──────────────────────────────────────────────────────────────
 
@@ -71,10 +71,9 @@ export const SEARCH_BOOKS_CAP = 200
 
 /** 聚合搜索后台任务的读面快照：服务端持有 + 显式快照查询（浏览器自持会切走即丢结果）；`phase` 与 `JobState`
  *  同一套词汇。`added` / `next` 是游标，首帧 = 带 since 的 baseline。 */
-export interface SearchJobSnapshot {
+export type SearchJobSnapshot = JobProgress & {
   id: string
   keyword: string
-  phase: 'running' | 'done' | 'failed'
   /** 用户主动停止（`phase='failed'` 而非失败）：UI 不报红条，已搜出的命中保留；不让 UI 语义寄在 error 文案上。 */
   cancelled: boolean
   /** 本轮真实参搜源数（searchPlan 说了算，与「批数」无关） */
@@ -85,8 +84,6 @@ export interface SearchJobSnapshot {
   added: SearchGroup[]
   next: number
   startedAt: number
-  finishedAt?: number
-  error?: string
 }
 
 /** 发现面的按源清单：每个有分类入口的源 + 它自己声明的分类标题。只给标题、不给入口地址——两方言的地址语义不同，
@@ -120,12 +117,11 @@ export interface ExploreBook {
  *  不带 `total`/`done`/`failures`：单源下 total 恒 1，done/failures 是「一轮多源」的读数。单源失败只有一条泳道，
  *  由 `error` 承载——它不是 `phase` 的替身；抓取失败以带 `error` 的组交回（写主 `explore-job.ts` 的 `absorb`）。
  */
-export interface ExploreSnapshot {
+export type ExploreSnapshot = JobProgress & {
   id: string
   sourceId: string
   sourceName: string
   kind: string
-  phase: 'running' | 'done' | 'failed'
   /** 这一轮被取消（`phase='failed'` 而非失败）：UI 据此不报红条。发现面只有宿主侧取消可达 */
   cancelled: boolean
   /** 本轮占到的页号：第 1 页由提交带来，此后只有成功并入的那页才占号；失败/停止不算（写主 `Held.page`）。 */
@@ -135,8 +131,6 @@ export interface ExploreSnapshot {
   hasMore: boolean
   books: ExploreBook[]
   startedAt: number
-  finishedAt?: number
-  error?: string
 }
 
 /** 每源命中上限（后台搜索任务的持有截断；站点侧搜索面本就只取首页） */

@@ -38,7 +38,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0008`](./0008-no-speculative-storage.md) | 生效中 | 没有需求方的存储层与作用域链，为什么本仓不预先造 |
 | [`0009`](./0009-wire-single-owner.md) | 生效中 | 路由与值形状为什么只许有一个主人 |
 | [`0010`](./0010-intake-dedup-by-address.md) | 生效中 | 同一个站点的源重复导入时保留谁、为什么 |
-| [`0011`](./0011-registry-edit-flush-only.md) | 生效中 | 注册表为什么不暴露 `setX` / `persist` |
+| [`0011`](./0011-registry-edit-flush-only.md) | 生效中 | 注册表为什么不暴露 `setX` / `persist`（配方抛错时的写入由 0181 收窄） |
 | [`0012`](./0012-cache-epoch-and-slot.md) | 生效中 | 缓存为什么靠指纹入文件名，且没有清缓存入口是设计 |
 | [`0013`](./0013-single-atomic-write-queue.md) | 生效中 | 落盘为什么只有一条排队写（同步小文件是例外），以及为什么不许「先删再写」 |
 | [`0014`](./0014-local-books-split-by-content.md) | 生效中 | 本地书为什么按内容分流、两条路互不兜底 |
@@ -208,3 +208,4 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0178`](./0178-large-txt-import-worker.md) | 生效中 | 大 TXT 导入为什么把解码、切章与元数据写进 worker |
 | [`0179`](./0179-four-docs-and-meta-test-retirement.md) | 生效中 | 文档为什么收敛为四份、文档元测试为什么退役（取代 0098） |
 | [`0180`](./0180-retire-local-supersession-markers.md) | 生效中 | 局部取代标记为什么退役、收窄记录为什么只住索引「管什么」列 |
+| [`0181`](./0181-registry-recipe-rollback.md) | 生效中 | 书源编辑配方抛错为什么回滚并跳过写入 |

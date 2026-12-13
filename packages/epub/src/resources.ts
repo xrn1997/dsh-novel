@@ -250,8 +250,7 @@ function verifyJpeg(bytes: Buffer, what: string): void {
 
 /** 熵编码段里 `0xFF` 后跟非填充字节才是标记；`FFD9` 是 EOI（`FF00`/`FFD0-D7` 是数据） */
 function verifyJpegScan(bytes: Buffer, from: number, what: string): void {
-  for (let p = from + 2; p + 1 < bytes.length; p += 1) {
-    if (bytes[p] !== 0xff) continue
+  for (let p = bytes.indexOf(0xff, from + 2); p >= 0 && p + 1 < bytes.length; p = bytes.indexOf(0xff, p + 1)) {
     const next = byteAt(bytes, p + 1, what)
     if (next === 0xff || next === 0x00 || (next >= 0xd0 && next <= 0xd7)) continue
     if (next === 0xd9) return

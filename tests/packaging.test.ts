@@ -236,6 +236,17 @@ describe('包形态声明', () => {
     // 官方包由宿主提供（收录规范：官方 @deepseek-ai/* 用 peerDependencies 声明）
     expect(Object.keys(recordAt(pkg, 'dependencies')).filter((name) => name.startsWith('@deepseek-ai/'))).toEqual([])
   })
+  it('README 兼容窗口、实测名单和徽章与发布清单一致', () => {
+    const readme = readFileSync('README.md', 'utf8')
+    const versions = Object.keys(recordAt(pkg, 'dsh', 'compatibility', 'dshReleases'))
+    const span = `${versions[0]} … ${versions.at(-1)}`
+    expect(readme).toContain('`' + textAt(pkg, 'peerDependencies', '@deepseek-ai/dsh-tools') + '`')
+    expect(readme).toContain(versions.join('、'))
+    expect(readme).toContain(
+      `![Tested with DSH ${span}](https://img.shields.io/badge/DSH-${encodeURIComponent(span.replaceAll('-', '--'))}-brightgreen)`,
+    )
+  })
+
   it('dsh-tools peer 区间按宿主线开口——线内 rc / patch 放行，跨线挡住', () => {
     const range = textAt(pkg, 'peerDependencies', '@deepseek-ai/dsh-tools')
     const dev = textAt(pkg, 'devDependencies', '@deepseek-ai/dsh-tools')

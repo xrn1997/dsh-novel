@@ -1,5 +1,5 @@
 import vm from 'node:vm'
-import { lruInsert, lruTouch } from './lru.js'
+import { lruInsert, lruTouch } from '@dsh-novel/shared/lru.js'
 
 const DEFAULT_JSLIB_CACHE_SIZE = 64
 const DEFAULT_SCRIPT_CACHE_SIZE = 256

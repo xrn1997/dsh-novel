@@ -36,9 +36,9 @@ export class SizeLedger {
    *  并入的保留登记只在**那一轮**有效，扫描收尾时清空（见 `pruneOnce`）。 */
   private running: Promise<void> | null = null
   private pendingKeep = new Set<string>()
-  /** 写入前的保留登记：文件还没落盘（或刚落盘、afterWrite 还没排上）时也要挡住扫描。
-   *  与 `keep` 的区别是**登记时机**——它必须在字节写下去之前发生，才盖得住落盘窗口。 */
-  private readonly reserved = new Set<string>()
+  /** 写入前的保留登记（按路径引用计数）：同一路径并发写入时，任一写方释放不会提前解除另一写方的保护。 */
+  private readonly reserved = new Map<string, number>()
+  private prunePendingOnRelease = false
 
   constructor(dirs: string | readonly string[], maxBytes: ValueSource<number>) {
     this.dirs = typeof dirs === 'string' ? [dirs] : dirs
@@ -47,9 +47,20 @@ export class SizeLedger {
 
   /** 写入前登记一组文件路径；返回的释放函数在写完后调用。保留期间任何 prune 都不删它们。 */
   reserve(files: readonly string[]): () => void {
-    for (const file of files) this.reserved.add(file)
+    for (const file of files) this.reserved.set(file, (this.reserved.get(file) ?? 0) + 1)
+    let released = false
     return () => {
-      for (const file of files) this.reserved.delete(file)
+      if (released) return
+      released = true
+      for (const file of files) {
+        const next = (this.reserved.get(file) ?? 0) - 1
+        if (next <= 0) this.reserved.delete(file)
+        else this.reserved.set(file, next)
+      }
+      if (this.reserved.size === 0 && this.prunePendingOnRelease) {
+        this.prunePendingOnRelease = false
+        void this.prune().catch(() => undefined)
+      }
     }
   }
 
@@ -107,7 +118,11 @@ export class SizeLedger {
         if (total <= maxBytes) break
         // 保留集读三份：本轮开局的那一份、扫描中途才登记上来的（并入本轮的那几笔写），
         // 以及写入前就预约的（落盘窗口里的文件）。
-        if (keep.has(f.file) || this.pendingKeep.has(f.file) || this.reserved.has(f.file)) continue
+        if (keep.has(f.file) || this.pendingKeep.has(f.file)) continue
+        if (this.reserved.has(f.file)) {
+          this.prunePendingOnRelease = true
+          continue
+        }
         try {
           await fs.unlink(f.file)
           total -= f.size
@@ -166,14 +181,20 @@ export class SizeLedger {
       } catch {
         continue
       }
-      for (const name of names) {
-        const file = path.join(dir, name)
-        try {
-          const st = await fs.stat(file)
-          if (st.isFile()) files.push({ file, size: st.size, mtimeMs: st.mtimeMs })
-        } catch {
-          // stat 失败（并发删除等）→ 跳过该文件
-        }
+      // 有界并发，结果仍按目录枚举顺序投影，避免等时间戳文件因完成顺序而改变淘汰顺序。
+      for (let i = 0; i < names.length; i += 16) {
+        const batch = await Promise.all(
+          names.slice(i, i + 16).map(async (name) => {
+            const file = path.join(dir, name)
+            try {
+              const st = await fs.stat(file)
+              return st.isFile() ? { file, size: st.size, mtimeMs: st.mtimeMs } : null
+            } catch {
+              return null
+            }
+          }),
+        )
+        for (const row of batch) if (row !== null) files.push(row)
       }
     }
     return files

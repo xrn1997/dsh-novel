@@ -18,23 +18,27 @@ describe('file store', () => {
     expect(() => s.put('big', bytes('12345'))).toThrow()
     expect(s.get('big')).toBeUndefined()
   })
-  it('同键覆盖不挤掉另一条：两把键都还在表里', () => {
+  it('同键覆盖不挤掉另一条且刷新 LRU 顺序', () => {
     const s = createFileStore({ entries: 2, bytes: 1024 })
     s.put('a', bytes('1'))
     s.put('b', bytes('2'))
     s.put('a', bytes('3'))
+    expect(s.get('b')).not.toBeUndefined()
     expect(s.get('a')).not.toBeUndefined()
-    expect(s.get('b')).not.toBeUndefined()
+    // 命中 a 后，b 变成最旧
+    s.put('c', bytes('4'))
+    expect(s.get('b')).toBeUndefined()
+    expect(s.get('a')).not.toBeUndefined()
   })
-  // 顺序：先判单文件字节上限（超限抛错不入表），再在条数满时淘汰最旧，最后 set
-  // （覆盖已有键也照样先淘汰）。
-  // 回归钉子：前一条用例在「先删后插」的写法下同样会绿，钉不住顺序。
-  it('满表时覆盖已有键也先按插入序淘汰最旧', () => {
-    const s = createFileStore({ entries: 2, bytes: 1024 })
-    s.put('a', bytes('1'))
-    s.put('b', bytes('2'))
-    s.put('b', bytes('3'))
-    expect(s.get('a')).toBeUndefined()
-    expect(s.get('b')).not.toBeUndefined()
+  it('get() 刷新热度 + 总常驻字节上限淘汰最旧', () => {
+    const s = createFileStore({ entries: 10, bytes: 10, totalBytes: 8 })
+    s.put('a', bytes('1234'))
+    s.put('b', bytes('5678'))
+    expect(s.get('a')).not.toBeUndefined()
+    // 写入 4 字节新项需淘汰最旧的 b（因为 a 刚被 get 刷新）
+    s.put('c', bytes('9012'))
+    expect(s.get('b')).toBeUndefined()
+    expect(s.get('a')).not.toBeUndefined()
+    expect(s.get('c')).not.toBeUndefined()
   })
 })

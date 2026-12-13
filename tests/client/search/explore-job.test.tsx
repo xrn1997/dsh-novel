@@ -13,19 +13,25 @@ afterEach(cleanup)
 
 /** 单源的一轮快照：两个点名（源身份 + 类）就在形状里；形状里没有跨源读数，
  *  跨源那种账归聚合面，不在这一份快照里留第二住址。 */
-const snap = (over: Partial<ExploreSnapshot> = {}): ExploreSnapshot => ({
-  id: 'j1',
-  sourceId: 's9',
-  sourceName: '站点甲',
-  kind: '玄幻',
-  phase: 'running',
-  cancelled: false,
-  page: 1,
-  hasMore: false,
-  books: [],
-  startedAt: 1,
-  ...over,
-})
+const snap = (over: Partial<ExploreSnapshot> = {}): ExploreSnapshot => {
+  const { phase = 'running', finishedAt, error, ...fields } = over
+  return {
+    id: 'j1',
+    sourceId: 's9',
+    sourceName: '站点甲',
+    kind: '玄幻',
+
+    cancelled: false,
+    page: 1,
+    hasMore: false,
+    books: [],
+    startedAt: 1,
+    ...fields,
+    ...(phase === 'running'
+      ? { phase }
+      : { phase, finishedAt: finishedAt ?? 2, ...(error === undefined ? {} : { error }) }),
+  }
+}
 
 const book = (name: string, over: Partial<ExploreBook> = {}): ExploreBook => ({
   name,
@@ -302,6 +308,7 @@ describe('useExploreJob', () => {
       sourceName: '站点甲',
       kind: '玄幻',
       phase: 'failed',
+      finishedAt: 2,
       cancelled: false,
       page: 1,
       hasMore: false,

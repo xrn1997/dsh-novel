@@ -1,7 +1,6 @@
-import render from 'dom-serializer'
 import { isPutOnlyRule, RuleEvalError } from '@dsh-novel/engine/index.js'
 import type { EngineValue, Facet, LiveNode, RuleUsage } from '@dsh-novel/engine/index.js'
-import { nodePathOf } from '@dsh-novel/engine/dom.js'
+import { nodePathOf, renderNodesHtml } from '@dsh-novel/engine/dom.js'
 import { absUrl, absUrlKeepOption, stripUrlOption } from './http/url.js'
 import { log } from './http/log.js'
 import { formatIntro } from './reading/content.js'
@@ -9,9 +8,6 @@ import { EXPLORE_OF_GENERIC, PAIR_OF, WHOLE_SET_FIELD, wholeSetEnabled } from '.
 import type { HitFieldModel } from './sources/rule-fields.js'
 import type { SearchHit } from '@dsh-novel/shared/wire.js'
 import type { NormalizedRules, NovelSource } from './types.js'
-
-/** dom-serializer 的入参类型取它自己声明的那一份（它依赖 domhandler 6，cheerio 产出的是 domhandler 5）。 */
-type RenderableNode = Parameters<typeof render>[0]
 
 /** 页面快照（URL + 解码后正文 + 可选 JSON）。`url` 是**实际落地**地址（相对链接按它解析）；`requestedUrl` 只作诊断（两者不同＝被跳转走了）。 */
 export interface Page {
@@ -102,12 +98,8 @@ export function extractItems(v: EngineValue): string[] {
       return [...v.items]
     case 'matches':
       return v.rows.map((r) => rowParts(r).join('\t'))
-    // encodeEntities:'utf8'：默认选项把 CJK 全部编码成 &#x…; 数字实体；'utf8' 只转义 &<> 保留可读原文
-    // 两代 domhandler 同形不同名（cheerio 给我们 5，dom-serializer 声明 6）：它按 `node.type` 字符串
-    // 分派、不认 `instanceof`，两代节点的 type 字面量相同，所以这里只是声明面的同一性错位，转一次
-    // 类型不改任何行为（运行时兼容由 `tests/server/services/bridge.test.ts` 的 nodes 分支钉住）。
     case 'nodes':
-      return v.nodes.toArray().map((n) => render(n as unknown as RenderableNode, { encodeEntities: 'utf8' }))
+      return renderNodesHtml(v.nodes)
   }
 }
 

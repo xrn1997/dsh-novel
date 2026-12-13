@@ -158,4 +158,37 @@ describe('SizeLedger 的全扫间隔', () => {
     await ledger.prune()
     await expect(fs.stat(b)).rejects.toThrow()
   })
+
+  it('同一路径两次预约：先释放一次仍受保护，全部释放后补跑 prune', async () => {
+    const dir = await makeTempDir('novel-ledger-refcount-')
+    let cap = 1000
+    const ledger = new SizeLedger(dir, () => cap)
+    const a = path.join(dir, 'a')
+    const b = path.join(dir, 'b')
+    await fs.writeFile(a, 'x'.repeat(90))
+    await fs.writeFile(b, 'x'.repeat(90))
+    // b 更旧：淘汰会先选它
+    const older = new Date(Date.now() - 60_000)
+    await fs.utimes(b, older, older)
+    await ledger.afterWrite([
+      { file: a, bytes: 90 },
+      { file: b, bytes: 90 },
+    ])
+
+    const release1 = ledger.reserve([b])
+    const release2 = ledger.reserve([b])
+    cap = 10
+    await ledger.prune()
+    expect(await fs.stat(b).then(() => true), '两次预约都在，b 不该被删').toBe(true)
+    await expect(fs.stat(a), '可淘汰的 a 照常删除').rejects.toThrow()
+
+    release1()
+    await ledger.prune()
+    expect(await fs.stat(b).then(() => true), '还剩一次预约，仍受保护').toBe(true)
+
+    release2()
+    await vi.waitFor(async () => {
+      await expect(fs.stat(b), '预约全释放 + prunePending 补跑后淘汰').rejects.toThrow()
+    })
+  })
 })

@@ -642,7 +642,13 @@ export function TtsCastDrawer({
           </div>
         ) : null}
         <div className="novel-tts-cast-scroll">
-          {entities.length === 0 ? (
+          {view === null ? (
+            error === null ? (
+              <div role="status" className="novel-tts-note">
+                {t('common.loading')}
+              </div>
+            ) : null
+          ) : entities.length === 0 ? (
             <div className="novel-tts-note">{t('tts.cast.emptyEntities')}</div>
           ) : admittedEntities.length === 0 ? (
             <div className="novel-tts-note">{t('tts.cast.candidatesOnly')}</div>

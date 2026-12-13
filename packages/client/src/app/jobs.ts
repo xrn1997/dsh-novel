@@ -18,10 +18,16 @@ import { STATUS_POLL_MS } from './util.js'
  * 常驻状态层（`shell.overlay`）单实例轮询，结果写进本模块的任务镜像，视图环内的消费者只读镜像。
  * 轮询仪式住 `client/app/job-channel.ts` 的纯轮询那一路；本模块只交取数与镜像写入。任务面这一条
  * **没有身份、没有终态即停**：读面抖动只如实置 `stale`，不把「这一拍没读到」当成任务结束了。
- */
+ * 空闲（无任务 / 终态）时退避到 30s，页面隐藏时同样降到 30s；恢复可见立即重拉，不让后台标签页
+ * 空转，也不让切回前台时等满一拍。 */
+const IDLE_QUICK_TICKS = 4
+const IDLE_MAX_POLL_MS = 30_000
+const HIDDEN_POLL_MS = 30_000
 
 export async function startImportJob(files: Array<{ name: string; text: string }>): Promise<JobStarted> {
-  return apiSend<JobStarted>(ROUTES.sourcesImport, bodies.import(files))
+  const started = await apiSend<JobStarted>(ROUTES.sourcesImport, bodies.import(files))
+  refreshJob()
+  return started
 }
 
 export async function startBatchProbeJob(ids: string[]): Promise<JobStarted> {
@@ -117,24 +123,39 @@ export function useJobPolling(deps: JobStatusDeps = prodJobStatusDeps): void {
   const depsRef = useRef(deps)
   depsRef.current = deps
   useEffect(() => {
+    let delay = STATUS_POLL_MS
+    let idleTicks = 0
+    const hidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+    const nextDelay = (): number =>
+      hidden() ? HIDDEN_POLL_MS : idleTicks < IDLE_QUICK_TICKS ? STATUS_POLL_MS : Math.min(delay * 2, IDLE_MAX_POLL_MS)
     const channel = createJobChannel<JobState | null, null>(
       {
         read: async () => depsRef.current.fetchJobStatus(), // 读面：注入 deps 的取数
         apply: (_round, job) => {
           if (job !== null && job.kind === 'import') lastImportJob = job // 顺带喂缓存（probe 任务不覆盖）
-          jobSurface.set({ job, stale: false })
+          const prev = jobSurface.get()
+          if (prev.stale || JSON.stringify(prev.job) !== JSON.stringify(job)) jobSurface.set({ job, stale: false })
+          idleTicks = job?.phase === 'running' || prev.job?.id !== job?.id ? 0 : idleTicks + 1
+          delay = nextDelay()
           return true // 状态镜像永远接着看：这一条没有「终态即停」这一维
         },
         sameRound: () => true, // 没有身份：每一拍读到的都是「此刻的服务端」
         onReadError: () => {
-          jobSurface.set({ ...jobSurface.get(), stale: true })
+          delay = hidden() ? HIDDEN_POLL_MS : STATUS_POLL_MS
+          if (!jobSurface.get().stale) jobSurface.set({ ...jobSurface.get(), stale: true })
           return true // 抖动继续：任务面要显示「连接异常，重试中」，不是就此停摆
         },
       },
-      STATUS_POLL_MS,
+      () => delay,
     )
+    const onVisibility = (): void => {
+      if (!hidden()) refreshJob()
+    }
+    const canListen = typeof document !== 'undefined'
+    if (canListen) document.addEventListener('visibilitychange', onVisibility)
     channel.start(null)
     return () => {
+      if (canListen) document.removeEventListener('visibilitychange', onVisibility)
       channel.stop()
     }
   }, [n])

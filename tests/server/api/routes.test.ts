@@ -865,14 +865,12 @@ describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账'
     const badGender = await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsCastConstraint.path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(
-        bodies.ttsCastConstraint({
-          bookKey,
-          engine: engineId,
-          action: 'add',
-          constraint: { kind: 'gender', a: entityId, value: 'Female' },
-        }),
-      ),
+      body: JSON.stringify({
+        bookKey,
+        engine: engineId,
+        action: 'add',
+        constraint: { kind: 'gender', a: entityId, value: 'Female' },
+      }),
     })
     expect(badGender.status).toBe(400)
     expect((await errorOf(badGender)).message).toContain('male / female / unknown')

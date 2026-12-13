@@ -84,7 +84,7 @@ export const DIRECT_VOICES_WAIT_MS = 1500
 export function awaitDirectVoices(): Promise<boolean> {
   const ready = (): boolean => browserSpeechVoices().length > 0
   if (ready()) return Promise.resolve(true)
-  const speech = browserSpeech() as unknown as VoicesEvents | null
+  const speech: VoicesEvents | null = browserSpeech()
   if (speech === null) return Promise.resolve(false)
   return new Promise<boolean>((resolve) => {
     let settled = false
@@ -137,7 +137,7 @@ interface VoicesEvents {
 /** 补一次量并订 `voiceschanged`，返回退订；没有直出能力时只补量，不炸。 */
 export function watchDirectVoices(): () => void {
   directVoicesStore.set({ list: browserTtsVoices() })
-  const speech = browserSpeech() as unknown as VoicesEvents | null
+  const speech: VoicesEvents | null = browserSpeech()
   if (speech === null) return () => {}
   const onChange = (): void => {
     directVoicesStore.set({ list: browserTtsVoices() })
@@ -155,7 +155,7 @@ const audioFace: AudioFace = { create: () => new Audio() }
 
 /** 分片音频图：AudioContext / 兜底 `<audio>` 都在首次真正使用时才取全局。 */
 const audioGraph = new AudioGraphPlayer({
-  createAudioElement: () => new Audio() as unknown as GraphAudioElement,
+  createAudioElement: () => new Audio() as GraphAudioElement,
 })
 
 /** 直出面：音色、造句、开口、撤队与「还在念吗」都在调用时读全局。 */

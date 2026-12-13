@@ -25,7 +25,12 @@ export interface BookContentLocal {
 
 export interface BookContentOnline {
   toc(sourceId: string, bookUrl: string, opts?: { refresh?: boolean }): Promise<ChapterEntry[]>
-  chapterText(sourceId: string, bookKey: string, index: number, opts?: { refresh?: boolean }): Promise<string>
+  chapterText(
+    sourceId: string,
+    bookKey: string,
+    index: number,
+    opts?: { refresh?: boolean; signal?: AbortSignal },
+  ): Promise<string>
 }
 
 export interface BookContentParts {
@@ -62,8 +67,9 @@ export class BookContent {
     sourceId: string,
     bookKey: string,
     index: number,
-    opts?: { refresh?: boolean },
+    opts?: { refresh?: boolean; signal?: AbortSignal },
   ): Promise<ChapterContent> {
+    opts?.signal?.throwIfAborted()
     if (this.isLocal(sourceId)) {
       return normalizeText(await this.requireLocal().getChapterContent(bookKey, index))
     }

@@ -1,23 +1,14 @@
 import type { Readable } from 'node:stream'
-import * as rawBufferCrc32 from 'buffer-crc32'
+import { crc32 } from 'node:zlib'
 import { fromBuffer, type Entry, type ZipFile } from 'yauzl'
 import { bookError, EpubImportError, rejectBook } from './errors.js'
-
-/** 本层只用增量累计这一个方法，不必把 buffer-crc32 那份声明拖进来 */
-type Crc32 = { readonly unsigned: (buffer: Buffer, partial?: number) => number }
-
-/**
- * buffer-crc32 的声明面与运行时面不一致（不是本仓偏好）：类型声明是 `export =`，运行时只导出 `default`。取 default、取不到退回
- * namespace：两条解析路径下 default 都指同一个函数对象。这里是本文件唯一为依赖包形状让路的地方。
- */
-const crc32 = (rawBufferCrc32 as unknown as { default?: Crc32 }).default ?? rawBufferCrc32
 
 /**
  * 增量 CRC32（`unsigned` 的取值口径：partial 传上一次的返回值）。对外露这一行：正文层核 PNG chunk 的 CRC 也要算同一件事——
  * 那一层再抄一份这种让路代码就会长出第二个让路点，所以让路只留在本文件。
  */
 export function crc32Unsigned(buffer: Buffer, partial = 0): number {
-  return crc32.unsigned(buffer, partial)
+  return crc32(buffer, partial)
 }
 
 /**
@@ -94,6 +85,7 @@ export class EpubArchive {
   private readonly budget: EpubLimits
   private usedBytes = 0
   private closed = false
+  private readonly pendingOpens = new Set<(err: Error) => void>()
 
   private constructor(
     zip: ZipFile,
@@ -105,6 +97,12 @@ export class EpubArchive {
     this.byName = byName
     this.entries = entries
     this.budget = budget
+    zip.on('error', (cause: unknown) => {
+      const err = wrapError(cause, 'EPUB 归档底层读取失败')
+      this.abort()
+      for (const rejectOpen of this.pendingOpens) rejectOpen(err)
+      this.pendingOpens.clear()
+    })
   }
 
   /** 唯一的构造路径：打开归档、扫中央目录逐条过安全门，全绿才交出句柄 */
@@ -159,6 +157,7 @@ export class EpubArchive {
       zip.on('end', () => {
         if (settled) return
         settled = true
+        zip.off('error', fail)
         resolve(new EpubArchive(zip, byName, table, budget))
       })
       zip.readEntry()
@@ -197,7 +196,7 @@ export class EpubArchive {
         if (this.usedBytes > this.budget.totalBytes) {
           rejectBook(`EPUB 累计解压超过上限 ${this.budget.totalBytes} 字节（本条：${key}）`)
         }
-        runningCrc = crc32.unsigned(buf, runningCrc)
+        runningCrc = crc32(buf, runningCrc)
         chunks.push(buf)
       }
     } catch (e) {
@@ -226,7 +225,10 @@ export class EpubArchive {
 
   private openStream(entry: Entry, key: string): Promise<Readable> {
     return new Promise((resolve, reject) => {
+      const onZipError = (err: Error): void => reject(err)
+      this.pendingOpens.add(onZipError)
       this.zip.openReadStream(entry, (err, stream) => {
+        this.pendingOpens.delete(onZipError)
         if (err) reject(wrapError(err, `EPUB 条目 ${key} 无法解压`))
         else resolve(stream)
       })

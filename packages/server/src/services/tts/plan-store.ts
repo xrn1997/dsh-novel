@@ -297,11 +297,15 @@ function mustDir(dir: string | null): string {
 }
 
 /** 磁盘读回的形状门：键必须自洽，其余字段是可播放所需的最小集合；坏形状按未命中处理。 */
+function nonnegativeIndex(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
 function planFromDisk(value: unknown, planKey: string): TtsChapterPlan | null {
   if (typeof value !== 'object' || value === null) return null
   const plan = value as Partial<TtsChapterPlan>
   if (plan.planKey !== planKey) return null
-  if (typeof plan.planVersion !== 'number' || typeof plan.chapterIndex !== 'number') return null
+  if (!nonnegativeIndex(plan.planVersion) || !nonnegativeIndex(plan.chapterIndex)) return null
   if (typeof plan.bookKey !== 'string') return null
   if (!isTier(plan.effectiveTier) || !isTtsMode(plan.mode)) return null
   if (!Array.isArray(plan.fragments) || !Array.isArray(plan.castSummary)) return null
@@ -322,10 +326,10 @@ function isFragmentShape(value: unknown): boolean {
   return (
     typeof fragment.id === 'string' &&
     typeof fragment.text === 'string' &&
-    typeof fragment.paragraphIndex === 'number' &&
-    typeof fragment.fragmentIndex === 'number' &&
+    nonnegativeIndex(fragment.paragraphIndex) &&
+    nonnegativeIndex(fragment.fragmentIndex) &&
     isTtsEmotionTag(fragment.emotionTag) &&
-    typeof fragment.pauseBeforeMs === 'number' &&
-    typeof fragment.pauseAfterMs === 'number'
+    nonnegativeIndex(fragment.pauseBeforeMs) &&
+    nonnegativeIndex(fragment.pauseAfterMs)
   )
 }

@@ -251,3 +251,13 @@ describe('配置收缝', () => {
     ).toEqual(['127.0.0.1', 'localhost'])
   })
 })
+
+it('混合配置同时校验静态输入和后续每次活值读取', () => {
+  const timeout = ref(1000)
+  expect(() => resolveConfig({ searchTimeoutMs: timeout, ttsDefaultRate: 0 })).toThrow(/ttsDefaultRate/)
+  const config = resolveConfig({ searchTimeoutMs: timeout })
+  timeout[VOLATILE_WRITE](-1)
+  expect(() => config.searchTimeoutMs).toThrow(/searchTimeoutMs/)
+  timeout[VOLATILE_WRITE](500)
+  expect(config.searchTimeoutMs).toBe(500)
+})

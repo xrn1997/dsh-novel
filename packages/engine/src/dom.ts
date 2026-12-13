@@ -327,6 +327,12 @@ function firstDataAttr(attribs: Record<string, string>): string {
   return ''
 }
 
+/** 把命中节点列表逐条序列化成 outerHTML 片段（UTF-8 原文，仅转义 &<>）。 */
+export function renderNodesHtml(nodes: Cheerio<AnyNode>): string[] {
+  const $ = cheerio.load('')
+  return nodes.toArray().map((n) => $.html(n, { xml: { xmlMode: false, encodeEntities: 'utf8' } }))
+}
+
 /** HTML 片段 → 纯文本（块级边界换行；keepImages 见 nodeText） */
 export function htmlToText(html: string, opts?: { keepImages?: boolean }): string {
   const $ = cheerio.load(html)

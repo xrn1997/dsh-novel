@@ -167,7 +167,7 @@ export function ReaderTopBar(props: {
           onClick={onTogglePrefs}
           title={t('reader.settings')}
         >
-          Aa
+          {t('reader.moyu.shortcut.aa')}
         </button>
         <button
           type="button"

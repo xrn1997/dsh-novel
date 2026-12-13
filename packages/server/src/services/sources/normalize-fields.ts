@@ -128,7 +128,7 @@ export function rawExploreFields(raw: unknown): Pick<NormalizedRules, ExploreFie
       // 键恒落一个数组：脏形状（非数组）留在这一格里由调用方那一步收敛，不在此处冒充分类
       if (Array.isArray(got)) out.ruleExploreKinds = got as NormalizedRules['ruleExploreKinds']
     } else if (typeof got === 'string' && got.length > 0) {
-      ;(out as unknown as Record<string, string>)[k] = got
+      out[k] = got
     }
   }
   return out

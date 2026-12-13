@@ -135,18 +135,7 @@ export const bodies = {
     [PARAMS.engine]: p.engine,
     [BODY.action]: p.action,
     ...(p.constraintId === undefined ? {} : { [BODY.constraintId]: p.constraintId }),
-    ...(p.constraint === undefined
-      ? {}
-      : {
-          [BODY.constraint]: {
-            [PARAMS.kind]: p.constraint.kind,
-            [BODY.a]: p.constraint.a,
-            ...(p.constraint.b === undefined ? {} : { [BODY.b]: p.constraint.b }),
-            ...(p.constraint.value === undefined ? {} : { [BODY.value]: p.constraint.value }),
-            ...(p.constraint.chapterIndex === undefined ? {} : { [BODY.chapterIndex]: p.constraint.chapterIndex }),
-            ...(p.constraint.fragmentId === undefined ? {} : { [BODY.fragmentId]: p.constraint.fragmentId }),
-          },
-        }),
+    ...(p.action === 'add' ? { [BODY.constraint]: { ...p.constraint } } : {}),
   }),
   /** ⑩ 整章有声剧导出：书/章/引擎必填；旁白音色与模式缺席即不落键（由门面取书级偏好/缺省）。 */
   ttsDramaExport: (p: TtsDramaExportStartBody): Record<string, unknown> => ({

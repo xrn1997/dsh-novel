@@ -96,7 +96,9 @@ export class LocalLifecycle {
         totalChapters: imported.chapterCount,
       })
     } catch (e) {
-      await copies.remove(imported.bookKey)
+      await copies.remove(imported.bookKey).catch((rmErr: unknown) => {
+        log.warn(`入架失败后回收本地书副本失败（${imported.bookKey}）：`, rmErr)
+      })
       throw e
     }
     return {
@@ -113,11 +115,28 @@ export class LocalLifecycle {
     return { removed: await this.removeShelfAndCopies(bookKey, false) }
   }
 
-  /** 批量删：与单删同一条顺序；副本删失败即抛出、架位整批保留可重试，未知键静默跳过。 */
+  /** 批量删：按本清理，已成功删掉磁盘副本的条同步移出架位，失败的那本保留在架上可重试。 */
   async removeBooks(bookKeys: readonly string[]): Promise<BatchRemoved> {
-    await this.removeCopies(bookKeys, false)
-    const removed = this.parts.shelf.removeMany(bookKeys)
+    const copies = this.parts.copies
+    const uniq = [...new Set(bookKeys)]
+    const shelfReady: string[] = []
+    let copyError: unknown
+    let hasCopyError = false
+    for (const key of uniq) {
+      if (isLocalBookKey(key) && copies !== null && this.parts.shelf.get(key) !== undefined) {
+        try {
+          await copies.remove(key)
+        } catch (e) {
+          copyError = e
+          hasCopyError = true
+          break
+        }
+      }
+      shelfReady.push(key)
+    }
+    const removed = shelfReady.length === 0 ? [] : this.parts.shelf.removeMany(shelfReady)
     await this.notifyRemoved(removed)
+    if (hasCopyError) throw copyError
     return { removed: removed.length }
   }
 

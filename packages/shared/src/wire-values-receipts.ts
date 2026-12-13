@@ -79,8 +79,4 @@ export interface ApiErrorBody {
 }
 
 /** 统一信封：成功 `{ ok: true, value }`；失败 `{ ok: false, error }` */
-export interface ApiEnvelope<T> {
-  ok: boolean
-  value?: T
-  error?: ApiErrorBody
-}
+export type ApiEnvelope<T> = { ok: true; value: T; error?: never } | { ok: false; error: ApiErrorBody; value?: never }

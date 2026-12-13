@@ -522,21 +522,14 @@ export class TtsPlan {
     const { identity, storageKey } = this.castTargetOf(bookKey)
     await this.deps.graphStore.loadOrCreate(identity, bookKey)
     if (p.action === 'remove') {
-      if (p.constraintId === undefined) throw new InvalidRequestError('撤销约束需带 constraintId')
       await this.deps.graphStore.removeConstraint(storageKey, p.constraintId)
     } else {
       const input = p.constraint
-      if (input === undefined) throw new InvalidRequestError('追加约束需带 constraint')
       const constraint: EntityConstraint = {
         id: p.constraintId ?? (input.kind === 'gender' ? userGenderConstraintId(input.a) : randomUUID()),
-        kind: input.kind,
-        a: input.a,
-        ...(input.b === undefined ? {} : { b: input.b }),
-        ...(input.value === undefined ? {} : { value: input.value }),
+        ...input,
         source: 'user',
         weight: Number.POSITIVE_INFINITY,
-        ...(input.chapterIndex === undefined ? {} : { chapterIndex: input.chapterIndex }),
-        ...(input.fragmentId === undefined ? {} : { fragmentId: input.fragmentId }),
         createdAt: Date.now(),
       }
       await this.deps.graphStore.appendConstraint(storageKey, constraint)

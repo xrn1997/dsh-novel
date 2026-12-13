@@ -58,7 +58,10 @@ describe('tts/plan 路由与 query 构造器', () => {
               bookKey: 'b',
               engine: 'e',
               action: 'add',
-              constraint: { [PARAMS.kind]: 'alias', [BODY.a]: 'e1', [field]: key },
+              constraint:
+                field === BODY.value
+                  ? { [PARAMS.kind]: 'speaker-override', a: 'e1', value: key, chapterIndex: 0, fragmentId: 'f' }
+                  : { [PARAMS.kind]: 'alias', [BODY.a]: 'e1', b: 'e2', [field]: key },
             }),
           `${key}@${field}`,
         ).toThrow(new RegExp(`${BODY.constraint}\\.${field}`))

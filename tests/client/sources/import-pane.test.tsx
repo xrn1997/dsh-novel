@@ -185,6 +185,7 @@ describe('ImportPane 接线（deps seam 驱动）', () => {
       id: 'imp2',
       kind: 'import',
       phase: 'done',
+      finishedAt: 2,
       total: 2,
       done: 2,
       counts: { ok: 1, failed: 1, dupSkipped: 0, replaced: 0, review: 0 },

@@ -278,16 +278,16 @@ export function rehydrateStoredSource(s: NovelSource): boolean {
     vacant: () => {
       const wantExplore = rawExploreFields(s.raw)
       if (wantExplore !== undefined) {
-        const rules = s.rules as unknown as Record<string, unknown>
+        const rules = s.rules
         for (const [k, v] of Object.entries(wantExplore)) {
-          const cur = rules[k]
-          const vacant = cur === undefined || cur === null || (Array.isArray(cur) && (cur as unknown[]).length === 0)
-          const hasValue = Array.isArray(v) ? (v as unknown[]).length > 0 : v !== null
+          const cur: unknown = Reflect.get(rules, k)
+          const vacant = cur === undefined || cur === null || (Array.isArray(cur) && cur.length === 0)
+          const hasValue = Array.isArray(v) ? v.length > 0 : v !== null
           if (hasValue && vacant) {
-            rules[k] = v
+            Object.assign(rules, { [k]: v })
             mark()
           } else if (cur === undefined) {
-            rules[k] = v
+            Object.assign(rules, { [k]: v })
             mark()
           }
         }
@@ -310,10 +310,10 @@ export function rehydrateStoredSource(s: NovelSource): boolean {
     missing: () => {
       const wantMeta = rawBookMetaFields(s.raw)
       if (wantMeta !== undefined) {
+        const rules = s.rules
         for (const [k, v] of Object.entries(wantMeta)) {
-          const rules = s.rules as unknown as Record<string, string | null | undefined>
-          if (rules[k] === undefined) {
-            rules[k] = v
+          if (!Object.hasOwn(rules, k) || Reflect.get(rules, k) === undefined) {
+            Object.assign(rules, { [k]: v })
             mark()
           }
         }

@@ -13,7 +13,7 @@ import {
   engineFetchRaw,
 } from '../engine-fetch.js'
 import type { HeadersInput } from '../engine-fetch.js'
-import { headerOf, effectiveUserAgent } from '../http/fetcher.js'
+import { headerOf, effectiveUserAgent, overlayHeaders } from '../http/fetcher.js'
 import type { Fetcher } from '../http/fetcher.js'
 import { jsHeaderCodeOf, parseObjectJson, stringTableOf } from './normalize.js'
 import { firstValue } from '../bridge.js'
@@ -325,7 +325,7 @@ export async function resolveHeaders(
     // 与静态头共用同一宽松度（严格 JSON → 单引号交换）与同一键值筛（stringTableOf）——「哪些头条目活着」的口径只住 normalize 一处。
     const parsed = parseObjectJson(text)
     if (parsed === undefined) throw new Error('动态头规则产物不是对象 JSON')
-    return { ...stringTableOf(parsed), ...staticHeaders }
+    return overlayHeaders(stringTableOf(parsed), staticHeaders)
   } catch (e) {
     log.warn(`动态头规则求值失败，回退静态头（${source.name}）：`, e instanceof Error ? e.message : String(e))
     return staticHeaders

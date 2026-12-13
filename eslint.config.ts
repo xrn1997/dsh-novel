@@ -175,7 +175,6 @@ const ENGINE_FRONTEND: readonly FrontendRow[] = [
     modules: [
       { module: 'grammar', symbols: ['hasExplicitValueHead', 'hasListEntryMarker', 'parseTails'] },
       { module: 'select', symbols: ['isValueTerminal'] },
-      { module: 'lru', symbols: ['lruInsert', 'lruTouch'] },
       { module: 'types', symbols: [] },
     ],
     why: '组合根按 lex→parseCst→analyze→lower 串四段，另持 extended 独立入口（不进缓存）；只许向下',
@@ -337,6 +336,41 @@ const FRONTEND_SYMBOL_CONFIGS: Linter.Config[] = ENGINE_FRONTEND.flatMap((row) =
  * `no-confusing-void-expression` 一并关掉——它只改写法、不挡缺陷类（逐处改法就是给箭头简写
  * 加大括号，改完可观察行为不变）。
  */
+const commonSyntax = [
+  {
+    selector: String.raw`:matches(ImportDeclaration,ExportNamedDeclaration,ExportAllDeclaration)[source.value=/^\.\.?\//]:not([source.value=/\.(js|css\?inline)$/])`,
+    message: '相对模块路径使用 .js 扩展名',
+  },
+  {
+    selector: 'JSXText[value=/[a-zA-Z]{3}|[一-鿿]/]:not(JSXElement:has(> JSXOpeningElement[name.name=code]) > JSXText)',
+    message: '可见文案经 useCopy() 读取',
+  },
+  { selector: "JSXAttribute[name.name='style'] > Literal", message: '静态样式写入 CSS' },
+]
+const slotSyntax = [
+  {
+    selector: "CallExpression[callee.object.name='slots'][callee.property.name='register']",
+    message: '槽位只在客户端组合根注册',
+  },
+]
+const moduleSyntax = [{ selector: "TSModuleDeclaration[id.type='Literal']", message: '宿主声明合并只允许已审定的接口' }]
+const egressSyntax = [
+  {
+    selector: "Identifier[name='TRUSTED_EGRESS']",
+    message: 'TRUSTED_EGRESS 只许 egress.ts 与 TTS / 订阅导入两家登记用途使用',
+  },
+  {
+    selector: "Property[key.name='mode'] > Literal[value='trusted']",
+    message: '不得手写 { mode: "trusted" }：trusted 出站只许经 egress.ts 的 TRUSTED_EGRESS',
+  },
+]
+const castSyntax = [
+  {
+    selector: 'TSAsExpression > TSAsExpression.expression[typeAnnotation.type="TSUnknownKeyword"]',
+    message: '域内禁止双重断言，先收窄边界值',
+  },
+]
+
 export default tseslint.config(
   {
     ignores: [
@@ -351,6 +385,7 @@ export default tseslint.config(
       'docs/**',
     ],
   },
+  { linterOptions: { reportUnusedDisableDirectives: 'error' } },
 
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
@@ -432,33 +467,60 @@ export default tseslint.config(
   ...FRONTEND_SYMBOL_CONFIGS,
 
   {
-    // egress 白名单：`TRUSTED_EGRESS` 与手写 `{ mode: 'trusted' }` 只许出现在 egress 判据主人
-    // 与两家登记用途（TTS 传输、订阅导入）里——与 `ADR-0170` 同一条判据，原来在 AST 测试里。
     files: ['packages/*/src/**/*.{ts,tsx}'],
     ignores: [
+      'packages/client/src/index.tsx',
+      'packages/client/src/moyu/host.ts',
+      'packages/client/src/styles/css-inline.d.ts',
       'packages/server/src/services/http/egress.ts',
       'packages/server/src/services/tts/tts.ts',
       'packages/server/src/services/reading/tts-admin.ts',
+      'packages/client/src/moyu/draft.ts',
+      'packages/plugin/src/index.ts',
     ],
     rules: {
       'no-restricted-syntax': [
         'error',
-        {
-          selector: "Identifier[name='TRUSTED_EGRESS']",
-          message: 'TRUSTED_EGRESS 只许 egress.ts 与 TTS / 订阅导入两家登记用途使用',
-        },
-        {
-          selector: "Property[key.name='mode'] > Literal[value='trusted']",
-          message: '不得手写 { mode: "trusted" }：trusted 出站只许经 egress.ts 的 TRUSTED_EGRESS',
-        },
+        ...commonSyntax,
+        ...slotSyntax,
+        ...moduleSyntax,
+        ...egressSyntax,
+        ...castSyntax,
       ],
     },
   },
-
   {
-    // packages 也吃同一条红线：拆包不等于把超大文件藏到 src 之外。上限沿用旧 src 档的 1200；下一轮把协议表与两个状态机拆到 800 以下后再统一收紧。
+    files: ['packages/client/src/index.tsx'],
+    ignores: [],
+    rules: { 'no-restricted-syntax': ['error', ...commonSyntax, ...moduleSyntax, ...egressSyntax] },
+  },
+  {
+    files: ['packages/client/src/moyu/host.ts'],
+    ignores: [],
+    rules: { 'no-restricted-syntax': ['error', ...commonSyntax, ...slotSyntax, ...egressSyntax] },
+  },
+  {
+    files: ['packages/client/src/styles/css-inline.d.ts'],
+    ignores: [],
+    rules: { 'no-restricted-syntax': ['error', ...commonSyntax, ...slotSyntax, ...egressSyntax, ...castSyntax] },
+  },
+  {
+    files: [
+      'packages/server/src/services/http/egress.ts',
+      'packages/server/src/services/tts/tts.ts',
+      'packages/server/src/services/reading/tts-admin.ts',
+    ],
+    ignores: [],
+    rules: { 'no-restricted-syntax': ['error', ...commonSyntax, ...slotSyntax, ...moduleSyntax, ...castSyntax] },
+  },
+  {
+    files: ['packages/client/src/moyu/draft.ts', 'packages/plugin/src/index.ts'],
+    ignores: [],
+    rules: { 'no-restricted-syntax': ['error', ...commonSyntax, ...slotSyntax, ...moduleSyntax, ...egressSyntax] },
+  },
+  {
     files: ['packages/**/*.{ts,tsx}'],
-    rules: { 'max-lines': ['error', { max: 1200 }] },
+    rules: { 'max-lines': ['error', { max: 800 }] },
   },
 
   {

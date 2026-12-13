@@ -49,12 +49,12 @@ export function splitChapters(text: string): ChapterSpan[] {
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
     if (CHAPTER_RE.test(line)) {
       if (name !== null)
-        spans.push({ name, start: segStart, end: offset - 1 }) // 上一段：结束于本行行首前
+        spans.push({ name, start: segStart, end: Math.max(segStart, offset - 1) }) // 上一段：结束于本行行首前
       else if (offset > 0 && text.slice(0, offset).trim() !== '') {
         spans.push({ name: '正文', start: 0, end: offset - 1 }) // 标题前的引言段
       }
       name = line.trim()
-      segStart = offset + rawLine.length + 1 // 标题行之后（+1 = \n）
+      segStart = Math.min(text.length, offset + rawLine.length + 1) // 标题行之后（+1 = \n）
     }
     offset += rawLine.length + 1
   }

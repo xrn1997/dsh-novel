@@ -230,7 +230,6 @@ export class AudioGraphOutput {
    *  原 `start(when)` 时刻是按旧倍率算的，调慢会与改长了的当前片叠音、调快会留静音缝。 */
   setPlaybackRate(rate: number): void {
     const next = rate > 0 ? rate : 1
-    const previous = this.playbackRate
     this.playbackRate = next
     const context = this.context ?? null
     if (context === null || this.scheduled.size === 0) {
@@ -250,11 +249,14 @@ export class AudioGraphOutput {
     let cursor: number
     let prevPauseAfterMs = 0
     if (keeper !== undefined) {
-      const played = Math.max(0, (now - keeper.startTime) * previous)
-      const remaining = Math.max(0, keeper.duration - keeper.offsetSec - played)
+      // 按旧的实际倍率结算到当前时刻，暂停和下次调速从此处继续计时。
+      const played = Math.max(0, now - keeper.startTime) * keeper.rate
+      keeper.offsetSec = Math.min(keeper.duration, keeper.offsetSec + played)
+      keeper.startTime = Math.max(now, keeper.startTime)
+      const remaining = keeper.duration - keeper.offsetSec
       keeper.rate = (keeper.fragment.playbackRate ?? 1) * next
       keeper.source.playbackRate.value = keeper.rate
-      cursor = now + remaining / keeper.rate
+      cursor = keeper.startTime + remaining / keeper.rate
       prevPauseAfterMs = keeper.fragment.pauseAfterMs
     } else {
       cursor = now
@@ -272,7 +274,7 @@ export class AudioGraphOutput {
         // 连节点也没有 buffer（理论上不可达）：保底不丢这一片，按新倍率保留原节点。
         entry.rate = (fragment.playbackRate ?? 1) * next
         entry.source.playbackRate.value = entry.rate
-        cursor = Math.max(cursor, entry.startTime + entry.duration / entry.rate)
+        cursor = Math.max(cursor, entry.startTime + (entry.duration - entry.offsetSec) / entry.rate)
         prevPauseAfterMs = fragment.pauseAfterMs
         continue
       }
@@ -524,7 +526,7 @@ export class AudioGraphOutput {
 
   private findActiveAt(now: number): ScheduledEntry | null {
     for (const entry of this.scheduled) {
-      if (entry.startTime <= now && now < entry.startTime + entry.duration / entry.rate) {
+      if (entry.startTime <= now && now < entry.startTime + (entry.duration - entry.offsetSec) / entry.rate) {
         return entry
       }
     }

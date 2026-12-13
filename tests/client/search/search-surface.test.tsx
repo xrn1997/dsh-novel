@@ -177,18 +177,24 @@ const readerOf = (
     }) as unknown as typeof apiGet,
   })
 
-const snapOf = (over: Partial<SearchJobSnapshot> = {}): SearchJobSnapshot => ({
-  id: 'j1',
-  keyword: '斗罗',
-  phase: 'running',
-  cancelled: false,
-  total: 5,
-  done: 3,
-  added: [],
-  next: 3,
-  startedAt: 0,
-  ...over,
-})
+const snapOf = (over: Partial<SearchJobSnapshot> = {}): SearchJobSnapshot => {
+  const { phase = 'running', finishedAt, error, ...fields } = over
+  return {
+    id: 'j1',
+    keyword: '斗罗',
+
+    cancelled: false,
+    total: 5,
+    done: 3,
+    added: [],
+    next: 3,
+    startedAt: 0,
+    ...fields,
+    ...(phase === 'running'
+      ? { phase }
+      : { phase, finishedAt: finishedAt ?? 2, ...(error === undefined ? {} : { error }) }),
+  }
+}
 
 describe('读面：按游标取元数据（整轮分组不进镜像）', () => {
   it('首读带 since=0，之后带上一帧的 next；`null` 只回那一格，不把分组塞进镜像', async () => {

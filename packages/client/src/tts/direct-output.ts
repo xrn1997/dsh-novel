@@ -81,24 +81,29 @@ export class DirectOutput implements DirectListenOutput {
     utterance.voice = seg.voice === null ? null : (voices.find((voice) => voice.voiceURI === seg.voice) ?? null)
     utterance.rate = seg.rate
     utterance.volume = seg.volume
-    this.face.speak(utterance)
     this.settleWatch()
     this.armWatch(seq, handlers)
+    try {
+      this.face.speak(utterance)
+    } catch (error) {
+      if (this.seq === seq) this.settleWatch()
+      throw error
+    }
   }
 
   /** 撤掉在播段：取消平台队列是唯一手段（暂停为什么不用平台的 pause 见会话侧注释）。 */
   pause(): void {
-    this.face.cancel()
+    this.stop()
   }
 
   stop(): void {
-    this.face.cancel()
+    this.seq += 1
     this.settleWatch()
+    this.face.cancel()
   }
 
   release(): void {
-    this.face.cancel()
-    this.settleWatch()
+    this.stop()
   }
 
   /** 直出型没有可调的活介质：utterance 的音量在开口时定死，改动从下一段起生效。 */

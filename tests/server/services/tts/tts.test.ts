@@ -9,7 +9,7 @@ import { setLogSink } from '@dsh-novel/server/services/http/log.js'
 import { TtsAudioCache } from '@dsh-novel/server/services/tts/tts-cache.js'
 import { TtsEngineRegistry } from '@dsh-novel/server/services/tts/tts-engines.js'
 import { TtsSynthesisError } from '@dsh-novel/server/services/http/errors.js'
-import { TTS_AUDIO_MAX_BYTES, TtsService } from '@dsh-novel/server/services/tts/tts.js'
+import { TTS_AUDIO_MAX_BYTES, TTS_FETCH_TIMEOUT_MS, TtsService } from '@dsh-novel/server/services/tts/tts.js'
 import type { NormalizedSpeechSynthesis, TtsServiceDeps } from '@dsh-novel/server/services/tts/tts.js'
 import { makeTempDir, trackService } from '../../../temp-dir.js'
 import { must, pick } from '../../../support/fixture.js'
@@ -328,6 +328,8 @@ describe('TtsService 合成与缓存', () => {
     const { svc } = await setup({ fetcher: mock.fetcher })
     await svc.synthesize({ engineId: 'builtin:baidu', text: '你好', rate: 1 })
     expect(pick(mock.calls, 0).init?.maxBytes).toBe(TTS_AUDIO_MAX_BYTES)
+    // trust 出站不再共用源抓取的 15s 缺省：长尾合成有独立预算，但仍是有界的
+    expect(pick(mock.calls, 0).init?.timeoutMs).toBe(TTS_FETCH_TIMEOUT_MS)
   })
 
   it('超限响应按上游失败报（502），原话带上限值、不落缓存', async () => {

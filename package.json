@@ -9,6 +9,7 @@
     "build": "pnpm --filter @xrn1997/dsh-novel build",
     "dev": "pnpm --filter @xrn1997/dsh-novel dev",
     "test": "vitest run --project node --project client",
+    "test:bench": "vitest bench --disableConsoleIntercept --maxWorkers=1 --project \"node (bench)\" --project \"client (bench)\"",
     "lint": "eslint .",
     "test:watch": "vitest --project node --project client",
     "test:e2e": "vitest run --project e2e",
@@ -24,10 +25,12 @@
     "@deepseek-ai/cordis": "^4.2.0-alpha.3",
     "@deepseek-ai/dsh-api-session-controller": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-api-workspace-controller": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-brand": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-client-ui-commands": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-client-ui-conversation": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-client-ui-input-trigger": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-client-ui-workspace": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-session": "0.2.3-alpha.4",
     "@deepseek-ai/dsh-tools": "0.2.3-alpha.4",
     "@deepseek-ai/schemastery": "^3.20.0-alpha.3",
     "@dsh-novel/client": "workspace:*",
@@ -43,7 +46,6 @@
     "@types/react-dom": "~19.3.0",
     "@types/semver": "^7.5.0",
     "@types/yauzl": "3.4.0",
-    "buffer-crc32": "1.0.0",
     "cheerio": "^1.0.0",
     "dom-serializer": "^3.2.0",
     "domhandler": "^5.0.3",
@@ -53,6 +55,7 @@
     "eslint": "^10.16.0",
     "eslint-plugin-boundaries": "7.4.5",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "fast-check": "^4.11.0",
     "fflate": "0.8.4",
     "globals": "^17.15.0",
     "iconv-lite": "^0.7.3",
@@ -72,9 +75,7 @@
     "undici": "7.30.5",
     "vitest": "^5.1.2",
     "yauzl": "3.4.0",
-    "zustand": "5.1.0",
-    "@deepseek-ai/dsh-session": "0.2.3-alpha.4",
-    "@deepseek-ai/dsh-brand": "0.2.3-alpha.4"
+    "zustand": "5.1.0"
   },
   "engines": {
     "node": ">=24"

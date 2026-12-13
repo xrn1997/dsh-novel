@@ -16,19 +16,16 @@ import type { Translate } from '../copy/index.js'
  */
 export type DirectorModelCatalogStatus = 'idle' | 'loading' | 'ready' | 'failed'
 
-export interface DirectorModelCatalogState {
-  status: DirectorModelCatalogStatus
-  catalog: DirectorModelCatalog | null
-  /** 已按当前 locale 翻好的失败原话；`failed` 之外恒 null。 */
-  failure: string | null
-  reload: () => void
-}
+export type DirectorModelCatalogState = { reload: () => void } & (
+  | { status: 'idle' | 'loading'; catalog: null; failure: null }
+  | { status: 'ready'; catalog: DirectorModelCatalog; failure: null }
+  | { status: 'failed'; catalog: null; failure: string }
+)
 
-interface FetchState {
-  status: 'loading' | 'ready' | 'failed'
-  catalog: DirectorModelCatalog | null
-  error: unknown
-}
+type FetchState =
+  | { status: 'loading'; catalog: null; error: null }
+  | { status: 'ready'; catalog: DirectorModelCatalog; error: null }
+  | { status: 'failed'; catalog: null; error: unknown }
 
 const INITIAL: FetchState = { status: 'loading', catalog: null, error: null }
 
@@ -53,14 +50,12 @@ export function useDirectorModelCatalog(active: boolean, t: Translate): Director
     }
   }, [active, ticket])
 
-  return {
-    status: active ? state.status : 'idle',
-    catalog: state.catalog,
-    failure: state.status === 'failed' ? describeError(state.error, t) : null,
-    reload: () => {
-      setTicket((value) => value + 1)
-    },
-  }
+  const reload = (): void => setTicket((value) => value + 1)
+  if (!active) return { status: 'idle', catalog: null, failure: null, reload }
+  if (state.status === 'failed')
+    return { status: 'failed', catalog: null, failure: describeError(state.error, t), reload }
+  if (state.status === 'ready') return { status: 'ready', catalog: state.catalog, failure: null, reload }
+  return { status: 'loading', catalog: null, failure: null, reload }
 }
 
 /** 下拉一项：`value` 是落盘值（服务商 id 或模型 id），`label` 只上屏。 */

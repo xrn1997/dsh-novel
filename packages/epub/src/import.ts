@@ -235,10 +235,6 @@ async function orchestrate(
     }
   }
 
-  // ── 资源登记（按书内路径去重；图片先于文档，封面最后）────────────────────────
-  const byPath = new Map<string, RegisteredResource>()
-  const resources: Record<string, EpubResourceRef> = {}
-
   /**
    * 登记结果：失败也把**说得出原因的那句话**交回调用方。为什么不是 `null`：正文插图失败只去掉那一处，
    * 而封面失败是整本拒，那句报错必须带真正原因，不能指向导入已失败、用户看不到的告警面。
@@ -246,6 +242,10 @@ async function orchestrate(
   type Registration =
     | { readonly ok: true; readonly resource: RegisteredResource }
     | { readonly ok: false; readonly reason: string }
+
+  // ── 资源登记（按书内路径去重，含失败结果与 SVG 包装别名，防止坏图被多次重复解压计入体积）──
+  const byPath = new Map<string, Registration>()
+  const resources: Record<string, EpubResourceRef> = {}
 
   /**
    * 登记一份资源。**资源级**失败（`EpubResourceError`）在这里收口：留一条点名资源的痕，把原因交回调用方。
@@ -257,13 +257,17 @@ async function orchestrate(
     requireSize: boolean,
     noteFailure = true,
   ): Promise<Registration> => {
+    const hit = byPath.get(srcPath)
+    if (hit !== undefined) return hit
     try {
       return await registerOnce(srcPath, context, requireSize, noteFailure)
     } catch (e) {
       if (!(e instanceof EpubResourceError)) throw e
       // 封面那一路传 `false`：失败立刻变整本拒，痕不会出现在任何告警面上——原因直接进 rejectBook 的报错句。
       if (noteFailure) warnings.add('elementDropped', WARN_IMAGE_DROPPED, srcPath, e.message)
-      return { ok: false, reason: e.message }
+      const failed: Registration = { ok: false, reason: e.message }
+      byPath.set(srcPath, failed)
+      return failed
     }
   }
 
@@ -274,7 +278,7 @@ async function orchestrate(
     noteFailure: boolean,
   ): Promise<Registration> => {
     const hit = byPath.get(srcPath)
-    if (hit !== undefined) return { ok: true, resource: hit }
+    if (hit !== undefined) return hit
     const item = manifestByPath.get(srcPath)
     if (item === undefined) throw new EpubResourceError(`${context}引用的资源不在 manifest 里：${srcPath}`)
     const what = `${srcPath}（${context}）`
@@ -303,7 +307,9 @@ async function orchestrate(
       if (inner !== undefined && inner.mediaType === SVG_MEDIA_TYPE) {
         throw new EpubResourceError(`${what}：SVG 包装指向的还是 SVG（包装只允许包一张栅格图）`)
       }
-      return register(facts.path, context, requireSize, noteFailure)
+      const innerReg = await register(facts.path, context, requireSize, noteFailure)
+      byPath.set(srcPath, innerReg)
+      return innerReg
     }
     if (requireSize && (facts.width === null || facts.height === null)) {
       throw new EpubResourceError(`${what}：SVG 缺少可用的宽高（width/height/viewBox 都没有），插图的占位尺寸无从确定`)
@@ -321,9 +327,10 @@ async function orchestrate(
     }
     await writeInto(outputDir, ref.file, payload)
     const registered: RegisteredResource = { ref, width: facts.width, height: facts.height }
-    byPath.set(srcPath, registered)
+    const okReg: Registration = { ok: true, resource: registered }
+    byPath.set(srcPath, okReg)
     resources[id] = ref
-    return { ok: true, resource: registered }
+    return okReg
   }
 
   // 图片绑定：键是「出处文档 + 原始 src」（`../` 的基准是文档）。值是**三态**：绑定成功 / 已读不出并留痕（'failed'）/
@@ -333,6 +340,7 @@ async function orchestrate(
   for (const doc of docs.values()) {
     for (const src of doc.images) {
       const key = imageKey(doc.path, src)
+      if (imageOutcomes.has(key)) continue
       const cls = classifyHref(src, doc.path)
       if (cls.kind !== 'internal') {
         // 正文用的书外图片：这一处表达不出来（本插件只加载书内资源）——该处不留，但要点名这张图与出处

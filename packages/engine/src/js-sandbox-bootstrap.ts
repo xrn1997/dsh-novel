@@ -62,6 +62,8 @@ export const BOOTSTRAP = `;(function (g) {
   // JSON.parse(result)）。对已解析对象先 stringify 回原文再 parse（parse 的逆，深拷贝幂等），
   // 字符串/标量走原生不变。
   const nativeJsonParse = JSON.parse
+  const nativeJsonStringify = JSON.stringify
+  const parseJson = nativeJsonParse
   JSON.parse = function (text, reviver) {
     // 仅对无自定义字符串化的纯对象/数组做 JSON.stringify 幂等兜底；携带自定义 toString() 的
     // String 包装对象（mkElem）、Java 字符串/响应/Map 宿主对象透传原生 JSON.parse（走其 toString()）。
@@ -69,9 +71,9 @@ export const BOOTSTRAP = `;(function (g) {
       && !(text instanceof String)
       && text.__host === undefined
       && (Array.isArray(text) || text.toString === Object.prototype.toString || typeof text.toString !== 'function')
-    return nativeJsonParse.call(this, plain ? JSON.stringify(text) : text, reviver)
+    return nativeJsonParse.call(this, plain ? nativeJsonStringify(text) : text, reviver)
   }
-  const ser = function (a) { return JSON.stringify(a) }
+  const ser = function (a) { return nativeJsonStringify(a) }
   const msg = function (e) { return (e && e.message) ? String(e.message) : String(e) }
   // 宿主对象物化器：跨 JSON 桥只传 __host 描述符，方法壳在这里统一包。
   // 判别字段与 packages/engine/src/host-object.ts 同步；BOOTSTRAP 是模板字符串，不能 import。
@@ -206,7 +208,7 @@ export const BOOTSTRAP = `;(function (g) {
     return callHost(name, ser(a))
   }
   const sync = function (name) {
-    return function () { return materialize(JSON.parse(invoke(name, [].slice.call(arguments)))) }
+    return function () { return materialize(parseJson(invoke(name, [].slice.call(arguments)))) }
   }
 ${asyncBridgeSource()}
 ${elemWrapperSource()}

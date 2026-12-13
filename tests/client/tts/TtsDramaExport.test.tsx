@@ -23,19 +23,32 @@ vi.mock('../../../packages/client/src/app/api.js', () => ({
 const apiGetMock = vi.mocked(apiGet)
 const apiSendMock = vi.mocked(apiSend)
 
-function viewOf(patch: Partial<TtsDramaExportView> = {}): TtsDramaExportView {
-  return {
-    id: 'export-1',
-    bookKey: 'book',
-    chapterIndex: 0,
-    engineId: 'cordis:speechSynthesis',
-    phase: 'running',
-    done: 0,
-    total: 3,
-    warnings: [],
-    startedAt: 1,
-    ...patch,
+function viewOf(
+  patch: Partial<Omit<TtsDramaExportView, 'phase' | 'downloadKey' | 'error' | 'errorCode' | 'finishedAt'>> &
+    (
+      | { phase?: 'running' }
+      | { phase: 'done'; downloadKey: string }
+      | { phase: 'failed'; error: string; errorCode: string }
+    ) = {},
+): TtsDramaExportView {
+  const base = {
+    id: patch.id ?? 'export-1',
+    bookKey: patch.bookKey ?? 'book',
+    chapterIndex: patch.chapterIndex ?? 0,
+    engineId: patch.engineId ?? 'cordis:speechSynthesis',
+    done: patch.done ?? 0,
+    total: patch.total ?? 3,
+    warnings: patch.warnings ?? [],
+    startedAt: patch.startedAt ?? 1,
+    ...(patch.fileName === undefined ? {} : { fileName: patch.fileName }),
+    ...(patch.mediaType === undefined ? {} : { mediaType: patch.mediaType }),
+    ...(patch.byteLength === undefined ? {} : { byteLength: patch.byteLength }),
   }
+  if (patch.phase === 'done') return { ...base, phase: 'done', finishedAt: 2, downloadKey: patch.downloadKey }
+  if (patch.phase === 'failed') {
+    return { ...base, phase: 'failed', finishedAt: 2, error: patch.error, errorCode: patch.errorCode }
+  }
+  return { ...base, phase: 'running' }
 }
 
 function renderExport(over: { pollIntervalMs?: number; mode?: TtsMode | null } = {}): void {

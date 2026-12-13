@@ -11,6 +11,11 @@
       "@deepseek-ai/dsh-session/*": ["./node_modules/@deepseek-ai/dsh-session/*"]
     },
     "strict": true,
+    "noImplicitReturns": true,
+    "forceConsistentCasingInFileNames": true,
+    "noUncheckedSideEffectImports": true,
+    "incremental": true,
+    "tsBuildInfoFile": "node_modules/.cache/dsh-novel.tsbuildinfo",
     "skipLibCheck": true,
     "noEmit": true,
     // lib 跟宿主运行时（node ≥24 / tsdown 出 es2024）；target 留 ES2022：tsc 不出码，抬 target

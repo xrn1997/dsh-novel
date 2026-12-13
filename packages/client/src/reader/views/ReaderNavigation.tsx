@@ -1,3 +1,4 @@
+import { WindowedRows } from '../../app/WindowedRows.js'
 import type { ReactNode } from 'react'
 import { useCopy } from '../../copy/index.js'
 import type { Translate } from '../../copy/index.js'
@@ -122,9 +123,27 @@ function NavList({
       {/* key 用下标而不是条目 id：id 由导入期生成、理应唯一，但「两个条目同 id」正是下面
           「至多一条 aria-current」要兜的形态——重复 React key 会静默丢条目/串身份。
           这份列表每次取数整份替换、条目自身无状态，下标是稳的。 */}
-      {items.map((item, i) => (
-        <NavItem key={i} item={item} current={current} onNavigate={onNavigate} t={t} inheritedLabel={inheritedLabel} />
-      ))}
+      <WindowedRows
+        list
+        rows={items}
+        active={
+          current === null
+            ? -1
+            : items.findIndex((item) => item === current || firstActive(item.children, current.id) === current)
+        }
+        rowHeight={36}
+      >
+        {(item, i) => (
+          <NavItem
+            key={i}
+            item={item}
+            current={current}
+            onNavigate={onNavigate}
+            t={t}
+            inheritedLabel={inheritedLabel}
+          />
+        )}
+      </WindowedRows>
     </ul>
   )
 }

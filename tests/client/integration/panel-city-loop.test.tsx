@@ -103,6 +103,7 @@ function installServer(options: { kindsFailure?: string } = {}): CityServer {
         sourceName: '半夏小说',
         kind,
         phase: 'done',
+        finishedAt: 2,
         cancelled: false,
         page: 1,
         hasMore: false,

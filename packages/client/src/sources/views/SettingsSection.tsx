@@ -304,6 +304,7 @@ export function ProbePane({
   const run = useCallback((): void => {
     const seq = ++runIdRef.current
     setFailed(null)
+    setResult(null)
     setProbing(true)
     void deps.apiSend<SourceProbeReply>(paramOps.sourceProbe.at(sourceId)).then(
       (res) => {

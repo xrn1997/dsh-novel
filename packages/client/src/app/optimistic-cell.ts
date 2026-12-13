@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 /**
  * 行内乐观单元格：点击即翻本地展示——大列表的全量 reload 有一拍延迟，没有乐观反馈用户会
@@ -11,8 +11,7 @@ import { useEffect, useState } from 'react'
  * 在途计数是「保存中」装饰的精确生命周期：并发的多击各自增减，任一在途即装饰；
  * 成功静默，失败由 `commit` 自己上报。
  *
- * 已知残余：同一格连点两下、先发那笔后失败时，清乐观值会闪一帧服务端旧值（后一笔落地或
- * reload 纠正）；为这一格给每次提交排号不划算，如实记在这里。
+ * 旧请求的失败只能结束自己的保存提示，不能撤销更新的操作。
  */
 
 export interface OptimisticCell {
@@ -27,6 +26,7 @@ export interface OptimisticCell {
 /** 一份实现服务同族的多个布尔格：服务端值 + 写口 → 乐观值 / 在途 / 提交。 */
 export function useOptimisticCell(server: boolean, commit: (next: boolean) => Promise<boolean>): OptimisticCell {
   const [optimistic, setOptimistic] = useState<boolean | null>(null)
+  const latest = useRef(0)
   const [savingN, setSavingN] = useState(0)
   useEffect(() => {
     setOptimistic(null)
@@ -35,12 +35,14 @@ export function useOptimisticCell(server: boolean, commit: (next: boolean) => Pr
     value: optimistic ?? server,
     saving: savingN > 0,
     toggle: (next) => {
+      const ticket = ++latest.current
       setOptimistic(next)
       setSavingN((n) => n + 1)
-      void commit(next).then((ok) => {
+      const settle = (ok: boolean): void => {
         setSavingN((n) => n - 1)
-        if (!ok) setOptimistic(null)
-      })
+        if (!ok && ticket === latest.current) setOptimistic(null)
+      }
+      void commit(next).then(settle, () => settle(false))
     },
   }
 }

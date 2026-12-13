@@ -1,6 +1,6 @@
 import { SEARCH_HITS_CAP_PER_SOURCE, SEARCH_JOB_RETENTION_MS } from '@dsh-novel/shared/wire.js'
 import type { JobStarted, SearchGroup, SearchJobSnapshot } from '@dsh-novel/shared/wire.js'
-import { expiredAfter, HostTie } from '../jobs/job-holder.js'
+import { expiredAfter, HostTie, snapshotProgress } from '../jobs/job-holder.js'
 import { RecentJob } from '../jobs/recent-job.js'
 import type { RecentHeld } from '../jobs/recent-job.js'
 
@@ -68,6 +68,7 @@ export class SearchJobs extends RecentJob<Held> {
     // 每源答话留一行过程行进尾缓冲（没登记宿主即 `tie` 为 null）：行文把「结果条数」与「源状态」分成两轴——status 是源的验证态、不是
     // 本轮结果；条数用 cap 后实际进快照的数，截断时附原始数。单源失败点名 `error.code`；与 snapshot 分工照 ADR-0018 不变。
     const emit = (group: SearchGroup): void => {
+      if (held.phase !== 'running') return
       const capped = capHits(group)
       held.groups.push(capped)
       const truncated = group.hits.length > capped.hits.length ? `，原始 ${group.hits.length}` : ''
@@ -108,15 +109,13 @@ export class SearchJobs extends RecentJob<Held> {
     return {
       id: h.id,
       keyword: h.keyword,
-      phase: h.phase,
+      ...snapshotProgress(h),
       cancelled: h.cancelled,
       total: h.total,
       done: h.groups.length,
       added: h.groups.slice(start),
       next: h.groups.length,
       startedAt: h.startedAt,
-      ...(h.finishedAt === undefined ? {} : { finishedAt: h.finishedAt }),
-      ...(h.error === undefined ? {} : { error: h.error }),
     }
   }
 

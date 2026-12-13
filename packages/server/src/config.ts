@@ -255,27 +255,36 @@ export const Config = Schema.object(
   ),
 ).default({})
 
-/** 原始配置 → 合法配置的唯一缝：纯输入走 schema；Loader 已解析的 ref 输入整份跳过 schema（volatile ref 会被拒）。
- *  `searchParallel` 另有每轮重读的尺，见 `services/reading/reading.ts` 的 `requireParallelStep`。 */
+// Loader 提供的活值不可直接传给 Schema。逐字段保留它的身份，每次读快照时复用原字段的范围约束。
 export function resolveConfig(raw?: NovelConfig | ConfigInput): ResolvedConfig {
   const input = raw as ConfigInput | undefined
   const names = Object.keys(CONFIG_FIELDS) as ConfigFieldName[]
-  const resolved = input !== undefined && names.some((name) => isVolatileRef(input[name]))
-  let out: ConfigInput
-  if (resolved) {
-    out = input
-  } else {
-    try {
-      out = Config((input ?? {}) as Parameters<typeof Config>[0])
-    } catch (e) {
-      throw new Error(`[dsh-novel] 配置非法（见 README 配置表）：${e instanceof Error ? e.message : String(e)}`, {
-        cause: e,
-      })
+  const live: Record<string, unknown> = {}
+  for (const name of names) {
+    const spec = CONFIG_FIELDS[name]
+    const field = input?.[name]
+    const schema = Schema.object({ [name]: spec.schema() })
+    const read = (): unknown => {
+      try {
+        const value = readField(field) ?? spec.default
+        const parsed: Record<string, unknown> = schema({
+          [name]: typeof value === 'object' && Array.isArray(value) ? Array.from<string>(value) : value,
+        } as Parameters<typeof schema>[0])
+        return parsed[name]
+      } catch (e) {
+        throw new Error(
+          `[dsh-novel] 配置非法（见 README 配置表）：${name} ${e instanceof Error ? e.message : String(e)}`,
+          { cause: e },
+        )
+      }
     }
+    const initial = read()
+    if (spec.volatile && isVolatileRef(field)) Object.defineProperty(live, name, { enumerable: true, get: read })
+    else live[name] = initial
   }
+  const out = live as ResolvedConfig
   // apiAllowHosts 还要过「URL 解析不改写」判据（`hostNameOf`，与 fence 同一把尺）：形状闸放行、构造期静默丢弃的写法在这里拒掉。
-  // 放这里而不是 schema，是为了同时盖住 ref 快路径（整份跳过 schema）。
-  const allowHosts = readField(out.apiAllowHosts) ?? []
+  const allowHosts = out.apiAllowHosts ?? []
   for (const entry of allowHosts) {
     if (typeof entry !== 'string' || hostNameOf(entry) === null) {
       throw new Error(
@@ -283,13 +292,5 @@ export function resolveConfig(raw?: NovelConfig | ConfigInput): ResolvedConfig {
       )
     }
   }
-  // 读数面由表生成：每格一个 getter，读的就是 `out` 里那一格的**当前**值（ref 走 get()）
-  const live: Record<string, unknown> = {}
-  for (const name of names) {
-    Object.defineProperty(live, name, {
-      enumerable: true,
-      get: () => readField(out[name]) ?? CONFIG_FIELDS[name].default,
-    })
-  }
-  return live as ResolvedConfig
+  return out
 }

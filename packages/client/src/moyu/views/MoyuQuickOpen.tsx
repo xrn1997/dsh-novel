@@ -1,3 +1,4 @@
+import { WindowedRows } from '../../app/WindowedRows.js'
 /** 快速打开面板（原 `MoyuStage.tsx` 里的 `{quickOpen && (<div className="novel-moyu-quick">…)}` 子树）：
  *  输入过滤、↑↓ 选择、Enter 开预览、Esc / 点面板外收起。查询与选中状态随渲染树一起搬进本组件；
  *  舞台仍持有 `open`、坞盒（`anchor`）与名册（`entries`），并决定选中后开哪枚预览 tab。
@@ -136,26 +137,28 @@ export function MoyuQuickOpen(props: MoyuQuickOpenProps): ReactNode {
         {quickMatches.length === 0 ? (
           <div className="novel-moyu-quick-empty">{t('reader.moyu.search.empty')}</div>
         ) : (
-          quickMatches.map((entry, index) => (
-            <button
-              key={entry.key}
-              type="button"
-              role="option"
-              aria-selected={index === quickActiveSafe}
-              className={`novel-moyu-quick-row${index === quickActiveSafe ? ' is-active' : ''}`}
-              data-quick-active={index === quickActiveSafe ? 'true' : undefined}
-              onMouseEnter={() => setQuickActive(index)}
-              onClick={() => pick(entry)}
-            >
-              <span className={`novel-moyu-quick-row-icon is-${entry.iconClass}`} aria-hidden="true">
-                {entry.icon}
-              </span>
-              <span className="novel-moyu-quick-row-name">{highlightName(entry.name, quickQuery)}</span>
-              <span className="novel-moyu-quick-row-path">
-                {entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/')) : ''}
-              </span>
-            </button>
-          ))
+          <WindowedRows rows={quickMatches} active={quickActiveSafe} rowHeight={30}>
+            {(entry, index) => (
+              <button
+                key={entry.key}
+                type="button"
+                role="option"
+                aria-selected={index === quickActiveSafe}
+                className={`novel-moyu-quick-row${index === quickActiveSafe ? ' is-active' : ''}`}
+                data-quick-active={index === quickActiveSafe ? 'true' : undefined}
+                onMouseEnter={() => setQuickActive(index)}
+                onClick={() => pick(entry)}
+              >
+                <span className={`novel-moyu-quick-row-icon is-${entry.iconClass}`} aria-hidden="true">
+                  {entry.icon}
+                </span>
+                <span className="novel-moyu-quick-row-name">{highlightName(entry.name, quickQuery)}</span>
+                <span className="novel-moyu-quick-row-path">
+                  {entry.path.includes('/') ? entry.path.slice(0, entry.path.lastIndexOf('/')) : ''}
+                </span>
+              </button>
+            )}
+          </WindowedRows>
         )}
       </div>
       <div className="novel-moyu-quick-foot">

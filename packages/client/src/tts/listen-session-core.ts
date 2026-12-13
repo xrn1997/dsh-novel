@@ -20,6 +20,7 @@ import {
   withoutActiveFragment,
 } from './listen-session-types.js'
 import type {
+  ReceiptKey,
   TtsPlayerState,
   TtsProgressState,
   StartListeningInput,
@@ -550,7 +551,7 @@ export abstract class ListenSessionCore {
   /** 取一段的回执（主播放径与预取共用）：同参在途请求复用同一发，各等待方只绑自己的取消位（`ADR-0082`）。 */
   protected async receiptFor(
     run: PlayerRun,
-    index: number,
+    index: ReceiptKey,
     text: string,
     signal: AbortSignal,
     scope: 'run' | 'segment',

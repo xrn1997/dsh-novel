@@ -67,9 +67,15 @@ async function jsonOf(res: Response): Promise<unknown> {
 /** 信封解析单点：ok → value；否则抛 ApiClientError。交回的是**未判形的负载**——载荷形状归调用方那一侧，
  *  把形状参数提到这里等于让信封解析器替所有调用方作保。 */
 function unwrap(body: unknown, status: number): unknown {
+  if (body === null || typeof body !== 'object' || !('ok' in body) || typeof body.ok !== 'boolean') {
+    throw new ApiClientError('Unknown', status, `HTTP ${status}`)
+  }
   const env = body as ApiEnvelope<unknown>
   if (env.ok) return env.value
-  const err = env.error
+  const err =
+    'error' in body && typeof body.error === 'object' && body.error !== null
+      ? (body.error as Partial<typeof env.error>)
+      : undefined
   throw new ApiClientError(err?.code ?? 'Unknown', status, err?.message ?? `HTTP ${status}`, err?.segment)
 }
 

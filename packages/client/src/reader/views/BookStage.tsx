@@ -657,7 +657,11 @@ export function BookStage(props: BookStageProps): ReactNode {
               {content === null ? (
                 !tocReady || loading ? (
                   <div className="novel-rdr-loading">{!tocReady ? t('reader.tocLoading') : t('common.loading')}</div>
-                ) : null
+                ) : (
+                  <div role="status" className="novel-rdr-loading">
+                    {t('reader.noBody')}
+                  </div>
+                )
               ) : (
                 <div
                   key={chapterIndex}

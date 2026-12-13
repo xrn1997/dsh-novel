@@ -7,7 +7,7 @@ import { contentSlot, rulesEpoch } from '../cache/cache-epoch.js'
 import { normalizeChapterText } from '@dsh-novel/shared/chapter-text.js'
 import { contentToText } from './content.js'
 import { ChapterNotFoundError, RuleMissingError, SourceNotFoundError } from '../http/errors.js'
-import { lruGet, lruSet } from '../http/lru.js'
+import { lruInsert, lruTouch } from '@dsh-novel/shared/lru.js'
 import { log } from '../http/log.js'
 import { followPages } from '../sources/pagination.js'
 import type { FollowResult } from '../sources/pagination.js'
@@ -90,14 +90,14 @@ export class OnlineReading {
     const epoch = rulesEpoch(s.rules, s.baseUrl, 'toc')
     const memoKey = tocReadKey(sourceId, bookUrl, epoch, false)
     if (opts?.refresh !== true) {
-      const hit = lruGet(this.tocMemo, memoKey)
+      const hit = lruTouch(this.tocMemo, memoKey)
       if (hit !== undefined) return hit
     }
     const key = tocReadKey(sourceId, bookUrl, epoch, opts?.refresh === true)
     const inflight = this.tocInflight.get(key)
     if (inflight !== undefined) return inflight
     const writeSeq = this.memoWriteSeq
-    const p = this.getTocInner(s, bookUrl, epoch, opts)
+    const p = this.getTocInner(s, bookUrl, epoch, writeSeq, opts)
       .then((chapters) => {
         const memo: TocMemo = {
           chapters,
@@ -105,10 +105,10 @@ export class OnlineReading {
         }
         // refresh 的结果也写回非 refresh 槽：普通读只有起飞后没发生过 refresh 写回才写——并发时宁少存一次，也不让旧目录盖回新目录。
         if (opts?.refresh === true) {
-          lruSet(this.tocMemo, memoKey, memo, TOC_MEMO_LIMIT)
+          lruInsert(this.tocMemo, memoKey, memo, TOC_MEMO_LIMIT)
           this.memoWriteSeq += 1
         } else if (this.memoWriteSeq === writeSeq) {
-          lruSet(this.tocMemo, memoKey, memo, TOC_MEMO_LIMIT)
+          lruInsert(this.tocMemo, memoKey, memo, TOC_MEMO_LIMIT)
         }
         return memo
       })
@@ -121,7 +121,13 @@ export class OnlineReading {
 
   /** 章节正文（**文字面**）：缓存优先（refresh 跳过）；目录缺章报错；多页串接；**首屏**的 Miss 与零命中抛 RuleEvalError
    *  不吞（续页取空按到底收手）。本地书不走这里。 */
-  async chapterText(sourceId: string, bookKey: string, chIndex: number, opts?: { refresh?: boolean }): Promise<string> {
+  async chapterText(
+    sourceId: string,
+    bookKey: string,
+    chIndex: number,
+    opts?: { refresh?: boolean; signal?: AbortSignal },
+  ): Promise<string> {
+    opts?.signal?.throwIfAborted()
     const s = this.requireSource(sourceId)
     const epoch = rulesEpoch(s.rules, s.baseUrl, 'content')
     // 目录上移到缓存读取之前：正文槽位含章名（挡章序位移串配，矩阵 `g-cache-slot-chapter-name`）。代价如实记：热正文缓存不再能
@@ -205,7 +211,7 @@ export class OnlineReading {
     }
     const result = await this.followOrSingle(
       target.url,
-      (u) => this.fetchPage(s, u),
+      (u) => this.fetchPage(s, u, opts?.signal),
       extract,
       s.rules.nextPageUrl, // null → 短路单页（该源无翻页发现能力，不做 next 跟进）
       (text) => text, // 整页文本做 key：重复页触发回环闸
@@ -239,8 +245,14 @@ export class OnlineReading {
         let body = raw
         if (/^https?:\/\//i.test(raw)) {
           try {
-            body = await fetchSourceText(this.parts.request, s, raw)
+            body = await fetchSourceText(
+              this.parts.request,
+              s,
+              raw,
+              opts?.signal === undefined ? undefined : { signal: opts.signal },
+            )
           } catch (e) {
+            if (opts?.signal?.aborted === true) throw e
             body = ''
             subFetchFailed = true
             log.warn(
@@ -262,6 +274,7 @@ export class OnlineReading {
     s: NovelSource,
     bookUrl: string,
     epoch: string,
+    writeSeq: number,
     opts?: { refresh?: boolean },
   ): Promise<ChapterEntry[]> {
     if (opts?.refresh !== true) {
@@ -359,7 +372,9 @@ export class OnlineReading {
       subEval,
     )
     const chapters = result.items
-    await this.parts.cache.setToc(s.id, bookUrl, epoch, chapters)
+    if (opts?.refresh === true || this.memoWriteSeq === writeSeq) {
+      await this.parts.cache.setToc(s.id, bookUrl, epoch, chapters)
+    }
     return chapters
   }
 
@@ -389,9 +404,9 @@ export class OnlineReading {
   }
 
   /** 抓取一页：URL 可带 `,{option}` 选项后缀——选项语义走 assembleRequest 单点，charset 声明进解码链；`webView`/`webJs` 选项走真浏览器，浏览器 cookie 回灌 HTTP jar。 */
-  private async fetchPage(s: NovelSource, url: string): Promise<Page> {
+  private async fetchPage(s: NovelSource, url: string, signal?: AbortSignal): Promise<Page> {
     const plan = assembleRequest(url, {}, s.baseUrl)
-    return this.parts.request.fetchPage(s, plan)
+    return this.parts.request.fetchPage(s, plan, signal === undefined ? undefined : { signal })
   }
 }
 

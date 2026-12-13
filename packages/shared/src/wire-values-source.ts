@@ -129,10 +129,9 @@ export interface JobIssue {
 }
 
 /** 后台任务状态（单任务槽：运行中互斥、结果保留到下一任务开始；任务态只在内存） */
-export interface JobState {
+export type JobState = JobProgress & {
   id: string
   kind: 'import' | 'batch-probe'
-  phase: 'running' | 'done' | 'failed'
   total: number
   done: number
   /** 本轮处置读数（wire 单点，客户端直接读、不从明细数）：`review` 只由「落定状态 = review」与
@@ -143,6 +142,9 @@ export interface JobState {
   issues: JobIssue[]
   fileErrors: Array<{ file: string; error: string }>
   startedAt: number
-  finishedAt?: number
-  error?: string
 }
+
+export type JobProgress =
+  | { phase: 'running'; finishedAt?: never; error?: never }
+  | { phase: 'done'; finishedAt: number; error?: string }
+  | { phase: 'failed'; finishedAt: number; error?: string }

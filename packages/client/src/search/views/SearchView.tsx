@@ -31,6 +31,7 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
   const t = useCopy()
   const { route } = useStore(routeStore)
   const initialKeyword = route.name === 'search' ? (route.keyword ?? '') : ''
+  const [perSource, setPerSource] = useState(false)
   const [keyword, setKeyword] = useState(initialKeyword)
   const { round, error, submit, cancel } = useSearchJob(deps, t)
   /** mount 提交的一次性闸：ref 防 StrictMode 同实例二次 effect。 */
@@ -162,13 +163,18 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
         {view !== null && renderBooks(view.bookViews, view.merged.total, deps, landing, t)}
         {/* 逐源那一档不删、降级到页尾折叠：各家给了几条、哪一家未响应，仍是排查轴 */}
         {view !== null && view.parts.length !== 0 && (
-          <details className="novel-fail" data-novel-per-source>
+          <details
+            className="novel-fail"
+            data-novel-per-source
+            onToggle={(event) => setPerSource(event.currentTarget.open)}
+          >
             <summary>
               {plural(t, view.parts.length, 'search.perSource.summary.one', 'search.perSource.summary.other', {
                 n: view.parts.length,
               })}
             </summary>
-            {renderGroups(view.groupViews, deps, landing, t)}
+            {(perSource || view.summary.hits + view.parts.length <= 40) &&
+              renderGroups(view.groupViews, deps, landing, t)}
           </details>
         )}
       </div>

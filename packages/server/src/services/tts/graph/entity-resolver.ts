@@ -200,6 +200,14 @@ export function excludedEntityIds(
 ): Set<string> {
   const seeds = collectProtectedSeeds(constraints, userProtectedIds)
   const { uf } = buildEntityEquivalence(constraints, [...seeds, ...(knownKeys ?? [])])
+  return excludedFromGraph(constraints, seeds, uf)
+}
+
+function excludedFromGraph(
+  constraints: readonly EntityConstraint[],
+  seeds: ReadonlySet<string>,
+  uf: UnionFind,
+): Set<string> {
   const protectedRoots = new Set<string>()
   for (const seed of seeds) protectedRoots.add(uf.find(seed))
   const specialRoots = new Set<string>()
@@ -509,7 +517,7 @@ export function resolveEntities(
 
   // 剔除与保护都按**连通分量**展开：锁挂在非代表键上、或用户删的是非代表键/称谓变体时，
   // 都必须作用到整条分量（`ADR-0135` / `ADR-0138` / `ADR-0140`）。
-  const excluded = excludedEntityIds(constraints, userProtectedIds, uf.keys())
+  const excluded = excludedFromGraph(constraints, collectProtectedSeeds(constraints, userProtectedIds), uf)
   const entities: ResolvedEntity[] = [...entityByRoot.values()].filter((entity) => !excluded.has(entity.entityId))
   entities.sort((a, b) => a.entityId.localeCompare(b.entityId))
 

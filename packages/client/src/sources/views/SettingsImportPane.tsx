@@ -208,7 +208,7 @@ export function ImportPane({
       ) : (
         <>
           {/* 完成态：左侧竖条说成败 + 「去验证」直达 */}
-          {importJob !== null && importJob.phase !== 'running' && (
+          {importJob !== null && (
             <div className={`novel-panel novel-result${importJob.phase === 'failed' ? ' err' : ''}`}>
               <div className="novel-toolbar">
                 <strong className={importJob.phase === 'failed' ? 'novel-err' : 'novel-ok'}>

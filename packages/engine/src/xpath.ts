@@ -1,3 +1,4 @@
+import { lruInsert, lruTouch } from '@dsh-novel/shared/lru.js'
 import type { Cheerio, CheerioAPI } from 'cheerio'
 import { hasChildren, isText } from 'domhandler'
 import type { AnyNode, Element } from 'domhandler'
@@ -29,6 +30,8 @@ const nodeType = (n: AnyNode): string => n.type
  * （`/a/p[1]/text()` ≡ 片段根下 a 子元素里的 p[1]；书源在条目 outerHTML 片段上就这么写）；原文是**整页**
  * 时保持「从 document 根」，`/html/…` 不变。链路中段（`cur` 非 null）的单 `/` 仍从当前节点走子步。
  */
+const parsedPaths = new Map<string, Step[]>()
+
 export function evalXPath(
   seg: XPathSegment,
   $: CheerioAPI,
@@ -39,7 +42,9 @@ export function evalXPath(
 ): EngineValue {
   let steps: Step[]
   try {
-    steps = parseXPath(seg.path)
+    const cached = lruTouch(parsedPaths, seg.path)
+    steps = cached ?? parseXPath(seg.path, loc, facet)
+    if (cached === undefined && seg.path.length <= 4096) lruInsert(parsedPaths, seg.path, steps, 256)
   } catch (e) {
     if (e instanceof UnsupportedRuleError) throw e
     throw new RuleEvalError(`XPath 无法解析：${seg.path}（${(e as Error).message}）`, { ...loc, facet, hits: 0 })
@@ -56,11 +61,13 @@ export function evalXPath(
     // 末段提取步：@attr 读候选元素自身属性；text() 取候选的文本子节点——不是过滤
     const lastTest = isLast ? step.test : null
     if (lastTest !== null && lastTest.kind === 'attr') {
+      if (candidates.length === 0) return { kind: 'miss', detail: `XPath ${seg.path} 零命中` }
       const attrName = lastTest.name
       const values = candidates.map((n) => attribOf(n, attrName) ?? '').filter((v) => v !== '')
       return valuesList(values)
     }
     if (lastTest !== null && lastTest.kind === 'text') {
+      if (candidates.length === 0) return { kind: 'miss', detail: `XPath ${seg.path} 零命中` }
       const values: string[] = []
       const collect = (n: AnyNode): void => {
         for (const ch of nodeChildren(n)) {
@@ -81,7 +88,7 @@ export function evalXPath(
 }
 
 function valuesList(values: string[]): EngineValue {
-  if (values.length === 0) return { kind: 'miss', detail: 'XPath 取值为空' }
+  if (values.length === 0) return { kind: 'list', items: [] }
   const only = values[0]
   // 单值位只在长度恰为 1 时成立，那时首项必在（空集已在上面返回）——判空只为让编译器跟上
   if (values.length === 1 && only !== undefined) return { kind: 'value', text: only }
@@ -143,10 +150,9 @@ type Predicate =
   | { kind: 'or'; parts: Predicate[] }
   | { kind: 'pathExists'; steps: Step[] }
 
-function parseXPath(path: string): Step[] {
+function parseXPath(path: string, loc: SegmentLoc, facet: Facet): Step[] {
   const p = path.trim()
-  if (p === '' || p === '//')
-    throw new UnsupportedRuleError('XPath 路径为空', { facet: 'rule', segmentIndex: -1, segmentRaw: path })
+  if (p === '' || p === '//') throw new UnsupportedRuleError('XPath 路径为空', { ...loc, facet })
   // 起始形态：// 或 .// → 上下文内后代起步；/ → 子步起步；裸元素名等 → 子步起步
   let rest: string
   let firstAxis: Axis
@@ -160,27 +166,40 @@ function parseXPath(path: string): Step[] {
     rest = p
     firstAxis = 'child'
   }
-  if (rest === '')
-    throw new UnsupportedRuleError('XPath 路径为空', { facet: 'rule', segmentIndex: -1, segmentRaw: path })
+  if (rest === '') throw new UnsupportedRuleError('XPath 路径为空', { ...loc, facet })
   const tokens = splitBySteps(rest)
   return tokens.map((t, i) => {
-    if (t.text === '')
-      throw new UnsupportedRuleError('XPath 含空步骤', { facet: 'rule', segmentIndex: -1, segmentRaw: path })
-    return parseStep(t.text, i === 0 ? firstAxis : t.axis)
+    if (t.text === '') throw new UnsupportedRuleError('XPath 含空步骤', { ...loc, facet })
+    const step = parseStep(t.text, i === 0 ? firstAxis : t.axis, loc, facet)
+    if (i < tokens.length - 1 && step.test.kind === 'attr') {
+      throw new UnsupportedRuleError(`XPath 属性步 ${t.text} 只能作为路径末步，不能继续下钻`, { ...loc, facet })
+    }
+    return step
   })
 }
 
-/** 按 / 与 // 切步骤（括号深度感知——谓词内的 / 不切）。返回的 axis 是「该步前方分隔符」的轴
+/** 按 / 与 // 切步骤（引号与括号深度感知——字符串字面量与谓词内的 / 不切）。返回的 axis 是「该步前方分隔符」的轴
  *  （首步占位 child，由 parseXPath 覆盖）。 */
 function splitBySteps(s: string): Array<{ text: string; axis: Axis }> {
   // 每条结果带的是「该步**前方分隔符**」的轴：首步没有分隔符，占位 child（由 parseXPath 覆盖）
   const out: Array<{ text: string; axis: Axis }> = []
   let prevAxis: Axis = 'child'
   let depth = 0
+  let quote = ''
   let start = 0
   let i = 0
   while (i < s.length) {
     const c = s[i]
+    if (quote !== '') {
+      if (c === quote) quote = ''
+      i++
+      continue
+    }
+    if (c === "'" || c === '"') {
+      quote = c
+      i++
+      continue
+    }
     if (c === '[') depth++
     else if (c === ']') depth--
     else if (c === '/' && depth === 0) {
@@ -199,25 +218,56 @@ function splitBySteps(s: string): Array<{ text: string; axis: Axis }> {
 
 const AXIS_NAMES: Record<string, Axis> = { 'following-sibling': 'fwd', 'preceding-sibling': 'bwd' }
 
-function parseStep(token: string, axis: Axis): Step {
+function parseStep(token: string, axis: Axis, loc: SegmentLoc, facet: Facet): Step {
   const preds: Predicate[] = []
-  let body = token
-  while (body.endsWith(']')) {
-    let depth = 0
-    let open = -1
-    for (let i = body.length - 1; i >= 0; i--) {
-      if (body[i] === ']') depth++
-      else if (body[i] === '[') {
-        depth--
-        if (depth === 0) {
-          open = i
-          break
-        }
+  // 正向扫描配对尾随 `[...]` 谓词块（引号感知：字面量里的 `[` / `]` 不计数）
+  const spans: Array<{ start: number; end: number }> = []
+  let depth = 0
+  let spanStart = -1
+  let quote = ''
+  for (let i = 0; i < token.length; i++) {
+    const ch = token[i]
+    if (quote !== '') {
+      if (ch === quote) quote = ''
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      continue
+    }
+    if (ch === '[') {
+      if (depth === 0) spanStart = i
+      depth++
+    } else if (ch === ']') {
+      depth--
+      if (depth < 0) throw new Error(`谓词括号不配平: ${token}`)
+      if (depth === 0 && spanStart !== -1) {
+        spans.push({ start: spanStart, end: i })
+        spanStart = -1
       }
     }
-    if (open === -1) throw new Error(`谓词括号不配平: ${token}`)
-    preds.unshift(parsePredicate(body.slice(open + 1, -1)))
-    body = body.slice(0, open)
+  }
+  if (depth !== 0 || quote !== '') {
+    throw new UnsupportedRuleError(`谓词括号或引号不配平: ${token}`, { ...loc, facet })
+  }
+  let body = token
+  const lastSpan = spans[spans.length - 1]
+  if (lastSpan !== undefined && lastSpan.end === token.length - 1) {
+    let firstPred = spans.length - 1
+    while (firstPred > 0) {
+      const prevSpan = spans[firstPred - 1]
+      const currSpan = spans[firstPred]
+      if (prevSpan === undefined || currSpan === undefined || prevSpan.end + 1 !== currSpan.start) break
+      firstPred--
+    }
+    const splitAt = spans[firstPred]?.start
+    if (splitAt !== undefined) {
+      body = token.slice(0, splitAt)
+      for (let k = firstPred; k < spans.length; k++) {
+        const sp = spans[k]
+        if (sp !== undefined) preds.push(parsePredicate(token.slice(sp.start + 1, sp.end), loc, facet))
+      }
+    }
   }
   let test = body
   let effAxis = axis
@@ -230,21 +280,17 @@ function parseStep(token: string, axis: Axis): Step {
     if (mapped === undefined) {
       throw new UnsupportedRuleError(
         `XPath 轴不支持: ${name}::（子集：child/parent(..)/following-sibling/preceding-sibling）`,
-        {
-          facet: 'rule',
-          segmentIndex: -1,
-          segmentRaw: token,
-        },
+        { ...loc, facet },
       )
     }
     effAxis = mapped
     test = test.slice(dbl + 2)
   }
 
-  return { axis: effAxis, test: parseTest(test, token), preds }
+  return { axis: effAxis, test: parseTest(test, token, loc, facet), preds }
 }
 
-function parseTest(test: string, token: string): Test {
+function parseTest(test: string, token: string, loc: SegmentLoc, facet: Facet): Test {
   if (test === '*') return { kind: 'star' }
   if (test === 'text()') return { kind: 'text' }
   if (test.startsWith('@')) {
@@ -253,23 +299,19 @@ function parseTest(test: string, token: string): Test {
     return { kind: 'attr', name }
   }
   if (/^[A-Za-z_][\w.-]*$/.test(test)) return { kind: 'elem', name: test }
-  throw new UnsupportedRuleError(`XPath 步骤不支持: ${token}（子集：元素/*/text()/@attr）`, {
-    facet: 'rule',
-    segmentIndex: -1,
-    segmentRaw: token,
-  })
+  throw new UnsupportedRuleError(`XPath 步骤不支持: ${token}（子集：元素/*/text()/@attr）`, { ...loc, facet })
 }
 
 // ── 谓词解析与求值 ─────────────────────────────────────────────────────
 
-function parsePredicate(content: string): Predicate {
+function parsePredicate(content: string, loc: SegmentLoc, facet: Facet): Predicate {
   const orSplit = splitTop(content, ' or ')
-  if (orSplit.length > 1) return { kind: 'or', parts: orSplit.map(parsePredicate) }
+  if (orSplit.length > 1) return { kind: 'or', parts: orSplit.map((p) => parsePredicate(p, loc, facet)) }
   const andSplit = splitTop(content, ' and ')
-  if (andSplit.length > 1) return { kind: 'and', parts: andSplit.map(parsePredicate) }
+  if (andSplit.length > 1) return { kind: 'and', parts: andSplit.map((p) => parsePredicate(p, loc, facet)) }
   const c = content.trim()
   if (c === '') throw new Error('空谓词')
-  if (c.startsWith('not(') && c.endsWith(')')) return { kind: 'not', inner: parsePredicate(c.slice(4, -1)) }
+  if (c.startsWith('not(') && c.endsWith(')')) return { kind: 'not', inner: parsePredicate(c.slice(4, -1), loc, facet) }
 
   // 位置比较：`position()`/`last()` 在任一侧、另一侧是数字或 `last()±N` 的算术形态。认不出形态时
   // 返回 null 交给下面的普通谓词分支——这里不抛，末尾兜底会带着原文给段级定位。
@@ -296,11 +338,7 @@ function parsePredicate(content: string): Predicate {
     const lit = parseLiteral(litRaw.trim())
     if (target === 'text()') return { kind: 'fn', fn: fnName, target: 'text', lit }
     if (target.startsWith('@')) return { kind: 'fn', fn: fnName, target: { attr: target.slice(1) }, lit }
-    throw new UnsupportedRuleError(`XPath 函数目标不支持: ${target}（仅 text()/@attr）`, {
-      facet: 'rule',
-      segmentIndex: -1,
-      segmentRaw: content,
-    })
+    throw new UnsupportedRuleError(`XPath 函数目标不支持: ${target}（仅 text()/@attr）`, { ...loc, facet })
   }
 
   const attrEq = /^@([\w.-]+)\s*=\s*(.+)$/.exec(c)
@@ -331,11 +369,7 @@ function parsePredicate(content: string): Predicate {
     if (fnName !== 'position' && fnName !== 'last') {
       throw new UnsupportedRuleError(
         `XPath 函数不支持: ${fnName}（子集：contains/starts-with/not；位置函数 position()/last() 只参与位置比较）`,
-        {
-          facet: 'rule',
-          segmentIndex: -1,
-          segmentRaw: content,
-        },
+        { ...loc, facet },
       )
     }
   }
@@ -345,11 +379,7 @@ function parsePredicate(content: string): Predicate {
   if (hasPosFnCall(stripQuoted(c))) {
     throw new UnsupportedRuleError(
       `XPath 谓词操作数形态不支持: ${content}（位置比较仅支持 position()/last()/last()±N/数字）`,
-      {
-        facet: 'rule',
-        segmentIndex: -1,
-        segmentRaw: content,
-      },
+      { ...loc, facet },
     )
   }
   // 相对路径存在性谓词（XPath 1.0 的节点集谓词：**非空即真**，输入里有 `li[.//a]` 形态）。属性步按
@@ -358,15 +388,11 @@ function parsePredicate(content: string): Predicate {
   if (c.startsWith('//')) {
     throw new UnsupportedRuleError(
       `谓词路径起步不支持: ${content}（谓词内 // 要从文档根取，本求值器只在上下文节点内走轴）`,
-      {
-        facet: 'rule',
-        segmentIndex: -1,
-        segmentRaw: content,
-      },
+      { ...loc, facet },
     )
   }
   if (c.startsWith('.//') || c.startsWith('./') || (/^[A-Za-z_@*]/.test(c) && c.includes('/'))) {
-    return { kind: 'pathExists', steps: parseXPath(c.startsWith('./') ? c.slice(1) : c) }
+    return { kind: 'pathExists', steps: parseXPath(c.startsWith('./') ? c.slice(1) : c, loc, facet) }
   }
   throw new Error(`谓词无法识别: ${content}`)
 }

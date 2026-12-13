@@ -338,13 +338,15 @@ export interface InFlightReceipt {
   promise: Promise<ReceiptEntry>
 }
 
+export type ReceiptKey = number | `fragment:${number}`
+
 export interface NextChapterPrefetch {
   chapterIndex: number
   paramsKey: string
   abort: AbortController
   units: string[] | null
-  receipts: Map<number, ReceiptEntry>
-  inFlight: Map<number, InFlightReceipt>
+  receipts: Map<ReceiptKey, ReceiptEntry>
+  inFlight: Map<ReceiptKey, InFlightReceipt>
   prefetched: Set<number>
   handedOver: boolean
 }
@@ -358,8 +360,8 @@ export interface PlayerRun {
   title: string
   chapters: ChapterEntry[]
   units: string[]
-  receipts: Map<number, ReceiptEntry>
-  inFlight: Map<number, InFlightReceipt>
+  receipts: Map<ReceiptKey, ReceiptEntry>
+  inFlight: Map<ReceiptKey, InFlightReceipt>
   prefetched: Set<number>
   /** 预取失败时的所在段号：停在同段期间不死循环重试，推进后才允许补一次。 */
   prefetchFailedAt: Map<number, number>

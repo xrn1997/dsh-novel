@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   bodies,
@@ -402,9 +403,7 @@ describe('书架 PUT 四形态（body 形状纪律）', () => {
     const p = { chapterIndex: 2, paragraphIndex: 5, engineId: 'edge', voice: null, rate: 1.5, volume: 0.8 }
     expect(bodies.shelfListen(p)).toEqual({ listen: p })
     expect(readBodies.shelfPut(bodies.shelfListen(p))).toEqual({
-      meta: {},
-      patch: null,
-      progress: null,
+      kind: 'listen',
       listen: p,
     })
   })
@@ -415,55 +414,34 @@ describe('书架 PUT 四形态（body 形状纪律）', () => {
       patch: { title: 'T' },
     })
   })
-  it('四形态各自 round-trip：构造器产的东西拆成字段事实（meta / patch / progress / listen）', () => {
+  it('书架各写口只返回对应的动词和参数', () => {
     expect(readBodies.shelfPut(bodies.shelfAdd('s', { title: '斗罗' }))).toEqual({
+      kind: 'add',
       meta: { sourceId: 's', title: '斗罗' },
-      patch: null,
-      progress: null,
-      listen: null,
     })
     expect(readBodies.shelfPut(bodies.shelfProgress(3, 0.42))).toEqual({
-      meta: {},
-      patch: null,
+      kind: 'progress',
       progress: { chapterIndex: 3, offsetRatio: 0.42 },
-      listen: null,
     })
     expect(readBodies.shelfPut(bodies.shelfPatch({ totalChapters: 300 }))).toEqual({
-      meta: {},
+      kind: 'patch',
       patch: { totalChapters: 300 },
-      progress: null,
-      listen: null,
     })
   })
-  it('四形态皆无 → 空事实（读口不再裁决形态；那句 400 归 dispatch 的 shelfPut 臂）', () => {
-    expect(readBodies.shelfPut({})).toEqual({ meta: {}, patch: null, progress: null, listen: null })
-  })
-  it('title 与 patch 同场 → 两个事实并存（title 非空才加书的优先级归 dispatch）', () => {
-    expect(readBodies.shelfPut({ title: 'T', patch: { kind: '玄幻' } })).toEqual({
-      meta: { title: 'T' },
-      patch: { kind: '玄幻' },
-      progress: null,
-      listen: null,
-    })
-  })
-  it('progress 只判形状：Infinity 照样收成 progress 事实，值域门留给门面', () => {
-    expect(readBodies.shelfPut({ progress: { chapterIndex: Infinity, offsetRatio: 0.5 } })).toEqual({
-      meta: {},
-      patch: null,
-      progress: { chapterIndex: Infinity, offsetRatio: 0.5 },
-      listen: null,
-    })
-  })
-  it('listen 只判形状：可空位必须是 string|null、六键齐全；值域门留给门面', () => {
+  it('拒绝缺失、混合、非有限和不完整的书架操作', () => {
     const full = { chapterIndex: 0, paragraphIndex: 0, engineId: null, voice: null, rate: 1, volume: 1 }
-    expect(readBodies.shelfPut({ listen: full }).listen).toEqual(full)
-    // 缺可空键（wire 口径：null 是在场的值，缺席不是 null）
-    expect(
-      readBodies.shelfPut({ listen: { chapterIndex: 0, paragraphIndex: 0, voice: null, rate: 1, volume: 1 } }).listen,
-    ).toBeNull()
-    expect(readBodies.shelfPut({ listen: { ...full, engineId: 42 } }).listen).toBeNull()
-    // 形状只判类型：Infinity 照样收成事实，值域门（有限 / 区间）留给门面
-    expect(readBodies.shelfPut({ listen: { ...full, rate: Infinity } }).listen).toMatchObject({ rate: Infinity })
+    expect(readBodies.shelfPut({ listen: full })).toEqual({ kind: 'listen', listen: full })
+    for (const body of [
+      {},
+      { patch: {} },
+      { title: 'T', patch: { kind: '玄幻' } },
+      { progress: { chapterIndex: Infinity, offsetRatio: 0.5 } },
+      { listen: { ...full, engineId: undefined } },
+      { listen: { ...full, engineId: 42 } },
+      { listen: { ...full, rate: Infinity } },
+    ]) {
+      expect(() => readBodies.shelfPut(body)).toThrow()
+    }
   })
 })
 
@@ -642,7 +620,7 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
         action: 'add',
         constraint: { kind: 'age', a: 'x' },
       }),
-    ).toThrow(/speaker-override/)
+    ).toThrow(/constraint.kind/)
     expect(() =>
       readBodies.ttsCastConstraint({
         bookKey: 'k',
@@ -719,6 +697,11 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
     expect(() => readBodies.auth({ [BODY.cookies]: { token: 'a' }, [BODY.headers]: { ua: null } })).toThrow(
       /Record<string,string>/,
     )
+    expect(() => readBodies.auth({ cookies: [], loginInfo: {} })).toThrow(/cookies/)
+    expect(() => readBodies.auth({ headers: {}, loginInfo: {} })).toThrow(/headers/)
+    expect(() => readBodies.auth({ runLogin: true, loginAction: 'x' })).toThrow()
+    expect(() => readBodies.auth({ runLogin: false, cookies: {} })).toThrow()
+    expect(readBodies.auth({ cookies: {}, loginInfo: {} })).toEqual({ mode: 'cookies', cookies: {}, loginInfo: {} })
     expect(() => readBodies.auth(null)).toThrow(/cookies/)
     expect(() => readBodies.auth({ cookies: [] })).toThrow(/cookies/)
     // 认不出的 headers 不许静默丢掉：整字段被忽略等于拿半份配置冒充录入了
@@ -756,5 +739,32 @@ describe('SourceStatus 与探针失败码分档（跨半契约）', () => {
     ])
     expect(PROBE_ERROR_KINDS.Error).toBe('network')
     expect(PROBE_ERROR_KINDS.RuleMissing).toBe('rule')
+  })
+})
+
+describe('写入契约的往返与边界', () => {
+  it('进度与纠错往返，混用操作或原型键必拒绝', () => {
+    fc.assert(
+      fc.property(
+        fc.nat(),
+        fc.double({ min: 0, max: 1, noNaN: true }),
+        fc.constantFrom('__proto__', 'constructor', 'prototype'),
+        (chapterIndex, offsetRatio, bad) => {
+          const progress = bodies.shelfProgress(chapterIndex, offsetRatio)
+          expect(readBodies.shelfPut(progress)).toEqual({ kind: 'progress', progress: { chapterIndex, offsetRatio } })
+          expect(() => readBodies.shelfPut({ ...progress, patch: { title: 'T' } })).toThrow()
+          const add = {
+            bookKey: 'k',
+            engine: 'e',
+            action: 'add',
+            constraint: { kind: 'alias', a: 'x', b: String(chapterIndex) },
+          } as const
+          expect(readBodies.ttsCastConstraint(bodies.ttsCastConstraint(add))).toEqual(add)
+          expect(() => readBodies.ttsCastConstraint({ ...add, constraint: { ...add.constraint, b: bad } })).toThrow()
+          expect(() => readBodies.ttsCastConstraint({ ...add, action: 'remove', constraintId: 'c' })).toThrow()
+        },
+      ),
+      { seed: 20261213, numRuns: 64 },
+    )
   })
 })

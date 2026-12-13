@@ -67,12 +67,7 @@ export class AudioGraphPlayer implements FragmentPlayback {
   constructor(deps: AudioGraphDeps) {
     this.graph = new AudioGraphOutput(deps, {
       onFragmentActive: (fragmentIndex, paragraphIndex) => {
-        const fragment = this.fragments[fragmentIndex]
-        if (fragment !== undefined && !this.credited.has(fragmentIndex)) {
-          this.credited.add(fragmentIndex)
-          this.bufferedChars = Math.max(0, this.bufferedChars - fragment.text.length)
-        }
-        this.scheduledReceipts.delete(fragmentIndex)
+        this.releaseBuffer(fragmentIndex)
         this.handlers?.onFragmentActive(fragmentIndex, paragraphIndex)
         this.pump()
       },
@@ -81,7 +76,9 @@ export class AudioGraphPlayer implements FragmentPlayback {
         if (index !== null) this.handlers?.onProgress(position, duration, index)
       },
       onError: (fragmentIndex, error) => {
+        this.releaseBuffer(fragmentIndex)
         this.handlers?.onError(fragmentIndex, error)
+        this.pump()
       },
       onEnded: () => {
         this.maybeEnded()
@@ -136,14 +133,15 @@ export class AudioGraphPlayer implements FragmentPlayback {
   }
 
   resume(): void {
+    const run = this.runId
     this.paused = false
     void this.graph
       .resume()
       .then((resumed) => {
-        if (this.paused) return
+        if (run !== this.runId || this.paused) return
         // 没有可续游标（例如停图后暂存现场已清）：仍把已记下的回执排出去，别让续播变哑。
         if (!resumed) this.pump()
-        this.flushSchedule(this.runId)
+        this.flushSchedule(run)
       })
       .catch(() => undefined)
   }
@@ -211,8 +209,8 @@ export class AudioGraphPlayer implements FragmentPlayback {
       const signal = this.abort?.signal ?? new AbortController().signal
       void this.synthesize(fragment, index, signal).then(
         (receipt) => {
-          this.inFlight = Math.max(0, this.inFlight - 1)
           if (run !== this.runId) return
+          this.inFlight = Math.max(0, this.inFlight - 1)
           this.bufferedChars += fragment.text.length
           this.receipts.set(index, { key: receipt.key, playbackRate: receipt.playbackRate })
           if (receipt.degraded !== undefined) {
@@ -222,8 +220,8 @@ export class AudioGraphPlayer implements FragmentPlayback {
           this.pump()
         },
         (error: unknown) => {
-          this.inFlight = Math.max(0, this.inFlight - 1)
           if (run !== this.runId) return
+          this.inFlight = Math.max(0, this.inFlight - 1)
           this.failed.add(index)
           this.handlers?.onError(index, error)
           this.flushSchedule(run)
@@ -272,15 +270,16 @@ export class AudioGraphPlayer implements FragmentPlayback {
         })
       } catch (error: unknown) {
         if (run !== this.runId) return
-        this.failed.add(index)
+        this.releaseBuffer(index)
         this.nextSchedule += 1
         this.receipts.delete(index)
         this.handlers?.onError(index, error)
+        if (run === this.runId) this.pump()
         continue
       }
       if (run !== this.runId || !scheduled) return
       this.receipts.delete(index)
-      if ((this.graph.activeFragmentIndex ?? -1) < index) {
+      if (!this.credited.has(index) && (this.graph.activeFragmentIndex ?? -1) < index) {
         this.scheduledReceipts.set(index, receipt)
       }
       this.nextSchedule += 1
@@ -288,6 +287,14 @@ export class AudioGraphPlayer implements FragmentPlayback {
       if (this.pausedNow()) return
     }
     if (run === this.runId) this.maybeEnded()
+  }
+
+  private releaseBuffer(index: number): void {
+    this.scheduledReceipts.delete(index)
+    const fragment = this.fragments[index]
+    if (fragment === undefined || this.credited.has(index)) return
+    this.credited.add(index)
+    this.bufferedChars = Math.max(0, this.bufferedChars - fragment.text.length)
   }
 
   private maybeEnded(): void {

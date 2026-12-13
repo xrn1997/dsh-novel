@@ -125,6 +125,8 @@ export interface EvalContext {
     body: Uint8Array
   }>
   jsTimeoutMs?: number
+  /** 源能力表的 V8 堆预算（MB）；缺省 256。 */
+  jsMemoryMb?: number
   /** 源级 jsLib：全局 JS 函数库——先于每段 @js 代码在同上下文执行（函数定义全局可见） */
   jsLib?: string
   /** 脚本可见的 `book` 变量（书籍身份：bookUrl/name/author…）——目录/正文面由服务层注入 */

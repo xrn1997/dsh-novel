@@ -240,8 +240,8 @@ export function createFetcher(opts?: FetcherOptions): Fetcher {
   let dispatcher: ProxyAgent | undefined
   // 直连 source 模式的 Agent：lookup 钩子在做 TCP 解析的瞬间校验并钉住 IP（抗 DNS rebinding）。
   // 只按 allowPrivate 缓存两只；测试注入 fetchImpl 时不建（否则假 fetch 也会被真实 DNS 解析拦住）。
-  let directAgent: Agent | undefined
-  let directAgentAllowPrivate: boolean | undefined
+  let directPublicAgent: Agent | undefined
+  let directPrivateAgent: Agent | undefined
   const currentDispatcher = (): ProxyAgent | undefined => {
     const next = normalizeProxyUrl(readValue(opts?.proxyUrl ?? null))
     if (next === lastProxy) return dispatcher
@@ -273,14 +273,12 @@ export function createFetcher(opts?: FetcherOptions): Fetcher {
     const proxy = currentDispatcher()
     if (proxy !== undefined) return { dispatcher: proxy, proxied: true }
     if (policy?.mode === 'source' && opts?.fetchImpl === undefined) {
-      const allowPrivate = policy.allowPrivate === true
-      if (directAgent === undefined || directAgentAllowPrivate !== allowPrivate) {
-        const previous = directAgent
-        directAgent = new Agent({ connect: { lookup: createGuardedLookup(policy) } })
-        directAgentAllowPrivate = allowPrivate
-        if (previous !== undefined) void previous.close().catch(() => undefined)
+      if (policy.allowPrivate === true) {
+        directPrivateAgent ??= new Agent({ connect: { lookup: createGuardedLookup(policy) } })
+        return { dispatcher: directPrivateAgent, proxied: false }
       }
-      return { dispatcher: directAgent, proxied: false }
+      directPublicAgent ??= new Agent({ connect: { lookup: createGuardedLookup(policy) } })
+      return { dispatcher: directPublicAgent, proxied: false }
     }
     return { dispatcher: undefined, proxied: false }
   }
@@ -325,12 +323,14 @@ export function createFetcher(opts?: FetcherOptions): Fetcher {
       dispatcher = undefined
       // 作废缓存键：dispose 之后调用方若还在抓取，要按当前值重建而不是复用已关闭的实例。
       lastProxy = undefined
-      const agent = directAgent
-      directAgent = undefined
-      directAgentAllowPrivate = undefined
+      const pubAgent = directPublicAgent
+      const privAgent = directPrivateAgent
+      directPublicAgent = undefined
+      directPrivateAgent = undefined
       // close 的拒绝在拆除路径上不可处理（连接池已不归任何人），吞掉只为不让它变成 unhandled rejection。
       if (previous !== undefined) void previous.close().catch(() => undefined)
-      if (agent !== undefined) void agent.close().catch(() => undefined)
+      if (pubAgent !== undefined) void pubAgent.close().catch(() => undefined)
+      if (privAgent !== undefined) void privAgent.close().catch(() => undefined)
     },
   }
 
@@ -380,6 +380,16 @@ export function createFetcher(opts?: FetcherOptions): Fetcher {
           // 测试注入 fetchImpl 时没有真实 socket 可钉：没有显式 resolve 就跳过 DNS 闸（字面量闸仍生效）。
           const skipDns = proxied || (opts?.fetchImpl !== undefined && policy.resolve === undefined)
           await assertEgressUrl(currentUrl, policy, { proxied: skipDns })
+        } else {
+          let parsed: URL
+          try {
+            parsed = new URL(currentUrl)
+          } catch {
+            throw new FetchError(`无效的请求地址：${currentUrl}`, { url: currentUrl })
+          }
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            throw new FetchError(`禁止的协议 ${parsed.protocol}：${currentUrl}`, { url: currentUrl })
+          }
         }
         if (trusted) {
           if (api.cookieJar !== undefined && !Object.keys(outHeaders).some((k) => k.toLowerCase() === 'cookie')) {
@@ -454,9 +464,7 @@ export function createFetcher(opts?: FetcherOptions): Fetcher {
           }
         }
         return await finishPage(res, landed, setCookie, () =>
-          trusted
-            ? readBodyLimited(res, landed, init?.maxBytes, ctrl.signal)
-            : Promise.race([readBodyLimited(res, landed, init?.maxBytes, ctrl.signal), deadline]),
+          Promise.race([readBodyLimited(res, landed, init?.maxBytes, ctrl.signal), deadline]),
         )
       }
     } catch (e) {
@@ -578,18 +586,21 @@ function stripBom(buf: Buffer): Buffer {
  * 出站请求头合并：源静态 rules.header 打底 → 非 expired 的 auth.headers 覆盖同名 → Cookie 段合并（静态 Cookie 按段收集去重，auth.cookies 名占优先）。
  */
 export function headerOf(source: HeaderSource): Record<string, string> {
-  const out: Record<string, string> = { ...source.rules.header }
   const auth = source.auth !== undefined && !source.auth.expired ? source.auth : undefined
-  if (auth?.headers !== undefined) {
-    for (const [k, v] of Object.entries(auth.headers)) out[k] = v
-  }
+  const out = overlayHeaders(source.rules.header ?? {}, auth?.headers ?? {})
 
   const authCookies = auth?.cookies ?? {}
   const segs: string[] = []
   const seen = new Set<string>()
-  const staticCookie = out.Cookie
-  if (staticCookie !== undefined) {
-    for (const seg of staticCookie.split(';')) {
+  const staticCookies: string[] = []
+  for (const key of Object.keys(out)) {
+    if (key.toLowerCase() !== 'cookie') continue
+    const val = out[key]
+    if (val !== undefined) staticCookies.push(val)
+    Reflect.deleteProperty(out, key)
+  }
+  for (const rawCookie of staticCookies) {
+    for (const seg of rawCookie.split(';')) {
       const trimmed = seg.trim()
       if (trimmed === '') continue
       const eq = trimmed.indexOf('=')

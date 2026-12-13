@@ -1,3 +1,4 @@
+import { WindowedRows } from '../../app/WindowedRows.js'
 import { memo } from 'react'
 import type { RefObject } from 'react'
 import type { Translate } from '../../copy/index.js'
@@ -62,39 +63,46 @@ export const MoyuFilesTree = memo(function MoyuFilesTree(props: MoyuFilesTreePro
               <span className="novel-moyu-tree-folder">
                 <FolderIcon open={chaptersOpen} />
               </span>
-              <span className="novel-moyu-tree-name">chapters</span>
+              <span className="novel-moyu-tree-name">{t('reader.moyu.readme.meta.chapters')}</span>
             </button>
           </div>
           {chaptersOpen && (
             <ul className="novel-moyu-tree-level">
-              {filteredChapters.map(({ index, fileName }) => (
-                <li key={index} className="novel-moyu-tree-item">
-                  <div
-                    className={`novel-moyu-tree-row${index === currentChapter ? ' is-current' : ''}`}
-                    onContextMenu={(event) => {
-                      event.preventDefault()
-                      setCtxMenu({ x: event.clientX, y: event.clientY, target: { kind: 'chapter', index } })
-                    }}
-                  >
-                    <button
-                      type="button"
-                      className="novel-moyu-tree-action"
-                      data-chapter-file={index}
-                      data-visited={visited.has(index) ? 'true' : 'false'}
-                      aria-current={index === currentChapter ? 'true' : undefined}
-                      onClick={() => jumpFromTree(index)}
+              <WindowedRows
+                list
+                rows={filteredChapters}
+                active={filteredChapters.findIndex((c) => c.index === currentChapter)}
+                rowHeight={24}
+              >
+                {({ index, fileName }) => (
+                  <li key={index} className="novel-moyu-tree-item">
+                    <div
+                      className={`novel-moyu-tree-row${index === currentChapter ? ' is-current' : ''}`}
+                      onContextMenu={(event) => {
+                        event.preventDefault()
+                        setCtxMenu({ x: event.clientX, y: event.clientY, target: { kind: 'chapter', index } })
+                      }}
                     >
-                      <span className="novel-moyu-tree-file ts">
-                        <TsBadgeIcon />
-                      </span>
-                      <span className="novel-moyu-tree-name">{highlightName(fileName, filter)}</span>
-                    </button>
-                    {visited.has(index) && (
-                      <span className="novel-moyu-tree-dot" role="img" aria-label={t('reader.moyu.visited')} />
-                    )}
-                  </div>
-                </li>
-              ))}
+                      <button
+                        type="button"
+                        className="novel-moyu-tree-action"
+                        data-chapter-file={index}
+                        data-visited={visited.has(index) ? 'true' : 'false'}
+                        aria-current={index === currentChapter ? 'true' : undefined}
+                        onClick={() => jumpFromTree(index)}
+                      >
+                        <span className="novel-moyu-tree-file ts">
+                          <TsBadgeIcon />
+                        </span>
+                        <span className="novel-moyu-tree-name">{highlightName(fileName, filter)}</span>
+                      </button>
+                      {visited.has(index) && (
+                        <span className="novel-moyu-tree-dot" role="img" aria-label={t('reader.moyu.visited')} />
+                      )}
+                    </div>
+                  </li>
+                )}
+              </WindowedRows>
             </ul>
           )}
         </li>

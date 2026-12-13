@@ -18,12 +18,10 @@ import type { LinkRole, ReadingTarget, SupplementTarget } from '@dsh-novel/share
 
 /** 注释面板载荷：目标 + **开面板时压入的那条返回项**（句柄）+ 意图序号。`entry` 决定关闭语义
  *  （非 null = 内链打开，关闭即回引用处）；`seq` 每次外层重新指向都 +1，面板内部栈按它重置。 */
-export interface ReaderSceneState {
+export type ReaderSceneState = ({ joinBusy: true; joinError: null } | { joinBusy: false; joinError: string | null }) & {
   surface: ReaderSurface | null
   note: { target: SupplementTarget; entry: VisibleNode | null; seq: number } | null
   askShelf: boolean
-  joinBusy: boolean
-  joinError: string | null
   /** 纯判据的两枚投影：每次写入按合并后的 surface/askShelf 重算，与状态同一笔通知 */
   mask: boolean
   escOwner: EscOwner

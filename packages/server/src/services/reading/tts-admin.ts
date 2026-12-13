@@ -25,6 +25,9 @@ export interface TtsParts {
 /** 订阅文本的大小上限（5 MiB）：订阅是「应当很小」的读口，超大响应按失败处理而不是吃满内存。 */
 const TTS_SUBSCRIPTION_MAX_BYTES = 5 * 1024 * 1024
 
+/** 订阅导入是 trusted 出站：允许比源抓取的 15s 缺省更慢，但仍要有界。 */
+const TTS_SUBSCRIPTION_TIMEOUT_MS = 30_000
+
 /** 听书面缺席的落点：503 Unavailable，不影响阅读面。 */
 export function requireTtsParts(tts: TtsParts | null): TtsParts {
   if (tts === null) throw new TtsNotMountedError()
@@ -92,6 +95,7 @@ export class TtsAdmin {
       page = await this.deps.fetcher.fetchPage(url, {
         maxBytes: TTS_SUBSCRIPTION_MAX_BYTES,
         egress: TRUSTED_EGRESS,
+        timeoutMs: TTS_SUBSCRIPTION_TIMEOUT_MS,
       })
     } catch (e) {
       throw redactOutboundError(e, url)

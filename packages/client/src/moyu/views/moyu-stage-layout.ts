@@ -53,6 +53,7 @@ export function useMoyuStageLayout(opts: {
   const [savedDockWidth, setSavedDockWidth] = useState<number | null>(readSavedDockWidth)
   const [dragDockWidth, setDragDockWidth] = useState<number | null>(null)
   const dragDockWidthRef = useRef<number | null>(null)
+  /** 坞宽拖拽现场（D9）：起手点 + 起手宽 + 最新预览宽（松手落盘用）。 */
   const dockDragRef = useRef<{ x: number; width: number } | null>(null)
   const [quickBox, setQuickBox] = useState<{ left: number; top: number; width: number } | null>(null)
   const stageWidth = stageRect?.width ?? MOYU_STAGE_FALLBACK_WIDTH

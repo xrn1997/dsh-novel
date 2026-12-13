@@ -1,9 +1,9 @@
 /** 写路由 body 的字段名、形状错误与共用读法：构造器住 `wire-bodies.ts`，读口住 `body-readers.ts`（Node 半，zod）。 */
+import type { TtsCastGender } from './cast-gender.js'
 import { TTS_ENGINE_TEXT_FIELDS } from './wire-values.js'
 import type {
   ListenState,
   ShelfMetaPatch,
-  TtsCastWritableConstraintKind,
   TtsEngineInput,
   TtsEngineTextField,
   TtsMode,
@@ -95,24 +95,16 @@ export interface TtsCastPutBody {
   voiceLock?: { entityId: string; voiceId: string | null }
 }
 
-/** 纠错账写口的一条约束（只收用户可写的四种；`age` 不给写口）。 */
-export interface TtsCastConstraintInput {
-  kind: TtsCastWritableConstraintKind
-  a: string
-  b?: string
-  value?: string
-  chapterIndex?: number
-  fragmentId?: string
-}
+export type TtsCastConstraintInput =
+  | { kind: 'alias' | 'not-same'; a: string; b: string }
+  | { kind: 'gender'; a: string; value: TtsCastGender }
+  | { kind: 'speaker-override'; a: string; value: string; chapterIndex: number; fragmentId: string }
+  | { kind: 'exclude-entity'; a: string }
 
-/** `POST /tts/cast/constraint` 的形状：`add` 带 constraint（可选固定 id），`remove` 带 constraintId。 */
-export interface TtsCastConstraintBody {
-  bookKey: string
-  engine: string
-  action: 'add' | 'remove'
-  constraintId?: string
-  constraint?: TtsCastConstraintInput
-}
+export type TtsCastConstraintBody = { bookKey: string; engine: string } & (
+  | { action: 'add'; constraintId?: string; constraint: TtsCastConstraintInput }
+  | { action: 'remove'; constraintId: string }
+)
 
 /** 写路由 body 的构造器（浏览器半唯一出口）与读口（Node 半唯一入口），成对读：`readBodies.x(bodies.x(v))` 必须原样回 v
  *  （wire-builders 测试逐条钉）。 */
@@ -143,13 +135,8 @@ export function readTtsVoices(value: unknown): TtsVoice[] | undefined {
   return (value as TtsVoice[]).map((voice) => ({ id: voice.id, name: voice.name }))
 }
 
-/** `PUT shelf/:key` body 的字段事实（不裁决形态）：meta = 顶层认得出的书目元数据（空 title 是事实，不是缺席）；
- *  patch = body.patch 是对象才非 null；progress = 两键都是 number 才非 null；listen = 六键类型对才非 null
- *  （可空位必须是在场的 `string | null`）。四形态优先级与「皆无 → 400」是派发，归 dispatch 的 shelfPut 臂。
- */
-export interface ShelfPutFields {
-  meta: ShelfMetaPatch
-  patch: ShelfMetaPatch | null
-  progress: { chapterIndex: number; offsetRatio: number } | null
-  listen: ListenState | null
-}
+export type ShelfPutFields =
+  | { kind: 'add'; meta: ShelfMetaPatch & { title: string } }
+  | { kind: 'patch'; patch: ShelfMetaPatch }
+  | { kind: 'progress'; progress: { chapterIndex: number; offsetRatio: number } }
+  | { kind: 'listen'; listen: ListenState }

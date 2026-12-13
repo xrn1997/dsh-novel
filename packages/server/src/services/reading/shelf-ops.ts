@@ -39,6 +39,7 @@ export interface ShelfOpsDeps {
 
 export class ShelfOps {
   private readonly deps: ShelfOpsDeps
+  private readonly identityMigrationChains = new Map<string, Promise<void>>()
 
   constructor(deps: ShelfOpsDeps) {
     this.deps = deps
@@ -110,18 +111,26 @@ export class ShelfOps {
           book.bookKey !== after.bookKey &&
           storageKeyOf(identityOf(book.title, book.author ?? null), book.bookKey) === oldStorageKey,
       )
-    const job = this.deps.graphStore
-      .migrateIdentity({
-        fromStorageKey: oldStorageKey,
-        toStorageKey: newStorageKey,
-        targetIdentity: newIdentity,
-        dropSource: !stillReferenced,
-      })
+    const prev = this.identityMigrationChains.get(after.bookKey) ?? Promise.resolve()
+    const job = prev
+      .catch(() => undefined)
+      .then(() =>
+        this.deps.graphStore.migrateIdentity({
+          fromStorageKey: oldStorageKey,
+          toStorageKey: newStorageKey,
+          targetIdentity: newIdentity,
+          dropSource: !stillReferenced,
+        }),
+      )
       .catch((e: unknown) => {
         log.warn(`书名 / 作者变更后的图谱迁移失败（${oldStorageKey} → ${newStorageKey}，旧数据保留）：`, e)
       })
+    this.identityMigrationChains.set(after.bookKey, job)
     this.deps.pendingIdentityMigrations.add(job)
     void job.finally(() => {
+      if (this.identityMigrationChains.get(after.bookKey) === job) {
+        this.identityMigrationChains.delete(after.bookKey)
+      }
       this.deps.pendingIdentityMigrations.delete(job)
       this.deps.planStore.invalidateBook(newStorageKey)
     })

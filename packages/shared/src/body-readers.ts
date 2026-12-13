@@ -7,13 +7,7 @@
  */
 import { z } from 'zod'
 import { BODY, bodyBad } from './wire-body-shape.js'
-import type {
-  ImportFileBody,
-  ShelfPutFields,
-  TtsCastConstraintBody,
-  TtsCastConstraintInput,
-  TtsCastPutBody,
-} from './wire-body-shape.js'
+import type { ImportFileBody, ShelfPutFields, TtsCastConstraintBody, TtsCastPutBody } from './wire-body-shape.js'
 import { CAPABILITY_PATCH_KEYS, TTS_ENGINE_TEXT_FIELDS, isTtsMode, pickShelfMeta } from './wire-values.js'
 import type {
   SourceCapabilityPatch,
@@ -44,7 +38,6 @@ const parse = <T>(schema: z.ZodType<T>, body: Record<string, unknown> | null, fa
 
 const textRecord = z.record(z.string(), z.string())
 const idList = z.array(z.string()).min(1)
-const anyNumber = z.custom<number>((value) => typeof value === 'number')
 
 const readBool = (body: Record<string, unknown> | null, field: string): boolean => {
   const result = z.boolean().safeParse(recordOf(body)[field])
@@ -91,15 +84,15 @@ const batchEnabledBody = z.object({ [BODY.ids]: idList, [BODY.enabled]: bool })
 const batchAiSearchBody = z.object({ [BODY.ids]: idList, [BODY.aiSearch]: bool })
 const sourceIdsSchema = z.array(z.string())
 
-const progressBody = z.object({ [BODY.chapterIndex]: anyNumber, [BODY.offsetRatio]: anyNumber })
+const progressBody = z.object({ [BODY.chapterIndex]: finiteNumber, [BODY.offsetRatio]: finiteNumber })
 const nullableText = z.union([z.string(), z.null()])
 const listenBody = z.object({
-  [BODY.chapterIndex]: anyNumber,
-  [BODY.paragraphIndex]: anyNumber,
+  [BODY.chapterIndex]: finiteNumber,
+  [BODY.paragraphIndex]: finiteNumber,
   [BODY.engineId]: nullableText,
   [BODY.voice]: nullableText,
-  [BODY.rate]: anyNumber,
-  [BODY.volume]: anyNumber,
+  [BODY.rate]: finiteNumber,
+  [BODY.volume]: finiteNumber,
 })
 
 const synthesizeBody = z.object({
@@ -143,22 +136,32 @@ const castPutBody = z.object({
   [BODY.voiceLock]: voiceLockBody.optional(),
 })
 
-const constraintInput = z.object({
-  [PARAMS.kind]: z.enum(['speaker-override', 'alias', 'not-same', 'gender', 'exclude-entity']),
-  [BODY.a]: trimmableText,
-  [BODY.b]: optionalText,
-  [BODY.value]: optionalText,
-  [BODY.chapterIndex]: z.number().int().nonnegative().optional(),
-  [BODY.fragmentId]: optionalText,
-})
-
-const constraintBody = z.object({
-  [PARAMS.bookKey]: trimmableText,
-  [PARAMS.engine]: trimmableText,
-  [BODY.action]: z.enum(['add', 'remove']),
-  [BODY.constraintId]: optionalText,
-  [BODY.constraint]: constraintInput.optional(),
-})
+const constraintInput = z.discriminatedUnion(PARAMS.kind, [
+  z.strictObject({ [PARAMS.kind]: z.enum(['alias', 'not-same']), [BODY.a]: trimmableText, [BODY.b]: trimmableText }),
+  z.strictObject({
+    [PARAMS.kind]: z.literal('gender'),
+    [BODY.a]: trimmableText,
+    [BODY.value]: z.enum(['male', 'female', 'unknown'], { error: '需为 male / female / unknown' }),
+  }),
+  z.strictObject({
+    [PARAMS.kind]: z.literal('speaker-override'),
+    [BODY.a]: trimmableText,
+    [BODY.value]: trimmableText,
+    [BODY.chapterIndex]: z.number().int().nonnegative(),
+    [BODY.fragmentId]: trimmableText,
+  }),
+  z.strictObject({ [PARAMS.kind]: z.literal('exclude-entity'), [BODY.a]: trimmableText }),
+])
+const castTarget = { [PARAMS.bookKey]: trimmableText, [PARAMS.engine]: trimmableText }
+const constraintBody = z.discriminatedUnion(BODY.action, [
+  z.strictObject({
+    ...castTarget,
+    [BODY.action]: z.literal('add'),
+    [BODY.constraintId]: trimmableText.optional(),
+    [BODY.constraint]: constraintInput,
+  }),
+  z.strictObject({ ...castTarget, [BODY.action]: z.literal('remove'), [BODY.constraintId]: trimmableText }),
+])
 
 const dramaExportBody = z.object({
   [PARAMS.bookKey]: trimmableText,
@@ -240,6 +243,10 @@ export const readBodies = {
       }
     | { mode: 'login-info'; loginInfo: Record<string, string> } => {
     const b = recordOf(body)
+    const hasCookies = Object.hasOwn(b, BODY.cookies)
+    const modes = [BODY.runLogin, BODY.loginAction, BODY.cookies, ...(hasCookies ? [] : [BODY.loginInfo])]
+    if (modes.filter((key) => Object.hasOwn(b, key)).length > 1) bodyBad('body 不能混用多种登录操作')
+    if (!hasCookies && Object.hasOwn(b, BODY.headers)) bodyBad('body.headers 需与 cookies 一起提供')
     if (b[BODY.runLogin] === true) return { mode: 'run-login' }
     const loginAction = b[BODY.loginAction]
     if (loginAction !== undefined) {
@@ -261,24 +268,36 @@ export const readBodies = {
       }
     }
     const loginInfo = authLoginInfoBody.safeParse(b)
-    if (loginInfo.success) return { mode: 'login-info', loginInfo: loginInfo.data[BODY.loginInfo] }
+    if (!hasCookies && loginInfo.success) return { mode: 'login-info', loginInfo: loginInfo.data[BODY.loginInfo] }
     bodyBad(
       `body 需为 { runLogin: true } | { loginAction: string } | { loginInfo: Record<string,string> } | { cookies: Record<string,string>, headers?: Record<string,string>, loginInfo?: Record<string,string> }`,
     )
   },
   shelfPut: (body: Record<string, unknown> | null): ShelfPutFields => {
     const b = recordOf(body)
-    const patch = b[BODY.patch]
-    const progress = progressBody.safeParse(b[BODY.progress])
-    const listen = listenBody.safeParse(b[BODY.listen])
-    return {
-      meta: pickShelfMeta(b),
-      patch:
-        patch !== null && typeof patch === 'object' && !Array.isArray(patch)
-          ? pickShelfMeta(patch as Record<string, unknown>)
-          : null,
-      progress: progress.success ? progress.data : null,
-      listen: listen.success ? listen.data : null,
+    const actions = [PARAMS.title, BODY.patch, BODY.progress, BODY.listen].filter((key) => Object.hasOwn(b, key))
+    if (actions.length > 1) bodyBad('body 不能混用多种书架操作')
+    switch (actions[0]) {
+      case PARAMS.title: {
+        const meta = pickShelfMeta(b)
+        if (!meta.title?.trim()) bodyBad('body.title 需为非空 string')
+        return { kind: 'add', meta: { ...meta, title: meta.title } }
+      }
+      case BODY.patch: {
+        const patch = pickShelfMeta(
+          parse(z.object({ [BODY.patch]: z.record(z.string(), z.unknown()) }), b, '缺 patch').patch,
+        )
+        if (Object.keys(patch).length === 0) bodyBad('body.patch 需带书目字段')
+        return { kind: 'patch', patch }
+      }
+      case BODY.progress:
+        return { kind: 'progress', ...parse(z.object({ [BODY.progress]: progressBody }), b, '缺 progress') }
+      case BODY.listen:
+        return { kind: 'listen', ...parse(z.object({ [BODY.listen]: listenBody }), b, '缺 listen') }
+      default:
+        bodyBad(
+          `body 需带 ${PARAMS.title}（加书）/ ${BODY.patch}（打补丁）/ ${BODY.progress}:{${BODY.chapterIndex},${BODY.offsetRatio}}（更新进度）/ ${BODY.listen}:{${BODY.chapterIndex},${BODY.paragraphIndex},${BODY.engineId},${BODY.voice},${BODY.rate},${BODY.volume}}（存听书位置）`,
+        )
     }
   },
   ttsSynthesize: (body: Record<string, unknown> | null): SynthesisRequest => {
@@ -360,47 +379,17 @@ export const readBodies = {
   },
   ttsCastConstraint: (body: Record<string, unknown> | null): TtsCastConstraintBody => {
     const parsed = parse(constraintBody, body, `body.${BODY.action} 需为 add / remove`)
-    const { action } = parsed
-    if (action === 'remove') {
-      const constraintId = parsed[BODY.constraintId]
-      if (constraintId === undefined || constraintId.trim() === '') bodyBad(`缺 body 字段 ${BODY.constraintId}`)
-      return {
-        bookKey: parsed[PARAMS.bookKey],
-        engine: parsed[PARAMS.engine],
-        action,
-        constraintId,
-      }
+    if (parsed.action === 'remove') return parsed
+    const { constraint, constraintId } = parsed
+    for (const [field, value] of Object.entries(constraint)) {
+      if (typeof value === 'string' && forbiddenKey(value)) bodyBad(`body.${BODY.constraint}.${field} 含非法键名`)
     }
-    const constraint = parsed[BODY.constraint]
-    if (constraint === undefined) bodyBad(`body.${BODY.constraint} 需为 { ${PARAMS.kind}, ${BODY.a}, … }`)
-    const other = constraint[BODY.b]
-    const value = constraint[BODY.value]
-    for (const [field, forbidden] of [
-      [BODY.a, constraint[BODY.a]],
-      [BODY.b, other],
-      [BODY.value, value],
-    ] as const) {
-      if (forbiddenKey(forbidden)) bodyBad(`body.${BODY.constraint}.${field} 含非法键名`)
-    }
-    if (constraint[PARAMS.kind] === 'gender' && value !== 'male' && value !== 'female' && value !== 'unknown') {
-      bodyBad(`body.${BODY.constraint}.${BODY.value} 需为 male / female / unknown`)
-    }
-    const constraintId = parsed[BODY.constraintId]
-    const chapterIndex = constraint[BODY.chapterIndex]
-    const fragmentId = constraint[BODY.fragmentId]
     return {
-      bookKey: parsed[PARAMS.bookKey],
-      engine: parsed[PARAMS.engine],
-      action,
-      ...(constraintId === undefined || constraintId.trim() === '' ? {} : { constraintId }),
-      constraint: {
-        kind: constraint[PARAMS.kind],
-        a: constraint[BODY.a],
-        ...(other === undefined ? {} : { b: other }),
-        ...(value === undefined ? {} : { value }),
-        ...(chapterIndex === undefined ? {} : { chapterIndex }),
-        ...(fragmentId === undefined ? {} : { fragmentId }),
-      } satisfies TtsCastConstraintInput,
+      bookKey: parsed.bookKey,
+      engine: parsed.engine,
+      action: 'add',
+      constraint,
+      ...(constraintId === undefined ? {} : { constraintId }),
     }
   },
   ttsDramaExport: (body: Record<string, unknown> | null): TtsDramaExportStartBody => {

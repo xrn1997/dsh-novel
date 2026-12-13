@@ -4,6 +4,7 @@ import path, { join } from 'node:path'
 import { PERSIST_EVERY, SourceRegistry } from '@dsh-novel/server/services/sources/sources.js'
 import { normalizeSource } from '@dsh-novel/server/services/sources/normalize.js'
 import { DEFAULT_CAPABILITIES } from '@dsh-novel/server/services/sources/capabilities.js'
+import { CorruptJsonError, quarantinePathOf } from '@dsh-novel/server/services/cache/storage.js'
 import { makeTempDir } from '../../../temp-dir.js'
 import { must, pick } from '../../../support/fixture.js'
 
@@ -112,7 +113,65 @@ describe('SourceRegistry', () => {
     expect(await fs.readFile(file, 'utf8')).toBe(bytes)
   })
 
-  it('recipe 抛错时阈值写失败不覆盖 recipe 错误，失败留给下一次 flush', async () => {
+  it('单行形状不合法：合法行继续加载，坏行隔离到 .invalid.json', async () => {
+    const dir = await tmp()
+    const stored = {
+      ...must(normalizeSource(raw).source, '归一化结果里的 source'),
+      id: 's1',
+      status: 'unverified' as const,
+      importedAt: 0,
+    }
+    const bad = { ...stored, id: 's2', status: 'ok' }
+    const file = path.join(dir, 'sources.json')
+    await fs.writeFile(file, JSON.stringify([stored, bad]), 'utf8')
+    const reg = await SourceRegistry.load(dir)
+    expect(reg.list().map((s) => s.id)).toEqual(['s1'])
+    expect(JSON.parse(await fs.readFile(quarantinePathOf(file), 'utf8'))).toEqual([bad])
+    // 收敛后的主文件只留合法行：坏行不会在下次 edit 时被悄悄覆盖
+    expect(JSON.parse(await fs.readFile(file, 'utf8'))).toMatchObject([{ id: 's1' }])
+  })
+
+  it('书源 id 重复：保留首条，后续重复行隔离', async () => {
+    const dir = await tmp()
+    const stored = {
+      ...must(normalizeSource(raw).source, '归一化结果里的 source'),
+      id: 's1',
+      status: 'unverified' as const,
+      importedAt: 0,
+    }
+    const dup = { ...stored, name: 'A2' }
+    const file = path.join(dir, 'sources.json')
+    await fs.writeFile(file, JSON.stringify([stored, dup]), 'utf8')
+    const reg = await SourceRegistry.load(dir)
+    expect(reg.list().map((s) => s.name)).toEqual(['A'])
+    expect(JSON.parse(await fs.readFile(quarantinePathOf(file), 'utf8'))).toEqual([dup])
+  })
+
+  it('全部行都读不出：整份拒收并留 .bak，不折叠成空表', async () => {
+    const dir = await tmp()
+    const stored = {
+      ...must(normalizeSource(raw).source, '归一化结果里的 source'),
+      id: 's1',
+      status: 'unverified' as const,
+      importedAt: 0,
+    }
+    const file = path.join(dir, 'sources.json')
+    const bytes = JSON.stringify([{ ...stored, status: 'ok' }])
+    await fs.writeFile(file, bytes, 'utf8')
+    await expect(SourceRegistry.load(dir)).rejects.toBeInstanceOf(CorruptJsonError)
+    expect(await fs.readFile(`${file}.bak`, 'utf8')).toBe(bytes)
+    expect(JSON.parse(await fs.readFile(quarantinePathOf(file), 'utf8'))).toHaveLength(1)
+  })
+
+  it('顶层不是数组：结构损坏整份拒收并留 .bak', async () => {
+    const dir = await tmp()
+    const file = path.join(dir, 'sources.json')
+    await fs.writeFile(file, '{"id":"s1"}', 'utf8')
+    await expect(SourceRegistry.load(dir)).rejects.toBeInstanceOf(CorruptJsonError)
+    expect(await fs.readFile(`${file}.bak`, 'utf8')).toBe('{"id":"s1"}')
+  })
+
+  it('recipe 抛错不触发阈值写，也不消耗已有计数', async () => {
     const { dir, reg } = await fresh()
     const src = await reg.edit((tx) => tx.add(normalizeSource(raw)))
     await primeThreshold(reg, src.id)
@@ -125,9 +184,10 @@ describe('SourceRegistry', () => {
         throw new Error('recipe')
       }),
     ).rejects.toThrow('recipe')
-    // 不钉这一下，阈值没触发时本用例只剩 recipe 错误、失败分支其实没跑到
-    expect(writesTo(rename, file), '阈值那次确实开了写').toBe(1)
-    await expect(reg.flush()).rejects.toMatchObject({ code: 'EACCES' })
+    expect(writesTo(rename, file)).toBe(0)
+    await reg.flush()
+    await expect(reg.edit((tx) => tx.setEnabled(src.id, false))).rejects.toMatchObject({ code: 'EACCES' })
+    expect(writesTo(rename, file)).toBe(1)
   })
 
   it('edit 的阈值写失败由调用方接住；只有显式移交才留给收尾 flush', async () => {
@@ -780,17 +840,30 @@ describe('edit 原子变更 + 合并落盘', () => {
     expect((await SourceRegistry.load(dir)).list()).toHaveLength(2)
     expect(a.id).toBeTruthy()
   })
-  it('recipe 抛错：edit reject，已同步发生的变更照常标脏可落盘（finally 语义）', async () => {
+  it('多步编辑抛错回滚列表、行引用、索引及待写的内容', async () => {
     const { dir, reg } = await fresh()
+    const list = reg.list()
+    const first = await reg.edit((tx) => tx.add(normalizeSource(raw)))
+    const second = await reg.edit((tx) => tx.add(normalizeSource(raw)))
+    const enabled = first.enabled
     await expect(
       reg.edit((tx) => {
-        tx.add(normalizeSource(raw))
+        tx.setEnabled(first.id, !enabled)
+        tx.setAuth(first.id, { cookies: { token: 'x' } })
+        tx.replace(first.id, normalizeSource(raw))
+        const added = tx.add(normalizeSource(raw))
+        tx.removeAll([first.id, added.id, second.id])
         throw new Error('boom')
       }),
     ).rejects.toThrow('boom')
-    expect(reg.list()).toHaveLength(1) // 同步已发生的变更在内存
+    expect(reg.list()).toBe(list)
+    expect(list).toEqual([first, second])
+    expect(reg.get(first.id)).toBe(first)
+    expect(reg.get(second.id)).toBe(second)
+    expect(first.enabled).toBe(enabled)
+    expect(first).not.toHaveProperty('auth')
     await reg.flush()
-    expect((await SourceRegistry.load(dir)).list()).toHaveLength(1) // 落得下去（不静默丢）
+    expect((await SourceRegistry.load(dir)).list()).toEqual(list)
   })
 })
 

@@ -22,6 +22,7 @@ interface WorkerRunArgs {
   wrapped: string
   jsLib: string
   timeout: number
+  memoryMb?: number
   scriptForm: boolean
   call: (name: string, argsJson: string) => string | Promise<string>
   logs: string[]
@@ -70,8 +71,11 @@ export async function evalJsInRuntime(runtime: SourceRuntimeFrame, a: WorkerRunA
 }
 
 /** 一次性路径（帧外单测 / 工具直调 / `resultHost` 的活宿主对象 / 重入兜底）。 */
+const DEFAULT_WORKER_MEMORY_MB = 256
+
 export async function evalJsInWorker(a: WorkerRunArgs): Promise<JsOutcome> {
-  const worker = new RuntimeWorker()
+  const memoryMb = a.memoryMb ?? DEFAULT_WORKER_MEMORY_MB
+  const worker = new RuntimeWorker({ resourceLimits: { maxOldGenerationSizeMb: memoryMb } })
   try {
     return outcomeOfWorker(await worker.run(jobOf(a), a.call), a)
   } catch (e) {
@@ -139,9 +143,10 @@ export function isVmTimeout(e: unknown): boolean {
 
 /** 主线程那臂的哨兵值住 js-protocol（抛它的那几段由 `asyncBridgeSource` 生成），这里只认它。内层 catch
  *  会把它包成 JsSandboxError，但 jsErr 是 `${prefix}：${msg}` 拼接、原文仍在 message 里，故按子串判定。 */
-export function needsSyncBridge(e: unknown): boolean {
+export function needsSyncBridge(e: unknown, token?: string): boolean {
   const message = e !== null && typeof e === 'object' ? (e as { message?: unknown }).message : undefined
-  return textOf(message ?? '').includes(SYNC_AJAX_SENTINEL)
+  const expected = token === undefined ? SYNC_AJAX_SENTINEL : `${SYNC_AJAX_SENTINEL}:${token}`
+  return textOf(message ?? '').includes(expected)
 }
 
 function parseLineFromStack(stack: string): number | undefined {
