@@ -6,9 +6,17 @@
  * 因此 `zod` 不会进客户端 bundle，`wire` 值形状模块也继续保持零外部运行时依赖。
  */
 import { z } from 'zod'
-import { BODY, bodyBad } from './wire-body-shape.js'
+import { BODY, bodyBad, readTtsVoices } from './wire-body-shape.js'
 import type { ImportFileBody, ShelfPutFields, TtsCastConstraintBody, TtsCastPutBody } from './wire-body-shape.js'
-import { CAPABILITY_PATCH_KEYS, TTS_ENGINE_TEXT_FIELDS, isTtsMode, pickShelfMeta } from './wire-values.js'
+import {
+  CAPABILITY_PATCH_KEYS,
+  TTS_ENGINE_TEXT_FIELDS,
+  TTS_VOICE_AGE_GROUPS,
+  TTS_VOICE_GENDERS,
+  TTS_VOICE_LANGUAGES,
+  isTtsMode,
+  pickShelfMeta,
+} from './wire-values.js'
 import type {
   SourceCapabilityPatch,
   SynthesisRequest,
@@ -118,11 +126,20 @@ const authBody = z.object({
   [BODY.loginInfo]: textRecord.optional(),
 })
 
+// 音频目录声明的值域住 wire（`TTS_VOICE_*`）：写口不收域外值，落盘读口按同一份表投影。
+const engineVoiceBody = z.object({
+  id: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  language: z.enum(TTS_VOICE_LANGUAGES).optional(),
+  gender: z.enum(TTS_VOICE_GENDERS).optional(),
+  ageGroup: z.enum(TTS_VOICE_AGE_GROUPS).optional(),
+})
+
 const enginePutBody = z.object({
   [PARAMS.name]: z.string(),
   [PARAMS.url]: z.string(),
   ...Object.fromEntries(TTS_ENGINE_TEXT_FIELDS.map((field) => [BODY[field], z.string().optional()])),
-  [BODY.voices]: z.array(z.object({ id: z.string().trim().min(1), name: z.string().trim().min(1) })).optional(),
+  [BODY.voices]: z.array(engineVoiceBody).optional(),
   [BODY.auth]: authBody.optional(),
 })
 
@@ -341,7 +358,8 @@ export const readBodies = {
       const value = raw[BODY[field]]
       if (typeof value === 'string') textFields[field] = value
     }
-    const voices = parsed[BODY.voices]
+    // zod 管「域外值 400」，投影仍走 `readTtsVoices` 这一处：写口与落盘读口不能各有一套字段集。
+    const voices = readTtsVoices(parsed[BODY.voices])
     const rawAuth = parsed[BODY.auth]
     const authHeaders = rawAuth?.[BODY.headers]
     const authLoginInfo = rawAuth?.[BODY.loginInfo]

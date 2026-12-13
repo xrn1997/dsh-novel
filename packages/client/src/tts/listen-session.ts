@@ -71,7 +71,15 @@ export class ListenSession extends ListenSessionCore {
       archive?.chapterIndex ?? p.chapterIndex ?? p.fallbackChapter ?? entry?.progress.chapterIndex ?? 0,
       chapters.length - 1,
     )
-    const units = await this.platform.fetchUnits(p.sourceId, p.bookKey, chapterIndex)
+    const defaults = this.platform.defaults()
+    // 解析链唯一实现：显式入参 > 本书存档 > 生效缺省；音色只跟存档引擎走（与摸鱼待机卡同源）。
+    const { engineId, voice: storedVoice, rate, volume } = resolveListenPrefs(p, stored, defaults)
+    const [units, narrator] = await Promise.all([
+      this.platform.fetchUnits(p.sourceId, p.bookKey, chapterIndex),
+      p.voice === undefined
+        ? this.platform.narratorOf(p.bookKey, engineId).catch(() => undefined)
+        : Promise.resolve(undefined),
+    ])
     if (gen !== this.runSeq) return
     const shelfParagraph =
       p.fallbackToShelfParagraph === true && entry !== null && entry.progress.chapterIndex === chapterIndex
@@ -81,10 +89,7 @@ export class ListenSession extends ListenSessionCore {
       units.length === 0
         ? 0
         : clampIndex(archive?.paragraphIndex ?? p.paragraphIndex ?? shelfParagraph, units.length - 1)
-
-    const defaults = this.platform.defaults()
-    // 解析链唯一实现：显式入参 > 本书存档 > 生效缺省；音色只跟存档引擎走（与摸鱼待机卡同源）。
-    const { engineId, voice, rate, volume } = resolveListenPrefs(p, stored, defaults)
+    const voice = narrator === undefined ? storedVoice : narrator
     const mode = modeOf(engineId)
     const branch = this.branchOf(mode)
     // 源级闸门（直出型等语音表，字节型同步可过）：等不到才报「设备没有语音」；在停旧会话之前。
@@ -214,8 +219,8 @@ export class ListenSession extends ListenSessionCore {
    * 播放中会重念当前这一句（旧图已排期，不能半路换片单）；暂停时只换计划，继续时自然按新片单起。
    * 单声 → 多声与多声 → 单声两个方向都认：T0 计划代表「本章按整段出声」，不是「取不到计划」。
    */
-  async refreshPlan(): Promise<void> {
-    await this.refreshPlanWithFallback(false)
+  async refreshPlan(opts?: { restartOnNull?: boolean }): Promise<void> {
+    await this.refreshPlanWithFallback(opts?.restartOnNull === true)
   }
 
   protected async refreshPlanWithFallback(restartOnNull: boolean): Promise<void> {
@@ -231,7 +236,7 @@ export class ListenSession extends ListenSessionCore {
     // 取不到新计划（网络失败 / 引擎不提供计划）就保持当前现场不动：停掉正在响的图只会制造静音；
     // 若本次刷新由切旁白音色触发，仍按新旁白音色重排既有片单。
     if (plan === null || plan.fragments.length === 0) {
-      if (restartOnNull && shouldPlay && (now.playing || now.loading)) {
+      if (restartOnNull && shouldPlay && (now.playing || now.loading) && run.fragments !== null) {
         this.branchOf(now.mode).fragments?.stop()
         run.fragmentPaused = false
         this.playFragments(run)

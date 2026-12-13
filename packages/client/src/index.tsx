@@ -1,3 +1,4 @@
+import { speechHost } from './tts/SpeechPlugins.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ReactNode } from 'react'
 import { ENTRY_ID } from './sources/config-page.js'
@@ -229,6 +230,25 @@ export function apply(ctx: Context, config?: unknown): void {
   const sources = liveSource === null ? [settingsSource] : [liveSource, settingsSource]
   ctx.effect(() => installTtsDefaults(sources), 'dsh-novel: tts defaults chain')
   ctx.effect(() => beginSettingsSurfaceWait(), 'dsh-novel: settings surface wait')
+  ctx.inject(['remote', 'remote.pluginManager'], (child) => {
+    const manager = (child as unknown as { remote?: { pluginManager?: ReturnType<typeof speechHost.get>['manager'] } })
+      .remote?.pluginManager
+    if (typeof manager?.listBundles !== 'function') return
+    child.effect(() => {
+      speechHost.set({ manager })
+      return () => speechHost.set({ manager: undefined })
+    }, 'dsh-novel: speech plugin manager')
+  })
+  ctx.inject(['pluginNavigation'], (child) => {
+    const navigation = (child as unknown as { get(name: string): ReturnType<typeof speechHost.get>['navigation'] }).get(
+      'pluginNavigation',
+    )
+    if (typeof navigation?.openBundle !== 'function') return
+    child.effect(() => {
+      speechHost.set({ navigation })
+      return () => speechHost.set({ navigation: undefined })
+    }, 'dsh-novel: speech plugin navigation')
+  })
   ctx.inject(['remote', 'remote.settings'], (child) => {
     // 设置页住小说面板的「设置」tab；面板注册得比这一发 inject 早，故经 settings-surface 交接。
     // 宿主没有设置面时超时或收到空面后落成 absent，设置 tab 仍常驻并在页内报不可用。

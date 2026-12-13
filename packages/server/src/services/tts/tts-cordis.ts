@@ -1,13 +1,14 @@
+import { randomUUID } from 'node:crypto'
 import type { SpeechCapabilities, SpeechSynthesisService } from 'dsh-xiaomi-tts/host-api'
 import { CORDIS_TTS_ENGINE_ID } from '@dsh-novel/shared/wire.js'
 import type { TtsSourceProfile, TtsVoice } from '@dsh-novel/shared/wire.js'
-import { TtsSynthesisError } from '../http/errors.js'
+import { countVoicesForLanguage, catalogVoice } from './voice-presets.js'
 import { profileOf } from './profile.js'
-import { abortReasonOf } from './tts-cancel.js'
-import type { NormalizedSpeechSynthesis } from './tts.js'
+import { guardSynthesis, SpeechConfigurationChanged } from './tts-cancel.js'
+import type { NormalizedSpeechSynthesis } from './cordis-engine.js'
 
 /**
- * 可选消费宿主 `speechSynthesis` 服务的适配器：把宿主契约翻成插件自有的 `NormalizedSpeechSynthesis`（住 `tts.ts`）。
+ * 可选消费宿主 `speechSynthesis` 服务的适配器：把宿主契约翻成插件自有的 `NormalizedSpeechSynthesis`（住 `cordis-engine.ts`）。
  * 合成面只认归一形状；这份私有契约的翻译全在本文件，换服务/换契约不动合成链。本支的缓存键材料
  * `cordisCacheIdentity` 也住这里——它与字段映射同侧。
  *
@@ -27,54 +28,6 @@ import type { NormalizedSpeechSynthesis } from './tts.js'
  */
 const HOST_VOICE_RATE = { min: 0.5, max: 2 } as const
 
-/**
- * 宿主服务一次合成的等待上限。HTTP 支的耐心由 fetcher 收口；服务支没有出站请求，也就没有第二个人替它收口——服务方卡住时
- * 播放层会一直等。数上与出站缺省耐心对齐，但它是**本支自己的常量**，不跟 `searchTimeoutMs` 走。导出给测试引。
- */
-export const CORDIS_SYNTHESIS_TIMEOUT_MS = 15_000
-
-/** 一次服务合成的守卫：调用方的取消位与本支死线**汇成一只信号**递给服务。只拒本地 Promise 等于「我们不等了」，
- *  而服务照样把整段念完并计费。拒绝理由：调用方取消 → 交回它的 `reason`；死线到点 → `TTS_UPSTREAM` 带毫秒数；
- *  服务自己的拒绝 → 是 Error 就借原话。 */
-async function guardSynthesis<T>(
-  caller: AbortSignal | undefined,
-  run: (signal: AbortSignal) => Promise<T>,
-): Promise<T> {
-  // 已取消的调用一个字节都不发：合成有副作用（上游计费），取消了还发等于说谎
-  if (caller !== undefined && caller.aborted) throw abortReasonOf(caller)
-  const ctrl = new AbortController()
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let abortByCaller: (() => void) | undefined
-  // 取消这条腿不依赖服务配合：认 signal 的服务自己终止上游；不认的也不能把我们吊到死线为止。
-  const cancelled = new Promise<never>((_, reject) => {
-    if (caller === undefined) return
-    abortByCaller = (): void => {
-      ctrl.abort(caller.reason)
-      reject(abortReasonOf(caller))
-    }
-    caller.addEventListener('abort', abortByCaller, { once: true })
-  })
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      ctrl.abort()
-      reject(new TtsSynthesisError('TTS_UPSTREAM', `宿主朗读服务合成超时（${CORDIS_SYNTHESIS_TIMEOUT_MS}ms）`))
-    }, CORDIS_SYNTHESIS_TIMEOUT_MS)
-  })
-  try {
-    const work = run(ctrl.signal)
-    // 死线或取消之后服务那一发仍可能迟到拒绝：这一份 promise 已经没人等了，给它一条静默的出路
-    work.catch(() => undefined)
-    return await Promise.race([work, cancelled, deadline])
-  } catch (e) {
-    if (caller?.aborted === true) throw abortReasonOf(caller)
-    throw e instanceof Error ? e : new Error(String(e))
-  } finally {
-    // 三条腿都在 settle 时收干净：留下的监听器会让下一次取消拒绝一条已经没人等的 promise
-    if (timer !== undefined) clearTimeout(timer)
-    if (caller !== undefined && abortByCaller !== undefined) caller.removeEventListener('abort', abortByCaller)
-  }
-}
-
 /** **有效供应商**的唯一解读者：外部接管优先，回落到保存的内置配置（`currentProvider()` 才是「这次合成会交给谁」，
  *  `capabilities().provider` 只是保存值）。音色表、语速能力位、就绪态三格全按它取。方法是可选的，缺席才信 capabilities。 */
 function effectiveProviderId(svc: SpeechSynthesisService, caps: SpeechCapabilities): string {
@@ -91,7 +44,13 @@ function voicesOf(svc: SpeechSynthesisService, caps: SpeechCapabilities): TtsVoi
   if (provider === undefined) return []
   const model = provider.models.find((m) => m.id === provider.selectedModel)
   if (model === undefined) return []
-  return model.voices.map((v) => ({ id: v.id, name: v.name }))
+  return model.voices.map((v) => ({
+    id: v.id,
+    name: v.name,
+    ...(v.language === undefined ? {} : { language: v.language }),
+    ...(v.gender === undefined ? {} : { gender: v.gender }),
+    ...(v.ageGroup === undefined ? {} : { ageGroup: v.ageGroup }),
+  }))
 }
 
 /** 这一源**此刻能不能合成**：读有效供应商那格的 `ready`（本地校验读数，不等于上游额度已验证）。读不出按不可用处理——
@@ -188,16 +147,98 @@ function speechInstructionOf(profile: TtsSourceProfile, instruction: string | un
   return undefined
 }
 
+/** cordis 支：有效供应商所选模型的能力位。找不到供应商/模型按 T0 兜底——缺读不是能力。 */
+export function cordisProfile(input: {
+  capabilities: SpeechCapabilities
+  effectiveProviderId: string
+  targetLang?: 'zh' | 'en'
+}): TtsSourceProfile {
+  const { capabilities, effectiveProviderId } = input
+  const provider = capabilities.providers.find((p) => p.id === effectiveProviderId)
+  const model = provider?.models.find((m) => m.id === provider.selectedModel)
+  const voiceCountSameLang = countVoicesForLanguage(
+    (model?.voices ?? []).map((v) => catalogVoice(effectiveProviderId, v)),
+    input.targetLang ?? 'zh',
+  )
+  const external = effectiveProviderId.startsWith('external:')
+  // 外部适配器的模型清单不在 providers[] 里，读 capabilities.engine：优先当前选中模型，其次本供应商所选模型，
+  // 都没有时按首个声明模型——枚举位宁可按声明读，不许漏成自由文本。
+  const engineModels = capabilities.engine?.models ?? []
+  const extModel = external
+    ? (engineModels.find((m) => m.id === (capabilities.engine?.selection?.model ?? model?.id)) ?? engineModels[0])
+    : undefined
+  const ids = extModel?.instructions?.map((x) => x.id)
+  const instructions = ids?.length ? ids : model?.speechInstruction === true || extModel?.speechInstruction === true
+  const hasVoiceDesign = model?.voiceDesign === true
+  return profileOf({
+    kind: 'service',
+    voiceCount: voiceCountSameLang,
+    instructions,
+    hasVoiceDesign,
+    hasAudioTags: model?.audioTags === true,
+    hasServerRate: !external && model?.voiceRate === true,
+  })
+}
+
+function rethrowSpeechError(error: unknown): never {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    if (error.code === 'speech-engine-changed') throw new SpeechConfigurationChanged()
+    if (error.code === 'external-option-unsupported') throw new Error('不支持的朗读参数')
+  }
+  throw error
+}
+
+// 外部供应商的指纹仅在同一实例内可比较。
+const externalScopes = new WeakMap<SpeechSynthesisService, string>()
+
 /** 服务 → 归一形状。`voices` 在归一化时读一次 `capabilities()`（本地读数，不发上游请求）；服务对象本身不被缓存——
  *  组合根 getter 每次重查并重新调用本函数。每一发都带取消位；`appliedRate` 报的是**这次真发出去的那档**（没发 voiceRate
  *  = 原速 1），补速算术归合成面。 */
 export function normalizeSpeechSynthesis(svc: SpeechSynthesisService): NormalizedSpeechSynthesis {
   const caps = svc.capabilities()
   const voices = voicesOf(svc, caps)
+  function optionsOf(req: Parameters<NormalizedSpeechSynthesis['synthesize']>[0]) {
+    const live = svc.capabilities()
+    const liveProvider = effectiveProviderId(svc, live)
+    const liveProfile = cordisProfile({
+      capabilities: live,
+      effectiveProviderId: liveProvider,
+    })
+    const voiceRate = voiceRateOf(svc, live, req.rate)
+    const instruction = speechInstructionOf(liveProfile, req.instruction)
+    // VoiceDesign 是能力闸：只有当前模型真的声明了 voiceDesign 才发；逐片流式从不填这一格。
+    const voiceDesignPrompt = liveProfile.hasVoiceDesign ? req.voiceDesignPrompt : undefined
+    return {
+      ...(req.voice === undefined ? {} : { voice: req.voice }),
+      ...(voiceRate === undefined ? {} : { voiceRate }),
+      ...(instruction === undefined ? {} : { speechInstruction: instruction }),
+      ...(voiceDesignPrompt === undefined ? {} : { voiceDesignPrompt }),
+      ...(req.format === undefined ? {} : { format: req.format }),
+    }
+  }
+  function bindOptions(
+    options: ReturnType<typeof optionsOf>,
+    fingerprint?: string,
+  ): NormalizedSpeechSynthesis['synthesize'] {
+    return async (req, opts) => {
+      const audio = await guardSynthesis(opts?.signal, (signal) =>
+        svc.synthesize({
+          text: req.text,
+          ...options,
+          ...(fingerprint === undefined ? {} : { expectedConfigFingerprint: fingerprint }),
+          signal,
+        }),
+      ).catch(rethrowSpeechError)
+      return {
+        data: audio.data,
+        contentType: audio.contentType,
+        appliedRate: options.voiceRate ?? 1,
+      }
+    }
+  }
   const readiness = readinessOf(svc, caps)
   // 能力分档与音色表同一份读数（`capabilities()` 的这次快照）：分档不许与清单各说一套。
-  const profile = profileOf({
-    kind: 'cordis',
+  const profile = cordisProfile({
     capabilities: caps,
     effectiveProviderId: effectiveProviderId(svc, caps),
   })
@@ -209,35 +250,32 @@ export function normalizeSpeechSynthesis(svc: SpeechSynthesisService): Normalize
     profile,
     provider,
     ...(model === undefined ? {} : { model }),
-    async synthesize(req, opts) {
-      // 能力位每次现读：服务可能在播放中途切供应商 / 被外部接管；不缓存服务对象，这一份读数同样不缓存。
-      const live = svc.capabilities()
-      const liveProvider = effectiveProviderId(svc, live)
-      const liveProfile = profileOf({
-        kind: 'cordis',
-        capabilities: live,
-        effectiveProviderId: liveProvider,
-      })
-      const voiceRate = voiceRateOf(svc, live, req.rate)
-      const instruction = speechInstructionOf(liveProfile, req.instruction)
-      // VoiceDesign 是能力闸：只有当前模型真的声明了 voiceDesign 才发；逐片流式从不填这一格。
-      const voiceDesignPrompt = liveProfile.hasVoiceDesign ? req.voiceDesignPrompt : undefined
-      const audio = await guardSynthesis(opts?.signal, (signal) =>
-        svc.synthesize({
-          text: req.text,
-          ...(req.voice === undefined ? {} : { voice: req.voice }),
-          ...(voiceRate === undefined ? {} : { voiceRate }),
-          ...(instruction === undefined ? {} : { speechInstruction: instruction }),
-          ...(voiceDesignPrompt === undefined ? {} : { voiceDesignPrompt }),
-          ...(req.format === undefined ? {} : { format: req.format }),
-          signal,
+    ...(typeof svc.prepareSynthesis !== 'function'
+      ? {}
+      : {
+          instance: svc,
+          prepare(req: Parameters<NormalizedSpeechSynthesis['synthesize']>[0]) {
+            const options = optionsOf(req)
+            let snapshot: ReturnType<SpeechSynthesisService['prepareSynthesis']>
+            try {
+              snapshot = svc.prepareSynthesis(options)
+            } catch (e) {
+              return rethrowSpeechError(e)
+            }
+            let scope: string | undefined
+            if (snapshot.provider.startsWith('external:')) {
+              scope = externalScopes.get(svc) ?? randomUUID()
+              externalScopes.set(svc, scope)
+            }
+            return {
+              instance: svc,
+              synthesize: bindOptions(options, snapshot.configFingerprint),
+              identity: JSON.stringify(['snapshot', scope, snapshot.configFingerprint]),
+            }
+          },
         }),
-      )
-      return {
-        data: audio.data,
-        contentType: audio.contentType,
-        appliedRate: voiceRate ?? 1,
-      }
+    async synthesize(req, opts) {
+      return bindOptions(optionsOf(req))(req, opts)
     },
   }
 }

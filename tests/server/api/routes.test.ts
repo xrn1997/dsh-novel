@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { SourceRegistry } from '@dsh-novel/server/services/sources/sources.js'
@@ -8,7 +9,18 @@ import { TRUSTED_EGRESS } from '@dsh-novel/server/services/http/egress.js'
 import { CookieJar } from '@dsh-novel/server/services/http/cookies.js'
 import { makeTempDir, trackService } from '../../temp-dir.js'
 import type { ApiEnvelope, DirectorModelCatalog, SearchPlan, TtsBookCastView } from '@dsh-novel/shared/wire.js'
-import { BODY, NOVEL_API_PREFIX, PARAMS, bodies, paramOps, queries, ROUTES, SEG } from '@dsh-novel/shared/wire.js'
+import {
+  BODY,
+  BROWSER_TTS_ENGINE_ID,
+  HOST_TTS_SERVICE_ID,
+  NOVEL_API_PREFIX,
+  PARAMS,
+  bodies,
+  paramOps,
+  queries,
+  ROUTES,
+  SEG,
+} from '@dsh-novel/shared/wire.js'
 import { matchRoute, PARAM_PATTERN_PATHS } from '@dsh-novel/server/api/routes.js'
 import type { ParamRouteName } from '@dsh-novel/server/api/routes.js'
 import { must } from '../../support/fixture.js'
@@ -148,12 +160,33 @@ describe('matchRoute 单元', () => {
 
 let svc: ReadingService, base: string, close: () => Promise<void>
 let dataDir: string
+let voiceModel = 'model-a'
 beforeAll(async () => {
   const dir = await makeTempDir('novel-routes-')
   dataDir = dir
   svc = trackService(
     await ReadingService.create({
       dir,
+      tts: {
+        // 宿主 textToSpeech 的最小读数：切 provider 即切音色作用域（选角视图只读目录，不合成）。
+        readService: (name: string) =>
+          name === 'textToSpeech'
+            ? {
+                snapshot: () => ({
+                  selected: voiceModel,
+                  providers: [
+                    {
+                      id: voiceModel,
+                      voices: ['shared', '旁白', '苏杭'],
+                      audio: { encoding: 'pcm-s16le', sampleRate: 24_000 },
+                      maxCharacters: 200,
+                      availability: { phase: 'ready' },
+                    },
+                  ],
+                }),
+              }
+            : undefined,
+      },
       fetchImpl: async () => new Response('<html></html>', { headers: { 'content-type': 'text/html; charset=utf-8' } }),
     }),
   )
@@ -482,7 +515,103 @@ describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账'
     expect((await errorOf(missing)).message).toContain('书架里没有这本书')
   })
 
+  it('GET ?lite=1 → 返回 mode 与旁白读数，跳过角色列表、约束和全目录改名扫描', async () => {
+    const view = await valueOf<TtsBookCastView>(
+      await fetch(`${base}${NOVEL_API_PREFIX}/${queries.ttsCast({ bookKey, engineId, lite: true })}`),
+    )
+    expect(view.storageKey).toBe(storageKey)
+    expect(view.identity.title).toBe('选角之书')
+    expect(view.mode).toBe('expressive')
+    expect(view.chaptersRecorded).toBe(1)
+    expect(view.entities).toEqual([])
+    expect(view.constraints).toEqual([])
+    expect(view.titleRewriteSuggestions).toEqual([])
+  })
+
+  it('新书在朗读源缺席（scope === null）时保存 mode，落盘图谱保留真实书名与作者', async () => {
+    const freshBookKey = 'https://cast.example/book/fresh-mode-only'
+    svc.shelfAdd(freshBookKey, { sourceId: 'cast-source', title: '未建图之书', author: '某作者' })
+    const res = await fetch(base + NOVEL_API_PREFIX + '/' + ROUTES.ttsCastPut.path, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastPut({ bookKey: freshBookKey, engine: 'http:missing-engine', mode: 'single' })),
+    })
+    expect(res.status).toBe(200)
+    const freshStorageKey = storageKeyOf(identityOf('未建图之书', '某作者'), freshBookKey)
+    const store = new BookGraphStore(dataDir)
+    const disk = JSON.parse(await readFile(store.fileOf(freshStorageKey), 'utf8')) as {
+      storageKey: string
+      identity: { title: string; author: string }
+      preferredMode: string
+    }
+    expect(disk.storageKey).toBe(freshStorageKey)
+    expect(disk.identity.title).toBe('未建图之书')
+    expect(disk.identity.author).toBe('某作者')
+    expect(disk.preferredMode).toBe('single')
+  })
+
+  it('同一宿主服务切换供应商，旁白和角色锁各自独立；切回恢复', async () => {
+    const engine = HOST_TTS_SERVICE_ID
+    const get = async () =>
+      valueOf<TtsBookCastView>(
+        await fetch(base + NOVEL_API_PREFIX + '/' + queries.ttsCast({ bookKey, engineId: engine })),
+      )
+    const put = async (voice: string | null) =>
+      valueOf<TtsBookCastView>(
+        await fetch(base + NOVEL_API_PREFIX + '/' + ROUTES.ttsCastPut.path, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(
+            bodies.ttsCastPut({
+              bookKey,
+              engine,
+              narratorVoiceId: voice ?? '',
+              voiceLock: { entityId, voiceId: voice },
+            }),
+          ),
+        }),
+      )
+    expect((await put('shared')).narratorVoiceId).toBe('shared')
+    try {
+      voiceModel = 'model-b'
+      const other = await get()
+      expect(other.narratorVoiceId).toBeNull()
+      expect(other.entities.find((row) => row.entityId === entityId)?.locked).toBe(false)
+      voiceModel = 'model-a'
+      const back = await get()
+      expect(back.narratorVoiceId).toBe('shared')
+      expect(back.entities.find((row) => row.entityId === entityId)?.voiceId).toBe('shared')
+    } finally {
+      voiceModel = 'model-a'
+      await put(null)
+    }
+  })
+
+  it('未注册的引擎拒绝保存角色锁', async () => {
+    const result = await fetch(base + NOVEL_API_PREFIX + '/' + ROUTES.ttsCastPut.path, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.ttsCastPut({ bookKey, engine: engineId, voiceLock: { entityId, voiceId: '苏杭' } })),
+    })
+    expect((await errorOf(result)).code).toBe('TTS_ENGINE_UNAVAILABLE')
+  })
+
+  it('朗读源不可用时仍能存模式：mode 是全局偏好，不跟着音色作用域一起拒', async () => {
+    const put = async (mode: 'expressive' | 'single') =>
+      fetch(base + NOVEL_API_PREFIX + '/' + ROUTES.ttsCastPut.path, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(bodies.ttsCastPut({ bookKey, engine: engineId, mode })),
+      })
+    const saved = await put('single')
+    expect(saved.status).toBe(200)
+    expect((await valueOf<TtsBookCastView>(saved)).mode).toBe('single')
+    // 还原，后面的用例还读同一本图谱
+    expect((await put('expressive')).status).toBe(200)
+  })
+
   it('PUT → 递增 graphRevision、保存旁白/模式与分引擎锁；切引擎标缺锁但不抹旧锁', async () => {
+    const engineId = HOST_TTS_SERVICE_ID
     const before = await valueOf<TtsBookCastView>(
       await fetch(`${base}${NOVEL_API_PREFIX}/${queries.ttsCast({ bookKey, engineId })}`),
     )
@@ -493,27 +622,28 @@ describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账'
         bodies.ttsCastPut({
           bookKey,
           engine: engineId,
-          narratorVoiceId: 'v-narrator',
+          narratorVoiceId: '旁白',
           mode: 'multi',
-          voiceLock: { entityId, voiceId: 'v-suhang' },
+          voiceLock: { entityId, voiceId: '苏杭' },
         }),
       ),
     })
     const view = await valueOf<TtsBookCastView>(put)
     expect(put.status).toBe(200)
     expect(view.graphRevision).toBeGreaterThan(before.graphRevision)
-    expect(view.narratorVoiceId).toBe('v-narrator')
+    expect(view.narratorVoiceId).toBe('旁白')
     expect(view.mode).toBe('multi')
     const entity = must(
       view.entities.find((row) => row.entityId === entityId),
       'entity',
     )
-    expect(entity).toMatchObject({ voiceId: 'v-suhang', locked: true, lockMissingOnEngine: false })
+    expect(entity).toMatchObject({ voiceId: '苏杭', locked: true, lockMissingOnEngine: false })
 
     // 换引擎读：没有这把锁 → lockMissingOnEngine；旧引擎的锁仍在
     const other = await valueOf<TtsBookCastView>(
-      await fetch(`${base}${NOVEL_API_PREFIX}/${queries.ttsCast({ bookKey, engineId: 'http:other' })}`),
+      await fetch(`${base}${NOVEL_API_PREFIX}/${queries.ttsCast({ bookKey, engineId: BROWSER_TTS_ENGINE_ID })}`),
     )
+    expect(other.narratorVoiceId).toBeNull()
     expect(
       must(
         other.entities.find((row) => row.entityId === entityId),
@@ -528,7 +658,7 @@ describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账'
         back.entities.find((row) => row.entityId === entityId),
         'back entity',
       ).voiceId,
-    ).toBe('v-suhang')
+    ).toBe('苏杭')
 
     // 解锁：显式 null 删掉当前引擎的锁
     const unlocked = await valueOf<TtsBookCastView>(

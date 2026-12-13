@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
-import type { NormalizedSpeechSynthesis } from '@dsh-novel/server/services/tts/tts.js'
+import { identityOf } from '@dsh-novel/server/services/tts/book-identity.js'
+import type { NormalizedSpeechSynthesis } from '@dsh-novel/server/services/tts/cordis-engine.js'
+import { BookGraphStore, storageKeyOf } from '@dsh-novel/server/services/tts/graph/book-graph-store.js'
 import { CORDIS_TTS_ENGINE_ID } from '@dsh-novel/shared/wire.js'
 import type { TtsSourceProfile } from '@dsh-novel/shared/wire.js'
 import { makeTempDir, trackService } from '../../../temp-dir.js'
@@ -96,5 +100,88 @@ describe('ReadingService 生命周期 × 整章导出', () => {
     expect(aborted, '在途合成收到取消位').toBe(true)
     expect(svc.ttsDramaExportStatus()?.phase, '卸载后任务不许停在 running').toBe('cancelled')
     expect(synthCalls).toBeGreaterThan(0)
+  })
+
+  it('prepareDrama 经过 loadCasting 读取图谱：迁移写盘失败时仍沿用认领到的旧版旁白音色', async () => {
+    const dir = await makeTempDir('novel-drama-migrate-')
+    const identity = identityOf('导出迁移书', '某作者')
+    const key = storageKeyOf(identity, BOOK_URL)
+    const graphFile = path.join(dir, 'tts-graph', `${key}.json`)
+    await fs.mkdir(path.dirname(graphFile), { recursive: true })
+    await fs.writeFile(
+      graphFile,
+      JSON.stringify({
+        schemaVersion: 1,
+        bookKey: BOOK_URL,
+        identityKey: identity.key,
+        title: identity.title,
+        author: identity.author,
+        graphRevision: 1,
+        updatedAt: 1,
+        narratorVoiceId: 'legacy-narrator',
+        entities: {},
+        constraints: [],
+      }),
+      'utf8',
+    )
+
+    const seenVoices: Array<string | undefined> = []
+    const speech: NormalizedSpeechSynthesis = {
+      provider: 'mock',
+      voices: [
+        { id: 'default-v', name: '默认声' },
+        { id: 'legacy-narrator', name: '旧旁白' },
+      ],
+      profile: {
+        tier: 'T1',
+        voiceCountSameLang: 2,
+        instructionKind: 'none',
+        hasAudioTags: false,
+        hasServerRate: false,
+        hasVoiceDesign: false,
+        profileFingerprint: 'fp-drama-t1',
+      },
+      ready: true,
+      synthesize: (req, opts) => {
+        seenVoices.push(req.voice)
+        return new Promise((_resolve, reject) => {
+          opts?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
+        })
+      },
+    }
+
+    const persistSpy = vi
+      .spyOn(BookGraphStore.prototype as unknown as { persist: () => Promise<void> }, 'persist')
+      .mockRejectedValueOnce(new Error('disk full'))
+      .mockRejectedValueOnce(new Error('disk full'))
+
+    const svc = trackService(
+      await ReadingService.create({
+        dir,
+        fetchImpl,
+        tts: { speechSynthesis: () => speech },
+      }),
+    )
+    const imported = await svc.importOne(rawSource)
+    svc.shelfAdd(BOOK_URL, { sourceId: must(imported.sourceId, '导入源 id'), title: '导出迁移书', author: '某作者' })
+
+    try {
+      const started = await svc.ttsDramaExportStart({
+        bookKey: BOOK_URL,
+        chapterIndex: 0,
+        engineId: CORDIS_TTS_ENGINE_ID,
+      })
+      expect(started.phase).toBe('running')
+      for (let attempt = 0; attempt < 200 && seenVoices.length === 0; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+      expect(seenVoices[0], 'prepareDrama 必须经 loadCasting 认领旧旁白，不能用 loadOrCreate 读回未迁移缓存').toBe(
+        'legacy-narrator',
+      )
+    } finally {
+      persistSpy.mockRestore()
+      svc.dispose()
+      await svc.flush()
+    }
   })
 })

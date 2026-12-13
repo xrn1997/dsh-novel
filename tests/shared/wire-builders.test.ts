@@ -15,6 +15,7 @@ import {
   SHELF_META,
   SOURCE_STATUSES,
   ttsAudioUrl,
+  readTtsVoices,
 } from '@dsh-novel/shared/wire.js'
 import { readBodies } from '@dsh-novel/shared/body-readers.js'
 import type { ShelfBook, ShelfMetaField } from '@dsh-novel/shared/wire.js'
@@ -281,6 +282,12 @@ describe('queries（路径 + query 构造）', () => {
     expect(queries.ttsAudio({ key: 'a b/c' })).toBe(`tts/audio?${PARAMS.key}=${encodeURIComponent('a b/c')}`)
     expect(ttsAudioUrl('abc')).toBe('/novel-api/tts/audio?key=abc')
     expect(ttsAudioUrl('../shelf')).toBe(`/novel-api/tts/audio?key=${encodeURIComponent('../shelf')}`)
+  })
+  it('ttsCast：默认不带 lite，开启 lite 才附 ?lite=1', () => {
+    expect(queries.ttsCast({ bookKey: 'b1', engineId: 'http:1' })).toBe('tts/cast?bookKey=b1&engine=http%3A1')
+    expect(queries.ttsCast({ bookKey: 'b1', engineId: 'http:1', lite: true })).toBe(
+      `tts/cast?bookKey=b1&engine=http%3A1&${PARAMS.lite}=1`,
+    )
   })
 })
 
@@ -564,6 +571,25 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
     }
     // 空数组是合法值（put 的整组替换语义 = 清掉音色表），不是「形状不符」
     expect(readBodies.ttsEnginePut({ ...base, voices: [] })).toEqual({ ...base, voices: [] })
+  })
+
+  it('voices 的目录声明（language / gender / ageGroup）：往返不丢，域外值不静默变成缺席', () => {
+    const declared = {
+      name: 'n',
+      url: 'u',
+      voices: [
+        { id: 'v1', name: '音色一', language: 'zh' as const, gender: 'female' as const, ageGroup: 'young' as const },
+      ],
+    }
+    expect(readBodies.ttsEnginePut(bodies.ttsEnginePut(declared))).toEqual(declared)
+    // 写口：域外声明值 400，而不是收下再在落盘口悄悄剥掉
+    expect(() =>
+      readBodies.ttsEnginePut({ name: 'n', url: 'u', voices: [{ id: 'v1', name: 'n', language: 'fr' }] }),
+    ).toThrow(/language/)
+    // 落盘读口：同一张值域表，认不出的那一格按缺席（其余格照常保留）
+    expect(readTtsVoices([{ id: 'v1', name: 'n', language: 'fr', gender: 'female' }])).toEqual([
+      { id: 'v1', name: 'n', gender: 'female' },
+    ])
   })
 
   it('选角写口 round-trip：偏好 / 模式 / 音色锁，以及 add / remove 两条约束来路', () => {

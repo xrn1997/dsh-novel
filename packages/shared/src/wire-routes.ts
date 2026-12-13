@@ -258,6 +258,8 @@ export const PARAMS = {
   engine: 'engine',
   voice: 'voice',
   mode: 'mode',
+  /** 选角视图轻量模式：只读旁白 / 模式 / 作用域标记，跳过角色投影与全目录改名扫描。 */
+  lite: 'lite',
 } as const
 
 /** query 序列化：编码 + 去 undefined/null（null = 键缺席，与 wire 可空口径一致） */
@@ -328,11 +330,12 @@ export const queries = {
       [PARAMS.voice]: p.voice,
       [PARAMS.mode]: p.mode,
     })}`,
-  /** 选角视图读口：书身份 + 引擎（音色锁定按引擎分账）。 */
-  ttsCast: (p: { bookKey: string; engineId: string }): string =>
+  /** 选角视图读口：书身份 + 引擎（音色锁定按引擎分账）；`lite` 跳过人物表与改名扫描。 */
+  ttsCast: (p: { bookKey: string; engineId: string; lite?: boolean }): string =>
     `${ROUTES.ttsCastGet.path}?${encodeQuery({
       [PARAMS.bookKey]: p.bookKey,
       [PARAMS.engine]: p.engineId,
+      [PARAMS.lite]: p.lite === true ? '1' : undefined,
     })}`,
 } as const
 

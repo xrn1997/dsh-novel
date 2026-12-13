@@ -193,6 +193,7 @@ function setup(
   planQueue: TtsChapterPlan[] = [],
   overrides: {
     fetchUnits?: (sourceId: string, bookKey: string, chapterIndex: number) => Promise<string[]>
+    narratorOf?: NonNullable<ListenPlatform['narratorOf']>
     engineTierOf?: (engineId: string) => TtsEngineTier | null
   } = {},
 ): {
@@ -220,6 +221,7 @@ function setup(
   const platform: ListenPlatform = {
     fetchChapters: async () => chapters,
     fetchUnits: overrides.fetchUnits ?? (async () => ['第一段。', '第二段。']),
+    narratorOf: overrides.narratorOf ?? (async () => undefined),
     ...(overrides.engineTierOf === undefined ? {} : { engineTierOf: overrides.engineTierOf }),
     shelfEntryOf: async (): Promise<ShelfEntry | null> => null,
     saveListen: async () => undefined,
@@ -602,6 +604,7 @@ describe('ListenSession 回归：分片倍率基线 / 引擎切换清理 / 暂�
     const session = new ListenSession({
       fetchChapters: async () => [{ name: '第一章', url: 'u1' }],
       fetchUnits: async () => ['第一段。', '第二段。'],
+      narratorOf: async () => undefined,
       shelfEntryOf: async () => null,
       saveListen: async () => undefined,
       saveProgress: async () => undefined,
@@ -680,6 +683,7 @@ describe('ListenSession 回归：分片倍率基线 / 引擎切换清理 / 暂�
     const session = new ListenSession({
       fetchChapters: async () => [{ name: '第一章', url: 'u1' }],
       fetchUnits: async () => ['第一段。', '第二段。'],
+      narratorOf: async () => undefined,
       shelfEntryOf: async () => null,
       saveListen: async () => undefined,
       saveProgress: async () => undefined,
@@ -844,6 +848,7 @@ describe('ListenSession × 分片模式跳段 / 换章（T11）', () => {
         { name: '第二章', url: 'u2' },
       ],
       fetchUnits: async () => ['第一段。', '第二段。', '第三段。', '第四段。'],
+      narratorOf: async () => undefined,
       shelfEntryOf: async () => null,
       saveListen: async () => undefined,
       saveProgress: async () => undefined,
@@ -891,4 +896,92 @@ describe('ListenSession × 分片模式跳段 / 换章（T11）', () => {
     player.handlers?.onFragmentActive(2, 2)
     expect(fetchPlanCalls, '同章内不重复预拉下一章').toEqual([0, 1])
   })
+})
+
+it('起播与换源读取当前目录的旁白，不向别的引擎传递同名音色', async () => {
+  const h = setup([], { engineTierOf: () => 'T0', narratorOf: async (_, id) => (id === 'http:a' ? '甲' : '乙') })
+  await h.session.startListening({
+    sourceId: 's1',
+    bookKey: 'book-1',
+    title: '书',
+    chapterIndex: 0,
+    paragraphIndex: 0,
+    engineId: 'http:a',
+  })
+  expect(h.session.state.get().voice).toBe('甲')
+  await h.session.setListenEngine('http:b')
+  expect(h.session.state.get().voice).toBe('乙')
+  await h.session.setListenEngine('http:a')
+  expect(h.session.state.get().voice).toBe('甲')
+  h.session.stopListening()
+})
+
+it('setListenEngine 等待 gate 期间切换另一引擎时，旧 gate 失败不抛错且不回写；stop/start 后旧切换作废', async () => {
+  let resolveGate: (ok: boolean) => void = () => undefined
+  const gatePromise = new Promise<boolean>((resolve) => {
+    resolveGate = resolve
+  })
+  let resolveNarrator: (voice: string | undefined) => void = () => undefined
+  const narratorPromise = new Promise<string | undefined>((resolve) => {
+    resolveNarrator = resolve
+  })
+  const player = new FakeFragmentPlayer()
+  const branch = new FakeBytesBranch(player)
+  const slowDirect = new FakeBytesBranch(player)
+  Object.assign(slowDirect, {
+    capabilities: { ...branch.capabilities, voiceTable: 'platform' as const },
+    ready: () => gatePromise,
+  })
+  const session = new ListenSession({
+    fetchChapters: async () => [{ name: '第一章', url: 'u1' }],
+    fetchUnits: async () => ['第一段。'],
+    narratorOf: async (_, engineId) => (engineId === 'http:slow' ? narratorPromise : undefined),
+    engineTierOf: () => 'T0',
+    shelfEntryOf: async () => null,
+    saveListen: async () => undefined,
+    saveProgress: async () => undefined,
+    synthesize: async () => ({ key: 'k1', playbackRate: 1 }),
+    branches: {
+      branch: (mode) => (mode === 'direct' ? slowDirect : branch),
+      held: () => false,
+      pauseAll: () => undefined,
+      stopAll: () => undefined,
+      releaseAll: () => undefined,
+    },
+    now: () => 1_700_000_000_000,
+    after: () => () => undefined,
+    watchPageHide: () => () => undefined,
+    debounce,
+    defaults: () => ({ engineId: 'http:init', rate: 1, volume: 0.8, prefetchParagraphs: 0 }),
+  })
+
+  await session.startListening({
+    sourceId: 's1',
+    bookKey: 'book-1',
+    title: '书',
+    chapterIndex: 0,
+    paragraphIndex: 0,
+    engineId: 'http:init',
+  })
+
+  const staleDirect = session.setListenEngine('browser:local')
+  await session.setListenEngine('http:next')
+  resolveGate(false)
+  await expect(staleDirect).resolves.toBeUndefined()
+  expect(session.state.get().engineId).toBe('http:next')
+
+  const staleNarrator = session.setListenEngine('http:slow')
+  session.stopListening()
+  await session.startListening({
+    sourceId: 's1',
+    bookKey: 'book-1',
+    title: '书',
+    chapterIndex: 0,
+    paragraphIndex: 0,
+    engineId: 'http:fresh',
+  })
+  resolveNarrator('迟到旁白')
+  await staleNarrator
+  expect(session.state.get().engineId).toBe('http:fresh')
+  expect(session.state.get().voice).toBeNull()
 })

@@ -2,9 +2,18 @@
 // ── 听书面（朗读引擎订阅注册表；落盘 tts-engines.json）──────────────────────
 
 /** 音色表一行：`id` 是跨引擎不通用的身份，`name` 是上屏显示名；界面只认这条形状。 */
+/** 音色目录声明值的唯一住处：写口（zod）、落盘读口（`readTtsVoices`）与适配器共用这一份；
+ *  读口只收这里的值，别的写法按缺席处理——不静默扩形状，也不静默丢用户提交的字段。 */
+export const TTS_VOICE_LANGUAGES = ['zh', 'en', 'ja', 'ko'] as const
+export const TTS_VOICE_GENDERS = ['male', 'female'] as const
+export const TTS_VOICE_AGE_GROUPS = ['child', 'teen', 'young', 'adult', 'middle', 'elder'] as const
+
 export interface TtsVoice {
   id: string
   name: string
+  language?: (typeof TTS_VOICE_LANGUAGES)[number]
+  gender?: (typeof TTS_VOICE_GENDERS)[number]
+  ageGroup?: (typeof TTS_VOICE_AGE_GROUPS)[number]
 }
 
 /** 朗读引擎对外投影（`TtsEngineRegistry.list`）：绝不含 auth，只给 hasAuth 布尔位；与书源相反，`header` / `jsLib`
@@ -117,12 +126,20 @@ export const BROWSER_TTS_ENGINE_ID = 'browser:local'
 /** 宿主语音服务源的**身份字面量主人**（跨半共享）：它不是注册表引擎，id 由合成面钉死。 */
 export const CORDIS_TTS_ENGINE_ID = 'cordis:speechSynthesis'
 
-/** 朗读源的保留 id：`builtin:` 前缀 + 上面两枚。收下同名注册表 id 会在源清单多出一行必 `TTS_ENGINE_MISSING`
+/** 宿主 textToSpeech 的保留 id。 */
+export const HOST_TTS_SERVICE_ID = 'cordis:textToSpeech'
+
+/** 朗读源的保留 id：`builtin:` 前缀 + 上面三枚。收下同名注册表 id 会在源清单多出一行必 `TTS_ENGINE_MISSING`
  *  的幽灵源；判据只住这一处（写入口、导入逐条剪除、落盘读口共用）。 */
 export const TTS_RESERVED_ID_PREFIX = 'builtin:'
 
 export function isReservedTtsEngineId(id: string): boolean {
-  return id.startsWith(TTS_RESERVED_ID_PREFIX) || id === CORDIS_TTS_ENGINE_ID || id === BROWSER_TTS_ENGINE_ID
+  return (
+    id.startsWith(TTS_RESERVED_ID_PREFIX) ||
+    id === HOST_TTS_SERVICE_ID ||
+    id === CORDIS_TTS_ENGINE_ID ||
+    id === BROWSER_TTS_ENGINE_ID
+  )
 }
 
 /** 一段合成的请求：`text` 是一个播放单元；`rate` 是播放语速倍率；`voice` 缺省 = 该源不用音色（缺省音色由源决定，wire 不编 id）。
@@ -170,9 +187,12 @@ export type HostSpeechHealth = { state: 'absent' } | { state: 'not-ready'; reaso
 export interface TtsSourcesView {
   sources: TtsSourceInfo[]
   hostSpeech: HostSpeechHealth
+  /** 按源 id 的「为什么不在清单里」读数（只记非 ready 的源）：`hostSpeech` 就是其中 cordis 源那一格。
+   *  清单仍然只列此刻可用的源；这一格只回答缺席 / 未就绪，不冒充第二份清单。 */
+  sourceHealth?: Record<string, HostSpeechHealth>
 }
 
-/** 引擎源清单的一行（`TtsService.sources`）。清单只列此刻可用的源；不可用/缺席不出现，不灰着造禁用态
+/** 引擎源清单的一行（`TtsService.sourcesView`）。清单只列此刻可用的源；不可用/缺席不出现，不灰着造禁用态
  *  （客户端给「宿主服务未安装」补的行是本地展示，不属本契约）。`name` 只属于订阅数据（`kind:'http'` 带订阅自己的
  *  名字）；内置/cordis/浏览器源不投展示名，浏览器按 kind / id 从客户端文案单点取词。
  *  `voices` 缺席 = 没有音色列表；生产侧没有「有能力但零音色」的来路，空数组不是第二档。
@@ -181,7 +201,7 @@ export interface TtsSourcesView {
 export interface TtsSourceInfo {
   id: string
   name?: string
-  kind: 'builtin' | 'http' | 'cordis' | 'browser'
+  kind: 'builtin' | 'http' | 'cordis' | 'browser' | 'service'
   voices?: TtsVoice[]
   /** 引擎能力分档（`services/tts/profile.ts` 的 `profileOf` 唯一产出）；缺席 = 未知 → 消费方按 T0 处理。 */
   profile?: TtsSourceProfile

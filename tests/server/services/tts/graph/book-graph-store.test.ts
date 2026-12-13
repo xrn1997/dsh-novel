@@ -812,3 +812,66 @@ describe('BookGraphStore · 共现图、PageRank 定档与后台社团划分', (
     await expect(fs.stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
+
+it('旧旁白与角色锁仅由第一个匹配的目录认领，跨模型修改和清除互不影响', async () => {
+  const { dir, store } = await freshGraph()
+  const identity = identityOf('旧音色', '旧作者')
+  const book = 'legacy'
+  const key = storageKeyOf(identity, book)
+  const id = 'global:小明'
+  await store.loadOrCreate(identity, book)
+  await store.recordChapterEntities(key, [entityOf(id)])
+  await store.updateCastingPrefs(key, { narratorVoiceId: 'n' })
+  await store.setEntityVoiceLock(key, id, 'service', 'v')
+  const miss = await store.loadCasting(identity, book, 'service', 'B', [{ id: 'other' }])
+  expect(miss.narratorVoiceId).toBe('n')
+  const voices = [{ id: 'n' }, { id: 'v' }]
+  const first = await store.loadCasting(identity, book, 'service', 'A', voices)
+  expect(first.entities[id]?.lockedVoicesByEngine).toEqual({ A: 'v' })
+  expect(first.narratorVoicesByEngine).toEqual({ A: 'n' })
+  const again = await new BookGraphStore(dir).loadCasting(identity, book, 'service', 'B', voices)
+  expect(again.graphRevision).toBe(first.graphRevision)
+  expect(again.entities[id]?.lockedVoicesByEngine).toEqual({ A: 'v' })
+  await store.updateCastingPrefs(key, { voiceScope: 'B', narratorVoiceId: 'n2' })
+  await store.setEntityVoiceLock(key, id, 'B', 'v2')
+  await store.updateCastingPrefs(key, { voiceScope: 'A', narratorVoiceId: '' })
+  await store.setEntityVoiceLock(key, id, 'A', null)
+  const last = await new BookGraphStore(dir).loadCasting(identity, book, 'service', 'A', voices)
+  expect(last.narratorVoicesByEngine).toEqual({ B: 'n2' })
+  expect(last.entities[id]?.lockedVoicesByEngine).toEqual({ B: 'v2' })
+})
+
+it('分引擎旁白表过滤后一条不剩：不建空键，免得读成「有分引擎记录但本目录没选」', async () => {
+  const dir = await makeTempDir('novel-graph-')
+  const identity = identityOf('空表之书', '某作者')
+  const file = path.join(dir, 'tts-graph', `${must(identity.key, 'identity key')}.json`)
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(
+    file,
+    JSON.stringify({ schemaVersion: 1, entities: {}, constraints: [], narratorVoicesByEngine: { A: '' } }),
+    'utf8',
+  )
+  const record = await new BookGraphStore(dir).loadOrCreate(identity, 'https://a.example/book/1')
+  expect(record.narratorVoicesByEngine).toBeUndefined()
+})
+
+it('loadCasting 迁移写盘失败时不污染内存缓存也不抛出（下次读仍看到未迁移记录）', async () => {
+  const { store } = await freshGraph()
+  const identity = identityOf('迁移只读安全', '某作者')
+  const book = 'https://a.example/book/migrate-fail'
+  const key = storageKeyOf(identity, book)
+  await store.loadOrCreate(identity, book)
+  await store.updateCastingPrefs(key, { narratorVoiceId: 'n' })
+  const persistSpy = vi
+    .spyOn(store as unknown as { persist: () => Promise<void> }, 'persist')
+    .mockRejectedValueOnce(new Error('disk full'))
+
+  const migratedView = await store.loadCasting(identity, book, 'service', 'A', [{ id: 'n' }])
+  expect(persistSpy).toHaveBeenCalledTimes(1)
+  expect(migratedView.narratorVoicesByEngine).toEqual({ A: 'n' })
+
+  const cached = await store.loadCasting(identity, book, 'service', 'A', [])
+  expect(cached.narratorVoiceId).toBe('n')
+  expect(cached.narratorVoicesByEngine).toBeUndefined()
+  expect(cached.graphRevision).toBe(1)
+})

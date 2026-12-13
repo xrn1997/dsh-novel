@@ -1,3 +1,4 @@
+import { withVoicePreset } from '@dsh-novel/server/services/tts/voice-presets.js'
 import { describe, expect, it } from 'vitest'
 import type { TtsVoice } from '@dsh-novel/shared/wire.js'
 import type { PlanFragmentDraft, ResolvedEntity } from '@dsh-novel/server/services/tts/planner/types.js'
@@ -11,7 +12,7 @@ import { must } from '../../../../support/fixture.js'
 
 /**
  * 选角引擎的红线：
- * ① 同语种池（zh/unknown）优先、池空才降全表；旁白音色在池够用时移出角色候选；
+ * ① 同语种池（zh/unknown）优先、池空仅回退未声明语种的音色；旁白音色在池够用时移出角色候选；
  * ② 静态画像拟合：性别方向明显相反重罚，年龄档中小罚；
  * ③ mentionCount 主角保护：全局历史提及高、对白少的角色仍要拿到优先音色槽；
  * ④ 6 轮滑窗防冲突着色 + 显式 collisionBudgetExceeded + EXTRA 按 LRU 复用；
@@ -90,7 +91,7 @@ function fragOf(
 }
 
 function castOf(input: Parameters<SlotCaster['cast']>[0]): ReturnType<SlotCaster['cast']> {
-  return new SlotCaster().cast(input)
+  return new SlotCaster().cast({ ...input, availableVoices: input.availableVoices.map(withVoicePreset) })
 }
 
 function castItem(result: ReturnType<SlotCaster['cast']>, speakerId: string) {
@@ -101,7 +102,24 @@ function castItem(result: ReturnType<SlotCaster['cast']>, speakerId: string) {
 }
 
 describe('SlotCaster · 同语种池与旁白让位', () => {
-  it('目标语种 zh：英文音色不进池；池全空才降级全表', () => {
+  it('目录语言排除玲子，按性别与年龄匹配未入预置表的中文音色', () => {
+    const result = castOf({
+      engineId: 'e',
+      narratorVoiceId: '',
+      availableVoices: [
+        { id: 'jp', name: '玲子', language: 'ja', gender: 'female', ageGroup: 'elder' },
+        { id: 'm', name: '男声', language: 'zh', gender: 'male', ageGroup: 'elder' },
+        { id: 'young', name: '少女', language: 'zh', gender: 'female', ageGroup: 'teen' },
+        { id: 'f', name: '老奶奶', language: 'zh', gender: 'female', ageGroup: 'elder' },
+      ],
+      entities: [entityOf('global:祖母', { genderScore: 1, ageHint: 'elder' })],
+      storedEntities: {},
+      fragments: [fragOf('global:祖母', 0)],
+    })
+    expect(castItem(result, 'global:祖母').voiceId).toBe('f')
+  })
+
+  it('目标语种 zh：英文音色不进池；池全空仅回退未声明语种（不强塞显式异语种）', () => {
     const zhOnly = castOf({
       engineId: 'e',
       narratorVoiceId: '',
@@ -121,6 +139,19 @@ describe('SlotCaster · 同语种池与旁白让位', () => {
       fragments: [fragOf('global:林远', 0)],
     })
     expect(['Mia', 'Dean']).toContain(castItem(fallback, 'global:林远').voiceId)
+
+    const explicitForeignOnly = castOf({
+      engineId: 'e',
+      narratorVoiceId: '',
+      availableVoices: [
+        { id: 'ja-1', name: '玲子', language: 'ja', gender: 'female' },
+        { id: 'en-1', name: 'Tom', language: 'en', gender: 'male' },
+      ],
+      entities: [entityOf('global:林远', { genderScore: -1 })],
+      storedEntities: {},
+      fragments: [fragOf('global:林远', 0)],
+    })
+    expect(castItem(explicitForeignOnly, 'global:林远').voiceId).toBeUndefined()
   })
 
   it('池里至少两枚音色时把旁白移出角色候选；池只剩旁白一枚时不剔（否则角色全哑）', () => {

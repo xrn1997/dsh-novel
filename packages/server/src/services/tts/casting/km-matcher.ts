@@ -1,12 +1,11 @@
-import type { TtsVoice } from '@dsh-novel/shared/wire.js'
 import type { EntityAgeHint } from '../planner/types.js'
-import { lookupVoicePreset } from '../voice-presets.js'
+import type { CastingVoice } from '../voice-presets.js'
 
 /**
  * 门槛受控的 KM 选角：静态贪心 + 滑窗在任何时候都是**兜底**，只有两道门槛同时
  * 成立才把剩余角色交给全局最优匹配：
  *
- * ① 预置画像覆盖 `knownPresets / pool.length >= 0.5`——画像表盖不住池里一半音色时，
+ * ① 画像覆盖 `profiled / pool.length >= 0.5`——目录字段与预置画像盖不住池里一半音色时，
  *    代价矩阵大半是中性 0，KM 只是在噪声上求最优，不如让贪心的滑窗/粘性接管；
  * ② 可配对实体 `>= 2`——没有性别/年龄先验的实体不参与匹配（`hasUsableVoicePrior`）。
  *
@@ -34,12 +33,14 @@ export function hasUsableVoicePrior(entity: { genderScore: number; ageHint: Enti
 
 /**
  * 门槛判定（纯函数）：预置覆盖 >= 50% 且可配对实体 >= 2。空池恒 false。
- * 覆盖只认 `lookupVoicePreset`（预置表是画像的唯一来源，未入表的自定义音色不编假画像）。
+ * 目录提供性别或年龄、或有预置画像时可参与拟合。
  */
-export function canUseKmMatching(pool: readonly TtsVoice[], entities: readonly KmPairableEntity[]): boolean {
+export function canUseKmMatching(pool: readonly CastingVoice[], entities: readonly KmPairableEntity[]): boolean {
   if (pool.length === 0) return false
-  const knownPresets = pool.filter((voice) => lookupVoicePreset(voice.id) !== undefined).length
-  if (knownPresets / pool.length < 0.5) return false
+  const profiled = pool.filter(
+    (voice) => voice.gender !== undefined || voice.ageGroup !== undefined || voice.features !== undefined,
+  ).length
+  if (profiled / pool.length < 0.5) return false
   return entities.filter(hasUsableVoicePrior).length >= 2
 }
 
@@ -51,7 +52,7 @@ export function canUseKmMatching(pool: readonly TtsVoice[], entities: readonly K
  */
 export function matchVoicesKm(
   unlockedEntities: readonly { entityId: string }[],
-  freeVoices: readonly TtsVoice[],
+  freeVoices: readonly CastingVoice[],
   costMatrix: readonly (readonly number[])[],
 ): KmAssignment[] {
   if (costMatrix.length !== unlockedEntities.length || costMatrix.some((row) => row.length !== freeVoices.length)) {

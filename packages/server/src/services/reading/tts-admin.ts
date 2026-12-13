@@ -61,7 +61,7 @@ export class TtsAdmin {
   }
 
   /** 引擎源清单 + 宿主朗读服务健康（播放器的引擎选择面与管理面同读这一份）。 */
-  sourcesView(): TtsSourcesView {
+  sourcesView(): Promise<TtsSourcesView> {
     return requireTtsParts(this.deps.tts).service.sourcesView()
   }
 

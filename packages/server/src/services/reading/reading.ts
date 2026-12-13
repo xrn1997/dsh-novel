@@ -433,7 +433,7 @@ export class ReadingService {
     return this.ttsPlan.planChapter(params)
   }
 
-  ttsBookCast(p: { bookKey: string; engineId: string }): Promise<TtsBookCastView> {
+  ttsBookCast(p: { bookKey: string; engineId: string; lite?: boolean }): Promise<TtsBookCastView> {
     return this.ttsPlan.bookCast(p)
   }
 
@@ -467,7 +467,7 @@ export class ReadingService {
 
   // ── 听书面读口与管理：实现在 tts-admin.ts ──────────────────────────────
 
-  ttsSourcesView(): TtsSourcesView {
+  ttsSourcesView(): Promise<TtsSourcesView> {
     return this.ttsAdmin.sourcesView()
   }
 

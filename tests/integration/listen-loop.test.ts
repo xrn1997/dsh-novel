@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
-import type { NormalizedSpeechSynthesis } from '@dsh-novel/server/services/tts/tts.js'
+import type { NormalizedSpeechSynthesis } from '@dsh-novel/server/services/tts/cordis-engine.js'
 import { bodies, CORDIS_TTS_ENGINE_ID, queries, ROUTES } from '@dsh-novel/shared/wire.js'
 import type {
   ChapterContent,
@@ -68,8 +68,10 @@ let speechState: SpeechState = 'ready'
 interface Spoken {
   text: string
   voice?: string
+  instruction?: string
   rate?: number
 }
+const services = new Map<string, unknown>()
 const spoken: Spoken[] = []
 
 /** 组合根注入的归一朗读服务：每次用到时重查（与生产 `ctx.get('speechSynthesis')` 的活 getter 同形）。 */
@@ -85,6 +87,7 @@ function speechOf(): NormalizedSpeechSynthesis | undefined {
     synthesize: async (req) => {
       spoken.push({
         text: req.text,
+        ...(req.instruction === undefined ? {} : { instruction: req.instruction }),
         ...(req.voice === undefined ? {} : { voice: req.voice }),
         ...(req.rate === undefined ? {} : { rate: req.rate }),
       })
@@ -107,6 +110,8 @@ async function synthesizeOf(input: {
   text: string
   rate: number
   voice?: string
+  instruction?: string
+  format?: 'wav'
 }): Promise<Response> {
   return api(ROUTES.ttsSynthesize.path, {
     method: 'POST',
@@ -130,7 +135,7 @@ beforeAll(async () => {
         }
         return new Response('', { status: 404 })
       },
-      tts: { speechSynthesis: speechOf },
+      tts: { speechSynthesis: speechOf, readService: (name) => services.get(name) },
     }),
   )
   ;({ base, close } = await startServer(svc))
@@ -295,5 +300,75 @@ describe('听书主链路：源清单 → 章计划 → 段合成 → 音频读�
     expect(error.code).toBe('BadRequest')
     expect(error.message).toBe('缺 body 字段 text')
     expect(spoken.length).toBe(before)
+  })
+})
+
+describe('独立语音服务', () => {
+  it('宿主不依赖音色工坊：UTF-16 安全分片，PCM 入 WAV，默认音色换键', async () => {
+    const engineId = 'cordis:textToSpeech'
+    const calls: string[] = []
+    const info = {
+      id: 'local',
+      voices: ['甲', '乙'],
+      voice: '甲',
+      audio: { encoding: 'pcm-s16le', sampleRate: 24000 },
+      maxCharacters: 2,
+      availability: { phase: 'ready' },
+    }
+    services.set('textToSpeech', {
+      snapshot: () => ({ selected: info.id, providers: [info] }),
+      resolve: (req: { text: string; voice: string }) => ({ ...req, provider: { info } }),
+      async *synthesize(req: { text: string; voice: string }, signal: AbortSignal) {
+        signal.throwIfAborted()
+        calls.push(req.voice + req.text)
+        yield Uint8Array.of(1, 2)
+      },
+    })
+    speechState = 'absent'
+    const req = { engineId, text: '天🌙地', rate: 1 }
+    try {
+      const view = await valueOf<TtsSourcesView>(await api(ROUTES.ttsSources.path))
+      expect(view.sources.find((s) => s.id === engineId)?.profile?.tier).toBe('T1')
+      expect(view.hostSpeech.state).toBe('absent')
+      const receipt = await valueOf<SynthesisReceipt>(await synthesizeOf(req))
+      expect(await valueOf(await synthesizeOf(req))).toEqual(receipt)
+      expect(calls).toEqual(['甲天', '甲🌙', '甲地'])
+      const wav = Buffer.from(await (await api(queries.ttsAudio({ key: receipt.key }))).arrayBuffer())
+      expect(wav.toString('ascii', 0, 4)).toBe('RIFF')
+      expect(wav.readUInt32LE(24)).toBe(24000)
+      expect([...wav.subarray(44)]).toEqual([1, 2, 1, 2, 1, 2])
+      info.voice = '乙'
+      expect((await valueOf<SynthesisReceipt>(await synthesizeOf(req))).key).not.toBe(receipt.key)
+      services.delete('textToSpeech')
+      expect((await errorOf(await synthesizeOf(req))).code).toBe('TTS_ENGINE_MISSING')
+      expect(
+        (await valueOf<TtsSourcesView>(await api(ROUTES.ttsSources.path))).sources.some((s) => s.kind === 'builtin'),
+      ).toBe(true)
+    } finally {
+      services.clear()
+      speechState = 'ready'
+    }
+  })
+
+  it('宿主目录失败时，模拟第三方服务仍提供 T2 章计划和指令', async () => {
+    const engineId = CORDIS_TTS_ENGINE_ID
+    services.set('textToSpeech', {
+      snapshot() {
+        throw new Error('offline')
+      },
+    })
+    try {
+      const view = await valueOf<TtsSourcesView>(await api(ROUTES.ttsSources.path))
+      expect(view.sources.find((s) => s.id === engineId)?.profile?.tier).toBe('T2')
+      expect(view.sources.some((s) => s.id === 'cordis:textToSpeech')).toBe(false)
+      const plan = await valueOf<TtsChapterPlan>(
+        await api(queries.ttsPlan({ bookKey, chapterIndex: 0, engineId, mode: 'expressive' })),
+      )
+      expect(plan.effectiveTier).toBe('T2')
+      await valueOf(await synthesizeOf({ engineId, text: '出发', rate: 1, voice: 'v-b', instruction: '开心' }))
+      expect(spoken.at(-1)).toMatchObject({ voice: 'v-b', instruction: '开心' })
+    } finally {
+      services.clear()
+    }
   })
 })

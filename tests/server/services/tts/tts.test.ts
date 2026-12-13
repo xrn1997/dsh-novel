@@ -9,8 +9,11 @@ import { setLogSink } from '@dsh-novel/server/services/http/log.js'
 import { TtsAudioCache } from '@dsh-novel/server/services/tts/tts-cache.js'
 import { TtsEngineRegistry } from '@dsh-novel/server/services/tts/tts-engines.js'
 import { TtsSynthesisError } from '@dsh-novel/server/services/http/errors.js'
-import { TTS_AUDIO_MAX_BYTES, TTS_FETCH_TIMEOUT_MS, TtsService } from '@dsh-novel/server/services/tts/tts.js'
-import type { NormalizedSpeechSynthesis, TtsServiceDeps } from '@dsh-novel/server/services/tts/tts.js'
+import { TTS_AUDIO_MAX_BYTES, TTS_FETCH_TIMEOUT_MS } from '@dsh-novel/server/services/tts/http-engine.js'
+import { TtsService } from '@dsh-novel/server/services/tts/tts.js'
+import type { NormalizedSpeechSynthesis } from '@dsh-novel/server/services/tts/cordis-engine.js'
+import type { TtsServiceDeps } from '@dsh-novel/server/services/tts/tts.js'
+import { CORDIS_TTS_ENGINE_ID, HOST_TTS_SERVICE_ID } from '@dsh-novel/shared/wire.js'
 import { makeTempDir, trackService } from '../../../temp-dir.js'
 import { must, pick } from '../../../support/fixture.js'
 
@@ -65,6 +68,7 @@ interface Setup {
 async function setup(opts: {
   fetcher: Fetcher
   speechSynthesis?: () => NormalizedSpeechSynthesis | undefined
+  readService?: TtsServiceDeps['readService']
 }): Promise<Setup> {
   const dir = await makeTempDir('novel-tts-')
   const engines = trackService(await TtsEngineRegistry.load(dir))
@@ -75,6 +79,7 @@ async function setup(opts: {
     fetcher: opts.fetcher,
     jsTimeoutMs: 2_000,
     speechSynthesis: opts.speechSynthesis ?? (() => undefined),
+    ...(opts.readService === undefined ? {} : { readService: opts.readService }),
   })
   return { dir, engines, svc }
 }
@@ -868,11 +873,11 @@ describe('不变量 7：单片降级半径（自定义音色/指令被拒 → �
   })
 })
 
-describe('TtsService sources()', () => {
+describe('TtsService sourcesView()', () => {
   it('内置 + 浏览器直出 + 注册表引擎；cordis 缺席不列', async () => {
     const { engines, svc } = await setup({ fetcher: mockFetcher(() => pageOf(WAV, 'audio/wav')).fetcher })
     engines.put('http:1', { name: '甲', url: 'http://x.test/tts' })
-    const sources = svc.sources()
+    const sources = (await svc.sourcesView()).sources
     // 展示名只属于订阅数据：http 行带订阅名；插件自有源（内置/浏览器）不带 name（归 client 文案）。
     // 内置行也不带 voices：端点不读音色（见 `BUILTIN_TTS_ENGINES` 的实测注），界面因此不渲染音色行。
     expect(sources).toStrictEqual([
@@ -942,7 +947,7 @@ describe('TtsService sources()', () => {
     // 音色名是服务数据，照实透传；源自身的展示名不落服务端（客户端按 kind/id 取词）。
     expect(
       must(
-        svc.sources().find((s) => s.kind === 'cordis'),
+        (await svc.sourcesView()).sources.find((s) => s.kind === 'cordis'),
         'cordis 源',
       ),
     ).toStrictEqual({
@@ -961,9 +966,88 @@ describe('TtsService sources()', () => {
 
     // 服务卸装：源列表除名；没缓存的段按 TTS_ENGINE_MISSING 失败（getter 每次调用重查）
     current = undefined
-    expect(svc.sources().some((s) => s.kind === 'cordis')).toBe(false)
+    expect((await svc.sourcesView()).sources.some((s) => s.kind === 'cordis')).toBe(false)
     const err = await rejectionOf(() => svc.synthesize({ engineId: 'cordis:speechSynthesis', text: '另一段', rate: 1 }))
     expect(err.code).toBe('TTS_ENGINE_MISSING')
+  })
+
+  it('宿主 textToSpeech 未就绪：清单不列它，但 sourceHealth 把修法交出去（不冒充「未检测到」）', async () => {
+    const provider = {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      location: 'cloud',
+      audio: { encoding: 'pcm-s16le', sampleRate: 24_000 },
+      maxCharacters: 100,
+      voices: ['v1'],
+      voice: 'v1',
+      availability: { phase: 'unavailable', reason: 'sign-in-required' },
+    }
+    const { svc } = await setup({
+      fetcher: mockFetcher(() => pageOf(WAV, 'audio/wav')).fetcher,
+      readService: () => ({
+        snapshot: () => ({ selected: 'deepseek', providers: [provider] }),
+        resolve: () => {
+          throw new Error('未就绪的源不该走到合成')
+        },
+        synthesize: async function* () {
+          yield new Uint8Array()
+        },
+      }),
+    })
+    const view = await svc.sourcesView()
+    // 清单的承诺不变：列出的都在此刻可用
+    expect(view.sources.some((source) => source.id === HOST_TTS_SERVICE_ID)).toBe(false)
+    const health = view.sourceHealth?.[HOST_TTS_SERVICE_ID]
+    expect(health?.state).toBe('not-ready')
+    expect(health?.state === 'not-ready' ? health.reason : '').toContain('sign-in-required')
+    // 起播按具名原因失败（503 那一档），不是「引擎不存在」也不是 500
+    const err = await rejectionOf(() => svc.synthesize({ engineId: HOST_TTS_SERVICE_ID, text: '你好', rate: 1 }))
+    expect(err.code).toBe('TTS_ENGINE_UNAVAILABLE')
+    expect(err.message).toContain('sign-in-required')
+  })
+
+  it('宿主 textToSpeech 抛 rate-limited / quota-exceeded（通用文案含 failed）：不触发参数降级重试', async () => {
+    for (const [failureCode, expectedCode] of [
+      ['rate-limited', 'TTS_UPSTREAM'],
+      ['quota-exceeded', 'TTS_ENGINE_UNAVAILABLE'],
+    ] as const) {
+      let synthCalls = 0
+      const provider = {
+        id: 'xiaomi-mimo-tts',
+        name: 'Xiaomi MiMo',
+        location: 'cloud',
+        audio: { encoding: 'pcm-s16le', sampleRate: 24_000 },
+        maxCharacters: 100,
+        voices: ['v1', 'v2'],
+        voice: 'v1',
+        availability: { phase: 'ready' },
+      }
+      const { svc } = await setup({
+        fetcher: mockFetcher(() => pageOf(WAV, 'audio/wav')).fetcher,
+        readService: () => ({
+          snapshot: () => ({ selected: 'xiaomi-mimo-tts', providers: [provider] }),
+          resolve: (input: { text: string; voice: string }) => ({ provider: { info: provider }, input }),
+          synthesize: async function* () {
+            synthCalls += 1
+            yield* []
+            throw Object.assign(new Error('Voice Studio speech synthesis failed.'), { code: failureCode })
+          },
+        }),
+      })
+      const err = await rejectionOf(() =>
+        svc.synthesize({
+          engineId: HOST_TTS_SERVICE_ID,
+          text: '“别走。”',
+          rate: 1,
+          voice: 'v2',
+          fallbackVoice: 'v1',
+          speakerId: 'hero',
+        }),
+      )
+      expect(err.code, failureCode).toBe(expectedCode)
+      expect(err.message, failureCode).toContain(failureCode)
+      expect(synthCalls, `${failureCode} 整源受限，不应剥参重试`).toBe(1)
+    }
   })
 
   it('缓存保护跟随音频读取：synthesize 不 pin，openAudio 读期间 pin、流结束即释放', async () => {
@@ -998,4 +1082,35 @@ describe('TtsService sources()', () => {
     for await (const chunk of resource.stream) void chunk
     expect(released, '流结束（end/close）即释放').toBe(1)
   })
+})
+
+it('宿主语音源同键在途合并；供应商（作用域）变了就换缓存键', async () => {
+  let provider = 'one'
+  let count = 0
+  const instance = {}
+  const speech: NormalizedSpeechSynthesis = {
+    ready: true,
+    instance,
+    synthesize: async () => {
+      throw new Error('应使用 prepare 返回的合成快照')
+    },
+    prepare: () => ({
+      instance,
+      identity: JSON.stringify([provider]),
+      synthesize: async () => {
+        count++
+        return { data: WAV, appliedRate: 1 }
+      },
+    }),
+  }
+  const { svc } = await setup({
+    fetcher: mockFetcher(() => pageOf(WAV, 'audio/wav')).fetcher,
+    speechSynthesis: () => speech,
+  })
+  const req = { engineId: CORDIS_TTS_ENGINE_ID, text: '同一句', rate: 1 }
+  const [first, second] = await Promise.all([svc.synthesize(req), svc.synthesize(req)])
+  expect(first.key).toBe(second.key)
+  expect(count).toBe(1)
+  provider = 'two'
+  expect((await svc.synthesize(req)).key).not.toBe(first.key)
 })

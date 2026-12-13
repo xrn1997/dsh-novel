@@ -1,3 +1,4 @@
+import { cordisProfile } from '@dsh-novel/server/services/tts/tts-cordis.js'
 import { describe, expect, it } from 'vitest'
 import type {
   ExternalSpeechModel,
@@ -194,7 +195,7 @@ describe('profileOf：cordis 内置供应商', () => {
         ],
       }),
     ])
-    const p = profileOf({ kind: 'cordis', capabilities: caps, effectiveProviderId: 'xiaomi', targetLang: 'zh' })
+    const p = cordisProfile({ capabilities: caps, effectiveProviderId: 'xiaomi', targetLang: 'zh' })
     expect(p.tier).toBe('T2')
     expect(p.voiceCountSameLang).toBe(4)
     expect(p.instructionKind).toBe('free')
@@ -218,7 +219,7 @@ describe('profileOf：cordis 内置供应商', () => {
         ],
       }),
     ])
-    const p = profileOf({ kind: 'cordis', capabilities: caps, effectiveProviderId: 'xiaomi', targetLang: 'zh' })
+    const p = cordisProfile({ capabilities: caps, effectiveProviderId: 'xiaomi', targetLang: 'zh' })
     expect(p.tier).toBe('T0')
     expect(p.voiceCountSameLang).toBe(0)
     expect(p.hasVoiceDesign).toBe(true)
@@ -239,7 +240,7 @@ describe('profileOf：cordis 内置供应商', () => {
         ],
       }),
     ])
-    const p = profileOf({ kind: 'cordis', capabilities: caps, effectiveProviderId: 'breeze', targetLang: 'zh' })
+    const p = cordisProfile({ capabilities: caps, effectiveProviderId: 'breeze', targetLang: 'zh' })
     expect(p.tier).toBe('T2')
     expect(p.voiceCountSameLang).toBe(30)
     expect(p.hasServerRate).toBe(true)
@@ -254,7 +255,7 @@ describe('profileOf：cordis 内置供应商', () => {
         models: [model({ id: 'seed-icl-2.0', voices: [], voiceRate: true, speechInstruction: false })],
       }),
     ])
-    const p = profileOf({ kind: 'cordis', capabilities: caps, effectiveProviderId: 'doubao', targetLang: 'zh' })
+    const p = cordisProfile({ capabilities: caps, effectiveProviderId: 'doubao', targetLang: 'zh' })
     expect(p.tier).toBe('T0')
     expect(p.voiceCountSameLang).toBe(0)
     expect(p.instructionKind).toBe('none')
@@ -268,7 +269,7 @@ describe('profileOf：cordis 内置供应商', () => {
         models: [model({ id: 'seed-icl-2.0', voices: ZH_VOICES, voiceRate: true, speechInstruction: false })],
       }),
     ])
-    const p = profileOf({ kind: 'cordis', capabilities: caps, effectiveProviderId: 'doubao', targetLang: 'zh' })
+    const p = cordisProfile({ capabilities: caps, effectiveProviderId: 'doubao', targetLang: 'zh' })
     expect(p.tier).toBe('T1')
     expect(p.voiceCountSameLang).toBe(2)
     expect(p.instructionKind).toBe('none')
@@ -291,8 +292,7 @@ describe('profileOf：cordis 内置供应商', () => {
         ],
       }),
     ])
-    const p = profileOf({
-      kind: 'cordis',
+    const p = cordisProfile({
       capabilities: caps,
       effectiveProviderId: 'external:deepseek',
       targetLang: 'zh',
@@ -304,7 +304,7 @@ describe('profileOf：cordis 内置供应商', () => {
 
   it('有效供应商或所选模型缺席 → T0 兜底（缺读不是能力）', () => {
     const caps = capabilities([])
-    const p = profileOf({ kind: 'cordis', capabilities: caps, effectiveProviderId: 'xiaomi', targetLang: 'zh' })
+    const p = cordisProfile({ capabilities: caps, effectiveProviderId: 'xiaomi', targetLang: 'zh' })
     expect(p.tier).toBe('T0')
     expect(p.voiceCountSameLang).toBe(0)
     expect(p.instructionKind).toBe('none')
@@ -341,8 +341,7 @@ describe('profileOf：外部适配器（external:*）', () => {
       ],
       engine: externalEngine([ext], 'sense-tts'),
     }
-    const p = profileOf({
-      kind: 'cordis',
+    const p = cordisProfile({
       capabilities: caps,
       effectiveProviderId: 'external:senseaudio',
       targetLang: 'zh',
@@ -367,8 +366,7 @@ describe('profileOf：外部适配器（external:*）', () => {
       ],
       engine: externalEngine([ext], 'sense-tts'),
     }
-    const p = profileOf({
-      kind: 'cordis',
+    const p = cordisProfile({
       capabilities: caps,
       effectiveProviderId: 'external:senseaudio',
       targetLang: 'zh',
@@ -392,8 +390,7 @@ describe('profileOf：外部适配器（external:*）', () => {
       ],
       engine: externalEngine([first, second]),
     }
-    const p = profileOf({
-      kind: 'cordis',
+    const p = cordisProfile({
       capabilities: caps,
       effectiveProviderId: 'external:senseaudio',
       targetLang: 'zh',
@@ -417,8 +414,7 @@ describe('profileOf：外部适配器（external:*）', () => {
       ],
       engine: externalEngine([ext], 'other-model'),
     }
-    const p = profileOf({
-      kind: 'cordis',
+    const p = cordisProfile({
       capabilities: caps,
       effectiveProviderId: 'external:senseaudio',
       targetLang: 'zh',
@@ -458,8 +454,7 @@ describe('profileFingerprintOf：确定性与敏感性', () => {
           'sense-tts',
         ),
       }
-      return profileOf({
-        kind: 'cordis',
+      return cordisProfile({
         capabilities: caps,
         effectiveProviderId: 'external:senseaudio',
         targetLang: 'zh',

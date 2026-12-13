@@ -50,6 +50,9 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: 0.3.0-rc.1
         version: 0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-llm@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)))
+      '@deepseek-ai/dsh-text-to-speech':
+        specifier: 0.3.0-rc.1
+        version: 0.3.0-rc.1(91218a5be2dcfdbe539640cfd50772bd)
       '@deepseek-ai/dsh-tools':
         specifier: 0.3.0-rc.1
         version: 0.3.0-rc.1(9888f2152f399a2ddd7c86373b596dda)
@@ -106,7 +109,7 @@ importers:
         version: 5.0.3
       dsh-xiaomi-tts:
         specifier: ^5.8.2
-        version: 5.8.2(804565d45c1a127eeb0ceb58fa86772f)
+        version: 5.8.2(7575139f32fd97d0502606d53d16d577)
       entities:
         specifier: ^8.1.0
         version: 8.1.0
@@ -283,6 +286,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-workspace':
         specifier: 0.3.0-rc.1
         version: 0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)
+      '@deepseek-ai/dsh-text-to-speech':
+        specifier: 0.3.0-rc.1
+        version: 0.3.0-rc.1(91218a5be2dcfdbe539640cfd50772bd)
       '@deepseek-ai/dsh-tools':
         specifier: 0.3.0-rc.1
         version: 0.3.0-rc.1(9888f2152f399a2ddd7c86373b596dda)
@@ -303,7 +309,7 @@ importers:
         version: link:../shared
       dsh-xiaomi-tts:
         specifier: ^5.8.2
-        version: 5.8.2(804565d45c1a127eeb0ceb58fa86772f)
+        version: 5.8.2(7575139f32fd97d0502606d53d16d577)
     optionalDependencies:
       playwright-core:
         specifier: 1.66.0
@@ -336,9 +342,12 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@deepseek-ai/dsh-text-to-speech':
+        specifier: 0.3.0-rc.1
+        version: 0.3.0-rc.1(91218a5be2dcfdbe539640cfd50772bd)
       dsh-xiaomi-tts:
         specifier: ^5.8.2
-        version: 5.8.2(804565d45c1a127eeb0ceb58fa86772f)
+        version: 5.8.2(7575139f32fd97d0502606d53d16d577)
       playwright-core:
         specifier: 1.66.0
         version: 1.66.0
@@ -980,6 +989,16 @@ packages:
       '@deepseek-ai/dsh-scope': 0.3.0-rc.1
       '@deepseek-ai/dsh-session': 0.3.0-rc.1
       '@deepseek-ai/dsh-session-projection': 0.3.0-rc.1
+
+  '@deepseek-ai/dsh-text-to-speech@0.3.0-rc.1':
+    resolution: {integrity: sha512-ybK6Oohm2C/Vt+67bROBAIZW6DoI5OpuDXkX1Dgna0y+hg0+uvmqTPdIGtGhlaP2NLROavJcZIDmSWliriFgtQ==}
+    peerDependencies:
+      '@deepseek-ai/cordis': ~4.2.0
+      '@deepseek-ai/cordis-plugin-loader': ~1.2.0
+      '@deepseek-ai/dsh-settings': 0.3.0-rc.1
+    peerDependenciesMeta:
+      '@deepseek-ai/cordis-plugin-loader':
+        optional: true
 
   '@deepseek-ai/dsh-timeout@0.3.0-rc.1':
     resolution: {integrity: sha512-x4gGIc1aiW/VTJ6WPcLaN1FA/a4k5K5PwtMN2gWA4W+ZryjxiZj1oL8sfYmNGuGpYL9XgiKa3D/T4e1Tda4ATQ==}
@@ -3758,6 +3777,15 @@ snapshots:
       '@deepseek-ai/schemastery': 3.20.0
       zod: 4.6.6
 
+  '@deepseek-ai/dsh-text-to-speech@0.3.0-rc.1(91218a5be2dcfdbe539640cfd50772bd)':
+    dependencies:
+      '@deepseek-ai/cordis': 4.2.0(@deepseek-ai/cordis-plugin-include@1.2.0)(@deepseek-ai/cordis-plugin-loader@1.2.0)
+      '@deepseek-ai/dsh-brand': 0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)
+      '@deepseek-ai/dsh-settings': 0.3.0-rc.1(@deepseek-ai/cordis-plugin-include@1.2.0)(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-app-boot@0.3.0-rc.1(@deepseek-ai/cordis-plugin-group@1.2.0(@deepseek-ai/cordis-plugin-loader@1.2.0)(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/cordis-plugin-include@1.2.0)(@deepseek-ai/cordis-plugin-loader@1.2.0)(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-home-paths@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-launch-environment@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)))(@deepseek-ai/dsh-brand@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-session@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-llm@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))))(@deepseek-ai/schemastery@3.20.0)(node-addon-require-builtin@0.1.10)
+      '@deepseek-ai/schemastery': 3.20.0
+    optionalDependencies:
+      '@deepseek-ai/cordis-plugin-loader': 1.2.0(@deepseek-ai/cordis@4.2.0)(node-addon-require-builtin@0.1.10)
+
   '@deepseek-ai/dsh-timeout@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)':
     dependencies:
       '@deepseek-ai/cordis': 4.2.0(@deepseek-ai/cordis-plugin-include@1.2.0)(@deepseek-ai/cordis-plugin-loader@1.2.0)
@@ -4500,7 +4528,7 @@ snapshots:
       domelementtype: 2.3.0
       domhandler: 5.0.3
 
-  dsh-xiaomi-tts@5.8.2(804565d45c1a127eeb0ceb58fa86772f):
+  dsh-xiaomi-tts@5.8.2(7575139f32fd97d0502606d53d16d577):
     dependencies:
       silk-wasm: 3.7.1
       undici: 7.30.5
@@ -4516,6 +4544,7 @@ snapshots:
       '@deepseek-ai/dsh-llm': 0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))
       '@deepseek-ai/dsh-scope': 0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)
       '@deepseek-ai/dsh-settings': 0.3.0-rc.1(@deepseek-ai/cordis-plugin-include@1.2.0)(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-app-boot@0.3.0-rc.1(@deepseek-ai/cordis-plugin-group@1.2.0(@deepseek-ai/cordis-plugin-loader@1.2.0)(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/cordis-plugin-include@1.2.0)(@deepseek-ai/cordis-plugin-loader@1.2.0)(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-home-paths@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-launch-environment@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)))(@deepseek-ai/dsh-brand@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-session@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-llm@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.3.0-rc.1(@deepseek-ai/cordis@4.2.0))))(@deepseek-ai/schemastery@3.20.0)(node-addon-require-builtin@0.1.10)
+      '@deepseek-ai/dsh-text-to-speech': 0.3.0-rc.1(91218a5be2dcfdbe539640cfd50772bd)
       '@deepseek-ai/dsh-tools': 0.3.0-rc.1(9888f2152f399a2ddd7c86373b596dda)
       '@deepseek-ai/schemastery': 3.20.0
       react: 19.3.1

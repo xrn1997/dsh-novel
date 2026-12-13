@@ -287,6 +287,8 @@ export interface ListenPlatform {
   fetchChapters(sourceId: string, bookKey: string): Promise<ChapterEntry[]>
   fetchUnits(sourceId: string, bookKey: string, index: number): Promise<string[]>
   shelfEntryOf(bookKey: string): Promise<ShelfEntry | null>
+  /** 本书在该引擎作用域下的旁白音色：`undefined` = 该源没有分作用域记录，沿用存档的通用音色。 */
+  narratorOf(bookKey: string, engineId: string): Promise<string | null | undefined>
   /** 听书细节轨（段号 + 播放参数）：只写 `ShelfBook.listen`。 */
   saveListen(bookKey: string, listen: ListenState): Promise<void>
   /** 共用的消费位置（章 + 章内比例，写 `ShelfBook.progress`）：与 `saveListen` 同一节拍，各自尽力而为。 */

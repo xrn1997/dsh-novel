@@ -9,9 +9,8 @@ import { formatByteLimit } from '../services/cache/size.js'
 import { readValue, type ValueSource } from '../services/sources/value-source.js'
 import { ApiError, fenceAllowlist, fenceDenialOf, readCappedBody, readJsonBody, writeError, writeOk } from './wire.js'
 import type { FenceDenial } from './wire.js'
-import { isTtsMode, NOVEL_API_PREFIX, PARAMS } from '@dsh-novel/shared/wire.js'
+import { BodyShapeError, isTtsMode, NOVEL_API_PREFIX, PARAMS } from '@dsh-novel/shared/wire.js'
 import { readBodies } from '@dsh-novel/shared/body-readers.js'
-import { BodyShapeError } from '@dsh-novel/shared/wire.js'
 import type {
   AiSearchReceipt,
   AuthSavedReceipt,
@@ -447,9 +446,9 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     writeOk(res, await service.getLocalImportWarnings(id))
   },
   // ── 听书面（引擎源 / 段合成 / 音频读口 / 引擎订阅）──────────────────────
-  ttsSources: ({ res, service }) => {
+  ttsSources: async ({ res, service }) => {
     // 引擎源清单 + 宿主服务健康；展示名只属于订阅数据，「为什么不在」由 hostSpeech 回答。
-    writeOk(res, service.ttsSourcesView())
+    writeOk(res, await service.ttsSourcesView())
   },
   ttsPlan: async ({ url, res, service }) => {
     // 章计划：query 形状是本层传输关注点；计划生成与档位钳位归门面 `ttsPlanChapter`。
@@ -476,7 +475,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     // 选角视图：bookKey/engine 是 query；图谱读不依赖合成服务（直装缝没挂 tts 也能看）。
     const bookKey = requireQuery(url, PARAMS.bookKey)
     const engineId = requireQuery(url, PARAMS.engine)
-    writeOk(res, await service.ttsBookCast({ bookKey, engineId }))
+    writeOk(res, await service.ttsBookCast({ bookKey, engineId, lite: url.searchParams.get(PARAMS.lite) === '1' }))
   },
   ttsCastPut: async ({ req, res, service }) => {
     // 写口：旁白音色 / 模式 / 单条音色锁；写完回最新视图（graphRevision 已递增）。

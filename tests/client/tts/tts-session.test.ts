@@ -330,6 +330,7 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
         return must(fixture.texts[index], `第 ${index} 章正文`)
       },
       shelfEntryOf: async () => null,
+      narratorOf: async () => undefined,
       saveListen: async (bookKey, listen) => {
         saves.push({ bookKey, listen })
       },

@@ -125,7 +125,11 @@ export function useMoyuListenReadout(input: {
         const ok = await awaitDirectVoices()
         if (!ok) throw new TtsPlayerError('TTS_NO_VOICES')
       }
-      setListenDraft((prev) => ({ ...prev, engineId, voice: null }))
+      setListenDraft((prev) => {
+        const next = { ...prev, engineId }
+        delete next.voice
+        return next
+      })
     },
     onChapter: (index) => {
       setListenDraft((prev) => ({ ...prev, startChapter: index, startMode: 'chapterStart' }))

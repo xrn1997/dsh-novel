@@ -473,7 +473,7 @@ export default tseslint.config(
       'packages/client/src/moyu/host.ts',
       'packages/client/src/styles/css-inline.d.ts',
       'packages/server/src/services/http/egress.ts',
-      'packages/server/src/services/tts/tts.ts',
+      'packages/server/src/services/tts/http-engine.ts',
       'packages/server/src/services/reading/tts-admin.ts',
       'packages/client/src/moyu/draft.ts',
       'packages/plugin/src/index.ts',
@@ -507,7 +507,7 @@ export default tseslint.config(
   {
     files: [
       'packages/server/src/services/http/egress.ts',
-      'packages/server/src/services/tts/tts.ts',
+      'packages/server/src/services/tts/http-engine.ts',
       'packages/server/src/services/reading/tts-admin.ts',
     ],
     ignores: [],

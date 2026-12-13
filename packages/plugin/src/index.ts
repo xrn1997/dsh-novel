@@ -361,6 +361,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
       // 听书面：`ctx.get` 每次用时重查（社区服务可选、可能中途卸装——缺席即除名 / TTS_ENGINE_MISSING）。
       // 适配器类型只 type-only import（运行时零依赖）；合成服务与注册表由 create 用同一个 fetcher 装配。
       tts: {
+        readService: ctx.get.bind(ctx),
         speechSynthesis: () => {
           const read = ctx.get.bind(ctx) as unknown as (name: string) => unknown
           const service = read('speechSynthesis')

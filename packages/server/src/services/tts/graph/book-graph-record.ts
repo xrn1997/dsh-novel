@@ -55,7 +55,9 @@ export interface BookGraphRecord {
   storageKey: string
   identity: BookIdentity
   graphRevision: number
+  /** 旧版全书旁白留到首个匹配的音色目录认领。 */
   narratorVoiceId?: string
+  narratorVoicesByEngine?: Record<string, string>
   preferredMode?: TtsMode
   entities: Record<string, StoredEntityRecord>
   constraints: EntityConstraint[]
@@ -70,6 +72,7 @@ export interface BookGraphRecord {
 
 /** 头像锁的写入口：`voiceId: null` 表示删掉该引擎上的这一把锁。 */
 export interface CastingPrefsPatch {
+  voiceScope?: string
   narratorVoiceId?: string
   preferredMode?: TtsMode
 }
@@ -365,11 +368,23 @@ export function parseRecord(raw: unknown, storageKey: string): BookGraphRecord |
     typeof raw.graphRevision === 'number' && Number.isFinite(raw.graphRevision) && raw.graphRevision >= 0
       ? Math.trunc(raw.graphRevision)
       : 0
+  // 过滤后可能一条不剩：空表不建键，否则「没有分引擎记录」会被下游读成「有记录但本目录没选」。
+  const narratorVoices = isPlainRecord(raw.narratorVoicesByEngine)
+    ? Object.fromEntries(
+        Object.entries(raw.narratorVoicesByEngine).filter(
+          (pair): pair is [string, string] =>
+            !isForbiddenKey(pair[0]) && typeof pair[1] === 'string' && pair[1].length > 0,
+        ),
+      )
+    : undefined
   return {
     schemaVersion: BOOK_GRAPH_SCHEMA_VERSION,
     storageKey,
     identity,
     graphRevision: revision,
+    ...(narratorVoices === undefined || Object.keys(narratorVoices).length === 0
+      ? {}
+      : { narratorVoicesByEngine: narratorVoices }),
     ...(typeof raw.narratorVoiceId === 'string' ? { narratorVoiceId: raw.narratorVoiceId } : {}),
     ...(isTtsMode(raw.preferredMode) ? { preferredMode: raw.preferredMode } : {}),
     entities,

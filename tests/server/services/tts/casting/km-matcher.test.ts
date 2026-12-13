@@ -1,10 +1,11 @@
+import { withVoicePreset } from '@dsh-novel/server/services/tts/voice-presets.js'
 import { describe, expect, it } from 'vitest'
 import { canUseKmMatching, matchVoicesKm } from '@dsh-novel/server/services/tts/casting/km-matcher.js'
 import type { KmPairableEntity } from '@dsh-novel/server/services/tts/casting/km-matcher.js'
 import type { TtsVoice } from '@dsh-novel/shared/wire.js'
 
 /**
- * 受门槛保护的 KM 选角：门槛是两道与——预置画像覆盖 >= 50% 且可配对实体 >= 2；
+ * 受门槛保护的 KM 选角：门槛是两道与——目录性别/年龄或预置画像覆盖 >= 50% 且可配对实体 >= 2；
  * KM 本身是 O(N^3) 最小代价二分图匹配，实体多于音色时只前 N 个进匹配。
  */
 
@@ -13,7 +14,7 @@ const VOICES: TtsVoice[] = [
   { id: '苏打', name: '苏打' },
   { id: '茉莉', name: '茉莉' },
   { id: '白桦', name: '白桦' },
-]
+].map(withVoicePreset)
 
 function entity(entityId: string, over: Partial<KmPairableEntity> = {}): KmPairableEntity {
   return { entityId, genderScore: 1, ageHint: 'adult', ...over }
@@ -48,6 +49,22 @@ describe('canUseKmMatching · 两道门槛', () => {
     expect(canUseKmMatching([], [entity('e1'), entity('e2')])).toBe(false)
     const customOnly: TtsVoice[] = [{ id: 'custom', name: '自定义' }]
     expect(canUseKmMatching(customOnly, [entity('e1'), entity('e2')])).toBe(false)
+  })
+
+  it('目录显式声明 gender / ageGroup 计入画像覆盖；裸预置 id 不再自动计入', () => {
+    const declared: TtsVoice[] = [
+      { id: 'c1', name: '女声', gender: 'female' },
+      { id: 'c2', name: '男声', ageGroup: 'adult' },
+      { id: 'c3', name: '未知一' },
+      { id: 'c4', name: '未知二' },
+    ]
+    expect(canUseKmMatching(declared, [entity('e1'), entity('e2', { genderScore: -1 })])).toBe(true)
+
+    const barePresets: TtsVoice[] = [
+      { id: '冰糖', name: '冰糖' },
+      { id: '苏打', name: '苏打' },
+    ]
+    expect(canUseKmMatching(barePresets, [entity('e1'), entity('e2', { genderScore: -1 })])).toBe(false)
   })
 })
 

@@ -1,3 +1,4 @@
+import { catalogVoice, withVoicePreset } from '@dsh-novel/server/services/tts/voice-presets.js'
 import { describe, expect, it } from 'vitest'
 import {
   countVoicesForLanguage,
@@ -122,9 +123,20 @@ describe('inferVoiceLanguage：预置优先，未入表按名字启发', () => {
   it('预置 id 直接返表内语种（不受 ASCII 拼写影响）', () => {
     expect(inferVoiceLanguage({ id: '冰糖' })).toBe('zh')
     expect(inferVoiceLanguage({ id: 'Mia' })).toBe('en')
-    expect(inferVoiceLanguage({ id: 'voc_rh6e8hdbraz6' })).toBe('zh')
+    expect(inferVoiceLanguage(withVoicePreset({ id: 'voc_rh6e8hdbraz6', name: 'voc_rh6e8hdbraz6' }))).toBe('zh')
     // DeepSeek 的 stella/tide 是汉语朗读音色（宿主里是中文朗读链路，spec 给的是 zh 下的 T1）
-    expect(inferVoiceLanguage({ id: 'stella' })).toBe('zh')
+    expect(inferVoiceLanguage(withVoicePreset({ id: 'stella', name: 'stella' }))).toBe('zh')
+    expect(inferVoiceLanguage({ id: 'stella' })).toBe('en')
+    expect(catalogVoice('external:another', { id: 'stella', name: 'Stella' }).features).toBeUndefined()
+    expect(catalogVoice('external:deepseek', { id: 'stella', name: 'Stella' }).features).toBeDefined()
+    expect(catalogVoice('deepseek-tts', { id: 'stella', name: 'Stella' }).presetLanguage).toBe('zh')
+    expect(catalogVoice('deepseek-tts', { id: 'stella', name: 'Stella' }).features).toBeDefined()
+    expect(catalogVoice('xiaomi-mimo-tts', { id: 'Mia', name: 'Mia' }).features).toBeDefined()
+    expect(
+      catalogVoice('xiaomi-mimo-tts-breeze', { id: 'voc_rh6e8hdbraz6', name: 'voc_rh6e8hdbraz6' }).features,
+    ).toBeDefined()
+    expect(catalogVoice(undefined, { id: '冰糖', name: '冰糖' }).features).toBeUndefined()
+    expect(catalogVoice('unknown-provider', { id: '冰糖', name: '冰糖' }).features).toBeUndefined()
   })
 
   it('未入表的纯中文名判 zh（id 无关）', () => {

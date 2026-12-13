@@ -18,7 +18,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | 抓取 / 出站 / 书源能力 | [`0015`](./0015-one-door-for-request-and-outbound.md)（请求与出站各一个门口）、[`0170`](./0170-egress-gateway-and-header-scope.md)（出站按调用方分策略）、[`0171`](./0171-source-capability-table.md)（能力表）、[`0172`](./0172-cookie-transport-vs-script-face.md)（Cookie 分口） |
 | 书源导入 / 规则字段 / 存量收敛 | [`0010`](./0010-intake-dedup-by-address.md)（同址去重）、[`0011`](./0011-registry-edit-flush-only.md)（注册表只 edit/flush）、[`0044`](./0044-rule-field-table.md)（规则字段表） |
 | 搜索 / 书架 / 阅读 | [`0018`](./0018-server-side-jobs-and-progress.md)（在途工作归服务端）、[`0033`](./0033-search-book-view.md)（按书归并）、[`0122`](./0122-aggregate-search-runner.md)（SearchRunner）、[`0127`](./0127-one-reading-position.md)（阅读位置单出口） |
-| 听书 / 选角 / 导出 | [`0104`](./0104-tts-defaults-source-chain.md)（起播参数来源链）、[`0129`](./0129-moyu-dock-reader-readouts.md)（听书控制器收进状态坞）、[`0132`](./0132-tts-rule-first-casting-and-optional-director.md)（选角规则为先） |
+| 听书 / 选角 / 导出 | [`0104`](./0104-tts-defaults-source-chain.md)（起播参数来源链）、[`0129`](./0129-moyu-dock-reader-readouts.md)（听书控制器收进状态坞）、[`0132`](./0132-tts-rule-first-casting-and-optional-director.md)（选角规则为先）、[`0183`](./0183-speech-registry-voice-scope-and-snapshot-cache.md)（语音注册表、音色作用域与快照缓存） |
 | 契约 / 路由 / body | [`0009`](./0009-wire-single-owner.md)（wire 单点）、[`0051`](./0051-dispatch-derived-matching.md)（路由表派生）、[`0175`](./0175-wire-split-values-routes.md)（wire 拆两段） |
 | 浏览器半 / 面板 / 状态 | [`0023`](./0023-client-disposable-projection.md)（可丢弃投影）、[`0114`](./0114-feature-first-directories.md)（feature-first 目录） |
 | 宿主 / 打包 / 发布 | [`0020`](./0020-host-contract-boundaries.md)（前缀 / peer / 类型镜像）、[`0021`](./0021-platform-modules-intersection.md)（平台模块交集）、[`0049`](./0049-release-artifact-channel.md)（Release tarball）、[`0109`](./0109-host-contract-types-borrowed.md)（type-only 借） |
@@ -96,7 +96,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0066`](./0066-host-form-primitive-dependency.md) | 被 0067 取代 | 配置页为什么允许 require 宿主表单原语：唯一一处宿主 client 包值依赖、它的边界与代价（已被 0067 取代） |
 | [`0067`](./0067-config-page-via-settings-remote.md) | 生效中 | 配置页为什么改走宿主设置面（`remote.settings`）、不引宿主 client 包（决定「不 import 任何宿主 client 包」已由 `0109` 收窄为「不 import 值」；「设置面缺席时配置页不出现」已由 `0137` 收窄为设置 tab 常驻并显示不可用） |
 | [`0068`](./0068-tts-audio-cache-owns-its-capacity.md) | 生效中 | 段音频缓存为什么独立容量账，又为什么与页面缓存共用同一套修剪纪律 |
-| [`0069`](./0069-tts-cache-key-is-the-evaluated-request.md) | 生效中 | 段音频缓存键为什么取求值后的实际请求，而不是原始速率 / 音色参数 |
+| [`0069`](./0069-tts-cache-key-is-the-evaluated-request.md) | 生效中 | 段音频缓存键为什么取求值后的实际请求，而不是原始速率 / 音色参数（支持 `prepareSynthesis` 的服务按配置指纹取快照键已由 `0183` 收窄） |
 | [`0070`](./0070-tts-scope-beyond-minimal-form.md) | 生效中 | 听书为什么超出最小形态：四类引擎源、`speakVoice` 绑定、不做按角色分音色（「不做跟读」一条已由 `0076` 取代，共用消费位置见 `0093`；「不做按角色分音色」一条已由 `0130` 收窄） |
 | [`0071`](./0071-tts-highlight-marks-never-scrolls.md) | 被 0091 取代 | 跟读高亮为什么只标记不滚动，定位为什么是一次显式动作（已被 0091 取代） |
 | [`0072`](./0072-tts-resident-surface-takes-over-by-book-key.md) | 生效中 | 听书会话为什么住模块级常驻播放层，常驻面为什么按书键接管 |
@@ -110,7 +110,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0080`](./0080-tts-float-resizable.md) | 生效中 | 听书浮窗展开态尺寸为什么可调：拖边、对边锚定与「现场记意图、呈现才夹取」 |
 | [`0081`](./0081-tts-playback-rate-owns-the-residual.md) | 生效中 | 语速为什么归「引擎做到多少算多少、播放端补差额」：回执为什么带一格补速、侧车为什么存应用量而不是补速 |
 | [`0082`](./0082-tts-synthesis-takes-a-cancel-signal.md) | 生效中 | 听书合成为什么有取消位：断连、跳段、停止为什么都要让上游停下，又为什么不算失败 |
-| [`0083`](./0083-tts-source-readiness-is-a-separate-readout.md) | 生效中 | 未就绪的源为什么仍不进清单，而「为什么不在」为什么单开一份健康读数 |
+| [`0083`](./0083-tts-source-readiness-is-a-separate-readout.md) | 生效中 | 未就绪的源为什么仍不进清单，而「为什么不在」为什么单开一份健康读数（多源扩展至 `sourceHealth` 已由 `0183` 收窄） |
 | [`0084`](./0084-reader-binding-owns-the-render-beat.md) | 生效中 | 阅读器的渲染后拍点与 DOM 绑定为什么归一个绑定 module，会话为什么仍是时序唯一持有者 |
 | [`0085`](./0085-client-job-channel-owns-the-ceremony.md) | 生效中 | 浏览器半的任务观察通道为什么共用一份仪式，三套收手语义为什么显式成回调 |
 | [`0086`](./0086-local-meta-is-a-versioned-read-codec.md) | 生效中 | 本地书落盘元数据为什么是版本化读 codec：旧形状读时归一、认不出的版本为什么具名拒绝 |
@@ -210,3 +210,4 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0180`](./0180-retire-local-supersession-markers.md) | 生效中 | 局部取代标记为什么退役、收窄记录为什么只住索引「管什么」列 |
 | [`0181`](./0181-registry-recipe-rollback.md) | 生效中 | 书源编辑配方抛错为什么回滚并跳过写入 |
 | [`0182`](./0182-doc-links-relative-and-gated.md) | 生效中 | 文档互引为什么写相对路径、链接门为什么只判存在性、大小写与自指绝对地址 |
+| [`0183`](./0183-speech-registry-voice-scope-and-snapshot-cache.md) | 生效中 | 语音源为什么收进 `SpeechRegistry`、音色与预置为什么按作用域与声明归属隔离、服务快照缓存身份为什么按配置指纹与实例分账 |

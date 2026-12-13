@@ -57,7 +57,7 @@ function readWav(bytes: Buffer): WavSegment | null {
 }
 
 /** 写 44 字节 canonical PCM 头（RIFF + fmt 16 + data）；奇数长度补一个 pad 字节。 */
-function wavBytesOf(format: WavFormat, data: Buffer): Buffer {
+export function wavBytesOf(format: WavFormat, data: Buffer): Buffer {
   const pad = data.length % 2
   const header = Buffer.alloc(44)
   header.write('RIFF', 0, 'ascii')

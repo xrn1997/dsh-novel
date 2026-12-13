@@ -1,7 +1,7 @@
 import { clampGenderScore } from '@dsh-novel/shared/cast-gender.js'
-import type { TtsChapterCastItem, TtsPlanFragment, TtsVoice } from '@dsh-novel/shared/wire.js'
+import type { TtsChapterCastItem, TtsPlanFragment } from '@dsh-novel/shared/wire.js'
 import type { StoredEntityRecord } from '../graph/book-graph-store.js'
-import { inferVoiceLanguage, lookupVoicePreset } from '../voice-presets.js'
+import { inferVoiceLanguage, type CastingVoice } from '../voice-presets.js'
 import { canUseKmMatching, matchVoicesKm } from './km-matcher.js'
 import type { KmPairableEntity } from './km-matcher.js'
 import {
@@ -16,10 +16,10 @@ import {
  * 选角引擎：把「本章谁在说话」落到「这一章用哪些音色」。
  *
  * 五条红线：
- * ① **同语种池**：`zh` + `unknown` 才有资格给中文本配音（`V_zh` 同源判据）；池全空才降级全表。
+ * ① **同语种池**：`zh` + `unknown` 才有资格给中文本配音（`V_zh` 同源判据）；池全空时仅回退到未声明语种的音色。
  *    池里至少两枚音色时把旁白移出角色候选，防止主角与旁白同音。
- * ② **静态画像拟合**：预置音色的性别方向与实体线索明显相反 → +100 重罚；年龄档差异 → 中小罚。
- *    没有入表的自定义音色保持中性基线（不编一份假画像）。
+ * ② **画像拟合**：目录字段优先，缺失时用预置画像；音色的性别方向与实体线索明显相反 → +100 重罚；年龄档差异 → 中小罚。
+ *    缺少目录与预置画像的自定义音色保持中性基线（不编一份假画像）。
  * ③ **mentionCount 主角保护**：排序读全局历史 `storedEntities[id].mentionCount` 优先，
  *    单章对白少但被全书反复提及的主角仍先拿音色槽。章内临时角色永不进 MAIN。
  * ④ **6 轮滑窗 + 显式碰撞预算**：`ConflictWindowState` 只活在内存，按最近 6 条对白避让别人的音色；
@@ -149,7 +149,7 @@ export interface CastInput {
   engineId: string
   /** 旁白音色；空串 = 调用方没显式选（不移出候选池）。 */
   narratorVoiceId: string
-  availableVoices: readonly TtsVoice[]
+  availableVoices: readonly CastingVoice[]
   entities: readonly ResolvedEntity[]
   storedEntities: Readonly<Record<string, StoredEntityRecord>>
   fragments: readonly PlanFragmentDraft[]
@@ -199,18 +199,19 @@ function effectiveGenderScoreOf(
   return clampGenderScore(entity.genderScore !== 0 ? entity.genderScore : (stored?.genderScore ?? 0))
 }
 
-/** 静态画像距离：越低越贴合。自定义音色（未入预置表）给中性基线 0。 */
-function fitCost(entity: ResolvedEntity, stored: StoredEntityRecord | undefined, voice: TtsVoice): number {
-  const preset = lookupVoicePreset(voice.id)
-  if (preset === undefined) return 0
+/** 把音色目录年龄档映射到与角色相同的年龄轴。 */
+const VOICE_AGE = { child: 0.15, teen: 0.3, young: 0.4, adult: 0.55, middle: 0.65, elder: 0.8 }
+
+function fitCost(entity: ResolvedEntity, stored: StoredEntityRecord | undefined, voice: CastingVoice): number {
+  const voiceGender = voice.gender === 'female' ? 1 : voice.gender === 'male' ? -1 : (voice.features?.gender ?? 0)
+  const age = voice.ageGroup === undefined ? voice.features?.age : VOICE_AGE[voice.ageGroup]
   const gender = effectiveGenderScoreOf(entity, stored)
   const ageHint = entity.ageHint !== 'unknown' ? entity.ageHint : (stored?.ageHint ?? 'unknown')
-  const features = preset.features
-  // 方向一致给奖励、相反给重罚：`gender * features.gender < -0.25` 是「明显相反」的判据。
-  let cost = -(gender * features.gender) * 2
-  if (gender * features.gender < -0.25) cost += 100
+  // 方向一致给奖励、相反给重罚：`gender * voiceGender < -0.25` 是「明显相反」的判据。
+  let cost = -(gender * voiceGender) * 2
+  if (gender * voiceGender < -0.25) cost += 100
   const ageTarget = AGE_TARGET[ageHint]
-  if (ageTarget !== null) cost += Math.abs(features.age - ageTarget) * 4
+  if (ageTarget !== null && age !== undefined) cost += Math.abs(age - ageTarget) * 4
   return cost
 }
 
@@ -285,13 +286,13 @@ function rankEntities(input: CastInput, poolSize: number): CastEntityRow[] {
   })
 }
 
-function voicePoolOf(input: CastInput): TtsVoice[] {
+function voicePoolOf(input: CastInput): CastingVoice[] {
   const targetLang = input.targetLang ?? 'zh'
   const sameLang = input.availableVoices.filter((voice) => {
     const language = inferVoiceLanguage(voice)
     return language === targetLang || language === 'unknown'
   })
-  let pool = sameLang.length > 0 ? sameLang : [...input.availableVoices]
+  let pool = sameLang.length > 0 ? sameLang : input.availableVoices.filter((voice) => voice.language === undefined)
   // 旁白占着同一支音色时主角会和旁白同声；只在池里还有别的选择时才剔
   if (pool.length >= 2 && input.narratorVoiceId !== '') {
     const withoutNarrator = pool.filter((voice) => voice.id !== input.narratorVoiceId)
@@ -363,7 +364,7 @@ export class SlotCaster {
       pending.push(row)
     }
 
-    const freeVoices = (): TtsVoice[] => pool.filter((voice) => !assignedVoices.has(voice.id))
+    const freeVoices = (): CastingVoice[] => pool.filter((voice) => !assignedVoices.has(voice.id))
     const assign = (row: CastEntityRow, voiceId: string): void => {
       assignments.set(row.entity.entityId, { voiceId, locked: false })
       assignedVoices.add(voiceId)
@@ -443,7 +444,7 @@ export class SlotCaster {
    * KM 的标量代价：画像拟合 + 主角粘性 + 近期别声 + 社团偏好。
    * 同社区别人用过的音色 +15（尽量避开），别的社区用过的 -10（V_zh 紧张时优先跨阵营复用）。
    */
-  private costOf(row: CastEntityRow, voice: TtsVoice): number {
+  private costOf(row: CastEntityRow, voice: CastingVoice): number {
     const ownRecent = this.window.lastVoiceOf(row.entity.entityId)
     const othersRecent = this.window.voicesUsedByOthers(row.entity.entityId)
     const communities = this.window.communityVoicesOf(row.entity.entityId, row.stored?.communityId)
@@ -459,14 +460,14 @@ export class SlotCaster {
   /** 给一个角色挑音色：先保证不抢 MAIN 槽，再按「画像拟合 + 近期别声 + LRU」排序。 */
   private chooseVoice(
     row: CastEntityRow,
-    pool: readonly TtsVoice[],
+    pool: readonly CastingVoice[],
     mainVoices: ReadonlySet<string>,
     assignedVoices: ReadonlySet<string>,
   ): string | undefined {
     if (pool.length === 0) return undefined
     const ownRecent = this.window.lastVoiceOf(row.entity.entityId)
     const othersRecent = this.window.voicesUsedByOthers(row.entity.entityId)
-    const mainTaken = (voice: TtsVoice): boolean => row.roleTier !== 'main' && mainVoices.has(voice.id)
+    const mainTaken = (voice: CastingVoice): boolean => row.roleTier !== 'main' && mainVoices.has(voice.id)
     const available = pool.filter((voice) => !mainTaken(voice))
     if (available.length === 0) {
       // 池里所有音色都被 MAIN 占着：EXTRA 不许抢主角的音色，宁可这一章没有独立声。
@@ -475,7 +476,7 @@ export class SlotCaster {
     const notAssigned = available.filter((voice) => !assignedVoices.has(voice.id))
     const notRecentOthers = available.filter((voice) => !othersRecent.has(voice.id))
     // 候选优先级：未分配且不在近期别声里 > 未分配 > 任意非 MAIN；同级再比画像与 LRU。
-    const tiers: TtsVoice[][] = []
+    const tiers: CastingVoice[][] = []
     const first = notAssigned.filter((voice) => !othersRecent.has(voice.id))
     if (first.length > 0) tiers.push(first)
     if (notAssigned.length > 0) tiers.push(notAssigned)

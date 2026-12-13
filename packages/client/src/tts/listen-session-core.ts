@@ -124,7 +124,7 @@ export abstract class ListenSessionCore {
     this.schedulePositionSave()
   }
 
-  setListenVoice(voice: string | null): void {
+  setListenVoice(voice: string | null, opts?: { deferPlanRefresh?: boolean }): boolean {
     const prev = this.state.get()
     this.state.set({ voice })
     const run = this.current
@@ -133,10 +133,13 @@ export abstract class ListenSessionCore {
       this.cancelInFlight(run)
       this.clearRunCaches(run, prev.mode)
       this.schedulePositionSave()
-      void this.refreshPlanWithFallback(true).catch(() => undefined)
-      return
+      if (opts?.deferPlanRefresh !== true) {
+        void this.refreshPlanWithFallback(true).catch(() => undefined)
+      }
+      return true
     }
     this.synthesisParamsChanged()
+    return false
   }
 
   /**
@@ -145,17 +148,28 @@ export abstract class ListenSessionCore {
    * 等不到才按 `TTS_NO_VOICES` 拒——与 `startSession` 同一条判据、同一个半径。
    * 跨档切换（T0 ↔ T1/T2 或切向直出）先停旧分片图并清空计划读数，再按新引擎重拉本章计划。
    */
+  private engineRequest = 0
   async setListenEngine(engineId: string): Promise<void> {
+    const request = ++this.engineRequest
+    const gen = this.runSeq
     const st = this.state.get()
     const mode = modeOf(engineId)
     const branch = this.branchOf(mode)
     if (engineId !== st.engineId) {
       const gate = branch.ready()
-      if (gate !== true && !(await gate)) throw new TtsPlayerError('TTS_NO_VOICES')
+      if (gate !== true) {
+        const ready = await gate
+        if (request !== this.engineRequest || gen !== this.runSeq) return
+        if (!ready) throw new TtsPlayerError('TTS_NO_VOICES')
+      }
     }
-    // 等待窗口里会话可能已经变了：按落地时现场收口；换了书则整笔作废（切源是点给这本书的参数）。
+    const narrator =
+      engineId !== st.engineId && st.bookKey !== null
+        ? await this.platform.narratorOf(st.bookKey, engineId).catch(() => null)
+        : null
+    // 等待窗口里会话可能已经变了：按落地时现场收口；换了书或重开了会话则整笔作废（切源是点给这一趟会话的）。
     const latest = this.state.get()
-    if (latest.bookKey !== st.bookKey) return
+    if (request !== this.engineRequest || gen !== this.runSeq || latest.bookKey !== st.bookKey) return
     const prevMode = latest.mode
     const run = this.current
     const engineChanged = latest.engineId !== engineId
@@ -189,7 +203,7 @@ export abstract class ListenSessionCore {
       mode,
       segmentProgress: branch.capabilities.segmentProgress,
       voiceTable: branch.capabilities.voiceTable,
-      voice: null,
+      voice: narrator ?? null,
       ...withoutActiveFragment(),
       effectiveTier: null,
       activeMode: null,
@@ -211,7 +225,7 @@ export abstract class ListenSessionCore {
     const plan =
       run.units.length === 0
         ? null
-        : await this.loadChapterPlan(run.sourceId, run.bookKey, targetChapter, engineId, null)
+        : await this.loadChapterPlan(run.sourceId, run.bookKey, targetChapter, engineId, narrator ?? null)
     const nowState = this.state.get()
     if (
       this.current !== run ||

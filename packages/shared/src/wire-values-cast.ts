@@ -88,6 +88,8 @@ export interface TtsBookCastView {
   graphRevision: number
   mode: TtsMode
   narratorVoiceId: string | null
+  /** 有分引擎旁白记录时，当前目录未选表示使用默认音色，不回读其他目录的存档。 */
+  narratorScoped?: true
   entities: TtsCastEntityView[]
   constraints: TtsCastConstraintView[]
   /**

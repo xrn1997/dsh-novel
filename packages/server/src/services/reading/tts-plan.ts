@@ -23,6 +23,7 @@ import type {
   TtsMode,
   TtsPlanFragment,
   TtsSourceProfile,
+  TtsVoice,
 } from '@dsh-novel/shared/wire.js'
 import { detectBookNarrationTone } from '../tts/planner/emotion.js'
 import { planChapter } from '../tts/planner/chapter-planner.js'
@@ -175,6 +176,30 @@ export class TtsPlan {
     return requireTtsParts(this.deps.tts)
   }
 
+  /** 服务缺席仍可查看人物和纠错；但这时**没有**可信的音色作用域——不拿裸 engineId 冒充（那头写下的记录
+   *  按当前目录永远读不回来）。`scope === null` 的调用方只能读人物与约束，不许落旁白 / 角色锁。 */
+  private async castSource(engineId: string): Promise<{
+    scope: string | null
+    profile: TtsSourceProfile | null
+    voices: readonly TtsVoice[]
+  }> {
+    try {
+      if (this.deps.tts) return await this.deps.tts.service.planningSource(engineId)
+    } catch (e) {
+      if (!(e instanceof TtsSynthesisError) || !['TTS_ENGINE_MISSING', 'TTS_ENGINE_UNAVAILABLE'].includes(e.code))
+        throw e
+    }
+    return { scope: null, profile: null, voices: [] }
+  }
+
+  /** 旁白音色的唯一读取口径：显式请求 > 该作用域的存档；目录在场时校验 id 仍在目录里。 */
+  private narratorOf(graph: BookGraphRecord, scope: string, explicit: string, voices: readonly TtsVoice[]): string {
+    if (explicit !== '') return explicit
+    const stored = graph.narratorVoicesByEngine?.[scope]?.trim() ?? ''
+    if (stored === '') return ''
+    return voices.length === 0 || voices.some((voice) => voice.id === stored) ? stored : ''
+  }
+
   // ── 听书 ─────────────────────────────────────────────────────────────
 
   /**
@@ -208,10 +233,10 @@ export class TtsPlan {
     const identity = identityOf(shelfBook.title, shelfBook.author ?? null)
     const identityOrBookKey = identity.key ?? bookKey
     const storageKey = storageKeyOf(identity, bookKey)
-    const graph = await this.deps.graphStore.loadOrCreate(identity, bookKey)
+    const { profile, voices: sourceVoices, scope } = await tts.service.planningSource(engineId)
+    const graph = await this.deps.graphStore.loadCasting(identity, bookKey, engineId, scope, sourceVoices)
     const requestedMode: TtsMode = params.mode ?? graph.preferredMode ?? 'expressive'
     if (!isTtsMode(requestedMode)) throw new InvalidRequestError('章计划的 mode 需为 single / multi / expressive')
-    const profile = await tts.service.sourceProfileOf(engineId)
     const mode = clampTtsMode(requestedMode, profile.tier)
     // 用户选定的模式就是这一章的实际档位：不能只改 mode 标签、仍拿引擎原始画像规划
     // （T2 引擎选 single 会切多角色并下发指令，选 multi 也会下发指令）。
@@ -221,10 +246,15 @@ export class TtsPlan {
     )
     const chapterTextHash = createHash('sha256').update(paragraphs.join('\u0000')).digest('hex').slice(0, 16)
     const explicitVoice = params.voice?.trim() ?? ''
-    const narratorVoice = explicitVoice !== '' ? explicitVoice : (graph.narratorVoiceId?.trim() ?? '')
-    const sourceVoices = tts.service.sources().find((source) => source.id === engineId)?.voices ?? []
+    const narratorVoice = this.narratorOf(graph, scope, explicitVoice, sourceVoices)
     const voicePoolHash = createHash('sha256')
-      .update(JSON.stringify(sourceVoices.map((voice) => voice.id).sort()))
+      .update(
+        JSON.stringify(
+          sourceVoices
+            .map(({ id, name, language, gender, ageGroup }) => JSON.stringify([id, name, language, gender, ageGroup]))
+            .sort(),
+        ),
+      )
       .digest('hex')
       .slice(0, 12)
     const planKey = buildPlanKey({
@@ -234,15 +264,16 @@ export class TtsPlan {
       profileFingerprint: profile.profileFingerprint,
       graphRevision: graph.graphRevision,
       mode,
-      engineId,
+      engineId: scope,
       narratorVoice,
       voicePoolHash,
     })
     // 换书先清滑窗：命中缓存也要走这一步，否则 A 书的「近期别声」会串到 B 书
     const caster = params.isolated === true ? new SlotCaster() : this.slotCaster
-    if (params.isolated !== true && this.castBookKey !== storageKey) {
+    const castKey = JSON.stringify([storageKey, scope])
+    if (params.isolated !== true && this.castBookKey !== castKey) {
       caster.window.reset()
-      this.castBookKey = storageKey
+      this.castBookKey = castKey
     }
     const cached = params.isolated === true ? null : await this.deps.planStore.load(planKey, storageKey)
     if (cached !== null) {
@@ -272,7 +303,7 @@ export class TtsPlan {
     if (params.isolated !== true) this.deps.chapterCarry.set(storageKey, draft.nextCarry)
     // 导出用一次性选角器：它不碰 `this.slotCaster` 的跨章滑窗（导一章不该重置在播的「近期别声」）。
     const cast = caster.cast({
-      engineId,
+      engineId: scope,
       narratorVoiceId: narratorVoice,
       availableVoices: sourceVoices,
       entities: draft.entities,
@@ -282,8 +313,9 @@ export class TtsPlan {
     })
     const fragments: TtsPlanFragment[] = cast.fragments.map((fragment) => {
       const instruction = instructionWithinProfile(fragment.instruction, effectiveProfile)
-      if (instruction === fragment.instruction) return fragment
-      const copy = { ...fragment }
+      const useNarrator = fragment.speakerId === NARRATOR_ENTITY_ID && narratorVoice !== ''
+      if (!useNarrator && instruction === fragment.instruction) return fragment
+      const copy = { ...fragment, ...(useNarrator ? { voiceId: narratorVoice } : {}) }
       if (instruction === undefined) delete copy.instruction
       else copy.instruction = instruction
       return copy
@@ -350,9 +382,9 @@ export class TtsPlan {
 
   // ── 选角面（/tts/cast）：图谱视图 / 偏好与音色锁 / 用户纠错账 ────────────
 
-  /** 本书 + 当前引擎的选角视图（角色、锁、约束、改名启发）。 */
-  async bookCast(p: { bookKey: string; engineId: string }): Promise<TtsBookCastView> {
-    return this.castViewOf(p.bookKey.trim(), p.engineId.trim())
+  /** 本书 + 当前引擎的选角视图（角色、锁、约束、改名启发）；`lite` 跳过角色与全目录扫描。 */
+  async bookCast(p: { bookKey: string; engineId: string; lite?: boolean }): Promise<TtsBookCastView> {
+    return this.castViewOf(p.bookKey.trim(), p.engineId.trim(), p.lite === true ? { lite: true } : undefined)
   }
 
   // ── 整章有声剧导出（VoiceDesign 的唯一解锁通路）─────────────────────
@@ -402,7 +434,7 @@ export class TtsPlan {
     const shelfBook = this.deps.shelf.get(bookKey)
     if (shelfBook === undefined) throw new BookNotOnShelfError(bookKey)
     const tts = this.requireTts()
-    const profile = await tts.service.sourceProfileOf(engineId)
+    const { profile, scope, voices } = await tts.service.planningSource(engineId)
     const base = await this.planChapter({
       bookKey,
       chapterIndex: p.chapterIndex,
@@ -412,9 +444,9 @@ export class TtsPlan {
       ...(p.mode === undefined ? {} : { mode: p.mode }),
     })
     const identity = identityOf(shelfBook.title, shelfBook.author ?? null)
-    const graph = await this.deps.graphStore.loadOrCreate(identity, bookKey)
+    const graph = await this.deps.graphStore.loadCasting(identity, bookKey, engineId, scope, voices)
     const explicitVoice = p.voice?.trim() ?? ''
-    const narratorVoice = explicitVoice !== '' ? explicitVoice : (graph.narratorVoiceId?.trim() ?? '')
+    const narratorVoice = this.narratorOf(graph, scope, explicitVoice, voices)
 
     let plan = base
     let toneTexts: readonly string[] = base.fragments.map((fragment) => fragment.text)
@@ -435,7 +467,7 @@ export class TtsPlan {
         protectedEntityIds: lockedEntityIdsOf(graph),
       })
       const cast = new SlotCaster().cast({
-        engineId,
+        engineId: scope,
         narratorVoiceId: narratorVoice,
         availableVoices: [],
         entities: draft.entities,
@@ -496,16 +528,24 @@ export class TtsPlan {
     if (bookKey === '') throw new InvalidRequestError('选角写口需带非空 bookKey')
     if (engineId === '') throw new InvalidRequestError('选角写口需带非空 engineId')
     const { identity, storageKey } = this.castTargetOf(bookKey)
-    await this.deps.graphStore.loadOrCreate(identity, bookKey)
+    const { scope, voices } = await this.castSource(engineId)
+    // 宁炸不猜：没有目录就没有可信作用域，写下的旁白 / 角色锁永远读不回来。让用户先把这一源配好。
+    // 但 `mode` 是**与引擎无关**的全局偏好：清单没取回、引擎刚被删时也得能存，不能跟着一起拒。
+    const needsScope = p.narratorVoiceId !== undefined || p.voiceLock !== undefined
+    if (scope === null && needsScope)
+      throw new TtsSynthesisError('TTS_ENGINE_UNAVAILABLE', `朗读源未就绪，暂不能保存该源的角色音色：${engineId}`)
+    await this.deps.graphStore.loadCasting(identity, bookKey, engineId, scope, voices)
+    // 旁白与角色锁共用同一个作用域：`voiceScope` 只跟着旁白一起写，避免存下指向另一目录的音色。
+    const narrator =
+      scope !== null && p.narratorVoiceId !== undefined ? { narratorVoiceId: p.narratorVoiceId, voiceScope: scope } : {}
     if (p.narratorVoiceId !== undefined || p.mode !== undefined) {
       await this.deps.graphStore.updateCastingPrefs(storageKey, {
-        ...(p.narratorVoiceId === undefined ? {} : { narratorVoiceId: p.narratorVoiceId }),
+        ...narrator,
         ...(p.mode === undefined ? {} : { preferredMode: p.mode }),
       })
     }
-    if (p.voiceLock !== undefined) {
-      await this.deps.graphStore.setEntityVoiceLock(storageKey, p.voiceLock.entityId, engineId, p.voiceLock.voiceId)
-    }
+    if (p.voiceLock !== undefined && scope !== null)
+      await this.deps.graphStore.setEntityVoiceLock(storageKey, p.voiceLock.entityId, scope, p.voiceLock.voiceId)
     this.deps.planStore.invalidateBook(storageKey)
     return this.castViewOf(bookKey, engineId)
   }
@@ -647,12 +687,33 @@ export class TtsPlan {
     return { identity, storageKey: storageKeyOf(identity, bookKey) }
   }
 
-  /** 把磁盘记录投影成 wire 视图：当前引擎的锁 / 缺锁标记 / 改名候选都在这一处翻。 */
-  private async castViewOf(bookKey: string, engineId: string): Promise<TtsBookCastView> {
+  /** 把磁盘记录投影成 wire 视图：当前引擎的锁 / 缺锁标记 / 改名候选都在这一处翻；`lite` 只读旁白与模式。 */
+  private async castViewOf(bookKey: string, engineId: string, opts?: { lite?: boolean }): Promise<TtsBookCastView> {
     if (bookKey === '') throw new InvalidRequestError('选角视图需带非空 bookKey')
     if (engineId === '') throw new InvalidRequestError('选角视图需带非空 engineId')
     const { identity, storageKey } = this.castTargetOf(bookKey)
-    const record = await this.deps.graphStore.loadOrCreate(identity, bookKey)
+    const { scope, profile, voices } = await this.castSource(engineId)
+    const record = await this.deps.graphStore.loadCasting(identity, bookKey, engineId, scope, voices)
+    const mode =
+      profile === null
+        ? (record.preferredMode ?? 'expressive')
+        : clampTtsMode(record.preferredMode ?? 'expressive', profile.tier)
+    const narratorVoiceId =
+      scope !== null && Object.hasOwn(record.narratorVoicesByEngine ?? {}, scope)
+        ? (record.narratorVoicesByEngine?.[scope] ?? null)
+        : null
+    const base = {
+      identity,
+      storageKey,
+      graphRevision: record.graphRevision,
+      mode,
+      ...(record.narratorVoicesByEngine ? { narratorScoped: true as const } : {}),
+      narratorVoiceId,
+      chaptersRecorded: Object.keys(record.recordedChapterHashes ?? {}).length,
+    }
+    if (opts?.lite === true) {
+      return { ...base, entities: [], constraints: [], titleRewriteSuggestions: [] }
+    }
     const excluded = excludedEntityIds(record.constraints, lockedEntityIdsOf(record), Object.keys(record.entities))
     const overrideOf = effectiveEntityOverrideLookup(record.constraints, Object.keys(record.entities))
     const rank = { main: 0, supporting: 1, extra: 2 } as const
@@ -666,8 +727,8 @@ export class TtsPlan {
       )
       .map((entity) => {
         const locks = entity.lockedVoicesByEngine
-        const lock = locks !== undefined && Object.hasOwn(locks, engineId) ? locks[engineId] : undefined
-        const otherEngineLock = Object.entries(locks ?? {}).some(([engine]) => engine !== engineId)
+        const lock = scope !== null && locks !== undefined && Object.hasOwn(locks, scope) ? locks[scope] : undefined
+        const otherEngineLock = scope !== null && Object.entries(locks ?? {}).some(([engine]) => engine !== scope)
         const override = overrideOf(entity.entityId)
         const genderScore = effectiveGenderScore(entity.genderScore, override.gender)
         const ageHint = override.age ?? entity.ageHint
@@ -695,23 +756,6 @@ export class TtsPlan {
           ),
         }
       })
-    let profile: TtsSourceProfile | null = null
-    if (this.deps.tts !== null) {
-      try {
-        profile = await this.deps.tts.service.sourceProfileOf(engineId)
-      } catch (err: unknown) {
-        if (
-          !(err instanceof TtsSynthesisError) ||
-          (err.code !== 'TTS_ENGINE_MISSING' && err.code !== 'TTS_ENGINE_UNAVAILABLE')
-        ) {
-          throw err
-        }
-      }
-    }
-    const mode =
-      profile === null
-        ? (record.preferredMode ?? 'expressive')
-        : clampTtsMode(record.preferredMode ?? 'expressive', profile.tier)
     const titleRewriteSuggestions = await this.deps.graphStore.findTitleRewriteCandidates(identity)
     const constraints: TtsCastConstraintView[] = record.constraints.map((constraint) => ({
       id: constraint.id,
@@ -724,14 +768,9 @@ export class TtsPlan {
       source: constraint.source,
     }))
     return {
-      identity,
-      storageKey,
-      graphRevision: record.graphRevision,
-      mode,
-      narratorVoiceId: record.narratorVoiceId ?? null,
+      ...base,
       entities,
       constraints,
-      chaptersRecorded: Object.keys(record.recordedChapterHashes ?? {}).length,
       titleRewriteSuggestions,
     }
   }

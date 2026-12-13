@@ -39,7 +39,7 @@ import { TtsAudioCache } from '../tts/tts-cache.js'
 
 import { TtsEngineRegistry } from '../tts/tts-engines.js'
 import { TtsService } from '../tts/tts.js'
-import type { NormalizedSpeechSynthesis } from '../tts/tts.js'
+import type { TtsServiceDeps } from '../tts/tts.js'
 import { PlanStore, DEFAULT_PLAN_STORE_CAPACITY } from '../tts/plan-store.js'
 import { BookGraphStore, storageKeyOf } from '../tts/graph/book-graph-store.js'
 import { ChapterDirectorPlugin } from '../tts/director/director-plugin.js'
@@ -66,8 +66,8 @@ export interface ReadingServiceOptions extends ReadingTuning {
   fetchImpl?: typeof globalThis.fetch
   /** 出站代理（Node 的 fetch 不读系统代理）；null/缺省 = 直连。getter 形态供配置页热改，读值时机归 fetcher。 */
   proxyUrl?: ValueSource<string | null>
-  /** 听书面的外部读数：cordis `speechSynthesis` 的活 getter（每次用到时重查——服务可能动态卸装）。缺省 = 恒缺席。 */
-  tts?: { speechSynthesis?: () => NormalizedSpeechSynthesis | undefined }
+  /** 可选语音服务按需读取（宿主 `textToSpeech`）。 */
+  tts?: Pick<TtsServiceDeps, 'readService' | 'speechSynthesis'>
   /** 可选章节导演的宿主 LLM 面：每次排任务时现查；缺席 = 导演不可用（规则版照常）。
    *  **不放进 cordis inject**——宿主没装 LLM 插件时插件仍必须能挂载。路由由用户显式选择后传入。 */
   directorLlm?: (route: DirectorLlmRoute) => DirectorLlmClient | undefined
@@ -181,7 +181,7 @@ export async function loadReadingParts(opts: ReadingServiceOptions): Promise<Rea
       engines,
       fetcher,
       jsTimeoutMs: () => live.jsTimeoutMs,
-      speechSynthesis: opts.tts?.speechSynthesis ?? (() => undefined),
+      ...opts.tts,
     }),
   }
   return {

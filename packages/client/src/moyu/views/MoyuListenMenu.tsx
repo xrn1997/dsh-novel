@@ -189,6 +189,12 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                   }}
                   onBeforeAudition={pauseListening}
                   onSaved={() => {
+                    setListenDraft((prev) => {
+                      if (prev.voice === undefined) return prev
+                      const next = { ...prev }
+                      delete next.voice
+                      return next
+                    })
                     void refreshListenPlan().catch(() => undefined)
                   }}
                 />

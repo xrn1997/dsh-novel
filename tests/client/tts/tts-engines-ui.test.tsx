@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+import { speechHost } from '../../../packages/client/src/tts/SpeechPlugins.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import {
   BROWSER_TTS_ENGINE_ID,
   CORDIS_TTS_ENGINE_ID,
+  HOST_TTS_SERVICE_ID,
   TTS_DEFAULTS,
   bodies,
   paramOps,
@@ -71,6 +73,7 @@ function httpEngineWithoutAdvanced(over: Partial<TtsEnginePublic> = {}): TtsEngi
 
 let sources: TtsSourceInfo[]
 let hostSpeech: HostSpeechHealth
+let sourceHealth: Record<string, HostSpeechHealth> | undefined
 let engines: TtsEnginePublic[]
 let receipt: TtsEngineImportReceipt
 let listFailure: Error | null
@@ -82,12 +85,13 @@ beforeEach(() => {
   sources = [builtin, browser, httpSource(edge)]
   // 缺省：这台宿主没装语音服务（源清单里那行缺席，管理面合成一条「未检测到」）
   hostSpeech = { state: 'absent' }
+  sourceHealth = undefined
   engines = [edge]
   receipt = { added: 1, updated: 0, failed: [] }
 
   vi.mocked(apiGet).mockImplementation(async (path: string) => {
     if (listFailure !== null) throw listFailure
-    if (path === ROUTES.ttsSources.path) return { sources, hostSpeech }
+    if (path === ROUTES.ttsSources.path) return { sources, hostSpeech, sourceHealth }
     if (path === ROUTES.ttsEngines.path) return engines
     throw new Error(`unexpected GET ${path}`)
   })
@@ -122,7 +126,75 @@ function openEditGroup(dialog: HTMLElement, name: RegExp): void {
 }
 
 describe('引擎清单', () => {
-  it('四源都列出；cordis 缺席合成灰行「未检测到」；凭据只上状态不上值', async () => {
+  it('按宿主清单确认安装、启停及卸载，官方服务只提供管理入口', async () => {
+    const name = 'dsh-xiaomi-tts'
+    const version = '5.8.2'
+    let installed = false
+    let enabled = true
+    const changed = { ok: true, value: { application: 'applied' } } as const
+    const openBundle = vi.fn()
+    const installBundle = vi.fn(async () => {
+      installed = true
+      return changed
+    })
+    const removeBundle = vi.fn(async () => {
+      installed = false
+      return changed
+    })
+    speechHost.set({
+      navigation: { openBundle },
+      manager: {
+        listBundles: async () => ({
+          ok: true,
+          value: installed
+            ? [{ name, version, enabled, installed, removable: true, official: false, availability: 'profile' }]
+            : [],
+        }),
+        inspect: async () => ({
+          ok: true,
+          value: { status: 'accepted', name, version, kind: 'registry', registry: null, bundle: true },
+        }),
+        installBundle,
+        removeBundle,
+        setBundleEnabled: async (_, value) => {
+          enabled = value
+          return changed
+        },
+      },
+    })
+    try {
+      const { container, unmount } = await renderManager()
+      const row = within(rowOf(container, CORDIS_TTS_ENGINE_ID))
+      const host = within(rowOf(container, 'cordis:textToSpeech'))
+      expect(host.queryByRole('button', { name: '安装并启用' })).toBeNull()
+      fireEvent.click(host.getByRole('button', { name: '管理' }))
+      expect(openBundle).toHaveBeenCalledWith('@deepseek-ai/dsh-text-to-speech')
+      const change = async (label: string) => {
+        fireEvent.click(await row.findByRole('button', { name: label }))
+        const dialog = await screen.findByRole('dialog')
+        expect(dialog.textContent).toContain(name + '@' + version)
+        fireEvent.click(within(dialog).getByRole('button', { name: label }))
+      }
+      await change('安装并启用')
+      await row.findByText('未就绪')
+      expect(installBundle).toHaveBeenCalledWith(
+        name + '@' + version,
+        expect.objectContaining({ expected: { name, version }, enabled: true }),
+      )
+      await change('停用')
+      await row.findByText('已安装 · 未启用')
+      await change('启用')
+      await row.findByText('未就绪')
+      await change('卸载')
+      await row.findByText('未安装')
+      expect(removeBundle).toHaveBeenCalledWith(name)
+      unmount()
+    } finally {
+      speechHost.set({ manager: undefined, navigation: undefined })
+    }
+  })
+
+  it('可用源和适配占位都列出；cordis 缺席合成灰行「未检测到」；凭据只上状态不上值', async () => {
     // 服务端投影本身不带凭据；这里故意塞运行时脏数据，证明列表不读、不外显任何凭据值。
     const hostile = {
       ...httpEngine(),
@@ -133,20 +205,26 @@ describe('引擎清单', () => {
     const { container } = await renderManager()
 
     const rows = [...container.querySelectorAll<HTMLElement>('[data-novel-tts-engine]')]
-    expect(rows).toHaveLength(4)
+    expect(rows).toHaveLength(5)
     expect(rows.map((row) => row.getAttribute('data-novel-tts-engine-kind'))).toEqual([
       'builtin',
       'browser',
-      'http',
+      'service',
       'cordis',
+      'http',
     ])
 
     const cordis = pick(rows, 3)
     expect(cordis.textContent).toContain('dsh-xiaomi-tts')
     expect(cordis.textContent).toContain('未检测到')
-    expect(cordis.className).toContain('dim')
+    expect(cordis.dataset.state).toBe('unavailable')
+    expect(cordis.textContent).toContain('最高适配 入戏')
+    expect(rowOf(container, 'cordis:textToSpeech').textContent).toContain('最高适配 多声')
+    expect(
+      within(screen.getByRole('region', { name: 'HTTP 朗读订阅' })).getByRole('button', { name: '导入' }),
+    ).toBeTruthy()
 
-    const http = pick(rows, 2)
+    const http = rowOf(container, 'http:edge')
     expect(http.textContent).toContain('微软 Edge 大声朗读')
     expect(http.textContent).toContain('http:edge')
     expect(http.textContent).toContain('已配置登录态')
@@ -181,7 +259,7 @@ describe('引擎清单', () => {
   })
 
   it('cordis 在场且可用时不合成第二行', async () => {
-    sources = [...sources, { id: 'cordis:speech', kind: 'cordis' }]
+    sources = [...sources, { id: CORDIS_TTS_ENGINE_ID, kind: 'cordis' }]
     const { container } = await renderManager()
     const rows = [...container.querySelectorAll<HTMLElement>('[data-novel-tts-engine-kind="cordis"]')]
     expect(rows).toHaveLength(1)
@@ -218,7 +296,7 @@ describe('引擎清单', () => {
         },
       },
       {
-        id: 'cordis:speech',
+        id: CORDIS_TTS_ENGINE_ID,
         kind: 'cordis',
         profile: {
           tier: 'T2',
@@ -232,9 +310,9 @@ describe('引擎清单', () => {
       },
     ]
     const { container } = await renderManager()
-    expect(within(rowOf(container, BROWSER_TTS_ENGINE_ID)).getByText('单声')).toBeTruthy()
-    expect(within(rowOf(container, 'http:edge')).getByText('多声')).toBeTruthy()
-    expect(within(rowOf(container, 'cordis:speech')).getByText('入戏')).toBeTruthy()
+    expect(within(rowOf(container, BROWSER_TTS_ENGINE_ID)).getByText('当前 单声')).toBeTruthy()
+    expect(within(rowOf(container, 'http:edge')).getByText('当前 多声')).toBeTruthy()
+    expect(within(rowOf(container, CORDIS_TTS_ENGINE_ID)).getByText('当前 入戏')).toBeTruthy()
   })
 
   it('装了但没配好：灰行说「未就绪」并带上服务方的原因码，不冒充「未检测到」', async () => {
@@ -256,19 +334,33 @@ describe('引擎清单', () => {
     expect(alert.textContent).toContain('registry unavailable')
     expect(screen.queryByText('内置朗读')).toBeNull()
   })
+
+  it('宿主 textToSpeech 未就绪：按 sourceHealth 说「未就绪」并带上修法，不冒充「未检测到」且不重复套娃', async () => {
+    sourceHealth = {
+      [HOST_TTS_SERVICE_ID]: { state: 'not-ready', reason: 'sign-in-required' },
+    }
+    const { container } = await renderManager()
+    const row = must(container.querySelector<HTMLElement>('[data-novel-tts-engine-kind="service"]'), '宿主朗读那一行')
+    expect(row.textContent).toContain('未就绪')
+    expect(row.textContent).toContain('sign-in-required')
+    expect(row.textContent).not.toContain('宿主语音供应商未就绪')
+    expect(row.textContent).not.toContain('未检测到')
+  })
 })
 
 describe('引擎 id 的显示身份（清单未到 / 现值不在清单这一档）', () => {
   it('按 id 判 kind 取显示名：自有源不手抄 id、不把机器串上屏，只有订阅 id 回落原始 id', () => {
-    // 三枚身份字面量的主人在 wire：这里读常量而不是在用例里抄一份字符串
+    // 身份字面量的主人在 wire：这里读常量而不是在用例里抄一份字符串
     expect(engineKindOf(TTS_DEFAULTS.engineId)).toBe('builtin')
     expect(engineKindOf(BROWSER_TTS_ENGINE_ID)).toBe('browser')
     expect(engineKindOf(CORDIS_TTS_ENGINE_ID)).toBe('cordis')
+    expect(engineKindOf(HOST_TTS_SERVICE_ID)).toBe('service')
     expect(engineKindOf('http:edge')).toBe('http')
 
     expect(engineLabelOf(zhTranslate, TTS_DEFAULTS.engineId)).toBe('内置朗读')
     expect(engineLabelOf(zhTranslate, BROWSER_TTS_ENGINE_ID)).toBe('浏览器本地语音')
     expect(engineLabelOf(zhTranslate, CORDIS_TTS_ENGINE_ID)).toBe('dsh-xiaomi-tts')
+    expect(engineLabelOf(zhTranslate, HOST_TTS_SERVICE_ID)).toBe('DSH 宿主朗读')
     // 订阅 id 是数据：清单外认不出身份时才把它当名字（与清单行的回落同一条）
     expect(engineLabelOf(zhTranslate, 'http:edge')).toBe('http:edge')
   })
@@ -613,7 +705,7 @@ describe('清单的读数与失败半径', () => {
     engines = [httpEngine()]
     const { container } = await renderManager()
     const rows = [...container.querySelectorAll('[data-novel-tts-engine]')]
-    expect(rows).toHaveLength(3)
+    expect(rows.filter((row) => row.getAttribute('data-state') === 'available')).toHaveLength(1)
     expect(screen.getByText('1 源')).toBeTruthy()
     expect(screen.queryByText('3 源')).toBeNull()
   })

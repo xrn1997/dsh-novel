@@ -233,6 +233,60 @@ export class BookGraphStore {
     return done.snapshot
   }
 
+  /** 旧图没有模型信息。只认领当前目录实际提供的音色；队列内重查，防止两个引擎同时认领。
+   *  `scope === null`（源缺席 / 未就绪）或目录为空时无可认领对象，原样返回——不凭空造作用域。 */
+  async loadCasting(
+    identity: BookIdentity,
+    bookKey: string,
+    engineId: string,
+    scope: string | null,
+    voices: readonly { id: string }[],
+  ): Promise<BookGraphRecord> {
+    const graph = await this.loadOrCreate(identity, bookKey)
+    if (scope === null || voices.length === 0 || isForbiddenKey(scope) || isForbiddenKey(engineId)) return graph
+    const ids = new Set(voices.map((v) => v.id))
+    const migrate = (record: BookGraphRecord) => {
+      let changed = false
+      if (
+        record.narratorVoiceId &&
+        ids.has(record.narratorVoiceId) &&
+        !Object.hasOwn(record.narratorVoicesByEngine ?? {}, scope)
+      ) {
+        record.narratorVoicesByEngine = { ...record.narratorVoicesByEngine, [scope]: record.narratorVoiceId }
+        delete record.narratorVoiceId
+        changed = true
+      }
+      if (scope !== engineId)
+        for (const entity of Object.values(record.entities)) {
+          const locks = entity.lockedVoicesByEngine
+          if (!locks || !Object.hasOwn(locks, engineId) || Object.hasOwn(locks, scope)) continue
+          const legacy = locks[engineId]
+          if (legacy && ids.has(legacy)) {
+            locks[scope] = legacy
+            Reflect.deleteProperty(locks, engineId)
+            changed = true
+          }
+        }
+      return changed
+    }
+    if (!migrate(graph)) return graph
+    return this.withKey(graph.storageKey, async () => {
+      const record = await this.ensureRecord(graph.storageKey)
+      const next = this.clone(record)
+      if (!migrate(next)) return next
+      next.graphRevision++
+      next.updatedAt = Date.now()
+      try {
+        await this.persist(next)
+      } catch (e) {
+        // 读路径按需迁移写盘失败时不能污染内存缓存，也不把只读查询打成 500。
+        log.warn(`角色图谱音色作用域迁移写盘失败（本次沿用临时视图）：${graph.storageKey}`, e)
+        return next
+      }
+      return this.clone(next)
+    })
+  }
+
   /** 更新本书的选角偏好（旁白音色 / 模式）；空串 narratorVoiceId = 清掉该偏好。递增 graphRevision。 */
   async updateCastingPrefs(storageKey: string, patch: CastingPrefsPatch): Promise<BookGraphRecord> {
     return this.withKey(storageKey, async () => {
@@ -240,7 +294,22 @@ export class BookGraphStore {
       let changed = false
       if (patch.narratorVoiceId !== undefined) {
         const voice = patch.narratorVoiceId.trim()
-        if (voice === '') {
+        if (patch.voiceScope !== undefined) {
+          const scope = patch.voiceScope
+          if (!isForbiddenKey(scope)) {
+            const map = { ...record.narratorVoicesByEngine }
+            if (voice === '' && Object.hasOwn(map, scope)) {
+              Reflect.deleteProperty(map, scope)
+              changed = true
+            }
+            if (voice !== '' && map[scope] !== voice) {
+              map[scope] = voice
+              changed = true
+            }
+            if (Object.keys(map).length) record.narratorVoicesByEngine = map
+            else delete record.narratorVoicesByEngine
+          }
+        } else if (voice === '') {
           if (record.narratorVoiceId !== undefined) {
             delete record.narratorVoiceId
             changed = true
@@ -466,6 +535,8 @@ export class BookGraphStore {
           }
         }
       }
+      if (source.narratorVoicesByEngine)
+        target.narratorVoicesByEngine = { ...source.narratorVoicesByEngine, ...target.narratorVoicesByEngine }
       if (target.narratorVoiceId === undefined && source.narratorVoiceId !== undefined) {
         target.narratorVoiceId = source.narratorVoiceId
       }
@@ -581,6 +652,7 @@ export class BookGraphStore {
       storageKey: record.storageKey,
       identity: { ...record.identity },
       graphRevision: record.graphRevision,
+      ...(record.narratorVoicesByEngine ? { narratorVoicesByEngine: { ...record.narratorVoicesByEngine } } : {}),
       ...(record.narratorVoiceId === undefined ? {} : { narratorVoiceId: record.narratorVoiceId }),
       ...(record.preferredMode === undefined ? {} : { preferredMode: record.preferredMode }),
       entities,

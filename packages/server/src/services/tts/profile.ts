@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { SpeechCapabilities } from 'dsh-xiaomi-tts/host-api'
-import type { TtsEngineTier, TtsInstructionKind, TtsSourceProfile } from '@dsh-novel/shared/wire.js'
+import type { TtsSourceProfile } from '@dsh-novel/shared/wire.js'
 import type { HttpTtsEngine } from '../types.js'
 import { ruleCarriesSpeechRate, ruleCarriesSpeechVoice } from './tts-request.js'
 import { countVoicesForLanguage } from './voice-presets.js'
@@ -8,21 +7,26 @@ import { countVoicesForLanguage } from './voice-presets.js'
 /**
  * 能力分档：**闸门**。T0 只走单声整段；T1 才允许角色块切分与多音色；T2 才允许逐片语气指令。
  *
- * 唯一判据主人：所有输入都是**可读能力位**（宿主 capabilities / 订阅投影 / 静态常量），纯函数、不碰网络。
- * 三个最贵的红线：
- * ① `browser:local` **固定 T0**——系统语音再多也不能进 AudioContext 预排（无音频字节、段内切 voiceURI 会吞事件）；
- * ② VoiceDesign 无稳定音色 id（`voices: []`）→ T0，只进整章导出，不进逐片；
- * ③ 外部适配器（`external:*`）有 `instructions[]` 枚举时必须记 `enum` 并带 id 清单——传枚举外自由文本会 400；
- *    外部接管禁发 `voiceRate`，故 `hasServerRate` 恒 false（能力位为真也不许报）。
+ * 唯一判据主人：所有输入都是**可读能力位**（各适配器的归一能力位 / 订阅投影 / 静态常量），纯函数、不碰网络。
+ * 能力边界：
+ * - `browser:local` **固定 T0**——系统语音再多也不能进 AudioContext 预排（无音频字节、段内切 voiceURI 会吞事件）；
+ * - VoiceDesign 无稳定音色 id（`voices: []`）→ T0，只进整章导出，不进逐片。
  *
  * `profileFingerprint` 进章计划缓存键：能力位变 → 指纹变，旧计划自然失效。
  */
 
 export type ProfileInput =
+  | {
+      kind: 'service'
+      voiceCount: number
+      instructions?: boolean | readonly string[]
+      hasVoiceDesign?: boolean
+      hasAudioTags?: boolean
+      hasServerRate?: boolean
+    }
   | { kind: 'builtin'; voiceCount?: number; targetLang?: 'zh' | 'en' }
   | { kind: 'browser'; voices?: readonly { id: string; name?: string }[]; targetLang?: 'zh' | 'en' }
   | { kind: 'http'; engine: Pick<HttpTtsEngine, 'url' | 'voices'>; targetLang?: 'zh' | 'en' }
-  | { kind: 'cordis'; capabilities: SpeechCapabilities; effectiveProviderId: string; targetLang?: 'zh' | 'en' }
 
 /** 指纹之外的画像体（`profileOf` 先算这半边，再把指纹盖上）。 */
 type ProfileBody = Omit<TtsSourceProfile, 'profileFingerprint'>
@@ -53,6 +57,19 @@ export function profileFingerprintOf(p: ProfileBody): string {
 
 function baseOf(input: ProfileInput): ProfileBody {
   switch (input.kind) {
+    case 'service': {
+      const ids = typeof input.instructions === 'object' ? input.instructions : undefined
+      const instructionKind = ids?.length ? 'enum' : input.instructions === true ? 'free' : 'none'
+      return {
+        tier: input.voiceCount < 2 ? 'T0' : instructionKind === 'none' ? 'T1' : 'T2',
+        voiceCountSameLang: input.voiceCount,
+        instructionKind,
+        ...(ids?.length ? { instructionEnumIds: [...ids] } : {}),
+        hasAudioTags: input.hasAudioTags ?? false,
+        hasServerRate: input.hasServerRate ?? false,
+        hasVoiceDesign: input.hasVoiceDesign ?? false,
+      }
+    }
     case 'builtin':
       // 内置百度：一个缺省音色、模板不消费音色/语速以外的能力位；不改它的合成规则。
       return {
@@ -86,52 +103,6 @@ function baseOf(input: ProfileInput): ProfileBody {
         hasVoiceDesign: false,
       }
     }
-    case 'cordis':
-      return cordisBaseOf(input)
-  }
-}
-
-/** cordis 支：有效供应商所选模型的能力位。找不到供应商/模型按 T0 兜底——缺读不是能力。 */
-function cordisBaseOf(input: Extract<ProfileInput, { kind: 'cordis' }>): ProfileBody {
-  const { capabilities, effectiveProviderId } = input
-  const provider = capabilities.providers.find((p) => p.id === effectiveProviderId)
-  const model = provider?.models.find((m) => m.id === provider.selectedModel)
-  const voiceCountSameLang = countVoicesForLanguage(model?.voices ?? [], langOf(input))
-  const external = effectiveProviderId.startsWith('external:')
-  // 外部适配器的模型清单不在 providers[] 里，读 capabilities.engine：优先当前选中模型，其次本供应商所选模型，
-  // 都没有时按首个声明模型——枚举位宁可按声明读，不许漏成自由文本。
-  const engineModels = capabilities.engine?.models ?? []
-  const extModel = external
-    ? (engineModels.find((m) => m.id === (capabilities.engine?.selection?.model ?? model?.id)) ?? engineModels[0])
-    : undefined
-  let instructionKind: TtsInstructionKind = 'none'
-  let instructionEnumIds: string[] | undefined
-  if (external) {
-    const ids = extModel?.instructions?.map((x) => x.id)
-    if (ids !== undefined && ids.length > 0) {
-      instructionKind = 'enum'
-      instructionEnumIds = ids
-    } else if (model?.speechInstruction === true || extModel?.speechInstruction === true) {
-      instructionKind = 'free'
-    }
-  } else if (model?.speechInstruction === true) {
-    instructionKind = 'free'
-  }
-  const hasVoiceDesign = model?.voiceDesign === true
-  const supportsPerRequestVoice = voiceCountSameLang >= 2 && !(hasVoiceDesign && voiceCountSameLang === 0)
-  let tier: TtsEngineTier = 'T0'
-  if (!(hasVoiceDesign && voiceCountSameLang === 0) && supportsPerRequestVoice) {
-    tier = instructionKind === 'none' ? 'T1' : 'T2'
-  }
-  return {
-    tier,
-    voiceCountSameLang,
-    instructionKind,
-    ...(instructionEnumIds === undefined ? {} : { instructionEnumIds }),
-    hasAudioTags: model?.audioTags === true,
-    // 外部接管一律不发 voiceRate（宿主契约 `external-option-unsupported`，发了整条 400）
-    hasServerRate: !external && model?.voiceRate === true,
-    hasVoiceDesign,
   }
 }
 

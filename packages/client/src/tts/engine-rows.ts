@@ -1,9 +1,32 @@
-import { BROWSER_TTS_ENGINE_ID, CORDIS_TTS_ENGINE_ID, TTS_RESERVED_ID_PREFIX } from '@dsh-novel/shared/wire.js'
+import {
+  BROWSER_TTS_ENGINE_ID,
+  CORDIS_TTS_ENGINE_ID,
+  HOST_TTS_SERVICE_ID,
+  TTS_RESERVED_ID_PREFIX,
+} from '@dsh-novel/shared/wire.js'
 import type { HostSpeechHealth, TtsEnginePublic, TtsEngineTier, TtsSourceInfo } from '@dsh-novel/shared/wire.js'
 import type { Translate } from '../copy/index.js'
 
-/** 合成行的 id：只用于列表键与测试锚，不落到任何写路由。「未安装」与「未就绪」共用这一行。 */
-export const CORDIS_UNAVAILABLE_ID = 'cordis:unavailable'
+/** 已适配的语音插件：包名、小说侧适配上限、管理面分组与显示名。**这张表是品牌事实的唯一住处**；
+ *  当前档位不读 `max`，只读 sources 的 profile（README「按源真实能力位判定，不按品牌硬编码」）。 */
+export const speechPackages = [
+  {
+    id: HOST_TTS_SERVICE_ID,
+    name: '@deepseek-ai/dsh-text-to-speech',
+    max: 'T1',
+    group: 'host',
+    label: 'tts.engine.host',
+  },
+  { id: CORDIS_TTS_ENGINE_ID, name: 'dsh-xiaomi-tts', max: 'T2', group: 'plugins', label: 'tts.engine.cordis' },
+] as const
+export type SpeechPackage = (typeof speechPackages)[number]
+export const groups = ['basic', 'host', 'plugins', 'http'] as const
+/** 按 id 认已适配的包：列表分组、补行与显示名同读这一张表。 */
+const packageOf = new Map<string, SpeechPackage>(speechPackages.map((pkg) => [pkg.id, pkg]))
+export function groupOf(row: EngineRow): (typeof groups)[number] {
+  if (row.kind === 'http') return 'http'
+  return packageOf.get(row.id)?.group ?? 'basic'
+}
 
 /** 列表行 = 源清单的一行 + （仅 http）注册表投影。`engine` 缺席的内置/浏览器/cordis 行不可写。
  *  `available` 是**客户端**的呈现位：清单只列此刻可用的源，所以清单行一律 true；false 的两种来路
@@ -12,6 +35,7 @@ export interface EngineRow {
   id: string
   kind: TtsSourceInfo['kind']
   available: boolean
+  pkg?: SpeechPackage
   tier?: TtsEngineTier
   name?: string
   engine?: TtsEnginePublic
@@ -33,6 +57,7 @@ export function rowsOf(
   sources: readonly TtsSourceInfo[],
   engines: readonly TtsEnginePublic[],
   hostSpeech: HostSpeechHealth,
+  sourceHealth?: Readonly<Record<string, HostSpeechHealth>>,
 ): EngineRow[] {
   const byId = new Map(engines.map((engine) => [engine.id, engine] as const))
   const rows = sources.map((source): EngineRow => {
@@ -53,8 +78,19 @@ export function rowsOf(
     // 清单漏报但注册表确有的订阅：按**不可用**行补在尾部——但「此刻可用」只有源清单能断言。
     rows.push({ id: engine.id, kind: 'http', available: false, engine })
   }
-  if (!rows.some((row) => row.kind === 'cordis')) {
-    rows.push({ id: CORDIS_UNAVAILABLE_ID, kind: 'cordis', available: false, host: hostSpeech })
+  for (const pkg of speechPackages) {
+    // 每行自己的健康读数：`hostSpeech` 只是 cordis 源那一格的历史入口，其余自有源走 `sourceHealth`。
+    const health = sourceHealth?.[pkg.id] ?? (pkg.id === CORDIS_TTS_ENGINE_ID ? hostSpeech : undefined)
+    const row = rows.find((r) => r.id === pkg.id)
+    if (row) row.pkg = pkg
+    else
+      rows.push({
+        id: pkg.id,
+        pkg,
+        available: false,
+        kind: pkg.id === CORDIS_TTS_ENGINE_ID ? ('cordis' as const) : ('service' as const),
+        ...(health === undefined ? {} : { host: health }),
+      })
   }
   return rows
 }
@@ -62,6 +98,10 @@ export function rowsOf(
 /** 源显示名的唯一判据：插件自有源按 kind 取词，订阅源的名字是订阅数据本身；管理面与下拉共读。 */
 export function sourceLabel(t: Translate, source: { kind: TtsSourceInfo['kind']; id: string; name?: string }): string {
   switch (source.kind) {
+    case 'service': {
+      const pkg = packageOf.get(source.id)
+      return pkg ? t(pkg.label) : (source.name ?? source.id)
+    }
     case 'builtin':
       return t('tts.engine.builtin')
     case 'browser':
@@ -73,9 +113,10 @@ export function sourceLabel(t: Translate, source: { kind: TtsSourceInfo['kind'];
   }
 }
 
-/** 引擎 id 的 kind 判据：给「清单还没到 / 现值已不在清单」这一档认身份用。三支自有源的身份字面量
+/** 引擎 id 的 kind 判据：给「清单还没到 / 现值已不在清单」这一档认身份用。四支自有源（内置 / 浏览器 / 宿主服务 / cordis 插件）的身份字面量
  *  都住 `shared/wire.ts`；内置按**保留前缀**判而不是按缺省 id 那一枚。 */
 export function engineKindOf(id: string): TtsSourceInfo['kind'] {
+  if (id === HOST_TTS_SERVICE_ID) return 'service'
   if (id.startsWith(TTS_RESERVED_ID_PREFIX)) return 'builtin'
   if (id === BROWSER_TTS_ENGINE_ID) return 'browser'
   if (id === CORDIS_TTS_ENGINE_ID) return 'cordis'
@@ -109,19 +150,27 @@ export function authLabelOf(t: Translate, engine: TtsEnginePublic | undefined): 
 
 export function descOf(t: Translate, row: EngineRow): string {
   switch (row.kind) {
+    case 'service':
+      // 未就绪时把宿主给的原因带上（那格数据不译）：只写「未就绪」等于让用户自己猜要配什么。
+      if (row.host?.state === 'not-ready') {
+        return row.host.reason === undefined
+          ? t('tts.engines.desc.serviceNotReady')
+          : t('tts.engines.desc.serviceNotReadyReason', { reason: row.host.reason })
+      }
+      return row.pkg?.name ?? row.id
     case 'builtin':
       return t('tts.engines.desc.builtin')
     case 'browser':
       return t('tts.engines.desc.browser')
     case 'cordis':
       // 三分：在场可用 / 未安装 / 装了但没配好（后者带服务方的原因码，那格数据不译）
-      if (row.available) return t('tts.engines.desc.cordis')
+      if (row.available) return ''
       if (row.host?.state === 'not-ready') {
         return row.host.reason === undefined
           ? t('tts.engines.desc.cordisNotReady')
           : t('tts.engines.desc.cordisNotReadyReason', { reason: row.host.reason })
       }
-      return t('tts.engines.desc.cordisAbsent')
+      return ''
     case 'http':
       return t('tts.engines.desc.http', { id: row.id, auth: authLabelOf(t, row.engine) })
   }

@@ -6,6 +6,7 @@ import type {
   ShelfEntry,
   SynthesisReceipt,
   TtsChapterPlan,
+  TtsBookCastView,
 } from '@dsh-novel/shared/wire.js'
 import { apiGet, apiSend } from '../app/api.js'
 import { patchPanelShelfListen, patchPanelShelfProgress } from '../shelf/panel-shelf.js'
@@ -17,7 +18,7 @@ import { BytesOutput } from './bytes-output.js'
 import type { AudioFace } from './bytes-output.js'
 import { DirectOutput } from './direct-output.js'
 import type { DirectSpeechFace } from './direct-output.js'
-import { ListenSession } from './listen-session.js'
+import { ListenSession, voiceTableOf } from './listen-session.js'
 import { createListenBranches } from './playback-branches.js'
 import { knownTierOf } from './cast-tier.js'
 import { readerPresence } from './reader-presence.js'
@@ -245,6 +246,11 @@ const prodListenPlatform: ListenPlatform = {
     const list = await apiGet<ShelfEntry[]>(ROUTES.shelf.path)
     return list.find((b) => b.bookKey === bookKey) ?? null
   },
+  narratorOf: async (bookKey, engineId) => {
+    if (engineId.startsWith(TTS_RESERVED_ID_PREFIX) || voiceTableOf(engineId) === 'platform') return undefined
+    const view = await apiGet<TtsBookCastView>(queries.ttsCast({ bookKey, engineId, lite: true }))
+    return view.narratorScoped ? view.narratorVoiceId : undefined
+  },
   /** 听书细节的写口：落盘成功后把面板投影同步到这一份（与 `saveProgress` 同一条理由）。 */
   saveListen: async (bookKey, listen) => {
     await apiSend(paramOps.shelfPut.at(bookKey), bodies.shelfListen(listen))
@@ -332,8 +338,8 @@ export function skipChapter(delta: 1 | -1): Promise<void> {
 }
 
 /** 用户纠错 / 换模式后重取本章计划（不换章不换位）；容器在演员表写成功后调用。 */
-export function refreshListenPlan(): Promise<void> {
-  return session.refreshPlan()
+export function refreshListenPlan(opts?: { restartOnNull?: boolean }): Promise<void> {
+  return session.refreshPlan(opts)
 }
 
 export function setListenRate(rate: number): void {
@@ -344,8 +350,8 @@ export function setListenVolume(volume: number): void {
   session.setListenVolume(volume)
 }
 
-export function setListenVoice(voice: string | null): void {
-  session.setListenVoice(voice)
+export function setListenVoice(voice: string | null, opts?: { deferPlanRefresh?: boolean }): boolean {
+  return session.setListenVoice(voice, opts)
 }
 
 export function setListenEngine(engineId: string): Promise<void> {

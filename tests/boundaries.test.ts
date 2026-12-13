@@ -197,3 +197,23 @@ describe('仓内值环与动态 import 白名单（ESLint 表达不了的两条�
     expect(new Set(dynamic.keys()), '新的动态 import 必须先登记（门看不见它的方向）').toEqual(DYNAMIC_IMPORTS_OK)
   })
 })
+
+it('语音插件契约只允许适配器借用类型', () => {
+  const owners = new Map([
+    ['dsh-xiaomi-tts', 'tts-cordis.ts'],
+    ['@deepseek-ai/dsh-text-to-speech', 'speech-services.ts'],
+  ])
+  const leaks: string[] = []
+  for (const [file, code] of REAL) {
+    if (![...owners.keys()].some((name) => code.includes(name))) continue
+    for (const { spec, typeOnly } of staticImportsOf(code)) {
+      for (const [name, owner] of owners)
+        if (
+          (spec === name || spec.startsWith(name + '/')) &&
+          (!typeOnly || file !== 'packages/server/src/services/tts/' + owner)
+        )
+          leaks.push(file + ' → ' + spec)
+    }
+  }
+  expect(leaks).toEqual([])
+})

@@ -8,7 +8,8 @@ import type { Translate } from '../copy/index.js'
 import { Dialog } from '../ui/dialog.js'
 import { EngineEditDialog } from './EngineEditDialog.js'
 import { useEngineImportExport } from './EngineImportExport.js'
-import { descOf, labelOf, rowsOf, statusLabelOf } from './engine-rows.js'
+import { descOf, labelOf, rowsOf, groupOf, groups } from './engine-rows.js'
+import { useSpeechPlugins } from './SpeechPlugins.js'
 import type { ListState } from './engine-rows.js'
 
 /**
@@ -17,7 +18,7 @@ import type { ListState } from './engine-rows.js'
  * 状态编排与列表呈现。
  *
  * 四条口径：
- * ① **列表按源清单为骨架、订阅投影按 id 补细节**：`sources()` 是「此刻有什么源」的权威，
+ * ① **列表按源清单为骨架、订阅投影按 id 补细节**：`GET /tts/sources`（`TtsService.sourcesView`）是「此刻有什么源」的权威，
  *   `ttsEngines` 只是 http 源的订阅数据投影。插件自有源（builtin / browser / cordis）不
  *   挂编辑/删除——即便注册表里有一条同 id 的脏记录，内置身份优先，那行是死重量，不在这里
  *   变成可写入口。
@@ -29,9 +30,7 @@ import type { ListState } from './engine-rows.js'
  * ④ **只读部署**：本页所属的部署只读时，订阅写口（编辑 / 删除 / 导入）一律禁用；清单与导出
  *   是读面，照常可用。订阅是插件数据，写它仍属这台部署的写口，不在这里开口子。
  *
- * cordis 源只在宿主服务在场**且就绪**时进清单；不在时这里合成一条灰显行，文案按健康读数分叉
- * （未安装 / 未就绪＋服务方给的原因码），让「装插件才出现」与「装了还没配好」各有一格可见的说法，
- * 而不是整行消失。
+ * 适配目录只在管理面补行。实际档位和可用源计数均来自源清单。
  */
 
 /** 通知行的存活时长：回执挂在列表上方，一条「已删除」不该陪到下一次操作。 */
@@ -64,7 +63,10 @@ export function EngineManager({ writable, showTitle = true }: { writable: boolea
     ]).then(
       ([sourceList, engineList]) => {
         if (!alive) return
-        setState({ rows: rowsOf(sourceList.sources, engineList, sourceList.hostSpeech), engines: engineList })
+        setState({
+          rows: rowsOf(sourceList.sources, engineList, sourceList.hostSpeech, sourceList.sourceHealth),
+          engines: engineList,
+        })
       },
       (error: unknown) => {
         if (!alive) return
@@ -91,8 +93,10 @@ export function EngineManager({ writable, showTitle = true }: { writable: boolea
     setReloadToken((value) => value + 1)
   }
 
+  const plugins = useSpeechPlugins(reloadToken, writable, refresh)
   /** 用户主动重试读面：旧通知已经没有意义，先撤掉再重读。 */
   const retry = (): void => {
+    plugins.clearError()
     setNotice(null)
     refresh()
   }
@@ -159,7 +163,9 @@ export function EngineManager({ writable, showTitle = true }: { writable: boolea
           </span>
         )}
         <span className="novel-grow" />
-        {importExport.controls}
+        <button type="button" className="novel-btn sm" onClick={retry}>
+          {t('tts.engines.refresh')}
+        </button>
       </div>
 
       {state !== null ? null : failure === null ? (
@@ -174,76 +180,103 @@ export function EngineManager({ writable, showTitle = true }: { writable: boolea
         <>
           {/* 刷新失败：旧清单还在，错误以横幅共存（口径③）。 */}
           {loadFailure}
-          <div className="novel-tts-engines-list">
-            {rows.map((row) => {
-              const engine = row.engine
-              return (
-                <div
-                  key={row.id}
-                  className={row.available ? 'novel-tts-engine' : 'novel-tts-engine dim'}
-                  data-novel-tts-engine={row.id}
-                  data-novel-tts-engine-kind={row.kind}
-                  data-state={row.available ? 'available' : 'unavailable'}
-                >
-                  <div className="novel-tts-engine-info">
-                    <div className="novel-tts-engine-name">{labelOf(t, row)}</div>
-                    <div className="novel-tts-engine-desc">{descOf(t, row)}</div>
-                  </div>
-                  {row.available &&
-                    row.tier !== undefined &&
-                    (() => {
-                      const tierLabel = t(`tts.engines.tier.${row.tier}` as Parameters<Translate>[0])
-                      return (
-                        <span
-                          className={`novel-tts-engine-tier tier-${row.tier}`}
-                          title={t('tts.engines.tierTitle', { tier: tierLabel })}
-                        >
-                          {tierLabel}
-                        </span>
-                      )
-                    })()}
-                  <span className={row.available ? 'novel-tts-engine-badge ok' : 'novel-tts-engine-badge'}>
-                    {statusLabelOf(t, row)}
-                  </span>
-                  {engine === undefined ? null : (
-                    <span className="novel-tts-engine-acts">
-                      <button
-                        type="button"
-                        className="novel-btn sm"
-                        disabled={!writable}
-                        onClick={() => {
-                          setActionError(null)
-                          setNotice(null)
-                          setEditing(engine)
-                        }}
-                      >
-                        {t('tts.engines.edit')}
-                      </button>
-                      <button
-                        type="button"
-                        className="novel-btn sm danger"
-                        disabled={!writable}
-                        onClick={(event) => {
-                          setDeleteError(null)
-                          setPendingDelete({
-                            id: row.id,
-                            name: labelOf(t, row),
-                            opener: event.currentTarget,
-                          })
-                        }}
-                      >
-                        {t('tts.engines.delete')}
-                      </button>
-                    </span>
-                  )}
+          {groups.map((group) => {
+            const list = rows.filter((row) => groupOf(row) === group)
+            const title = t(`tts.engines.${group}`)
+            return (
+              <section key={group} aria-label={title} className="novel-tts-engines-list">
+                <div className="novel-tts-engines-head">
+                  <strong>{title}</strong>
+                  <span className="novel-grow" />
+                  {group === 'http' && importExport.controls}
                 </div>
-              )
-            })}
-          </div>
+                {group === 'http' && importExport.panels}
+                {group === 'http' && !list.length && <p className="novel-tts-note">{t('tts.engines.empty')}</p>}
+                {group === 'plugins' && plugins.feedback}
+                {list.map((row) => {
+                  const plugin = plugins.display(row)
+                  const engine = row.engine
+                  return (
+                    <div
+                      key={row.id}
+                      className={row.available ? 'novel-tts-engine' : 'novel-tts-engine dim'}
+                      data-novel-tts-engine={row.id}
+                      data-novel-tts-engine-kind={row.kind}
+                      data-state={row.available ? 'available' : 'unavailable'}
+                    >
+                      <div className="novel-tts-engine-info">
+                        <div className="novel-tts-engine-name">
+                          {labelOf(t, row)}
+                          {plugin.version ? t('tts.engines.version', { version: plugin.version }) : null}
+                        </div>
+                        <div className="novel-tts-engine-desc">
+                          {descOf(t, row)}
+                          {row.pkg && (
+                            <div>
+                              {t('tts.engines.max', {
+                                tier: t(`tts.engines.tier.${row.pkg.max}` as Parameters<Translate>[0]),
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      {row.available &&
+                        row.tier !== undefined &&
+                        (() => {
+                          const tierLabel = t(`tts.engines.tier.${row.tier}` as Parameters<Translate>[0])
+                          return (
+                            <span
+                              className={`novel-tts-engine-tier tier-${row.tier}`}
+                              title={t('tts.engines.tierTitle', { tier: tierLabel })}
+                            >
+                              {t('tts.engines.current', { tier: tierLabel })}
+                            </span>
+                          )
+                        })()}
+                      <span className={row.available ? 'novel-tts-engine-badge ok' : 'novel-tts-engine-badge'}>
+                        {plugin.status}
+                      </span>
+                      {engine === undefined ? (
+                        plugin.actions
+                      ) : (
+                        <span className="novel-tts-engine-acts">
+                          <button
+                            type="button"
+                            className="novel-btn sm"
+                            disabled={!writable}
+                            onClick={() => {
+                              setActionError(null)
+                              setNotice(null)
+                              setEditing(engine)
+                            }}
+                          >
+                            {t('tts.engines.edit')}
+                          </button>
+                          <button
+                            type="button"
+                            className="novel-btn sm danger"
+                            disabled={!writable}
+                            onClick={(event) => {
+                              setDeleteError(null)
+                              setPendingDelete({
+                                id: row.id,
+                                name: labelOf(t, row),
+                                opener: event.currentTarget,
+                              })
+                            }}
+                          >
+                            {t('tts.engines.delete')}
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  )
+                })}
+              </section>
+            )
+          })}
         </>
       )}
-
-      {importExport.panels}
 
       {actionError === null ? null : (
         <p className="novel-err novel-note-sm" role="alert">

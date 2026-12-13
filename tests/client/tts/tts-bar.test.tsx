@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { createElement } from 'react'
+import type { MoyuListenDraft } from '../../../packages/client/src/moyu/views/MoyuListenMenu.js'
+import { useMoyuListenReadout } from '../../../packages/client/src/moyu/views/use-moyu-listen-readout.js'
 import { shelfEntry } from '../../support/shelf-fixture.js'
 import { ROUTES, TTS_RATE } from '@dsh-novel/shared/wire.js'
 import type {
@@ -22,7 +25,8 @@ import {
   startListening,
   ttsPlayer,
 } from '../../../packages/client/src/tts/player.js'
-import { RATE_STEPS, useDirectVoices } from '../../../packages/client/src/tts/TtsSettings.js'
+import { RATE_STEPS, TtsSettingsRows, useDirectVoices } from '../../../packages/client/src/tts/TtsSettings.js'
+import { listenFaceOf } from '../../../packages/client/src/tts/listen-readout.js'
 import { readingProbeNow, setReadingProbe } from '../../../packages/client/src/reader/reading-probe.js'
 import { readingPositionAt } from '../../../packages/client/src/reader/reader-geometry.js'
 import { ReaderView } from '../../../packages/client/src/reader/views/ReaderView.js'
@@ -441,6 +445,391 @@ describe('设置面板', () => {
     const voice = await screen.findByLabelText('音色')
     fireEvent.change(voice, { target: { value: 'v1' } })
     expect(ttsPlayer.get().voice).toBe('v1')
+  })
+
+  it('T1/T2 分片模式切换回默认音色：先落盘 PUT /tts/cast，完成后才发 GET /tts/plan', async () => {
+    singleChapter()
+    const engineId = 'http:multi'
+    ttsSources = [
+      {
+        id: engineId,
+        name: '多声引擎',
+        kind: 'http',
+        voices: [{ id: 'v1', name: '女声一' }],
+        profile: {
+          tier: 'T1',
+          voiceCountSameLang: 2,
+          instructionKind: 'none',
+          hasAudioTags: false,
+          hasServerRate: false,
+          hasVoiceDesign: false,
+          profileFingerprint: 'fp-t1',
+        },
+      },
+    ]
+    let narratorOnServer: string | null = 'v1'
+    let planFetches = 0
+    const order: string[] = []
+    let releaseCastPut: () => void = () => undefined
+    const castPutGate = new Promise<void>((resolve) => {
+      releaseCastPut = resolve
+    })
+    const castView = () => ({
+      identity: { key: 'id-k1', title: '书一', author: '作者', schemaVersion: 1 },
+      storageKey: 'id-k1',
+      graphRevision: 1,
+      mode: 'multi' as const,
+      narratorScoped: true as const,
+      narratorVoiceId: narratorOnServer,
+      entities: [],
+      constraints: [],
+      chaptersRecorded: 1,
+      titleRewriteSuggestions: [],
+    })
+    const baseGet = readerRouteGet({
+      chapters: () => chapterNames.map((name) => chapter(name)),
+      chapter: () => ({ kind: 'text', text: textOf(0) }),
+      shelf: () => [
+        shelfEntry({
+          listen: {
+            chapterIndex: 0,
+            paragraphIndex: 0,
+            engineId,
+            voice: 'v1',
+            rate: 1,
+            volume: 0.8,
+          },
+        }),
+      ],
+      strict: true,
+    })
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path.startsWith(ROUTES.ttsCastGet.path)) return castView()
+      if (path.startsWith(ROUTES.ttsPlan.path)) {
+        planFetches += 1
+        order.push(`plan:${narratorOnServer ?? 'null'}`)
+        return {
+          planKey: `plan-${planFetches}`,
+          planVersion: 1,
+          bookKey: 'k1',
+          identityKey: 'id-k1',
+          chapterIndex: 0,
+          effectiveTier: 'T1',
+          mode: 'multi',
+          profileFingerprint: 'fp-t1',
+          fragments: [
+            {
+              id: 'ch0:p0:f0',
+              paragraphIndex: 0,
+              fragmentIndex: 0,
+              charStart: 0,
+              charEnd: 3,
+              text: '第一段。',
+              kind: 'narration',
+              speakerId: '__narrator__',
+              speakerName: '旁白',
+              ...(narratorOnServer === null ? {} : { voiceId: narratorOnServer }),
+              emotionTag: 'neutral',
+              pauseBeforeMs: 0,
+              pauseAfterMs: 150,
+              confidence: 1,
+            },
+          ],
+          castSummary: [],
+          generatedAt: 1,
+        }
+      }
+      return baseGet(path)
+    })
+    vi.mocked(apiSend).mockImplementation(async (target: RouteTarget<WriteMethod>, body?: unknown) => {
+      if (target.path === ROUTES.ttsCastPut.path) {
+        order.push('put-start')
+        await castPutGate
+        const payload = body as { narratorVoiceId?: string }
+        if (payload.narratorVoiceId !== undefined) {
+          narratorOnServer = payload.narratorVoiceId === '' ? null : payload.narratorVoiceId
+        }
+        order.push('put-done')
+        return castView()
+      }
+      if (target.path === ROUTES.ttsSynthesize.path) return { key: 'k-frag', playbackRate: 1 }
+      if (target.path.startsWith('shelf/')) return {}
+      throw new Error(`unexpected ${target.method} ${target.path}`)
+    })
+
+    const deps = readerDeps()
+    const { container } = renderReader(deps)
+    await waitFor(() => expect(container.querySelector('[data-chapter="0"]')).not.toBeNull())
+    await startListening({
+      sourceId: 's1',
+      bookKey: 'k1',
+      title: '书一',
+      chapterIndex: 0,
+      paragraphIndex: 0,
+      engineId,
+    })
+    await waitFor(() => expect(planFetches).toBe(1))
+    expect(ttsPlayer.get().voice).toBe('v1')
+
+    fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
+    const voice = await screen.findByLabelText<HTMLSelectElement>('音色')
+    fireEvent.change(voice, { target: { value: '' } })
+
+    expect(ttsPlayer.get().voice).toBeNull()
+    expect(order).toEqual(['plan:v1', 'put-start'])
+    expect(planFetches).toBe(1)
+
+    releaseCastPut()
+    await waitFor(() => expect(planFetches).toBe(2))
+    expect(order).toEqual(['plan:v1', 'put-start', 'put-done', 'plan:null'])
+  })
+
+  it('T1/T2 切换旁白 PUT /tts/cast 失败时回滚 ttsPlayer.voice，且不拿失败态重拉 /tts/plan', async () => {
+    singleChapter()
+    const engineId = 'http:multi'
+    ttsSources = [
+      {
+        id: engineId,
+        name: '多声引擎',
+        kind: 'http',
+        voices: [
+          { id: 'v1', name: '女声一' },
+          { id: 'v2', name: '男声二' },
+        ],
+        profile: {
+          tier: 'T1',
+          voiceCountSameLang: 2,
+          instructionKind: 'none',
+          hasAudioTags: false,
+          hasServerRate: false,
+          hasVoiceDesign: false,
+          profileFingerprint: 'fp-t1',
+        },
+      },
+    ]
+    const planUrls: string[] = []
+    const baseGet = readerRouteGet({
+      chapters: () => chapterNames.map((name) => chapter(name)),
+      chapter: () => ({ kind: 'text', text: textOf(0) }),
+      ttsSources: () => ({ sources: ttsSources, hostSpeech: { state: 'absent' } }),
+      shelf: () => [
+        shelfEntry({
+          listen: {
+            chapterIndex: 0,
+            paragraphIndex: 0,
+            engineId,
+            voice: 'v1',
+            rate: 1,
+            volume: 0.8,
+          },
+        }),
+      ],
+      strict: true,
+    })
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path.startsWith(ROUTES.ttsCastGet.path)) {
+        return {
+          identity: { key: 'id-k1', title: '书一', author: '作者', schemaVersion: 1 },
+          storageKey: 'id-k1',
+          graphRevision: 1,
+          mode: 'multi' as const,
+          narratorScoped: true as const,
+          narratorVoiceId: 'v1',
+          entities: [],
+          constraints: [],
+          chaptersRecorded: 1,
+          titleRewriteSuggestions: [],
+        }
+      }
+      if (path.startsWith(ROUTES.ttsPlan.path)) {
+        planUrls.push(path)
+        return {
+          planKey: `plan-${planUrls.length}`,
+          planVersion: 1,
+          bookKey: 'k1',
+          identityKey: 'id-k1',
+          chapterIndex: 0,
+          effectiveTier: 'T1',
+          mode: 'multi',
+          profileFingerprint: 'fp-t1',
+          fragments: [
+            {
+              id: 'ch0:p0:f0',
+              paragraphIndex: 0,
+              fragmentIndex: 0,
+              charStart: 0,
+              charEnd: 3,
+              text: '第一段。',
+              kind: 'narration',
+              speakerId: '__narrator__',
+              speakerName: '旁白',
+              voiceId: 'v1',
+              emotionTag: 'neutral',
+              pauseBeforeMs: 0,
+              pauseAfterMs: 150,
+              confidence: 1,
+            },
+          ],
+          castSummary: [],
+          generatedAt: 1,
+        }
+      }
+      return baseGet(path)
+    })
+    vi.mocked(apiSend).mockImplementation(async (target: RouteTarget<WriteMethod>) => {
+      if (target.path === ROUTES.ttsCastPut.path) throw new Error('朗读源未就绪')
+      if (target.path === ROUTES.ttsSynthesize.path) return { key: 'k-frag', playbackRate: 1 }
+      if (target.path.startsWith('shelf/')) return {}
+      throw new Error(`unexpected ${target.method} ${target.path}`)
+    })
+
+    const deps = readerDeps()
+    const { container } = renderReader(deps)
+    await waitFor(() => expect(container.querySelector('[data-chapter="0"]')).not.toBeNull())
+    await startListening({
+      sourceId: 's1',
+      bookKey: 'k1',
+      title: '书一',
+      chapterIndex: 0,
+      paragraphIndex: 0,
+      engineId,
+    })
+    await waitFor(() => expect(planUrls).toHaveLength(1))
+    expect(ttsPlayer.get().voice).toBe('v1')
+
+    fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
+    const voice = await screen.findByLabelText<HTMLSelectElement>('音色')
+    fireEvent.change(voice, { target: { value: 'v2' } })
+
+    expect(ttsPlayer.get().voice).toBe('v2')
+    await waitFor(() => expect(ttsPlayer.get().voice).toBe('v1'))
+    await waitFor(() => expect(planUrls).toHaveLength(2))
+    expect(
+      planUrls.some((url) => url.includes('v2')),
+      'PUT /tts/cast 失败后绝不能拿失败的 v2 拉 /tts/plan',
+    ).toBe(false)
+    expect(planUrls[1], '回滚后按原旁白 v1 重建章计划').toContain('v1')
+  })
+
+  it('待机绑定（摸鱼待机卡）：读入服务端旁白、选音色落盘 PUT /tts/cast、失败回滚，且切引擎不清成 null 遮蔽 narratorOf', async () => {
+    const sources: TtsSourceInfo[] = [
+      {
+        id: 'http:a',
+        name: '源甲',
+        kind: 'http',
+        voices: [
+          { id: 'va1', name: '甲一' },
+          { id: 'va2', name: '甲二' },
+        ],
+      },
+      {
+        id: 'http:b',
+        name: '源乙',
+        kind: 'http',
+        voices: [{ id: 'vb1', name: '乙一' }],
+      },
+    ]
+    const serverVoices = new Map<string, string | null>([
+      ['http:a', 'va1'],
+      ['http:b', 'vb1'],
+    ])
+    let failNextPut = false
+    const castPuts: Array<{ engine: string; narratorVoiceId?: string }> = []
+    vi.mocked(apiGet).mockImplementation(async (path: string) => {
+      if (path.startsWith(ROUTES.ttsCastGet.path)) {
+        const query = new URLSearchParams(path.split('?')[1] ?? '')
+        const engineId = query.get('engine') ?? 'http:a'
+        const voiceId = serverVoices.get(engineId) ?? null
+        return {
+          identity: { key: 'id-k1', title: '书一', author: '作者', schemaVersion: 1 },
+          storageKey: 'id-k1',
+          graphRevision: 1,
+          mode: 'single' as const,
+          narratorScoped: true as const,
+          narratorVoiceId: voiceId,
+          entities: [],
+          constraints: [],
+          chaptersRecorded: 1,
+          titleRewriteSuggestions: [],
+        }
+      }
+      throw new Error(`unexpected GET ${path}`)
+    })
+    vi.mocked(apiSend).mockImplementation(async (target: RouteTarget<WriteMethod>, body?: unknown) => {
+      if (target.path === ROUTES.ttsCastPut.path) {
+        if (failNextPut) throw new Error('503 service unavailable')
+        const payload = body as { engine: string; narratorVoiceId?: string }
+        castPuts.push(payload)
+        const next = payload.narratorVoiceId === '' ? null : (payload.narratorVoiceId ?? null)
+        serverVoices.set(payload.engine, next)
+        return {
+          identity: { key: 'id-k1', title: '书一', author: '作者', schemaVersion: 1 },
+          storageKey: 'id-k1',
+          graphRevision: 2,
+          mode: 'single' as const,
+          narratorScoped: true as const,
+          narratorVoiceId: next,
+          entities: [],
+          constraints: [],
+          chaptersRecorded: 1,
+          titleRewriteSuggestions: [],
+        }
+      }
+      throw new Error(`unexpected ${target.method} ${target.path}`)
+    })
+
+    const onListen = vi.fn()
+    function Harness() {
+      const [draft, setDraft] = useState<MoyuListenDraft>({})
+      const ttsState = ttsPlayer.get()
+      const readout = useMoyuListenReadout({
+        t: (key) => key,
+        listen: { showing: false, active: false, busy: false, chapterIndex: 0, paragraphIndex: 0 },
+        tts: ttsState,
+        listenFace: listenFaceOf(ttsState),
+        toc: [{ name: '第一章', url: 'u1' }],
+        currentChapter: 0,
+        listenDraft: draft,
+        setListenDraft: setDraft,
+        savedListen: { engineId: 'http:a', voice: null, rate: 1, volume: 0.8 },
+        listenTimer: { counting: false, label: '' },
+        listenSources: sources,
+        onListen,
+        setListenPanelOpen: () => undefined,
+      })
+      return createElement(
+        'div',
+        null,
+        createElement(TtsSettingsRows, {
+          sources,
+          surface: 'bar',
+          bookKey: 'k1',
+          binding: readout.idleSettingsBinding,
+        }),
+        createElement('button', { type: 'button', onClick: () => readout.startMoyuListen(false) }, 'idle-start'),
+      )
+    }
+
+    render(createElement(Harness))
+    const voiceSelect = await screen.findByLabelText<HTMLSelectElement>('音色')
+    await waitFor(() => expect(voiceSelect.value).toBe('va1'))
+
+    // 1. 待机下选新音色 → 落盘 PUT /tts/cast
+    fireEvent.change(voiceSelect, { target: { value: 'va2' } })
+    await waitFor(() => expect(castPuts).toContainEqual({ bookKey: 'k1', engine: 'http:a', narratorVoiceId: 'va2' }))
+    expect(voiceSelect.value).toBe('va2')
+
+    // 2. PUT /tts/cast 失败 → 回滚显示到 va2
+    failNextPut = true
+    fireEvent.change(voiceSelect, { target: { value: 'va1' } })
+    expect(voiceSelect.value).toBe('va1')
+    await waitFor(() => expect(voiceSelect.value).toBe('va2'))
+
+    // 3. 切换引擎到 http:b → 读取服务端保存的 vb1，且起播不传 voice: null（让 startSession 查 narratorOf）
+    fireEvent.change(screen.getByLabelText('引擎'), { target: { value: 'http:b' } })
+    await waitFor(() => expect(voiceSelect.value).toBe('vb1'))
+    fireEvent.click(screen.getByRole('button', { name: 'idle-start' }))
+    expect(onListen).toHaveBeenCalledWith({ engineId: 'http:b' })
   })
 
   it('直出模式音色行读 browserTtsVoices()', async () => {

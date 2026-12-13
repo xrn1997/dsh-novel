@@ -370,12 +370,13 @@ describe('依赖边界：宿主语音服务的类型只借不依赖', () => {
       '@deepseek-ai/dsh-client-ui-conversation',
       '@deepseek-ai/dsh-client-ui-input-trigger',
       '@deepseek-ai/dsh-client-ui-workspace',
+      '@deepseek-ai/dsh-text-to-speech',
     ]
     const dev = recordAt(pkg, 'devDependencies')
-    // 防再漏：宿主契约家族（dsh-api-* / dsh-client-ui-*）的每一枚 devDep 都必须在册——
+    // 防再漏：宿主契约家族（`@deepseek-ai/dsh-*`，不含工具定义包 `dsh-tools`）的每一枚 devDep 都必须在册——
     // 上面这张手工名单漏一枚，那枚的同号断言与值 import 扫描就整枚失明。
     const family = Object.keys(dev)
-      .filter((name) => /^@deepseek-ai\/dsh-(?:api|client)-/.test(name))
+      .filter((name) => name.startsWith('@deepseek-ai/dsh-') && name !== '@deepseek-ai/dsh-tools')
       .sort()
     expect([...hostTypePackages].sort(), '宿主契约家族新增 devDep 时要同步补进 hostTypePackages').toEqual(family)
     const dshTools = textAt(pkg, 'devDependencies', '@deepseek-ai/dsh-tools')

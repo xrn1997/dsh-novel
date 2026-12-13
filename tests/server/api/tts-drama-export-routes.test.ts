@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
-import type { NormalizedSpeechSynthesis } from '@dsh-novel/server/services/tts/tts.js'
+import type { NormalizedSpeechSynthesis } from '@dsh-novel/server/services/tts/cordis-engine.js'
 import { NARRATOR_ENTITY_ID } from '@dsh-novel/server/services/tts/planner/types.js'
 import { bodies, CORDIS_TTS_ENGINE_ID, NOVEL_API_PREFIX, queries, ROUTES } from '@dsh-novel/shared/wire.js'
 import type { JobEnvelope, TtsChapterPlan, TtsDramaExportView, TtsSourceProfile } from '@dsh-novel/shared/wire.js'
