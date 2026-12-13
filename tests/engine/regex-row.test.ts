@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { bindRegexRow } from '../../src/engine/regex-row.js'
-import { compileRulePlan } from '../../src/engine/compiler.js'
-import { evaluate } from '../../src/engine/evaluate.js'
+import { bindRegexRow } from '@dsh-novel/engine/regex-row.js'
+import { compileRulePlan } from '@dsh-novel/engine/compiler.js'
+import { evaluate } from '@dsh-novel/engine/evaluate.js'
 import { pick } from '../support/fixture.js'
 
 /**
@@ -23,8 +23,9 @@ describe('AllInOne 行绑定 $n', () => {
   })
 
   it('嵌在文本里也替换（URL 模板形态）', () => {
-    expect(bindRegexRow('https://a.heiyan.com/ajax/chapter/content/$1', row))
-      .toBe('https://a.heiyan.com/ajax/chapter/content/g1')
+    expect(bindRegexRow('https://a.heiyan.com/ajax/chapter/content/$1', row)).toBe(
+      'https://a.heiyan.com/ajax/chapter/content/g1',
+    )
   })
 
   it('越界组落空串（行短于引用组号）', () => {
@@ -45,26 +46,33 @@ describe('AllInOne 行绑定 $n', () => {
   // 只在 `##` **之前**的支文本上扫 `$\d`（替换尾里的 `$n` 归替换段），
   // 故替换尾里的 `$1` 仍是「替换段的捕获组引用」，不是行组引用。
   it('替换尾里的 $n 不是行组引用（只扫 `##` 之前的支文本）', () => {
-    const kinds = pick(compileRulePlan('class.a@text##pat##$1', 'rule', 'value').branches, 0).segments.map((s) => s.kind)
+    const kinds = pick(compileRulePlan('class.a@text##pat##$1', 'rule', 'value').branches, 0).segments.map(
+      (s) => s.kind,
+    )
     expect(kinds).not.toContain('regexRow')
   })
 
   it('js 区域豁免：脚本里的 $1 是正则反向引用，不是行组', () => {
-    const kinds = pick(compileRulePlan("js:result.replace(/(\\d+)/, '$1')", 'rule', 'value').branches, 0).segments.map((s) => s.kind)
+    const kinds = pick(compileRulePlan("js:result.replace(/(\\d+)/, '$1')", 'rule', 'value').branches, 0).segments.map(
+      (s) => s.kind,
+    )
     expect(kinds).not.toContain('regexRow')
   })
 
   it('行模板段：有行给绑定后的原文，没有行给原文', async () => {
     const row = ['整段匹配', 'g1', 'g2', 'g3']
-    expect(await evaluate('$2$3', { html: 'x', regexRow: row }, 'toc', 'value'))
-      .toEqual({ kind: 'value', text: 'g2g3' })
-    expect(await evaluate('$2$3', { html: 'x' }, 'toc', 'value'))
-      .toEqual({ kind: 'value', text: '$2$3' })
+    expect(await evaluate('$2$3', { html: 'x', regexRow: row }, 'toc', 'value')).toEqual({
+      kind: 'value',
+      text: 'g2g3',
+    })
+    expect(await evaluate('$2$3', { html: 'x' }, 'toc', 'value')).toEqual({ kind: 'value', text: '$2$3' })
   })
 
   it('行模板 + ## 尾：先绑行、再生效替换', async () => {
     const row = ['m', 'a1', 'a2']
-    expect(await evaluate('$1##a##A', { html: 'x', regexRow: row }, 'toc', 'value'))
-      .toEqual({ kind: 'value', text: 'A1' })
+    expect(await evaluate('$1##a##A', { html: 'x', regexRow: row }, 'toc', 'value')).toEqual({
+      kind: 'value',
+      text: 'A1',
+    })
   })
 })

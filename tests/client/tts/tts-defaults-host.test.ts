@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { must } from '../../support/fixture.js'
-import { createTtsDefaults } from '../../../src/client/tts/tts-defaults.js'
-import type { TtsDefaultsSource } from '../../../src/client/tts/tts-defaults.js'
+import { createTtsDefaults } from '../../../packages/client/src/tts/tts-defaults.js'
+import type { TtsDefaultsSource } from '../../../packages/client/src/tts/tts-defaults.js'
 import {
-  createLiveRefSource, createSettingsSnapshotSource, TTS_DEFAULT_KEYS,
-} from '../../../src/client/tts/tts-defaults-host.js'
+  createLiveRefSource,
+  createSettingsSnapshotSource,
+  TTS_DEFAULT_KEYS,
+} from '../../../packages/client/src/tts/tts-defaults-host.js'
 
 /** 假 live ref（宿主 volatile ref 窄镜像）：get / subscribe 两成员。 */
 function fakeRef(value: unknown) {
@@ -15,7 +17,9 @@ function fakeRef(value: unknown) {
       get: () => current,
       subscribe: (listener: () => void) => {
         listeners.add(listener)
-        return () => { listeners.delete(listener) }
+        return () => {
+          listeners.delete(listener)
+        }
       },
     },
     set(next: unknown): void {
@@ -45,7 +49,10 @@ describe('听书缺省宿主 adapter', () => {
       })
       expect(source).not.toBeNull()
       expect(readOf(source)).toEqual({
-        engineId: 'http:live', rate: 1.5, volume: 0.4, prefetchParagraphs: 6,
+        engineId: 'http:live',
+        rate: 1.5,
+        volume: 0.4,
+        prefetchParagraphs: 6,
       })
     })
 
@@ -65,7 +72,9 @@ describe('听书缺省宿主 adapter', () => {
       const config: Record<string, unknown> = { [TTS_DEFAULT_KEYS.engineId]: engine.ref }
       const source = must(createLiveRefSource(config), 'live 源在场')
       let signals = 0
-      const unwatch = source.watch?.(() => { signals += 1 })
+      const unwatch = source.watch?.(() => {
+        signals += 1
+      })
       engine.set('http:changed')
       expect(signals).toBe(1)
       expect(source.read()).toMatchObject({ engineId: 'http:changed' })
@@ -86,34 +95,48 @@ describe('听书缺省宿主 adapter', () => {
     it('构造期不调用 get()；单格 get()/subscribe()/detach() 抛错只落那一格', () => {
       let ctorGetCalls = 0
       const throwingAtCtor = {
-        get: () => { ctorGetCalls += 1; throw new Error('get 坏了') },
+        get: () => {
+          ctorGetCalls += 1
+          throw new Error('get 坏了')
+        },
         subscribe: () => () => {},
       }
       const goodRate = fakeRef(1.6)
       const throwingSubscribe = {
         get: () => 0.4,
-        subscribe: () => { throw new Error('subscribe 坏了') },
+        subscribe: () => {
+          throw new Error('subscribe 坏了')
+        },
       }
       const throwingDetach = {
         get: () => 5,
-        subscribe: () => () => { throw new Error('detach 坏了') },
+        subscribe: () => () => {
+          throw new Error('detach 坏了')
+        },
       }
-      const source = must(createLiveRefSource({
-        [TTS_DEFAULT_KEYS.engineId]: throwingAtCtor,
-        [TTS_DEFAULT_KEYS.rate]: goodRate.ref,
-        [TTS_DEFAULT_KEYS.volume]: throwingSubscribe,
-        [TTS_DEFAULT_KEYS.prefetchParagraphs]: throwingDetach,
-      }), '构造期应仅看 ref 形状')
+      const source = must(
+        createLiveRefSource({
+          [TTS_DEFAULT_KEYS.engineId]: throwingAtCtor,
+          [TTS_DEFAULT_KEYS.rate]: goodRate.ref,
+          [TTS_DEFAULT_KEYS.volume]: throwingSubscribe,
+          [TTS_DEFAULT_KEYS.prefetchParagraphs]: throwingDetach,
+        }),
+        '构造期应仅看 ref 形状',
+      )
       expect(ctorGetCalls, 'createLiveRefSource 构造期不应调用 get()').toBe(0)
 
       // read() 时 engineId 单格抛错只丢该格，其余三格照常读出
       expect(source.read()).toEqual({ rate: 1.6, volume: 0.4, prefetchParagraphs: 5 })
 
       let signals = 0
-      const unwatch = source.watch?.(() => { signals += 1 })
+      const unwatch = source.watch?.(() => {
+        signals += 1
+      })
       goodRate.set(1.9)
       expect(signals).toBe(1)
-      expect(() => { unwatch?.() }).not.toThrow()
+      expect(() => {
+        unwatch?.()
+      }).not.toThrow()
       expect(goodRate.listenerCount(), '前面格退订抛错不得阻断其余格退订').toBe(0)
     })
   })
@@ -123,7 +146,9 @@ describe('听书缺省宿主 adapter', () => {
       const settings = createSettingsSnapshotSource()
       expect(settings.read(), '首屏快照未到 = 整源缺席').toEqual({})
       let signals = 0
-      const unwatch = settings.watch?.(() => { signals += 1 })
+      const unwatch = settings.watch?.(() => {
+        signals += 1
+      })
       const first: Record<string, unknown> = {
         [TTS_DEFAULT_KEYS.engineId]: 'http:served',
         [TTS_DEFAULT_KEYS.rate]: 1.25,
@@ -135,7 +160,10 @@ describe('听书缺省宿主 adapter', () => {
       first[TTS_DEFAULT_KEYS.rate] = 9.9
       expect(signals).toBe(1)
       expect(settings.read()).toEqual({
-        engineId: 'http:served', rate: 1.25, volume: 0.45, prefetchParagraphs: 4,
+        engineId: 'http:served',
+        rate: 1.25,
+        volume: 0.45,
+        prefetchParagraphs: 4,
       })
 
       // 第二发缺席 engineId：整源替换，旧值退出而非残留

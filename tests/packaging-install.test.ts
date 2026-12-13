@@ -8,6 +8,7 @@ import path from 'node:path'
 // 不碰用户日常 web profile；最终挂进 web profile 的命令在 README，由用户执行）
 
 const repo = process.cwd()
+const plugin = path.join(repo, 'packages', 'plugin')
 
 /** 清单读数面：`JSON.parse` 给 unknown，按路径取（取不到就抛——本文件量的就是发布产物）。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -36,7 +37,7 @@ function isStringArray(value: unknown): value is string[] {
 
 const jsonOf = (file: string): unknown => JSON.parse(readFileSync(file, 'utf8'))
 
-const manifest = jsonOf(path.join(repo, 'package.json'))
+const manifest = jsonOf(path.join(plugin, 'package.json'))
 const PLUGIN_ID = textAt(manifest, 'name')
 const PLUGIN_VERSION = textAt(manifest, 'version')
 const PROFILE = 'novel-smoke'
@@ -46,11 +47,9 @@ const quotePath = (value: string): string => `"${value}"`
 const run = (args: string[]): string => execFileSync('dsh', args, { encoding: 'utf8', shell: true })
 
 /** 门开着才求值：homedir() 跨平台，缺 DSH_HOME 时 Windows / Linux 都落到用户主目录。 */
-const profileDir = () =>
-  path.join(process.env.DSH_HOME ?? path.join(homedir(), '.dsh'), 'profiles', PROFILE)
+const profileDir = () => path.join(process.env.DSH_HOME ?? path.join(homedir(), '.dsh'), 'profiles', PROFILE)
 
-const installedDir = () =>
-  path.join(profileDir(), 'node_modules', ...PLUGIN_ID.split('/'))
+const installedDir = () => path.join(profileDir(), 'node_modules', ...PLUGIN_ID.split('/'))
 
 const readProfile = (): unknown => jsonOf(path.join(profileDir(), 'package.json'))
 
@@ -133,7 +132,7 @@ describe.skipIf(process.env.DSH_INSTALL_CHECK !== '1')(`真装载链路（一次
     // 的文档流程本就包含 pnpm build；门控测试必须自建 lib/，否则只有本机恰好被更早的
     // test:pack 建过时才绿——在新克隆上必然红（缺 lib/client.js），是典型的「假绿钉子」。
     execFileSync('pnpm', ['build'], { cwd: repo, encoding: 'utf8', shell: true })
-    installRoundTrip(repo)
+    installRoundTrip(plugin)
   })
 
   it('Release 资产形态：pack → add tarball → bundles 挂载 + lib 就位；remove → 摘除', { timeout: 300_000 }, () => {
@@ -143,7 +142,9 @@ describe.skipIf(process.env.DSH_INSTALL_CHECK !== '1')(`真装载链路（一次
     const tmp = mkdtempSync(path.join(tmpdir(), 'dsh-novel-pack-'))
     try {
       const output = execFileSync('pnpm', ['pack', '--pack-destination', quotePath(tmp)], {
-        cwd: repo, encoding: 'utf8', shell: true,
+        cwd: plugin,
+        encoding: 'utf8',
+        shell: true,
       })
       const printed = output.trim().split(/\r?\n/).filter(Boolean).at(-1)
       if (printed === undefined || !printed.endsWith('.tgz')) {
@@ -151,9 +152,7 @@ describe.skipIf(process.env.DSH_INSTALL_CHECK !== '1')(`真装载链路（一次
       }
       const tgz = path.isAbsolute(printed) ? printed : path.join(tmp, printed)
       // README 钉版本 URL 用的就是这个名字；pnpm 改名时这里先红，不必等发版后 404。
-      expect(path.basename(tgz)).toBe(
-        `${PLUGIN_ID.replace(/^@/, '').replace('/', '-')}-${PLUGIN_VERSION}.tgz`,
-      )
+      expect(path.basename(tgz)).toBe(`${PLUGIN_ID.replace(/^@/, '').replace('/', '-')}-${PLUGIN_VERSION}.tgz`)
       installRoundTrip(tgz)
     } finally {
       rmSync(tmp, { recursive: true, force: true })

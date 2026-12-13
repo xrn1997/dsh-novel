@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { PROD_HOST } from '../../../src/client/reader/reader-binding.js'
+import { PROD_HOST } from '../../../packages/client/src/reader/reader-binding.js'
 import { FakeResizeObserver } from './reader-fakes.js'
 
 /**
@@ -14,8 +14,12 @@ import { FakeResizeObserver } from './reader-fakes.js'
 function fakeResizeObserver(): { observed: Element[]; trigger: () => void } {
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
   return {
-    get observed() { return FakeResizeObserver.latest?.observed ?? [] },
-    trigger: () => { FakeResizeObserver.fire?.() },
+    get observed() {
+      return FakeResizeObserver.latest?.observed ?? []
+    },
+    trigger: () => {
+      FakeResizeObserver.fire?.()
+    },
   }
 }
 
@@ -79,11 +83,11 @@ describe('ReaderBindingHost 的生产实现（真 DOM 上的接线）', () => {
 
     window.dispatchEvent(new Event('resize'))
     expect(layout).toHaveBeenCalledTimes(1)
-    ro.trigger()                                   // 内容尺寸变化不经 window resize
+    ro.trigger() // 内容尺寸变化不经 window resize
     expect(layout).toHaveBeenCalledTimes(2)
     expect(ro.observed, '观察点是正文层容器：它变高才代表布局变了').toEqual([body])
 
-    off()                                          // 卸载即摘：所有来源一起摘
+    off() // 卸载即摘：所有来源一起摘
     inner.dispatchEvent(new Event('scroll'))
     inner.dispatchEvent(new Event('wheel', { bubbles: true }))
     inner.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
@@ -126,11 +130,20 @@ describe('ReaderBindingHost 的生产实现（真 DOM 上的接线）', () => {
 
   it('没有正文层容器时不起观察：不构造 ResizeObserver', () => {
     const constructed = vi.fn()
-    vi.stubGlobal('ResizeObserver', class {
-      constructor() { constructed() }
-      observe(): void { /* 不该被调到 */ }
-      disconnect(): void { /* 同上 */ }
-    })
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor() {
+          constructed()
+        }
+        observe(): void {
+          /* 不该被调到 */
+        }
+        disconnect(): void {
+          /* 同上 */
+        }
+      },
+    )
     const off = PROD_HOST.listenViewport({ scroll: () => {}, layout: () => {} }, null)
     expect(constructed).not.toHaveBeenCalled()
     off()

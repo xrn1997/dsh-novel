@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as cheerio from 'cheerio'
-import { domHandleOf, evaluate } from '../../src/engine/index.js'
-import type { DomHandle } from '../../src/engine/types.js'
+import { domHandleOf, evaluate } from '@dsh-novel/engine/index.js'
+import type { DomHandle } from '@dsh-novel/engine/types.js'
 
 /**
  * `EvalContext.dom` 的钉子：**懒解析 + 原文绑定**。
@@ -32,16 +32,26 @@ describe('EvalContext.dom：懒解析 + 原文绑定', () => {
   })
 
   it('句柄自带原文：与 `html` 不同串时按 `html` 重解析，旧 DOM 不会被读', async () => {
-    const v = await evaluate('id.c@text', {
-      html: '<div id="c">来自 html</div>',
-      dom: domHandleOf('<div id="c">来自旧 DOM</div>'),
-      baseUrl: 'https://a.com',
-    }, 'rule', 'value')
+    const v = await evaluate(
+      'id.c@text',
+      {
+        html: '<div id="c">来自 html</div>',
+        dom: domHandleOf('<div id="c">来自旧 DOM</div>'),
+        baseUrl: 'https://a.com',
+      },
+      'rule',
+      'value',
+    )
     expect(v).toEqual({ kind: 'value', text: '来自 html' })
   })
 
   it('没有 dom 时行为不变（同一片段现解析）', async () => {
-    const v = await evaluate('tag.li@text', { html: '<ul><li>A</li><li>B</li></ul>', baseUrl: 'https://a.com' }, 'rule', 'list')
+    const v = await evaluate(
+      'tag.li@text',
+      { html: '<ul><li>A</li><li>B</li></ul>', baseUrl: 'https://a.com' },
+      'rule',
+      'list',
+    )
     expect(v).toEqual({ kind: 'list', items: ['A', 'B'] })
   })
 
@@ -66,7 +76,8 @@ describe('EvalContext.dom：懒解析 + 原文绑定', () => {
     const v = await evaluate(
       'tag.p@text@<js>java.getString("tag.div@text")</js>',
       { html, dom, baseUrl: 'https://a.com' },
-      'rule', 'value',
+      'rule',
+      'value',
     )
     expect(v.kind).toBe('miss')
   })

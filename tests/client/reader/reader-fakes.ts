@@ -1,9 +1,9 @@
 import { vi } from 'vitest'
 import type { Mock } from 'vitest'
-import { ROUTES, planarNavigation } from '../../../src/shared/wire.js'
-import type { ChapterAnchor } from '../../../src/client/reader/progress.js'
-import type { ReaderPort, VisibleNode } from '../../../src/client/reader/reader-session.js'
-import type { ChapterContent, ChapterEntry, NavigationItem } from '../../../src/shared/wire.js'
+import { ROUTES, planarNavigation } from '@dsh-novel/shared/wire.js'
+import type { ChapterAnchor } from '../../../packages/client/src/reader/progress.js'
+import type { ReaderPort, VisibleNode } from '../../../packages/client/src/reader/reader-session.js'
+import type { ChapterContent, ChapterEntry, NavigationItem } from '@dsh-novel/shared/wire.js'
 
 /**
  * 阅读器测试的共用假件：会话几何端口、ResizeObserver 替身与真视图 / 播放层的 GET 路由分流。
@@ -53,16 +53,22 @@ export function fakePort(over: Partial<FakePort> = {}): FakePort {
     ...over,
     measureAnchors: (): ChapterAnchor[] => port.anchors,
     scrollTop: (): number => port.top,
-    setScrollTop: (px: number): void => { port.top = px; port.tops.push(px) },
+    setScrollTop: (px: number): void => {
+      port.top = px
+      port.tops.push(px)
+    },
     viewHeight: (): number => port.height,
     scrollHeight: (): number => port.scrollH,
     sentinelOffset: (): number | null => port.sentinel,
     targetOffset: (_index: number, anchorId: string | null): number | null =>
-      (anchorId === null ? port.chapterOff : (port.targetOffs.get(anchorId) ?? null)),
+      anchorId === null ? port.chapterOff : (port.targetOffs.get(anchorId) ?? null),
     /** 批量口径 = 逐个读数（会话侧只钉「一批候选都拿到」，真实索引实现归 reader-geometry.test.ts） */
     targetOffsets: (index: number, anchorIds: ReadonlyArray<string | null>): Array<number | null> =>
       anchorIds.map((anchorId) => port.targetOffset(index, anchorId)),
-    currentNode: (): VisibleNode | null => { port.nodeReads++; return port.node },
+    currentNode: (): VisibleNode | null => {
+      port.nodeReads++
+      return port.node
+    },
     targetOffsetOfParagraph: (index: number, paragraphIndex: number) =>
       port.paragraphOffs.get(`${index}:${paragraphIndex}`) ?? null,
   }
@@ -79,11 +85,17 @@ export class FakeResizeObserver {
   private alive = true
   constructor(cb: ResizeObserverCallback) {
     FakeResizeObserver.latest = this
-    FakeResizeObserver.fire = () => { if (this.alive) cb([], this) }
+    FakeResizeObserver.fire = () => {
+      if (this.alive) cb([], this)
+    }
   }
-  observe(target: Element): void { this.observed.push(target) }
+  observe(target: Element): void {
+    this.observed.push(target)
+  }
   unobserve(): void {}
-  disconnect(): void { this.alive = false }
+  disconnect(): void {
+    this.alive = false
+  }
 }
 
 /** 真视图 / 播放层的 GET 读面：目录 → 正文 → 听书源清单 → 书架（其余路径按 `strict` 归书架或直接抛）。

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { BytesOutput } from '../../../src/client/tts/bytes-output.js'
-import type { AudioSlot } from '../../../src/client/tts/bytes-output.js'
-import type { OutputHandlers } from '../../../src/client/tts/output-contract.js'
+import { BytesOutput } from '../../../packages/client/src/tts/bytes-output.js'
+import type { AudioSlot } from '../../../packages/client/src/tts/bytes-output.js'
+import type { OutputHandlers } from '../../../packages/client/src/tts/output-contract.js'
 
 /**
  * 出声面（字节型）写进 Audio 元素的那一件新事实：**补速随段走**。
@@ -24,10 +24,19 @@ class FakeSlot implements AudioSlot {
   ontimeupdate: ((...args: never[]) => void) | null = null
   onloadedmetadata: ((...args: never[]) => void) | null = null
 
-  play(): unknown { this.paused = false; return undefined }
-  pause(): void { this.paused = true }
-  removeAttribute(name: string): void { if (name === 'src') this.src = '' }
-  load(): void { /* 假元素不重新解码 */ }
+  play(): unknown {
+    this.paused = false
+    return undefined
+  }
+  pause(): void {
+    this.paused = true
+  }
+  removeAttribute(name: string): void {
+    if (name === 'src') this.src = ''
+  }
+  load(): void {
+    /* 假元素不重新解码 */
+  }
 }
 
 function fakeFace(): { create(): AudioSlot; created: FakeSlot[] } {
@@ -75,7 +84,7 @@ describe('BytesOutput 的播放倍率', () => {
     out.start({ key: 'a', volume: 1, playbackRate: 1.5, resume: false }, quiet)
     out.pause()
     const slot = mustSlot(face, 0)
-    slot.playbackRate = 1                      // 演「元素上的值被动过」
+    slot.playbackRate = 1 // 演「元素上的值被动过」
     out.start({ key: 'a', volume: 0.5, playbackRate: 1.5, resume: true }, quiet)
     expect(slot.playbackRate, '续播路径也要重设').toBe(1.5)
   })

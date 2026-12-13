@@ -19,8 +19,8 @@ import {
   presetById,
   presetText,
   titleCasePresetName,
-} from '../../../src/client/moyu/choices.js'
-import { zhTranslate } from '../../../src/client/copy/index.js'
+} from '../../../packages/client/src/moyu/choices.js'
+import { zhTranslate } from '../../../packages/client/src/copy/index.js'
 import { makeFakeMoyuHost } from './fake-moyu-host.js'
 
 const t = zhTranslate
@@ -28,20 +28,39 @@ const t = zhTranslate
 /** 发射台三目录的解析 / 缺省裁决 / 显示名解析（宿主公开面的防御式投影）。 */
 describe('摸鱼发射参数目录', () => {
   it('预设名册：认 id、可选名称与描述、isDefault；形状不认＝null，坏行跳过', () => {
-    expect(parsePresetRoster({ presets: [{ id: 'standard', isDefault: true }, { id: 'ptc', name: 'PTC', description: '批量工具' }] }))
-      .toEqual([{ id: 'standard', isDefault: true }, { id: 'ptc', name: 'PTC', description: '批量工具', isDefault: false }])
-    expect(parsePresetRoster({ presets: [{ name: '缺 id' }, { id: '' }, 'junk', { id: 'ok' }] }))
-      .toEqual([{ id: 'ok', isDefault: false }])
+    expect(
+      parsePresetRoster({
+        presets: [
+          { id: 'standard', isDefault: true },
+          { id: 'ptc', name: 'PTC', description: '批量工具' },
+        ],
+      }),
+    ).toEqual([
+      { id: 'standard', isDefault: true },
+      { id: 'ptc', name: 'PTC', description: '批量工具', isDefault: false },
+    ])
+    expect(parsePresetRoster({ presets: [{ name: '缺 id' }, { id: '' }, 'junk', { id: 'ok' }] })).toEqual([
+      { id: 'ok', isDefault: false },
+    ])
     expect(parsePresetRoster({})).toBeNull()
     expect(parsePresetRoster(null)).toBeNull()
   })
 
   it('访问模式目录：options + defaultPreset；缺字段＝null', () => {
-    expect(parsePermissionCatalog({
-      options: [{ value: 'read-only', name: 'read-only' }, { value: 'x', name: 'X', description: '自定义' }, { name: '缺 value' }],
-      defaultPreset: 'read-only',
-    })).toEqual({
-      options: [{ value: 'read-only', name: 'read-only' }, { value: 'x', name: 'X', description: '自定义' }],
+    expect(
+      parsePermissionCatalog({
+        options: [
+          { value: 'read-only', name: 'read-only' },
+          { value: 'x', name: 'X', description: '自定义' },
+          { name: '缺 value' },
+        ],
+        defaultPreset: 'read-only',
+      }),
+    ).toEqual({
+      options: [
+        { value: 'read-only', name: 'read-only' },
+        { value: 'x', name: 'X', description: '自定义' },
+      ],
       defaultPreset: 'read-only',
     })
     expect(parsePermissionCatalog({ options: [] })).toBeNull()
@@ -56,7 +75,14 @@ describe('摸鱼发射参数目录', () => {
           id: 'p1',
           name: 'P1',
           models: [
-            { id: 'm1', name: 'M1', reasoning: { defaultEffort: 'high', efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }, { name: '坏行' }] } },
+            {
+              id: 'm1',
+              name: 'M1',
+              reasoning: {
+                defaultEffort: 'high',
+                efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }, { name: '坏行' }],
+              },
+            },
             { id: 'm2', name: 'M2' },
           ],
         },
@@ -72,7 +98,10 @@ describe('摸鱼发射参数目录', () => {
           model: 'm1',
           name: 'M1',
           defaultEffort: 'high',
-          efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }],
+          efforts: [
+            { id: 'low', name: '低' },
+            { id: 'high', name: '高' },
+          ],
         },
         { provider: 'p1', providerName: 'P1', model: 'm2', name: 'M2', efforts: [] },
         { provider: 'p2', providerName: 'P2', model: 'x', name: 'X', efforts: [] },
@@ -86,8 +115,10 @@ describe('摸鱼发射参数目录', () => {
   it('预设显示名：内置（不发名称）走词典，自发布名称原样', () => {
     expect(presetText({ id: 'standard', isDefault: true }, t).name).toBe('标准模式')
     expect(presetText({ id: 'ptc', isDefault: false }, t).name).toBe('PTC 模式')
-    expect(presetText({ id: 'custom', name: '我的模式', description: '自述', isDefault: false }, t))
-      .toEqual({ name: '我的模式', description: '自述' })
+    expect(presetText({ id: 'custom', name: '我的模式', description: '自述', isDefault: false }, t)).toEqual({
+      name: '我的模式',
+      description: '自述',
+    })
   })
 
   it('访问模式显示名：内置走词典，自定义按宿主规则标题化', () => {
@@ -102,7 +133,9 @@ describe('摸鱼发射参数目录', () => {
   })
 
   it('访问模式说明：auto 走词典，其余透传宿主描述；危险值清单只含内置两项', () => {
-    expect(permissionDescription({ value: 'auto', name: 'auto' }, t)).toBe('无沙箱运行；每次原生工具调用和 PTC 内层调用前由同一模型进行实验性审查。')
+    expect(permissionDescription({ value: 'auto', name: 'auto' }, t)).toBe(
+      '无沙箱运行；每次原生工具调用和 PTC 内层调用前由同一模型进行实验性审查。',
+    )
     expect(permissionDescription({ value: 'custom', name: 'X', description: '宿主描述' }, t)).toBe('宿主描述')
     expect(permissionDescription({ value: 'custom', name: 'X' }, t)).toBeUndefined()
     expect([...MOYU_DANGEROUS_PERMISSIONS].sort()).toEqual(['auto', 'danger-full-access'])
@@ -116,7 +149,10 @@ describe('摸鱼发射参数目录', () => {
     expect(presetById(catalog, 'gone')).toBeNull()
     expect(defaultPresetOf({ presets: [], permissions: null, models: null })).toBeNull()
 
-    const permissions = parsePermissionCatalog({ options: [{ value: 'read-only', name: 'read-only' }], defaultPreset: 'read-only' })
+    const permissions = parsePermissionCatalog({
+      options: [{ value: 'read-only', name: 'read-only' }],
+      defaultPreset: 'read-only',
+    })
     expect(permissionByValue({ presets: null, permissions, models: null }, 'read-only')?.value).toBe('read-only')
     expect(permissionByValue({ presets: null, permissions, models: null }, 'gone')).toBeNull()
   })
@@ -132,27 +168,60 @@ describe('摸鱼发射参数目录', () => {
     })
     const catalog = { presets: null, permissions: null, models }
     expect(defaultModelRoute(catalog)).toBeNull()
-    expect(modelRouteGroups(catalog).map((group) => [group.id, group.routes.map((route) => route.model)]))
-      .toEqual([['p2', ['b', 'c']], ['p1', ['a']]])
+    expect(modelRouteGroups(catalog).map((group) => [group.id, group.routes.map((route) => route.model)])).toEqual([
+      ['p2', ['b', 'c']],
+      ['p1', ['a']],
+    ])
 
     const routable = parseModelCatalog({
       default: { provider: 'p1', model: 'a', reasoningEffort: 'low' },
-      groups: [{ id: 'p1', name: 'P1', models: [{ id: 'a', name: 'A', reasoning: { defaultEffort: 'high', efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }] } }] }],
+      groups: [
+        {
+          id: 'p1',
+          name: 'P1',
+          models: [
+            {
+              id: 'a',
+              name: 'A',
+              reasoning: {
+                defaultEffort: 'high',
+                efforts: [
+                  { id: 'low', name: '低' },
+                  { id: 'high', name: '高' },
+                ],
+              },
+            },
+          ],
+        },
+      ],
     })
     expect(defaultModelRoute({ presets: null, permissions: null, models: routable })?.defaultEffort).toBe('low')
   })
 
   it('推理等级：缺省档与档位表按宿主口径投影，无推理元数据的模型没有这一段', () => {
     const route = {
-      provider: 'p', providerName: 'P', model: 'm', name: 'M',
-      defaultEffort: 'high', efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }],
+      provider: 'p',
+      providerName: 'P',
+      model: 'm',
+      name: 'M',
+      defaultEffort: 'high',
+      efforts: [
+        { id: 'low', name: '低' },
+        { id: 'high', name: '高' },
+      ],
     }
-    expect(effortChoicesOf(route, t)).toEqual([{ effort: 'low', label: '低' }, { effort: 'high', label: '高' }])
+    expect(effortChoicesOf(route, t)).toEqual([
+      { effort: 'low', label: '低' },
+      { effort: 'high', label: '高' },
+    ])
     expect(effortLabelOf(route, 'low', t)).toBe('低')
     expect(effortLabelOf(route, undefined, t)).toBe('高')
 
     const noDefault = { provider: 'p', providerName: 'P', model: 'y', name: 'Y', efforts: [{ id: 'a', name: 'A' }] }
-    expect(effortChoicesOf(noDefault, t)).toEqual([{ effort: undefined, label: 'Default' }, { effort: 'a', label: 'A' }])
+    expect(effortChoicesOf(noDefault, t)).toEqual([
+      { effort: undefined, label: 'Default' },
+      { effort: 'a', label: 'A' },
+    ])
     expect(effortLabelOf(noDefault, undefined, t)).toBe('Default')
 
     const plain = { provider: 'p', providerName: 'P', model: 'x', name: 'X', efforts: [] }

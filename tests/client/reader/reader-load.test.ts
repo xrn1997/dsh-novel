@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nextChapterIndex, nextLoadTarget } from '../../../src/client/reader/reader-load.js'
+import { nextChapterIndex, nextLoadTarget } from '../../../packages/client/src/reader/reader-load.js'
 
 describe('nextChapterIndex（前向窗口：视口章之后第一个未载章）', () => {
   it('目录未就绪（空表）→ -1', () => {
@@ -19,7 +19,10 @@ describe('nextChapterIndex（前向窗口：视口章之后第一个未载章）
   })
   it('倒退跳章后预取跟着视口走，不跟最大已载章（否则读第 11 章末尾会接上第 51 章）', () => {
     const chapters = new Array<string | null>(60).fill(null)
-    chapters[0] = 'a'; chapters[1] = 'b'; chapters[10] = 'k'; chapters[50] = 'y'
+    chapters[0] = 'a'
+    chapters[1] = 'b'
+    chapters[10] = 'k'
+    chapters[50] = 'y'
     expect(nextChapterIndex(chapters, 10)).toBe(11)
   })
   it('读尽 → -1', () => {
@@ -47,9 +50,9 @@ describe('nextLoadTarget（哨兵进预取区才加载，判据不看高度差�
     expect(nextLoadTarget(0, 500, { chapters: ['a', 'b'], loading: null, from: 1 })).toBeNull()
   })
   it('哨兵进「视口底 +2 屏」→ 加载下一未载章；恰好 2 屏 → 不加载（边界取严格小于）', () => {
-    expect(nextLoadTarget(1500, 500, { chapters, loading: null, from: 0 })).toBeNull()   // 1500 == 500 * (1+2)
+    expect(nextLoadTarget(1500, 500, { chapters, loading: null, from: 0 })).toBeNull() // 1500 == 500 * (1+2)
     expect(nextLoadTarget(1499, 500, { chapters, loading: null, from: 0 })).toBe(1)
-    expect(nextLoadTarget(0, 500, { chapters, loading: null, from: 0 })).toBe(1)         // 哨兵在视口顶：首屏没填满，继续补
+    expect(nextLoadTarget(0, 500, { chapters, loading: null, from: 0 })).toBe(1) // 哨兵在视口顶：首屏没填满，继续补
   })
   it('已滚过哨兵（top 为负）→ 仍然加载（用户跳过头了，把正文跟上）', () => {
     expect(nextLoadTarget(-2000, 500, { chapters, loading: null, from: 0 })).toBe(1)

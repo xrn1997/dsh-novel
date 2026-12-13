@@ -9,7 +9,7 @@ import { sanitize } from './sanitize.js'
  * 脱敏规则会演进，而 fixture 一旦入库字节就该稳定（回放断言钉在它上面），
  * 不能靠「重新采集」来洗——那要赌站点脸色。本工具就地重放新规则：只改真的变了字节，跑完核对
  * 「再跑一遍零改动」（幂等）。
- * 用法：`COMPAT_RESANITIZE=1 pnpm vitest run --config vitest.compat.config.ts tests/replay/resanitize.test.ts`
+ * 用法：`COMPAT_RESANITIZE=1 pnpm vitest run --project compat tests/replay/resanitize.test.ts`
  */
 describe.skipIf(process.env.COMPAT_RESANITIZE !== '1')('fixture 再脱敏（规则改了就重洗一遍）', () => {
   it('就地重洗每个 case 的 pages，且幂等', () => {
@@ -27,7 +27,10 @@ describe.skipIf(process.env.COMPAT_RESANITIZE !== '1')('fixture 再脱敏（规�
         const before = readFileSync(p, 'utf8')
         const after = sanitize(before)
         files++
-        if (after !== before) { writeFileSync(p, after, 'utf8'); touched++ }
+        if (after !== before) {
+          writeFileSync(p, after, 'utf8')
+          touched++
+        }
       }
     }
     // 幂等自检：同一批再洗一遍应零改动

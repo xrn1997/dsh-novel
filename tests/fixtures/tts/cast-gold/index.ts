@@ -1,5 +1,5 @@
-import type { TtsSourceProfile } from '../../../../src/shared/wire.js'
-import { NARRATOR_ENTITY_ID } from '../../../../src/services/tts/planner/types.js'
+import type { TtsSourceProfile } from '@dsh-novel/shared/wire.js'
+import { NARRATOR_ENTITY_ID } from '@dsh-novel/server/services/tts/planner/types.js'
 
 /**
  * 演员表抽取金标（自撰多题材网文样章，规避版权）。

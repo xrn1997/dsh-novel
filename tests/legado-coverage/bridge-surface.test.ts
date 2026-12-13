@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { JAVA_PROTOCOL } from '../../src/engine/js-protocol.js'
+import { JAVA_PROTOCOL } from '@dsh-novel/engine/js-protocol.js'
 import { probeJavaSurface } from '../java-surface.js'
 import { must } from '../support/fixture.js'
 import { BRIDGE_GAP_NAMES, KNOWN_BRIDGE_GAPS } from './bridge-gaps.js'
@@ -22,8 +22,9 @@ function probed(): Awaited<ReturnType<typeof probeJavaSurface>> {
 describe('桥面自证', () => {
   it('名册没有重名', () => {
     const seen = new Set<string>()
-    const dup = KNOWN_BRIDGE_GAPS.filter((gap) => (seen.has(gap.name) ? true : (seen.add(gap.name), false)))
-      .map((gap) => gap.name)
+    const dup = KNOWN_BRIDGE_GAPS.filter((gap) => (seen.has(gap.name) ? true : (seen.add(gap.name), false))).map(
+      (gap) => gap.name,
+    )
     expect(dup, `名册里有重复的名字：${dup.join(' / ')}`).toEqual([])
     expect(BRIDGE_GAP_NAMES.size).toBe(KNOWN_BRIDGE_GAPS.length)
   })

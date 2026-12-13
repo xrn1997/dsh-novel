@@ -25,8 +25,8 @@ import type { AddressInfo } from 'node:net'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { chromium } from 'playwright'
 import type { Browser, BrowserContext, Page } from 'playwright'
-import { createApiHandler } from '../../src/api/dispatch.js'
-import { ReadingService } from '../../src/services/reading/reading.js'
+import { createApiHandler } from '@dsh-novel/server/api/dispatch.js'
+import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { makeEpubFixture } from '../fixtures/epub.js'
 import { requestUrlOf } from '../support/fetch-input.js'
 import { makeTempDir, trackService } from '../temp-dir.js'
@@ -34,6 +34,8 @@ import { makeTempDir, trackService } from '../temp-dir.js'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 /** 仓根（本文件在 tests/browser/ 下） */
 export const REPO = path.resolve(HERE, '../..')
+/** 发布包在 workspace 里的位置（构建产物、dsh 清单都在这下面是事实源）。 */
+export const PLUGIN = path.join(REPO, 'packages', 'plugin')
 
 // ── 假在线书源（注入 fetchImpl 的确定性站点：一处定义，别处只许引）────────────────
 
@@ -75,7 +77,11 @@ function onlinePage(url: string): string | null {
   if (u.pathname === '/book/1/') {
     // 目录页的条目 class 用 `.b`（目录列表与搜索结果共用 ruleBookList），
     // 不是一个自造的 `.c`——写错了列表就是空的，而「空目录」长得很像「这本书没有章节」。
-    return '<html><body>' + ONLINE_CHAPTERS.map((name, i) => `<div class="b c"><a href="/c/${i + 1}.html">${name}</a></div>`).join('') + '</body></html>'
+    return (
+      '<html><body>' +
+      ONLINE_CHAPTERS.map((name, i) => `<div class="b c"><a href="/c/${i + 1}.html">${name}</a></div>`).join('') +
+      '</body></html>'
+    )
   }
   const chapter = /^\/c\/(\d+)\.html$/.exec(u.pathname)
   if (chapter !== null) {
@@ -93,7 +99,10 @@ function makeOfflineFetch(record: { refused: string[]; served: string[] }): type
     const body = onlinePage(url)
     if (body === null) {
       record.refused.push(url)
-      return new Response(`本台不触网：${url}`, { status: 599, headers: { 'content-type': 'text/plain; charset=utf-8' } })
+      return new Response(`本台不触网：${url}`, {
+        status: 599,
+        headers: { 'content-type': 'text/plain; charset=utf-8' },
+      })
     }
     record.served.push(url)
     return new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } })
@@ -114,12 +123,24 @@ async function puppeteerChrome(): Promise<string | null> {
   try {
     const dirs = await fs.readdir(root)
     for (const d of dirs) {
-      for (const rel of ['chrome-win64/chrome.exe', 'chrome-win32/chrome.exe', 'chrome-linux64/chrome', 'chrome-headless-shell-win64/chrome-headless-shell.exe']) {
+      for (const rel of [
+        'chrome-win64/chrome.exe',
+        'chrome-win32/chrome.exe',
+        'chrome-linux64/chrome',
+        'chrome-headless-shell-win64/chrome-headless-shell.exe',
+      ]) {
         const p = path.join(root, d, rel)
-        try { await fs.access(p); return p } catch { /* 试下一个 */ }
+        try {
+          await fs.access(p)
+          return p
+        } catch {
+          /* 试下一个 */
+        }
       }
     }
-  } catch { /* 没有缓存 */ }
+  } catch {
+    /* 没有缓存 */
+  }
   return null
 }
 
@@ -130,16 +151,28 @@ export async function launchBrowser(): Promise<Browser> {
   if (explicit !== undefined && explicit !== '') {
     attempts.push(`DSH_BROWSER_EXECUTABLE=${explicit}`)
     try {
-      return await chromium.launch({ executablePath: explicit, headless: true, args: ['--no-proxy-server', '--disable-dev-shm-usage'] })
+      return await chromium.launch({
+        executablePath: explicit,
+        headless: true,
+        args: ['--no-proxy-server', '--disable-dev-shm-usage'],
+      })
     } catch (e) {
       attempts.push(`  ↳ 失败：${e instanceof Error ? e.message.split('\n')[0] : String(e)}`)
     }
   }
   for (const p of EDGE_PATHS) {
-    try { await fs.access(p) } catch { continue }
+    try {
+      await fs.access(p)
+    } catch {
+      continue
+    }
     attempts.push(p)
     try {
-      return await chromium.launch({ executablePath: p, headless: true, args: ['--no-proxy-server', '--disable-dev-shm-usage'] })
+      return await chromium.launch({
+        executablePath: p,
+        headless: true,
+        args: ['--no-proxy-server', '--disable-dev-shm-usage'],
+      })
     } catch (e) {
       attempts.push(`  ↳ 失败：${e instanceof Error ? e.message.split('\n')[0] : String(e)}`)
     }
@@ -148,7 +181,11 @@ export async function launchBrowser(): Promise<Browser> {
   if (cached !== null) {
     attempts.push(cached)
     try {
-      return await chromium.launch({ executablePath: cached, headless: true, args: ['--no-proxy-server', '--disable-dev-shm-usage'] })
+      return await chromium.launch({
+        executablePath: cached,
+        headless: true,
+        args: ['--no-proxy-server', '--disable-dev-shm-usage'],
+      })
     } catch (e) {
       attempts.push(`  ↳ 失败：${e instanceof Error ? e.message.split('\n')[0] : String(e)}`)
     }
@@ -163,28 +200,44 @@ export async function launchBrowser(): Promise<Browser> {
     }
   }
   throw new Error(
-    '找不到可用浏览器——本门**不下载浏览器**，请装 Edge/Chrome 或设 DSH_BROWSER_EXECUTABLE=<可执行文件路径>。\n'
-    + `已尝试：\n${attempts.join('\n')}`,
+    '找不到可用浏览器——本门**不下载浏览器**，请装 Edge/Chrome 或设 DSH_BROWSER_EXECUTABLE=<可执行文件路径>。\n' +
+      `已尝试：\n${attempts.join('\n')}`,
   )
 }
 
 // ── 故障注入 ────────────────────────────────────────────────────────────────
 
 /** 命中条件：路径**包含**给定串（`/novel-api/local/resource` 这类片段足够定位；全路径更精确） */
-export interface FaultMatch { pathIncludes: string; method?: string }
+export interface FaultMatch {
+  pathIncludes: string
+  method?: string
+}
 
 /**
  * 挂起注入的结局口径：缺省 = 释放后交回真路由；给了 `status` = 释放后以它收尾。「同一张图在途 →
  * 失败」必须是**同一个挂起窗口**的两种结局——拆成两个注入器就成了「挂到一半换了个请求」。
  */
-export interface HoldOptions { status?: number; body?: string }
+export interface HoldOptions {
+  status?: number
+  body?: string
+}
 
 interface HoldFault {
-  kind: 'hold'; match: FaultMatch; gate: Promise<void>; release: () => void; arrived: () => void; arrivedAt: Promise<void>
+  kind: 'hold'
+  match: FaultMatch
+  gate: Promise<void>
+  release: () => void
+  arrived: () => void
+  arrivedAt: Promise<void>
   /** 缺省键 = 释放后交回真路由；显式 `undefined` 与缺席同义（只在测试台内消费，不落盘不序列化） */
   outcome?: HoldOptions | undefined
 }
-interface DelayFault { kind: 'delay'; match: FaultMatch; remaining: number; ms: number }
+interface DelayFault {
+  kind: 'delay'
+  match: FaultMatch
+  remaining: number
+  ms: number
+}
 type Fault = HoldFault | DelayFault
 
 /** 一次请求的读数（body 对二进制上传只留长度——把一整本 EPUB 灌进日志没有意义） */
@@ -229,9 +282,9 @@ export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch 
   const assets = resolveAssets(missing)
   if (missing.length > 0) {
     throw new Error(
-      `浏览器验收台缺件：${missing.join('、')}\n`
-      + `  · lib/ 是构建产物且不入库——先跑 pnpm build（test:pack 亦会构建）；\n`
-      + '  · 壳要的 React 由 esbuild 从依赖现打（react / react-dom / esbuild 是 devDependency，装齐即可），不是 UMD 文件。',
+      `浏览器验收台缺件：${missing.join('、')}\n` +
+        `  · packages/plugin/lib/ 是构建产物且不入库——先跑 pnpm build（test:pack 亦会构建）；\n` +
+        '  · 壳要的 React 由 esbuild 从依赖现打（react / react-dom / esbuild 是 devDependency，装齐即可），不是 UMD 文件。',
     )
   }
   // 打完缺件再看 React：lib/ 不在时先报那条更常见的错，别先花 1.2 MB 打包
@@ -239,14 +292,19 @@ export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch 
 
   const dataDir = await makeTempDir('novel-browser-')
   const outbound = { refused: [] as string[], served: [] as string[] }
-  const service = trackService(await ReadingService.create({
-    dir: dataDir, fetchImpl: opts.fetchImpl ?? makeOfflineFetch(outbound),
-  }))
+  const service = trackService(
+    await ReadingService.create({
+      dir: dataDir,
+      fetchImpl: opts.fetchImpl ?? makeOfflineFetch(outbound),
+    }),
+  )
   const requests: RequestRecord[] = []
   const faults: Fault[] = []
 
   const takeFault = (method: string, pathname: string): Fault | null => {
-    const hit = faults.find((f) => pathname.includes(f.match.pathIncludes) && (f.match.method === undefined || f.match.method === method))
+    const hit = faults.find(
+      (f) => pathname.includes(f.match.pathIncludes) && (f.match.method === undefined || f.match.method === method),
+    )
     if (hit === undefined) return null
     if (hit.kind === 'hold') {
       faults.splice(faults.indexOf(hit), 1)
@@ -258,9 +316,14 @@ export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch 
   }
 
   const handler = createApiHandler(service)
-  const server = http.createServer((req, res) => { void serve(req, res).catch((e: unknown) => {
-    if (!res.writableEnded) { res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }); res.end(`验收台内部错误：${String(e)}`) }
-  }) })
+  const server = http.createServer((req, res) => {
+    void serve(req, res).catch((e: unknown) => {
+      if (!res.writableEnded) {
+        res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end(`验收台内部错误：${String(e)}`)
+      }
+    })
+  })
 
   async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -290,7 +353,12 @@ export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch 
     const method = req.method ?? 'GET'
     const raw = await bufferBody(req)
     const rec: RequestRecord = {
-      method, path: url.pathname + url.search, status: 0, body: null, bodyBytes: raw.length, fault: null,
+      method,
+      path: url.pathname + url.search,
+      status: 0,
+      body: null,
+      bodyBytes: raw.length,
+      fault: null,
     }
     requests.push(rec)
     const wantsText = (req.headers['content-type'] ?? '').includes('json') || raw.length === 0
@@ -315,11 +383,13 @@ export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch 
     }
 
     const writeHead = res.writeHead.bind(res)
-    res.writeHead = ((status: number, ...rest: unknown[]): ServerResponse => {
+    res.writeHead = (status: number, ...rest: unknown[]): ServerResponse => {
       rec.status = status
       return (writeHead as (...a: unknown[]) => ServerResponse)(status, ...rest)
-    })
-    res.on('close', () => { if (rec.status === 0) rec.status = -1 })          // 客户端中途断开（导出取消）
+    }
+    res.on('close', () => {
+      if (rec.status === 0) rec.status = -1
+    }) // 客户端中途断开（导出取消）
     await handler(replay(req, raw), res)
   }
 
@@ -337,8 +407,12 @@ export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch 
     hold(match, outcome) {
       let releaseFn: () => void = () => undefined
       let arrivedFn: () => void = () => undefined
-      const gate = new Promise<void>((resolve) => { releaseFn = resolve })
-      const arrivedAt = new Promise<void>((resolve) => { arrivedFn = resolve })
+      const gate = new Promise<void>((resolve) => {
+        releaseFn = resolve
+      })
+      const arrivedAt = new Promise<void>((resolve) => {
+        arrivedFn = resolve
+      })
       faults.push({ kind: 'hold', match, gate, release: releaseFn, arrived: arrivedFn, arrivedAt, outcome })
       return { arrived: arrivedAt, release: releaseFn }
     },
@@ -346,19 +420,26 @@ export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch 
       faults.push({ kind: 'delay', match, remaining: times, ms })
     },
     pendingFaults: () => faults.length,
-    progressPuts: () => requests.flatMap((r) => {
-      if (r.method !== 'PUT' || !r.path.startsWith('/novel-api/shelf/') || r.body === null) return []
-      try {
-        const parsed = JSON.parse(r.body) as { progress?: { chapterIndex?: number; offsetRatio?: number } }
-        if (parsed.progress === undefined) return []
-        return [{
-          key: decodeURIComponent(r.path.slice('/novel-api/shelf/'.length)),
-          chapterIndex: parsed.progress.chapterIndex ?? -1,
-          offsetRatio: parsed.progress.offsetRatio ?? -1,
-        }]
-      } catch { return [] }
-    }),
-    clearRequests: () => { requests.length = 0 },
+    progressPuts: () =>
+      requests.flatMap((r) => {
+        if (r.method !== 'PUT' || !r.path.startsWith('/novel-api/shelf/') || r.body === null) return []
+        try {
+          const parsed = JSON.parse(r.body) as { progress?: { chapterIndex?: number; offsetRatio?: number } }
+          if (parsed.progress === undefined) return []
+          return [
+            {
+              key: decodeURIComponent(r.path.slice('/novel-api/shelf/'.length)),
+              chapterIndex: parsed.progress.chapterIndex ?? -1,
+              offsetRatio: parsed.progress.offsetRatio ?? -1,
+            },
+          ]
+        } catch {
+          return []
+        }
+      }),
+    clearRequests: () => {
+      requests.length = 0
+    },
     stop: async () => {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     },
@@ -368,7 +449,7 @@ export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch 
 /** 壳要从**文件**端取的资产（缺一份就**红**：lib/client.js 是构建产物）。 */
 function resolveAssets(missing: string[]): Record<string, string> {
   const out: Record<string, string> = {
-    '/client.js': path.join(REPO, 'lib', 'client.js'),
+    '/client.js': path.join(PLUGIN, 'lib', 'client.js'),
   }
   for (const [url, file] of Object.entries(out)) {
     // 存在性检查放在起台时（beforeAll），缺件立刻炸——等页面 404 后白屏，读数会指错方向
@@ -401,15 +482,19 @@ function buildVendor(): Promise<Record<string, string>> {
     // （表现为 `Cannot read properties of null (reading 'useContext')`）。
     const result = await esbuild({
       stdin: {
-        contents: `import * as React from 'react'\n`
-          + `import * as ReactDOM from 'react-dom/client'\n`
-          + 'globalThis.React = React\nglobalThis.ReactDOM = ReactDOM\n',
+        contents:
+          `import * as React from 'react'\n` +
+          `import * as ReactDOM from 'react-dom/client'\n` +
+          'globalThis.React = React\nglobalThis.ReactDOM = ReactDOM\n',
         resolveDir: REPO,
         sourcefile: 'vendor-entry.js',
       },
-      bundle: true, format: 'iife', platform: 'browser',
+      bundle: true,
+      format: 'iife',
+      platform: 'browser',
       define: { 'process.env.NODE_ENV': '"development"' },
-      write: false, logLevel: 'silent',
+      write: false,
+      logLevel: 'silent',
     })
     const text = result.outputFiles[0]?.text
     if (text === undefined) throw new Error('打包 React 没有得到产物（esbuild 返回空）')
@@ -424,17 +509,29 @@ function buildVendor(): Promise<Record<string, string>> {
  * 产物、mtime 单调；源码的时刻晚于产物就说明产物没覆盖当前源码。
  */
 async function assertBundleFresh(): Promise<void> {
-  const entry = path.join(REPO, 'lib', 'client.js')
-  if (!existsSync(entry)) return                    // 缺件归 resolveAssets 的 missing 通道（消息指向 pnpm build）
-  const newest = await newestFile(path.join(REPO, 'src'))
+  const entry = path.join(PLUGIN, 'lib', 'client.js')
+  if (!existsSync(entry)) return // 缺件归 resolveAssets 的 missing 通道（消息指向 pnpm build）
+  const sourceDirs = [
+    'packages/server/src',
+    'packages/client/src',
+    'packages/plugin/src',
+    'packages/shared/src',
+    'packages/engine/src',
+    'packages/epub/src',
+  ]
+  const candidates = await Promise.all(sourceDirs.map((dir) => newestFile(path.join(REPO, dir))))
+  const newest =
+    candidates
+      .filter((entry): entry is { file: string; mtimeMs: number } => entry !== null)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)[0] ?? null
   const bundle = (await fs.stat(entry)).mtimeMs
   if (newest !== null && newest.mtimeMs > bundle) {
     throw new Error(
-      '浏览器验收台的 lib/client.js 是**陈旧产物**：它比 src/ 里最新的文件还旧，'
-      + '这条门会拿旧 bundle 跑出假绿。\n'
-      + `  · lib/client.js ${new Date(bundle).toISOString()}\n`
-      + `  · ${path.relative(REPO, newest.file)} ${new Date(newest.mtimeMs).toISOString()}\n`
-      + '  · 先跑 pnpm build（或 pnpm test:pack，它会构建）再来开这道门。',
+      '浏览器验收台的 packages/plugin/lib/client.js 是**陈旧产物**：它比 packages/ 里最新的源文件还旧，' +
+        '这条门会拿旧 bundle 跑出假绿。\n' +
+        `  · packages/plugin/lib/client.js ${new Date(bundle).toISOString()}\n` +
+        `  · ${path.relative(REPO, newest.file)} ${new Date(newest.mtimeMs).toISOString()}\n` +
+        '  · 先跑 pnpm build（或 pnpm test:pack，它会构建）再来开这道门。',
     )
   }
 }
@@ -467,7 +564,10 @@ function replay(orig: IncomingMessage, body: Buffer): IncomingMessage {
   const stream = new PassThrough()
   stream.end(body)
   return Object.assign(stream, {
-    method: orig.method, url: orig.url, headers: orig.headers, socket: orig.socket,
+    method: orig.method,
+    url: orig.url,
+    headers: orig.headers,
+    socket: orig.socket,
   }) as unknown as IncomingMessage
 }
 
@@ -492,7 +592,11 @@ export interface PageSession {
 }
 
 /** 开一页：独立 context（localStorage 干净）、收集 pageerror / console.error、加载并等待书架 */
-export async function openPage(host: EpubHost, browser: Browser, viewport = { width: 1100, height: 900 }): Promise<PageSession> {
+export async function openPage(
+  host: EpubHost,
+  browser: Browser,
+  viewport = { width: 1100, height: 900 },
+): Promise<PageSession> {
   const context: BrowserContext = await browser.newContext({ viewport, acceptDownloads: true })
   const page = await context.newPage()
   const errors: string[] = []
@@ -504,15 +608,27 @@ export async function openPage(host: EpubHost, browser: Browser, viewport = { wi
     if (m.type() === 'error') errors.push(line)
   })
   const session: PageSession = {
-    page, errors, console: logs,
+    page,
+    errors,
+    console: logs,
     url: (pathname) => host.base + pathname,
-    close: async () => { await context.close() },
+    close: async () => {
+      await context.close()
+    },
     reload: async () => {
       await page.goto(host.base, { waitUntil: 'domcontentloaded' })
       await page.waitForSelector('[data-novel-view="shelf"], [data-novel-view="reader"]', { timeout: 15_000 })
     },
-    unmount: async () => { await page.evaluate(() => { (window as unknown as { __novelUnmount(): void }).__novelUnmount() }) },
-    mount: async () => { await page.evaluate(() => { (window as unknown as { __novelMount(): void }).__novelMount() }) },
+    unmount: async () => {
+      await page.evaluate(() => {
+        ;(window as unknown as { __novelUnmount(): void }).__novelUnmount()
+      })
+    },
+    mount: async () => {
+      await page.evaluate(() => {
+        ;(window as unknown as { __novelMount(): void }).__novelMount()
+      })
+    },
     slots: async () => page.evaluate(() => (window as unknown as { __novelSlots: string[] }).__novelSlots),
   }
   await session.reload()
@@ -521,12 +637,21 @@ export async function openPage(host: EpubHost, browser: Browser, viewport = { wi
 
 /** 上传一份 EPUB fixture（真导入链：文件 input → POST local/import → 服务端发布） */
 export async function uploadFixture(s: PageSession, fixture: string, fileName: string): Promise<'reader' | 'receipt'> {
-  await s.page.setInputFiles('input[type=file]', { name: fileName, mimeType: 'application/epub+zip', buffer: makeEpubFixture(fixture) })
+  await s.page.setInputFiles('input[type=file]', {
+    name: fileName,
+    mimeType: 'application/epub+zip',
+    buffer: makeEpubFixture(fixture),
+  })
   return await settleImport(s)
 }
 
 /** 上传任意字节（TXT 回归用：GBK 编码的正文不是 EPUB fixture） */
-export async function uploadBytes(s: PageSession, bytes: Buffer, fileName: string, mimeType: string): Promise<'reader' | 'receipt'> {
+export async function uploadBytes(
+  s: PageSession,
+  bytes: Buffer,
+  fileName: string,
+  mimeType: string,
+): Promise<'reader' | 'receipt'> {
   await s.page.setInputFiles('input[type=file]', { name: fileName, mimeType, buffer: bytes })
   return await settleImport(s)
 }
@@ -547,7 +672,9 @@ export const settle = (ms = 600): Promise<void> => new Promise((r) => setTimeout
 export function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   return Promise.race([
     p,
-    new Promise<T>((_resolve, reject) => { setTimeout(() => reject(new Error(`超时 ${ms}ms：${what}`)), ms) }),
+    new Promise<T>((_resolve, reject) => {
+      setTimeout(() => reject(new Error(`超时 ${ms}ms：${what}`)), ms)
+    }),
   ])
 }
 
@@ -571,18 +698,27 @@ export async function installOnlineSource(host: EpubHost): Promise<string> {
 /** 上架一本书（真 PUT，与客户端同一条路由）。
  *  `progress` 必须**第二笔**发：带 title 的那一笔是「加书」形态（新书按空进度入架），
  *  dispatch 的进度形态要求书已在架上。一笔塞二者会被加书路径吃掉（进度静默丢失）。 */
-export async function seedShelf(host: EpubHost, book: {
-  sourceId: string; bookKey: string; title: string
-  progress?: { chapterIndex: number; offsetRatio: number }
-  totalChapters?: number
-}): Promise<void> {
+export async function seedShelf(
+  host: EpubHost,
+  book: {
+    sourceId: string
+    bookKey: string
+    title: string
+    progress?: { chapterIndex: number; offsetRatio: number }
+    totalChapters?: number
+  },
+): Promise<void> {
   const { progress, ...meta } = book
   await apiJson(host, `/novel-api/shelf/${encodeURIComponent(book.bookKey)}`, {
-    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(meta),
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(meta),
   })
   if (progress !== undefined) {
     await apiJson(host, `/novel-api/shelf/${encodeURIComponent(book.bookKey)}`, {
-      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ progress }),
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ progress }),
     })
   }
 }

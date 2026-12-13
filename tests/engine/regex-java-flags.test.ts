@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { evaluate } from '../../src/engine/index.js'
-import { evalAllInOne } from '../../src/engine/allinone.js'
-import { applyReplaces } from '../../src/engine/replace.js'
-import { compileFullMatchUserRegex, compileUserRegex, normalizeUserRegex } from '../../src/engine/regex-guard.js'
-import { RuleEvalError } from '../../src/engine/errors.js'
-import type { ReplaceStep } from '../../src/engine/types.js'
+import { evaluate } from '@dsh-novel/engine/index.js'
+import { evalAllInOne } from '@dsh-novel/engine/allinone.js'
+import { applyReplaces } from '@dsh-novel/engine/replace.js'
+import { compileFullMatchUserRegex, compileUserRegex, normalizeUserRegex } from '@dsh-novel/engine/regex-guard.js'
+import { RuleEvalError } from '@dsh-novel/engine/errors.js'
+import type { ReplaceStep } from '@dsh-novel/engine/types.js'
 import { rowsOf, valueTextOf } from './value.js'
 
 /**
  * Java `Pattern` 的行内标志组（`(?i)` / `(?m)` / `(?s)` / `(?im)`…）在 JS `RegExp` 里没有等价写法，
- * 直接编译会抛 `Invalid group`。判据与剥除只住 `src/engine/regex-guard.ts` 的归一化构造口
+ * 直接编译会抛 `Invalid group`。判据与剥除只住 `packages/engine/src/regex-guard.ts` 的归一化构造口
  * （`normalizeUserRegex` / `compileUserRegex`）——这里从**行为面**钉住它：直连归一化口、`##` 替换尾、
  * AllInOne 三条用户正则路径，外加「不得误剥 `(?:` / `(?<name>`」「式中不剥」「不支持的字母不猜」这些边界。
  */
@@ -128,28 +128,25 @@ describe('AllInOne：Java 行内标志经同一构造口归一化', () => {
   it('(?s) 剥离 → dotAll（既有钉住用例经新构造口仍绿）', () => {
     const v = evalAllInOne(
       { kind: 'allinone', pattern: '(?s)a\\nhref="([^"]*)"', flags: '' },
-      'a\nhref="/c/1.html">第一章', L, 'toc',
+      'a\nhref="/c/1.html">第一章',
+      L,
+      'toc',
     )
     expect(rowsOf(v)).toEqual([['a\nhref="/c/1.html"', '/c/1.html']])
   })
 
   it('多组连续 (?i)(?m) 全部剥除（旧判据只剥一组）', () => {
-    const v = evalAllInOne(
-      { kind: 'allinone', pattern: '(?i)(?m)^abc$', flags: '' }, 'ABC\nabc', L, 'toc',
-    )
+    const v = evalAllInOne({ kind: 'allinone', pattern: '(?i)(?m)^abc$', flags: '' }, 'ABC\nabc', L, 'toc')
     expect(rowsOf(v)).toEqual([['ABC'], ['abc']])
   })
 
   it('(?: 非捕获组与 (?<name> 命名组原样保留', () => {
-    const v = evalAllInOne(
-      { kind: 'allinone', pattern: '(?<n>甲)(?:乙?)', flags: '' }, '甲乙', L, 'toc',
-    )
+    const v = evalAllInOne({ kind: 'allinone', pattern: '(?<n>甲)(?:乙?)', flags: '' }, '甲乙', L, 'toc')
     expect(rowsOf(v)).toEqual([['甲乙', '甲']])
   })
 
   it('剥后仍非法 / 式中标志 → RuleEvalError（消息含原 pattern，段级定位照旧）', () => {
-    expect(() => evalAllInOne({ kind: 'allinone', pattern: '(?i)(', flags: '' }, 'x', L, 'toc'))
-      .toThrow(RuleEvalError)
+    expect(() => evalAllInOne({ kind: 'allinone', pattern: '(?i)(', flags: '' }, 'x', L, 'toc')).toThrow(RuleEvalError)
     try {
       evalAllInOne({ kind: 'allinone', pattern: '^甲(?m)', flags: '' }, '甲', L, 'toc')
       expect.unreachable()
@@ -162,7 +159,10 @@ describe('AllInOne：Java 行内标志经同一构造口归一化', () => {
 
   it('无标志不回归', () => {
     const v = evalAllInOne({ kind: 'allinone', pattern: '(\\d+)', flags: '' }, 'a1 b22', L, 'toc')
-    expect(rowsOf(v)).toEqual([['1', '1'], ['22', '22']])
+    expect(rowsOf(v)).toEqual([
+      ['1', '1'],
+      ['22', '22'],
+    ])
   })
 
   it('evaluate 端到端：`:(?i)…` 与 `:(?im)…` 走同一构造口', async () => {

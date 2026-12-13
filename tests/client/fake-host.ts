@@ -6,7 +6,7 @@ import type { Mock } from 'vitest'
  * 注册面测试与行为测试都要一个「像宿主一样接注册、像宿主一样选面板、像宿主一样收发设置」的
  * 假体，形状漂移即假红/假绿（fake-deps 先例）。形状只镜像本仓消费的宿主契约面（ADR-0020
  * 窄镜像口径）：注册入席、effect 可退订、`selectPanel(id | null)`——null 那一档是「回到会话面板」，
- * 判据是本仓镜像声明（`src/client/index.tsx` 的窄镜像类型）；`remote.settings` 缺席即宿主未提供
+ * 判据是本仓镜像声明（`packages/client/src/index.tsx` 的窄镜像类型）；`remote.settings` 缺席即宿主未提供
  * 配置面，配置页接入必须静默退让。
  *
  * 设置面替身按**编目契约**演（host `settingsController` 的 `describe` / `mutate`）：
@@ -14,7 +14,11 @@ import type { Mock } from 'vitest'
  * 断言读 `mutateCalls`，而不是读页面内部状态。
  */
 
-export interface Registration { name: string; options: Record<string, unknown>; component: unknown }
+export interface Registration {
+  name: string
+  options: Record<string, unknown>
+  component: unknown
+}
 
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }
 
@@ -27,9 +31,7 @@ export interface SettingsNamespaceView {
   revision: number
 }
 
-export type SettingsPathOp =
-  | { op: 'set'; path: string[]; value: JsonValue }
-  | { op: 'unset'; path: string[] }
+export type SettingsPathOp = { op: 'set'; path: string[]; value: JsonValue } | { op: 'unset'; path: string[] }
 
 export type RemoteResult<T> = { ok: true; value: T } | { ok: false; error: { message: string; code?: string } }
 
@@ -187,7 +189,9 @@ export function fakeCtx(h: FakeHost): unknown {
   const faces: Record<string, unknown> = { slots: h.slots, layout: h.layout, remote: h.remote }
   const ctx = {
     ...faces,
-    get(name: string): unknown { return faces[name] },
+    get(name: string): unknown {
+      return faces[name]
+    },
     effect(fn: () => unknown, label?: string): unknown {
       h.effects.push(String(label))
       return fn()

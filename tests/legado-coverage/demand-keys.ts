@@ -1,5 +1,5 @@
-import { parseObjectJson } from '../../src/services/sources/normalize.js'
-import { exploreKindsFormOf } from '../../src/services/sources/explore-url.js'
+import { parseObjectJson } from '@dsh-novel/server/services/sources/normalize.js'
+import { exploreKindsFormOf } from '@dsh-novel/server/services/sources/explore-url.js'
 
 /**
  * 面 D 需求读数表的键与判据：登记册「N 源带值」的复数入口（这些数是裁定的输入，分母随源增删而漂 ⇒
@@ -20,7 +20,8 @@ export function allStrings(node: unknown, acc: string[] = []): string[] {
   return acc
 }
 
-const nonEmpty = (v: unknown): boolean => typeof v === 'string' ? v.trim() !== '' : v !== undefined && v !== null && v !== ''
+const nonEmpty = (v: unknown): boolean =>
+  typeof v === 'string' ? v.trim() !== '' : v !== undefined && v !== null && v !== ''
 const boxField = (raw: RawSource | undefined, box: string, field: string): boolean => {
   const b = raw?.[box]
   if (!isRecord(b)) return false
@@ -45,18 +46,43 @@ const hasKeyDeep = (node: unknown, name: string): boolean => {
  * 先剥 js 片段。
  */
 const CSS_SELECTOR_PATHS = [
-  'searchUrl', 'exploreUrl',
-  'ruleSearch.bookList', 'ruleSearch.name', 'ruleSearch.author', 'ruleSearch.bookUrl', 'ruleSearch.coverUrl',
-  'ruleSearch.intro', 'ruleSearch.kind', 'ruleSearch.lastChapter', 'ruleSearch.wordCount',
-  'ruleBookInfo.init', 'ruleBookInfo.name', 'ruleBookInfo.author', 'ruleBookInfo.kind', 'ruleBookInfo.wordCount',
-  'ruleBookInfo.intro', 'ruleBookInfo.coverUrl', 'ruleBookInfo.lastChapter', 'ruleBookInfo.bookUrl', 'ruleBookInfo.canReName',
-  'ruleToc.chapterList', 'ruleToc.chapterName', 'ruleToc.chapterUrl', 'ruleToc.updateTime', 'ruleToc.isVolume', 'ruleToc.isVip',
-  'ruleContent.content', 'ruleContent.title', 'ruleContent.replaceRegex', 'ruleContent.nextContentUrl', 'ruleContent.subContent',
+  'searchUrl',
+  'exploreUrl',
+  'ruleSearch.bookList',
+  'ruleSearch.name',
+  'ruleSearch.author',
+  'ruleSearch.bookUrl',
+  'ruleSearch.coverUrl',
+  'ruleSearch.intro',
+  'ruleSearch.kind',
+  'ruleSearch.lastChapter',
+  'ruleSearch.wordCount',
+  'ruleBookInfo.init',
+  'ruleBookInfo.name',
+  'ruleBookInfo.author',
+  'ruleBookInfo.kind',
+  'ruleBookInfo.wordCount',
+  'ruleBookInfo.intro',
+  'ruleBookInfo.coverUrl',
+  'ruleBookInfo.lastChapter',
+  'ruleBookInfo.bookUrl',
+  'ruleBookInfo.canReName',
+  'ruleToc.chapterList',
+  'ruleToc.chapterName',
+  'ruleToc.chapterUrl',
+  'ruleToc.updateTime',
+  'ruleToc.isVolume',
+  'ruleToc.isVip',
+  'ruleContent.content',
+  'ruleContent.title',
+  'ruleContent.replaceRegex',
+  'ruleContent.nextContentUrl',
+  'ruleContent.subContent',
 ]
-const cssSelectorStrings = (raw: RawSource | undefined): string[] => CSS_SELECTOR_PATHS.map((p) =>
-  p.split('.').reduce<unknown>((o, k) => (isRecord(o) ? o[k] : undefined), raw),
-).filter((v): v is string => typeof v === 'string' && v.trim() !== '')
-  .map((v) => v.replace(/\{\{[\s\S]*?\}\}|<js>[\s\S]*?<\/js>|@js:[\s\S]*/gi, ''))
+const cssSelectorStrings = (raw: RawSource | undefined): string[] =>
+  CSS_SELECTOR_PATHS.map((p) => p.split('.').reduce<unknown>((o, k) => (isRecord(o) ? o[k] : undefined), raw))
+    .filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+    .map((v) => v.replace(/\{\{[\s\S]*?\}\}|<js>[\s\S]*?<\/js>|@js:[\s\S]*/gi, ''))
 
 /**
  * **零读数的反空转样品**：现库上的 0 有两种成因——真没人用，或判据接不上任何东西，表里长得一样。
@@ -76,82 +102,184 @@ export const KITCHEN_SINK: RawSource = {
 
 export const DEMAND_KEYS: Array<{ key: string; label: string; test: (raw: RawSource | undefined) => boolean }> = [
   { key: 'exploreUrl', label: '顶层 exploreUrl 非空（D1 的主判据）', test: (r) => rawField(r, 'exploreUrl') },
-  { key: 'exploreUrlRuleExploreOnly', label: '只带 ruleExplore 容器、exploreUrl 为空（D1 的"另一半"）', test: (r) => !rawField(r, 'exploreUrl') && allStrings(r?.ruleExplore).some((s) => s.trim() !== '') },
-  { key: 'exploreBookList', label: 'ruleExplore.bookList 非空（自带列表规则的发现面源）', test: (r) => boxField(r, 'ruleExplore', 'bookList') },
-  { key: 'searchUrlPage', label: 'searchUrl 含 {{page}}（D2 搜索翻页）', test: (r) => anyStr(r?.searchUrl ?? r?.ruleSearch, /\{\{\s*page\s*\}\}/) },
-  { key: 'tocIsVip', label: 'ruleToc.isVip 非空（D3 / 审计唯一 residual）', test: (r) => boxField(r, 'ruleToc', 'isVip') },
+  {
+    key: 'exploreUrlRuleExploreOnly',
+    label: '只带 ruleExplore 容器、exploreUrl 为空（D1 的"另一半"）',
+    test: (r) => !rawField(r, 'exploreUrl') && allStrings(r?.ruleExplore).some((s) => s.trim() !== ''),
+  },
+  {
+    key: 'exploreBookList',
+    label: 'ruleExplore.bookList 非空（自带列表规则的发现面源）',
+    test: (r) => boxField(r, 'ruleExplore', 'bookList'),
+  },
+  {
+    key: 'searchUrlPage',
+    label: 'searchUrl 含 {{page}}（D2 搜索翻页）',
+    test: (r) => anyStr(r?.searchUrl ?? r?.ruleSearch, /\{\{\s*page\s*\}\}/),
+  },
+  {
+    key: 'tocIsVip',
+    label: 'ruleToc.isVip 非空（D3 / 审计唯一 residual）',
+    test: (r) => boxField(r, 'ruleToc', 'isVip'),
+  },
   { key: 'tocIsVolume', label: 'ruleToc.isVolume 非空（D3）', test: (r) => boxField(r, 'ruleToc', 'isVolume') },
   { key: 'tocUpdateTime', label: 'ruleToc.updateTime 非空（D3）', test: (r) => boxField(r, 'ruleToc', 'updateTime') },
   { key: 'contentTitle', label: 'ruleContent.title 非空（D4）', test: (r) => boxField(r, 'ruleContent', 'title') },
-  { key: 'contentSubContent', label: 'ruleContent.subContent 非空', test: (r) => boxField(r, 'ruleContent', 'subContent') },
+  {
+    key: 'contentSubContent',
+    label: 'ruleContent.subContent 非空',
+    test: (r) => boxField(r, 'ruleContent', 'subContent'),
+  },
   { key: 'concurrentRate', label: 'concurrentRate 非空（D5 源级限速）', test: (r) => rawField(r, 'concurrentRate') },
-  { key: 'enabledCookieJar', label: 'enabledCookieJar 为真（布尔，不是串）', test: (r) => r?.enabledCookieJar === true || r?.enabledCookieJar === 'true' },
+  {
+    key: 'enabledCookieJar',
+    label: 'enabledCookieJar 为真（布尔，不是串）',
+    test: (r) => r?.enabledCookieJar === true || r?.enabledCookieJar === 'true',
+  },
   // 这两条是**子串宽判据**不是权威读数（真口径按 URL 尾 `,{…}` 切分，权威见矩阵
   // b-opt-charset-form-fidelity 与 b-opt-retry）；这里没有 URL 上下文可复用，两边数字本就该不同。
-  { key: 'charsetOption', label: '某处字符串含 charset 字样（子串宽判据，权威见矩阵 b-opt-charset-form-fidelity）', test: (r) => anyStr(r, /charset/i) },
-  { key: 'retryOption', label: '某处字符串含 retry 字样（同上；矩阵 b-opt-retry 记的是按真入口 0 源）', test: (r) => anyStr(r, /retry/i) },
-  { key: 'loginUrl', label: 'loginUrl 非空（登录面：URL 形态 vs js 形态见下两条）', test: (r) => rawField(r, 'loginUrl') },
-  { key: 'loginUrlJsForm', label: 'loginUrl 是 js 形态（含 @js: 或 <js>）', test: (r) => anyStr(r?.loginUrl, /@js:|<js>/) },
+  {
+    key: 'charsetOption',
+    label: '某处字符串含 charset 字样（子串宽判据，权威见矩阵 b-opt-charset-form-fidelity）',
+    test: (r) => anyStr(r, /charset/i),
+  },
+  {
+    key: 'retryOption',
+    label: '某处字符串含 retry 字样（同上；矩阵 b-opt-retry 记的是按真入口 0 源）',
+    test: (r) => anyStr(r, /retry/i),
+  },
+  {
+    key: 'loginUrl',
+    label: 'loginUrl 非空（登录面：URL 形态 vs js 形态见下两条）',
+    test: (r) => rawField(r, 'loginUrl'),
+  },
+  {
+    key: 'loginUrlJsForm',
+    label: 'loginUrl 是 js 形态（含 @js: 或 <js>）',
+    test: (r) => anyStr(r?.loginUrl, /@js:|<js>/),
+  },
   { key: 'loginCheckJs', label: 'loginCheckJs 非空', test: (r) => rawField(r, 'loginCheckJs') },
   { key: 'loginUi', label: 'loginUi 非空', test: (r) => rawField(r, 'loginUi') },
   { key: 'searchKind', label: 'ruleSearch.kind 非空', test: (r) => boxField(r, 'ruleSearch', 'kind') },
   { key: 'searchWordCount', label: 'ruleSearch.wordCount 非空', test: (r) => boxField(r, 'ruleSearch', 'wordCount') },
   { key: 'detailKind', label: 'ruleBookInfo.kind 非空', test: (r) => boxField(r, 'ruleBookInfo', 'kind') },
-  { key: 'detailWordCount', label: 'ruleBookInfo.wordCount 非空', test: (r) => boxField(r, 'ruleBookInfo', 'wordCount') },
-  { key: 'canReName', label: 'ruleBookInfo.canReName 非空（值形态是字符串 "1"/"true"）', test: (r) => boxField(r, 'ruleBookInfo', 'canReName') },
-  { key: 'preUpdateJs', label: 'preUpdateJs 非空（任一容器）', test: (r) => boxField(r, 'ruleToc', 'preUpdateJs') || rawField(r, 'preUpdateJs') },
-  { key: 'bookSourceComment', label: 'bookSourceComment 非空（脚本经 source.* 读它）', test: (r) => rawField(r, 'bookSourceComment') },
+  {
+    key: 'detailWordCount',
+    label: 'ruleBookInfo.wordCount 非空',
+    test: (r) => boxField(r, 'ruleBookInfo', 'wordCount'),
+  },
+  {
+    key: 'canReName',
+    label: 'ruleBookInfo.canReName 非空（值形态是字符串 "1"/"true"）',
+    test: (r) => boxField(r, 'ruleBookInfo', 'canReName'),
+  },
+  {
+    key: 'preUpdateJs',
+    label: 'preUpdateJs 非空（任一容器）',
+    test: (r) => boxField(r, 'ruleToc', 'preUpdateJs') || rawField(r, 'preUpdateJs'),
+  },
+  {
+    key: 'bookSourceComment',
+    label: 'bookSourceComment 非空（脚本经 source.* 读它）',
+    test: (r) => rawField(r, 'bookSourceComment'),
+  },
   // 下面五条把「本库 0 需求方」的行也纳入同一入口：零读数比非零更容易悄悄失效
   // （非零要动手做才会发现错，零只需要下一个人信它）。
-  { key: 'tocFormatJs', label: '任一层 ruleToc.formatJs 非空（含归一化 rules 容器；矩阵 c-toc-format-js 的重开条件就是这条冒出 1 源）', test: (r) => hasKeyDeep(r?.ruleToc, 'formatJs') || boxField(r, 'ruleToc', 'formatJs') },
-  { key: 'reSegment', label: 'raw 全串含 reSegment 字样（子串宽判据；矩阵 g-paragraph-title 的另一侧是规则字段表，两边本就不同）', test: (r) => anyStr(r, /reSegment/) },
+  {
+    key: 'tocFormatJs',
+    label: '任一层 ruleToc.formatJs 非空（含归一化 rules 容器；矩阵 c-toc-format-js 的重开条件就是这条冒出 1 源）',
+    test: (r) => hasKeyDeep(r?.ruleToc, 'formatJs') || boxField(r, 'ruleToc', 'formatJs'),
+  },
+  {
+    key: 'reSegment',
+    label: 'raw 全串含 reSegment 字样（子串宽判据；矩阵 g-paragraph-title 的另一侧是规则字段表，两边本就不同）',
+    test: (r) => anyStr(r, /reSegment/),
+  },
   { key: 'paragraphTitle', label: 'raw 全串含 paragraphTitle 字样（同上）', test: (r) => anyStr(r, /paragraphTitle/) },
-  { key: 'javaRefreshExplore', label: '调用名 `java.refreshExplore(` 出现（按 raw 全串；「会不会被执行」要逐处读上下文，本表只给上界，见矩阵 h-source-refresh-explore）', test: (r) => anyStr(r, /java\.refreshExplore\s*\(/) },
-  { key: 'sourceStateStore', label: '调用名 `source.{setVariable,getVariable,getKey,put,get}(` 出现（上界：静态写容器≠需要跨重启存活）', test: (r) => anyStr(r, /\bsource\.(?:setVariable|getVariable|getKey|put|get)\s*\(/) },
+  {
+    key: 'javaRefreshExplore',
+    label:
+      '调用名 `java.refreshExplore(` 出现（按 raw 全串；「会不会被执行」要逐处读上下文，本表只给上界，见矩阵 h-source-refresh-explore）',
+    test: (r) => anyStr(r, /java\.refreshExplore\s*\(/),
+  },
+  {
+    key: 'sourceStateStore',
+    label: '调用名 `source.{setVariable,getVariable,getKey,put,get}(` 出现（上界：静态写容器≠需要跨重启存活）',
+    test: (r) => anyStr(r, /\bsource\.(?:setVariable|getVariable|getKey|put|get)\s*\(/),
+  },
   { key: 'jsLib', label: 'jsLib 非空', test: (r) => rawField(r, 'jsLib') },
   // 探针关键词：`services/types.ts` 的 probeKeyword 词条只指这条命令，不写数——注释里的数没有
   // 复入口，会静默过期。
-  { key: 'probeKeyword', label: 'ruleSearch.checkKeyWord 非空（顶层 checkKeyWord 也算；探针首词的需求方）', test: (r) => boxField(r, 'ruleSearch', 'checkKeyWord') || rawField(r, 'checkKeyWord') },
-  { key: 'nonTextSource', label: '非文本源（bookSourceType 有值且不是 0/"0"）', test: (r) => r?.bookSourceType !== undefined && r.bookSourceType !== 0 && r.bookSourceType !== '0' && r.bookSourceType !== null && r.bookSourceType !== '' },
+  {
+    key: 'probeKeyword',
+    label: 'ruleSearch.checkKeyWord 非空（顶层 checkKeyWord 也算；探针首词的需求方）',
+    test: (r) => boxField(r, 'ruleSearch', 'checkKeyWord') || rawField(r, 'checkKeyWord'),
+  },
+  {
+    key: 'nonTextSource',
+    label: '非文本源（bookSourceType 有值且不是 0/"0"）',
+    test: (r) =>
+      r?.bookSourceType !== undefined &&
+      r.bookSourceType !== 0 &&
+      r.bookSourceType !== '0' &&
+      r.bookSourceType !== null &&
+      r.bookSourceType !== '',
+  },
   // URL 页码形态 `<a,b,c>`：判据在**这里唯一地**写死（分桶重叠会造出假负结果，见矩阵
   // d-search-paging）——剥 js 与 `{{}}` 后 URL 位仍含 `<…>` 组，按**源**去重；别的宽度只在矩阵行
   // 留读数，不当第二个主人。
   {
     key: 'pageAngleListUrl',
-    label: 'URL 位（searchUrl/exploreUrl）剥掉 js 片段与 {{}} 后仍含 <…> 组（按源去重；矩阵 b-page-angle-list 的主判据）',
-    test: (r) => [r?.searchUrl, r?.exploreUrl].some((v) =>
-      typeof v === 'string'
-      && /<[^<>]+>/.test(v.replace(/\{\{[\s\S]*?\}\}|<js>[\s\S]*?<\/js>|@js:[\s\S]*/gi, ''))),
+    label:
+      'URL 位（searchUrl/exploreUrl）剥掉 js 片段与 {{}} 后仍含 <…> 组（按源去重；矩阵 b-page-angle-list 的主判据）',
+    test: (r) =>
+      [r?.searchUrl, r?.exploreUrl].some(
+        (v) =>
+          typeof v === 'string' && /<[^<>]+>/.test(v.replace(/\{\{[\s\S]*?\}\}|<js>[\s\S]*?<\/js>|@js:[\s\S]*/gi, '')),
+      ),
   },
   {
     key: 'headerLenientOnly',
-    label: '静态 header 严格 JSON 解析不了、但单引号宽松能解析（按源；矩阵 b-header-static 的主判据——这类头读得出，宽松半边漏了就是静默丢）',
+    label:
+      '静态 header 严格 JSON 解析不了、但单引号宽松能解析（按源；矩阵 b-header-static 的主判据——这类头读得出，宽松半边漏了就是静默丢）',
     test: (r) => {
       const h = r?.header
       if (typeof h !== 'string' || /^\s*(@js:|<js>)/i.test(h)) return false
       // 「严格解析不了、宽松能解析」的宽松半边走 normalize.parseObjectJson 单点
       //（严格 → 单引号交换两步都在里面；这里只需判「严格这步失败」）
-      try { JSON.parse(h); return false } catch {
+      try {
+        JSON.parse(h)
+        return false
+      } catch {
         return parseObjectJson(h) !== undefined
       }
     },
   },
   {
     key: 'uppercaseCssSelector',
-    label: '选择器位出现含大写的 class / 属性值 token（**上界、不是需求方**：只有页面里实际大小写不一致才是受害者，判据与来历见矩阵 a-css-case-insensitive-match）',
-    test: (r) => cssSelectorStrings(r).some((s) => {
-      const re = /\.([A-Za-z_][\w-]*)|\[\s*[\w-]+\s*[=~^$*|]?=\s*["']?([^\]"']+)/g
-      let m: RegExpExecArray | null
-      while ((m = re.exec(s)) !== null) { if (/[A-Z]/.test(m[1] ?? m[2] ?? '')) return true }
-      return false
-    }),
+    label:
+      '选择器位出现含大写的 class / 属性值 token（**上界、不是需求方**：只有页面里实际大小写不一致才是受害者，判据与来历见矩阵 a-css-case-insensitive-match）',
+    test: (r) =>
+      cssSelectorStrings(r).some((s) => {
+        const re = /\.([A-Za-z_][\w-]*)|\[\s*[\w-]+\s*[=~^$*|]?=\s*["']?([^\]"']+)/g
+        let m: RegExpExecArray | null
+        while ((m = re.exec(s)) !== null) {
+          if (/[A-Z]/.test(m[1] ?? m[2] ?? '')) return true
+        }
+        return false
+      }),
   },
   // 节点导航（矩阵 h-jsoup-live-node-navigation）：判据是**调用形**，当下为 0 故形状已塞进
   // KITCHEN_SINK。命中不等于受害者（可能包在 try 里），但「有没有人写这个形状」只有它能回答。
   {
     key: 'jsoupNodeNav',
-    label: '调用形 `.parent(|.children(|.elementSiblingIndex(|.nextElementSibling(|.previousElementSibling(|.siblings(|.closest(|.next(|.prev(|.index(` 出现（上界：会不会被执行要逐处读上下文；矩阵 h-jsoup-live-node-navigation）',
-    test: (r) => anyStr(r, /\.(?:parent|children|elementSiblingIndex|nextElementSibling|previousElementSibling|siblings|closest|next|prev|index)\s*\(/),
+    label:
+      '调用形 `.parent(|.children(|.elementSiblingIndex(|.nextElementSibling(|.previousElementSibling(|.siblings(|.closest(|.next(|.prev(|.index(` 出现（上界：会不会被执行要逐处读上下文；矩阵 h-jsoup-live-node-navigation）',
+    test: (r) =>
+      anyStr(
+        r,
+        /\.(?:parent|children|elementSiblingIndex|nextElementSibling|previousElementSibling|siblings|closest|next|prev|index)\s*\(/,
+      ),
   },
   // 登录面三档形态（矩阵 b-login-ui）：非空总数已有键 `loginUi`，这两条把「形态」也变成可重算的
   {

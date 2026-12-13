@@ -8,10 +8,10 @@ import {
   splitBracketSuffix,
   splitExclude,
   splitIndexSuffix,
-} from '../../src/engine/rule-lexeme.js'
+} from '@dsh-novel/engine/rule-lexeme.js'
 
 /**
- * 词素单点（`src/engine/rule-lexeme.ts`）等价门：段切分 / 词链 / 索引后缀 / `!` 排除 / `##` 尾配对。
+ * 词素单点（`packages/engine/src/rule-lexeme.ts`）等价门：段切分 / 词链 / 索引后缀 / `!` 排除 / `##` 尾配对。
  *
  * 等价判据 = **冻结旧实现的逐字段输出**（同一输入，含边界与错误形态）；端到端一致性另由
  * `rule-parse-behavior.test.ts` / `rule-semantic.test.ts`（编译入口两侧）与
@@ -40,7 +40,13 @@ describe('词素单点 · splitIndexSuffix / parseIndexSuffix（位置后缀）'
   it('冒号分隔的索引列表（集合口径）', () => {
     expect(splitIndexSuffix('li.0:2')).toEqual({
       base: 'li',
-      index: { kind: 'multi', entries: [{ kind: 'index', value: 0 }, { kind: 'index', value: 2 }] },
+      index: {
+        kind: 'multi',
+        entries: [
+          { kind: 'index', value: 0 },
+          { kind: 'index', value: 2 },
+        ],
+      },
     })
   })
   it('`all` 后缀', () => {
@@ -57,7 +63,10 @@ describe('词素单点 · splitIndexSuffix / parseIndexSuffix（位置后缀）'
     expect(parseIndexSuffix('-2')).toEqual({ kind: 'index', value: -2 })
     expect(parseIndexSuffix('0:2')).toEqual({
       kind: 'multi',
-      entries: [{ kind: 'index', value: 0 }, { kind: 'index', value: 2 }],
+      entries: [
+        { kind: 'index', value: 0 },
+        { kind: 'index', value: 2 },
+      ],
     })
     expect(parseIndexSuffix('foo')).toBeNull()
     expect(parseIndexSuffix('0:foo')).toBeNull()
@@ -87,7 +96,13 @@ describe('词素单点 · splitBracketSuffix（方括号索引 / 排除）', () 
   it('多条目收成并集（multi）', () => {
     expect(splitBracketSuffix('li[0,2]')).toEqual({
       base: 'li',
-      index: { kind: 'multi', entries: [{ kind: 'index', value: 0 }, { kind: 'index', value: 2 }] },
+      index: {
+        kind: 'multi',
+        entries: [
+          { kind: 'index', value: 0 },
+          { kind: 'index', value: 2 },
+        ],
+      },
     })
   })
   it('空条目 / 无方括号 → null（交回常规识别）', () => {
@@ -159,7 +174,7 @@ describe('词素单点 · pairTailSlices（`##` 尾两两配对）', () => {
 
 describe('词素单点 · 纯度', () => {
   it('零值 import：只许一条类型 import（不引运行时模块）', () => {
-    const src = readFileSync(new URL('../../src/engine/rule-lexeme.ts', import.meta.url), 'utf8')
+    const src = readFileSync(new URL('../../packages/engine/src/rule-lexeme.ts', import.meta.url), 'utf8')
     // 按行切分容忍工作区换行风格：仓内 checkout 可能是 CRLF（core.autocrlf），判据只认 import 行本身
     expect(src.split(/\r?\n/).filter((line) => line.startsWith('import '))).toEqual([
       "import type { ExcludeSpec, IndexSpec, ReplaceStep, RuleUsage } from './types.js'",

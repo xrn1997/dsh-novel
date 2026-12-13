@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { EngineError, UnsupportedRuleError } from '../../src/engine/errors.js'
-import { lex } from '../../src/engine/rule/lexer.js'
-import { parseCst } from '../../src/engine/rule/parser.js'
-import type { CstNode } from '../../src/engine/rule/parser.js'
-import { analyze } from '../../src/engine/rule/semantic.js'
-import type { RuleIR } from '../../src/engine/rule/ir.js'
-import { printCanonical, printLossless } from '../../src/engine/rule/printer.js'
-import { lower } from '../../src/engine/rule/lowering.js'
-import type { RuleUsage } from '../../src/engine/types.js'
+import { EngineError, UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
+import { lex } from '@dsh-novel/engine/rule/lexer.js'
+import { parseCst } from '@dsh-novel/engine/rule/parser.js'
+import type { CstNode } from '@dsh-novel/engine/rule/parser.js'
+import { analyze } from '@dsh-novel/engine/rule/semantic.js'
+import type { RuleIR } from '@dsh-novel/engine/rule/ir.js'
+import { printCanonical, printLossless } from '@dsh-novel/engine/rule/printer.js'
+import { lower } from '@dsh-novel/engine/rule/lowering.js'
+import type { RuleUsage } from '@dsh-novel/engine/types.js'
 import { CASES, type ConformanceCase } from './rule-conformance/cases.js'
 import { stripSpans } from '../support/rule-spans.js'
 
@@ -127,9 +127,10 @@ describe('Printer：规范打印 round-trip（去 span 投影）与幂等', () =
       const canonical = printCanonical(ir)
       expect(canonical, `规则「${JSON.stringify(c.rule)}」的规范串`).toBe(c.canonical)
       if (c.keepTokens) {
-        expect(lex(canonical).map((token) => token.text), `规则「${JSON.stringify(c.rule)}」的 token 序列`).toEqual(
-          lex(c.rule).map((token) => token.text),
-        )
+        expect(
+          lex(canonical).map((token) => token.text),
+          `规则「${JSON.stringify(c.rule)}」的 token 序列`,
+        ).toEqual(lex(c.rule).map((token) => token.text))
       }
       const reread = reanalyzeCanonical(ir)
       expect(stripSpans(reread), `规则「${JSON.stringify(c.rule)}」重读 IR 去 span`).toEqual(stripSpans(ir))
@@ -149,7 +150,12 @@ describe('Printer：规范打印 round-trip（去 span 投影）与幂等', () =
     }
   })
 
-  interface CanonicalCase { rule: string; usage: RuleUsage; mode?: 'json'; canonical: string }
+  interface CanonicalCase {
+    rule: string
+    usage: RuleUsage
+    mode?: 'json'
+    canonical: string
+  }
   const CANONICAL_CASES: readonly CanonicalCase[] = [
     // 组合符：|| → first / && → and / %% → zip；空支被丢弃后组合符仍回写（`first` 与缺省同档不写）
     { rule: 'text', usage: 'value', canonical: 'text' },
@@ -265,7 +271,11 @@ describe('Printer：JSON 模式同形 IR 由 modeHint 区分（可重读、不�
 // ── ③ Task 7/8 交接样例：CASES 之外的边界也过 round-trip ─────────────────
 
 describe('Printer：交接样例 round-trip（CASES 之外的边界）', () => {
-  interface HandoverCase { rule: string; usage: RuleUsage; mode?: 'json' }
+  interface HandoverCase {
+    rule: string
+    usage: RuleUsage
+    mode?: 'json'
+  }
   // `+` 前缀四种形态 / AllInOne / regexRow / 尾与空白 / 受保护区 / JSON 模式 / 隐式 JSONPath
   const HANDOVER_CASES: readonly HandoverCase[] = [
     { rule: '+class.item@text', usage: 'value' },
@@ -371,7 +381,11 @@ function mutate(rule: string, random: () => number, ops: number): string {
   return out
 }
 
-interface FuzzInput { rule: string; usage: RuleUsage; mode?: 'json' }
+interface FuzzInput {
+  rule: string
+  usage: RuleUsage
+  mode?: 'json'
+}
 
 function pick<T>(random: () => number, items: readonly T[], fallback: T): T {
   return items[Math.floor(random() * items.length)] ?? fallback
@@ -381,8 +395,21 @@ function pick<T>(random: () => number, items: readonly T[], fallback: T): T {
 function synthesize(random: () => number): FuzzInput {
   const prefixes = ['', '-', '+', '@', '@css:', '@XPath:', '@json:', '@get:{n}', '@put:{k:"v"}', '@@'] as const
   const segments = [
-    'text', 'html', 'class.item', 'li[-1:0]', 'tag.a.-2', '$.a.b', 'data[*]', '//div[@id="x"]',
-    '<js>x</js>', '{{a||b}}', 'put:{k:"v"}', '第$1章', 'https://e.com/{{page}}', 'bookId', 'li[!a:b]',
+    'text',
+    'html',
+    'class.item',
+    'li[-1:0]',
+    'tag.a.-2',
+    '$.a.b',
+    'data[*]',
+    '//div[@id="x"]',
+    '<js>x</js>',
+    '{{a||b}}',
+    'put:{k:"v"}',
+    '第$1章',
+    'https://e.com/{{page}}',
+    'bookId',
+    'li[!a:b]',
   ] as const
   const combinators = ['', '||', '&&', '%%'] as const
   const tails = ['', '##甲##乙', '##甲', '###', '##<!--[\\s\\S]*?-->##'] as const
@@ -394,11 +421,12 @@ function synthesize(random: () => number): FuzzInput {
   const secondCombinator = pick(random, combinators, '')
   const third = pick(random, segments, 'text')
   const tail = pick(random, tails, '')
-  const chain = firstCombinator === ''
-    ? left
-    : secondCombinator === ''
-      ? `${left}${firstCombinator}${right}`
-      : `${left}${firstCombinator}${right}${secondCombinator}${third}`
+  const chain =
+    firstCombinator === ''
+      ? left
+      : secondCombinator === ''
+        ? `${left}${firstCombinator}${right}`
+        : `${left}${firstCombinator}${right}${secondCombinator}${third}`
   const usage: RuleUsage = random() < 0.5 ? 'value' : 'list'
   const fuzz: FuzzInput = { rule: `${prefix}${chain}${tail}`, usage }
   if (random() < 0.12) fuzz.mode = 'json'
@@ -540,7 +568,10 @@ describe('Printer：RF5 fuzz 不变量与死线（超长 / 深嵌套）', () => 
 // ── ⑥ pattern 尾 `#` 与尾 `##`/`###` 的边界：规范打印不得翻转 onlyOne ──────
 
 describe('Printer：pattern 尾 # / ### 边界的 onlyOne 翻转（P2b T5b 复现）', () => {
-  interface HashBoundaryCase { rule: string; usage: RuleUsage }
+  interface HashBoundaryCase {
+    rule: string
+    usage: RuleUsage
+  }
   const HASH_BOUNDARY_CASES: readonly HashBoundaryCase[] = [
     // 最小复现：奇数残项 `pattern=x#` 换空串。规范打印曾补成 `##x###`，重读翻成 onlyOne + `x→`。
     { rule: 'a##x#', usage: 'value' },
@@ -577,4 +608,3 @@ describe('Printer：pattern 尾 # / ### 边界的 onlyOne 翻转（P2b T5b 复�
     expect(flaggedReread.replaces).toEqual([{ pattern: '#', flags: '', replacement: '' }])
   })
 })
-

@@ -31,6 +31,6 @@ export function roundOf(raw: string | undefined): RuleRound {
   if (isRuleRound(raw)) return raw
   throw new Error(
     `DSH_RULE_ROUND 非法：${JSON.stringify(raw)}；` +
-    `合法值只有 ${RULE_ROUNDS.join(' / ')}（缺省 = 0/3）——不 trim、不猜近义词。`,
+      `合法值只有 ${RULE_ROUNDS.join(' / ')}（缺省 = 0/3）——不 trim、不猜近义词。`,
   )
 }

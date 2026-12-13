@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useSearchJob } from '../../../src/client/search/search-job.js'
-import { SearchJobs } from '../../../src/services/sources/search-job.js'
-import type { SearchGroup } from '../../../src/shared/wire.js'
+import { useSearchJob } from '../../../packages/client/src/search/search-job.js'
+import { SearchJobs } from '@dsh-novel/server/services/sources/search-job.js'
+import type { SearchGroup } from '@dsh-novel/shared/wire.js'
 import { makeCoreDeps } from '../fake-deps.js'
 import type { DepsOverrides } from '../fake-deps.js'
 import { pick } from '../../support/fixture.js'
@@ -47,7 +47,10 @@ const serverDeps = (jobs: SearchJobs, over: DepsOverrides = {}): ReturnType<type
   })
 
 /** SSE 假 adapter：帧由用例喂；abort 即关流（记录关流与否，换轮不许留双流） */
-interface OpenStream { onFrame: (data: string) => void; signal: AbortSignal }
+interface OpenStream {
+  onFrame: (data: string) => void
+  signal: AbortSignal
+}
 const captureStreams = (): { streams: OpenStream[]; apiEventStream: unknown } => {
   const streams: OpenStream[] = []
   const apiEventStream = vi.fn(async (_p: string, onFrame: (data: string) => void, signal: AbortSignal) => {
@@ -68,14 +71,16 @@ describe('搜索观察 module：轮次身份与游标不可分开（换轮 = 丢
     const deps = serverDeps(jobs, { apiEventStream })
     const hook = renderHook(() => useSearchJob(deps))
 
-    await waitFor(() => expect(hook.result.current.round?.id).toBe('A'))   // 挂载恢复：甲轮基线
+    await waitFor(() => expect(hook.result.current.round?.id).toBe('A')) // 挂载恢复：甲轮基线
     await waitFor(() => expect(streams.length).toBe(1))
 
     // 页面乙提交 B 轮：服务端单槽替换；甲的连接从此泵出 B 的快照（按甲的旧游标切片，
     // B-first 已被 since 吃掉）——这就是「旧 since 读新任务」在推送侧的形态
     startRound(jobs, '乙词', ['B-first', 'B-second'])
     expect(jobs.snapshot(1)?.added.map((g) => g.sourceId)).toEqual(['B-second'])
-    await act(async () => { pick(streams, 0).onFrame(JSON.stringify({ job: jobs.snapshot(1) })) })
+    await act(async () => {
+      pick(streams, 0).onFrame(JSON.stringify({ job: jobs.snapshot(1) }))
+    })
 
     await waitFor(() => expect(groupIds(hook)).toEqual(['B-first', 'B-second']))
     const round = hook.result.current.round
@@ -90,16 +95,19 @@ describe('搜索观察 module：轮次身份与游标不可分开（换轮 = 丢
   it('旧 since 读新任务（快照轮询）：轮询带旧游标读到新轮切片 → 收敛到乙轮完整基线，B-first 不丢', async () => {
     const jobs = makeJobs()
     startRound(jobs, '甲词', ['A-result'])
-    const deps = serverDeps(jobs)                    // apiEventStream 缺省：立刻结束 → 走轮询地基
+    const deps = serverDeps(jobs) // apiEventStream 缺省：立刻结束 → 走轮询地基
     const hook = renderHook(() => useSearchJob(deps))
     await waitFor(() => expect(hook.result.current.round?.id).toBe('A'))
 
     // 轮询节拍之间页面乙换轮；下一次轮询仍带旧游标（服务端只认当前槽 + 数字游标）
     startRound(jobs, '乙词', ['B-first', 'B-second'])
-    await waitFor(() => {
-      expect(hook.result.current.round?.id).toBe('B')
-      expect(groupIds(hook)).toEqual(['B-first', 'B-second'])
-    }, { timeout: 4000 })
+    await waitFor(
+      () => {
+        expect(hook.result.current.round?.id).toBe('B')
+        expect(groupIds(hook)).toEqual(['B-first', 'B-second'])
+      },
+      { timeout: 4000 },
+    )
     expect(hook.result.current.round?.keyword).toBe('乙词')
     // 基线是显式 since=0 重读出来的，不是把切片硬接在旧累积后面
     const apiGet = deps.apiGet as ReturnType<typeof vi.fn>
@@ -109,7 +117,7 @@ describe('搜索观察 module：轮次身份与游标不可分开（换轮 = 丢
   it('基线与连接之间换轮：恢复读到甲轮、连接泵出的首帧已是乙轮切片 → 首帧即换轮，收敛乙轮完整基线', async () => {
     const jobs = makeJobs()
     startRound(jobs, '甲词', ['A-result'])
-    const snapshotA = jobs.snapshot(0)               // 恢复基线在换轮前读到的那份
+    const snapshotA = jobs.snapshot(0) // 恢复基线在换轮前读到的那份
     const { streams, apiEventStream } = captureStreams()
     let reads = 0
     const apiGet = vi.fn(async (path: string) => {
@@ -124,7 +132,9 @@ describe('搜索观察 module：轮次身份与游标不可分开（换轮 = 丢
     await waitFor(() => expect(streams.length).toBe(1))
 
     startRound(jobs, '乙词', ['B-first', 'B-second'])
-    await act(async () => { pick(streams, 0).onFrame(JSON.stringify({ job: jobs.snapshot(1) })) })
+    await act(async () => {
+      pick(streams, 0).onFrame(JSON.stringify({ job: jobs.snapshot(1) }))
+    })
 
     await waitFor(() => expect(groupIds(hook)).toEqual(['B-first', 'B-second']))
     expect(hook.result.current.round?.id).toBe('B')
@@ -139,17 +149,21 @@ describe('搜索观察 module：轮次身份与游标不可分开（换轮 = 丢
     startRound(jobs, '甲词', ['A-result'])
     const { streams, apiEventStream } = captureStreams()
     const apiSend = vi.fn(async () => {
-      startRound(jobs, '乙词', ['B-first'])          // POST 起乙轮（服务端单槽替换）
+      startRound(jobs, '乙词', ['B-first']) // POST 起乙轮（服务端单槽替换）
       return { jobId: 'B' }
     })
     const deps = serverDeps(jobs, { apiEventStream, apiSend })
     const hook = renderHook(() => useSearchJob(deps, undefined, { resume: false }))
-    await waitFor(() => expect(hook.result.current.round?.id).toBe('A'))   // 恢复快照照读
-    expect(streams).toHaveLength(0)                                        // 但不为它开流
+    await waitFor(() => expect(hook.result.current.round?.id).toBe('A')) // 恢复快照照读
+    expect(streams).toHaveLength(0) // 但不为它开流
 
-    await act(async () => { await hook.result.current.submit('乙词') })
-    await waitFor(() => expect(streams.length).toBe(1))                     // 自己提交后才开观察
-    await act(async () => { pick(streams, 0).onFrame(JSON.stringify({ job: jobs.snapshot(0) })) })
+    await act(async () => {
+      await hook.result.current.submit('乙词')
+    })
+    await waitFor(() => expect(streams.length).toBe(1)) // 自己提交后才开观察
+    await act(async () => {
+      pick(streams, 0).onFrame(JSON.stringify({ job: jobs.snapshot(0) }))
+    })
     await waitFor(() => expect(hook.result.current.round?.id).toBe('B'))
     expect(hook.result.current.round?.groups.map((g) => g.sourceId)).toEqual(['B-first'])
   })

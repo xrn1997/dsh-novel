@@ -1,12 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { EngineError } from '../../src/engine/errors.js'
-import { analyze } from '../../src/engine/rule/semantic.js'
-import { lex } from '../../src/engine/rule/lexer.js'
-import { lower } from '../../src/engine/rule/lowering.js'
-import { parseCst, type CstNode } from '../../src/engine/rule/parser.js'
-import type { RuleUsage } from '../../src/engine/types.js'
+import { EngineError } from '@dsh-novel/engine/errors.js'
+import { analyze } from '@dsh-novel/engine/rule/semantic.js'
+import { lex } from '@dsh-novel/engine/rule/lexer.js'
+import { lower } from '@dsh-novel/engine/rule/lowering.js'
+import { parseCst, type CstNode } from '@dsh-novel/engine/rule/parser.js'
+import type { RuleUsage } from '@dsh-novel/engine/types.js'
 import { messageSkeleton } from '../content-audit-classify.js'
 import { isRecord } from '../legado-coverage/demand-keys.js'
 import { roundOf, type RuleRound } from '../support/rule-round.js'
@@ -229,10 +229,7 @@ function hasErrorNode(node: CstNode): boolean {
   return node.kind === 'error' || node.children.some((child) => hasErrorNode(child))
 }
 
-type SemanticOutcome =
-  | { kind: 'accepted' }
-  | { kind: 'rejected'; error: EngineError }
-  | { kind: 'panic' }
+type SemanticOutcome = { kind: 'accepted' } | { kind: 'rejected'; error: EngineError } | { kind: 'panic' }
 
 /** 语义层：`analyze` + `lower`（= `compileRulePlan` 的两步本体）；非 `EngineError` 是 panic。 */
 function semanticOutcomeOf(cst: CstNode, usage: RuleUsage): SemanticOutcome {
@@ -275,8 +272,8 @@ function readSnapshotFile(): CorpusSnapshot {
   if (!fs.existsSync(SNAPSHOT)) {
     throw new Error(
       `覆盖门读不到语料 A 快照：${SNAPSHOT} 不存在。\n` +
-      '  它是在册判据，不做静默跳过、也不换用 sources.json 另算一套分母——' +
-      '先跑 `DSH_RULE_CORPUS=1` 的快照门生成 corpus/sites.json。',
+        '  它是在册判据，不做静默跳过、也不换用 sources.json 另算一套分母——' +
+        '先跑 `DSH_RULE_CORPUS=1` 的快照门生成 corpus/sites.json。',
     )
   }
   let parsed: unknown
@@ -286,7 +283,7 @@ function readSnapshotFile(): CorpusSnapshot {
     throw new Error(`语料 A 快照不可解析（JSON 坏了）：${SNAPSHOT}`, { cause: error })
   }
   if (!isRecord(parsed)) throw new Error(`语料 A 快照根不是对象：${SNAPSHOT}`)
-  const rawSites: unknown[] = Array.isArray(parsed.sites) ? parsed.sites as unknown[] : []
+  const rawSites: unknown[] = Array.isArray(parsed.sites) ? (parsed.sites as unknown[]) : []
   if (rawSites.length === 0) throw new Error(`语料 A 快照的 sites 为空：${SNAPSHOT}`)
   const asOf = parsed.asOf
   if (typeof asOf !== 'string' || asOf === '') throw new Error(`语料 A 快照缺数据源 mtime 锚（asOf）：${SNAPSHOT}`)

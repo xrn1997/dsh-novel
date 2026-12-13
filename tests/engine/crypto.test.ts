@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SymmetricCryptoEngine } from '../../src/engine/crypto.js'
+import { SymmetricCryptoEngine } from '@dsh-novel/engine/crypto.js'
 
 describe('SymmetricCryptoEngine 对称加解密引擎', () => {
   it('AES-128 CBC/PKCS5 & ECB/NoPadding & CBC/ZeroPadding 与 UTF-8/字节数组密钥', () => {

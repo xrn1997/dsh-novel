@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  appendTail, isJsForm, parseTails, splitVarExpr, withImplicitText,
-} from '../../src/engine/grammar.js'
+import { appendTail, isJsForm, parseTails, splitVarExpr, withImplicitText } from '@dsh-novel/engine/grammar.js'
 
 /**
  * 规则文法：构词与解析同属一处——round-trip 性质测试钉死
@@ -12,7 +10,10 @@ describe('parseTails（## 尾解析——构词的回程口径）', () => {
   it('链体 + 两两配对的替换步', () => {
     expect(parseTails('@css:.x@text##a##b##c##d')).toEqual({
       chain: '@css:.x@text',
-      replaces: [{ pattern: 'a', flags: '', replacement: 'b' }, { pattern: 'c', flags: '', replacement: 'd' }],
+      replaces: [
+        { pattern: 'a', flags: '', replacement: 'b' },
+        { pattern: 'c', flags: '', replacement: 'd' },
+      ],
       onlyOne: false,
     })
   })
@@ -35,9 +36,9 @@ describe('parseTails（## 尾解析——构词的回程口径）', () => {
 describe('appendTail（构词）→ parseTails round-trip 性质：构词→解析 ≡ 原三元组', () => {
   // 三种方言拼串形态（normalize 三个现场）逐一体验
   const dialectCases: Array<[string, string, string]> = [
-    ['@css:#content@textNodes', '广告\\S*', ''],                     // 替换规则（replaceRegex）→ ##正则##
-    ['.con@text', '天才一秒记住.*?地址', '请收藏本站.*?地址'],         // Native replaceRules[]
-    ['.booktxt p a[href^="/zuozhe"]@text', '^作者\\(a\\)：', ''],      // Native authorPrefix → ##^前缀##
+    ['@css:#content@textNodes', '广告\\S*', ''], // 替换规则（replaceRegex）→ ##正则##
+    ['.con@text', '天才一秒记住.*?地址', '请收藏本站.*?地址'], // Native replaceRules[]
+    ['.booktxt p a[href^="/zuozhe"]@text', '^作者\\(a\\)：', ''], // Native authorPrefix → ##^前缀##
   ]
   for (const [rule, pattern, replacement] of dialectCases) {
     it(`round-trip：${JSON.stringify(pattern)} → ${JSON.stringify(replacement)}`, () => {
@@ -53,7 +54,11 @@ describe('appendTail（构词）→ parseTails round-trip 性质：构词→解�
   }
   it('round-trip：多步顺序追加（Native replaceRules 多条）', () => {
     let rule = '.con@text'
-    for (const [p, rep] of [['a.*', ''], ['b', 'c'], ['d', '']] as Array<[string, string]>) {
+    for (const [p, rep] of [
+      ['a.*', ''],
+      ['b', 'c'],
+      ['d', ''],
+    ] as Array<[string, string]>) {
       rule = appendTail(rule, p, rep).rule
     }
     expect(parseTails(rule).replaces).toEqual([
@@ -113,8 +118,9 @@ describe('withImplicitText（隐式终端构词——Native 取值字段语义�
   })
   it('## 净化尾不动（只处理链体）', () => {
     expect(withImplicitText('.con##广告##')).toBe('.con@text##广告##')
-    expect(withImplicitText('.booktxt p a[href^=\'/zuozhe\']@text##^作者：##'))
-      .toBe('.booktxt p a[href^=\'/zuozhe\']@text##^作者：##')
+    expect(withImplicitText(".booktxt p a[href^='/zuozhe']@text##^作者：##")).toBe(
+      ".booktxt p a[href^='/zuozhe']@text##^作者：##",
+    )
   })
   it('JS 区域不被 || 撕开（构词与解析对同一文法的认知一致）', () => {
     expect(withImplicitText('<js>return a||b</js>')).toBe('<js>return a||b</js>')

@@ -1,11 +1,30 @@
 import { describe, expect, it } from 'vitest'
-import { SCRIPT_FIELDS, scriptGlobals, scriptGlobalOf, scriptInitOf, scriptKeyOf } from '../../src/engine/script-surface.js'
+import {
+  SCRIPT_FIELDS,
+  scriptGlobals,
+  scriptGlobalOf,
+  scriptInitOf,
+  scriptKeyOf,
+} from '@dsh-novel/engine/script-surface.js'
 
 describe('脚本可见性清单', () => {
   it('EvalContext 的每个字段都有归属（Record 完备性在编译期把守，这里抽运行期）', () => {
     for (const key of [
-      'html', 'json', 'baseUrl', 'source', 'sourceComment', 'sourceName', 'book', 'chapter',
-      'loginInfo', 'loginHeader', 'deviceId', 'vars', 'fetch', 'session', 'regexRow',
+      'html',
+      'json',
+      'baseUrl',
+      'source',
+      'sourceComment',
+      'sourceName',
+      'book',
+      'chapter',
+      'loginInfo',
+      'loginHeader',
+      'deviceId',
+      'vars',
+      'fetch',
+      'session',
+      'regexRow',
     ] as const) {
       expect(SCRIPT_FIELDS[key]).toBeDefined()
     }
@@ -42,10 +61,12 @@ describe('脚本可见性清单', () => {
   })
 
   it('简单全局与清单同源：baseUrl / src；book/source 由 BOOTSTRAP 物化，不在此列', () => {
-    expect(scriptGlobals()).toEqual(expect.arrayContaining([
-      { name: 'baseUrl', key: 'baseUrl' },
-      { name: 'src', key: 'src' },
-    ]))
+    expect(scriptGlobals()).toEqual(
+      expect.arrayContaining([
+        { name: 'baseUrl', key: 'baseUrl' },
+        { name: 'src', key: 'src' },
+      ]),
+    )
     expect(scriptGlobals().some((g) => g.name === 'book' || g.name === 'source')).toBe(false)
   })
 

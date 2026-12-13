@@ -9,7 +9,7 @@ import {
   estimateRevealSecondsOf,
   remainingCharsOf,
   remainingMinutesOf,
-} from '../../../src/client/moyu/metrics.js'
+} from '../../../packages/client/src/moyu/metrics.js'
 
 /**
  * 摸鱼台状态坞读数口径的钉子：四格与三个弹层上屏的数字全部由 `metrics.ts` 换算，
@@ -53,7 +53,15 @@ describe('摸鱼台读数口径（metrics）', () => {
       expect(chapterFractionForView(input)).toBeCloseTo(1 / 3, 5)
       expect(chapterFractionForView({ ...input, atChapterTail: true, streaming: true })).toBeCloseTo(1 / 3, 5)
       // 没有正文（投影为空）时既没有段号也没有章尾可认
-      expect(chapterFractionForView({ ...input, atChapterTail: true, hasChapterText: false, lengths: [], paragraphIndex: null })).toBe(0)
+      expect(
+        chapterFractionForView({
+          ...input,
+          atChapterTail: true,
+          hasChapterText: false,
+          lengths: [],
+          paragraphIndex: null,
+        }),
+      ).toBe(0)
     })
   })
 

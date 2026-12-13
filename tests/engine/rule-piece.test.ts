@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { evaluate } from '../../src/engine/evaluate.js'
-import { compileRulePlan, isPutOnlyRule } from '../../src/engine/compiler.js'
-import { parseTails, splitRulePieces } from '../../src/engine/grammar.js'
-import type { EvalContext, ParsedRule, RuleUsage } from '../../src/engine/types.js'
-import { lex } from '../../src/engine/rule/lexer.js'
-import { parseCst } from '../../src/engine/rule/parser.js'
-import { analyze } from '../../src/engine/rule/semantic.js'
-import { lower } from '../../src/engine/rule/lowering.js'
-import { printCanonical, printLossless } from '../../src/engine/rule/printer.js'
-import type { RuleIR } from '../../src/engine/rule/ir.js'
+import { evaluate } from '@dsh-novel/engine/evaluate.js'
+import { compileRulePlan, isPutOnlyRule } from '@dsh-novel/engine/compiler.js'
+import { parseTails, splitRulePieces } from '@dsh-novel/engine/grammar.js'
+import type { EvalContext, ParsedRule, RuleUsage } from '@dsh-novel/engine/types.js'
+import { lex } from '@dsh-novel/engine/rule/lexer.js'
+import { parseCst } from '@dsh-novel/engine/rule/parser.js'
+import { analyze } from '@dsh-novel/engine/rule/semantic.js'
+import { lower } from '@dsh-novel/engine/rule/lowering.js'
+import { printCanonical, printLossless } from '@dsh-novel/engine/rule/printer.js'
+import type { RuleIR } from '@dsh-novel/engine/rule/ir.js'
 import { stripSpans } from '../support/rule-spans.js'
 
 /**
@@ -200,32 +200,36 @@ describe('求值顺序：片 1 链 → 片 1 尾 → 片 2（以片 1 结果为�
 
   it('尾先于其后的 JS：`a@text##X<js>…` 先替换成 `xy`，再在 js 里读 `result` → `xy!`', async () => {
     const ctx: EvalContext = { html: '<div><a>xXy</a></div>' }
-    expect(await evaluate('a@text##X<js>result + "!"</js>', ctx, 'rule', 'value'))
-      .toEqual({ kind: 'value', text: 'xy!' })
+    expect(await evaluate('a@text##X<js>result + "!"</js>', ctx, 'rule', 'value')).toEqual({
+      kind: 'value',
+      text: 'xy!',
+    })
   })
 
   it('`@js:` 与 `<js>` 同轴：同样的种子与结果', async () => {
     const ctx: EvalContext = { html: '<div><a>xXy</a></div>' }
-    expect(await evaluate('a@text##X@js:result + "!"', ctx, 'rule', 'value'))
-      .toEqual({ kind: 'value', text: 'xy!' })
+    expect(await evaluate('a@text##X@js:result + "!"', ctx, 'rule', 'value')).toEqual({ kind: 'value', text: 'xy!' })
   })
 
   it('片 1 只有独立净化尾（无链体）时也从页面文本起步', async () => {
     const ctx: EvalContext = { html: '广告正文' }
-    expect(await evaluate('##广告<js>result.replace(/广告/g,"").trim()</js>', ctx, 'rule', 'value'))
-      .toEqual({ kind: 'value', text: '正文' })
+    expect(await evaluate('##广告<js>result.replace(/广告/g,"").trim()</js>', ctx, 'rule', 'value')).toEqual({
+      kind: 'value',
+      text: '正文',
+    })
   })
 
   it('js 片之后的文本另起一片（以 js 结果为种子）；`##tail` 片直接作用在上一片结果上', async () => {
     const ctx: EvalContext = { html: '<div><a>xXy</a></div>' }
-    expect(await evaluate('a@text##X<js>result + "Y"</js>##Y', ctx, 'rule', 'value'))
-      .toEqual({ kind: 'value', text: 'xy' })
+    expect(await evaluate('a@text##X<js>result + "Y"</js>##Y', ctx, 'rule', 'value')).toEqual({
+      kind: 'value',
+      text: 'xy',
+    })
   })
 
   it('`@js:` 片之后的 `##` 尾巴另起一片（空链 + 尾），作用于 js 结果', async () => {
     const ctx: EvalContext = { html: '<div><a>xXy</a></div>' }
-    expect(await evaluate('a@text##X@js:result + "Y"##Y', ctx, 'rule', 'value'))
-      .toEqual({ kind: 'value', text: 'xy' })
+    expect(await evaluate('a@text##X@js:result + "Y"##Y', ctx, 'rule', 'value')).toEqual({ kind: 'value', text: 'xy' })
   })
 })
 

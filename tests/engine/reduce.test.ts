@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { evaluate } from '../../src/engine/evaluate.js'
-import { applyExclude, reducePicked } from '../../src/engine/select.js'
+import { evaluate } from '@dsh-novel/engine/evaluate.js'
+import { applyExclude, reducePicked } from '@dsh-novel/engine/select.js'
 
 /**
  * 取值规约单点：修复两处已发生的分叉——
@@ -13,7 +13,8 @@ import { applyExclude, reducePicked } from '../../src/engine/select.js'
  * 取值段「取到空 → 空 List」（合法零条目，区别于 Miss）保持不变——那是取值规约不是选择规约。
  */
 
-const HTML = '<html><body><ul><li class="item"><a href="/1">章一</a></li><li class="item"><a href="/2">章二</a></li><li class="item"><a href="/3">章三</a></li></ul></body></html>'
+const HTML =
+  '<html><body><ul><li class="item"><a href="/1">章一</a></li><li class="item"><a href="/2">章二</a></li><li class="item"><a href="/3">章三</a></li></ul></body></html>'
 const ctx = { html: HTML, baseUrl: 'https://a.com' }
 
 describe('reducePicked（选择结果后处理单点：exclude → index → 空态裁决）', () => {
@@ -23,8 +24,15 @@ describe('reducePicked（选择结果后处理单点：exclude → index → 空
     expect(reducePicked(arr, [0, 1, 2], null)).toEqual({ ok: false, reason: 'excluded' })
     expect(reducePicked(arr, undefined, { kind: 'index', value: 9 })).toEqual({ ok: false, reason: 'oob' })
     // 多索引逐个越界 ⇒ 集合空 ⇒ 同样是「选择失败」（不是合法空列表）
-    expect(reducePicked(arr, undefined, { kind: 'multi', entries: [{ kind: 'index', value: 5 }, { kind: 'index', value: 9 }] }))
-      .toEqual({ ok: false, reason: 'oob' })
+    expect(
+      reducePicked(arr, undefined, {
+        kind: 'multi',
+        entries: [
+          { kind: 'index', value: 5 },
+          { kind: 'index', value: 9 },
+        ],
+      }),
+    ).toEqual({ ok: false, reason: 'oob' })
   })
   it('命中：exclude 先过滤、index 再取位（legado 先排除再取位）', () => {
     expect(reducePicked(arr, [0], null)).toEqual({ ok: true, items: [2, 3] })
@@ -41,12 +49,11 @@ describe('区间排除（! 条目从整数数组扩成 ExcludeSpec[]）', () => 
     expect(applyExclude(arr, [0, { kind: 'range', from: 3, to: 4 }])).toEqual([1, 2])
   })
   it('越界口径两套合流：整数越界忽略、区间端点钳到边界', () => {
-    expect(applyExclude([0, 1, 2], [9])).toEqual([0, 1, 2])                              // 既有：整数越界静默忽略
+    expect(applyExclude([0, 1, 2], [9])).toEqual([0, 1, 2]) // 既有：整数越界静默忽略
     expect(applyExclude([0, 1, 2], [{ kind: 'range', from: 9, to: 9 }])).toEqual([0, 1]) // 区间与取位同口径：钳到末位
   })
   it('排除后为空 → reducePicked 仍是 excluded 三态之一（不新增第四态）', () => {
-    expect(reducePicked([0, 1], [{ kind: 'range', from: 0, to: 9 }], null))
-      .toEqual({ ok: false, reason: 'excluded' })
+    expect(reducePicked([0, 1], [{ kind: 'range', from: 0, to: 9 }], null)).toEqual({ ok: false, reason: 'excluded' })
   })
 })
 
@@ -79,7 +86,11 @@ describe('取值段 ! 排除生效（分叉②修复：此前静默丢参）', (
     expect(v.kind).toBe('miss')
   })
   it('取值段「取到空」仍是合法空 List（取值规约不变）', async () => {
-    const v = await evaluate('class.e@text', { html: '<html><body><ul><li class="e"><i> </i></li></ul></body></html>' }, 'toc')
+    const v = await evaluate(
+      'class.e@text',
+      { html: '<html><body><ul><li class="e"><i> </i></li></ul></body></html>' },
+      'toc',
+    )
     expect(v).toEqual({ kind: 'list', items: [] })
   })
 })
@@ -103,6 +114,9 @@ describe('中链 jsonpath 逐项目空态（取值规约：Miss 与空 List 绝�
   })
   it('逐位子集非空 → 合并为展平条目（「逐项求值合并」的合并本义）', async () => {
     const page = JSON.stringify({ rows: [{ t: ['甲', '乙'] }, { t: ['丙'] }] })
-    expect(await evaluate('$.rows[*]@$.t[*]', { html: page }, 'toc', 'list')).toEqual({ kind: 'list', items: ['甲', '乙', '丙'] })
+    expect(await evaluate('$.rows[*]@$.t[*]', { html: page }, 'toc', 'list')).toEqual({
+      kind: 'list',
+      items: ['甲', '乙', '丙'],
+    })
   })
 })

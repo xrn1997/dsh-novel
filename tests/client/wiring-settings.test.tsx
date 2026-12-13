@@ -2,11 +2,12 @@
 import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { resetJobSurface, useJobPolling } from '../../src/client/app/jobs.js'
-import { resetSourceInboxUi } from '../../src/client/sources/source-inbox-ui.js'
-import { SettingsSection } from '../../src/client/sources/views/SettingsSection.js'
-import type { JobState, SourcePublic } from '../../src/shared/wire.js'
-import { ROUTES } from '../../src/shared/wire.js'
+import { resetJobSurface, useJobPolling } from '../../packages/client/src/app/jobs.js'
+import { resetSourceInboxUi } from '../../packages/client/src/sources/source-inbox-ui.js'
+import { SettingsSection } from '../../packages/client/src/sources/views/SettingsSection.js'
+import { DEFAULT_CAPABILITIES } from '@dsh-novel/server/services/sources/capabilities.js'
+import type { JobState, SourcePublic } from '@dsh-novel/shared/wire.js'
+import { ROUTES } from '@dsh-novel/shared/wire.js'
 import { pick } from '../support/fixture.js'
 import { makeDeps } from './fake-deps.js'
 import type { DepsOverrides, FakeSettingsDeps } from './fake-deps.js'
@@ -21,17 +22,47 @@ installWiringLifecycle()
 
 describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环；SettingsDeps 注入）', () => {
   const unverifiedSrc: SourcePublic = {
-    id: 'u1', name: '未验源', baseUrl: 'https://u.com', enabled: true, aiSearch: false, groups: [],
-    type: 'text', status: 'unverified', importedAt: 0, hasHeader: false, hasAuth: false, authExpired: false, hasLoginUrl: false,
+    id: 'u1',
+    name: '未验源',
+    baseUrl: 'https://u.com',
+    enabled: true,
+    aiSearch: false,
+    groups: [],
+    type: 'text',
+    status: 'unverified',
+    importedAt: 0,
+    hasHeader: false,
+    hasAuth: false,
+    authExpired: false,
+    hasLoginUrl: false,
+    capabilities: DEFAULT_CAPABILITIES,
   }
   const brokenSrc: SourcePublic = {
-    id: 'b1', name: '坏源甲', baseUrl: 'https://b.com', enabled: true, aiSearch: false, groups: [],
-    type: 'text', status: 'broken', importedAt: 0, hasHeader: false, hasAuth: false, authExpired: false, hasLoginUrl: false,
+    id: 'b1',
+    name: '坏源甲',
+    baseUrl: 'https://b.com',
+    enabled: true,
+    aiSearch: false,
+    groups: [],
+    type: 'text',
+    status: 'broken',
+    importedAt: 0,
+    hasHeader: false,
+    hasAuth: false,
+    authExpired: false,
+    hasLoginUrl: false,
+    capabilities: DEFAULT_CAPABILITIES,
   }
   const doneImportJob: JobState = {
-    id: 'imp1', kind: 'import', phase: 'done', total: 1, done: 1,
+    id: 'imp1',
+    kind: 'import',
+    phase: 'done',
+    total: 1,
+    done: 1,
     counts: { ok: 1, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
-    issues: [], fileErrors: [], startedAt: 0,
+    issues: [],
+    fileErrors: [],
+    startedAt: 0,
   }
   const settingsDeps = (over: DepsOverrides = {}, sources: SourcePublic[] = [unverifiedSrc]): FakeSettingsDeps =>
     makeDeps({ apiGet: vi.fn(async (path: string) => (path === 'sources' ? sources : null)), ...over })
@@ -39,13 +70,16 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
   // 忽略现场是模块级 store（source-inbox-ui.ts）：不复位会让上一个用例的「已忽略」漏进
   // 下一个用例的「卡该在」（先例 resetSourceListUi / resetTransient）；jobSurface 同理——
   // 本文件的验证编排用例经 useJobPolling 驱动真实轮询写镜像。
-  beforeEach(() => { resetSourceInboxUi(); resetJobSurface() })
+  beforeEach(() => {
+    resetSourceInboxUi()
+    resetJobSurface()
+  })
 
   it('源列表经 deps.apiGet 加载（整壳注入后子组件不吃 prodDeps 缺省）', async () => {
     const deps = settingsDeps()
     render(createElement(SettingsSection, { deps }))
     await waitFor(() => expect(document.querySelector('[data-novel-source-list]')).not.toBeNull())
-    await waitFor(() => expect(screen.getAllByText('未验源').length).toBeGreaterThan(0))   // 名字同时在待办卡与表格行（多匹配属正常）
+    await waitFor(() => expect(screen.getAllByText('未验源').length).toBeGreaterThan(0)) // 名字同时在待办卡与表格行（多匹配属正常）
     expect(deps.apiGet).toHaveBeenCalledWith('sources')
   })
 
@@ -64,13 +98,14 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
       }),
     })
     render(createElement(SettingsSection, { deps }))
-    await screen.findByRole('switch', { name: '停用 未验源' })          // 初始 enabled:true
+    await screen.findByRole('switch', { name: '停用 未验源' }) // 初始 enabled:true
     fireEvent.click(screen.getByText('编辑'))
     fireEvent.click(screen.getByLabelText('选择 未验源'))
     fireEvent.click(screen.getByText('停用所选'))
-    await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(
-      ROUTES.sourcesBatchEnabled, { ids: ['u1'], enabled: false }))
-    await screen.findByRole('switch', { name: '启用 未验源' })           // 服务端已停用 → 界面跟上
+    await waitFor(() =>
+      expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.sourcesBatchEnabled, { ids: ['u1'], enabled: false }),
+    )
+    await screen.findByRole('switch', { name: '启用 未验源' }) // 服务端已停用 → 界面跟上
   })
 
   it('待办收件箱：坏源/未验证成任务卡（反常置顶，卡面不印计数）；「一键验证」走注入 deps', async () => {
@@ -83,7 +118,7 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     expect(screen.queryByText('? 未验证 1')).toBeNull()
     const brokenCard = document.querySelector('[data-novel-todo="broken"]')
     expect(brokenCard, '坏源任务卡未渲染').not.toBeNull()
-    expect(within(brokenCard as HTMLElement).getByText('坏源甲')).toBeTruthy()   // 名单在卡内
+    expect(within(brokenCard as HTMLElement).getByText('坏源甲')).toBeTruthy() // 名单在卡内
     fireEvent.click(screen.getByText('一键验证'))
     await waitFor(() => expect(deps.startBatchProbeJob).toHaveBeenCalledWith(['u1']))
   })
@@ -94,9 +129,9 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     await screen.findByText('批量重验')
     fireEvent.click(screen.getByLabelText('忽略 坏源 提示'))
     expect(document.querySelector('[data-novel-todo="broken"]')).toBeNull()
-    expect(screen.getByText('一键验证')).toBeTruthy()              // 只收起点的那一张
-    expect(screen.getByText('坏源 1')).toBeTruthy()                // 提示能关，读数不能跟着消失
-    expect(screen.getByText(/已忽略 1 张/)).toBeTruthy()           // 忽略态看得见
+    expect(screen.getByText('一键验证')).toBeTruthy() // 只收起点的那一张
+    expect(screen.getByText('坏源 1')).toBeTruthy() // 提示能关，读数不能跟着消失
+    expect(screen.getByText(/已忽略 1 张/)).toBeTruthy() // 忽略态看得见
     fireEvent.click(screen.getByText('重新显示'))
     expect(document.querySelector('[data-novel-todo="broken"]')).not.toBeNull()
   })
@@ -111,29 +146,33 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     expect(document.querySelector('[data-novel-todo="broken"]')).toBeNull()
     unmount()
 
-    render(createElement(SettingsSection, { deps: settingsDeps({}, []) }))    // 这批坏源都没了
+    render(createElement(SettingsSection, { deps: settingsDeps({}, []) })) // 这批坏源都没了
     await waitFor(() => expect(document.querySelector('[data-novel-source-list]')).not.toBeNull())
     unmount()
 
-    render(createElement(SettingsSection, { deps: settingsDeps({}, [brokenSrc]) }))   // 又导入同一批
+    render(createElement(SettingsSection, { deps: settingsDeps({}, [brokenSrc]) })) // 又导入同一批
     await waitFor(() => expect(document.querySelector('[data-novel-todo="broken"]')).not.toBeNull())
   })
 
   it('列表头状态带：七个读数按全库算，非 0 的 未验证/坏源 带语义色类', async () => {
-    const deps = settingsDeps({}, [unverifiedSrc, brokenSrc, { ...unverifiedSrc, id: 'u2', name: '未验源二', enabled: false }])
+    const deps = settingsDeps({}, [
+      unverifiedSrc,
+      brokenSrc,
+      { ...unverifiedSrc, id: 'u2', name: '未验源二', enabled: false },
+    ])
     const { container } = render(createElement(SettingsSection, { deps }))
     const band = await waitFor(() => {
       const el = container.querySelector<HTMLElement>('[data-novel-src-stats]')
-      if (el === null) throw new Error('状态带未渲染')     // throw 而非 expect(null)：waitFor 的返回类型才收窄到 HTMLElement
+      if (el === null) throw new Error('状态带未渲染') // throw 而非 expect(null)：waitFor 的返回类型才收窄到 HTMLElement
       return el
     })
     expect(band.textContent).toContain('共 3 个源')
     expect(band.textContent).toContain('已启用 2')
     expect(band.textContent).toContain('已停用 1')
-    expect(band.textContent).toContain('未验证 2')      // 停用源照旧计入（停用 ≠ 免验）
+    expect(band.textContent).toContain('未验证 2') // 停用源照旧计入（停用 ≠ 免验）
     expect(band.textContent).toContain('坏源 1')
     const brokenStat = [...band.querySelectorAll('span')].find((s) => s.textContent === '坏源 1')
-    expect(brokenStat?.className).toContain('err')      // 非 0 → 吃 err 色
+    expect(brokenStat?.className).toContain('err') // 非 0 → 吃 err 色
   })
 
   it('五态投影渲染：review 徽章 / 状态带「待复核 n」/ 下拉覆盖 StatusFilter 全集', async () => {
@@ -158,8 +197,16 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     // ③ 状态下拉：选项集覆盖 StatusFilter 全集（键插入序即渲染序，review/probing 两维不落）
     const select = container.querySelector<HTMLSelectElement>('[data-novel-status-filter]')
     expect(select, '状态下拉未渲染').not.toBeNull()
-    expect([...(select?.options ?? [])].map((o) => o.value))
-      .toEqual(['all', 'verified', 'unverified', 'review', 'probing', 'broken', 'disabled', 'ai'])
+    expect([...(select?.options ?? [])].map((o) => o.value)).toEqual([
+      'all',
+      'verified',
+      'unverified',
+      'review',
+      'probing',
+      'broken',
+      'disabled',
+      'ai',
+    ])
   })
 
   it('0 源（删光了）：列表头与「＋ 导入书源」必须在场，且能点开弹层', async () => {
@@ -175,11 +222,15 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
   })
 
   it('取数失败：不把失败伪装成「还没有书源」，且同一句错误只说一遍、导入入口照样可达', async () => {
-    const deps = settingsDeps({ apiGet: vi.fn(async () => { throw new Error('boom') }) })
+    const deps = settingsDeps({
+      apiGet: vi.fn(async () => {
+        throw new Error('boom')
+      }),
+    })
     render(createElement(SettingsSection, { deps }))
     await waitFor(() => expect(screen.getByText(/源列表加载失败：boom/)).toBeTruthy())
-    expect(screen.queryByText(/还没有书源/)).toBeNull()          // 失败不许伪装成空态（宁炸不猜）
-    expect(screen.queryByText(/源列表暂时不可用/)).toBeNull()      // 同一个失败不在两处各抄一句
+    expect(screen.queryByText(/还没有书源/)).toBeNull() // 失败不许伪装成空态（宁炸不猜）
+    expect(screen.queryByText(/源列表暂时不可用/)).toBeNull() // 同一个失败不在两处各抄一句
     expect(screen.getByRole('button', { name: '＋ 导入书源' })).toBeTruthy()
   })
 
@@ -188,7 +239,7 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     const { container } = render(createElement(SettingsSection, { deps }))
     await new Promise((r) => setTimeout(r, 30))
     expect(container.querySelector('[data-novel-src-stats]')).toBeNull()
-    expect(container.textContent).not.toContain('共 0 个源')      // 未知不冒充「0 个源」这条结论
+    expect(container.textContent).not.toContain('共 0 个源') // 未知不冒充「0 个源」这条结论
     expect(container.querySelector('[data-novel-source-list]')).not.toBeNull()
   })
 
@@ -212,8 +263,7 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     const table = container.querySelector('.novel-table')
     expect(inbox, '待办区未渲染').not.toBeNull()
     expect(table, '表格未渲染').not.toBeNull()
-    expect((inbox as Element).compareDocumentPosition(table as Element) & Node.DOCUMENT_POSITION_FOLLOWING)
-      .toBeTruthy()
+    expect((inbox as Element).compareDocumentPosition(table as Element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('「批量重验」= 坏源集合的处置动作（ids 经 source-inbox 纯派生，点击时快照）', async () => {
@@ -227,7 +277,7 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     const fetchJobStatus = vi.fn(async () => null)
     const deps = settingsDeps({ fetchJobStatus }, [unverifiedSrc, brokenSrc])
     render(createElement(SettingsSection, { deps }))
-    renderHook(() => useJobPolling({ fetchJobStatus }))    // 观测面：常驻层同款轮询驱动
+    renderHook(() => useJobPolling({ fetchJobStatus })) // 观测面：常驻层同款轮询驱动
     await waitFor(() => expect(fetchJobStatus).toHaveBeenCalledTimes(1))
     fireEvent.click(await screen.findByText('批量重验'))
     await waitFor(() => expect(deps.startBatchProbeJob).toHaveBeenCalledWith(['b1']))
@@ -244,18 +294,24 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     const readsOf = (): number => deps.apiGet.mock.calls.filter((c) => c[0] === 'sources').length
     render(createElement(SettingsSection, { deps }))
     renderHook(() => useJobPolling({ fetchJobStatus }))
-    await waitFor(() => expect(readsOf()).toBe(1))                    // 挂载 reload
+    await waitFor(() => expect(readsOf()).toBe(1)) // 挂载 reload
     const doneProbe: JobState = {
-      id: 'p1', kind: 'batch-probe', phase: 'done', total: 2, done: 2,
+      id: 'p1',
+      kind: 'batch-probe',
+      phase: 'done',
+      total: 2,
+      done: 2,
       counts: { ok: 2, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
-      issues: [], fileErrors: [], startedAt: 0,
+      issues: [],
+      fileErrors: [],
+      startedAt: 0,
     }
     current = doneProbe
     await waitFor(() => expect(readsOf()).toBe(2), { timeout: 4000 }) // 终态落地 → reload 恰一次
-    current = { ...doneProbe }                                        // 同 id 终态再来几拍（轮询每拍写新对象）
+    current = { ...doneProbe } // 同 id 终态再来几拍（轮询每拍写新对象）
     await new Promise((r) => setTimeout(r, 2500))
-    expect(readsOf()).toBe(2)                                         // 记账不重复
-    current = { ...doneProbe, id: 'p2' }                              // 新一轮终态 → 再刷一次
+    expect(readsOf()).toBe(2) // 记账不重复
+    current = { ...doneProbe, id: 'p2' } // 新一轮终态 → 再刷一次
     await waitFor(() => expect(readsOf()).toBe(3), { timeout: 4000 })
   })
 
@@ -263,7 +319,7 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     const deps = settingsDeps()
     render(createElement(SettingsSection, { deps }))
     await waitFor(() => expect(document.querySelector('[data-novel-source-list]')).not.toBeNull())
-    expect(screen.queryByText(/选择或拖入 legado 书源文件/)).toBeNull()   // 弹层默认关（低频任务不常驻）
+    expect(screen.queryByText(/选择或拖入 legado 书源文件/)).toBeNull() // 弹层默认关（低频任务不常驻）
     fireEvent.click(screen.getByText('＋ 导入书源'))
     expect(screen.getByText(/选择或拖入 legado 书源文件/)).toBeTruthy()
     fireEvent.keyDown(document, { key: 'Escape' })
@@ -272,9 +328,15 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
 
   it('有任务在跑时「＋ 导入书源」禁用（单任务槽不允许导入）', async () => {
     const running: JobState = {
-      id: 'p-run', kind: 'batch-probe', phase: 'running', total: 2, done: 0,
+      id: 'p-run',
+      kind: 'batch-probe',
+      phase: 'running',
+      total: 2,
+      done: 0,
       counts: { ok: 0, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
-      issues: [], fileErrors: [], startedAt: 0,
+      issues: [],
+      fileErrors: [],
+      startedAt: 0,
     }
     const fetchJobStatus = vi.fn(async () => running)
     const deps = settingsDeps({ fetchJobStatus })
@@ -306,7 +368,11 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
   })
 
   it('源列表加载失败 → 显式错误；待办箱不渲染（不拿未知当「✓ 全部良好」）', async () => {
-    const deps = settingsDeps({ apiGet: vi.fn(async () => { throw new Error('boom') }) })
+    const deps = settingsDeps({
+      apiGet: vi.fn(async () => {
+        throw new Error('boom')
+      }),
+    })
     render(createElement(SettingsSection, { deps }))
     await waitFor(() => expect(screen.getByText(/源列表加载失败：boom/)).toBeTruthy())
     expect(screen.queryByText('一键验证')).toBeNull()
@@ -316,7 +382,9 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
   it('「去验证」提交失败 → pushError 显式呈现（回调不返回 Promise 就吞掉 rejection）', async () => {
     const deps = settingsDeps({
       lastImportJob: () => doneImportJob,
-      startBatchProbeJob: vi.fn(async () => { throw new Error('网络失败') }),
+      startBatchProbeJob: vi.fn(async () => {
+        throw new Error('网络失败')
+      }),
     })
     render(createElement(SettingsSection, { deps }))
     fireEvent.click(await screen.findByText('＋ 导入书源'))
@@ -332,14 +400,14 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     const { rerender } = render(createElement(SettingsSection, { deps }))
     fireEvent.click(await screen.findByText('＋ 导入书源'))
     const closeBtn = screen.getByText('关闭')
-    expect(document.activeElement).toBe(closeBtn)        // 入场焦点在关闭钮
+    expect(document.activeElement).toBe(closeBtn) // 入场焦点在关闭钮
     const dropzone = document.querySelector('[data-novel-dropzone]') as HTMLElement
     expect(dropzone).not.toBeNull()
-    dropzone.focus()                                     // 用户把焦点移进弹层内容
-    rerender(createElement(SettingsSection, { deps }))   // 模拟轮询 tick 的壳层重渲染 ×2
+    dropzone.focus() // 用户把焦点移进弹层内容
+    rerender(createElement(SettingsSection, { deps })) // 模拟轮询 tick 的壳层重渲染 ×2
     rerender(createElement(SettingsSection, { deps }))
-    expect(document.activeElement).toBe(dropzone)        // 回归：重渲染不得把焦点劫回关闭钮
-    fireEvent.keyDown(document, { key: 'Escape' })       // Esc 监听不因挂载作用域化丢注册（走 ref 调最新闭包）
+    expect(document.activeElement).toBe(dropzone) // 回归：重渲染不得把焦点劫回关闭钮
+    fireEvent.keyDown(document, { key: 'Escape' }) // Esc 监听不因挂载作用域化丢注册（走 ref 调最新闭包）
     await waitFor(() => expect(screen.queryByText(/选择或拖入 legado 书源文件/)).toBeNull())
   })
 })

@@ -1,4 +1,4 @@
-import type { Facet, ParsedRule, RuleUsage } from '../../../src/engine/types.js'
+import type { Facet, ParsedRule, RuleUsage } from '@dsh-novel/engine/types.js'
 
 /**
  * 规则前端 conformance **语料 C**（characterization 基线，入库）：一张「规则串 → 现状产物」的冻结表。
@@ -37,9 +37,7 @@ export interface ConformanceCase {
   /** JSON 模式：整支一条 JSONPath，不按选择器/段语法切分 */
   mode?: 'json'
   /** 二选一：解析产物的完整深相等值，或解析期拒错的类名 + 段级定位（facet/segmentIndex） */
-  expect:
-    | { kind: 'plan'; plan: ParsedRule }
-    | { kind: 'throw'; name: string; facet: Facet; segmentIndex: number }
+  expect: { kind: 'plan'; plan: ParsedRule } | { kind: 'throw'; name: string; facet: Facet; segmentIndex: number }
 }
 
 export const CASES: ConformanceCase[] = [
@@ -193,7 +191,9 @@ export const CASES: ConformanceCase[] = [
     expect: {
       kind: 'plan',
       plan: {
-        branches: [{ segments: [{ kind: 'js', code: 'result + "!"', form: 'inline' }], raws: ['<js>result + "!"</js>'] }],
+        branches: [
+          { segments: [{ kind: 'js', code: 'result + "!"', form: 'inline' }], raws: ['<js>result + "!"</js>'] },
+        ],
         combinator: 'first',
         reverse: false,
         replaces: [],
@@ -380,7 +380,10 @@ export const CASES: ConformanceCase[] = [
         ],
         combinator: 'first',
         reverse: false,
-        replaces: [{ pattern: '甲', flags: '', replacement: '乙' }, { pattern: '丙', flags: '', replacement: '丁' }],
+        replaces: [
+          { pattern: '甲', flags: '', replacement: '乙' },
+          { pattern: '丙', flags: '', replacement: '丁' },
+        ],
         onlyOne: false,
         usage: 'value',
       },
@@ -414,7 +417,10 @@ export const CASES: ConformanceCase[] = [
         branches: [{ segments: [{ kind: 'default', mode: 'all', arg: null, index: null }], raws: ['all'] }],
         combinator: 'first',
         reverse: false,
-        replaces: [{ pattern: '甲', flags: '', replacement: '乙' }, { pattern: '丙', flags: '', replacement: '' }],
+        replaces: [
+          { pattern: '甲', flags: '', replacement: '乙' },
+          { pattern: '丙', flags: '', replacement: '' },
+        ],
         onlyOne: false,
         usage: 'value',
       },
@@ -430,7 +436,10 @@ export const CASES: ConformanceCase[] = [
       plan: {
         branches: [
           {
-            segments: [{ kind: 'css', selector: '.chapter-content' }, { kind: 'default', mode: 'html', arg: null, index: null }],
+            segments: [
+              { kind: 'css', selector: '.chapter-content' },
+              { kind: 'default', mode: 'html', arg: null, index: null },
+            ],
             raws: ['.chapter-content', 'html'],
           },
         ],
@@ -546,7 +555,13 @@ export const CASES: ConformanceCase[] = [
                 kind: 'default',
                 mode: 'tag',
                 arg: 'a',
-                index: { kind: 'multi', entries: [{ kind: 'index', value: 0 }, { kind: 'index', value: 2 }] },
+                index: {
+                  kind: 'multi',
+                  entries: [
+                    { kind: 'index', value: 0 },
+                    { kind: 'index', value: 2 },
+                  ],
+                },
               },
             ],
             raws: ['tag.a[0,2]'],
@@ -816,7 +831,10 @@ export const CASES: ConformanceCase[] = [
       plan: {
         branches: [
           {
-            segments: [{ kind: 'css', selector: '+class.item' }, { kind: 'default', mode: 'text', arg: null, index: null }],
+            segments: [
+              { kind: 'css', selector: '+class.item' },
+              { kind: 'default', mode: 'text', arg: null, index: null },
+            ],
             raws: ['+class.item', 'text'],
           },
         ],

@@ -6,7 +6,5 @@
  * 不要保留多份逐字抄本：改一处就只能靠人记得同改，故只留这一份。
  */
 export function withoutComments(text: string): string {
-  return text
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/(?<!:)\/\/[^\n]*/g, '')
+  return text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(?<!:)\/\/[^\n]*/g, '')
 }

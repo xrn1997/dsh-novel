@@ -2,34 +2,54 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { rowAnchorOf, SourceList } from '../../../src/client/sources/views/SettingsSourceList.js'
+import { rowAnchorOf, SourceList } from '../../../packages/client/src/sources/views/SettingsSourceList.js'
 import { makeDeps } from '../fake-deps.js'
 import type { FakeSettingsDeps, DepsOverrides } from '../fake-deps.js'
-import { resetSourceListUi, UNGROUPED } from '../../../src/client/sources/source-list.js'
-import { pushError, pushOk, resetTransient, transientEntries } from '../../../src/client/app/transient.js'
-import type { SourcePublic } from '../../../src/shared/wire.js'
-import { bodies, paramOps } from '../../../src/shared/wire.js'
+import { resetSourceListUi, UNGROUPED } from '../../../packages/client/src/sources/source-list.js'
+import { pushError, pushOk, resetTransient, transientEntries } from '../../../packages/client/src/app/transient.js'
+import { DEFAULT_CAPABILITIES } from '@dsh-novel/server/services/sources/capabilities.js'
+import type { SourcePublic } from '@dsh-novel/shared/wire.js'
+import { bodies, paramOps } from '@dsh-novel/shared/wire.js'
 import { pick } from '../../support/fixture.js'
 
 /**
-  * 接线层交互测试：启停开关的「乐观翻转 → 在途 → 失败即刻回滚
+ * 接线层交互测试：启停开关的「乐观翻转 → 在途 → 失败即刻回滚
  * → error 泳道挂行锚点」整条时序。这一族时序的坑是乐观态无人清零——开关会永久停在
  * 错误态；而视图若硬 import 真实现就驱动不了它，所以整条经 deps seam 注入假 adapter
-  * （桩工厂统一到 tests/client/fake-deps.ts）。
+ * （桩工厂统一到 tests/client/fake-deps.ts）。
  */
 
 const src: SourcePublic = {
-  id: 's1', name: '源A', baseUrl: 'https://a.com', enabled: true, aiSearch: false, groups: ['小说'],
-  type: 'text', status: 'verified', importedAt: 0, hasHeader: false, hasAuth: false, authExpired: false, hasLoginUrl: false,
+  id: 's1',
+  name: '源A',
+  baseUrl: 'https://a.com',
+  enabled: true,
+  aiSearch: false,
+  groups: ['小说'],
+  type: 'text',
+  status: 'verified',
+  importedAt: 0,
+  hasHeader: false,
+  hasAuth: false,
+  authExpired: false,
+  hasLoginUrl: false,
+  capabilities: DEFAULT_CAPABILITIES,
 }
 
-const view = (deps: FakeSettingsDeps): ReactNode =>
+const view = (deps: FakeSettingsDeps): ReactNode => (
   <SourceList sources={[src]} job={null} onChanged={() => {}} onProbe={() => {}} onImport={() => {}} deps={deps} />
+)
 
 const checked = (): string | null => screen.getByRole('switch').getAttribute('aria-checked')
 
-beforeEach(() => { resetSourceListUi(); resetTransient() })   // 模块级现场一次复位
-afterEach(() => { cleanup(); resetTransient() })
+beforeEach(() => {
+  resetSourceListUi()
+  resetTransient()
+}) // 模块级现场一次复位
+afterEach(() => {
+  cleanup()
+  resetTransient()
+})
 
 /** 缺省 `pushError`/`pushOk` 是空 `vi.fn()`——真实瞬态层从未被写，`transientEntries()` 那条
  *  「在途不进泳道」的锁因此恒真（空断言）。这组替身**转发到真实模块**：调用数仍可断言，
@@ -49,20 +69,30 @@ describe('SourceList 启停开关接线（deps seam 驱动）', () => {
   })
 
   it('成功路径：点击即乐观翻转（请求未回已是新态），回包后保持且静默', async () => {
-    let resolveSend: (v: unknown) => void = () => { /* replaced below */ }
-    const deps = makeDeps({ apiSend: vi.fn(() => new Promise((res) => { resolveSend = res })), ...realTransient() })
+    let resolveSend: (v: unknown) => void = () => {
+      /* replaced below */
+    }
+    const deps = makeDeps({
+      apiSend: vi.fn(
+        () =>
+          new Promise((res) => {
+            resolveSend = res
+          }),
+      ),
+      ...realTransient(),
+    })
     render(view(deps))
-    expect(checked()).toBe('true')                        // 初始：已启用（按钮语义=停用）
+    expect(checked()).toBe('true') // 初始：已启用（按钮语义=停用）
 
     fireEvent.click(screen.getByRole('switch'))
-    expect(checked()).toBe('false')                       // 乐观翻转：请求还没回，展示已切
+    expect(checked()).toBe('false') // 乐观翻转：请求还没回，展示已切
 
     resolveSend({})
     await waitFor(() => expect(deps.apiSend).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(checked()).toBe('false'))  // 回包后保持新态
-    expect(deps.pushError).not.toHaveBeenCalled()         // 成功静默：开关翻转本身即反馈
+    await waitFor(() => expect(checked()).toBe('false')) // 回包后保持新态
+    expect(deps.pushError).not.toHaveBeenCalled() // 成功静默：开关翻转本身即反馈
     expect(deps.pushOk).not.toHaveBeenCalled()
-    expect(transientEntries()).toEqual([])                // 真 store 里也没有回执条
+    expect(transientEntries()).toEqual([]) // 真 store 里也没有回执条
   })
 
   it('失败路径：即刻回滚到服务端原态 + error 泳道挂行锚点', async () => {
@@ -76,12 +106,12 @@ describe('SourceList 启停开关接线（deps seam 驱动）', () => {
     fireEvent.click(screen.getByRole('switch'))
     await waitFor(() => expect(deps.pushError).toHaveBeenCalledTimes(1))
 
-    expect(checked()).toBe('true')                        // 回滚：不许永久停在错误的乐观态
+    expect(checked()).toBe('true') // 回滚：不许永久停在错误的乐观态
     // 假依赖束把上报口声明成 `Mock`（参数面是 any）：用例在这里判形一次，之后就是有名字的字符串
     const [label, anchor] = pick(deps.pushError.mock.calls, 0) as [message: string, anchor: string]
     expect(label).toContain('启停失败')
     expect(label).toContain('boom')
-    expect(anchor).toBe('[data-novel-source-row="s1"]')   // 全局条「定位 →」与行内红边共用的选择器
+    expect(anchor).toBe('[data-novel-source-row="s1"]') // 全局条「定位 →」与行内红边共用的选择器
     expect(document.querySelector(anchor)?.getAttribute('data-novel-source-row')).toBe('s1')
     // 真瞬态层读数：只有那一枚 error（带行锚点），没有多余条目
     const entries = transientEntries()
@@ -96,8 +126,18 @@ describe('SourceList 启停开关接线（deps seam 驱动）', () => {
   })
 
   it('在途不进瞬态泳道（闪烁回归锁：秒级操作零占用，在途只有行内装饰）', async () => {
-    let settle: (v: unknown) => void = () => { /* replaced below */ }
-    const deps = makeDeps({ apiSend: vi.fn(() => new Promise((res) => { settle = res })), ...realTransient() })
+    let settle: (v: unknown) => void = () => {
+      /* replaced below */
+    }
+    const deps = makeDeps({
+      apiSend: vi.fn(
+        () =>
+          new Promise((res) => {
+            settle = res
+          }),
+      ),
+      ...realTransient(),
+    })
     render(view(deps))
     fireEvent.click(screen.getByRole('switch'))
     // 请求在途：真瞬态层里没有任何条目，也没有错误（空断言靠的是真 store，不是空桩）
@@ -106,28 +146,36 @@ describe('SourceList 启停开关接线（deps seam 驱动）', () => {
     expect(screen.queryByRole('progressbar')).toBeNull()
     settle({})
     await waitFor(() => expect(checked()).toBe('false'))
-    expect(transientEntries()).toEqual([])                // 成功静默，不在真 store 里补条
+    expect(transientEntries()).toEqual([]) // 成功静默，不在真 store 里补条
   })
 
   it('乐观值随服务端值让位：reload 落地即以服务端为准（粘滞乐观态不许顶住显示）', async () => {
     // 乐观值必须随服务端值让位：另一入口（selbar 批量停用 / AI 工具）改了服务端后，
     // reload 落地即以服务端为准，残留的 optimistic 不得顶住显示（key={s.id} 稳定，SourceRow 跨 reload 存活）。
-    const deps = makeDeps()                                  // apiSend 缺省成功
+    const deps = makeDeps() // apiSend 缺省成功
     const off: SourcePublic = { ...src, enabled: false }
-    const panel = (sources: SourcePublic[]): ReactNode =>
-      <SourceList sources={sources} job={null} onChanged={() => {}} onProbe={() => {}} onImport={() => {}} deps={deps} />
+    const panel = (sources: SourcePublic[]): ReactNode => (
+      <SourceList
+        sources={sources}
+        job={null}
+        onChanged={() => {}}
+        onProbe={() => {}}
+        onImport={() => {}}
+        deps={deps}
+      />
+    )
     const { rerender } = render(panel([off]))
-    expect(checked()).toBe('false')                          // 初始：停用
+    expect(checked()).toBe('false') // 初始：停用
 
     fireEvent.click(screen.getByRole('switch'))
-    expect(checked()).toBe('true')                           // 乐观翻转：请求未回已是新态
+    expect(checked()).toBe('true') // 乐观翻转：请求未回已是新态
     await waitFor(() => expect(deps.apiSend).toHaveBeenCalledTimes(1))
 
-    rerender(panel([{ ...off, enabled: true }]))             // reload 落地：服务端确认新态
+    rerender(panel([{ ...off, enabled: true }])) // reload 落地：服务端确认新态
     await waitFor(() => expect(checked()).toBe('true'))
 
-    rerender(panel([{ ...off, enabled: false }]))            // 另一入口在服务端停用了它 → reload 再落地
-    await waitFor(() => expect(checked()).toBe('false'))     // 行跟随服务端，不被残留乐观值顶住
+    rerender(panel([{ ...off, enabled: false }])) // 另一入口在服务端停用了它 → reload 再落地
+    await waitFor(() => expect(checked()).toBe('false')) // 行跟随服务端，不被残留乐观值顶住
   })
 })
 
@@ -137,8 +185,18 @@ describe('SourceList AI 搜索勾选接线（与启停正交：只改工具面�
   const aiCheck = (name: string): HTMLInputElement => screen.getByRole<HTMLInputElement>('checkbox', { name })
 
   it('点击即乐观翻转，请求带 aiSearch；成功静默', async () => {
-    let resolveSend: (v: unknown) => void = () => { /* replaced below */ }
-    const deps = makeDeps({ apiSend: vi.fn(() => new Promise((res) => { resolveSend = res })), ...realTransient() })
+    let resolveSend: (v: unknown) => void = () => {
+      /* replaced below */
+    }
+    const deps = makeDeps({
+      apiSend: vi.fn(
+        () =>
+          new Promise((res) => {
+            resolveSend = res
+          }),
+      ),
+      ...realTransient(),
+    })
     render(view(deps))
     const off = aiCheck('加入 AI 搜索 源A')
     expect(off.checked).toBe(false)
@@ -149,7 +207,7 @@ describe('SourceList AI 搜索勾选接线（与启停正交：只改工具面�
     resolveSend({})
     await waitFor(() => expect(deps.pushError).not.toHaveBeenCalled())
     expect(aiCheck('移出 AI 搜索 源A').checked).toBe(true)
-    expect(transientEntries()).toEqual([])                // 成功静默：勾翻转本身即反馈
+    expect(transientEntries()).toEqual([]) // 成功静默：勾翻转本身即反馈
   })
 
   it('失败：即刻回滚 + error 泳道挂行锚点', async () => {
@@ -169,7 +227,16 @@ describe('SourceList AI 搜索勾选接线（与启停正交：只改工具面�
 
   it('未标记 + 停用：勾仍可点，但停用源的勾不冒充「已加入」', () => {
     const off: SourcePublic = { ...src, enabled: false }
-    render(<SourceList sources={[off]} job={null} onChanged={() => {}} onProbe={() => {}} onImport={() => {}} deps={makeDeps()} />)
+    render(
+      <SourceList
+        sources={[off]}
+        job={null}
+        onChanged={() => {}}
+        onProbe={() => {}}
+        onImport={() => {}}
+        deps={makeDeps()}
+      />,
+    )
     expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('false')
     expect(aiCheck('加入 AI 搜索 源A').checked).toBe(false)
   })
@@ -177,7 +244,16 @@ describe('SourceList AI 搜索勾选接线（与启停正交：只改工具面�
   it('停用 + 已标记：勾保留、整格灰化（inactive），仍可预标记；点击请求 aiSearch:false', async () => {
     const deps = makeDeps({ apiSend: vi.fn(() => Promise.resolve({})) })
     const offMarked: SourcePublic = { ...src, enabled: false, aiSearch: true }
-    render(<SourceList sources={[offMarked]} job={null} onChanged={() => {}} onProbe={() => {}} onImport={() => {}} deps={deps} />)
+    render(
+      <SourceList
+        sources={[offMarked]}
+        job={null}
+        onChanged={() => {}}
+        onProbe={() => {}}
+        onImport={() => {}}
+        deps={deps}
+      />,
+    )
     const check = aiCheck('移出 AI 搜索（源已停用） 源A')
     expect(check.checked).toBe(true)
     const label = check.closest('label')
@@ -185,8 +261,9 @@ describe('SourceList AI 搜索勾选接线（与启停正交：只改工具面�
     expect(label?.getAttribute('title')).toContain('标记会保留')
     fireEvent.click(check)
     expect(aiCheck('加入 AI 搜索 源A').checked).toBe(false)
-    await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(
-      paramOps.sourceAiSearch.at('s1'), bodies.aiSearch(false)))
+    await waitFor(() =>
+      expect(deps.apiSend).toHaveBeenCalledWith(paramOps.sourceAiSearch.at('s1'), bodies.aiSearch(false)),
+    )
   })
 })
 
@@ -194,12 +271,26 @@ describe('SourceList AI 搜索勾选接线（与启停正交：只改工具面�
  *  按状态出，不随 enabled 消失，否则停用源点不动单源验证，却照样出现在待办收件箱的
  *  批量重验 id 集里，两个入口口径打架。 */
 describe('SourceList 行内验证入口与启停正交（编排收进 jobs.ts 领域动作）', () => {
-  const panel = (over: Partial<SourcePublic>, depsOver: DepsOverrides = {}): {
-    node: ReactNode; deps: FakeSettingsDeps; onChanged: ReturnType<typeof vi.fn>
+  const panel = (
+    over: Partial<SourcePublic>,
+    depsOver: DepsOverrides = {},
+  ): {
+    node: ReactNode
+    deps: FakeSettingsDeps
+    onChanged: ReturnType<typeof vi.fn>
   } => {
     const deps = makeDeps(depsOver)
     const onChanged = vi.fn()
-    const node = <SourceList sources={[{ ...src, ...over }]} job={null} onChanged={onChanged} onProbe={() => {}} onImport={() => {}} deps={deps} />
+    const node = (
+      <SourceList
+        sources={[{ ...src, ...over }]}
+        job={null}
+        onChanged={onChanged}
+        onProbe={() => {}}
+        onImport={() => {}}
+        deps={deps}
+      />
+    )
     return { node, deps, onChanged }
   }
 
@@ -222,8 +313,14 @@ describe('SourceList 行内验证入口与启停正交（编排收进 jobs.ts �
   })
 
   it('行内验证失败 → 与其余入口同一份反馈文案「启动验证失败：…」（文案单点）', async () => {
-    const { node, deps } = panel({ status: 'unverified' },
-      { startBatchProbeJob: vi.fn(async () => { throw new Error('boom') }) })
+    const { node, deps } = panel(
+      { status: 'unverified' },
+      {
+        startBatchProbeJob: vi.fn(async () => {
+          throw new Error('boom')
+        }),
+      },
+    )
     render(node)
     openRowMenu()
     fireEvent.click(screen.getByRole('menuitem', { name: '验证' }))
@@ -252,7 +349,7 @@ describe('SourceList 行内验证入口与启停正交（编排收进 jobs.ts �
     fireEvent.click(screen.getByRole('menuitem', { name: '重验' }))
     await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(paramOps.sourceProbe.at('s1')))
     expect(deps.startBatchProbeJob).not.toHaveBeenCalled()
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))   // 单源探针不经任务，自己重取列表
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1)) // 单源探针不经任务，自己重取列表
   })
 
   it('非 review 源的行内「重验」仍提交批量验证任务（同一领域动作，不走单源探针）', async () => {
@@ -269,7 +366,16 @@ describe('SourceList 行内验证入口与启停正交（编排收进 jobs.ts �
 describe('SourceList 分组下拉「未分组」伪选项', () => {
   const ungrouped: SourcePublic = { ...src, id: 's2', name: '源B', baseUrl: 'https://b.com', groups: [] }
   const renderWith = (sources: SourcePublic[]): HTMLSelectElement => {
-    render(<SourceList sources={sources} job={null} onChanged={() => {}} onProbe={() => {}} onImport={() => {}} deps={makeDeps()} />)
+    render(
+      <SourceList
+        sources={sources}
+        job={null}
+        onChanged={() => {}}
+        onProbe={() => {}}
+        onImport={() => {}}
+        deps={makeDeps()}
+      />,
+    )
     return screen.getByLabelText<HTMLSelectElement>('按分组过滤')
   }
 
@@ -278,8 +384,8 @@ describe('SourceList 分组下拉「未分组」伪选项', () => {
     expect([...sel.options].find((o) => o.value === UNGROUPED)?.textContent).toBe('未分组（1）')
 
     fireEvent.change(sel, { target: { value: UNGROUPED } })
-    expect(screen.getByText('源B')).toBeTruthy()      // 无分组源入选
-    expect(screen.queryByText('源A')).toBeNull()      // 有分组源被排除
+    expect(screen.getByText('源B')).toBeTruthy() // 无分组源入选
+    expect(screen.queryByText('源A')).toBeNull() // 有分组源被排除
   })
 
   it('计数为 0 → 不渲染该选项（不添噪声）', () => {

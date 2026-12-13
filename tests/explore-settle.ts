@@ -1,4 +1,4 @@
-import type { ReadingService } from '../src/services/reading/reading.js'
+import type { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 
 /** 等**当前**这轮分类浏览收手（`running` 之外即终态）。
  *

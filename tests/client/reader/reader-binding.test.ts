@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { createReaderBinding } from '../../../src/client/reader/reader-binding.js'
+import { createReaderBinding } from '../../../packages/client/src/reader/reader-binding.js'
 import type {
-  ReaderBindingHost, ReaderDomTarget, ReaderElementSource, ReaderFrameScheduler, ReaderViewportHandlers,
-} from '../../../src/client/reader/reader-binding.js'
-import type { ReadingPosition } from '../../../src/client/reader/reading-probe.js'
+  ReaderBindingHost,
+  ReaderDomTarget,
+  ReaderElementSource,
+  ReaderFrameScheduler,
+  ReaderViewportHandlers,
+} from '../../../packages/client/src/reader/reader-binding.js'
+import type { ReadingPosition } from '../../../packages/client/src/reader/reading-probe.js'
 
 /**
  * 阅读器 DOM 绑定的判据与次序。**不起 jsdom**：元素来源、帧泵、DOM 平台缝全注入，会话用记录型
@@ -25,8 +29,15 @@ function manualFrames(): {
   let nextHandle = 1
   return {
     scheduler: {
-      schedule: (cb) => { const handle = nextHandle++; queue.set(handle, cb); return handle },
-      cancel: (handle) => { cancelled.push(handle); queue.delete(handle) },
+      schedule: (cb) => {
+        const handle = nextHandle++
+        queue.set(handle, cb)
+        return handle
+      },
+      cancel: (handle) => {
+        cancelled.push(handle)
+        queue.delete(handle)
+      },
     },
     pending: () => queue.size,
     cancelled,
@@ -51,13 +62,24 @@ function fakeHost(trace: string[]): {
   let findPorts = 0
   let unlistened = 0
   const host: ReaderBindingHost = {
-    findPort: () => { findPorts += 1; trace.push('findPort'); return null },
+    findPort: () => {
+      findPorts += 1
+      trace.push('findPort')
+      return null
+    },
     listenViewport: (handlers) => {
       viewportHandlers = handlers
       trace.push('listen')
-      return () => { unlistened += 1; viewportHandlers = null; trace.push('unlisten') }
+      return () => {
+        unlistened += 1
+        viewportHandlers = null
+        trace.push('unlisten')
+      }
     },
-    setProbe: (probe) => { readingProbe = probe; trace.push(probe === null ? 'probe:off' : 'probe:on') },
+    setProbe: (probe) => {
+      readingProbe = probe
+      trace.push(probe === null ? 'probe:off' : 'probe:on')
+    },
   }
   return {
     host,
@@ -73,8 +95,14 @@ function fakeTarget(trace: string[]): ReaderDomTarget & { afterRenders: number; 
   const target = {
     afterRenders: 0,
     feeds: [] as Array<boolean | undefined>,
-    afterRender: (): void => { target.afterRenders += 1; trace.push('afterRender') },
-    feedViewport: (layoutChanged?: boolean): void => { target.feeds.push(layoutChanged); trace.push('feed') },
+    afterRender: (): void => {
+      target.afterRenders += 1
+      trace.push('afterRender')
+    },
+    feedViewport: (layoutChanged?: boolean): void => {
+      target.feeds.push(layoutChanged)
+      trace.push('feed')
+    },
   }
   return target
 }
@@ -98,7 +126,9 @@ function harness(onUserIntent?: () => void): {
   const target = fakeTarget(trace)
   const host = fakeHost(trace)
   const binding = createReaderBinding({
-    source: fakeSource(), frames: frames.scheduler, host: host.host,
+    source: fakeSource(),
+    frames: frames.scheduler,
+    host: host.host,
     ...(onUserIntent === undefined ? {} : { onUserIntent }),
   })
   return { binding, frames, target, host, trace }
@@ -130,9 +160,9 @@ describe('ReaderBinding：提交判定与帧泵（一帧一次拍点）', () => 
     const h = harness()
     mountAndSettle(h)
     h.binding.rendered(1)
-    h.binding.rendered(1)                       // 同一次提交后的第二次渲染
+    h.binding.rendered(1) // 同一次提交后的第二次渲染
     h.binding.rendered(1)
-    expect(h.frames.pending()).toBe(1)          // 合并成一帧
+    expect(h.frames.pending()).toBe(1) // 合并成一帧
     h.frames.flush()
     expect(h.target.afterRenders).toBe(1)
   })
@@ -141,7 +171,7 @@ describe('ReaderBinding：提交判定与帧泵（一帧一次拍点）', () => 
     const h = harness()
     mountAndSettle(h)
     h.binding.rendered(2)
-    h.binding.rendered(3)                       // 帧未跑之前又换了一版
+    h.binding.rendered(3) // 帧未跑之前又换了一版
     expect(h.frames.pending()).toBe(1)
     h.frames.flush()
     expect(h.target.afterRenders).toBe(1)
@@ -153,7 +183,7 @@ describe('ReaderBinding：提交判定与帧泵（一帧一次拍点）', () => 
     h.binding.rendered(4)
     h.frames.flush()
     expect(h.target.afterRenders).toBe(1)
-    h.binding.rendered(4)                       // 当前章变化触发的重渲染：DOM 版本没动
+    h.binding.rendered(4) // 当前章变化触发的重渲染：DOM 版本没动
     h.binding.rendered(4)
     expect(h.frames.pending()).toBe(0)
     expect(h.target.afterRenders).toBe(1)
@@ -181,7 +211,9 @@ describe('ReaderBinding：测量次序（先刷新端口，拍点后回调在落
   it('拍点后回调在会话拍点之后：落位先收口，再居中/消费', () => {
     const h = harness()
     mountAndSettle(h)
-    h.binding.rendered(3, () => { h.trace.push('after') })
+    h.binding.rendered(3, () => {
+      h.trace.push('after')
+    })
     h.frames.flush()
     expect(h.trace).toEqual(['findPort', 'afterRender', 'after'])
   })
@@ -190,8 +222,12 @@ describe('ReaderBinding：测量次序（先刷新端口，拍点后回调在落
     const h = harness()
     mountAndSettle(h)
     const seen: string[] = []
-    h.binding.rendered(4, () => { seen.push('旧') })
-    h.binding.rendered(4, () => { seen.push('新') })
+    h.binding.rendered(4, () => {
+      seen.push('旧')
+    })
+    h.binding.rendered(4, () => {
+      seen.push('新')
+    })
     h.frames.flush()
     expect(seen).toEqual(['新'])
   })
@@ -210,7 +246,9 @@ describe('ReaderBinding：装摘、探针与视口事件', () => {
 
   it('用户滚动意图单独上报：不混进视口 feeds，卸载后不再上报', () => {
     let intents = 0
-    const h = harness(() => { intents += 1 })
+    const h = harness(() => {
+      intents += 1
+    })
     mountAndSettle(h)
     h.host.handlers()?.intent?.()
     expect(intents).toBe(1)

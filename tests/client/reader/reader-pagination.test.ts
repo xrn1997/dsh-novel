@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MEASURES } from '../../../src/client/reader/prefs-ui.js'
+import { MEASURES } from '../../../packages/client/src/reader/prefs-ui.js'
 import {
   classifyClickZone,
   computePageCount,
@@ -12,7 +12,7 @@ import {
   ratioForSpread,
   spreadForElementLeft,
   spreadForRatio,
-} from '../../../src/client/reader/reader-pagination.js'
+} from '../../../packages/client/src/reader/reader-pagination.js'
 
 describe('reader-pagination', () => {
   it('switches between single-page and double-page spread at DOUBLE_PAGE_MIN_WIDTH', () => {

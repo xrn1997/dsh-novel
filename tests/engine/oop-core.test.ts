@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { RuleCompiler } from '../../src/engine/compiler.js'
-import { RuleEvaluator, SegmentRegistry, type SegmentEvaluator } from '../../src/engine/evaluator.js'
-import { UnsupportedRuleError } from '../../src/engine/errors.js'
-import { scanTemplateSegments } from '../../src/engine/template.js'
+import { RuleCompiler } from '@dsh-novel/engine/compiler.js'
+import { RuleEvaluator, SegmentRegistry, type SegmentEvaluator } from '@dsh-novel/engine/evaluator.js'
+import { UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
+import { scanTemplateSegments } from '@dsh-novel/engine/template.js'
 
 describe('OOP 引擎内核：RuleCompiler / SegmentRegistry / RuleEvaluator', () => {
   it('RuleCompiler：LRU 缓存命中返回同一 AST、淘汰最久未使用、非法规则不入缓存', () => {
@@ -52,7 +52,12 @@ describe('OOP 引擎内核：RuleCompiler / SegmentRegistry / RuleEvaluator', ()
     const filtered = await evaluator.evaluate(
       '$.items[?(@.ok && @.score>5)].name',
       {
-        json: { items: [{ ok: true, score: 8, name: '命中' }, { ok: true, score: 2, name: '落选' }] },
+        json: {
+          items: [
+            { ok: true, score: 8, name: '命中' },
+            { ok: true, score: 2, name: '落选' },
+          ],
+        },
         baseUrl: 'https://x.test',
       },
       'search',
@@ -79,7 +84,10 @@ describe('OOP 引擎内核：RuleCompiler / SegmentRegistry / RuleEvaluator', ()
         'search',
         'list',
       ),
-    ).toEqual({ kind: 'list', items: [JSON.stringify({ bookName: '书旗书' })] })
+    ).toEqual({
+      kind: 'list',
+      items: [JSON.stringify({ bookName: '书旗书' })],
+    })
 
     expect(
       await evaluator.evaluate(
@@ -88,7 +96,10 @@ describe('OOP 引擎内核：RuleCompiler / SegmentRegistry / RuleEvaluator', ()
         'search',
         'list',
       ),
-    ).toEqual({ kind: 'list', items: ['{"n":"a"}', '{"n":"b"}'] })
+    ).toEqual({
+      kind: 'list',
+      items: ['{"n":"a"}', '{"n":"b"}'],
+    })
 
     expect(
       await evaluator.evaluate(
@@ -97,13 +108,16 @@ describe('OOP 引擎内核：RuleCompiler / SegmentRegistry / RuleEvaluator', ()
         'search',
         'value',
       ),
-    ).toEqual({ kind: 'value', text: 'u/9' })
+    ).toEqual({
+      kind: 'value',
+      text: 'u/9',
+    })
 
     expect(
       await evaluator.evaluate(
         "@onclick@js:result.match(/\\('(.*?)', '', ''\\)/)[1]",
         {
-          html: '<div class="v-list-item flex" onclick="newWebView(\'/b/234569.html\', \'\', \'\')">x</div>',
+          html: "<div class=\"v-list-item flex\" onclick=\"newWebView('/b/234569.html', '', '')\">x</div>",
           baseUrl: 'https://x.test',
         },
         'search',
@@ -118,7 +132,10 @@ describe('OOP 引擎内核：RuleCompiler / SegmentRegistry / RuleEvaluator', ()
         'search',
         'value',
       ),
-    ).toEqual({ kind: 'value', text: 'https://x/42' })
+    ).toEqual({
+      kind: 'value',
+      text: 'https://x/42',
+    })
 
     expect(
       await evaluator.evaluate(

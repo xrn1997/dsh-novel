@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { planarNavigation } from '../../../src/shared/wire.js'
-import { locateChapter } from '../../../src/client/reader/progress.js'
-import type { ChapterAnchor } from '../../../src/client/reader/progress.js'
-import { DEFAULT_PREFS, setPref } from '../../../src/client/app/store.js'
-import { ReaderSession } from '../../../src/client/reader/reader-session.js'
-import type { ReaderSessionDeps } from '../../../src/client/reader/reader-session.js'
-import type { ChapterContent, ChapterEntry, ShelfBook } from '../../../src/shared/wire.js'
+import { planarNavigation } from '@dsh-novel/shared/wire.js'
+import { locateChapter } from '../../../packages/client/src/reader/progress.js'
+import type { ChapterAnchor } from '../../../packages/client/src/reader/progress.js'
+import { DEFAULT_PREFS, setPref } from '../../../packages/client/src/app/store.js'
+import { ReaderSession } from '../../../packages/client/src/reader/reader-session.js'
+import type { ReaderSessionDeps } from '../../../packages/client/src/reader/reader-session.js'
+import type { ChapterContent, ChapterEntry, ShelfBook } from '@dsh-novel/shared/wire.js'
 import { fakePort } from './reader-fakes.js'
 
 /**
@@ -89,10 +89,15 @@ const toc: ChapterEntry[] = [
 
 const text = (i: number): ChapterContent => ({ kind: 'text', text: `正文${i}` })
 
-const shelfAt = (chapterIndex: number): ShelfBook[] => [{
-  sourceId: 'src', bookKey: 'https://s.com/book/1', title: '汉兴',
-  progress: { chapterIndex, offsetRatio: 0, updatedAt: 0 }, addedAt: 0,
-}]
+const shelfAt = (chapterIndex: number): ShelfBook[] => [
+  {
+    sourceId: 'src',
+    bookKey: 'https://s.com/book/1',
+    title: '汉兴',
+    progress: { chapterIndex, offsetRatio: 0, updatedAt: 0 },
+    addedAt: 0,
+  },
+]
 
 describe('ReaderSession：跳到已挂载相邻章，缝里的读数不得回弹成上一章尾', () => {
   it('settle 落位后读数落缝（活体落点 7138）：位置必须钉在目标章 @0', async () => {
@@ -102,27 +107,31 @@ describe('ReaderSession：跳到已挂载相邻章，缝里的读数不得回弹
       fetchNavigation: async () => ({ chapters: toc, items: planarNavigation(toc) }),
       fetchChapter: async (_s, _b, i) => text(i),
       fetchShelf: async () => shelfAt(1),
-      saveProgress: (i, r) => { saves.push([i, r]) },
+      saveProgress: (i, r) => {
+        saves.push([i, r])
+      },
       saveTotalChapters: () => {},
-      afterFrames: (cb) => { cb() },
+      afterFrames: (cb) => {
+        cb()
+      },
       topInset: () => 40,
     }
     const session = new ReaderSession(deps, port, 20)
 
-    await session.open('src', 'https://s.com/book/1')   // 存档@1 → 载第 1 章
-    await session.load(2)                                // 挂载第 2 章（窗口 {1,2}，同活体）
-    port.anchors = liveAnchors                          // 装上活体几何
-    port.chapterOff = 40.125                            // targetOffset(2, null)：块顶离视口顶 40.125px
-    port.top = 7138                                     // 读者站在第 1 章尾部
+    await session.open('src', 'https://s.com/book/1') // 存档@1 → 载第 1 章
+    await session.load(2) // 挂载第 2 章（窗口 {1,2}，同活体）
+    port.anchors = liveAnchors // 装上活体几何
+    port.chapterOff = 40.125 // targetOffset(2, null)：块顶离视口顶 40.125px
+    port.top = 7138 // 读者站在第 1 章尾部
     port.scrollH = 20599
     port.height = 1000
-    session.afterRender()                                // 对齐 anchorsFrom === chaptersNow
+    session.afterRender() // 对齐 anchorsFrom === chaptersNow
 
-    session.requestJump(2)                               // 选中即落盘：PUT (2, 0)
-    session.afterRender()                                // settleJump 落位（现行赋值先 Math.ceil 越过线）并补真实比例
-    port.top = 7138                                      // 取整后的活体落点：contentTop 7178，比 ch3 块顶差 0.125px 压不到线
-    session.feedViewport()                               // 诚实判据：读数落缝
-    await new Promise((r) => setTimeout(r, 40))           // 防抖窗口过：缝读数那笔 (2, 0) 落盘
+    session.requestJump(2) // 选中即落盘：PUT (2, 0)
+    session.afterRender() // settleJump 落位（现行赋值先 Math.ceil 越过线）并补真实比例
+    port.top = 7138 // 取整后的活体落点：contentTop 7178，比 ch3 块顶差 0.125px 压不到线
+    session.feedViewport() // 诚实判据：读数落缝
+    await new Promise((r) => setTimeout(r, 40)) // 防抖窗口过：缝读数那笔 (2, 0) 落盘
 
     // 无判据时：currentChapter 回弹成 1、存档写成 (1, 1) —— 与活体遥测的 +97ms 那一笔一致
     expect(session.state.currentChapter).toBe(2)
@@ -138,24 +147,30 @@ describe('ReaderSession：判章前锚点必须与当前布局同版', () => {
   it('章块长高后，同一视口读数不得按旧块高被判进空档（布局帧与纯滚动跨章都重测）', async () => {
     for (const layoutChanged of [true, false]) {
       const port = fakePort()
-      const session = new ReaderSession({
-        fetchNavigation: async () => ({ chapters: toc, items: planarNavigation(toc) }),
-        fetchChapter: async (_s, _b, i) => text(i),
-        fetchShelf: async () => shelfAt(0),
-        saveProgress: () => {},
-        saveTotalChapters: () => {},
-        afterFrames: (cb) => { cb() },
-        topInset: () => 40,
-      }, port, 20)
+      const session = new ReaderSession(
+        {
+          fetchNavigation: async () => ({ chapters: toc, items: planarNavigation(toc) }),
+          fetchChapter: async (_s, _b, i) => text(i),
+          fetchShelf: async () => shelfAt(0),
+          saveProgress: () => {},
+          saveTotalChapters: () => {},
+          afterFrames: (cb) => {
+            cb()
+          },
+          topInset: () => 40,
+        },
+        port,
+        20,
+      )
 
-      await session.open('src', 'https://s.com/book/1')   // 存档@0 → 载第 0 章
-      await session.load(1)                                // 挂载第 1 章
+      await session.open('src', 'https://s.com/book/1') // 存档@0 → 载第 0 章
+      await session.load(1) // 挂载第 1 章
       port.anchors = [
         { index: 0, start: 0, height: 1000 },
         { index: 1, start: 1048, height: 500 },
       ]
-      session.afterRender()                                // 锚点缓存停在旧布局
-      port.top = 980                                       // contentTop = 1020：旧几何的章间空档
+      session.afterRender() // 锚点缓存停在旧布局
+      port.top = 980 // contentTop = 1020：旧几何的章间空档
       // 图片 / 字体让第 0 章长高到 1500，同一读数仍在本章内。布局帧要先重测；只滚动、没标布局的
       // 跨章读数也要在提交前重测——否则过期块高会把章内读数误判成空档、把位置翻到下一章。
       port.anchors = [
@@ -176,15 +191,21 @@ describe('ReaderSession：空档采点（负 offsetWithinNode）下的排版复�
 
   it('空档采点后 applyTypesetRelocation 按负 offsetWithinNode 精确复位回原空档', async () => {
     const port = fakePort()
-    const session = new ReaderSession({
-      fetchNavigation: async () => ({ chapters: toc, items: planarNavigation(toc) }),
-      fetchChapter: async (_s, _b, i) => text(i),
-      fetchShelf: async () => shelfAt(1),
-      saveProgress: () => {},
-      saveTotalChapters: () => {},
-      afterFrames: (cb) => { cb() },
-      topInset: () => 40,
-    }, port, 20)
+    const session = new ReaderSession(
+      {
+        fetchNavigation: async () => ({ chapters: toc, items: planarNavigation(toc) }),
+        fetchChapter: async (_s, _b, i) => text(i),
+        fetchShelf: async () => shelfAt(1),
+        saveProgress: () => {},
+        saveTotalChapters: () => {},
+        afterFrames: (cb) => {
+          cb()
+        },
+        topInset: () => 40,
+      },
+      port,
+      20,
+    )
 
     await session.open('src', 'https://s.com/book/1')
     port.top = 1000
@@ -204,15 +225,21 @@ describe('ReaderSession：空档采点（负 offsetWithinNode）下的排版复�
 
   it('空档采点后 applyTypesetRelocation 算式低于 0 时钳底到 +0，不写负数或 -0', async () => {
     const port = fakePort()
-    const session = new ReaderSession({
-      fetchNavigation: async () => ({ chapters: toc, items: planarNavigation(toc) }),
-      fetchChapter: async (_s, _b, i) => text(i),
-      fetchShelf: async () => shelfAt(1),
-      saveProgress: () => {},
-      saveTotalChapters: () => {},
-      afterFrames: (cb) => { cb() },
-      topInset: () => 40,
-    }, port, 20)
+    const session = new ReaderSession(
+      {
+        fetchNavigation: async () => ({ chapters: toc, items: planarNavigation(toc) }),
+        fetchChapter: async (_s, _b, i) => text(i),
+        fetchShelf: async () => shelfAt(1),
+        saveProgress: () => {},
+        saveTotalChapters: () => {},
+        afterFrames: (cb) => {
+          cb()
+        },
+        topInset: () => 40,
+      },
+      port,
+      20,
+    )
 
     await session.open('src', 'https://s.com/book/1')
     port.top = 0
@@ -231,15 +258,21 @@ describe('ReaderSession：空档采点（负 offsetWithinNode）下的排版复�
 
   it('空档采点后 followLink → goBack：返回时按负 offsetWithinNode 落回同一空档位置', async () => {
     const port = fakePort()
-    const session = new ReaderSession({
-      fetchNavigation: async () => ({ chapters: toc, items: planarNavigation(toc) }),
-      fetchChapter: async (_s, _b, i) => text(i),
-      fetchShelf: async () => shelfAt(1),
-      saveProgress: () => {},
-      saveTotalChapters: () => {},
-      afterFrames: (cb) => { cb() },
-      topInset: () => 40,
-    }, port, 20)
+    const session = new ReaderSession(
+      {
+        fetchNavigation: async () => ({ chapters: toc, items: planarNavigation(toc) }),
+        fetchChapter: async (_s, _b, i) => text(i),
+        fetchShelf: async () => shelfAt(1),
+        saveProgress: () => {},
+        saveTotalChapters: () => {},
+        afterFrames: (cb) => {
+          cb()
+        },
+        topInset: () => 40,
+      },
+      port,
+      20,
+    )
 
     await session.open('src', 'https://s.com/book/1')
     await session.load(2)

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PopupState, SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
-import type { MoyuPopupController } from '../../../src/client/moyu/host.js'
-import { popupNavOf, popupRows } from '../../../src/client/moyu/popup-nav.js'
+import type { MoyuPopupController } from '../../../packages/client/src/moyu/host.js'
+import { popupNavOf, popupRows } from '../../../packages/client/src/moyu/popup-nav.js'
 
 const options: readonly SelectOption[] = [
   { id: 'b1', label: 'Beta', group: { name: 'b', label: 'B group' } },
@@ -13,7 +13,10 @@ const options: readonly SelectOption[] = [
 describe('popupRows：显示行与 baseIndex', () => {
   it('空搜索 = 原始分组序；baseIndex 是宿主空搜索行序里的扁平下标', () => {
     expect(popupRows(options, '').map((row) => [row.option.id, row.baseIndex])).toEqual([
-      ['b1', 0], ['b2', 1], ['a1', 2], ['a2', 3],
+      ['b1', 0],
+      ['b2', 1],
+      ['a1', 2],
+      ['a2', 3],
     ])
   })
 
@@ -25,7 +28,9 @@ describe('popupRows：显示行与 baseIndex', () => {
     ]
     // 宿主空搜索 = groupOptions 后扁平：[x1, x2, y1]
     expect(popupRows(mixed, '').map((row) => [row.option.id, row.baseIndex])).toEqual([
-      ['x1', 0], ['x2', 1], ['y1', 2],
+      ['x1', 0],
+      ['x2', 1],
+      ['y1', 2],
     ])
     // 搜索后的 baseIndex 仍指向宿主那一序，而不是原始数组下标
     expect(popupRows(mixed, 'y').map((row) => [row.option.id, row.baseIndex])).toEqual([['y1', 2]])
@@ -39,12 +44,15 @@ describe('popupRows：显示行与 baseIndex', () => {
       { id: 'fuzzy', label: 'D-e-e-p' },
       { id: 'other', label: 'Unrelated' },
     ]
-    expect(popupRows(ranked, 'deep').map((row) => row.option.id)).toEqual([
-      'prefix', 'substring', 'detail', 'fuzzy',
-    ])
+    expect(popupRows(ranked, 'deep').map((row) => row.option.id)).toEqual(['prefix', 'substring', 'detail', 'fuzzy'])
     // 同分按原始序
-    expect(popupRows(ranked, 'e').map((row) => row.option.id))
-      .toEqual(['detail', 'substring', 'prefix', 'fuzzy', 'other'])
+    expect(popupRows(ranked, 'e').map((row) => row.option.id)).toEqual([
+      'detail',
+      'substring',
+      'prefix',
+      'fuzzy',
+      'other',
+    ])
   })
 
   it('多词按 AND 判成员，组序不变', () => {
@@ -83,7 +91,9 @@ function fakePopup(initial: readonly SelectOption[]): {
     },
     setSearch: (): void => undefined,
     move: (): void => undefined,
-    highlight: (index: number): void => { calls.highlight.push(index) },
+    highlight: (index: number): void => {
+      calls.highlight.push(index)
+    },
     select: async (index: number): Promise<void> => {
       calls.select.push(index)
       snapshot = { ...snapshot, open: false }
@@ -97,7 +107,9 @@ function fakePopup(initial: readonly SelectOption[]): {
   return {
     popup,
     calls,
-    setState: (next) => { snapshot = { ...snapshot, ...next } },
+    setState: (next) => {
+      snapshot = { ...snapshot, ...next }
+    },
   }
 }
 
@@ -122,8 +134,8 @@ describe('popupNavOf：本地高亮与选中落点', () => {
     nav.setSearch('deep')
     expect(nav.rows().map((row) => row.option.id)).toEqual(['prefix', 'detail'])
     await nav.pick()
-    expect(calls.select).toEqual([1])          // prefix 的 baseIndex 是 1
-    expect(calls.highlight).toEqual([])        // 没有移动就不打扰宿主
+    expect(calls.select).toEqual([1]) // prefix 的 baseIndex 是 1
+    expect(calls.highlight).toEqual([]) // 没有移动就不打扰宿主
   })
 
   it('↑↓ 按显示行移动并夹取 / 环绕；hover 设置高亮；host 收到的是 baseIndex', () => {
@@ -136,8 +148,8 @@ describe('popupNavOf：本地高亮与选中落点', () => {
     nav.setSearch('deep')
     nav.move(1)
     expect(nav.activeIndex()).toBe(1)
-    expect(calls.highlight.at(-1)).toBe(0)     // 第二行 detail 的 baseIndex 是 0
-    nav.move(1)                                // 环绕回第一行
+    expect(calls.highlight.at(-1)).toBe(0) // 第二行 detail 的 baseIndex 是 0
+    nav.move(1) // 环绕回第一行
     expect(nav.activeIndex()).toBe(0)
     expect(calls.highlight.at(-1)).toBe(1)
     nav.hover(1)

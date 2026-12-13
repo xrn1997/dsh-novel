@@ -3,13 +3,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import {
-  cancelSearchRound, createSearchRoundReader, dismissSearchRound, refreshSearchSurface,
-  resetSearchSurface, useSearchPolling, useSearchSurface,
-} from '../../../src/client/search/search-surface.js'
-import type { SearchPollDeps, SearchRoundBrief } from '../../../src/client/search/search-surface.js'
-import type { apiGet, apiSend } from '../../../src/client/app/api.js'
-import type { SearchJobSnapshot } from '../../../src/shared/wire.js'
-import { queries, ROUTES } from '../../../src/shared/wire.js'
+  cancelSearchRound,
+  createSearchRoundReader,
+  dismissSearchRound,
+  refreshSearchSurface,
+  resetSearchSurface,
+  useSearchPolling,
+  useSearchSurface,
+} from '../../../packages/client/src/search/search-surface.js'
+import type { SearchPollDeps, SearchRoundBrief } from '../../../packages/client/src/search/search-surface.js'
+import type { apiGet, apiSend } from '../../../packages/client/src/app/api.js'
+import type { SearchJobSnapshot } from '@dsh-novel/shared/wire.js'
+import { queries, ROUTES } from '@dsh-novel/shared/wire.js'
 
 /**
  * 搜索轮次的**全局镜像**（`search-surface.ts`）守卫。
@@ -24,7 +29,12 @@ import { queries, ROUTES } from '../../../src/shared/wire.js'
  */
 
 const running = (done = 2): SearchRoundBrief => ({
-  id: 'j1', keyword: '斗罗', phase: 'running', cancelled: false, done, total: 5,
+  id: 'j1',
+  keyword: '斗罗',
+  phase: 'running',
+  cancelled: false,
+  done,
+  total: 5,
 })
 
 function Harness({ deps }: { deps: SearchPollDeps }): ReactNode {
@@ -32,7 +42,9 @@ function Harness({ deps }: { deps: SearchPollDeps }): ReactNode {
   const { round, stale, dismissed } = useSearchSurface()
   return (
     <div>
-      <span data-testid="state">{round === null ? '无轮次' : `${round.keyword} ${round.done}/${round.total} ${round.phase}`}</span>
+      <span data-testid="state">
+        {round === null ? '无轮次' : `${round.keyword} ${round.done}/${round.total} ${round.phase}`}
+      </span>
       <span data-testid="stale">{stale ? '失联' : ''}</span>
       <span data-testid="dismissed">{dismissed ?? '（未关闭）'}</span>
       <button onClick={refreshSearchSurface}>刷新</button>
@@ -85,10 +97,14 @@ describe('搜索轮次镜像：任何界面都能回答「有没有一轮在跑�
     vi.useFakeTimers()
     const readRound = vi.fn(async () => running(1))
     const { unmount } = render(<Harness deps={{ readRound, pollMs: 1000 }} />)
-    await act(async () => { await vi.advanceTimersByTimeAsync(3100) })
-    expect(readRound).toHaveBeenCalledTimes(4)             // 挂载 1 次 + 每秒 1 次 ×3
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3100)
+    })
+    expect(readRound).toHaveBeenCalledTimes(4) // 挂载 1 次 + 每秒 1 次 ×3
     unmount()
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
     expect(readRound).toHaveBeenCalledTimes(4)
   })
 
@@ -97,15 +113,23 @@ describe('搜索轮次镜像：任何界面都能回答「有没有一轮在跑�
     let current: SearchRoundBrief | null = null
     const readRound = vi.fn(async () => current)
     render(<Harness deps={{ readRound, pollMs: 1000, idlePollMs: 10_000 }} />)
-    await act(async () => { await vi.advanceTimersByTimeAsync(3100) })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3100)
+    })
     expect(readRound, '空闲态 3.1s 内不按 1s 轮询').toHaveBeenCalledTimes(1)
 
-    await act(async () => { await vi.advanceTimersByTimeAsync(7500) })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(7500)
+    })
     expect(readRound, '跨过 10s 退避档才发第 2 次').toHaveBeenCalledTimes(2)
 
     current = running(1)
-    act(() => { refreshSearchSurface() })
-    await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+    act(() => {
+      refreshSearchSurface()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100)
+    })
     expect(readRound, '切回 running 后恢复 1s 节拍').toHaveBeenCalledTimes(5)
   })
 })
@@ -119,7 +143,9 @@ describe('cancelSearchRound：停止动作唯一客户端入口', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
 
     const refreshOnFail = vi.fn()
-    const failSend = vi.fn(async () => { throw new Error('boom') }) as unknown as typeof apiSend
+    const failSend = vi.fn(async () => {
+      throw new Error('boom')
+    }) as unknown as typeof apiSend
     const res = await cancelSearchRound({ apiSend: failSend, refresh: refreshOnFail })
     expect(res.ok).toBe(false)
     if (!res.ok) expect(res.message).toContain('boom')
@@ -132,13 +158,18 @@ describe('关闭标记：同一条提示按轮次 id 认，不按布尔位', () 
     render(<Harness deps={{ readRound: vi.fn(async () => running()) }} />)
     await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('斗罗 2/5 running'))
     expect(screen.getByTestId('dismissed').textContent).toBe('（未关闭）')
-    act(() => { dismissSearchRound('j1') })
+    act(() => {
+      dismissSearchRound('j1')
+    })
     expect(screen.getByTestId('dismissed').textContent).toBe('j1')
   })
 })
 
 /** 信封桩：`apiGet` 的泛化签名与桩不兼容，cast 收在本用例文件内（同 `fake-deps.ts` 的口径）。 */
-const readerOf = (rounds: Array<SearchJobSnapshot | null>, paths: string[]): ReturnType<typeof createSearchRoundReader> =>
+const readerOf = (
+  rounds: Array<SearchJobSnapshot | null>,
+  paths: string[],
+): ReturnType<typeof createSearchRoundReader> =>
   createSearchRoundReader({
     apiGet: (async (path: string) => {
       paths.push(path)
@@ -147,8 +178,16 @@ const readerOf = (rounds: Array<SearchJobSnapshot | null>, paths: string[]): Ret
   })
 
 const snapOf = (over: Partial<SearchJobSnapshot> = {}): SearchJobSnapshot => ({
-  id: 'j1', keyword: '斗罗', phase: 'running', cancelled: false, total: 5, done: 3, added: [], next: 3,
-  startedAt: 0, ...over,
+  id: 'j1',
+  keyword: '斗罗',
+  phase: 'running',
+  cancelled: false,
+  total: 5,
+  done: 3,
+  added: [],
+  next: 3,
+  startedAt: 0,
+  ...over,
 })
 
 describe('读面：按游标取元数据（整轮分组不进镜像）', () => {
@@ -156,7 +195,12 @@ describe('读面：按游标取元数据（整轮分组不进镜像）', () => {
     const paths: string[] = []
     const read = readerOf([snapOf(), snapOf({ done: 4, next: 4 })], paths)
     expect(await read()).toEqual({
-      id: 'j1', keyword: '斗罗', phase: 'running', cancelled: false, done: 3, total: 5,
+      id: 'j1',
+      keyword: '斗罗',
+      phase: 'running',
+      cancelled: false,
+      done: 3,
+      total: 5,
     })
     await read()
     expect(paths).toEqual([queries.searchJobStatus(0), queries.searchJobStatus(3)])

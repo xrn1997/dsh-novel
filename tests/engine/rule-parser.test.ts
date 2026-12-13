@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { LEX_UNCLOSED_JS_BLOCK, lex } from '../../src/engine/rule/lexer.js'
-import { PARSE_MIXED_COMBINATOR, parseCst } from '../../src/engine/rule/parser.js'
-import type { CstNode } from '../../src/engine/rule/parser.js'
+import { LEX_UNCLOSED_JS_BLOCK, lex } from '@dsh-novel/engine/rule/lexer.js'
+import { PARSE_MIXED_COMBINATOR, parseCst } from '@dsh-novel/engine/rule/parser.js'
+import type { CstNode } from '@dsh-novel/engine/rule/parser.js'
 import { CASES } from './rule-conformance/cases.js'
 
 /**
@@ -73,7 +73,9 @@ function firstBranch(node: CstNode): CstNode {
 
 /** 段节点的 Task 8 视角 raw：`@@` 折叠叶按语义记一个 `@`，其余叶按原文。 */
 function segmentRaw(segment: CstNode): string {
-  return leaves(segment).map((leaf) => (leaf.kind === 'atLiteral' ? '@' : leafText(leaf))).join('')
+  return leaves(segment)
+    .map((leaf) => (leaf.kind === 'atLiteral' ? '@' : leafText(leaf)))
+    .join('')
 }
 
 /** 分支里全部段的 raw（按出现序，跳过段界与 trim 空片）。 */
@@ -122,10 +124,8 @@ function expectLossless(rule: string): CstNode {
 
   const checkSpans = (n: CstNode): void => {
     for (const child of n.children) {
-      expect(child.span.start.offset, `${child.kind} 起点越出父 ${n.kind}`)
-        .toBeGreaterThanOrEqual(n.span.start.offset)
-      expect(child.span.end.offset, `${child.kind} 终点越出父 ${n.kind}`)
-        .toBeLessThanOrEqual(n.span.end.offset)
+      expect(child.span.start.offset, `${child.kind} 起点越出父 ${n.kind}`).toBeGreaterThanOrEqual(n.span.start.offset)
+      expect(child.span.end.offset, `${child.kind} 终点越出父 ${n.kind}`).toBeLessThanOrEqual(n.span.end.offset)
       checkSpans(child)
     }
   }
@@ -300,7 +300,11 @@ describe('CST 段界上下文：① 引号/方括号深度', () => {
     expect(nodesOfKind(chain, 'combinator')).toEqual([])
     const branch = firstBranch(chain)
     expect(branchRaws(branch)).toEqual([rule])
-    expect(leaves(branch).filter((leaf) => leaf.kind === 'op').map(leafText)).toEqual(['||'])
+    expect(
+      leaves(branch)
+        .filter((leaf) => leaf.kind === 'op')
+        .map(leafText),
+    ).toEqual(['||'])
   })
 
   it('方括号里的 `@@` 不折叠（深度 > 0 时两个 @ 都按字面）', () => {

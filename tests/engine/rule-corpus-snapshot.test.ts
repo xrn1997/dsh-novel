@@ -3,12 +3,19 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { EngineError } from '../../src/engine/errors.js'
-import { compileRulePlan } from '../../src/engine/compiler.js'
-import type { Facet, ParsedRule } from '../../src/engine/types.js'
+import { EngineError } from '@dsh-novel/engine/errors.js'
+import { compileRulePlan } from '@dsh-novel/engine/compiler.js'
+import type { Facet, ParsedRule } from '@dsh-novel/engine/types.js'
 import { messageSkeleton } from '../content-audit-classify.js'
 import { isRecord } from '../legado-coverage/demand-keys.js'
-import { collectRules, corpusReadings, errMessageOf, errNameOf, type CorpusReadings, type RuleSite } from '../support/rule-sites.js'
+import {
+  collectRules,
+  corpusReadings,
+  errMessageOf,
+  errNameOf,
+  type CorpusReadings,
+  type RuleSite,
+} from '../support/rule-sites.js'
 import { CASES } from './rule-conformance/cases.js'
 
 /**
@@ -79,7 +86,7 @@ function outcomeOf(site: RuleSite): SiteOutcome {
     if (!(e instanceof EngineError)) {
       throw new Error(
         `语料 A：解析期抛出物不是 EngineError（${errNameOf(e)}），是解析器 bug 而不是拒收；` +
-        `不兜底成伪造段级定位。site ${site.where}（${site.src}）· 规则片段: ${JSON.stringify(site.rule.slice(0, 160))}`,
+          `不兜底成伪造段级定位。site ${site.where}（${site.src}）· 规则片段: ${JSON.stringify(site.rule.slice(0, 160))}`,
         { cause: e },
       )
     }
@@ -92,9 +99,9 @@ function outcomeOf(site: RuleSite): SiteOutcome {
 
 /** 读数与锚的差异（只打印，不判红）：锚的那批是某天的现量，源库增删后必然不等。 */
 function driftOf(live: CorpusReadings): string[] {
-  return READING_KEYS
-    .filter((key) => live[key] !== ANCHOR[key])
-    .map((key) => `${key}: 锚（${ANCHOR.asOf}）${ANCHOR[key]} → 现算 ${live[key]}`)
+  return READING_KEYS.filter((key) => live[key] !== ANCHOR[key]).map(
+    (key) => `${key}: 锚（${ANCHOR.asOf}）${ANCHOR[key]} → 现算 ${live[key]}`,
+  )
 }
 
 /** 分桶按条数降序、同条数按骨架码点序——Map 迭代顺序不参与产物字节。 */
@@ -113,22 +120,25 @@ function mdCell(text: string): string {
 }
 
 describe.skipIf(process.env.DSH_RULE_CORPUS !== '1')('语料 A 快照与记分板 v0（DSH_RULE_CORPUS=1）', () => {
-  const sj = process.env.DSH_PARSE_CENSUS_FILE
-    ?? path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'novel', 'sources.json')
+  const sj =
+    process.env.DSH_PARSE_CENSUS_FILE ??
+    path.join(process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh'), 'novel', 'sources.json')
   const outDir = path.join(ROOT, '.superpowers', 'corpus')
 
   it('现库每个规则站点跑编译入口、落 sites.json + cases.json + readings.md，四读数只打印漂移', () => {
     if (!fs.existsSync(sj)) {
       throw new Error(
         `语料 A 读不到书源库：${sj}\n` +
-        '  它是在册判据，不做静默跳过——设 DSH_PARSE_CENSUS_FILE 指到 sources.json，' +
-        '或导入书源后再跑。',
+          '  它是在册判据，不做静默跳过——设 DSH_PARSE_CENSUS_FILE 指到 sources.json，' +
+          '或导入书源后再跑。',
       )
     }
     const parsed: unknown = JSON.parse(fs.readFileSync(sj, 'utf8'))
     const entries: unknown[] = Array.isArray(parsed)
-      ? parsed as unknown[]
-      : isRecord(parsed) && Array.isArray(parsed.sources) ? parsed.sources as unknown[] : []
+      ? (parsed as unknown[])
+      : isRecord(parsed) && Array.isArray(parsed.sources)
+        ? (parsed.sources as unknown[])
+        : []
     expect(entries.length, '语料 A 分母为空：书源库读到了 0 个条目').toBeGreaterThan(0)
 
     const readings = corpusReadings(entries)
@@ -144,14 +154,20 @@ describe.skipIf(process.env.DSH_RULE_CORPUS !== '1')('语料 A 快照与记分�
     // ── 逐 site 收现状产物（顺序由 collectRules 的遍历次序决定，产物因此可复算）──────
     const sites = entries.flatMap(collectRules)
     // 快照遍历与四读数必须指向同一份站点集合：口径演进时若只改一边，这里当场红，不许悄悄分叉。
-    expect(sites.length, '快照 site 数与四读数 rules 分叉：corpusReadings 口径与快照遍历不是同一次收集').toBe(readings.rules)
+    expect(sites.length, '快照 site 数与四读数 rules 分叉：corpusReadings 口径与快照遍历不是同一次收集').toBe(
+      readings.rules,
+    )
     const buckets = new Map<string, RejectBucket>()
     let rejected = 0
     const snapshot = sites.map((site) => {
       const { outcome, rejectSkeleton } = outcomeOf(site)
       if (outcome.kind === 'throw') rejected++
       if (rejectSkeleton !== '') {
-        const hit = buckets.get(rejectSkeleton) ?? { n: 0, srcs: new Set<string>(), sample: `${site.where} ← ${site.rule.slice(0, 160)}` }
+        const hit = buckets.get(rejectSkeleton) ?? {
+          n: 0,
+          srcs: new Set<string>(),
+          sample: `${site.where} ← ${site.rule.slice(0, 160)}`,
+        }
         hit.n++
         hit.srcs.add(site.src)
         buckets.set(rejectSkeleton, hit)
@@ -193,22 +209,24 @@ describe.skipIf(process.env.DSH_RULE_CORPUS !== '1')('语料 A 快照与记分�
       ...(drift.length === 0
         ? ['四读数与锚一致。']
         : [
-          ...drift.map((line) => `- ${line}`),
-          '',
-          `> 锚取自另一批数据（库 mtime ${asOf} 与锚 asOf ${ANCHOR.asOf} 不同批）：漂移只说明两批源库不同，` +
-          '不代表本门或解析行为的回归。',
-        ]),
+            ...drift.map((line) => `- ${line}`),
+            '',
+            `> 锚取自另一批数据（库 mtime ${asOf} 与锚 asOf ${ANCHOR.asOf} 不同批）：漂移只说明两批源库不同，` +
+              '不代表本门或解析行为的回归。',
+          ]),
       '',
       '## 拒收骨架分桶（`name | messageSkeleton`）',
       '',
       ...(bucketRows.length === 0
         ? ['无拒收：现库全部规则站点都被编译入口受理。']
         : [
-          '| 条数 | 涉及源数 | 骨架 | 首例 |',
-          '| ---: | ---: | --- | --- |',
-          ...bucketRows.map(([skeleton, bucket]) =>
-            `| ${bucket.n} | ${bucket.srcs.size} | ${mdCell(skeleton)} | ${mdCell(bucket.sample)} |`),
-        ]),
+            '| 条数 | 涉及源数 | 骨架 | 首例 |',
+            '| ---: | ---: | --- | --- |',
+            ...bucketRows.map(
+              ([skeleton, bucket]) =>
+                `| ${bucket.n} | ${bucket.srcs.size} | ${mdCell(skeleton)} | ${mdCell(bucket.sample)} |`,
+            ),
+          ]),
       '',
       '## 非引擎抛出物',
       '',
@@ -220,20 +238,24 @@ describe.skipIf(process.env.DSH_RULE_CORPUS !== '1')('语料 A 快照与记分�
     // ── 读数（报告，不是通过率）─────────────────────────────────────────────
     console.log(
       `[rule-corpus] 分母 ${entries.length} 源 / 规则串 ${readings.rules} 条 / ` +
-      `rule 去重 ${readings.uniqueRules} / (rule+usage) 去重 ${readings.uniqueRuleUsage}`,
+        `rule 去重 ${readings.uniqueRules} / (rule+usage) 去重 ${readings.uniqueRuleUsage}`,
     )
-    console.log(drift.length
-      ? `[rule-corpus] 四读数与锚（${ANCHOR.asOf}）漂移 ${drift.length} 处（只提示，不判红）：\n  ${drift.join('\n  ')}`
-      : `[rule-corpus] 四读数与锚（${ANCHOR.asOf}）一致`)
+    console.log(
+      drift.length
+        ? `[rule-corpus] 四读数与锚（${ANCHOR.asOf}）漂移 ${drift.length} 处（只提示，不判红）：\n  ${drift.join('\n  ')}`
+        : `[rule-corpus] 四读数与锚（${ANCHOR.asOf}）一致`,
+    )
     if (bucketRows.length > 0) {
       console.log(`[rule-corpus] 拒收骨架 ${bucketRows.length} 种（判据=受理/拒收对齐，不是通过率）：`)
       for (const [skeleton, bucket] of bucketRows) {
-        console.log(`    ${String(bucket.n).padStart(5)}×  ${bucket.srcs.size}源  ${oneLine(skeleton)}\n             例: ${oneLine(bucket.sample)}`)
+        console.log(
+          `    ${String(bucket.n).padStart(5)}×  ${bucket.srcs.size}源  ${oneLine(skeleton)}\n             例: ${oneLine(bucket.sample)}`,
+        )
       }
     }
     console.log(
       `[rule-corpus] 落盘：sites ${snapshot.length} 条（受理 ${snapshot.length - rejected} / 拒收 ${rejected}）+ ` +
-      `cases ${CASES.length} 条 → 本机过程目录（不入库）`,
+        `cases ${CASES.length} 条 → 本机过程目录（不入库）`,
     )
   })
 })

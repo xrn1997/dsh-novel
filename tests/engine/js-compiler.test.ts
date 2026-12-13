@@ -1,6 +1,6 @@
 import vm from 'node:vm'
 import { describe, expect, it } from 'vitest'
-import { ScriptCompiler, isSyntaxError, rewriteRhinoParamShadowLet } from '../../src/engine/js-compiler.js'
+import { ScriptCompiler, isSyntaxError, rewriteRhinoParamShadowLet } from '@dsh-novel/engine/js-compiler.js'
 
 describe('ScriptCompiler 预编译缓存与 Rhino 兼容重写', () => {
   it('compileBootstrap 命中返回同一 vm.Script，超过 4 条清空缓存', () => {

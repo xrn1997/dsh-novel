@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { MoyuClock, MOYU_CLOCK_ANCHOR_MINUTES, formatMessageClock } from '../../../src/client/moyu/clock.js'
-import type { MoyuClockTranslate } from '../../../src/client/moyu/clock.js'
-import { zhTranslate } from '../../../src/client/copy/index.js'
+import { MoyuClock, MOYU_CLOCK_ANCHOR_MINUTES, formatMessageClock } from '../../../packages/client/src/moyu/clock.js'
+import type { MoyuClockTranslate } from '../../../packages/client/src/moyu/clock.js'
+import { zhTranslate } from '../../../packages/client/src/copy/index.js'
 
 /** 文案表只走 copy 单点：这里直接用中文表，断言与 TZ 无关（时刻按本地钟构造）。 */
 const t = zhTranslate as MoyuClockTranslate

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { imagePlaceholderOf, normalizeChapterInlineWhitespace, normalizeChapterText } from '../../src/shared/chapter-text.js'
+import {
+  imagePlaceholderOf,
+  normalizeChapterInlineWhitespace,
+  normalizeChapterText,
+} from '@dsh-novel/shared/chapter-text.js'
 
 /**
  * `normalizeChapterText` 的三条口径（`shared/chapter-text.ts` 的注释同此）：它塑造的是**每一章**的文字
@@ -8,7 +12,7 @@ import { imagePlaceholderOf, normalizeChapterInlineWhitespace, normalizeChapterT
 describe('normalizeChapterText（逐行 trim → 去首尾空行 → 相邻空行折叠一个）', () => {
   it('逐行 trim：行首行尾空白（含 CRLF 的 \\r）都去掉，行内空白保留', () => {
     expect(normalizeChapterText('  甲  \r\n\t乙\t\n丙')).toBe('甲\n乙\n丙')
-    expect(normalizeChapterText('甲  乙')).toBe('甲  乙')          // 行内空白不动
+    expect(normalizeChapterText('甲  乙')).toBe('甲  乙') // 行内空白不动
   })
 
   it('去首尾空行（纯空白行也算空）', () => {
@@ -17,7 +21,7 @@ describe('normalizeChapterText（逐行 trim → 去首尾空行 → 相邻空�
 
   it('相邻空行折叠成**一个**（段间空行保留，不是全删）', () => {
     expect(normalizeChapterText('甲\n\n\n\n乙')).toBe('甲\n\n乙')
-    expect(normalizeChapterText('甲\n\n乙')).toBe('甲\n\n乙')       // 本来就一个 → 不动
+    expect(normalizeChapterText('甲\n\n乙')).toBe('甲\n\n乙') // 本来就一个 → 不动
   })
 
   it('全空白 / 空串 → 空串（不吐换行残渣）', () => {

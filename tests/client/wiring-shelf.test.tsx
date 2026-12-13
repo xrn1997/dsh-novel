@@ -2,10 +2,10 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { navigate, routeStore } from '../../src/client/app/store.js'
-import { ShelfView } from '../../src/client/shelf/views/ShelfView.js'
-import { ProbePane } from '../../src/client/sources/views/SettingsSection.js'
-import type { LocalImportResponse, LocalImportWarning } from '../../src/shared/wire.js'
+import { navigate, routeStore } from '../../packages/client/src/app/store.js'
+import { ShelfView } from '../../packages/client/src/shelf/views/ShelfView.js'
+import { ProbePane } from '../../packages/client/src/sources/views/SettingsSection.js'
+import type { LocalImportResponse, LocalImportWarning } from '@dsh-novel/shared/wire.js'
 import { must } from '../support/fixture.js'
 import { makeDeps } from './fake-deps.js'
 import type { FakeSettingsDeps } from './fake-deps.js'
@@ -32,16 +32,24 @@ describe('ProbePane：失败显式呈现（缺 rejection handler 就永久停在
   })
 
   it('成功路径不受影响：结果卡照常渲染', async () => {
-    const deps = probeDeps(vi.fn(async () => ({ ok: true, status: 'verified', itemCount: 3, firstTitle: '斗罗', probedAt: 1 })))
+    const deps = probeDeps(
+      vi.fn(async () => ({ ok: true, status: 'verified', itemCount: 3, firstTitle: '斗罗', probedAt: 1 })),
+    )
     render(createElement(ProbePane, { sourceId: 's1', onBack: () => {}, deps }))
     await waitFor(() => expect(screen.getByText(/命中 3 条/)).toBeTruthy())
   })
 
   it('徽章读服务端落定状态：ok=false + status=verified 仍显示沿用上次可用结论', async () => {
-    const deps = probeDeps(vi.fn(async () => ({
-      ok: false, status: 'verified', itemCount: 0, firstTitle: null, probedAt: 1,
-      error: { code: 'FetchError', message: '超时' },
-    })))
+    const deps = probeDeps(
+      vi.fn(async () => ({
+        ok: false,
+        status: 'verified',
+        itemCount: 0,
+        firstTitle: null,
+        probedAt: 1,
+        error: { code: 'FetchError', message: '超时' },
+      })),
+    )
     render(createElement(ProbePane, { sourceId: 's1', onBack: () => {}, deps }))
     await waitFor(() => expect(screen.getByText(/沿用上次可用结论/)).toBeTruthy())
     expect(screen.queryByText(/不可用/)).toBeNull()
@@ -50,21 +58,32 @@ describe('ProbePane：失败显式呈现（缺 rejection handler 就永久停在
 
 describe('ShelfView 接线（deps seam 驱动）', () => {
   const book = {
-    bookKey: 'k1', sourceId: 's1', title: '斗罗', addedAt: 1,
+    bookKey: 'k1',
+    sourceId: 's1',
+    title: '斗罗',
+    addedAt: 1,
     progress: { chapterIndex: 0, offsetRatio: 0, updatedAt: 1 },
   }
 
   /** EPUB 导入：上传面收 TXT 与 EPUB 两种格式，导入回执还要把**持久 warnings**
    *  交代出来——它们是这本书的真实状态（被剥离的活动内容、降级的锚点），跳过就等于吞掉。 */
-  const epubFile = (): File => new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], '图文书.epub', { type: 'application/epub+zip' })
+  const epubFile = (): File =>
+    new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], '图文书.epub', { type: 'application/epub+zip' })
   const localImport = (over: Partial<LocalImportResponse> = {}): LocalImportResponse => ({
-    bookKey: 'local:u1', sourceId: '__local__', title: '斗罗', addedAt: 1,
+    bookKey: 'local:u1',
+    sourceId: '__local__',
+    title: '斗罗',
+    addedAt: 1,
     progress: { chapterIndex: 0, offsetRatio: 0, updatedAt: 1 },
-    chapterCount: 3, format: 'epub', encoding: null, warnings: [],
+    chapterCount: 3,
+    format: 'epub',
+    encoding: null,
+    warnings: [],
     ...over,
   })
   const svgWarning: LocalImportWarning = {
-    code: 'epub-removed-inline-svg', resource: 'OEBPS/ch1.xhtml',
+    code: 'epub-removed-inline-svg',
+    resource: 'OEBPS/ch1.xhtml',
     message: '2 处：正文内联 SVG 已剥离（装饰图形不参与阅读）',
   }
 
@@ -72,7 +91,7 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
     const deps = coreDeps({ apiGet: vi.fn(() => Promise.reject(new Error('网络断了'))) })
     render(createElement(ShelfView, { deps }))
     await waitFor(() => expect(screen.getByText(/书架加载失败/)).toBeTruthy())
-    expect(screen.queryByText(/书架空空/)).toBeNull()    // 失败不许伪装成空架
+    expect(screen.queryByText(/书架空空/)).toBeNull() // 失败不许伪装成空架
   })
 
   it('空架（真零本）仍显示引导空态', async () => {
@@ -85,7 +104,10 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
     let call = 0
     const deps = coreDeps({
       apiGet: vi.fn(async () => [book]),
-      apiSend: vi.fn(() => { call++; return Promise.reject(new Error('删不动')) }),
+      apiSend: vi.fn(() => {
+        call++
+        return Promise.reject(new Error('删不动'))
+      }),
     })
     render(createElement(ShelfView, { deps }))
     await waitFor(() => expect(screen.getByText('斗罗')).toBeTruthy())
@@ -93,7 +115,7 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
     fireEvent.click(screen.getByText('确认删除'))
     await waitFor(() => expect(screen.getByText(/删除失败/)).toBeTruthy())
     expect(call).toBe(1)
-    expect(screen.getByText('斗罗')).toBeTruthy()         // 卡片还在（本地过滤只在成功后）
+    expect(screen.getByText('斗罗')).toBeTruthy() // 卡片还在（本地过滤只在成功后）
   })
 
   it('删除确认是模态：✕ 弹对话框；Esc 取消关闭且不发 DELETE', async () => {
@@ -106,7 +128,7 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
     expect(screen.getByText('删除《斗罗》？')).toBeTruthy()
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(deps.apiSend).not.toHaveBeenCalled()           // 取消不许发出删除请求
+    expect(deps.apiSend).not.toHaveBeenCalled() // 取消不许发出删除请求
     expect(screen.getByText('斗罗')).toBeTruthy()
   })
 
@@ -134,8 +156,10 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
     await waitFor(() => expect(screen.getByText('斗罗')).toBeTruthy())
     expect(screen.getByText('笔趣阁')).toBeTruthy()
     expect(screen.getByText('来源已删除')).toBeTruthy()
-    const localCell = must([...document.querySelectorAll('.novel-cell')]
-      .find((c) => c.textContent.includes('本地书')), '本地书那张卡片')
+    const localCell = must(
+      [...document.querySelectorAll('.novel-cell')].find((c) => c.textContent.includes('本地书')),
+      '本地书那张卡片',
+    )
     expect(localCell.querySelector('.novel-src-tag')).toBeNull()
   })
 
@@ -152,21 +176,31 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
     })
     render(createElement(ShelfView, { deps }))
     await waitFor(() => expect(screen.getByText('斗罗')).toBeTruthy())
-    const cellOf = (title: string): Element => must([...document.querySelectorAll('.novel-cell')]
-      .find((c) => c.textContent.includes(title)), `「${title}」那张卡片`)
-    expect(must(cellOf('本地书').querySelector('.novel-cover-foot .novel-local-tag'),
-      '本地书底左的「本地」').textContent).toBe('本地')
-    expect(must(cellOf('斗罗').querySelector('.novel-cover-foot .novel-src-tag'),
-      '在线书底左的来源 chip').textContent).toContain('笔趣阁')
+    const cellOf = (title: string): Element =>
+      must(
+        [...document.querySelectorAll('.novel-cell')].find((c) => c.textContent.includes(title)),
+        `「${title}」那张卡片`,
+      )
+    expect(
+      must(cellOf('本地书').querySelector('.novel-cover-foot .novel-local-tag'), '本地书底左的「本地」').textContent,
+    ).toBe('本地')
+    expect(
+      must(cellOf('斗罗').querySelector('.novel-cover-foot .novel-src-tag'), '在线书底左的来源 chip').textContent,
+    ).toContain('笔趣阁')
 
-    act(() => { fireEvent.click(screen.getByText('选择')) })
+    act(() => {
+      fireEvent.click(screen.getByText('选择'))
+    })
     expect(cellOf('本地书').querySelector('.novel-check'), '多选态：顶左归勾选标记').not.toBeNull()
-    expect(cellOf('本地书').querySelector('.novel-cover-foot .novel-local-tag'),
-      '多选态：底左出处身份不撤').not.toBeNull()
+    expect(
+      cellOf('本地书').querySelector('.novel-cover-foot .novel-local-tag'),
+      '多选态：底左出处身份不撤',
+    ).not.toBeNull()
 
-    act(() => { fireEvent.click(screen.getByText('退出')) })
-    expect(cellOf('本地书').querySelector('.novel-cover-foot .novel-local-tag'),
-      '退出多选态：照常在场').not.toBeNull()
+    act(() => {
+      fireEvent.click(screen.getByText('退出'))
+    })
+    expect(cellOf('本地书').querySelector('.novel-cover-foot .novel-local-tag'), '退出多选态：照常在场').not.toBeNull()
   })
 
   /** 本地 TXT 导入：上传是异步的，落地那一刻用户可能已经不在书架（切 tab / 去书源管理）。 */
@@ -183,7 +217,7 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
     render(createElement(ShelfView, { deps }))
     fireEvent.change(must(document.querySelector('.novel-file-hidden'), '上传入口'), { target: { files: [txtFile()] } })
     await waitFor(() => expect(routeStore.get().route.name).toBe('reader'))
-    navigate({ name: 'shelf' })                       // 路由是模块级 store，测后必须复位
+    navigate({ name: 'shelf' }) // 路由是模块级 store，测后必须复位
   })
 
   it('导入落地时用户已切走 → 不许越权把他拽进阅读器，改进 ok 泳道', async () => {
@@ -192,17 +226,22 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
     const pushOk = vi.fn()
     const deps = coreDeps({
       apiGet: vi.fn(async () => []),
-      apiUpload: vi.fn(() => new Promise((res) => { settle = res })),
+      apiUpload: vi.fn(
+        () =>
+          new Promise((res) => {
+            settle = res
+          }),
+      ),
       pushOk,
     })
     const view = render(createElement(ShelfView, { deps }))
     fireEvent.change(must(document.querySelector('.novel-file-hidden'), '上传入口'), { target: { files: [txtFile()] } })
     view.unmount()
-    navigate({ name: 'sources' })                     // 用户自己去了别处
+    navigate({ name: 'sources' }) // 用户自己去了别处
     settle(imported)
     await new Promise((r) => setTimeout(r, 20))
-    expect(routeStore.get().route.name).toBe('sources')          // 不被强行拽进 reader
-    expect(pushOk).toHaveBeenCalledWith(expect.stringContaining('斗罗'))  // 但成功要有交代
+    expect(routeStore.get().route.name).toBe('sources') // 不被强行拽进 reader
+    expect(pushOk).toHaveBeenCalledWith(expect.stringContaining('斗罗')) // 但成功要有交代
     navigate({ name: 'shelf' })
   })
 
@@ -212,7 +251,12 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
     const pushError = vi.fn()
     const deps = coreDeps({
       apiGet: vi.fn(async () => []),
-      apiUpload: vi.fn(() => new Promise((_res, rej) => { reject = rej })),
+      apiUpload: vi.fn(
+        () =>
+          new Promise((_res, rej) => {
+            reject = rej
+          }),
+      ),
       pushError,
     })
     const view = render(createElement(ShelfView, { deps }))
@@ -241,14 +285,16 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
       apiUpload: vi.fn(async () => localImport({ title: '图文书', author: '作者甲', warnings: [svgWarning] })),
     })
     render(createElement(ShelfView, { deps }))
-    fireEvent.change(must(document.querySelector('.novel-file-hidden'), '上传入口'), { target: { files: [epubFile()] } })
+    fireEvent.change(must(document.querySelector('.novel-file-hidden'), '上传入口'), {
+      target: { files: [epubFile()] },
+    })
     await waitFor(() => expect(screen.getByText(/图文书/)).toBeTruthy())
-    expect(routeStore.get().route.name).toBe('shelf')                    // 跳走就把交代吞了
-    expect(screen.getByText(/作者甲/)).toBeTruthy()                       // 服务端真相，不是本地猜的书名
-    expect(screen.getByText(/EPUB · 3 章/)).toBeTruthy()                  // 格式来自服务端 format 字段
+    expect(routeStore.get().route.name).toBe('shelf') // 跳走就把交代吞了
+    expect(screen.getByText(/作者甲/)).toBeTruthy() // 服务端真相，不是本地猜的书名
+    expect(screen.getByText(/EPUB · 3 章/)).toBeTruthy() // 格式来自服务端 format 字段
     expect(screen.getByText(/导入说明（1 条）/)).toBeTruthy()
     expect(screen.getByText(/正文内联 SVG 已剥离/)).toBeTruthy()
-    fireEvent.click(screen.getByText('开始阅读'))                          // 交代完了，入口仍在
+    fireEvent.click(screen.getByText('开始阅读')) // 交代完了，入口仍在
     expect(routeStore.get().route.name).toBe('reader')
     navigate({ name: 'shelf' })
   })
@@ -260,7 +306,9 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
       apiUpload: vi.fn(async () => localImport()),
     })
     render(createElement(ShelfView, { deps }))
-    fireEvent.change(must(document.querySelector('.novel-file-hidden'), '上传入口'), { target: { files: [epubFile()] } })
+    fireEvent.change(must(document.querySelector('.novel-file-hidden'), '上传入口'), {
+      target: { files: [epubFile()] },
+    })
     await waitFor(() => expect(routeStore.get().route.name).toBe('reader'))
     expect(screen.queryByText(/导入说明（/)).toBeNull()
     navigate({ name: 'shelf' })
@@ -274,7 +322,9 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
       apiUpload: vi.fn(async () => localImport({ coverUrl: cover, warnings: [svgWarning] })),
     })
     render(createElement(ShelfView, { deps }))
-    fireEvent.change(must(document.querySelector('.novel-file-hidden'), '上传入口'), { target: { files: [epubFile()] } })
+    fireEvent.change(must(document.querySelector('.novel-file-hidden'), '上传入口'), {
+      target: { files: [epubFile()] },
+    })
     await waitFor(() => expect(screen.getByText(/导入说明（1 条）/)).toBeTruthy())
     const note = must(document.querySelector('.novel-import-note'), '导入回执行')
     const img = note.querySelector('img.novel-cover') as HTMLImageElement
@@ -289,7 +339,14 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
   it('封面挂图后一次成功的书架重取 → 失败表清空、封面重试（一次瞬时失败不许永久降级）', async () => {
     navigate({ name: 'shelf' })
     const cover = '/novel-api/local/resource?id=local%3Au1&resourceId=r0'
-    const shelfBook = { ...book, bookKey: 'local:u1', sourceId: '__local__', sourceName: null, title: '有封面', coverUrl: cover }
+    const shelfBook = {
+      ...book,
+      bookKey: 'local:u1',
+      sourceId: '__local__',
+      sourceName: null,
+      title: '有封面',
+      coverUrl: cover,
+    }
     const deps = coreDeps({
       apiGet: vi.fn(async () => [shelfBook]),
       // 带持久警告的导入留在本页 → 收尾会触发一次书架重取（这是唯一的第二次读面）
@@ -298,7 +355,7 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
     render(createElement(ShelfView, { deps }))
     await waitFor(() => expect(screen.getByText('有封面')).toBeTruthy())
     const cellImg = (): HTMLImageElement | null => document.querySelector('.novel-cell img.novel-cover')
-    fireEvent.error(must(cellImg(), '有封面那张卡的封面图'))   // 一次坏图 → 这张卡降级为首字块
+    fireEvent.error(must(cellImg(), '有封面那张卡的封面图')) // 一次坏图 → 这张卡降级为首字块
     await waitFor(() => expect(cellImg()).toBeNull())
     fireEvent.change(must(document.querySelector('.novel-file-hidden'), '上传入口'), { target: { files: [txtFile()] } })
     // 读面成功（落点 = 'ok'）才清失败表；判据取「这一发的落点」而不是投影里的旧读数
@@ -317,11 +374,17 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
     render(createElement(ShelfView, { deps }))
     await waitFor(() => expect(screen.getByText('有封面')).toBeTruthy())
     const cells = [...document.querySelectorAll('.novel-cell')]
-    const withCover = must(cells.find((c) => c.textContent.includes('有封面')), '有封面那张卡')
+    const withCover = must(
+      cells.find((c) => c.textContent.includes('有封面')),
+      '有封面那张卡',
+    )
     const img = withCover.querySelector<HTMLImageElement>('img.novel-cover')
     expect(img?.getAttribute('src')).toBe(cover)
-    expect(withCover.querySelector('.novel-cover-fallback')).toBeNull()   // 有封面就不写「本地」占位
-    const noCover = must(cells.find((c) => c.textContent.includes('无封面')), '无封面那张卡')
+    expect(withCover.querySelector('.novel-cover-fallback')).toBeNull() // 有封面就不写「本地」占位
+    const noCover = must(
+      cells.find((c) => c.textContent.includes('无封面')),
+      '无封面那张卡',
+    )
     expect(noCover.querySelector('img.novel-cover')).toBeNull()
     expect(noCover.querySelector('.novel-cover-fallback')?.textContent).toBe('本地')
   })

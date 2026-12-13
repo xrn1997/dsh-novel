@@ -12,7 +12,7 @@ import {
   md5Hex16,
   unescapeHtml4,
   uriEncode,
-} from '../../src/engine/js-utils.js'
+} from '@dsh-novel/engine/js-utils.js'
 
 /** 纯工具直测（「纯工具出走」）：
  *  不进沙箱直接钉行为，失败能落到具体函数上。 */
@@ -34,7 +34,7 @@ describe('js-utils 纯工具', () => {
     expect(base64Encode('')).toBe('')
   })
 
-  it('uriEncode：URLEncoder 表单编码语义（空格→+，~ ! \' ( ) 百分号转义）', () => {
+  it("uriEncode：URLEncoder 表单编码语义（空格→+，~ ! ' ( ) 百分号转义）", () => {
     expect(uriEncode('书')).toBe('%E4%B9%A6')
     expect(uriEncode('a b/c')).toBe('a+b%2Fc')
     expect(uriEncode("a b~!*'()")).toBe('a+b%7E%21*%27%28%29')
@@ -107,7 +107,7 @@ describe('js-utils 纯工具', () => {
 
 describe('toNumChapter（中文数字 → 阿拉伯数字）', () => {
   it('第X章 的中文数字转阿拉伯数字；无匹配原样返回', async () => {
-    const { toNumChapter } = await import('../../src/engine/js-utils.js')
+    const { toNumChapter } = await import('@dsh-novel/engine/js-utils.js')
     expect(toNumChapter('第一千零二十五章 离别')).toBe('第1025章') // 只回「第+数字+章」，标题尾部丢弃（源里它当 replace 的替换串用）
     expect(toNumChapter('第十二章 蜕变')).toBe('第12章')
     expect(toNumChapter('第两千章')).toBe('第2000章')
@@ -115,17 +115,20 @@ describe('toNumChapter（中文数字 → 阿拉伯数字）', () => {
     expect(toNumChapter('没有章节号')).toBe('没有章节号')
   })
   it('中文数字的「补一位」边界：一千一 = 1100，一千二百 = 1200（补一位，不是四则运算）', async () => {
-    const { chineseNumToInt } = await import('../../src/engine/js-utils.js')
+    const { chineseNumToInt } = await import('@dsh-novel/engine/js-utils.js')
     expect(chineseNumToInt('一千一')).toBe(1100)
     expect(chineseNumToInt('一千二百')).toBe(1200)
     expect(chineseNumToInt('十二万三千四百五十六')).toBe(123456)
     expect(chineseNumToInt('认不出的字')).toBe(-1)
   })
   it('沙箱可见：java.toNumChapter（规整正文/目录标题）', async () => {
-    const { runScript, createSourceSession } = await import('../../src/engine/js-sandbox.js')
+    const { runScript, createSourceSession } = await import('@dsh-novel/engine/js-sandbox.js')
     const r = await runScript({
-      code: 'java.toNumChapter("第五百章 起点")', loc: { segmentIndex: 0, segmentRaw: '@js' },
-      facet: 'content', source: 'https://x.com', session: createSourceSession(),
+      code: 'java.toNumChapter("第五百章 起点")',
+      loc: { segmentIndex: 0, segmentRaw: '@js' },
+      facet: 'content',
+      source: 'https://x.com',
+      session: createSourceSession(),
     })
     expect(r.value).toEqual({ kind: 'value', text: '第500章' })
   })
@@ -153,9 +156,9 @@ describe('unescapeHtml4 / absolutizeUrl（getString 重载落地面）', () => {
     expect(absolutizeUrl(base, '/b/1')).toBe('https://b.test/b/1')
     expect(absolutizeUrl(base, 'https://other.test/x')).toBe('https://other.test/x')
     expect(absolutizeUrl(base, 'data:text/plain,hi')).toBe('data:text/plain,hi')
-    expect(absolutizeUrl(base, 'javascript:void(0)')).toBe('')       // 这里返回 ""，不是原样
-    expect(absolutizeUrl('', ' /b/1 ')).toBe('/b/1')                  // base 空 → trim 原样，不猜站点
-    expect(absolutizeUrl(base, '')).toBe(base)                        // URL(base,"") = base
+    expect(absolutizeUrl(base, 'javascript:void(0)')).toBe('') // 这里返回 ""，不是原样
+    expect(absolutizeUrl('', ' /b/1 ')).toBe('/b/1') // base 空 → trim 原样，不猜站点
+    expect(absolutizeUrl(base, '')).toBe(base) // URL(base,"") = base
     // base 带 `,{option}` 请求选项后缀时先剥（URL 即请求规格那条通用教训）
     expect(absolutizeUrl('https://b.test/api,{"method":"POST"}', '/b/1')).toBe('https://b.test/b/1')
   })

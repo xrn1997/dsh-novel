@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import * as cheerio from 'cheerio'
 import type { CheerioAPI } from 'cheerio'
-import { evalCss } from '../../src/engine/css.js'
-import { RuleEvalError } from '../../src/engine/errors.js'
-import type { EngineValue, Segment } from '../../src/engine/types.js'
+import { evalCss } from '@dsh-novel/engine/css.js'
+import { RuleEvalError } from '@dsh-novel/engine/errors.js'
+import type { EngineValue, Segment } from '@dsh-novel/engine/types.js'
 import { detailOf, elementOf, nodesOf } from './value.js'
 
 // fixture 与 select.test.ts 同源：3 个 li.clearfix（第 3 个 odd），章节名在 a.name 内
@@ -81,11 +81,12 @@ describe('@css 选择器段', () => {
  * 裁决与代价见 `ADR-0029`。
  */
 describe('@css 链步含当前元素自身', () => {
-  const PL_HTML = '<div id="pg"><ul class="pages">'
-    + '<li class="pi"><a class="page-link">1/2</a></li>'
-    + '<li class="pi"><a class="page-link" href="/107/107609/index_1.html">1</a></li>'
-    + '<li class="pi"><a class="page-link" href="/107/107609/index_2.html">2</a></li>'
-    + '</ul></div>'
+  const PL_HTML =
+    '<div id="pg"><ul class="pages">' +
+    '<li class="pi"><a class="page-link">1/2</a></li>' +
+    '<li class="pi"><a class="page-link" href="/107/107609/index_1.html">1</a></li>' +
+    '<li class="pi"><a class="page-link" href="/107/107609/index_2.html">2</a></li>' +
+    '</ul></div>'
   const p$ = cheerio.load(PL_HTML)
 
   it('裸词步 a 在当前集全是 a.page-link 时入选', () => {
@@ -94,8 +95,13 @@ describe('@css 链步含当前元素自身', () => {
     expect(nodesOf(v)).toHaveLength(3)
   })
   it('整条链 .page-link@a@href 读出两条真地址（事故现场的最小复现）', async () => {
-    const { evaluate } = await import('../../src/engine/evaluate.js')
-    const v = await evaluate('.page-link@a@href', { html: PL_HTML, baseUrl: 'http://www.miaobige.cc/107/107609/' }, 'toc', 'value')
+    const { evaluate } = await import('@dsh-novel/engine/evaluate.js')
+    const v = await evaluate(
+      '.page-link@a@href',
+      { html: PL_HTML, baseUrl: 'http://www.miaobige.cc/107/107609/' },
+      'toc',
+      'value',
+    )
     expect(v.kind).toBe('list')
     expect(v.kind === 'list' ? v.items : []).toEqual(['/107/107609/index_1.html', '/107/107609/index_2.html'])
   })
@@ -111,7 +117,11 @@ describe('@css 链步含当前元素自身', () => {
 })
 
 describe('! 排除语法（求值层：!是排除，0 是第 1 个，负数为倒数）', () => {
-  const segEx = (selector: string, exclude: number[]): Extract<Segment, { kind: 'css' }> => ({ kind: 'css', selector, exclude })
+  const segEx = (selector: string, exclude: number[]): Extract<Segment, { kind: 'css' }> => ({
+    kind: 'css',
+    selector,
+    exclude,
+  })
   it('li!0 → 3 个 li 去掉第 1 个 = 2 个', () => {
     const v = evalCss(segEx('li', [0]), $, root(), loc(0, 'li!0'), 'toc')
     expect(v.kind).toBe('nodes')
@@ -152,7 +162,13 @@ describe('[attr~=regex] 按正则匹配（不是 CSS 的词表包含）', () => 
   const hroot = () => $h('html')
 
   it('择一正则（category|status|update_time）命中', () => {
-    const v = evalCss(seg('meta[property~=category|status|update_time]'), $h, hroot(), loc(0, 'meta[property~=…]'), 'detail')
+    const v = evalCss(
+      seg('meta[property~=category|status|update_time]'),
+      $h,
+      hroot(),
+      loc(0, 'meta[property~=…]'),
+      'detail',
+    )
     expect(v.kind).toBe('nodes')
     expect(nodesOf(v)).toHaveLength(1)
     expect(nodesOf(v).attr('content')).toBe('都市')
@@ -177,7 +193,9 @@ describe('[attr~=regex] 按正则匹配（不是 CSS 的词表包含）', () => 
   })
 
   it('非法正则 → RuleEvalError（选择器写错如实报，不静默零命中）', () => {
-    expect(() => evalCss(seg('meta[property~=(]'), $h, hroot(), loc(0, 'meta[property~=(]'), 'detail')).toThrow(RuleEvalError)
+    expect(() => evalCss(seg('meta[property~=(]'), $h, hroot(), loc(0, 'meta[property~=(]'), 'detail')).toThrow(
+      RuleEvalError,
+    )
   })
 })
 
@@ -189,16 +207,22 @@ describe('[attr~=regex] 按正则匹配（不是 CSS 的词表包含）', () => 
 describe('链首 CSS 直达', () => {
   const NESTED = '<div id="w"><div class="item"><span class="item">内</span></div><div class="item">外</div></div>'
   const $n = cheerio.load(NESTED)
-  const htmlOf = (doc: CheerioAPI, v: EngineValue): string[] => v.kind === 'nodes'
-    ? v.nodes.toArray().map((n) => doc.html(n))
-    : []
+  const htmlOf = (doc: CheerioAPI, v: EngineValue): string[] =>
+    v.kind === 'nodes' ? v.nodes.toArray().map((n) => doc.html(n)) : []
 
   it('不遍历当前全集，且与逐元素并集同结果（含 :contains 过滤）', () => {
     // `:first-child` 是结构伪类（按父位判定，与结果集范围无关）：后缀 `-` 使它不被
     // SET_SCOPED_PSEUDO 当成集合型伪类放行给慢路径。
     for (const selector of ['.item', 'div.item:contains(外)', 'div:first-child']) {
       let walked = false
-      const cur = { length: 0, text: () => '', toArray: () => { walked = true; return $n('*').toArray() } } as never
+      const cur = {
+        length: 0,
+        text: () => '',
+        toArray: () => {
+          walked = true
+          return $n('*').toArray()
+        },
+      } as never
       const fast = evalCss(seg(selector), $n, cur, loc(0, `@css:${selector}`), 'toc', true)
       expect(walked).toBe(false)
       const slow = evalCss(seg(selector), $n, $n('*'), loc(0, `@css:${selector}`), 'toc')
@@ -212,7 +236,14 @@ describe('链首 CSS 直达', () => {
     // 快路径不能把这类选择器换成全文档选择，否则同一份规则会换出一组元素。
     const H = cheerio.load('<div><ul><li>A</li><li>B</li></ul><ul><li>C</li><li>D</li></ul></div>')
     let walked = false
-    const cur = { length: 0, text: () => '', toArray: () => { walked = true; return H('*').toArray() } } as never
+    const cur = {
+      length: 0,
+      text: () => '',
+      toArray: () => {
+        walked = true
+        return H('*').toArray()
+      },
+    } as never
     const fast = evalCss(seg('li:first'), H, cur, loc(0, '@css:li:first'), 'toc', true)
     expect(walked).toBe(true)
     const slow = evalCss(seg('li:first'), H, H('*'), loc(0, '@css:li:first'), 'toc')
@@ -226,7 +257,14 @@ describe('链首 CSS 直达', () => {
     const H = cheerio.load('<div><ul><li>A</li><li>B</li></ul><ul><li>C</li><li>D</li></ul></div>')
     for (const selector of ['> li', '+ ul', '~ ul', 'div, > li', ':is(> li)', ':where(> li)']) {
       let walked = false
-      const cur = { length: 0, text: () => '', toArray: () => { walked = true; return H('*').toArray() } } as never
+      const cur = {
+        length: 0,
+        text: () => '',
+        toArray: () => {
+          walked = true
+          return H('*').toArray()
+        },
+      } as never
       const fast = evalCss(seg(selector), H, cur, loc(0, `@css:${selector}`), 'toc', true)
       expect(walked).toBe(true)
       const slow = evalCss(seg(selector), H, H('*'), loc(0, `@css:${selector}`), 'toc')
@@ -242,7 +280,9 @@ describe('@css 属性正则死线（灾难回溯）', () => {
     const err = (() => {
       try {
         evalCss(seg('a[data-x~=^(?:a+)+$]'), $bad, $bad('div'), loc(0, 'a[data-x~=…]'), 'toc')
-      } catch (e) { return e }
+      } catch (e) {
+        return e
+      }
       return null
     })()
     expect(err).toBeInstanceOf(RuleEvalError)

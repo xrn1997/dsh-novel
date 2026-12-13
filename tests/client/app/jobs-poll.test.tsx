@@ -2,9 +2,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { refreshJob, resetJobSurface, useJobPolling, useJobSurface } from '../../../src/client/app/jobs.js'
-import type { JobStatusDeps } from '../../../src/client/app/jobs.js'
-import type { JobState } from '../../../src/shared/wire.js'
+import { refreshJob, resetJobSurface, useJobPolling, useJobSurface } from '../../../packages/client/src/app/jobs.js'
+import type { JobStatusDeps } from '../../../packages/client/src/app/jobs.js'
+import type { JobState } from '@dsh-novel/shared/wire.js'
 
 /**
  * 任务轮询驱动的接线测试：取数走注入 deps（`SettingsDeps.fetchJobStatus` 不是假 seam），
@@ -15,9 +15,15 @@ import type { JobState } from '../../../src/shared/wire.js'
  */
 
 const probeJob = (done: number): JobState => ({
-  id: `j${done}`, kind: 'batch-probe', phase: 'running', total: 10, done,
+  id: `j${done}`,
+  kind: 'batch-probe',
+  phase: 'running',
+  total: 10,
+  done,
   counts: { ok: done, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
-  issues: [], fileErrors: [], startedAt: 0,
+  issues: [],
+  fileErrors: [],
+  startedAt: 0,
 })
 
 function Harness({ deps }: { deps: JobStatusDeps }): ReactNode {
@@ -57,7 +63,7 @@ describe('任务轮询驱动 useJobPolling（deps seam 驱动，结果进 jobSur
     expect(fetchJobStatus).toHaveBeenCalledTimes(2)
   })
 
-   it('取数抛错 → 保留旧值但如实置 stale；恢复后清 stale（「连接异常，重试中」）', async () => {
+  it('取数抛错 → 保留旧值但如实置 stale；恢复后清 stale（「连接异常，重试中」）', async () => {
     let fail = true
     let n = 0
     const fetchJobStatus = vi.fn(async () => {
@@ -76,11 +82,15 @@ describe('任务轮询驱动 useJobPolling（deps seam 驱动，结果进 jobSur
     vi.useFakeTimers()
     const fetchJobStatus = vi.fn(async () => probeJob(1))
     const { unmount } = render(<Harness deps={{ fetchJobStatus }} />)
-    await act(async () => { await vi.advanceTimersByTimeAsync(3100) })
-    expect(fetchJobStatus).toHaveBeenCalledTimes(4)          // 挂载 1 次 + 每秒 1 次 ×3
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3100)
+    })
+    expect(fetchJobStatus).toHaveBeenCalledTimes(4) // 挂载 1 次 + 每秒 1 次 ×3
 
-    unmount()                                                // 卸载即清 timer（不许孤儿轮询）
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
-    expect(fetchJobStatus).toHaveBeenCalledTimes(4)          // 卸载后零新增
+    unmount() // 卸载即清 timer（不许孤儿轮询）
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(fetchJobStatus).toHaveBeenCalledTimes(4) // 卸载后零新增
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveListenPrefs } from '../../../src/client/tts/listen-prefs.js'
+import { resolveListenPrefs } from '../../../packages/client/src/tts/listen-prefs.js'
 
 const DEFAULTS = { engineId: 'doubao', rate: 1, volume: 1 }
 const STORED = { engineId: 'xiaomi', voice: 'v-x', rate: 1.5, volume: 0.6 }
@@ -11,32 +11,47 @@ const STORED = { engineId: 'xiaomi', voice: 'v-x', rate: 1.5, volume: 0.6 }
  */
 describe('resolveListenPrefs：显式 > 存档 > 缺省', () => {
   it('四格都显式给 → 全用显式', () => {
-    expect(resolveListenPrefs(
-      { engineId: 'breeze', voice: 'v-b', rate: 2, volume: 0.3 }, STORED, DEFAULTS,
-    )).toEqual({ engineId: 'breeze', voice: 'v-b', rate: 2, volume: 0.3 })
+    expect(resolveListenPrefs({ engineId: 'breeze', voice: 'v-b', rate: 2, volume: 0.3 }, STORED, DEFAULTS)).toEqual({
+      engineId: 'breeze',
+      voice: 'v-b',
+      rate: 2,
+      volume: 0.3,
+    })
   })
 
   it('没有显式 → 存档优先于缺省', () => {
     expect(resolveListenPrefs({}, STORED, DEFAULTS)).toEqual({
-      engineId: 'xiaomi', voice: 'v-x', rate: 1.5, volume: 0.6,
+      engineId: 'xiaomi',
+      voice: 'v-x',
+      rate: 1.5,
+      volume: 0.6,
     })
   })
 
   it('没有存档 → 缺省；音色为空（缺省不带音色）', () => {
     expect(resolveListenPrefs({}, null, DEFAULTS)).toEqual({
-      engineId: 'doubao', voice: null, rate: 1, volume: 1,
+      engineId: 'doubao',
+      voice: null,
+      rate: 1,
+      volume: 1,
     })
   })
 
   it('显式只写一半 → 其余逐格回退（不是整份回退）', () => {
     expect(resolveListenPrefs({ rate: 2 }, STORED, DEFAULTS)).toEqual({
-      engineId: 'xiaomi', voice: 'v-x', rate: 2, volume: 0.6,
+      engineId: 'xiaomi',
+      voice: 'v-x',
+      rate: 2,
+      volume: 0.6,
     })
   })
 
   it('0 是有效值，不被 ?? 吞掉', () => {
     expect(resolveListenPrefs({ volume: 0 }, { ...STORED, rate: 0 }, DEFAULTS)).toEqual({
-      engineId: 'xiaomi', voice: 'v-x', rate: 0, volume: 0,
+      engineId: 'xiaomi',
+      voice: 'v-x',
+      rate: 0,
+      volume: 0,
     })
   })
 })

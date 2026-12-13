@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { subRuleOf } from '../../src/engine/compiler.js'
+import { subRuleOf } from '@dsh-novel/engine/compiler.js'
 
 describe('subRuleOf（子规则用途判据与求值体）', () => {
   it('显式取值尾 → value，裸选择/混合分支 → list', () => {
@@ -10,12 +10,12 @@ describe('subRuleOf（子规则用途判据与求值体）', () => {
       ['@onclick', 'value'],
       [' @text', 'value'],
       ['\t@onclick', 'value'],
-      ['-@text', 'value'],              // 剥掉反序前缀后仍是单分支显式 @ 头
+      ['-@text', 'value'], // 剥掉反序前缀后仍是单分支显式 @ 头
       ['+div@text', 'list'],
       ['@css:div.item@text', 'value'],
       ['//div[@id]@text', 'value'],
       ['tag.a@href##x##y', 'value'],
-      ['{{@css:a@text}}', 'value'],     // 整条规则就是一个模板区：按字面段收尾
+      ['{{@css:a@text}}', 'value'], // 整条规则就是一个模板区：按字面段收尾
       ['js:return result', 'value'],
       ['div.item', 'list'],
       ['@css:div.item', 'list'],
@@ -23,7 +23,7 @@ describe('subRuleOf（子规则用途判据与求值体）', () => {
       ['@css:p', 'list'],
       ['a@text||b@text', 'value'],
       ['a@text||b', 'list'],
-      ['@text||@html', 'list'],         // 多分支里的单段 @ 头不单独升级（ADR-0007）
+      ['@text||@html', 'list'], // 多分支里的单段 @ 头不单独升级（ADR-0007）
       ['div.item##a##b<js>result</js>', 'value'],
       ['##a##b<js>result</js>', 'value'],
       ['div.item##a##b<js>result</js>##c##d', 'value'],

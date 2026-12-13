@@ -2,17 +2,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement } from 'react'
-import { ROUTES, ttsDramaExportAudioUrl } from '../../../src/shared/wire.js'
-import type { TtsDramaExportView, TtsMode } from '../../../src/shared/wire.js'
-import { apiGet, apiSend } from '../../../src/client/app/api.js'
-import { TtsDramaExport } from '../../../src/client/tts/TtsDramaExport.js'
+import { ROUTES, ttsDramaExportAudioUrl } from '@dsh-novel/shared/wire.js'
+import type { TtsDramaExportView, TtsMode } from '@dsh-novel/shared/wire.js'
+import { apiGet, apiSend } from '../../../packages/client/src/app/api.js'
+import { TtsDramaExport } from '../../../packages/client/src/tts/TtsDramaExport.js'
 
 /**
  * 整章有声剧导出的设置卡入口：启动 / 进度 / 取消 / 下载四态。文案只出 `tts.export.*`，
  * 组件自己不发合成请求（合成全在 Node 半后台任务里）。
  */
 
-vi.mock('../../../src/client/app/api.js', () => ({
+vi.mock('../../../packages/client/src/app/api.js', () => ({
   apiGet: vi.fn(),
   apiSend: vi.fn(),
   apiUpload: vi.fn(),
@@ -25,35 +25,61 @@ const apiSendMock = vi.mocked(apiSend)
 
 function viewOf(patch: Partial<TtsDramaExportView> = {}): TtsDramaExportView {
   return {
-    id: 'export-1', bookKey: 'book', chapterIndex: 0, engineId: 'cordis:speechSynthesis',
-    phase: 'running', done: 0, total: 3, warnings: [], startedAt: 1, ...patch,
+    id: 'export-1',
+    bookKey: 'book',
+    chapterIndex: 0,
+    engineId: 'cordis:speechSynthesis',
+    phase: 'running',
+    done: 0,
+    total: 3,
+    warnings: [],
+    startedAt: 1,
+    ...patch,
   }
 }
 
 function renderExport(over: { pollIntervalMs?: number; mode?: TtsMode | null } = {}): void {
-  render(createElement(TtsDramaExport, {
-    bookKey: 'book', chapterIndex: 0, engineId: 'cordis:speechSynthesis', voice: null,
-    ...over,
-  }))
+  render(
+    createElement(TtsDramaExport, {
+      bookKey: 'book',
+      chapterIndex: 0,
+      engineId: 'cordis:speechSynthesis',
+      voice: null,
+      ...over,
+    }),
+  )
 }
 
 beforeEach(() => {
   apiGetMock.mockReset()
   apiSendMock.mockReset()
 })
-afterEach(() => { cleanup() })
+afterEach(() => {
+  cleanup()
+})
 
 describe('TtsDramaExport · 启动与进度', () => {
   it('点击导出 → POST 启动体带书/章/引擎；进度行跟上，完成后出现下载链接', async () => {
     apiSendMock.mockResolvedValueOnce(viewOf())
     apiGetMock.mockResolvedValue({
-      job: viewOf({ phase: 'done', done: 3, downloadKey: 'export-1', fileName: 'chapter-1.wav', mediaType: 'audio/wav', byteLength: 1234 }),
+      job: viewOf({
+        phase: 'done',
+        done: 3,
+        downloadKey: 'export-1',
+        fileName: 'chapter-1.wav',
+        mediaType: 'audio/wav',
+        byteLength: 1234,
+      }),
     })
     renderExport({ pollIntervalMs: 5 })
     fireEvent.click(screen.getByRole('button', { name: '导出本章有声剧' }))
     await waitFor(() => expect(apiSendMock).toHaveBeenCalledTimes(1))
     expect(apiSendMock.mock.calls[0]?.[0]).toMatchObject({ method: 'POST', path: ROUTES.ttsDramaExport.path })
-    expect(apiSendMock.mock.calls[0]?.[1]).toMatchObject({ bookKey: 'book', chapter: 0, engine: 'cordis:speechSynthesis' })
+    expect(apiSendMock.mock.calls[0]?.[1]).toMatchObject({
+      bookKey: 'book',
+      chapter: 0,
+      engine: 'cordis:speechSynthesis',
+    })
 
     expect(screen.getByText('已合成 0/3 片')).toBeTruthy()
     const link = await screen.findByRole('link', { name: '下载音频' })
@@ -71,9 +97,7 @@ describe('TtsDramaExport · 启动与进度', () => {
   })
 
   it('运行中会持续轮询；取消成功后确实停止轮询', async () => {
-    apiSendMock
-      .mockResolvedValueOnce(viewOf())
-      .mockResolvedValueOnce({ cancelled: true })
+    apiSendMock.mockResolvedValueOnce(viewOf()).mockResolvedValueOnce({ cancelled: true })
     // 轮询拿到的始终是同一份运行中快照：这样才能证明「取消前在轮询、取消后不再轮询」
     apiGetMock.mockResolvedValue({ job: viewOf({ done: 1 }) })
     renderExport({ pollIntervalMs: 5 })
@@ -103,8 +127,13 @@ describe('TtsDramaExport · 启动与进度', () => {
     apiSendMock.mockResolvedValueOnce(viewOf({ total: 2 }))
     apiGetMock.mockResolvedValue({
       job: viewOf({
-        phase: 'done', done: 2, total: 2, downloadKey: 'export-1', fileName: 'chapter-1.mp3',
-        mediaType: 'audio/mpeg', byteLength: 99,
+        phase: 'done',
+        done: 2,
+        total: 2,
+        downloadKey: 'export-1',
+        fileName: 'chapter-1.mp3',
+        mediaType: 'audio/mpeg',
+        byteLength: 99,
         warnings: ['第 2 片降级为旁白音色：voice rejected', 'MP3 拼接不插入编码静音帧：片间停顿 250ms 已省略'],
       }),
     })
@@ -141,12 +170,12 @@ describe('TtsDramaExport · 启动与进度', () => {
 
   it('服务端任务消失 → 停止轮询并把「运行中」收口成可行动原因', async () => {
     apiSendMock.mockResolvedValueOnce(viewOf())
-    apiGetMock
-      .mockResolvedValueOnce({ job: null })
-      .mockResolvedValueOnce({ job: null })
+    apiGetMock.mockResolvedValueOnce({ job: null }).mockResolvedValueOnce({ job: null })
     renderExport({ pollIntervalMs: 5 })
     fireEvent.click(screen.getByRole('button', { name: '导出本章有声剧' }))
-    expect(await screen.findByText('导出失败：服务端已没有这次导出任务（可能重启或任务被清理），请重新导出')).toBeTruthy()
+    expect(
+      await screen.findByText('导出失败：服务端已没有这次导出任务（可能重启或任务被清理），请重新导出'),
+    ).toBeTruthy()
     const calls = apiGetMock.mock.calls.length
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(apiGetMock, '任务不在后不再轮询').toHaveBeenCalledTimes(calls)
@@ -154,28 +183,27 @@ describe('TtsDramaExport · 启动与进度', () => {
 
   it('状态回执形状不认 → 按任务不在收口，不拿坏字段渲染', async () => {
     apiSendMock.mockResolvedValueOnce(viewOf())
-    apiGetMock
-      .mockResolvedValueOnce({ job: null })
-      .mockResolvedValueOnce({
-        job: {
-          id: 'bad', bookKey: 'book', chapterIndex: 0,
-          engineId: 'cordis:speechSynthesis', phase: 'running', done: 0, total: 3,
-        },
-      })
+    apiGetMock.mockResolvedValueOnce({ job: null }).mockResolvedValueOnce({
+      job: {
+        id: 'bad',
+        bookKey: 'book',
+        chapterIndex: 0,
+        engineId: 'cordis:speechSynthesis',
+        phase: 'running',
+        done: 0,
+        total: 3,
+      },
+    })
     renderExport({ pollIntervalMs: 5 })
     fireEvent.click(screen.getByRole('button', { name: '导出本章有声剧' }))
     expect(await screen.findByText(/服务端已没有这次导出任务/)).toBeTruthy()
   })
 
   it('取消返回 cancelled:false（任务其实刚完成）→ 重取状态给出下载，不误报已取消', async () => {
-    apiSendMock
-      .mockResolvedValueOnce(viewOf({ id: 'export-race' }))
-      .mockResolvedValueOnce({ cancelled: false })
-    apiGetMock
-      .mockResolvedValueOnce({ job: null })
-      .mockResolvedValueOnce({
-        job: viewOf({ id: 'export-race', phase: 'done', done: 3, downloadKey: 'export-race', fileName: 'chapter-1.wav' }),
-      })
+    apiSendMock.mockResolvedValueOnce(viewOf({ id: 'export-race' })).mockResolvedValueOnce({ cancelled: false })
+    apiGetMock.mockResolvedValueOnce({ job: null }).mockResolvedValueOnce({
+      job: viewOf({ id: 'export-race', phase: 'done', done: 3, downloadKey: 'export-race', fileName: 'chapter-1.wav' }),
+    })
     renderExport({ pollIntervalMs: 10_000 })
     fireEvent.click(screen.getByRole('button', { name: '导出本章有声剧' }))
     const cancel = await screen.findByRole('button', { name: '取消导出' })
@@ -195,18 +223,28 @@ describe('TtsDramaExport · 启动与进度', () => {
 
   it('切章后立刻清理上一章的完成/报错状态，不把旧下载或报错带到新章', async () => {
     apiGetMock
-      .mockResolvedValueOnce({ job: viewOf({ chapterIndex: 0, phase: 'done', done: 3, downloadKey: 'export-ch0', fileName: 'ch0.wav' }) })
+      .mockResolvedValueOnce({
+        job: viewOf({ chapterIndex: 0, phase: 'done', done: 3, downloadKey: 'export-ch0', fileName: 'ch0.wav' }),
+      })
       .mockResolvedValueOnce({ job: null })
     const view = render(
       createElement(TtsDramaExport, {
-        bookKey: 'book', chapterIndex: 0, engineId: 'cordis:speechSynthesis', voice: null, pollIntervalMs: 10_000,
+        bookKey: 'book',
+        chapterIndex: 0,
+        engineId: 'cordis:speechSynthesis',
+        voice: null,
+        pollIntervalMs: 10_000,
       }),
     )
     expect(await screen.findByRole('link', { name: '下载音频' })).toBeTruthy()
 
     view.rerender(
       createElement(TtsDramaExport, {
-        bookKey: 'book', chapterIndex: 1, engineId: 'cordis:speechSynthesis', voice: null, pollIntervalMs: 10_000,
+        bookKey: 'book',
+        chapterIndex: 1,
+        engineId: 'cordis:speechSynthesis',
+        voice: null,
+        pollIntervalMs: 10_000,
       }),
     )
     await waitFor(() => expect(screen.queryByRole('link', { name: '下载音频' })).toBeNull())

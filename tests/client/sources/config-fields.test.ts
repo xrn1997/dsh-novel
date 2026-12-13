@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { AGENT_TOOLS_MODES, CONFIG_FIELDS, VOLATILE_CONSUMERS } from '../../../src/config.js'
-import { FIELDS } from '../../../src/client/sources/config-fields.js'
-import { GROUPS } from '../../../src/client/sources/config-groups.js'
-import { SETTINGS_EN, SETTINGS_ZH } from '../../../src/client/copy/settings.js'
+import { AGENT_TOOLS_MODES, CONFIG_FIELDS, VOLATILE_CONSUMERS } from '@dsh-novel/server/config.js'
+import { FIELDS } from '../../../packages/client/src/sources/config-fields.js'
+import { GROUPS } from '../../../packages/client/src/sources/config-groups.js'
+import { SETTINGS_EN, SETTINGS_ZH } from '../../../packages/client/src/copy/settings.js'
 import { must } from '../../support/fixture.js'
 
 /**
@@ -47,15 +47,27 @@ describe('volatile 字段的文案与分区交叉校验', () => {
     const last = must(GROUPS[GROUPS.length - 1], 'GROUPS 末组')
     expect(last.titleKey).toBe('config.group.tts')
     expect([...last.names]).toEqual([
-      'ttsDefaultEngine', 'ttsDefaultRate', 'ttsDefaultVolume', 'ttsCacheMaxBytes', 'ttsPrefetchParagraphs',
-      'ttsDirectorEnabled', 'ttsDirectorProvider', 'ttsDirectorModel', 'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments',
+      'ttsDefaultEngine',
+      'ttsDefaultRate',
+      'ttsDefaultVolume',
+      'ttsCacheMaxBytes',
+      'ttsPrefetchParagraphs',
+      'ttsDirectorEnabled',
+      'ttsDirectorProvider',
+      'ttsDirectorModel',
+      'ttsDirectorTimeoutMs',
+      'ttsDirectorMaxFragments',
     ])
     expect((SETTINGS_ZH as Record<string, string>)[last.titleKey]).toBe('听书')
 
     const sub = must(last.subgroups?.[0], '章节导演子块')
     expect(sub.titleKey).toBe('config.group.ttsDirector')
     expect([...sub.names]).toEqual([
-      'ttsDirectorEnabled', 'ttsDirectorProvider', 'ttsDirectorModel', 'ttsDirectorTimeoutMs', 'ttsDirectorMaxFragments',
+      'ttsDirectorEnabled',
+      'ttsDirectorProvider',
+      'ttsDirectorModel',
+      'ttsDirectorTimeoutMs',
+      'ttsDirectorMaxFragments',
     ])
     expect((SETTINGS_ZH as Record<string, string>)[sub.titleKey]).toBe('章节导演')
     expect((SETTINGS_EN as Record<string, string>)[sub.titleKey]).toBe('Chapter director')

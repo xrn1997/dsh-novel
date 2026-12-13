@@ -6,9 +6,15 @@ import type { CompatCase } from './harness.js'
 import { makeTempDir } from '../temp-dir.js'
 import { must } from '../support/fixture.js'
 const rawSource = {
-  bookSourceName: 'S', bookSourceUrl: 'https://s.com', searchUrl: 'https://s.com/search?q={{key}}',
-  ruleBookList: '@css:.b', ruleBookName: 'tag.a@text', ruleBookUrl: 'tag.a@href',
-  ruleChapterName: 'tag.a@text', ruleChapterUrl: 'tag.a@href', ruleContent: '@css:#content@textNodes',
+  bookSourceName: 'S',
+  bookSourceUrl: 'https://s.com',
+  searchUrl: 'https://s.com/search?q={{key}}',
+  ruleBookList: '@css:.b',
+  ruleBookName: 'tag.a@text',
+  ruleBookUrl: 'tag.a@href',
+  ruleChapterName: 'tag.a@text',
+  ruleChapterUrl: 'tag.a@href',
+  ruleContent: '@css:#content@textNodes',
 }
 const PAGES: Record<string, string> = {
   'https://s.com/search?q=%E4%B9%A6': '<html><body><div class="b"><a href="/book/1/">书名</a></div></body></html>',
@@ -47,13 +53,18 @@ describe('compat harness（离线自测）', () => {
   })
   it('fixture 缺 URL → 明确报「fixture 缺失」', async () => {
     const dir = await makeCaseDir()
-    const mf = JSON.parse(await fs.readFile(path.join(dir, 'manifest.json'), 'utf8')) as { pages: Record<string, string> }
+    const mf = JSON.parse(await fs.readFile(path.join(dir, 'manifest.json'), 'utf8')) as {
+      pages: Record<string, string>
+    }
     delete mf.pages['https://s.com/c/1.html']
     await fs.writeFile(path.join(dir, 'manifest.json'), JSON.stringify(mf), 'utf8')
     const c = onlyCase(loadCases(dir))
     const r = await runCase(c)
     expect(r.ok).toBe(false)
-    const failed = must(r.steps.find((s) => !s.ok), '失败步')
+    const failed = must(
+      r.steps.find((s) => !s.ok),
+      '失败步',
+    )
     expect(must(failed.error, '失败步错误').message).toContain('fixture 缺失')
   })
   it('renderReport：总计行 + 明细表（行键 = caseName = 目录名）', async () => {

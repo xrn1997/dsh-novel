@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { interpolateUrl, isPlaceholderExpr, expandPageAngleList } from '../../src/engine/template.js'
+import { interpolateUrl, isPlaceholderExpr, expandPageAngleList } from '@dsh-novel/engine/template.js'
 
 describe('URL 模板插值', () => {
   it('基础替换', () => {
-    expect(interpolateUrl('/search?q={{key}}&page={{page}}', { key: '凡人', page: 2 }))
-      .toBe('/search?q=%E5%87%A1%E4%BA%BA&page=2')
+    expect(interpolateUrl('/search?q={{key}}&page={{page}}', { key: '凡人', page: 2 })).toBe(
+      '/search?q=%E5%87%A1%E4%BA%BA&page=2',
+    )
   })
   it('|| 兜底', () => {
     expect(interpolateUrl('https://x/{{key||home}}', {})).toBe('https://x/home')

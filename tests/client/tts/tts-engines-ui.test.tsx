@@ -3,16 +3,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import {
-  BROWSER_TTS_ENGINE_ID, CORDIS_TTS_ENGINE_ID, TTS_DEFAULTS, bodies, paramOps, ROUTES,
-} from '../../../src/shared/wire.js'
+  BROWSER_TTS_ENGINE_ID,
+  CORDIS_TTS_ENGINE_ID,
+  TTS_DEFAULTS,
+  bodies,
+  paramOps,
+  ROUTES,
+} from '@dsh-novel/shared/wire.js'
 import type {
-  HostSpeechHealth, TtsEngineImportReceipt, RouteTarget, TtsEngineInput, TtsEnginePublic, TtsSourceInfo, WriteMethod,
-} from '../../../src/shared/wire.js'
-import { apiGet, apiSend } from '../../../src/client/app/api.js'
-import { engineKindOf, engineLabelOf } from '../../../src/client/tts/engine-rows.js'
-import { EngineManager } from '../../../src/client/tts/EngineManager.js'
-import { NovelConfigCard, NovelConfigPageView } from '../../../src/client/sources/config-page.js'
-import { zhTranslate } from '../../../src/client/copy/index.js'
+  HostSpeechHealth,
+  TtsEngineImportReceipt,
+  RouteTarget,
+  TtsEngineInput,
+  TtsEnginePublic,
+  TtsSourceInfo,
+  WriteMethod,
+} from '@dsh-novel/shared/wire.js'
+import { apiGet, apiSend } from '../../../packages/client/src/app/api.js'
+import { engineKindOf, engineLabelOf } from '../../../packages/client/src/tts/engine-rows.js'
+import { EngineManager } from '../../../packages/client/src/tts/EngineManager.js'
+import { NovelConfigCard, NovelConfigPageView } from '../../../packages/client/src/sources/config-page.js'
+import { zhTranslate } from '../../../packages/client/src/copy/index.js'
 import { must, pick } from '../../support/fixture.js'
 import { fakeRemoteSettings } from '../fake-host.js'
 
@@ -23,8 +34,8 @@ import { fakeRemoteSettings } from '../fake-host.js'
  * 接线以 `/novel-api` 的 mock 面钉：`apiGet` 两条读口（源清单 + 引擎投影）与
  * `apiSend` 三条写口（导入 / PUT / DELETE）都是同源读数；组件自己的现场不外泄。
  */
-vi.mock('../../../src/client/app/api.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../src/client/app/api.js')>()
+vi.mock('../../../packages/client/src/app/api.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../packages/client/src/app/api.js')>()
   // 只替换两个网络动词：`describeError` 等真实现留给客户端自己的接线（草稿与错误原文同口径）；
   // 其余导出（事件流）也必须是真身——`apply` 的依赖表在模块加载时就要把它们取齐。
   return { ...actual, apiGet: vi.fn(), apiSend: vi.fn() }
@@ -123,8 +134,12 @@ describe('引擎清单', () => {
 
     const rows = [...container.querySelectorAll<HTMLElement>('[data-novel-tts-engine]')]
     expect(rows).toHaveLength(4)
-    expect(rows.map((row) => row.getAttribute('data-novel-tts-engine-kind')))
-      .toEqual(['builtin', 'browser', 'http', 'cordis'])
+    expect(rows.map((row) => row.getAttribute('data-novel-tts-engine-kind'))).toEqual([
+      'builtin',
+      'browser',
+      'http',
+      'cordis',
+    ])
 
     const cordis = pick(rows, 3)
     expect(cordis.textContent).toContain('dsh-xiaomi-tts')
@@ -225,8 +240,7 @@ describe('引擎清单', () => {
   it('装了但没配好：灰行说「未就绪」并带上服务方的原因码，不冒充「未检测到」', async () => {
     hostSpeech = { state: 'not-ready', reason: 'api-key-not-configured' }
     const { container } = await renderManager()
-    const row = must(
-      container.querySelector<HTMLElement>('[data-novel-tts-engine-kind="cordis"]'), '宿主服务那一行')
+    const row = must(container.querySelector<HTMLElement>('[data-novel-tts-engine-kind="cordis"]'), '宿主服务那一行')
     // 「没装」与「装了没配」修法不同：一句笼统的「未检测到」会让人去重装插件
     expect(row.textContent).toContain('未就绪')
     expect(row.textContent).toContain('api-key-not-configured')
@@ -276,8 +290,9 @@ describe('导入与导出', () => {
     fireEvent.change(screen.getByLabelText('订阅地址'), { target: { value: '  https://feed.example/tts  ' } })
 
     fireEvent.click(screen.getByRole('button', { name: '导入 JSON' }))
-    await waitFor(() => expect(apiSend).toHaveBeenCalledWith(
-      ROUTES.ttsEnginesImport, bodies.ttsEnginesImport({ json })))
+    await waitFor(() =>
+      expect(apiSend).toHaveBeenCalledWith(ROUTES.ttsEnginesImport, bodies.ttsEnginesImport({ json })),
+    )
     const firstBody = must(vi.mocked(apiSend).mock.calls[0], '第一次导入调用')[1] as Record<string, unknown>
     expect(firstBody).not.toHaveProperty('url')
 
@@ -293,8 +308,12 @@ describe('导入与导出', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '从 URL 导入' }))
     // 提交前 trim：首尾空白是输入习惯，不是地址的一部分（发出去的是归一后的串）。
-    await waitFor(() => expect(apiSend).toHaveBeenLastCalledWith(
-      ROUTES.ttsEnginesImport, bodies.ttsEnginesImport({ url: 'https://feed.example/tts' })))
+    await waitFor(() =>
+      expect(apiSend).toHaveBeenLastCalledWith(
+        ROUTES.ttsEnginesImport,
+        bodies.ttsEnginesImport({ url: 'https://feed.example/tts' }),
+      ),
+    )
     const secondBody = must(vi.mocked(apiSend).mock.calls[1], '第二次导入调用')[1] as Record<string, unknown>
     expect(secondBody).not.toHaveProperty('json')
   })
@@ -332,9 +351,15 @@ describe('导入与导出', () => {
     expect(Array.isArray(parsed)).toBe(true)
     const keys = new Set<string>()
     const walk = (value: unknown): void => {
-      if (Array.isArray(value)) { value.forEach(walk); return }
+      if (Array.isArray(value)) {
+        value.forEach(walk)
+        return
+      }
       if (value === null || typeof value !== 'object') return
-      for (const [key, inner] of Object.entries(value)) { keys.add(key); walk(inner) }
+      for (const [key, inner] of Object.entries(value)) {
+        keys.add(key)
+        walk(inner)
+      }
     }
     walk(parsed)
     for (const forbidden of ['auth', 'cookies', 'headers', 'loginInfo']) {
@@ -371,8 +396,9 @@ describe('编辑与删除', () => {
       header: 'X-Static: 1',
       auth: { cookies: { sid: 'abc' } },
     }
-    await waitFor(() => expect(apiSend).toHaveBeenCalledWith(
-      paramOps.ttsEnginePut.at('http:edge'), bodies.ttsEnginePut(expected)))
+    await waitFor(() =>
+      expect(apiSend).toHaveBeenCalledWith(paramOps.ttsEnginePut.at('http:edge'), bodies.ttsEnginePut(expected)),
+    )
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(await within(container).findByText('改名后的引擎')).toBeTruthy()
   })
@@ -435,8 +461,12 @@ describe('编辑与删除', () => {
     expect(urlField.value).toBe(url)
 
     fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(apiSend).toHaveBeenCalledWith(
-      paramOps.ttsEnginePut.at('http:edge'), bodies.ttsEnginePut({ name: edge.name, url })))
+    await waitFor(() =>
+      expect(apiSend).toHaveBeenCalledWith(
+        paramOps.ttsEnginePut.at('http:edge'),
+        bodies.ttsEnginePut({ name: edge.name, url }),
+      ),
+    )
   })
 
   it('jsLib / header 走多行 textarea：编辑保存不吞换行（单行 input 会把多行代码压成一行）', async () => {
@@ -459,10 +489,15 @@ describe('编辑与删除', () => {
     fireEvent.change(jsLibField, { target: { value: next } })
     fireEvent.click(within(dialog).getByRole('button', { name: '保存' }))
     const expected: TtsEngineInput = {
-      name: edge.name, url: edge.url, contentType: 'audio/mpeg', header, jsLib: next,
+      name: edge.name,
+      url: edge.url,
+      contentType: 'audio/mpeg',
+      header,
+      jsLib: next,
     }
-    await waitFor(() => expect(apiSend).toHaveBeenCalledWith(
-      paramOps.ttsEnginePut.at('http:edge'), bodies.ttsEnginePut(expected)))
+    await waitFor(() =>
+      expect(apiSend).toHaveBeenCalledWith(paramOps.ttsEnginePut.at('http:edge'), bodies.ttsEnginePut(expected)),
+    )
   })
 
   it('登录态 JSON 非法时拦在表单里，不发 PUT', async () => {
@@ -545,8 +580,9 @@ describe('导入覆盖既有订阅要先确认', () => {
     fireEvent.click(screen.getByRole('button', { name: '导入 JSON' }))
     const confirm = await screen.findByRole('alert')
     fireEvent.click(within(confirm).getByRole('button', { name: '确认覆盖并导入' }))
-    await waitFor(() => expect(apiSend).toHaveBeenCalledWith(
-      ROUTES.ttsEnginesImport, bodies.ttsEnginesImport({ json: overlap })))
+    await waitFor(() =>
+      expect(apiSend).toHaveBeenCalledWith(ROUTES.ttsEnginesImport, bodies.ttsEnginesImport({ json: overlap })),
+    )
   })
 
   it('id 对不上 / JSON 解不开：不拦，直接交给服务端回执点名', async () => {
@@ -639,8 +675,9 @@ describe('登录态的清除', () => {
       header: 'X-Static: 1',
       auth: { cookies: {} },
     }
-    await waitFor(() => expect(apiSend).toHaveBeenCalledWith(
-      paramOps.ttsEnginePut.at('http:edge'), bodies.ttsEnginePut(expected)))
+    await waitFor(() =>
+      expect(apiSend).toHaveBeenCalledWith(paramOps.ttsEnginePut.at('http:edge'), bodies.ttsEnginePut(expected)),
+    )
   })
 
   it('没有已保存登录态时不摆「清除」入口（假控件比没有更坏）', async () => {
@@ -667,9 +704,13 @@ describe('模态契约与只读部署', () => {
 
   it('只读部署：配置页把 writable 传进管理区，编辑 / 删除 / 导入禁用，导出照常', async () => {
     const settings = fakeRemoteSettings({ writable: false })
-    const view = render(createElement(NovelConfigCard, {
-      t: zhTranslate, remote: settings, onEffectiveValue: () => {},
-    }))
+    const view = render(
+      createElement(NovelConfigCard, {
+        t: zhTranslate,
+        remote: settings,
+        onEffectiveValue: () => {},
+      }),
+    )
     // 引擎管理是导航上的一页：切过去才挂载（引擎清单是网络读面）
     fireEvent.click(await screen.findByRole('button', { name: /朗读引擎与订阅/ }))
     await screen.findByText('内置朗读')
@@ -687,29 +728,44 @@ describe('模态契约与只读部署', () => {
 describe('配置卡挂载', () => {
   const field = { text: '1', overridden: false, invalid: false, dirty: false }
   const fields = {
-    searchTimeoutMs: field, searchParallel: field, jsTimeoutMs: field, exportDelayMs: field,
-    cacheMaxBytes: field, localImportMaxBytes: field, proxyUrl: field, ttsDefaultEngine: field,
-    ttsDefaultRate: field, ttsDefaultVolume: field, ttsCacheMaxBytes: field, ttsPrefetchParagraphs: field,
-ttsDirectorEnabled: field, ttsDirectorProvider: field, ttsDirectorModel: field,
-    ttsDirectorTimeoutMs: field, ttsDirectorMaxFragments: field,
+    searchTimeoutMs: field,
+    searchParallel: field,
+    jsTimeoutMs: field,
+    exportDelayMs: field,
+    cacheMaxBytes: field,
+    localImportMaxBytes: field,
+    proxyUrl: field,
+    ttsDefaultEngine: field,
+    ttsDefaultRate: field,
+    ttsDefaultVolume: field,
+    ttsCacheMaxBytes: field,
+    ttsPrefetchParagraphs: field,
+    ttsDirectorEnabled: field,
+    ttsDirectorProvider: field,
+    ttsDirectorModel: field,
+    ttsDirectorTimeoutMs: field,
+    ttsDirectorMaxFragments: field,
     agentTools: field,
   }
   const actions = { onEdit: () => {}, onReset: () => {}, onSave: () => {}, onDiscard: () => {} }
 
   it('引擎管理是导航上的一页：切过去才挂载槽里的节点', () => {
     const props = {
-      t: zhTranslate, writable: true, fields, dirty: false, invalid: false,
-      saving: false, failure: null, ...actions,
+      t: zhTranslate,
+      writable: true,
+      fields,
+      dirty: false,
+      invalid: false,
+      saving: false,
+      failure: null,
+      ...actions,
     }
-    const withSlot = render(
-      <NovelConfigPageView {...props} engineManager={<div data-testid="engine-manager" />} />,
-    )
+    const withSlot = render(<NovelConfigPageView {...props} engineManager={<div data-testid="engine-manager" />} />)
     // 不在这一页就不挂载（引擎清单是网络读面）：缺省落在第一个分区
     expect(withSlot.queryByTestId('engine-manager')).toBeNull()
-    fireEvent.click(must(
-      withSlot.container.querySelector<HTMLElement>('[data-novel-cfg-nav="config.engines"]'),
-      '引擎管理导航项',
-    ))
+    fireEvent.click(
+      must(withSlot.container.querySelector<HTMLElement>('[data-novel-cfg-nav="config.engines"]'), '引擎管理导航项'),
+    )
     const page = must(
       withSlot.container.querySelector<HTMLElement>('[data-novel-cfg-group="config.engines"]'),
       '引擎管理页',
@@ -722,12 +778,18 @@ ttsDirectorEnabled: field, ttsDirectorProvider: field, ttsDirectorModel: field,
   })
 
   it('槽里的节点不参与静态渲染的取数：静态渲染没有引擎标题', () => {
-    const plain = render(<NovelConfigPageView
-      t={zhTranslate} writable fields={fields} dirty={false} invalid={false}
-      saving={false} failure={null} {...actions}
-    />)
+    const plain = render(
+      <NovelConfigPageView
+        t={zhTranslate}
+        writable
+        fields={fields}
+        dirty={false}
+        invalid={false}
+        saving={false}
+        failure={null}
+        {...actions}
+      />,
+    )
     expect(plain.queryByText('引擎管理')).toBeNull()
   })
 })
-
-

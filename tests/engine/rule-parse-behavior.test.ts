@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { compileRulePlan } from '../../src/engine/compiler.js'
-import type { ParsedRule, Segment } from '../../src/engine/types.js'
-import { UnsupportedRuleError } from '../../src/engine/errors.js'
+import { compileRulePlan } from '@dsh-novel/engine/compiler.js'
+import type { ParsedRule, Segment } from '@dsh-novel/engine/types.js'
+import { UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
 import { pick } from '../support/fixture.js'
 
 // 解析产物必带支：没支就是夹具与解析脱节，越界即抛。不要退回 `?.`——那会让
 // 「首支没解析出来」由下一条断言蒙成绿。
 const branch0 = (rule: ParsedRule) => pick(rule.branches, 0)
-const segAt = (rule: ParsedRule, branch: number, index: number) =>
-  pick(pick(rule.branches, branch).segments, index)
+const segAt = (rule: ParsedRule, branch: number, index: number) => pick(pick(rule.branches, branch).segments, index)
 const seg = (rule: ParsedRule, index: number) => segAt(rule, 0, index)
 /** 段变体收窄：形状不符即解析产物与断言脱节（与 `support/fixture` 的越界抛错同口径）。 */
 function segKind<K extends Segment['kind']>(s: Segment, kind: K): Extract<Segment, { kind: K }> {
@@ -41,7 +40,7 @@ describe('③ - 反序前缀', () => {
     const p = compileRulePlan('-class.item@text')
     expect(p.reverse).toBe(true)
     expect(seg(p, 0)).toEqual({ kind: 'default', mode: 'class', arg: 'item', index: null })
-    const p2 = compileRulePlan('class.item.-1@text')   // 段内负索引不是反序
+    const p2 = compileRulePlan('class.item.-1@text') // 段内负索引不是反序
     expect(p2.reverse).toBe(false)
     expect(segKind(seg(p2, 0), 'default').index).toEqual({ kind: 'index', value: -1 })
   })
@@ -69,7 +68,11 @@ describe('④⑤ 分支与段切分', () => {
   })
   it('受保护区不切 ## 替换尾：<js> 块 / {{…}} 区 / @put 值区（现库形态）', () => {
     // <js> 块内正则自带的 ## 不算替换尾（受保护区整块不切）
-    const egg = compileRulePlan('{{$.t}} • {{java.timeFormat(1)}}\n<js>result.replace(/\\s\\d+:\\d+/,\'\')</js>\n<js>##[\\(（【].*?[】）\\)]</js>', 'rule', 'value')
+    const egg = compileRulePlan(
+      "{{$.t}} • {{java.timeFormat(1)}}\n<js>result.replace(/\\s\\d+:\\d+/,'')</js>\n<js>##[\\(（【].*?[】）\\)]</js>",
+      'rule',
+      'value',
+    )
     expect(egg.replaces).toEqual([])
     expect(branch0(egg).segments.map((s) => s.kind)).toEqual(['literal', 'js', 'js'])
     // {{}} 区内的 ## 属于内嵌子规则自己的替换尾（现库 intro 形态）
@@ -114,7 +117,10 @@ describe('⑥ 段识别', () => {
     expect(segKind(pick(segs, 1), 'default').index).toEqual({ kind: 'index', value: -2 })
     expect(segKind(pick(segs, 2), 'default').index).toEqual({
       kind: 'multi',
-      entries: [{ kind: 'index', value: 1 }, { kind: 'index', value: 5 }],
+      entries: [
+        { kind: 'index', value: 1 },
+        { kind: 'index', value: 5 },
+      ],
     })
   })
   it('css / jsonpath / AllInOne 识别', () => {
@@ -156,13 +162,15 @@ describe('⑥ 段识别', () => {
     expect(s4[1]).toMatchObject({ kind: 'css', selector: '.card-body' })
   })
   it('不认识的段抛错且带段索引与原文（用构不成选择器的形态：含 `$`）', () => {
-    try { compileRulePlan('@css:.x@frobnicate$.thing', 'toc'); expect.unreachable() }
-    catch (e) {
+    try {
+      compileRulePlan('@css:.x@frobnicate$.thing', 'toc')
+      expect.unreachable()
+    } catch (e) {
       expect(e).toBeInstanceOf(UnsupportedRuleError)
       expect((e as UnsupportedRuleError).segmentIndex).toBe(1)
       expect((e as UnsupportedRuleError).segmentRaw).toBe('frobnicate$.thing')
       expect((e as UnsupportedRuleError).facet).toBe('toc')
-      expect((e as UnsupportedRuleError).message).toContain('frobnicate$.thing')  // 消息嵌段原文（定位可回查）
+      expect((e as UnsupportedRuleError).message).toContain('frobnicate$.thing') // 消息嵌段原文（定位可回查）
     }
   })
   it('白名单外的段在**解析期**定性：构成选择器的即 css 段，构不成的仍当场抛（都不留到 eval 才炸）', () => {
@@ -173,8 +181,10 @@ describe('⑥ 段识别', () => {
     expect(seg(ok, 0)).toMatchObject({ kind: 'css', selector: 'nonsense.x' })
     // 真认不出的（`$` 不是 CSS 标识符字符）依旧在解析期 UnsupportedRuleError——
     // 被否决的替代方案「裸词透传留到求值期」仍然成立：错误类与阶段都不能挪。
-    try { compileRulePlan('nonsense$.x', 'toc'); expect.unreachable() }
-    catch (e) {
+    try {
+      compileRulePlan('nonsense$.x', 'toc')
+      expect.unreachable()
+    } catch (e) {
       expect(e).toBeInstanceOf(UnsupportedRuleError)
       expect((e as UnsupportedRuleError).segmentIndex).toBe(0)
       expect((e as UnsupportedRuleError).segmentRaw).toBe('nonsense$.x')
@@ -208,19 +218,24 @@ describe('隐式 CSS 回落（class.x≡.x、id.x≡#x 简写；裸词按 tag �
   it('tag.类 组合 → css 段（189 条真实规则；首词是合法 HTML 标签）', () => {
     expect(seg(compileRulePlan('li.chapter'), 0)).toEqual({ kind: 'css', selector: 'li.chapter' })
     expect(seg(compileRulePlan('div.ncp3li_title@text'), 0)).toEqual({ kind: 'css', selector: 'div.ncp3li_title' })
-    expect(seg(compileRulePlan('a.list-group-item||a[href*=x]'), 0)).toEqual({ kind: 'css', selector: 'a.list-group-item' })
+    expect(seg(compileRulePlan('a.list-group-item||a[href*=x]'), 0)).toEqual({
+      kind: 'css',
+      selector: 'a.list-group-item',
+    })
   })
   it('tag+伪类/空白组合 → css 段（a:contains(x)、li:first-child a——Jsoup/legado 常用）', () => {
-    expect(seg(compileRulePlan('a:contains(在线阅读)@href'), 0))
-      .toEqual({ kind: 'css', selector: 'a:contains(在线阅读)' })
-    expect(seg(compileRulePlan('li:first-child a'), 0))
-      .toEqual({ kind: 'css', selector: 'li:first-child a' })
-    expect(seg(compileRulePlan('div:has(img)@text'), 0))
-      .toEqual({ kind: 'css', selector: 'div:has(img)' })
+    expect(seg(compileRulePlan('a:contains(在线阅读)@href'), 0)).toEqual({
+      kind: 'css',
+      selector: 'a:contains(在线阅读)',
+    })
+    expect(seg(compileRulePlan('li:first-child a'), 0)).toEqual({ kind: 'css', selector: 'li:first-child a' })
+    expect(seg(compileRulePlan('div:has(img)@text'), 0)).toEqual({ kind: 'css', selector: 'div:has(img)' })
   })
   it('词.词形态按兜底口径交 CSS（首词不是合法标签也算——`weirdsyntax.x`）', () => {
-    expect(seg(compileRulePlan('weirdsyntax.x@text', 'content', 'value'), 0))
-      .toMatchObject({ kind: 'css', selector: 'weirdsyntax.x' })
+    expect(seg(compileRulePlan('weirdsyntax.x@text', 'content', 'value'), 0)).toMatchObject({
+      kind: 'css',
+      selector: 'weirdsyntax.x',
+    })
   })
   it('非标签首词的伪类形态仍炸（nonsense:x——宁炸不猜边界不外扩）', () => {
     expect(() => compileRulePlan('nonsense:x@text')).toThrow(UnsupportedRuleError)
@@ -229,27 +244,39 @@ describe('隐式 CSS 回落（class.x≡.x、id.x≡#x 简写；裸词按 tag �
 
 describe('隐式 CSS 新形态（642 源重探归因驱动）', () => {
   it('选择器 + 位置后缀 → css 段带 index（a.0 = 选 a 再取第 0 个——16 条首条书名为空的根因）', () => {
-    expect(seg(compileRulePlan('a.0@text'), 0))
-      .toEqual({ kind: 'css', selector: 'a', index: { kind: 'index', value: 0 } })
-    expect(seg(compileRulePlan('class.odd.0@tag.a@text'), 0))
-      .toEqual({ kind: 'default', mode: 'class', arg: 'odd', index: { kind: 'index', value: 0 } })
-    expect(seg(compileRulePlan('td.1:3'), 0))
-      .toEqual({
-        kind: 'css', selector: 'td',
-        index: { kind: 'multi', entries: [{ kind: 'index', value: 1 }, { kind: 'index', value: 3 }] },
-      })
+    expect(seg(compileRulePlan('a.0@text'), 0)).toEqual({
+      kind: 'css',
+      selector: 'a',
+      index: { kind: 'index', value: 0 },
+    })
+    expect(seg(compileRulePlan('class.odd.0@tag.a@text'), 0)).toEqual({
+      kind: 'default',
+      mode: 'class',
+      arg: 'odd',
+      index: { kind: 'index', value: 0 },
+    })
+    expect(seg(compileRulePlan('td.1:3'), 0)).toEqual({
+      kind: 'css',
+      selector: 'td',
+      index: {
+        kind: 'multi',
+        entries: [
+          { kind: 'index', value: 1 },
+          { kind: 'index', value: 3 },
+        ],
+      },
+    })
   })
   it('后代/子代组合链 → css 段（tbody>tr、dd>h3>a、li.chapter span——Jsoup 常用）', () => {
-    expect(seg(compileRulePlan('tbody>tr@text'), 0))
-      .toEqual({ kind: 'css', selector: 'tbody>tr' })
-    expect(seg(compileRulePlan('dd>h3>a@text'), 0))
-      .toEqual({ kind: 'css', selector: 'dd>h3>a' })
-    expect(seg(compileRulePlan('li.chapter span'), 0))
-      .toEqual({ kind: 'css', selector: 'li.chapter span' })
+    expect(seg(compileRulePlan('tbody>tr@text'), 0)).toEqual({ kind: 'css', selector: 'tbody>tr' })
+    expect(seg(compileRulePlan('dd>h3>a@text'), 0)).toEqual({ kind: 'css', selector: 'dd>h3>a' })
+    expect(seg(compileRulePlan('li.chapter span'), 0)).toEqual({ kind: 'css', selector: 'li.chapter span' })
   })
   it('纯属性选择器 → css 段（[class="col-12 col-md-6"]）', () => {
-    expect(seg(compileRulePlan('[class="col-12 col-md-6"]@text'), 0))
-      .toEqual({ kind: 'css', selector: '[class="col-12 col-md-6"]' })
+    expect(seg(compileRulePlan('[class="col-12 col-md-6"]@text'), 0)).toEqual({
+      kind: 'css',
+      selector: '[class="col-12 col-md-6"]',
+    })
   })
   it('选择器特征字符 → css 段（含 `#` `[` `>` `+` `~` `=` `,` 或 `*` 开头即交 css-select 求值）', () => {
     // 放宽的是「哪串字符像选择器」，不是「认不出也不报」：解析不了的形态在求值层如实
@@ -259,11 +286,13 @@ describe('隐式 CSS 新形态（642 源重探归因驱动）', () => {
     }
   })
   it('放宽的边界：无选择器特征的未知串仍在解析期抛（宁炸不猜不外扩）', () => {
-    expect(() => compileRulePlan('nonsense span@text')).toThrow(UnsupportedRuleError)  // 空白组合但首词非标签
+    expect(() => compileRulePlan('nonsense span@text')).toThrow(UnsupportedRuleError) // 空白组合但首词非标签
   })
   it('词.词形态（`tplData.books`）不再判死：交 select 兜底，命中与否交给文档', () => {
-    expect(seg(compileRulePlan('tplData.books@text', 'content', 'value'), 0))
-      .toMatchObject({ kind: 'css', selector: 'tplData.books' })
+    expect(seg(compileRulePlan('tplData.books@text', 'content', 'value'), 0)).toMatchObject({
+      kind: 'css',
+      selector: 'tplData.books',
+    })
   })
 })
 
@@ -278,29 +307,31 @@ describe('! 排除语法（!是排除，序号用 : 隔开，-1 为倒数）', (
     expect(s2.exclude).toEqual([-1])
   })
   it('li[!1:3] → 区间排除（闭区间条目；整数形态不变）', () => {
-    expect(seg(compileRulePlan('li[!1:3]', 'rule', 'list'), 0))
-      .toEqual({ kind: 'css', selector: 'li', exclude: [{ kind: 'range', from: 1, to: 3 }] })
+    expect(seg(compileRulePlan('li[!1:3]', 'rule', 'list'), 0)).toEqual({
+      kind: 'css',
+      selector: 'li',
+      exclude: [{ kind: 'range', from: 1, to: 3 }],
+    })
   })
   it('li[!0,2:4] → 整数与区间条目混写（写序保留）', () => {
-    expect(seg(compileRulePlan('li[!0,2:4]', 'rule', 'list'), 0))
-      .toEqual({ kind: 'css', selector: 'li', exclude: [0, { kind: 'range', from: 2, to: 4 }] })
+    expect(seg(compileRulePlan('li[!0,2:4]', 'rule', 'list'), 0)).toEqual({
+      kind: 'css',
+      selector: 'li',
+      exclude: [0, { kind: 'range', from: 2, to: 4 }],
+    })
   })
   it('li[!a:b] 仍是隐式 CSS 整串（字母形态不是索引语法；上游同判）', () => {
-    expect(seg(compileRulePlan('li[!a:b]', 'rule', 'list'), 0))
-      .toEqual({ kind: 'css', selector: 'li[!a:b]' })
+    expect(seg(compileRulePlan('li[!a:b]', 'rule', 'list'), 0)).toEqual({ kind: 'css', selector: 'li[!a:b]' })
   })
 })
 
 describe('XPath 识别（// 开头与 @XPath:/@xpath: 前缀——274 条真实规则）', () => {
   it('// 路径 → xpath 段', () => {
-    expect(seg(compileRulePlan('//div[@id="x"]/a/@href'), 0))
-      .toEqual({ kind: 'xpath', path: '//div[@id="x"]/a/@href' })
+    expect(seg(compileRulePlan('//div[@id="x"]/a/@href'), 0)).toEqual({ kind: 'xpath', path: '//div[@id="x"]/a/@href' })
   })
   it('@XPath: 前缀（大小写不敏感）→ xpath 段；.// 相对路径保留', () => {
-    expect(seg(compileRulePlan('@XPath:.//a/text()'), 0))
-      .toEqual({ kind: 'xpath', path: './/a/text()' })
-    expect(seg(compileRulePlan('@xpath://dd[2]/text()'), 0))
-      .toEqual({ kind: 'xpath', path: '//dd[2]/text()' })
+    expect(seg(compileRulePlan('@XPath:.//a/text()'), 0)).toEqual({ kind: 'xpath', path: './/a/text()' })
+    expect(seg(compileRulePlan('@xpath://dd[2]/text()'), 0)).toEqual({ kind: 'xpath', path: '//dd[2]/text()' })
   })
   it('xpath 段与 ## 替换尾组合（真实样本：…text()##作者：）', () => {
     const p = compileRulePlan('//span[@class="a"]/text()##作者：')
@@ -320,7 +351,11 @@ describe('连接符与段界的区域感知（2026-09 全库普查 10/2360 残�
     expect(p.branches).toHaveLength(1)
   })
   it('`</js>` 与 ## 尾之间的孤立换行不成段（世界名著网 ruleBookUrl 实证形态）', () => {
-    const p = compileRulePlan('tag.a.0@href\n<js>java.ajax(result)</js>\n##window.location.replace\\("([^"]+)"\\);##$1###', 'detail', 'value')
+    const p = compileRulePlan(
+      'tag.a.0@href\n<js>java.ajax(result)</js>\n##window.location.replace\\("([^"]+)"\\);##$1###',
+      'detail',
+      'value',
+    )
     expect(branch0(p).segments.map((s) => s.kind)).toEqual(['default', 'default', 'js'])
   })
   it('连接符切出的**空白分支**被丢弃（空规则取值即空列表，合并时不贡献）', () => {
@@ -334,7 +369,7 @@ describe('连接符与段界的区域感知（2026-09 全库普查 10/2360 残�
     expect(p.branches).toHaveLength(3) // 第四段（`&&&&` 之后到换行）是空白 → 丢
     expect(p.replaces).toHaveLength(1)
   })
-  it('整条为空 / 全空白分支 → 与 `rest === \'\'` 同路：零分支，不炸', () => {
+  it("整条为空 / 全空白分支 → 与 `rest === ''` 同路：零分支，不炸", () => {
     for (const r of ['&&', '||', '  \n  ', '%%']) {
       const p = compileRulePlan(r, 'detail', 'value')
       expect(p.branches, r).toEqual([])
@@ -432,7 +467,7 @@ describe('单斜杠开头仍是 XPath', () => {
 describe('兜底口径：白名单外的段交 CSS、裸索引段等于 children 索引', () => {
   it('`词.词` 首词不是合法标签 → 当 CSS 选择器，不再解析期抛（错字 `clasd.T-R-T-B2-Box1` 那一形态）', () => {
     const p = compileRulePlan('clasd.T-R-T-B2-Box1@text', 'detail', 'value')
-    expect(branch0(p).segments.map(s => s.kind)).toEqual(['css', 'default'])
+    expect(branch0(p).segments.map((s) => s.kind)).toEqual(['css', 'default'])
   })
   it('纯数字段仍解析期抛（本仓故意不接 children 索引：`children` 根上下文另有分叉）', () => {
     // 见矩阵 a-bare-index-segment：等 children/根上下文修好再放行本形态，避免两个缺陷叠加
@@ -485,8 +520,11 @@ describe('AllInOne 用法门控（`:` 开头只属 list 用途）', () => {
     expect(seg(p, 1)).toEqual({ kind: 'default', mode: 'href', arg: null, index: null })
   })
   it('list 用途：`:` 开头仍是整链 AllInOne 段（现状不动）', () => {
-    expect(seg(compileRulePlan(':contains(下一页)@href', 'rule', 'list'), 0))
-      .toEqual({ kind: 'allinone', pattern: 'contains(下一页)@href', flags: '' })
+    expect(seg(compileRulePlan(':contains(下一页)@href', 'rule', 'list'), 0)).toEqual({
+      kind: 'allinone',
+      pattern: 'contains(下一页)@href',
+      flags: '',
+    })
   })
   it('list 用途：链中 `:伪类` 段仍解析期拒收（隐式 CSS 门控只属 value）', () => {
     // `a@:contains(…)` 的第二段不是链首，走段识别；value 用途下它是 CSS 候选，list 用途下仍是

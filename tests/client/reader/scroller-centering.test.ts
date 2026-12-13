@@ -8,7 +8,7 @@
  * tests/browser/epub-reader.test.ts。
  */
 import { describe, expect, it } from 'vitest'
-import { centerInScroller } from '../../../src/client/app/util.js'
+import { centerInScroller } from '../../../packages/client/src/app/util.js'
 import { rect, stubLayout } from '../scroll-stub.js'
 
 /** 一个容器 + 里面一个目标；geometry 只给这两个元素的视口盒 */
@@ -18,28 +18,29 @@ function scene(boxTop: number, boxHeight: number, itemTop: number, itemHeight: n
   const item = document.createElement('p')
   scroller.appendChild(item)
   ancestor.appendChild(scroller)
-  const stub = stubLayout((el) => el === scroller ? rect(boxTop, boxHeight)
-    : el === item ? rect(itemTop, itemHeight) : null)
+  const stub = stubLayout((el) =>
+    el === scroller ? rect(boxTop, boxHeight) : el === item ? rect(itemTop, itemHeight) : null,
+  )
   return { scroller, ancestor, item, stub }
 }
 
 describe('centerInScroller：只滚给定那一个容器', () => {
   it('位移 = 目标中心与容器中心之差（正值 = 往下滚）', () => {
-    const { scroller, item, stub } = scene(0, 400, 500, 20)                        // 510 − 200
+    const { scroller, item, stub } = scene(0, 400, 500, 20) // 510 − 200
     centerInScroller(scroller, item)
     expect(stub.scrolls).toEqual([{ el: scroller, to: 310 }])
     stub.restore()
   })
 
   it('目标在容器中心之上 → 负增量（往回滚，不夹成 0）', () => {
-    const { scroller, item, stub } = scene(0, 400, -1000, 20)                      // −990 − 200
+    const { scroller, item, stub } = scene(0, 400, -1000, 20) // −990 − 200
     centerInScroller(scroller, item)
     expect(stub.scrolls).toEqual([{ el: scroller, to: -1190 }])
     stub.restore()
   })
 
   it('目标已经居中：一次写入都不发（不制造无谓的 scroll 事件）', () => {
-    const { scroller, item, stub } = scene(0, 400, 190, 20)                        // 中心同为 200
+    const { scroller, item, stub } = scene(0, 400, 190, 20) // 中心同为 200
     centerInScroller(scroller, item)
     expect(stub.scrolls).toEqual([])
     stub.restore()
@@ -65,8 +66,10 @@ describe('centerInScroller：只滚给定那一个容器', () => {
     const { scroller, ancestor, item, stub } = scene(0, 400, 900, 20)
     centerInScroller(scroller, item)
     expect(stub.scrolls).toEqual([{ el: scroller, to: 710 }])
-    expect(stub.scrolls.some((w) => w.el === ancestor), '只读浮层不得改写主阅读位置——祖先被滚就是那条缺陷')
-      .toBe(false)
+    expect(
+      stub.scrolls.some((w) => w.el === ancestor),
+      '只读浮层不得改写主阅读位置——祖先被滚就是那条缺陷',
+    ).toBe(false)
     expect(stub.into, 'scrollIntoView 会连可滚祖先一起滚，落位不该用它').toEqual([])
     stub.restore()
   })

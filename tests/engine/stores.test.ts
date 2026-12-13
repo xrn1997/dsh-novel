@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createFileStore } from '../../src/engine/stores.js'
+import { createFileStore } from '@dsh-novel/engine/stores.js'
 
 const bytes = (s: string) => new TextEncoder().encode(s)
 

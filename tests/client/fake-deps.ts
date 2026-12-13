@@ -1,8 +1,14 @@
 import { vi } from 'vitest'
 import type { Mock } from 'vitest'
-import { planarNavigation } from '../../src/shared/wire.js'
-import { prodCoreDeps, prodDeps, prodReaderDeps } from '../../src/client/app/deps.js'
-import type { ClientCoreDeps, JobViewDeps, ReaderDeps, SettingsDeps, ShelfDeps } from '../../src/client/app/deps.js'
+import { planarNavigation } from '@dsh-novel/shared/wire.js'
+import { prodCoreDeps, prodDeps, prodReaderDeps } from '../../packages/client/src/app/deps.js'
+import type {
+  ClientCoreDeps,
+  JobViewDeps,
+  ReaderDeps,
+  SettingsDeps,
+  ShelfDeps,
+} from '../../packages/client/src/app/deps.js'
 
 /**
  * 测试假依赖束——桩工厂唯一住址（别在用例里另造形状略异的桩：主干加成员要同步多处且漂移
@@ -37,14 +43,15 @@ export type FakeReaderDeps = ReaderDeps & {
 
 /** 视图束的可断言形态：书架（+apiUpload）与带观察通道的三处（+apiEventStream）都吃这一份，
  *  工厂给超集，读者的参数类型各自收窄——测试不必按界面区分构造哪一束 */
-export type FakeViewDeps = ShelfDeps & JobViewDeps & {
-  apiGet: Mock
-  apiSend: Mock
-  apiUpload: Mock
-  apiEventStream: Mock
-  pushError: Mock
-  pushOk: Mock
-}
+export type FakeViewDeps = ShelfDeps &
+  JobViewDeps & {
+    apiGet: Mock
+    apiSend: Mock
+    apiUpload: Mock
+    apiEventStream: Mock
+    pushError: Mock
+    pushOk: Mock
+  }
 
 /** 设置区假依赖：缺省全假实现；over 按成员覆写（如 `{ apiSend: vi.fn(() => Promise.reject(...)) }`） */
 export function makeDeps(over: DepsOverrides = {}): FakeSettingsDeps {

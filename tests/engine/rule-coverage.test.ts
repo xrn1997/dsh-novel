@@ -88,7 +88,7 @@ describe.skipIf(process.env.DSH_RULE_COVERAGE !== '1')('语料 A 覆盖门（DSH
     expect(
       snapshot.legacyPlans + snapshot.legacyThrows,
       `快照旧口径结局之和（${snapshot.legacyPlans} + ${snapshot.legacyThrows}）与分母（${r.denominator}）不一致：` +
-      'sites.json 形状坏了，或换了一份不属于语料 A 快照 site 集的语料',
+        'sites.json 形状坏了，或换了一份不属于语料 A 快照 site 集的语料',
     ).toBe(r.denominator)
 
     // ── 两项判据（阈值与分母无关；漂移只重跑，不钉死某一批的条数）─────────────────
@@ -99,7 +99,8 @@ describe.skipIf(process.env.DSH_RULE_COVERAGE !== '1')('语料 A 覆盖门（DSH
     // ── 报告 + 逐次记账（本机过程产物，不入库）────────────────────────────────
     const oracleDir = path.join(
       path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'),
-      '.superpowers', 'oracle',
+      '.superpowers',
+      'oracle',
     )
     fs.mkdirSync(oracleDir, { recursive: true })
     const runDay = runDayAnchor()
@@ -126,20 +127,20 @@ describe.skipIf(process.env.DSH_RULE_COVERAGE !== '1')('语料 A 覆盖门（DSH
       `- 语义覆盖（受理成 Plan）：${r.semanticCovered} / ${r.denominator} = ${ratioText(r.semanticRatio)}`,
       `- 阈值：两项各 ≥ ${THRESHOLD}`,
       `- panics（非 EngineError 抛出物，不折算拒收）：${r.panics}`,
-      `- 结论：${r.parseRatio >= THRESHOLD && r.semanticRatio >= THRESHOLD && r.panics === 0
-        ? '**两项覆盖与 panic 判据均达标**'
-        : '**未达标**'}`,
+      `- 结论：${r.parseRatio >= THRESHOLD && r.semanticRatio >= THRESHOLD && r.panics === 0 ? '**两项覆盖与 panic 判据均达标**' : '**未达标**'}`,
       '',
       '## 拒收桶（`name | messageSkeleton`，逐桶处置见矩阵行 `a-frontend-coverage-closure`）',
       '',
       ...(r.rejects.length === 0
         ? ['无拒收：全部 site 都被新前端受理成 Plan。']
         : [
-          '| 条数 | 涉及源数 | 骨架 | 首例（规则原文） |',
-          '| ---: | ---: | --- | --- |',
-          ...r.rejects.map((reject) =>
-            `| ${reject.n} | ${reject.sources} | ${mdCell(`${reject.name} | ${reject.message}`)} | ${mdCell(reject.sample)} |`),
-        ]),
+            '| 条数 | 涉及源数 | 骨架 | 首例（规则原文） |',
+            '| ---: | ---: | --- | --- |',
+            ...r.rejects.map(
+              (reject) =>
+                `| ${reject.n} | ${reject.sources} | ${mdCell(`${reject.name} | ${reject.message}`)} | ${mdCell(reject.sample)} |`,
+            ),
+          ]),
       '',
       '## 分布读数（只报告，不判红）',
       '',
@@ -156,7 +157,9 @@ describe.skipIf(process.env.DSH_RULE_COVERAGE !== '1')('语料 A 覆盖门（DSH
       '',
       '| 容器 | site 数 | 占比 |',
       '| --- | ---: | ---: |',
-      ...sortedEntries(containerCounts).map(([container, n]) => `| ${container} | ${n} | ${ratioText(n / r.denominator)} |`),
+      ...sortedEntries(containerCounts).map(
+        ([container, n]) => `| ${container} | ${n} | ${ratioText(n / r.denominator)} |`,
+      ),
       '',
       '### 语料 C 分族分布（A–L 是 P1 冻结基线的 12 族；M / N 是 P3 增补；P4 是本次按语料 A 拒收桶补取）',
       '',
@@ -169,8 +172,8 @@ describe.skipIf(process.env.DSH_RULE_COVERAGE !== '1')('语料 A 覆盖门（DSH
 
     console.log(
       `[rule-coverage] 分母 ${r.denominator} site / 解析覆盖 ${r.parseCovered}（${ratioText(r.parseRatio)}）/ ` +
-      `语义覆盖 ${r.semanticCovered}（${ratioText(r.semanticRatio)}）/ 拒收桶 ${r.rejects.length} / panic ${r.panics} → ` +
-      '本机过程目录 oracle/coverage-p4.md',
+        `语义覆盖 ${r.semanticCovered}（${ratioText(r.semanticRatio)}）/ 拒收桶 ${r.rejects.length} / panic ${r.panics} → ` +
+        '本机过程目录 oracle/coverage-p4.md',
     )
   }, 120_000)
 })

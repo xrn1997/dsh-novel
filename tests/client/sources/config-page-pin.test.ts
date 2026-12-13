@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { watchSavebarPin } from '../../../src/client/sources/config-page.js'
+import { watchSavebarPin } from '../../../packages/client/src/sources/config-page.js'
 
 /**
  * 保存条吸底的量法：`watchSavebarPin` 只在保存条**被吸住**时量缝，把宿主滚动区底部的那段
@@ -46,7 +46,9 @@ function scene(options: { paddingBottom: number; cardBottom: number; barBottom: 
     scroller,
     card,
     bar,
-    placeBar: (bottom) => { barBottom = bottom },
+    placeBar: (bottom) => {
+      barBottom = bottom
+    },
   }
 }
 

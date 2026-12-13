@@ -1,12 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { summarizeRound } from '../../src/shared/round-summary.js'
-import type { SearchGroup, SearchHit } from '../../src/shared/wire.js'
+import { summarizeRound } from '@dsh-novel/shared/round-summary.js'
+import type { SearchGroup, SearchHit } from '@dsh-novel/shared/wire.js'
 
 const hit = (title: string, url: string | null): SearchHit => ({
-  title, author: null, url, coverUrl: null, intro: null, lastChapterName: null, kind: null, wordCount: null,
+  title,
+  author: null,
+  url,
+  coverUrl: null,
+  intro: null,
+  lastChapterName: null,
+  kind: null,
+  wordCount: null,
 })
-const group = (sourceId: string, hits: SearchHit[], error?: SearchGroup['error']): SearchGroup =>
-  ({ sourceId, sourceName: sourceId, status: 'unverified', hits, ...(error === undefined ? {} : { error }) })
+const group = (sourceId: string, hits: SearchHit[], error?: SearchGroup['error']): SearchGroup => ({
+  sourceId,
+  sourceName: sourceId,
+  status: 'unverified',
+  hits,
+  ...(error === undefined ? {} : { error }),
+})
 
 describe('summarizeRound：一轮只分区一次，读数各数各的', () => {
   const groups = [

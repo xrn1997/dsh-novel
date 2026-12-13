@@ -8,7 +8,10 @@
  */
 import { vi } from 'vitest'
 
-export interface ViewportRect { top: number; height: number }
+export interface ViewportRect {
+  top: number
+  height: number
+}
 
 /** 用例写几何用的构造器（DOMRect 的其余字段本仓的落位算式不读） */
 export function rect(top: number, height: number): DOMRect {
@@ -28,11 +31,20 @@ export function stubLayout(geometry: (el: Element) => DOMRect | null): LayoutStu
   const into: Element[] = []
   const proto = Element.prototype as unknown as { scrollIntoView?: (this: Element, arg?: unknown) => void }
   const originalInto = proto.scrollIntoView
-  proto.scrollIntoView = function (this: Element): void { into.push(this) }
-  const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect')
-    .mockImplementation(function (this: Element): DOMRect { return geometry(this) ?? rect(0, 0) })
-  const topSpy = vi.spyOn(Element.prototype, 'scrollTop', 'set')
-    .mockImplementation(function (this: Element, v: number): void { scrolls.push({ el: this, to: v }) })
+  proto.scrollIntoView = function (this: Element): void {
+    into.push(this)
+  }
+  const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: Element,
+  ): DOMRect {
+    return geometry(this) ?? rect(0, 0)
+  })
+  const topSpy = vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation(function (
+    this: Element,
+    v: number,
+  ): void {
+    scrolls.push({ el: this, to: v })
+  })
   return {
     scrolls,
     into,

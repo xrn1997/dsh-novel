@@ -19,32 +19,32 @@ export interface ClassifiableErr {
 
 /** 本仓宿主面缺口的消息锚点（每条都是代码里真实存在的措辞片段） */
 const HOST_GAP = [
-  'is not a function',                       // 沙箱里缺某个桥方法（如 Elements.remove）
-  '无法识别的段类型',                         // 解析期不认的段形态
-  '未知 java 方法',                           // js-protocol：脚本调了没登记的 java.*
-  '未知 Packages 桥操作',                     // Packages.* 未登记的路径（重活通道 `__pkg.*`）
-  '未知 Packages 包路径',                     // 包路径整体未实现（如 java.net / android.webkit）——若是裸 TypeError，归因认不出
-  '未知元素桥操作',                           // 元素桥未实现的操作
-  'XPath 谓词操作数形态不支持',                // 位置谓词里本仓不支持的算术（position()*2 一类）
-  'XPath 步骤不支持',                         // 求值层未实现的 XPath 形态
-  'XPath 轴不支持',                           // 轴子集之外
-  '谓词无法识别',                             // XPath 谓词形态未实现
-  '谓词路径起步不支持',                       // 谓词内 //（文档根绝对轴）——未实现的那一形态
-  '子规则内不支持 js 段',                     // 同步子环路未接线
-  '调用方未接线子规则求值口',                 // 同上（@put 值形态）
-  '需要真浏览器 WebView',                      // 浏览器能力未接线（java.webView / startBrowserAwait）——宿主缺能力不是站点坏
-  '该源未提供 WebView 能力',                   // 真实链路（source-eval 的 webView 面）：fetcher 没有 browser 能力位
-  'WebView 不可用',                            // 真实链路（http/webview）：playwright-core 缺失 / 浏览器起不来
-  '结果不是取值而是节点集',                   // 服务层规约误用到链终点
-  '脚本编译/同步执行失败：Unexpected token',  // 本仓解析器接不住的写法（人判后归档）
+  'is not a function', // 沙箱里缺某个桥方法（如 Elements.remove）
+  '无法识别的段类型', // 解析期不认的段形态
+  '未知 java 方法', // js-protocol：脚本调了没登记的 java.*
+  '未知 Packages 桥操作', // Packages.* 未登记的路径（重活通道 `__pkg.*`）
+  '未知 Packages 包路径', // 包路径整体未实现（如 java.net / android.webkit）——若是裸 TypeError，归因认不出
+  '未知元素桥操作', // 元素桥未实现的操作
+  'XPath 谓词操作数形态不支持', // 位置谓词里本仓不支持的算术（position()*2 一类）
+  'XPath 步骤不支持', // 求值层未实现的 XPath 形态
+  'XPath 轴不支持', // 轴子集之外
+  '谓词无法识别', // XPath 谓词形态未实现
+  '谓词路径起步不支持', // 谓词内 //（文档根绝对轴）——未实现的那一形态
+  '子规则内不支持 js 段', // 同步子环路未接线
+  '调用方未接线子规则求值口', // 同上（@put 值形态）
+  '需要真浏览器 WebView', // 浏览器能力未接线（java.webView / startBrowserAwait）——宿主缺能力不是站点坏
+  '该源未提供 WebView 能力', // 真实链路（source-eval 的 webView 面）：fetcher 没有 browser 能力位
+  'WebView 不可用', // 真实链路（http/webview）：playwright-core 缺失 / 浏览器起不来
+  '结果不是取值而是节点集', // 服务层规约误用到链终点
+  '脚本编译/同步执行失败：Unexpected token', // 本仓解析器接不住的写法（人判后归档）
 ]
 
 /** 本仓刻意闸口（本可静默、我们明确失败）的消息锚点 */
 const GUARD = [
-  '目录 URL 规则未取到任何章节地址',          // online-reading.ts：逐条回退目录页即判定整体失效
-  '无法解码 charset',                         // 声明了非法 charset 时不猜
-  '需要安卓宿主环境',                         // java.webView 等——安卓宿主面对本仓环境不适用
-  '缺目录规则',                               // RuleMissingError
+  '目录 URL 规则未取到任何章节地址', // online-reading.ts：逐条回退目录页即判定整体失效
+  '无法解码 charset', // 声明了非法 charset 时不猜
+  '需要安卓宿主环境', // java.webView 等——安卓宿主面对本仓环境不适用
+  '缺目录规则', // RuleMissingError
   // 用户正则的死线（AllInOne / CSS 属性 / CSS 文本 / ## 替换 / TTS contentType / RegexDeadlineError 本尊共用这一串锚）。
   // 它进 guard 而不是 host-gap：闸本身是刻意的；这一栏** nonzero 就是要人判误伤**——
   // 「大而合法」的页面被 200ms 基础预算误杀时，读数只在这里显形（口径见 ADR-0050）。
@@ -53,13 +53,13 @@ const GUARD = [
 
 /** 站点/脚本侧：页面上没这结构、源脚本自己的匹配取到 null */
 const SITE_SIDE = [
-  'Cannot read properties of null',           // 源脚本 match(...) 取到 null（任何 JS 引擎同炸）
-  'Cannot read property',                     // 同上（不同引擎措辞）
-  'is not defined',                           // 源脚本引用了页面里不存在的变量
-  '正文规则零命中',                           // 选择器在页面上没有落点
-  '正文规则没取到内容',                       // 同上（链上取空）
-  '无法按 JSON 求值',                         // 站点返回的不是 JSON
-  '详情初始化规则未取到上下文',               // init 段在页面上零命中
+  'Cannot read properties of null', // 源脚本 match(...) 取到 null（任何 JS 引擎同炸）
+  'Cannot read property', // 同上（不同引擎措辞）
+  'is not defined', // 源脚本引用了页面里不存在的变量
+  '正文规则零命中', // 选择器在页面上没有落点
+  '正文规则没取到内容', // 同上（链上取空）
+  '无法按 JSON 求值', // 站点返回的不是 JSON
+  '详情初始化规则未取到上下文', // init 段在页面上零命中
   // 探针的搜索面自述（`services/sources/probe.ts` 的 `fail('RuleEvalError', …)`）：换完全部探针关键词
   // 仍然 0 条目行 / 有行但装配不成书——这是站点当次响应没给出可用条目，**不是**引擎读法差异。
   // 放进这一栏而不是静默归 unattributed：下一步动作（查列表规则与站点）由锚点直接指出。
@@ -68,7 +68,13 @@ const SITE_SIDE = [
 ]
 
 const NETWORK = [
-  '网络错误', '请求超时', '请求失败', 'fetch failed', 'Failed to parse URL', 'ETIMEDOUT', 'ECONNREFUSED',
+  '网络错误',
+  '请求超时',
+  '请求失败',
+  'fetch failed',
+  'Failed to parse URL',
+  'ETIMEDOUT',
+  'ECONNREFUSED',
   // js 段超时是**策略闸口**（jsTimeoutMs 上限，同脚本同慢链路同样会超），代价是死循环也走这条文案
   // ——读数时这栏要人看一眼：提速后仍超时才可能是本仓问题。
   '脚本超时',
@@ -118,7 +124,11 @@ export function isEngineKind(err: ClassifiableErr | undefined): boolean {
 /** 对整份审计报告归因（`stage !== 'ok'` 的每条源都进明细，非引擎类也记着以便对账） */
 export function classifyAudits(audits: AuditLike[]): ClassifiedReport {
   const byAttribution: Record<Attribution, number> = {
-    'host-gap': 0, guard: 0, 'site-side': 0, network: 0, unattributed: 0,
+    'host-gap': 0,
+    guard: 0,
+    'site-side': 0,
+    network: 0,
+    unattributed: 0,
   }
   const items: ClassifiedReport['items'] = []
   for (const a of audits) {
@@ -128,8 +138,11 @@ export function classifyAudits(audits: AuditLike[]): ClassifiedReport {
     if (!isEngineKind(a.error)) continue
     const attribution = attributeError(a.error)
     items.push({
-      name: a.name, stage: a.stage, errName: a.error.name ?? 'Unknown',
-      attribution, message: (a.error.message ?? '').slice(0, 160),
+      name: a.name,
+      stage: a.stage,
+      errName: a.error.name ?? 'Unknown',
+      attribution,
+      message: (a.error.message ?? '').slice(0, 160),
     })
     byAttribution[attribution] += 1
   }
@@ -192,5 +205,3 @@ export const CODE_ANCHORS: Record<'host-gap' | 'guard' | 'site-side' | 'network'
 /** 由多处文案拼成、整体不以任何一条字面量出现在源码里的锚点——豁免存活校验，
  *  但**必须逐条写清是哪些片段拼的**，否则这栏就成了放水口。 */
 export const ANCHOR_FREE_TEXT: string[] = []
-
-

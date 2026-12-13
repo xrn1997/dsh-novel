@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isJsonRule } from '../../src/engine/mode.js'
+import { isJsonRule } from '@dsh-novel/engine/mode.js'
 
 describe('isJsonRule', () => {
   it('JSON content / 整条 JSON 形态 → true', () => {

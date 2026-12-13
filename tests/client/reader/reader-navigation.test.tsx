@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { zhTranslate } from '../../../src/client/copy/index.js'
-import { CopyProvider, enTranslate } from '../../../src/client/copy/index.js'
-import { filterNavigationItems, ReaderNavigation } from '../../../src/client/reader/views/ReaderNavigation.js'
-import type { NavigationItem } from '../../../src/shared/wire.js'
+import { zhTranslate } from '../../../packages/client/src/copy/index.js'
+import { CopyProvider, enTranslate } from '../../../packages/client/src/copy/index.js'
+import { filterNavigationItems, ReaderNavigation } from '../../../packages/client/src/reader/views/ReaderNavigation.js'
+import type { NavigationItem } from '@dsh-novel/shared/wire.js'
 import { pick } from '../../support/fixture.js'
 
 /**
@@ -15,12 +15,16 @@ import { pick } from '../../support/fixture.js'
 
 const items: NavigationItem[] = [
   {
-    id: 'g1', label: '卷一 风起', target: null, children: [
+    id: 'g1',
+    label: '卷一 风起',
+    target: null,
+    children: [
       { id: 'c1', label: '第一章', target: { kind: 'chapter', index: 0, anchorId: null }, children: [] },
       {
-        id: 'c2', label: '第二章', target: { kind: 'chapter', index: 1, anchorId: null }, children: [
-          { id: 's1', label: '第二节', target: { kind: 'chapter', index: 1, anchorId: 'a2' }, children: [] },
-        ],
+        id: 'c2',
+        label: '第二章',
+        target: { kind: 'chapter', index: 1, anchorId: null },
+        children: [{ id: 's1', label: '第二节', target: { kind: 'chapter', index: 1, anchorId: 'a2' }, children: [] }],
       },
     ],
   },
@@ -32,7 +36,7 @@ afterEach(cleanup)
 describe('树结构', () => {
   it('嵌套即深度：子层级是嵌在条目里的列表，不靠行内缩进值', () => {
     const { container } = render(<ReaderNavigation items={items} activeId={null} onNavigate={() => {}} />)
-    expect(container.querySelector('.novel-nav .novel-nav')).not.toBeNull()          // 卷二层
+    expect(container.querySelector('.novel-nav .novel-nav')).not.toBeNull() // 卷二层
     expect(container.querySelector('.novel-nav .novel-nav .novel-nav')).not.toBeNull() // 第三层
   })
 
@@ -104,9 +108,10 @@ describe('空标题兜底（书源或本地目录产空串时目录仍可读可�
     { id: 't0', label: '', target: { kind: 'chapter', index: 0, anchorId: null }, children: [] },
     { id: 't1', label: '   ', target: { kind: 'chapter', index: 1, anchorId: null }, children: [] },
     {
-      id: 'g0', label: '  ', target: null, children: [
-        { id: 't2', label: '', target: { kind: 'chapter', index: 2, anchorId: null }, children: [] },
-      ],
+      id: 'g0',
+      label: '  ',
+      target: null,
+      children: [{ id: 't2', label: '', target: { kind: 'chapter', index: 2, anchorId: null }, children: [] }],
     },
   ]
 
@@ -124,10 +129,15 @@ describe('空标题兜底（书源或本地目录产空串时目录仍可读可�
   it('补充文档叶项空标题回退到所属分组标题（不渲染空白按钮）', () => {
     const withSupplement: NavigationItem[] = [
       {
-        id: 'g0', label: '第一卷', target: null, children: [
+        id: 'g0',
+        label: '第一卷',
+        target: null,
+        children: [
           {
-            id: 's0', label: '   ',
-            target: { kind: 'supplement', documentId: 'doc-1', anchorId: 'f1' }, children: [],
+            id: 's0',
+            label: '   ',
+            target: { kind: 'supplement', documentId: 'doc-1', anchorId: 'f1' },
+            children: [],
           },
         ],
       },
@@ -141,8 +151,10 @@ describe('空标题兜底（书源或本地目录产空串时目录仍可读可�
   it('顶层空标题补充文档叶项兜底到「注释」，不渲染空白按钮', () => {
     const topSupplement: NavigationItem[] = [
       {
-        id: 's1', label: '   ',
-        target: { kind: 'supplement', documentId: 'doc-2', anchorId: null }, children: [],
+        id: 's1',
+        label: '   ',
+        target: { kind: 'supplement', documentId: 'doc-2', anchorId: null },
+        children: [],
       },
     ]
     const onNavigate = vi.fn()

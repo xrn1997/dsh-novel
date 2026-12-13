@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RouteTarget, WriteMethod } from '../../../src/shared/wire.js'
-import { BROWSER_TTS_ENGINE_ID, ROUTES } from '../../../src/shared/wire.js'
-import type * as ApiModule from '../../../src/client/app/api.js'
+import type { RouteTarget, WriteMethod } from '@dsh-novel/shared/wire.js'
+import { BROWSER_TTS_ENGINE_ID, ROUTES } from '@dsh-novel/shared/wire.js'
+import type * as ApiModule from '../../../packages/client/src/app/api.js'
 import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from './tts-fakes.js'
 import { fakeCtx, fakeHost, fiberCleanupOf } from '../fake-host.js'
 
@@ -21,7 +21,7 @@ import { fakeCtx, fakeHost, fiberCleanupOf } from '../fake-host.js'
  * `vi.mock` 工厂重新执行，旧闭包里的 `apiGet` / `apiSend` 不再是新模块看见的那两个。
  */
 
-vi.mock('../../../src/client/app/api.js', async (importOriginal) => {
+vi.mock('../../../packages/client/src/app/api.js', async (importOriginal) => {
   const actual = await importOriginal<typeof ApiModule>()
   return { ...actual, apiGet: vi.fn(), apiSend: vi.fn() }
 })
@@ -29,8 +29,8 @@ vi.mock('../../../src/client/app/api.js', async (importOriginal) => {
 /** 一次「页面装载」拿到的半套模块：宿主每次热替换都重建一份，模块级现场随之各有一份。 */
 interface PageModules {
   api: typeof ApiModule
-  client: typeof import('../../../src/client/index.js')
-  player: typeof import('../../../src/client/tts/player.js')
+  client: typeof import('../../../packages/client/src/index.js')
+  player: typeof import('../../../packages/client/src/tts/player.js')
 }
 
 const FIXTURE = {
@@ -64,10 +64,10 @@ function configureApi(api: typeof ApiModule): void {
 /** 按宿主的方式装载一份新模块图：先重置，再装替身，再取插件半的模块。 */
 async function bootPage(): Promise<PageModules> {
   vi.resetModules()
-  const api = await import('../../../src/client/app/api.js')
+  const api = await import('../../../packages/client/src/app/api.js')
   configureApi(api)
-  const client = await import('../../../src/client/index.js')
-  const player = await import('../../../src/client/tts/player.js')
+  const client = await import('../../../packages/client/src/index.js')
+  const player = await import('../../../packages/client/src/tts/player.js')
   return { api, client, player }
 }
 
@@ -93,7 +93,11 @@ function playingAudio(): FakeAudio[] {
 
 function start(page: PageModules): Promise<void> {
   return page.player.startListening({
-    sourceId: 's1', bookKey: 'b1', title: '书一', chapterIndex: 0, paragraphIndex: 0,
+    sourceId: 's1',
+    bookKey: 'b1',
+    title: '书一',
+    chapterIndex: 0,
+    paragraphIndex: 0,
   })
 }
 
@@ -106,7 +110,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   // 收掉当前这份模块图里可能还在放的那一路，别把声音漏到下一个用例
-  const player = await import('../../../src/client/tts/player.js')
+  const player = await import('../../../packages/client/src/tts/player.js')
   player.resetTtsPlayerForTests()
   vi.unstubAllGlobals()
 })
@@ -119,16 +123,18 @@ describe('播放层随插件生命周期收口（客户端热替换 / 停用）'
     await microtasks()
 
     expect(playingAudio(), '前置：起播后确有一路在放').toHaveLength(1)
-    const synthBefore = vi.mocked(page.api.apiSend).mock.calls
-      .filter(([target]) => target.path === ROUTES.ttsSynthesize.path).length
+    const synthBefore = vi
+      .mocked(page.api.apiSend)
+      .mock.calls.filter(([target]) => target.path === ROUTES.ttsSynthesize.path).length
 
     mounted.dispose()
     await microtasks()
 
     expect(playingAudio(), '插件已卸载，耳朵里不许还有声音').toHaveLength(0)
     expect(page.player.ttsPlayer.get().active, '会话随插件卸载收口').toBe(false)
-    const synthAfter = vi.mocked(page.api.apiSend).mock.calls
-      .filter(([target]) => target.path === ROUTES.ttsSynthesize.path).length
+    const synthAfter = vi
+      .mocked(page.api.apiSend)
+      .mock.calls.filter(([target]) => target.path === ROUTES.ttsSynthesize.path).length
     expect(synthAfter, '卸载后不再替幽灵会话继续合成').toBe(synthBefore)
   })
 
@@ -164,7 +170,11 @@ describe('播放层随插件生命周期收口（客户端热替换 / 停用）'
     const pageA = await bootPage()
     const mountedA = mountPage(pageA)
     await pageA.player.startListening({
-      sourceId: 's1', bookKey: 'b1', title: '书一', chapterIndex: 0, paragraphIndex: 0,
+      sourceId: 's1',
+      bookKey: 'b1',
+      title: '书一',
+      chapterIndex: 0,
+      paragraphIndex: 0,
       engineId: BROWSER_TTS_ENGINE_ID,
     })
     await microtasks()
@@ -177,15 +187,21 @@ describe('播放层随插件生命周期收口（客户端热替换 / 停用）'
     expect(speech.speaking, '旧 utterance 不许继续念').toBe(false)
     // 停声与放介质是两步：只把读数写成「不在放」的收口会少撤一次队。撤队次数因此是
     // 「releaseAll 真的跑了」的可观察面（只由 `stopListening` 停声时这里只会有 1 次）。
-    expect(speech.cancelCount - cancelsBeforeDispose, 'dispose 要撤平台队列：停声一次、放介质再一次')
-      .toBeGreaterThanOrEqual(2)
+    expect(
+      speech.cancelCount - cancelsBeforeDispose,
+      'dispose 要撤平台队列：停声一次、放介质再一次',
+    ).toBeGreaterThanOrEqual(2)
 
     // 宿主热替换：重新 import 整份 client bundle，新模块再起播
     const pageB = await bootPage()
     const mountedB = mountPage(pageB)
     expect(speech.speaking, '热替换重启后平台队列是干净的：没有旧模块的幽灵朗读').toBe(false)
     await pageB.player.startListening({
-      sourceId: 's1', bookKey: 'b1', title: '书一', chapterIndex: 0, paragraphIndex: 0,
+      sourceId: 's1',
+      bookKey: 'b1',
+      title: '书一',
+      chapterIndex: 0,
+      paragraphIndex: 0,
       engineId: BROWSER_TTS_ENGINE_ID,
     })
     await microtasks()

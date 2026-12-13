@@ -2,11 +2,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { CopyProvider, enTranslate } from '../../../src/client/copy/index.js'
-import { ImportPane } from '../../../src/client/sources/views/SettingsImportPane.js'
+import { CopyProvider, enTranslate } from '../../../packages/client/src/copy/index.js'
+import { ImportPane } from '../../../packages/client/src/sources/views/SettingsImportPane.js'
 import { makeDeps } from '../fake-deps.js'
-import type { SettingsDeps } from '../../../src/client/app/deps.js'
-import type { JobState } from '../../../src/shared/wire.js'
+import type { SettingsDeps } from '../../../packages/client/src/app/deps.js'
+import type { JobState } from '@dsh-novel/shared/wire.js'
 import { pick } from '../../support/fixture.js'
 
 /**
@@ -33,9 +33,15 @@ function fileInput(container: HTMLElement): HTMLInputElement {
 }
 
 const runningImport: JobState = {
-  id: 'imp1', kind: 'import', phase: 'running', total: 10, done: 4,
+  id: 'imp1',
+  kind: 'import',
+  phase: 'running',
+  total: 10,
+  done: 4,
   counts: { ok: 3, failed: 1, dupSkipped: 1, replaced: 0, review: 0 },
-  issues: [], fileErrors: [], startedAt: 0,
+  issues: [],
+  fileErrors: [],
+  startedAt: 0,
 }
 
 afterEach(cleanup)
@@ -52,12 +58,16 @@ describe('ImportPane 接线（deps seam 驱动）', () => {
 
     await waitFor(() => expect(deps.startImportJob).toHaveBeenCalledTimes(1))
     expect(deps.startImportJob).toHaveBeenCalledWith([{ name: 'a.json', text: '[{"bookSourceName":"A"}]' }])
-    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))   // 提交成功立即拉一轮状态，不等下个 1s
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1)) // 提交成功立即拉一轮状态，不等下个 1s
     expect(deps.pushError).not.toHaveBeenCalled()
   })
 
   it('文件导入失败：pushError 上报「导入提交失败」——不许静默吞掉', async () => {
-    const deps = makeDeps({ startImportJob: vi.fn(async () => { throw new Error('boom') }) })
+    const deps = makeDeps({
+      startImportJob: vi.fn(async () => {
+        throw new Error('boom')
+      }),
+    })
     const { container } = render(pane(deps))
     const file = new File(['x'], 'a.json')
     fireEvent.change(fileInput(container), { target: { files: [file] } })
@@ -72,21 +82,27 @@ describe('ImportPane 接线（deps seam 驱动）', () => {
     const refresh = vi.fn()
     render(pane(deps, { refresh }))
     const textarea = screen.getByPlaceholderText('粘贴 legado 书源 JSON（对象或数组）')
-    fireEvent.change(textarea, { target: { value: '[{"bookSourceName":"A","bookSourceUrl":"https://a.com","ruleContent":"x"}]' } })
+    fireEvent.change(textarea, {
+      target: { value: '[{"bookSourceName":"A","bookSourceUrl":"https://a.com","ruleContent":"x"}]' },
+    })
 
     // 预检带防抖——等校验条出现、校验通过后按钮才放行
     const btn = await screen.findByText('导入粘贴内容', {}, { timeout: 2000 })
     await waitFor(() => expect(btn.getAttribute('disabled')).toBeNull())
     fireEvent.click(btn)
     await waitFor(() => expect(deps.startImportJob).toHaveBeenCalledTimes(1))
-    expect(deps.startImportJob).toHaveBeenCalledWith([{ name: '粘贴内容', text: '[{"bookSourceName":"A","bookSourceUrl":"https://a.com","ruleContent":"x"}]' }])
+    expect(deps.startImportJob).toHaveBeenCalledWith([
+      { name: '粘贴内容', text: '[{"bookSourceName":"A","bookSourceUrl":"https://a.com","ruleContent":"x"}]' },
+    ])
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
   it('粘贴内容解析失败：错误条呈现且导入按钮保持禁用（坏输入不放行）', async () => {
     const deps = makeDeps()
     render(pane(deps))
-    fireEvent.change(screen.getByPlaceholderText('粘贴 legado 书源 JSON（对象或数组）'), { target: { value: '{bad json' } })
+    fireEvent.change(screen.getByPlaceholderText('粘贴 legado 书源 JSON（对象或数组）'), {
+      target: { value: '{bad json' },
+    })
     await screen.findByText(/JSON 解析失败或空数组/, {}, { timeout: 2000 })
     expect(screen.getByText('导入粘贴内容').getAttribute('disabled')).not.toBeNull()
     expect(deps.startImportJob).not.toHaveBeenCalled()
@@ -101,13 +117,17 @@ describe('ImportPane 接线（deps seam 驱动）', () => {
     })
     await screen.findByText(
       '1 条，其中 1 条缺字段（仍可导入，缺的会逐条报）：「坏源」缺 bookSourceUrl/ruleContent',
-      {}, { timeout: 2000 })
+      {},
+      { timeout: 2000 },
+    )
   })
 
   it('预检坏条目超过 3 条：省略尾报「还有」的条数，不把总数当追加数', async () => {
     render(pane(makeDeps()))
     fireEvent.change(screen.getByPlaceholderText('粘贴 legado 书源 JSON（对象或数组）'), {
-      target: { value: '[{"bookSourceName":"A"},{"bookSourceName":"B"},{"bookSourceName":"C"},{"bookSourceName":"D"}]' },
+      target: {
+        value: '[{"bookSourceName":"A"},{"bookSourceName":"B"},{"bookSourceName":"C"},{"bookSourceName":"D"}]',
+      },
     })
     await screen.findByText(/等 1 条/, {}, { timeout: 2000 })
   })
@@ -122,8 +142,14 @@ describe('ImportPane 接线（deps seam 驱动）', () => {
     const deps = makeDeps()
     const onSubmitted = vi.fn()
     const { container } = render(
-      <ImportPane job={null} refresh={() => {}} unverifiedCount={0} onVerifyUnverified={() => {}}
-        onSubmitted={onSubmitted} deps={deps} />
+      <ImportPane
+        job={null}
+        refresh={() => {}}
+        unverifiedCount={0}
+        onVerifyUnverified={() => {}}
+        onSubmitted={onSubmitted}
+        deps={deps}
+      />,
     )
     const file = new File(['[{"bookSourceName":"A"}]'], 'a.json', { type: 'application/json' })
     fireEvent.change(fileInput(container), { target: { files: [file] } })
@@ -131,11 +157,21 @@ describe('ImportPane 接线（deps seam 驱动）', () => {
   })
 
   it('onSubmitted 失败半场不触发：提交失败留在弹层内（pushError 上报，不许关窗装成功）', async () => {
-    const deps = makeDeps({ startImportJob: vi.fn(async () => { throw new Error('boom') }) })
+    const deps = makeDeps({
+      startImportJob: vi.fn(async () => {
+        throw new Error('boom')
+      }),
+    })
     const onSubmitted = vi.fn()
     const { container } = render(
-      <ImportPane job={null} refresh={() => {}} unverifiedCount={0} onVerifyUnverified={() => {}}
-        onSubmitted={onSubmitted} deps={deps} />
+      <ImportPane
+        job={null}
+        refresh={() => {}}
+        unverifiedCount={0}
+        onVerifyUnverified={() => {}}
+        onSubmitted={onSubmitted}
+        deps={deps}
+      />,
     )
     const file = new File(['x'], 'a.json')
     fireEvent.change(fileInput(container), { target: { files: [file] } })
@@ -146,7 +182,11 @@ describe('ImportPane 接线（deps seam 驱动）', () => {
   it('完成回执的「查看明细」：issue 与坏文件逐条点名（jobIssueLabel 的渲染接线）', () => {
     // 明细区的渲染接线只在这一条在场（本文件其余用例都给 `issues: []`，够不到这一段）。
     const done: JobState = {
-      id: 'imp2', kind: 'import', phase: 'done', total: 2, done: 2,
+      id: 'imp2',
+      kind: 'import',
+      phase: 'done',
+      total: 2,
+      done: 2,
       counts: { ok: 1, failed: 1, dupSkipped: 0, replaced: 0, review: 0 },
       issues: [{ kind: 'failed', name: '源甲', detail: '缺少 ruleSearch' }],
       fileErrors: [{ file: 'bad.json', error: '不是 JSON' }],
@@ -177,13 +217,17 @@ describe('英文渲染：导入区', () => {
     })
     await screen.findByText(
       '1 entry, 1 with missing fields (still importable; missing fields are reported one by one): “Bad” is missing bookSourceUrl/ruleContent',
-      {}, { timeout: 2000 })
+      {},
+      { timeout: 2000 },
+    )
   })
 
   it('预检坏条目超过 3 条：英文省略尾只说「还有」的条数', async () => {
     render(<CopyProvider value={enTranslate}>{pane(makeDeps())}</CopyProvider>)
     fireEvent.change(screen.getByPlaceholderText('Paste legado source JSON (object or array)'), {
-      target: { value: '[{"bookSourceName":"A"},{"bookSourceName":"B"},{"bookSourceName":"C"},{"bookSourceName":"D"}]' },
+      target: {
+        value: '[{"bookSourceName":"A"},{"bookSourceName":"B"},{"bookSourceName":"C"},{"bookSourceName":"D"}]',
+      },
     })
     await screen.findByText(/and 1 more entry/, {}, { timeout: 2000 })
   })

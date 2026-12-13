@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { load } from 'cheerio'
 import type { Cheerio } from 'cheerio'
 import type { AnyNode } from 'domhandler'
-import { evalXPath } from '../../src/engine/xpath.js'
-import { loadHtml } from '../../src/engine/dom.js'
-import { UnsupportedRuleError } from '../../src/engine/errors.js'
-import type { EngineValue } from '../../src/engine/types.js'
+import { evalXPath } from '@dsh-novel/engine/xpath.js'
+import { loadHtml } from '@dsh-novel/engine/dom.js'
+import { UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
+import type { EngineValue } from '@dsh-novel/engine/types.js'
 import { elementOf, itemsOf, nodesOf } from './value.js'
 
 // 样本取 XPath 规则的代表性形态；fixture 规整化以钉死语义
@@ -40,7 +40,8 @@ const html = `<html><body>
 const $ = load(html)
 const root = () => $.root().children().first()
 const L = { segmentIndex: 0, segmentRaw: '//x' }
-const evalX = (path: string, cur?: Cheerio<AnyNode>) => evalXPath({ kind: 'xpath', path }, $, cur ?? root(), L, 'search')
+const evalX = (path: string, cur?: Cheerio<AnyNode>) =>
+  evalXPath({ kind: 'xpath', path }, $, cur ?? root(), L, 'search')
 
 const texts = (v: EngineValue): string[] => (v.kind === 'list' ? v.items : v.kind === 'value' ? [v.text] : [])
 
@@ -120,12 +121,18 @@ describe('XPath 子集：路径与末段（真实样本）', () => {
 
 describe('XPath 子集：轴与函数（真实样本低频形态）', () => {
   it(' following-sibling 轴', () => {
-    expect(texts(evalX('//dd[contains(@class,"info") and contains(text(),"朋")][1]/following-sibling::dd[1]/text()'))).toEqual(['朋乙'])
+    expect(
+      texts(evalX('//dd[contains(@class,"info") and contains(text(),"朋")][1]/following-sibling::dd[1]/text()')),
+    ).toEqual(['朋乙'])
   })
   it(' preceding-sibling 轴（逆向轴：位置按逆文档序编号——[1]=最近前序）', () => {
     // 真 XPath：//dd[..#3]/preceding-sibling::dd[1] = 最近的前序兄弟「朋乙」；[last()] = 最远的「朋甲」
-    expect(texts(evalX('//dd[contains(@class,"info") and contains(text(),"朋")][3]/preceding-sibling::dd[1]/text()'))).toEqual(['朋乙'])
-    expect(texts(evalX('//dd[contains(@class,"info") and contains(text(),"朋")][3]/preceding-sibling::dd[last()]/text()'))).toEqual(['朋甲'])
+    expect(
+      texts(evalX('//dd[contains(@class,"info") and contains(text(),"朋")][3]/preceding-sibling::dd[1]/text()')),
+    ).toEqual(['朋乙'])
+    expect(
+      texts(evalX('//dd[contains(@class,"info") and contains(text(),"朋")][3]/preceding-sibling::dd[last()]/text()')),
+    ).toEqual(['朋甲'])
   })
   it(' starts-with / not / position()=last()', () => {
     expect(texts(evalX('//a[starts-with(@href, "/book/2")]/@href'))).toEqual(['/book/2/'])
@@ -143,13 +150,13 @@ describe('XPath 子集：轴与函数（真实样本低频形态）', () => {
 
 describe('XPath：与引擎链协作', () => {
   it(' xpath 段产出 nodes 可被后续 css/取值段消费（混链形态）', async () => {
-    const { evaluate } = await import('../../src/engine/index.js')
+    const { evaluate } = await import('@dsh-novel/engine/index.js')
     const v = await evaluate('//ul[contains(@class,"vodlist")]@css:li>a@text', { html: $.html() }, 'toc')
     expect(v.kind === 'list' || v.kind === 'value').toBe(true)
     expect(v.kind === 'value' ? v.text : itemsOf(v).join(',')).toContain('影一')
   })
   it(' ## 替换尾与 XPath 组合（真实样本：作者：xx##作者：）', async () => {
-    const { evaluate } = await import('../../src/engine/index.js')
+    const { evaluate } = await import('@dsh-novel/engine/index.js')
     const v = await evaluate('//span[contains(@class,"author")]/text()##作者：', { html: $.html() }, 'search')
     expect(v.kind === 'list' || v.kind === 'value').toBe(true)
     expect(v.kind === 'value' ? v.text : itemsOf(v).join('')).toContain('唐家三少')
@@ -168,7 +175,11 @@ describe('XPath 父步 `..`（连续父步、攀过文档根、父步上挂谓�
   it(' 两级父步后接正向兄弟轴再接子步 → 该 li 之后的兄弟 li 的 a（节点集，目录面形态）', () => {
     const v = evalX('//a[@id="pgcur"]/../following-sibling::li/a')
     expect(v.kind).toBe('nodes')
-    expect(nodesOf(v).toArray().map((n) => elementOf(n).attribs['href'])).toEqual(['/v/8', '/v/9'])
+    expect(
+      nodesOf(v)
+        .toArray()
+        .map((n) => elementOf(n).attribs['href']),
+    ).toEqual(['/v/8', '/v/9'])
   })
   it(' 单父步取父元素；父步后接属性末段 = 提取父的属性', () => {
     expect(nodesOf(evalX('//a[@id="pgnext"]/..')).attr('class')).toBe('cell')
@@ -190,8 +201,25 @@ describe('XPath：宁炸不猜的边界', () => {
     expect(() => evalX('//a[1]/ancestor::div/@id')).toThrow(UnsupportedRuleError)
   })
   it(' 属性步在末段 = 提取（文档序全量）', () => {
-    const v = evalX('//a/@href')   // 文档序：sitebox(3) → vodlist(2) → allchapter(3) → bookbox(1) → next/阅读(2) → reader/pages(3)
-    expect(texts(v)).toEqual(['/book/1/', '/book/2/', '/book/3/', '/v/1', '/v/2', '/c/1.html', '/c/2.html', '/c/3.html', '/b/9', '/toc/2.html', '/read/9.html', '/p/2', '/v/7', '/p/1', '/v/8', '/v/9'])
+    const v = evalX('//a/@href') // 文档序：sitebox(3) → vodlist(2) → allchapter(3) → bookbox(1) → next/阅读(2) → reader/pages(3)
+    expect(texts(v)).toEqual([
+      '/book/1/',
+      '/book/2/',
+      '/book/3/',
+      '/v/1',
+      '/v/2',
+      '/c/1.html',
+      '/c/2.html',
+      '/c/3.html',
+      '/b/9',
+      '/toc/2.html',
+      '/read/9.html',
+      '/p/2',
+      '/v/7',
+      '/p/1',
+      '/v/8',
+      '/v/9',
+    ])
   })
   it(' 空路径/畸形 → UnsupportedRuleError', () => {
     expect(() => evalX('//')).toThrow(UnsupportedRuleError)
@@ -219,8 +247,9 @@ function evalPage(path: string): EngineValue {
 }
 
 // 飘天文学搜索面的真实行片段形态：div.hot_sale 是被选中的条目，字段规则却从 `/a/…` 起
-const HOT_SALE = '<div class="hot_sale"><a href="/ptwx/1/"><img src="x"/>'
-  + '<p class="title">重生幼龙</p><p class="author">作 者 ：某</p><p class="review">简介文本</p></a></div>'
+const HOT_SALE =
+  '<div class="hot_sale"><a href="/ptwx/1/"><img src="x"/>' +
+  '<p class="title">重生幼龙</p><p class="author">作 者 ：某</p><p class="review">简介文本</p></a></div>'
 
 describe('XPath 单 `/`：片段上下文按「当前内容节点即根节点」求值', () => {
   it(' /a/… 起点是片段根的子步（飘天文学 ruleSearch 五条字段规则全命中）', () => {
@@ -258,7 +287,7 @@ describe('XPath 单 `/`：片段上下文按「当前内容节点即根节点」
     expect(texts(evalFragment('/title/text()', '<head><title>T</title></head>'))).toEqual(['T'])
   })
   it(' 引擎链首段接线：evaluator 把内容原文交给起点裁决，链路中段的单 / 仍从当前节点走子步', async () => {
-    const { evaluate } = await import('../../src/engine/index.js')
+    const { evaluate } = await import('@dsh-novel/engine/index.js')
     const ctx = { html: HOT_SALE, baseUrl: 'https://x.test', source: 'https://x.test', vars: {} }
     const hit = await evaluate('/a/p[1]/text()', ctx, 'search', 'value')
     expect(hit.kind === 'value' ? hit.text : '').toBe('重生幼龙')
@@ -286,7 +315,7 @@ describe('XPath 单 `/`：片段上下文按「当前内容节点即根节点」
 })
 
 describe('相对路径存在性谓词（li[.//a] 一类，`ruleChapterList` 形态）', () => {
-  const vols = '//ul[@class=\'vols\']'
+  const vols = "//ul[@class='vols']"
   it('.//a 命中「后代里有 a」的 li（直系谓词 [a] 命不中，差的就是这一层）', () => {
     const v = evalX(`${vols}/li[.//a]`)
     expect(v.kind).toBe('nodes')
@@ -332,12 +361,29 @@ describe('XPath 位置谓词：last()±N 算术操作数', () => {
     expect(texts(evalArith('//div[@id="nr_body"]/p[position() < last()-1]/text()'))).toEqual(['段一', '段二', '段三'])
   })
   it(' p[position() >= 2 and position() < last()] —— 数字左界 + last() 右界（and 组合）', () => {
-    expect(texts(evalArith('//div[@id="chapterlist"]/p[position() >= 2 and position() < last()]/text()'))).toEqual(['章二', '章三'])
+    expect(texts(evalArith('//div[@id="chapterlist"]/p[position() >= 2 and position() < last()]/text()'))).toEqual([
+      '章二',
+      '章三',
+    ])
   })
   it(' 比较的左操作数同样可算术：last()-1 >= position()；偏移含 +N；比较符含 !=', () => {
-    expect(texts(evalArith('//div[@id="chapterlist"]/p[last()-1 >= position()]/text()'))).toEqual(['章一', '章二', '章三'])
-    expect(texts(evalArith('//div[@id="chapterlist"]/p[position() != last()]/text()'))).toEqual(['章一', '章二', '章三'])
-    expect(texts(evalArith('//div[@id="nr_body"]/p[position() < last()+1]/text()'))).toEqual(['段一', '段二', '段三', '段四', '段五'])
+    expect(texts(evalArith('//div[@id="chapterlist"]/p[last()-1 >= position()]/text()'))).toEqual([
+      '章一',
+      '章二',
+      '章三',
+    ])
+    expect(texts(evalArith('//div[@id="chapterlist"]/p[position() != last()]/text()'))).toEqual([
+      '章一',
+      '章二',
+      '章三',
+    ])
+    expect(texts(evalArith('//div[@id="nr_body"]/p[position() < last()+1]/text()'))).toEqual([
+      '段一',
+      '段二',
+      '段三',
+      '段四',
+      '段五',
+    ])
     // 与 not() 组合时沿用同一个谓词求值（组内位置/大小不变）
     expect(texts(evalArith('//div[@id="chapterlist"]/p[not(position() < last()-1)]/text()'))).toEqual(['章三', '章四'])
   })
@@ -381,19 +427,28 @@ describe('XPath 位置谓词：last()±N 算术操作数', () => {
     expect(texts(evalArith('//div[@id="lit"]/p[text()="position()"]/text()'))).toEqual(['position()'])
   })
   it(' 端到端：真源正文原串 //div[@id="nr_body"]/p[position() < last()-1]/text()', async () => {
-    const { evaluate } = await import('../../src/engine/index.js')
-    const v = await evaluate('//div[@id="nr_body"]/p[position() < last()-1]/text()', { html: ARITH_HTML }, 'content', 'value')
+    const { evaluate } = await import('@dsh-novel/engine/index.js')
+    const v = await evaluate(
+      '//div[@id="nr_body"]/p[position() < last()-1]/text()',
+      { html: ARITH_HTML },
+      'content',
+      'value',
+    )
     expect(v.kind === 'list' ? v.items : v.kind === 'value' ? [v.text] : []).toEqual(['段一', '段二', '段三'])
   })
   it(' 端到端：真源目录原串 //div[@id="chapterlist"]/p[position() >= 2 and position() < last()]', async () => {
-    const { evaluate } = await import('../../src/engine/index.js')
-    const v = await evaluate('//div[@id="chapterlist"]/p[position() >= 2 and position() < last()]', { html: ARITH_HTML }, 'toc')
+    const { evaluate } = await import('@dsh-novel/engine/index.js')
+    const v = await evaluate(
+      '//div[@id="chapterlist"]/p[position() >= 2 and position() < last()]',
+      { html: ARITH_HTML },
+      'toc',
+    )
     expect(nodesOf(v).length).toBe(2)
     expect(nodesOf(v).text()).toContain('章二')
     expect(nodesOf(v).text()).toContain('章三')
   })
   it(' 端到端：真源正文原串 //td[@id="text"]/p[position() < last()-1]', async () => {
-    const { evaluate } = await import('../../src/engine/index.js')
+    const { evaluate } = await import('@dsh-novel/engine/index.js')
     const v = await evaluate('//td[@id="text"]/p[position() < last()-1]', { html: ARITH_HTML }, 'content')
     expect(nodesOf(v).length).toBe(2)
     expect(nodesOf(v).text()).toContain('甲段')

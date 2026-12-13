@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { defaultChineseConverter } from '../../src/engine/chinese-convert.js'
-import { evalJs } from '../../src/engine/js-sandbox.js'
+import { defaultChineseConverter } from '@dsh-novel/engine/chinese-convert.js'
+import { evalJs } from '@dsh-novel/engine/js-sandbox.js'
 
 const L = { segmentIndex: 0, segmentRaw: '@js:test' }
 

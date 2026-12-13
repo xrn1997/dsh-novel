@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import {
-  clipboardEditBetween,
-  clipboardSpanToDetect,
-} from '../../../src/client/moyu/input.js'
+import { clipboardEditBetween, clipboardSpanToDetect } from '../../../packages/client/src/moyu/input.js'
 
 type Occurrence = InputState['occurrences'][number]
 

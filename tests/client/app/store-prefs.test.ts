@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { DEFAULT_PREFS, prefsStore, setPref } from '../../../src/client/app/store.js'
+import { DEFAULT_PREFS, prefsStore, setPref } from '../../../packages/client/src/app/store.js'
 
 /**
  * 摸鱼偏好（用户选择的三格）：普通阅读方式的往返记忆 `lastNormalMode`、对话流形态 `moyuStyle`、

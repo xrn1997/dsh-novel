@@ -15,16 +15,16 @@ import {
   restoreMoyuWorkspaceBinding,
   watchMoyuHostServices,
   watchMoyuLaunchFaces,
-} from '../../../src/client/moyu/host.js'
+} from '../../../packages/client/src/moyu/host.js'
 import {
   bindMoyuDraft,
   moyuDraftStore,
   resetMoyuDraftForTests,
   setMoyuDraftText,
   watchMoyuDraftLifecycle,
-} from '../../../src/client/moyu/draft.js'
-import { zhTranslate } from '../../../src/client/copy/index.js'
-import { ls } from '../../../src/client/app/util.js'
+} from '../../../packages/client/src/moyu/draft.js'
+import { zhTranslate } from '../../../packages/client/src/copy/index.js'
+import { ls } from '../../../packages/client/src/app/util.js'
 import { makeFakeMoyuHost } from './fake-moyu-host.js'
 
 describe('摸鱼宿主服务窄口', () => {
@@ -118,11 +118,10 @@ describe('摸鱼宿主服务窄口', () => {
 
   it('工作区行缺合法 id 时只剪该行，不把 undefined 字符串当成目标', () => {
     const host = makeFakeMoyuHost()
-    host.workspaces.setSnapshotShape({ phase: 'ready', items: [
-      { title: '坏行' },
-      { workspaceId: {}, title: '坏 id' },
-      { workspaceId: 'w-1', title: '好行' },
-    ] })
+    host.workspaces.setSnapshotShape({
+      phase: 'ready',
+      items: [{ title: '坏行' }, { workspaceId: {}, title: '坏 id' }, { workspaceId: 'w-1', title: '好行' }],
+    })
     refreshMoyuWorkspaces(host.port)
     expect(moyuWorkspaceStore.get().options).toEqual([{ workspaceId: 'w-1', title: '好行' }])
   })
@@ -175,7 +174,9 @@ describe('摸鱼宿主服务窄口', () => {
   it('读服务抛错与缺席分开：留一次带服务名的 console.error，仍只降级这一格', () => {
     const workspacesFace = { list: { getSnapshot: () => ({ phase: 'ready', items: [] }) } }
     const seen: string[] = []
-    const error = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { seen.push(args.map(String).join(' ')) })
+    const error = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      seen.push(args.map(String).join(' '))
+    })
     try {
       const ctx = {
         get: (name: string): unknown => {
@@ -199,7 +200,11 @@ describe('摸鱼宿主服务窄口', () => {
 
   it('浏览更多插件：宿主导航面抛错返回 false，不把异常冒到 React 事件', () => {
     const host = makeFakeMoyuHost()
-    host.port.pluginNavigation = { openList: () => { throw new Error('navigation failed') } }
+    host.port.pluginNavigation = {
+      openList: () => {
+        throw new Error('navigation failed')
+      },
+    }
     expect(openPluginList(host.port)).toBe(false)
   })
 

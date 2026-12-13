@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { zhTranslate } from '../../../src/client/copy/index.js'
-import { chapterProgressOf } from '../../../src/client/tts/listen-readout.js'
-import type { ListenReadoutState } from '../../../src/client/tts/listen-readout.js'
+import { zhTranslate } from '../../../packages/client/src/copy/index.js'
+import { chapterProgressOf } from '../../../packages/client/src/tts/listen-readout.js'
+import type { ListenReadoutState } from '../../../packages/client/src/tts/listen-readout.js'
 
 /**
  * 章内进度的字数加权：唯一那根章内进度条不变（ADR-0075），只把 `pct` 的算法从
@@ -33,7 +33,7 @@ describe('chapterProgressOf：按字数加权平滑', () => {
       zhTranslate,
     )
     expect(got.ratio).toBe(0.5)
-    expect(got.pct).toBeCloseTo(0.5)       // (40 + 20 × 0.5) / 100
+    expect(got.pct).toBeCloseTo(0.5) // (40 + 20 × 0.5) / 100
     // 段粒度滑杆的 value 仍是旧的段号 + 比例（同一条 value 的两种控件形态）
     expect(got.value).toBe(3.5)
   })

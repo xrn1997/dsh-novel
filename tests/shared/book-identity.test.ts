@@ -3,7 +3,7 @@ import {
   BOOK_IDENTITY_SCHEMA_VERSION,
   isPlaceholderAuthor,
   normalizeBookIdentityParts,
-} from '../../src/shared/book-identity.js'
+} from '@dsh-novel/shared/book-identity.js'
 
 /**
  * 书身份归一化（共享叶子，零 Node 依赖）：只调 `shared/relevance.ts` 的 `normalizeRelevance`，

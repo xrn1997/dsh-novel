@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { evaluate } from '../../src/engine/index.js'
+import { evaluate } from '@dsh-novel/engine/index.js'
 
 /**
  * **js 段代码文本里的 `{{…}}` 要先被替换，再交给脚本执行**。
@@ -24,14 +24,22 @@ describe('js 段代码里的 {{…}} 先插值再执行', () => {
   })
 
   it('插值段取不到 → 整段 Miss：绝不把字面花括号交给网络', async () => {
-    const v = await evaluate('@js:"https://x.com/l/{{$.nope}}.txt"',
-      { html: '', json: { a: 1 }, baseUrl: 'https://x.com' }, 'detail', 'value')
+    const v = await evaluate(
+      '@js:"https://x.com/l/{{$.nope}}.txt"',
+      { html: '', json: { a: 1 }, baseUrl: 'https://x.com' },
+      'detail',
+      'value',
+    )
     expect(v.kind).toBe('miss')
   })
 
   it('js 表达式形态的插值段同样先算（{{book.name}}）', async () => {
-    const v = await evaluate('@js:"k={{book.name}}"',
-      { html: '', json: {}, book: { name: '书甲' }, baseUrl: 'https://x.com' }, 'detail', 'value')
+    const v = await evaluate(
+      '@js:"k={{book.name}}"',
+      { html: '', json: {}, book: { name: '书甲' }, baseUrl: 'https://x.com' },
+      'detail',
+      'value',
+    )
     expect(v).toEqual({ kind: 'value', text: 'k=书甲' })
   })
 
@@ -46,8 +54,12 @@ describe('js 段代码里的 JS 模板字面量不被当插值点（回归钉）
     // `ruleToc.chapterList` 里的形态：JSON.parse(result).list.map($=>{ … `${$.bookid}` … })
     // ——`$` 是回调参数。若把 `{$…}` 当内嵌 JSONPath，这段会整段 Miss，目录 0 章。
     const code = '[{x:7}].map(function($){ return "u=" + `${$.x}!` })[0]'
-    const v = await evaluate('@js:' + code,
-      { html: '', json: { x: '不该被读到' }, baseUrl: 'https://x.com' }, 'toc', 'value')
+    const v = await evaluate(
+      '@js:' + code,
+      { html: '', json: { x: '不该被读到' }, baseUrl: 'https://x.com' },
+      'toc',
+      'value',
+    )
     expect(v).toEqual({ kind: 'value', text: 'u=7!' })
   })
 

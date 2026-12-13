@@ -1,14 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ttsAudioUrl } from '../../../src/shared/wire.js'
-import { AudioGraphOutput, AudioGraphPlayer, replacePendingTail } from '../../../src/client/tts/audio-graph.js'
-import { AUDIO_DECODE_TIMEOUT_MS, AUDIO_LOAD_TIMEOUT_MS } from '../../../src/client/tts/audio-graph.js'
+import { ttsAudioUrl } from '@dsh-novel/shared/wire.js'
+import { AudioGraphOutput, AudioGraphPlayer, replacePendingTail } from '../../../packages/client/src/tts/audio-graph.js'
+import { AUDIO_DECODE_TIMEOUT_MS, AUDIO_LOAD_TIMEOUT_MS } from '../../../packages/client/src/tts/audio-graph.js'
 import type {
-  AudioBufferLike, AudioContextLike, AudioGraphDeps, AudioGraphHandlers, GraphAudioElement, FragmentSchedule,
-} from '../../../src/client/tts/audio-graph.js'
-import type {
-  FragmentPlaybackHandlers, FragmentSynthesizer,
-} from '../../../src/client/tts/output-contract.js'
-import type { SynthesisReceipt, TtsPlanFragment } from '../../../src/shared/wire.js'
+  AudioBufferLike,
+  AudioContextLike,
+  AudioGraphDeps,
+  AudioGraphHandlers,
+  GraphAudioElement,
+  FragmentSchedule,
+} from '../../../packages/client/src/tts/audio-graph.js'
+import type { FragmentPlaybackHandlers, FragmentSynthesizer } from '../../../packages/client/src/tts/output-contract.js'
+import type { SynthesisReceipt, TtsPlanFragment } from '@dsh-novel/shared/wire.js'
 
 /**
  * WebAudio 音频图：片间精确排期、单段解码失败原地降级 `<audio>`、内存暂停续播与代际防叠音。
@@ -22,7 +25,9 @@ class FakeParam {
 class FakeGain {
   readonly gain = new FakeParam()
   readonly connected: FakeGain[] = []
-  connect(dest: FakeGain): void { this.connected.push(dest) }
+  connect(dest: FakeGain): void {
+    this.connected.push(dest)
+  }
 }
 
 class FakeSource {
@@ -31,9 +36,15 @@ class FakeSource {
   onended: (() => void) | null = null
   readonly starts: Array<{ when: number | undefined; offset: number | undefined }> = []
   stopped = false
-  connect(): void { /* 目标不影响本用例判据 */ }
-  start(when?: number, offset?: number): void { this.starts.push({ when, offset }) }
-  stop(): void { this.stopped = true }
+  connect(): void {
+    /* 目标不影响本用例判据 */
+  }
+  start(when?: number, offset?: number): void {
+    this.starts.push({ when, offset })
+  }
+  stop(): void {
+    this.stopped = true
+  }
 }
 
 class FakeAudioElement implements GraphAudioElement {
@@ -46,10 +57,19 @@ class FakeAudioElement implements GraphAudioElement {
   onended: (() => void) | null = null
   onerror: (() => void) | null = null
   readonly played: string[] = []
-  play(): void { this.paused = false; this.played.push(this.src) }
-  pause(): void { this.paused = true }
-  removeAttribute(): void { this.src = '' }
-  load(): void { /* 无需真实加载 */ }
+  play(): void {
+    this.paused = false
+    this.played.push(this.src)
+  }
+  pause(): void {
+    this.paused = true
+  }
+  removeAttribute(): void {
+    this.src = ''
+  }
+  load(): void {
+    /* 无需真实加载 */
+  }
 }
 
 class FakeContext implements AudioContextLike {
@@ -86,7 +106,9 @@ class FakeContext implements AudioContextLike {
     return { duration: this.durationOf(key) }
   }
 
-  async close(): Promise<void> { this.state = 'closed' }
+  async close(): Promise<void> {
+    this.state = 'closed'
+  }
 }
 
 class FakeClock {
@@ -96,15 +118,15 @@ class FakeClock {
   after = (ms: number, cb: () => void): (() => void) => {
     const entry = { at: this.now + ms, cb, cancelled: false }
     this.timers.push(entry)
-    return () => { entry.cancelled = true }
+    return () => {
+      entry.cancelled = true
+    }
   }
 
   advance(ms: number): void {
     this.now += ms
     for (;;) {
-      const due = this.timers
-        .filter((timer) => !timer.cancelled && timer.at <= this.now)
-        .sort((a, b) => a.at - b.at)[0]
+      const due = this.timers.filter((timer) => !timer.cancelled && timer.at <= this.now).sort((a, b) => a.at - b.at)[0]
       if (due === undefined) break
       this.timers = this.timers.filter((timer) => timer !== due)
       due.cb()
@@ -133,21 +155,32 @@ function graphOf(clock: FakeClock): {
   const elements: FakeAudioElement[] = []
   const events: string[] = []
   const handlers: AudioGraphHandlers = {
-    onFragmentActive: (fragmentIndex, paragraphIndex) => { events.push(`active:${fragmentIndex}:${paragraphIndex}`) },
-    onProgress: (position, duration) => { events.push(`progress:${position}:${duration}`) },
-    onEnded: () => { events.push('ended') },
-    onError: (fragmentIndex) => { events.push(`error:${fragmentIndex}`) },
-  }
-  const graph = new AudioGraphOutput({
-    context: () => context,
-    loadAudio: async (key) => new TextEncoder().encode(key).buffer,
-    createAudioElement: () => {
-      const element = new FakeAudioElement()
-      elements.push(element)
-      return element
+    onFragmentActive: (fragmentIndex, paragraphIndex) => {
+      events.push(`active:${fragmentIndex}:${paragraphIndex}`)
     },
-    after: clock.after,
-  }, handlers)
+    onProgress: (position, duration) => {
+      events.push(`progress:${position}:${duration}`)
+    },
+    onEnded: () => {
+      events.push('ended')
+    },
+    onError: (fragmentIndex) => {
+      events.push(`error:${fragmentIndex}`)
+    },
+  }
+  const graph = new AudioGraphOutput(
+    {
+      context: () => context,
+      loadAudio: async (key) => new TextEncoder().encode(key).buffer,
+      createAudioElement: () => {
+        const element = new FakeAudioElement()
+        elements.push(element)
+        return element
+      },
+      after: clock.after,
+    },
+    handlers,
+  )
   return { graph, context, elements, events }
 }
 
@@ -157,13 +190,19 @@ describe('AudioGraphOutput：无缝排期', () => {
     const { graph, context } = graphOf(clock)
     context.durationOf = () => 2
     await graph.scheduleFragment(schedule({ key: 'k1', fragmentIndex: 0, paragraphIndex: 0, pauseAfterMs: 100 }))
-    await graph.scheduleFragment(schedule({
-      key: 'k2', fragmentIndex: 1, paragraphIndex: 1, pauseBeforeMs: 200, pauseAfterMs: 0,
-    }))
+    await graph.scheduleFragment(
+      schedule({
+        key: 'k2',
+        fragmentIndex: 1,
+        paragraphIndex: 1,
+        pauseBeforeMs: 200,
+        pauseAfterMs: 0,
+      }),
+    )
     const first = context.sources[0]
     const second = context.sources[1]
     expect(first?.starts[0]).toEqual({ when: 10, offset: 0 })
-    expect(second?.starts[0]?.when).toBeCloseTo(12.3)   // 10 + 2 + (0.1 + 0.2)
+    expect(second?.starts[0]?.when).toBeCloseTo(12.3) // 10 + 2 + (0.1 + 0.2)
     expect(second?.starts[0]?.offset).toBe(0)
   })
 
@@ -245,26 +284,37 @@ describe('AudioGraphOutput：悬挂请求与超时', () => {
       const context = new FakeContext()
       const events: string[] = []
       let signal: AbortSignal | undefined
-      const graph = new AudioGraphOutput({
-        context: () => context,
-        loadAudio: (key, s) => {
-          if (key === 'hang') {
-            signal = s
-            // 永不落地：模拟无超时、也不理会 abort 的黑洞请求
-            return new Promise<ArrayBuffer>(() => { /* noop */ })
-          }
-          return Promise.resolve(new TextEncoder().encode(key).buffer)
+      const graph = new AudioGraphOutput(
+        {
+          context: () => context,
+          loadAudio: (key, s) => {
+            if (key === 'hang') {
+              signal = s
+              // 永不落地：模拟无超时、也不理会 abort 的黑洞请求
+              return new Promise<ArrayBuffer>(() => {
+                /* noop */
+              })
+            }
+            return Promise.resolve(new TextEncoder().encode(key).buffer)
+          },
+          after: clock.after,
         },
-        after: clock.after,
-      }, { onEnded: () => events.push('ended') })
+        { onEnded: () => events.push('ended') },
+      )
 
       const pending = graph.scheduleFragment(schedule({ key: 'hang', fragmentIndex: 0 }))
       graph.stop()
       expect(signal?.aborted).toBe(true)
 
-      await expect(graph.scheduleFragment(schedule({
-        key: 'ok', fragmentIndex: 1, paragraphIndex: 1,
-      }))).resolves.toBe(true)
+      await expect(
+        graph.scheduleFragment(
+          schedule({
+            key: 'ok',
+            fragmentIndex: 1,
+            paragraphIndex: 1,
+          }),
+        ),
+      ).resolves.toBe(true)
       context.sources[0]?.onended?.()
       expect(events, '悬挂计数已归零，章末仍能推进').toContain('ended')
 
@@ -281,12 +331,18 @@ describe('AudioGraphOutput：悬挂请求与超时', () => {
     const context = new FakeContext()
     const events: string[] = []
     let release: ((buffer: AudioBufferLike) => void) | undefined
-    context.decodeAudioData = () => new Promise<AudioBufferLike>((resolve) => { release = resolve })
-    const graph = new AudioGraphOutput({
-      context: () => context,
-      loadAudio: async (key) => new TextEncoder().encode(key).buffer,
-      after: clock.after,
-    }, { onEnded: () => events.push('ended') })
+    context.decodeAudioData = () =>
+      new Promise<AudioBufferLike>((resolve) => {
+        release = resolve
+      })
+    const graph = new AudioGraphOutput(
+      {
+        context: () => context,
+        loadAudio: async (key) => new TextEncoder().encode(key).buffer,
+        after: clock.after,
+      },
+      { onEnded: () => events.push('ended') },
+    )
 
     const pending = graph.scheduleFragment(schedule({ key: 'slow', fragmentIndex: 0 }))
     await vi.waitFor(() => expect(release).toBeDefined())
@@ -295,9 +351,15 @@ describe('AudioGraphOutput：悬挂请求与超时', () => {
     await expect(pending).resolves.toBe(false)
 
     context.decodeAudioData = async () => ({ duration: 1 })
-    await expect(graph.scheduleFragment(schedule({
-      key: 'next', fragmentIndex: 1, paragraphIndex: 1,
-    }))).resolves.toBe(true)
+    await expect(
+      graph.scheduleFragment(
+        schedule({
+          key: 'next',
+          fragmentIndex: 1,
+          paragraphIndex: 1,
+        }),
+      ),
+    ).resolves.toBe(true)
     context.sources.at(-1)?.onended?.()
     expect(events, '旧代解码迟到后悬挂计数已归零').toContain('ended')
   })
@@ -307,7 +369,10 @@ describe('AudioGraphOutput：悬挂请求与超时', () => {
     try {
       const clock = new FakeClock()
       const context = new FakeContext()
-      context.decodeAudioData = () => new Promise<AudioBufferLike>(() => { /* 永不落地 */ })
+      context.decodeAudioData = () =>
+        new Promise<AudioBufferLike>(() => {
+          /* 永不落地 */
+        })
       const elements: FakeAudioElement[] = []
       const graph = new AudioGraphOutput({
         context: () => context,
@@ -338,7 +403,10 @@ describe('AudioGraphOutput：单段解码失败原地降级 <audio>', () => {
     await graph.scheduleFragment(schedule({ key: 'k1', fragmentIndex: 0 }))
     await graph.scheduleFragment(schedule({ key: 'bad', fragmentIndex: 1, paragraphIndex: 1 }))
     await graph.scheduleFragment(schedule({ key: 'k3', fragmentIndex: 2, paragraphIndex: 2 }))
-    expect(context.sources.map((source) => source.starts.length), '片 1 与片 3 走 WebAudio').toEqual([1, 1])
+    expect(
+      context.sources.map((source) => source.starts.length),
+      '片 1 与片 3 走 WebAudio',
+    ).toEqual([1, 1])
     expect(elements).toHaveLength(1)
     expect(elements[0]?.src).toBe(ttsAudioUrl('bad'))
     // 兜底片有自己的起播时刻（片 1 结束后），到点才真的开口，不在预取期与前一片叠音。
@@ -354,7 +422,7 @@ describe('AudioGraphOutput：内存暂停续播与代际防叠音', () => {
     const { graph, context } = graphOf(clock)
     context.durationOf = () => 4
     await graph.scheduleFragment(schedule({ key: 'k1', fragmentIndex: 3, paragraphIndex: 2 }))
-    context.currentTime = 12    // 片长 4s，播了 2s
+    context.currentTime = 12 // 片长 4s，播了 2s
     expect(graph.pause()).toEqual({ fragmentIndex: 3, offsetSec: 2 })
     expect(context.sources[0]?.stopped).toBe(true)
 
@@ -379,8 +447,8 @@ describe('AudioGraphOutput：内存暂停续播与代际防叠音', () => {
     context.durationOf = () => 2
     await graph.scheduleFragment(schedule({ key: 'k1', fragmentIndex: 0, pauseAfterMs: 1_000 }))
     await graph.scheduleFragment(schedule({ key: 'k2', fragmentIndex: 1, paragraphIndex: 1 }))
-    context.sources[0]?.onended?.()   // 片 1 已播完（真浏览器里的 ended 事件）
-    context.currentTime = 12.5        // 空档里：片 2 要到 13 才开口
+    context.sources[0]?.onended?.() // 片 1 已播完（真浏览器里的 ended 事件）
+    context.currentTime = 12.5 // 空档里：片 2 要到 13 才开口
     expect(graph.pause()).toEqual({ fragmentIndex: 1, offsetSec: 0 })
   })
 
@@ -390,28 +458,46 @@ describe('AudioGraphOutput：内存暂停续播与代际防叠音', () => {
     const gate: { release: ((data: ArrayBuffer) => void) | null } = { release: null }
     // 用一只可挂起的上下文替换解码：排期在途时 stop，之后才放行
     const original = context.decodeAudioData.bind(context)
-    context.decodeAudioData = () => new Promise<AudioBufferLike>((resolve, reject) => {
-      gate.release = (next) => { void original(next).then(resolve, reject) }
-    })
+    context.decodeAudioData = () =>
+      new Promise<AudioBufferLike>((resolve, reject) => {
+        gate.release = (next) => {
+          void original(next).then(resolve, reject)
+        }
+      })
     const pending = graph.scheduleFragment(schedule({ key: 'late', fragmentIndex: 0 }))
-    await vi.waitFor(() => { expect(gate.release).not.toBeNull() })
+    await vi.waitFor(() => {
+      expect(gate.release).not.toBeNull()
+    })
     graph.stop()
     const release = gate.release
     if (release === null) throw new Error('解码闸未就绪')
     release(new TextEncoder().encode('late').buffer)
     await pending
     expect(context.sources, '代际作废后不再创建源').toHaveLength(0)
-    expect(events.some((event) => event.startsWith('active:')), '迟到的现场不宣称已排期').toBe(false)
+    expect(
+      events.some((event) => event.startsWith('active:')),
+      '迟到的现场不宣称已排期',
+    ).toBe(false)
   })
 })
 
 describe('导演渐进修补：只换未发起合成的尾部', () => {
   function fragment(index: number, text: string): TtsPlanFragment {
     return {
-      id: `ch0:p${index}:f0`, paragraphIndex: index, fragmentIndex: index,
-      charStart: 0, charEnd: text.length, text, kind: 'dialogue', speakerId: 's1',
-      speakerName: '林三', emotionTag: 'neutral', pauseBeforeMs: 0, pauseAfterMs: 100,
-      confidence: 0.5, isLowConfidence: true,
+      id: `ch0:p${index}:f0`,
+      paragraphIndex: index,
+      fragmentIndex: index,
+      charStart: 0,
+      charEnd: text.length,
+      text,
+      kind: 'dialogue',
+      speakerId: 's1',
+      speakerName: '林三',
+      emotionTag: 'neutral',
+      pauseBeforeMs: 0,
+      pauseAfterMs: 100,
+      confidence: 0.5,
+      isLowConfidence: true,
     }
   }
 
@@ -435,13 +521,26 @@ describe('导演渐进修补：只换未发起合成的尾部', () => {
 
 // ── 生产适配器 `AudioGraphPlayer`：暂停闸 / 串行排期 / 兜底不叠音 ─────────────
 
-const tick = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0) })
+const tick = (): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, 0)
+  })
 
 function plannedFragment(index: number): TtsPlanFragment {
   return {
-    id: `ch0:p${index}:f0`, paragraphIndex: index, fragmentIndex: index,
-    charStart: 0, charEnd: 4, text: `第${index + 1}段。`, kind: 'narration', speakerId: '__narrator__',
-    speakerName: 'narrator', emotionTag: 'neutral', pauseBeforeMs: 0, pauseAfterMs: 0, confidence: 1,
+    id: `ch0:p${index}:f0`,
+    paragraphIndex: index,
+    fragmentIndex: index,
+    charStart: 0,
+    charEnd: 4,
+    text: `第${index + 1}段。`,
+    kind: 'narration',
+    speakerId: '__narrator__',
+    speakerName: 'narrator',
+    emotionTag: 'neutral',
+    pauseBeforeMs: 0,
+    pauseAfterMs: 0,
+    confidence: 1,
   }
 }
 
@@ -512,7 +611,9 @@ describe('AudioGraphPlayer：排期按片序串行（后完成的解码不许抢
     const gate: { release: (() => void) | null } = { release: null }
     const h = playerOf(clock, async (key) => {
       if (key === 'k0') {
-        await new Promise<void>((resolve) => { gate.release = resolve })
+        await new Promise<void>((resolve) => {
+          gate.release = resolve
+        })
       }
       return new TextEncoder().encode(key).buffer
     })
@@ -550,7 +651,10 @@ describe('AudioGraphPlayer：<audio> 兜底与后续 WebAudio 片不叠音', () 
     expect(h.elements[0]?.played, '兜底片要到自己的时刻才开口').toEqual([])
     clock.advance(2_500)
     expect(h.elements[0]?.played, '前一片结束后兜底才出声').toEqual([ttsAudioUrl('bad')])
-    expect(h.events.some((event) => event === 'active:2:2'), '兜底还响着，片 3 不许开口').toBe(false)
+    expect(
+      h.events.some((event) => event === 'active:2:2'),
+      '兜底还响着，片 3 不许开口',
+    ).toBe(false)
 
     h.elements[0]?.onended?.()
     await tick()
@@ -576,7 +680,7 @@ describe('AudioGraphPlayer：<audio> 兜底与后续 WebAudio 片不叠音', () 
     expect(h.events).toContain('ended')
   })
 })
-  function playerOf(
+function playerOf(
   clock: FakeClock,
   loadAudio?: AudioGraphDeps['loadAudio'],
 ): {
@@ -593,11 +697,21 @@ describe('AudioGraphPlayer：<audio> 兜底与后续 WebAudio 片不叠音', () 
   const events: string[] = []
   const synthCalls: Array<{ index: number; text: string }> = []
   const handlers: FragmentPlaybackHandlers = {
-    onFragmentActive: (fragmentIndex, paragraphIndex) => { events.push(`active:${fragmentIndex}:${paragraphIndex}`) },
-    onProgress: (position) => { events.push(`progress:${position}`) },
-    onDegraded: (fragmentIndex) => { events.push(`degraded:${fragmentIndex}`) },
-    onEnded: () => { events.push('ended') },
-    onError: (fragmentIndex) => { events.push(`error:${fragmentIndex}`) },
+    onFragmentActive: (fragmentIndex, paragraphIndex) => {
+      events.push(`active:${fragmentIndex}:${paragraphIndex}`)
+    },
+    onProgress: (position) => {
+      events.push(`progress:${position}`)
+    },
+    onDegraded: (fragmentIndex) => {
+      events.push(`degraded:${fragmentIndex}`)
+    },
+    onEnded: () => {
+      events.push('ended')
+    },
+    onError: (fragmentIndex) => {
+      events.push(`error:${fragmentIndex}`)
+    },
   }
   const player = new AudioGraphPlayer({
     context: () => context,
@@ -625,7 +739,9 @@ describe('AudioGraphPlayer：<audio> 兜底与后续 WebAudio 片不叠音', () 
     start: (fragments) => {
       player.play(fragments, 0, synth, handlers, { volume: 1, playbackRate: 1 })
     },
-    resolveReceipt: (fragmentIndex, key) => { resolvers.get(fragmentIndex)?.({ key, playbackRate: 1 }) },
+    resolveReceipt: (fragmentIndex, key) => {
+      resolvers.get(fragmentIndex)?.({ key, playbackRate: 1 })
+    },
   }
 }
 
@@ -670,14 +786,25 @@ describe('AudioGraph 回归：倍率防平方 / suspended 恢复 / stop 清解�
     const clock = new FakeClock()
     const h = playerOf(clock)
     const decodeGate: { release: (buf: AudioBufferLike) => void } = { release: () => undefined }
-    h.context.decodeAudioData = () => new Promise<AudioBufferLike>((resolve) => {
-      decodeGate.release = resolve
-    })
+    h.context.decodeAudioData = () =>
+      new Promise<AudioBufferLike>((resolve) => {
+        decodeGate.release = resolve
+      })
     h.start([
       {
-        id: 'ch0:p0:f0', paragraphIndex: 0, fragmentIndex: 0, charStart: 0, charEnd: 2,
-        text: '甲。', kind: 'narration', speakerId: '__narrator__', speakerName: 'narrator',
-        emotionTag: 'neutral', pauseBeforeMs: 0, pauseAfterMs: 0, confidence: 1,
+        id: 'ch0:p0:f0',
+        paragraphIndex: 0,
+        fragmentIndex: 0,
+        charStart: 0,
+        charEnd: 2,
+        text: '甲。',
+        kind: 'narration',
+        speakerId: '__narrator__',
+        speakerName: 'narrator',
+        emotionTag: 'neutral',
+        pauseBeforeMs: 0,
+        pauseAfterMs: 0,
+        confidence: 1,
       },
     ])
     h.resolveReceipt(0, 'k0')

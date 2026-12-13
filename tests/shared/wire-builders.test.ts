@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { bodies, BODY, encodeQuery, LOCAL_SOURCE_ID, PARAMS, paramOps, pickShelfMeta, planarNavigation, PROBE_ERROR_KINDS, queries, readBodies, ROUTES, SHELF_META, SOURCE_STATUSES, ttsAudioUrl } from '../../src/shared/wire.js'
-import type { ShelfBook, ShelfMetaField } from '../../src/shared/wire.js'
-import { LOCAL_SOURCE_ID as NODE_LOCAL_SOURCE_ID } from '../../src/services/local/localbooks.js'
+import {
+  bodies,
+  BODY,
+  encodeQuery,
+  LOCAL_SOURCE_ID,
+  PARAMS,
+  paramOps,
+  pickShelfMeta,
+  planarNavigation,
+  PROBE_ERROR_KINDS,
+  queries,
+  ROUTES,
+  SHELF_META,
+  SOURCE_STATUSES,
+  ttsAudioUrl,
+} from '@dsh-novel/shared/wire.js'
+import { readBodies } from '@dsh-novel/shared/body-readers.js'
+import type { ShelfBook, ShelfMetaField } from '@dsh-novel/shared/wire.js'
+import { LOCAL_SOURCE_ID as NODE_LOCAL_SOURCE_ID } from '@dsh-novel/server/services/local/localbooks.js'
 
 /**
  * **`SHELF_META` ↔ `ShelfBook` 的三向绑定**：
@@ -11,7 +27,7 @@ import { LOCAL_SOURCE_ID as NODE_LOCAL_SOURCE_ID } from '../../src/services/loca
  *    由 `SHELF_META` describe 里的 `Record<TableMisses, never>` 反向钉把住。钉子必须是
  *    `Record<缺失键, never>`：空数组声明对任何元素类型都合法，等于没钉。
  * 系统字段（bookKey / progress / addedAt）是显式排除项：加新字段时必须在排除表里或进
- * `SHELF_META`，二选一。跨面投影的守卫见 `tests/tools/schema-contract.test.ts`（工具 schema ↔
+ * `SHELF_META`，二选一。跨面投影的守卫见 `tests/server/tools/schema-contract.test.ts`（工具 schema ↔
  * wire，编译期钉死）。
  */
 
@@ -81,22 +97,25 @@ const ROUTE_IDENTITIES = {
 } as const
 
 const PARAM_IDENTITIES = {
-  sourceProbe: { method: 'POST', key: 'x', path: 'sources/x/probe' },
-  sourceEnabled: { method: 'POST', key: 'x', path: 'sources/x/enabled' },
-  sourceAiSearch: { method: 'POST', key: 'x', path: 'sources/x/ai-search' },
-  sourceAuth: { method: 'POST', key: 'x', path: 'sources/x/auth' },
-  sourceDelete: { method: 'DELETE', key: 'x', path: 'sources/x' },
-  shelfPut: { method: 'PUT', key: 'local:x', path: 'shelf/local%3Ax' },
-  shelfDelete: { method: 'DELETE', key: 'local:x', path: 'shelf/local%3Ax' },
+  // `pattern` 是匹配器认的模板（`:` 段），`path` 是构造器按给定 key 生成的实路径：两份知识同住一行
+  sourceProbe: { method: 'POST', key: 'x', pattern: 'sources/:id/probe', path: 'sources/x/probe' },
+  sourceEnabled: { method: 'POST', key: 'x', pattern: 'sources/:id/enabled', path: 'sources/x/enabled' },
+  sourceAiSearch: { method: 'POST', key: 'x', pattern: 'sources/:id/ai-search', path: 'sources/x/ai-search' },
+  sourceAuth: { method: 'POST', key: 'x', pattern: 'sources/:id/auth', path: 'sources/x/auth' },
+  sourceDelete: { method: 'DELETE', key: 'x', pattern: 'sources/:id', path: 'sources/x' },
+  shelfPut: { method: 'PUT', key: 'local:x', pattern: 'shelf/:key', path: 'shelf/local%3Ax' },
+  shelfDelete: { method: 'DELETE', key: 'local:x', pattern: 'shelf/:key', path: 'shelf/local%3Ax' },
   // 引擎 id 含 `:`（http:<uuid>）：与 shelf 同一条「进路径段必须编码」口径
-  ttsEnginePut: { method: 'PUT', key: 'http:x', path: 'tts/engines/http%3Ax' },
-  ttsEngineDelete: { method: 'DELETE', key: 'http:x', path: 'tts/engines/http%3Ax' },
+  ttsEnginePut: { method: 'PUT', key: 'http:x', pattern: 'tts/engines/:id', path: 'tts/engines/http%3Ax' },
+  ttsEngineDelete: { method: 'DELETE', key: 'http:x', pattern: 'tts/engines/:id', path: 'tts/engines/http%3Ax' },
+  // 授权位是**独立**写口：与普通源编辑/导入分开，防止一次导入把权限一起覆写；id 是注册表 uuid（无需编码）
+  sourceCapabilities: { method: 'POST', key: 'x', pattern: 'sources/:id/capabilities', path: 'sources/x/capabilities' },
 } as const
 
 describe('路由表计数钉死（总数只有一个家，别处不许手写）', () => {
-  it('静态路由 46 条、参数操作 9 条', () => {
+  it('静态路由 46 条、参数操作 10 条', () => {
     expect(Object.keys(ROUTES)).toHaveLength(46)
-    expect(Object.keys(paramOps)).toHaveLength(9)
+    expect(Object.keys(paramOps)).toHaveLength(10)
   })
 
   it('每个静态路由的 method/path 与字面快照逐条一致', () => {
@@ -111,6 +130,8 @@ describe('路由表计数钉死（总数只有一个家，别处不许手写）'
     for (const [name, expected] of Object.entries(PARAM_IDENTITIES)) {
       const op = paramOps[name as keyof typeof paramOps]
       expect(op.method, name).toBe(expected.method)
+      // 模板是匹配器唯一认的形状（`routes.ts` 从这里派生，不再另存一份 PARAM_PATTERN_PATHS）
+      expect(op.pattern, name).toBe(expected.pattern)
       expect(op.path(expected.key), name).toBe(expected.path)
       expect(op.at(expected.key), name).toEqual({ method: expected.method, path: expected.path })
     }
@@ -119,22 +140,42 @@ describe('路由表计数钉死（总数只有一个家，别处不许手写）'
   it('explore 路由的 path 与 segs', () => {
     expect(ROUTES.exploreKinds).toEqual({ method: 'GET', path: 'explore/kinds', segs: ['explore', 'kinds'] })
     expect(ROUTES.exploreList).toEqual({ method: 'POST', path: 'explore/list', segs: ['explore', 'list'] })
-    expect(ROUTES.exploreListMore).toEqual({ method: 'POST', path: 'explore/list/more', segs: ['explore', 'list', 'more'] })
-    expect(ROUTES.exploreListStatus).toEqual({ method: 'GET', path: 'explore/list/job-status', segs: ['explore', 'list', 'job-status'] })
-    expect(ROUTES.exploreListStream).toEqual({ method: 'GET', path: 'explore/list/job-stream', segs: ['explore', 'list', 'job-stream'] })
+    expect(ROUTES.exploreListMore).toEqual({
+      method: 'POST',
+      path: 'explore/list/more',
+      segs: ['explore', 'list', 'more'],
+    })
+    expect(ROUTES.exploreListStatus).toEqual({
+      method: 'GET',
+      path: 'explore/list/job-status',
+      segs: ['explore', 'list', 'job-status'],
+    })
+    expect(ROUTES.exploreListStream).toEqual({
+      method: 'GET',
+      path: 'explore/list/job-stream',
+      segs: ['explore', 'list', 'job-stream'],
+    })
   })
 
   it('分类词参数名在 PARAMS 里', () => {
     expect(PARAMS.kind).toBe('kind')
   })
   it('书架批量删除：path 与 segs 同源（复用 batch-delete 段，与书源批删同段名）', () => {
-    expect(ROUTES.shelfBatchDelete).toEqual({ method: 'POST', path: 'shelf/batch-delete', segs: ['shelf', 'batch-delete'] })
+    expect(ROUTES.shelfBatchDelete).toEqual({
+      method: 'POST',
+      path: 'shelf/batch-delete',
+      segs: ['shelf', 'batch-delete'],
+    })
   })
   it('搜索任务两面：path 与 segs 同源（匹配器收请求 segs、join 后与 path 比对；表里这份只做结构自洽）', () => {
     expect(ROUTES.searchJob).toEqual({ method: 'POST', path: 'search/job', segs: ['search', 'job'] })
     expect(ROUTES.searchJobStatus).toEqual({ method: 'GET', path: 'search/job-status', segs: ['search', 'job-status'] })
     expect(ROUTES.searchJobStream).toEqual({ method: 'GET', path: 'search/job-stream', segs: ['search', 'job-stream'] })
-    expect(ROUTES.searchJobCancel).toEqual({ method: 'POST', path: 'search/job-cancel', segs: ['search', 'job-cancel'] })
+    expect(ROUTES.searchJobCancel).toEqual({
+      method: 'POST',
+      path: 'search/job-cancel',
+      segs: ['search', 'job-cancel'],
+    })
   })
   it('导航与本地三读口：path 与 segs 同源（本地读口不用路径段——bookKey 里的 / 不必编码成段）', () => {
     expect(ROUTES.navigation).toEqual({ method: 'GET', path: 'navigation', segs: ['navigation'] })
@@ -146,16 +187,36 @@ describe('路由表计数钉死（总数只有一个家，别处不许手写）'
     expect(ROUTES.ttsSources).toEqual({ method: 'GET', path: 'tts/sources', segs: ['tts', 'sources'] })
     expect(ROUTES.ttsSynthesize).toEqual({ method: 'POST', path: 'tts/synthesize', segs: ['tts', 'synthesize'] })
     expect(ROUTES.ttsEngines).toEqual({ method: 'GET', path: 'tts/engines', segs: ['tts', 'engines'] })
-    expect(ROUTES.ttsEnginesImport).toEqual({ method: 'POST', path: 'tts/engines/import', segs: ['tts', 'engines', 'import'] })
-    expect(ROUTES.ttsDirectorModels).toEqual({ method: 'GET', path: 'tts/director/models', segs: ['tts', 'director', 'models'] })
+    expect(ROUTES.ttsEnginesImport).toEqual({
+      method: 'POST',
+      path: 'tts/engines/import',
+      segs: ['tts', 'engines', 'import'],
+    })
+    expect(ROUTES.ttsDirectorModels).toEqual({
+      method: 'GET',
+      path: 'tts/director/models',
+      segs: ['tts', 'director', 'models'],
+    })
     expect(ROUTES.ttsAudio).toEqual({ method: 'GET', path: 'tts/audio', segs: ['tts', 'audio'] })
     expect(PARAMS.key).toBe('key')
   })
   it('整章有声剧导出：启动 / 状态 / 取消 / 下载四条静态路由，方法与路径各自钉死', () => {
     expect(ROUTES.ttsDramaExport).toEqual({ method: 'POST', path: 'tts/drama-export', segs: ['tts', 'drama-export'] })
-    expect(ROUTES.ttsDramaExportStatus).toEqual({ method: 'GET', path: 'tts/drama-export', segs: ['tts', 'drama-export'] })
-    expect(ROUTES.ttsDramaExportCancel).toEqual({ method: 'POST', path: 'tts/drama-export/cancel', segs: ['tts', 'drama-export', 'cancel'] })
-    expect(ROUTES.ttsDramaExportAudio).toEqual({ method: 'GET', path: 'tts/drama-export/audio', segs: ['tts', 'drama-export', 'audio'] })
+    expect(ROUTES.ttsDramaExportStatus).toEqual({
+      method: 'GET',
+      path: 'tts/drama-export',
+      segs: ['tts', 'drama-export'],
+    })
+    expect(ROUTES.ttsDramaExportCancel).toEqual({
+      method: 'POST',
+      path: 'tts/drama-export/cancel',
+      segs: ['tts', 'drama-export', 'cancel'],
+    })
+    expect(ROUTES.ttsDramaExportAudio).toEqual({
+      method: 'GET',
+      path: 'tts/drama-export/audio',
+      segs: ['tts', 'drama-export', 'audio'],
+    })
   })
 })
 
@@ -171,7 +232,9 @@ describe('encodeQuery', () => {
 
 describe('queries（路径 + query 构造）', () => {
   it('search：sourceIds 逗号拼接', () => {
-    expect(queries.search({ keyword: '斗罗', sourceIds: ['a', 'b'] })).toBe('search?keyword=%E6%96%97%E7%BD%97&sourceIds=a%2Cb')
+    expect(queries.search({ keyword: '斗罗', sourceIds: ['a', 'b'] })).toBe(
+      'search?keyword=%E6%96%97%E7%BD%97&sourceIds=a%2Cb',
+    )
   })
   it('searchJobStatus：缺省 = 全量快照（无 query），带 since = 增量游标', () => {
     expect(queries.searchJobStatus()).toBe('search/job-status')
@@ -194,14 +257,20 @@ describe('queries（路径 + query 构造）', () => {
   })
   it('exportBook：from/to 只在传入时出现（缺省 = 全本，向后兼容零参数旧链接）', () => {
     expect(queries.exportBook({ sourceId: 's', url: 'u', title: 't' })).toBe('export?sourceId=s&url=u&title=t')
-    expect(queries.exportBook({ sourceId: 's', url: 'u', title: 't', from: 5, to: 80 })).toBe('export?sourceId=s&url=u&title=t&from=5&to=80')
+    expect(queries.exportBook({ sourceId: 's', url: 'u', title: 't', from: 5, to: 80 })).toBe(
+      'export?sourceId=s&url=u&title=t&from=5&to=80',
+    )
   })
   it('localImport / localDelete：参数名归 PARAMS', () => {
-    expect(queries.localImport({ name: '我的书.txt' })).toBe(`local/import?${PARAMS.name}=${encodeURIComponent('我的书.txt')}`)
+    expect(queries.localImport({ name: '我的书.txt' })).toBe(
+      `local/import?${PARAMS.name}=${encodeURIComponent('我的书.txt')}`,
+    )
     expect(queries.localDelete({ id: 'x1' })).toBe('local?id=x1')
   })
   it('navigation / 本地三读口：参数名归 PARAMS，本地读口的 id 一律是 bookKey', () => {
-    expect(queries.navigation({ sourceId: 's', url: 'https://a/1' })).toBe('navigation?sourceId=s&url=https%3A%2F%2Fa%2F1')
+    expect(queries.navigation({ sourceId: 's', url: 'https://a/1' })).toBe(
+      'navigation?sourceId=s&url=https%3A%2F%2Fa%2F1',
+    )
     expect(queries.localDocument({ id: 'local:x', documentId: 'd2' })).toBe('local/document?id=local%3Ax&documentId=d2')
     expect(queries.localResource({ id: 'local:x', resourceId: 'r0' })).toBe('local/resource?id=local%3Ax&resourceId=r0')
     expect(queries.localWarnings({ id: 'local:x' })).toBe('local/warnings?id=local%3Ax')
@@ -216,7 +285,12 @@ describe('queries（路径 + query 构造）', () => {
 
 describe('planarNavigation（线性目录 → 平面树，唯一实现）', () => {
   it('逐章一个叶、无分组层级；id 稳定、target 指整章（无锚点）', () => {
-    expect(planarNavigation([{ name: '一', url: 'u#0' }, { name: '二', url: 'u#1' }])).toEqual([
+    expect(
+      planarNavigation([
+        { name: '一', url: 'u#0' },
+        { name: '二', url: 'u#1' },
+      ]),
+    ).toEqual([
       { id: 't0', label: '一', target: { kind: 'chapter', index: 0, anchorId: null }, children: [] },
       { id: 't1', label: '二', target: { kind: 'chapter', index: 1, anchorId: null }, children: [] },
     ])
@@ -227,9 +301,17 @@ describe('planarNavigation（线性目录 → 平面树，唯一实现）', () =
 describe('SHELF_META 字段集（书目元数据的唯一主人）', () => {
   it('字段集与 wire 形状同源：表里每个键都是 ShelfBook 元数据键（bookKey/进度/听书/时间戳除外）', () => {
     // 表 = 元数据写口可写的键全集；bookKey 是身份、progress/listen/addedAt 是系统字段，不属于元数据写口
-    expect(Object.keys(SHELF_META).sort()).toEqual(
-      ['author', 'coverUrl', 'intro', 'kind', 'lastChapterName', 'sourceId', 'title', 'totalChapters', 'wordCount'],
-    )
+    expect(Object.keys(SHELF_META).sort()).toEqual([
+      'author',
+      'coverUrl',
+      'intro',
+      'kind',
+      'lastChapterName',
+      'sourceId',
+      'title',
+      'totalChapters',
+      'wordCount',
+    ])
   })
 
   it('listen 不是书目元数据：听书位置是书架记录字段（照 progress 先例），不进 SHELF_META', () => {
@@ -271,8 +353,12 @@ describe('书架 PUT 四形态（body 形状纪律）', () => {
     // 显式 undefined 是客户端从可选字段直拼 meta 时会出现、而 `ShelfMetaPatch` 类型面不收的运行期值：
     // 造值只走带名的 EXPLICIT_UNDEFINED，其余字段照旧过类型检查；要钉的是运行期「缺键」这条性质
     const body = bodies.shelfAdd('s', {
-      title: '斗罗', author: '唐家', coverUrl: null, intro: EXPLICIT_UNDEFINED,
-      lastChapterName: null, totalChapters: 300,
+      title: '斗罗',
+      author: '唐家',
+      coverUrl: null,
+      intro: EXPLICIT_UNDEFINED,
+      lastChapterName: null,
+      totalChapters: 300,
     })
     expect(body).toEqual({ sourceId: 's', title: '斗罗', author: '唐家', totalChapters: 300 })
     expect('coverUrl' in body).toBe(false)
@@ -281,18 +367,33 @@ describe('书架 PUT 四形态（body 形状纪律）', () => {
   })
   it('shelfAdd：整条命中直接进来——认得出的位全落 body，认不出的键（url 等）整键丢', () => {
     const hit = {
-      title: '斗罗', author: '唐家', url: 'https://a/1', coverUrl: 'https://c/1', intro: '简介',
-      lastChapterName: '第 300 章', kind: '玄幻', wordCount: '120万',
+      title: '斗罗',
+      author: '唐家',
+      url: 'https://a/1',
+      coverUrl: 'https://c/1',
+      intro: '简介',
+      lastChapterName: '第 300 章',
+      kind: '玄幻',
+      wordCount: '120万',
     }
     expect(bodies.shelfAdd('s9', hit)).toEqual({
-      sourceId: 's9', title: '斗罗', author: '唐家', coverUrl: 'https://c/1', intro: '简介',
-      lastChapterName: '第 300 章', kind: '玄幻', wordCount: '120万',
+      sourceId: 's9',
+      title: '斗罗',
+      author: '唐家',
+      coverUrl: 'https://c/1',
+      intro: '简介',
+      lastChapterName: '第 300 章',
+      kind: '玄幻',
+      wordCount: '120万',
     })
     expect('url' in bodies.shelfAdd('s9', hit)).toBe(false)
   })
   it('shelfAdd：走 pickShelfMeta 同一口径——12.9 原样上行（落盘归一化归 Shelf）', () => {
-    expect(bodies.shelfAdd('s', { title: 'T', totalChapters: 12.9 }))
-      .toEqual({ sourceId: 's', title: 'T', totalChapters: 12.9 })
+    expect(bodies.shelfAdd('s', { title: 'T', totalChapters: 12.9 })).toEqual({
+      sourceId: 's',
+      title: 'T',
+      totalChapters: 12.9,
+    })
   })
   it('progress：只带 progress 两字段（形状判据，值域门归门面）', () => {
     expect(bodies.shelfProgress(3, 0.42)).toEqual({ progress: { chapterIndex: 3, offsetRatio: 0.42 } })
@@ -301,38 +402,65 @@ describe('书架 PUT 四形态（body 形状纪律）', () => {
     const p = { chapterIndex: 2, paragraphIndex: 5, engineId: 'edge', voice: null, rate: 1.5, volume: 0.8 }
     expect(bodies.shelfListen(p)).toEqual({ listen: p })
     expect(readBodies.shelfPut(bodies.shelfListen(p))).toEqual({
-      meta: {}, patch: null, progress: null, listen: p,
+      meta: {},
+      patch: null,
+      progress: null,
+      listen: p,
     })
   })
   it('patch：缺省/null 字段不出现在 body（与 Shelf.update 保值语义双保险；ReaderView 回写单字段形态）', () => {
     expect(bodies.shelfPatch({ totalChapters: 300 })).toEqual({ patch: { totalChapters: 300 } })
     // 造值走带名的 EXPLICIT_UNDEFINED，其余字段照旧过类型检查
-    expect(bodies.shelfPatch({ author: null, coverUrl: EXPLICIT_UNDEFINED, title: 'T' })).toEqual({ patch: { title: 'T' } })
+    expect(bodies.shelfPatch({ author: null, coverUrl: EXPLICIT_UNDEFINED, title: 'T' })).toEqual({
+      patch: { title: 'T' },
+    })
   })
   it('四形态各自 round-trip：构造器产的东西拆成字段事实（meta / patch / progress / listen）', () => {
-    expect(readBodies.shelfPut(bodies.shelfAdd('s', { title: '斗罗' })))
-      .toEqual({ meta: { sourceId: 's', title: '斗罗' }, patch: null, progress: null, listen: null })
-    expect(readBodies.shelfPut(bodies.shelfProgress(3, 0.42)))
-      .toEqual({ meta: {}, patch: null, progress: { chapterIndex: 3, offsetRatio: 0.42 }, listen: null })
-    expect(readBodies.shelfPut(bodies.shelfPatch({ totalChapters: 300 })))
-      .toEqual({ meta: {}, patch: { totalChapters: 300 }, progress: null, listen: null })
+    expect(readBodies.shelfPut(bodies.shelfAdd('s', { title: '斗罗' }))).toEqual({
+      meta: { sourceId: 's', title: '斗罗' },
+      patch: null,
+      progress: null,
+      listen: null,
+    })
+    expect(readBodies.shelfPut(bodies.shelfProgress(3, 0.42))).toEqual({
+      meta: {},
+      patch: null,
+      progress: { chapterIndex: 3, offsetRatio: 0.42 },
+      listen: null,
+    })
+    expect(readBodies.shelfPut(bodies.shelfPatch({ totalChapters: 300 }))).toEqual({
+      meta: {},
+      patch: { totalChapters: 300 },
+      progress: null,
+      listen: null,
+    })
   })
   it('四形态皆无 → 空事实（读口不再裁决形态；那句 400 归 dispatch 的 shelfPut 臂）', () => {
     expect(readBodies.shelfPut({})).toEqual({ meta: {}, patch: null, progress: null, listen: null })
   })
   it('title 与 patch 同场 → 两个事实并存（title 非空才加书的优先级归 dispatch）', () => {
-    expect(readBodies.shelfPut({ title: 'T', patch: { kind: '玄幻' } }))
-      .toEqual({ meta: { title: 'T' }, patch: { kind: '玄幻' }, progress: null, listen: null })
+    expect(readBodies.shelfPut({ title: 'T', patch: { kind: '玄幻' } })).toEqual({
+      meta: { title: 'T' },
+      patch: { kind: '玄幻' },
+      progress: null,
+      listen: null,
+    })
   })
   it('progress 只判形状：Infinity 照样收成 progress 事实，值域门留给门面', () => {
-    expect(readBodies.shelfPut({ progress: { chapterIndex: Infinity, offsetRatio: 0.5 } }))
-      .toEqual({ meta: {}, patch: null, progress: { chapterIndex: Infinity, offsetRatio: 0.5 }, listen: null })
+    expect(readBodies.shelfPut({ progress: { chapterIndex: Infinity, offsetRatio: 0.5 } })).toEqual({
+      meta: {},
+      patch: null,
+      progress: { chapterIndex: Infinity, offsetRatio: 0.5 },
+      listen: null,
+    })
   })
   it('listen 只判形状：可空位必须是 string|null、六键齐全；值域门留给门面', () => {
     const full = { chapterIndex: 0, paragraphIndex: 0, engineId: null, voice: null, rate: 1, volume: 1 }
     expect(readBodies.shelfPut({ listen: full }).listen).toEqual(full)
     // 缺可空键（wire 口径：null 是在场的值，缺席不是 null）
-    expect(readBodies.shelfPut({ listen: { chapterIndex: 0, paragraphIndex: 0, voice: null, rate: 1, volume: 1 } }).listen).toBeNull()
+    expect(
+      readBodies.shelfPut({ listen: { chapterIndex: 0, paragraphIndex: 0, voice: null, rate: 1, volume: 1 } }).listen,
+    ).toBeNull()
     expect(readBodies.shelfPut({ listen: { ...full, engineId: 42 } }).listen).toBeNull()
     // 形状只判类型：Infinity 照样收成事实，值域门（有限 / 区间）留给门面
     expect(readBodies.shelfPut({ listen: { ...full, rate: Infinity } }).listen).toMatchObject({ rate: Infinity })
@@ -347,19 +475,27 @@ describe('漂移守卫', () => {
     expect(paramOps.shelfDelete.path(bookKey)).toBe(paramOps.shelfPut.path(bookKey))
     expect(paramOps.shelfDelete.method).toBe('DELETE')
     // 统一断言：任何 client 装配点产出的 shelf 路径都要能被这个构造器生成
-    expect(paramOps.shelfPut.path('local:00000000-0000-0000-0000-000000000000')).toBe(`shelf/${encodeURIComponent('local:00000000-0000-0000-0000-000000000000')}`)
+    expect(paramOps.shelfPut.path('local:00000000-0000-0000-0000-000000000000')).toBe(
+      `shelf/${encodeURIComponent('local:00000000-0000-0000-0000-000000000000')}`,
+    )
   })
 })
 
 describe('写路由 body：构造器与读口同源（wire 单点承诺的另一半）', () => {
-  it('body 构造器计数钉死：24 个构造器对 18 条 shape（书架四形态共一条判别读口），加路由必须加一对', () => {
-    expect(Object.keys(bodies)).toHaveLength(24)
-    expect(Object.keys(readBodies)).toHaveLength(18)
+  it('body 构造器计数钉死：25 个构造器对 19 条 shape（书架四形态共一条判别读口），加路由必须加一对', () => {
+    expect(Object.keys(bodies)).toHaveLength(25)
+    expect(Object.keys(readBodies)).toHaveLength(19)
   })
 
   it('每条 shape 都能 round-trip：构造器产的东西，读口原样收回来', () => {
-    expect(readBodies.auth(bodies.authLoginInfo({ u: 'alice' }))).toEqual({ mode: 'login-info', loginInfo: { u: 'alice' } })
-    const files = [{ name: 'a.json', text: '[]' }, { name: 'b.json', text: '{}' }]
+    expect(readBodies.auth(bodies.authLoginInfo({ u: 'alice' }))).toEqual({
+      mode: 'login-info',
+      loginInfo: { u: 'alice' },
+    })
+    const files = [
+      { name: 'a.json', text: '[]' },
+      { name: 'b.json', text: '{}' },
+    ]
     expect(readBodies.import(bodies.import(files))).toEqual({ files })
     const ids = ['s1', 's2']
     expect(readBodies.ids(bodies.ids(ids))).toEqual(ids)
@@ -375,8 +511,31 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
     expect(readBodies.auth(bodies.loginAction('打开'))).toEqual({ mode: 'login-action', name: '打开' })
     const cookies = { token: 'abc' }
     expect(readBodies.auth(bodies.authCookies(cookies))).toEqual({ mode: 'cookies', cookies })
-    expect(readBodies.auth(bodies.authCookies(cookies, { 'user-agent': 'x' })))
-      .toEqual({ mode: 'cookies', cookies, headers: { 'user-agent': 'x' } })
+    expect(readBodies.auth(bodies.authCookies(cookies, { 'user-agent': 'x' }))).toEqual({
+      mode: 'cookies',
+      cookies,
+      headers: { 'user-agent': 'x' },
+    })
+  })
+
+  it('能力授权 body：只带给了的授权位，读口按面收窄并拒收越界/未知键', () => {
+    // 构造器与读口必须同源：patch 缺席的位不落键（PUT 式合并，不把没提到的位重写一遍）
+    expect(bodies.sourceCapabilities({ net: 'private', webview: true })).toEqual({ net: 'private', webview: true })
+    expect(readBodies.sourceCapabilities(bodies.sourceCapabilities({ net: 'private', webview: true }))).toEqual({
+      net: 'private',
+      webview: true,
+    })
+    expect(readBodies.sourceCapabilities(bodies.sourceCapabilities({ cookie: 'none' }))).toEqual({ cookie: 'none' })
+    // 空 patch 是合法的幂等读：回执给当前整表，不把空 body 当 400
+    expect(readBodies.sourceCapabilities({})).toEqual({})
+    // 认不出的枚举/类型不静默改写成默认：写口宁炸不猜，400 由 dispatch 落
+    expect(() => readBodies.sourceCapabilities({ net: 'lan' })).toThrow(/net/)
+    expect(() => readBodies.sourceCapabilities({ cookie: 'all' })).toThrow(/cookie/)
+    expect(() => readBodies.sourceCapabilities({ webview: 'true' })).toThrow(/webview/)
+    // 授权位之外的能力不能从这个写口进：预算与文件系统不随普通授权一起放开
+    expect(() => readBodies.sourceCapabilities({ filesystem: 'read' })).toThrow(/filesystem/)
+    expect(() => readBodies.sourceCapabilities({ cpuMs: 90_000 })).toThrow(/cpuMs/)
+    expect(() => readBodies.sourceCapabilities({ whatever: true })).toThrow(/whatever/)
   })
 
   it('听书 body 逐条 round-trip：合成请求 / 订阅导入两条来路 / 引擎可编辑字段集', () => {
@@ -390,7 +549,10 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
     expect(readBodies.ttsEnginesImport(bodies.ttsEnginesImport({ url }))).toEqual({ url })
 
     const input = {
-      name: '订阅', url: 'https://tts.example/x', contentType: 'audio/mpeg', header: '{"a":"b"}',
+      name: '订阅',
+      url: 'https://tts.example/x',
+      contentType: 'audio/mpeg',
+      header: '{"a":"b"}',
       jsLib: 'js',
       auth: { cookies: { sid: '1' }, headers: { 'user-agent': 'ua' }, loginInfo: { u: 'a' } },
     }
@@ -410,14 +572,17 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
   it('引擎 put 的 voices 形状判别：在场但认不出 → 400（写口不静默丢；导入条才按条剪）', () => {
     const base = { name: 'n', url: 'u' }
     const bad: unknown[] = [
-      'x', [1], { id: 'v1', name: 'n' },                 // 非数组 / 元素非对象
-      [{ id: 'v1' }], [{ name: '只有名字' }],             // 缺一格
-      [{ id: 'v1', name: ' ' }], [{ id: ' ', name: 'n' }], // 空白串不算在场
-      [{ id: 'v1', name: 'ok' }, { id: 'v2' }],           // 一项坏 = 整表坏（逐项全对才算）
+      'x',
+      [1],
+      { id: 'v1', name: 'n' }, // 非数组 / 元素非对象
+      [{ id: 'v1' }],
+      [{ name: '只有名字' }], // 缺一格
+      [{ id: 'v1', name: ' ' }],
+      [{ id: ' ', name: 'n' }], // 空白串不算在场
+      [{ id: 'v1', name: 'ok' }, { id: 'v2' }], // 一项坏 = 整表坏（逐项全对才算）
     ]
     for (const voices of bad) {
-      expect(() => readBodies.ttsEnginePut({ ...base, voices }), JSON.stringify(voices))
-        .toThrow(/voices/)
+      expect(() => readBodies.ttsEnginePut({ ...base, voices }), JSON.stringify(voices)).toThrow(/voices/)
     }
     // 空数组是合法值（put 的整组替换语义 = 清掉音色表），不是「形状不符」
     expect(readBodies.ttsEnginePut({ ...base, voices: [] })).toEqual({ ...base, voices: [] })
@@ -428,7 +593,10 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
     expect(readBodies.ttsCastPut(bodies.ttsCastPut(plain))).toEqual(plain)
 
     const full = {
-      bookKey: 'k', engine: 'http:e', narratorVoiceId: '白桦', mode: 'multi' as const,
+      bookKey: 'k',
+      engine: 'http:e',
+      narratorVoiceId: '白桦',
+      mode: 'multi' as const,
       voiceLock: { entityId: 'global:苏晴', voiceId: '冰糖' },
     }
     expect(readBodies.ttsCastPut(bodies.ttsCastPut(full))).toEqual(full)
@@ -440,10 +608,15 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
     expect(Object.hasOwn(bodies.ttsCastPut(plain), BODY.voiceLock)).toBe(false)
 
     const add = {
-      bookKey: 'k', engine: 'http:e', action: 'add' as const,
+      bookKey: 'k',
+      engine: 'http:e',
+      action: 'add' as const,
       constraint: {
-        kind: 'speaker-override' as const, a: 'global:林远', value: 'global:苏晴',
-        chapterIndex: 3, fragmentId: 'ch3:p1:f0',
+        kind: 'speaker-override' as const,
+        a: 'global:林远',
+        value: 'global:苏晴',
+        chapterIndex: 3,
+        fragmentId: 'ch3:p1:f0',
       },
     }
     expect(readBodies.ttsCastConstraint(bodies.ttsCastConstraint(add))).toEqual(add)
@@ -454,17 +627,33 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
   it('选角写口读口拒得如实：缺定位 / 非法 mode / 锁缺键 / 未知约束种类 / remove 缺 id', () => {
     expect(() => readBodies.ttsCastPut({ engine: 'e' })).toThrow(PARAMS.bookKey)
     expect(() => readBodies.ttsCastPut({ bookKey: 'k' })).toThrow(PARAMS.engine)
-    expect(() => readBodies.ttsCastPut({ bookKey: 'k', engine: 'e', mode: 'calm' })).toThrow(/single \/ multi \/ expressive/)
-    expect(() => readBodies.ttsCastPut({ bookKey: 'k', engine: 'e', voiceLock: { entityId: 'x' } })).toThrow(BODY.voiceId)
+    expect(() => readBodies.ttsCastPut({ bookKey: 'k', engine: 'e', mode: 'calm' })).toThrow(
+      /single \/ multi \/ expressive/,
+    )
+    expect(() => readBodies.ttsCastPut({ bookKey: 'k', engine: 'e', voiceLock: { entityId: 'x' } })).toThrow(
+      BODY.voiceId,
+    )
     expect(() => readBodies.ttsCastPut({ bookKey: 'k', engine: 'e', voiceLock: 'x' })).toThrow(BODY.voiceLock)
     expect(() => readBodies.ttsCastConstraint({ bookKey: 'k', engine: 'e', action: 'add' })).toThrow(BODY.constraint)
-    expect(() => readBodies.ttsCastConstraint({
-      bookKey: 'k', engine: 'e', action: 'add', constraint: { kind: 'age', a: 'x' },
-    })).toThrow(/speaker-override/)
-    expect(() => readBodies.ttsCastConstraint({
-      bookKey: 'k', engine: 'e', action: 'add', constraint: { kind: 'alias', a: '' },
-    })).toThrow(BODY.a)
-    expect(() => readBodies.ttsCastConstraint({ bookKey: 'k', engine: 'e', action: 'remove' })).toThrow(BODY.constraintId)
+    expect(() =>
+      readBodies.ttsCastConstraint({
+        bookKey: 'k',
+        engine: 'e',
+        action: 'add',
+        constraint: { kind: 'age', a: 'x' },
+      }),
+    ).toThrow(/speaker-override/)
+    expect(() =>
+      readBodies.ttsCastConstraint({
+        bookKey: 'k',
+        engine: 'e',
+        action: 'add',
+        constraint: { kind: 'alias', a: '' },
+      }),
+    ).toThrow(BODY.a)
+    expect(() => readBodies.ttsCastConstraint({ bookKey: 'k', engine: 'e', action: 'remove' })).toThrow(
+      BODY.constraintId,
+    )
     expect(() => readBodies.ttsCastConstraint({ bookKey: 'k', engine: 'e', action: 'rewrite' })).toThrow(BODY.action)
   })
 
@@ -491,7 +680,10 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
 
   it('逐片合成 body 读口刻意不认 voiceDesignPrompt：VoiceDesign 只住整章导出（T0 隔离不开 HTTP 口子）', () => {
     const request = readBodies.ttsSynthesize({
-      engineId: 'e', text: 'x', rate: 1, voiceDesignPrompt: 'a deep male voice',
+      engineId: 'e',
+      text: 'x',
+      rate: 1,
+      voiceDesignPrompt: 'a deep male voice',
     })
     expect(request.voiceDesignPrompt).toBeUndefined()
     expect('voiceDesignPrompt' in request).toBe(false)
@@ -504,8 +696,9 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
     expect(bodies.runLogin()).toHaveProperty(BODY.runLogin)
     expect(bodies.loginAction('x')).toHaveProperty(BODY.loginAction)
     expect(bodies.authCookies({})).toHaveProperty(BODY.cookies)
-    expect(bodies.shelfListen({ chapterIndex: 0, paragraphIndex: 0, engineId: null, voice: null, rate: 1, volume: 1 }))
-      .toHaveProperty(BODY.listen)
+    expect(
+      bodies.shelfListen({ chapterIndex: 0, paragraphIndex: 0, engineId: null, voice: null, rate: 1, volume: 1 }),
+    ).toHaveProperty(BODY.listen)
     // 与 query 同名的业务键沿用 PARAMS——同一个业务名词不许有第二个字面量
     expect(bodies.searchJob('k')).toHaveProperty(PARAMS.keyword)
     expect(Object.hasOwn(bodies.searchJob('k', ['s']), PARAMS.sourceIds)).toBe(true)
@@ -523,7 +716,9 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
     expect(() => readBodies.exploreList({ sourceId: 's' })).toThrow(/kind/)
     // 表位值类型也要查：非字符串值会一路拼出 "[object Object]" 垃圾出站头
     expect(() => readBodies.auth({ [BODY.cookies]: { token: 1 } })).toThrow(/Record<string,string>/)
-    expect(() => readBodies.auth({ [BODY.cookies]: { token: 'a' }, [BODY.headers]: { ua: null } })).toThrow(/Record<string,string>/)
+    expect(() => readBodies.auth({ [BODY.cookies]: { token: 'a' }, [BODY.headers]: { ua: null } })).toThrow(
+      /Record<string,string>/,
+    )
     expect(() => readBodies.auth(null)).toThrow(/cookies/)
     expect(() => readBodies.auth({ cookies: [] })).toThrow(/cookies/)
     // 认不出的 headers 不许静默丢掉：整字段被忽略等于拿半份配置冒充录入了
@@ -550,9 +745,15 @@ describe('SourceStatus 与探针失败码分档（跨半契约）', () => {
     expect(SOURCE_STATUSES).toEqual(['unverified', 'probing', 'review', 'verified', 'broken'])
   })
   it('失败码两类归因全表可枚举（缺一码运行时也红）', () => {
-    expect(Object.keys(PROBE_ERROR_KINDS).sort()).toEqual(
-      ['DecodeError', 'Error', 'FetchError', 'JsSandboxError', 'RuleEvalError', 'RuleMissing', 'UnsupportedRuleError'],
-    )
+    expect(Object.keys(PROBE_ERROR_KINDS).sort()).toEqual([
+      'DecodeError',
+      'Error',
+      'FetchError',
+      'JsSandboxError',
+      'RuleEvalError',
+      'RuleMissing',
+      'UnsupportedRuleError',
+    ])
     expect(PROBE_ERROR_KINDS.Error).toBe('network')
     expect(PROBE_ERROR_KINDS.RuleMissing).toBe('rule')
   })

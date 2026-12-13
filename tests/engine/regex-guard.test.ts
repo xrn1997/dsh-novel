@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { RegexDeadlineError } from '../../src/engine/errors.js'
+import { RegexDeadlineError } from '@dsh-novel/engine/errors.js'
 import {
-  deadlineFor, guardedFilter, guardedMatchAll, guardedOnlyOneReplace, guardedReplace, guardedTest,
-  REGEX_DEADLINE_BASE_MS, REGEX_DEADLINE_MAX_MS,
-} from '../../src/engine/regex-guard.js'
+  deadlineFor,
+  guardedFilter,
+  guardedMatchAll,
+  guardedOnlyOneReplace,
+  guardedReplace,
+  guardedTest,
+  REGEX_DEADLINE_BASE_MS,
+  REGEX_DEADLINE_MAX_MS,
+} from '@dsh-novel/engine/regex-guard.js'
 import { must } from '../support/fixture.js'
 
 /** 经典灾难回溯形态：合法、能编译，但对不匹配的长串是指数级 */
@@ -20,7 +26,10 @@ describe('regex-guard：正常语义与原生一致', () => {
     expect(guardedOnlyOneReplace(/(a)(b)/, 'xabyab', '$2$1')).toBe('ba')
     expect(guardedOnlyOneReplace(/X/, 'abc', '-')).toBe('')
     // 未参与的 (x)? 组落空串，零长度匹配强制前进（不死循环）
-    expect(guardedMatchAll(/(\d)(?:_(\d))?/g, 'a1_2 b3')).toEqual([['1_2', '1', '2'], ['3', '3', '']])
+    expect(guardedMatchAll(/(\d)(?:_(\d))?/g, 'a1_2 b3')).toEqual([
+      ['1_2', '1', '2'],
+      ['3', '3', ''],
+    ])
     expect(guardedMatchAll(/(?:)/g, 'ab')).toHaveLength(3)
     // 批量过滤：缺属性的条目不命中；命中项原样交回
     const items = [{ v: '/read/12.html' }, { v: '/book/1' }, {}]
@@ -46,11 +55,17 @@ describe('regex-guard：死线（灾难回溯只许废掉这一条正则）', ()
   })
   it('错误点名正则与实际给的时间预算（读数要能回查是哪条规则、给了多久）', () => {
     let err: RegexDeadlineError | null = null
-    try { guardedTest(CATASTROPHIC, BLOWUP) } catch (e) { err = e as RegexDeadlineError }
+    try {
+      guardedTest(CATASTROPHIC, BLOWUP)
+    } catch (e) {
+      err = e as RegexDeadlineError
+    }
     expect(err, '病态正则该抛').not.toBeNull()
     expect(err).toBeInstanceOf(RegexDeadlineError)
     expect(must(err, '抛出的 RegexDeadlineError').pattern).toBe(CATASTROPHIC.source)
-    expect(must(err, '抛出的 RegexDeadlineError').deadlineMs, '几十字符的规则花的是基础预算，不是封顶值').toBe(REGEX_DEADLINE_BASE_MS)
+    expect(must(err, '抛出的 RegexDeadlineError').deadlineMs, '几十字符的规则花的是基础预算，不是封顶值').toBe(
+      REGEX_DEADLINE_BASE_MS,
+    )
   })
   it('超时把那把全局正则的 lastIndex 归零：半截状态不许留给下一次', () => {
     const re = /(x)|(?:(a+)+$)/g
@@ -63,14 +78,21 @@ describe('regex-guard：死线（灾难回溯只许废掉这一条正则）', ()
     expect(re.lastIndex, '守卫不许顺手"修正"原生语义，那是第二种行为').toBe(2)
   })
   it('批量过滤对每个条目独立求值：全局/粘滞正则不跨条目吃 lastIndex，成功路径恢复原值', () => {
-    const items = ['/read/0.html', '/read/1.html', '/read/2.html', '/read/3.html', '/read/4.html', '/read/5.html']
-      .map((v) => ({ v }))
+    const items = ['/read/0.html', '/read/1.html', '/read/2.html', '/read/3.html', '/read/4.html', '/read/5.html'].map(
+      (v) => ({ v }),
+    )
     const global = /read\/\d+/g
     global.lastIndex = 3
-    expect(guardedFilter(items, global, (x) => x.v), '全局 test 的推进不许跨条目吃掉下一条').toEqual(items)
+    expect(
+      guardedFilter(items, global, (x) => x.v),
+      '全局 test 的推进不许跨条目吃掉下一条',
+    ).toEqual(items)
     expect(global.lastIndex, '批量过滤交回后原值不变：它没有替调用方推进游标的契约').toBe(3)
     const sticky = /\/read\/\d+/y
-    expect(guardedFilter(items, sticky, (x) => x.v), '粘滞正则逐条从头锚定，与一条一条新建等价').toEqual(items)
+    expect(
+      guardedFilter(items, sticky, (x) => x.v),
+      '粘滞正则逐条从头锚定，与一条一条新建等价',
+    ).toEqual(items)
   })
   it('批量过滤超时同样归零 lastIndex：半截游标不许留给下一次', () => {
     const re = /(x)|(?:(a+)+$)/g
@@ -112,7 +134,10 @@ describe('regex-guard：跨 realm 的返回值如实（消费点不许用 realm 
     expect(Array.isArray(rows)).toBe(true)
     expect(rows).not.toBeInstanceOf(Array)
     expect(rows[0]).not.toBeInstanceOf(Array)
-    expect(rows).toEqual([['1', '1'], ['2', '2']])
+    expect(rows).toEqual([
+      ['1', '1'],
+      ['2', '2'],
+    ])
   })
   it('filter 交回的是宿主原物：按对象同一性可辨', () => {
     const items = [{ v: '/read/1' }, { v: '/book/2' }]

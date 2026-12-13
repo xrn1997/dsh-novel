@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ReadingService } from '../../src/services/reading/reading.js'
-import { readSystemProxy, resolveProxyUrl } from '../../src/services/http/proxy.js'
+import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
+import { readSystemProxy, resolveProxyUrl } from '@dsh-novel/server/services/http/proxy.js'
 import { makeTempDir, trackService } from '../temp-dir.js'
 import { must } from '../support/fixture.js'
 import { requestUrlOf } from '../support/fetch-input.js'
@@ -96,7 +96,9 @@ describe.skipIf(process.env.COMPAT_CAPTURE !== '1')('compat 采集', () => {
       await fs.mkdir(path.join(outDir, 'pages'), { recursive: true })
       await fs.writeFile(path.join(outDir, 'source.json'), JSON.stringify(raw, null, 2), 'utf8')
       const manifest: { keyword: string; capturedAt: number; pages: Record<string, string> } = {
-        keyword: KEYWORD, capturedAt: Date.now(), pages: {},
+        keyword: KEYWORD,
+        capturedAt: Date.now(),
+        pages: {},
       }
       let i = 0
       for (const [url, { body }] of pages) {

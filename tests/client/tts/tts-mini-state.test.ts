@@ -2,15 +2,33 @@
 // 视口统一显式传参（VP = { width: 1024, height: 768 }），不依赖 jsdom 尺寸
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  CAPSULE_SIZE, DEFAULT_MINI_BAR, DEFAULT_MINI_BAR_SIZE, clampMiniBarIntoReachableArea,
+  CAPSULE_SIZE,
+  DEFAULT_MINI_BAR,
+  DEFAULT_MINI_BAR_SIZE,
+  clampMiniBarIntoReachableArea,
   createMiniBarController,
-  deriveMiniBarFlush, deriveMiniBarSide, followFlushEdgesOnResize, frameFromDrag, frameTopInsetOf,
-  miniBarCenterOf, miniBarLayout, miniBarStore, parseMiniBarState,
-  persistMiniBarState, resetMiniBarPosition, resetMiniBarSize, resolveFormSize, resolvedMiniBarSize,
-  setMiniBarCenter, setMiniBarCollapsed, setMiniBarFrame, setMiniBarSize, snapMiniBarToEdge,
-} from '../../../src/client/tts/mini-bar-state.js'
-import type { MiniBarFrame, Size } from '../../../src/client/tts/mini-bar-state.js'
-import { ls } from '../../../src/client/app/util.js'
+  deriveMiniBarFlush,
+  deriveMiniBarSide,
+  followFlushEdgesOnResize,
+  frameFromDrag,
+  frameTopInsetOf,
+  miniBarCenterOf,
+  miniBarLayout,
+  miniBarStore,
+  parseMiniBarState,
+  persistMiniBarState,
+  resetMiniBarPosition,
+  resetMiniBarSize,
+  resolveFormSize,
+  resolvedMiniBarSize,
+  setMiniBarCenter,
+  setMiniBarCollapsed,
+  setMiniBarFrame,
+  setMiniBarSize,
+  snapMiniBarToEdge,
+} from '../../../packages/client/src/tts/mini-bar-state.js'
+import type { MiniBarFrame, Size } from '../../../packages/client/src/tts/mini-bar-state.js'
+import { ls } from '../../../packages/client/src/app/util.js'
 
 const VP = { width: 1024, height: 768, chromeTopInset: 0 }
 
@@ -36,8 +54,7 @@ describe('浮窗现场：中心坐标 + 派生边', () => {
     setMiniBarCenter(200, 384, DEFAULT_MINI_BAR_SIZE, VP)
     expect(deriveMiniBarSide(miniBarStore.get(), 1024)).toBe('left')
     resetMiniBarPosition()
-    expect(JSON.parse(ls.getItem(MINI_BAR_KEY) ?? '{}'))
-      .toMatchObject({ cx: null, cy: null })
+    expect(JSON.parse(ls.getItem(MINI_BAR_KEY) ?? '{}')).toMatchObject({ cx: null, cy: null })
   })
 
   /** 贴边读数（data-flush）与呈现方向（data-side）分家：ADR-0073（现归 ADR-0100）放开自由落位之后，
@@ -72,7 +89,7 @@ describe('浮窗现场：中心坐标 + 派生边', () => {
   })
 
   it('换形态重夹保住贴边：胶囊贴右缘 → 展开仍是贴右缘', () => {
-    setMiniBarCenter(940, 384, CAPSULE_SIZE, VP)   // 胶囊贴右缘：1024-84
+    setMiniBarCenter(940, 384, CAPSULE_SIZE, VP) // 胶囊贴右缘：1024-84
     clampMiniBarIntoReachableArea(DEFAULT_MINI_BAR_SIZE, VP)
     expect(miniBarStore.get()).toMatchObject({ cx: 864, cy: 384 })
   })
@@ -84,25 +101,31 @@ describe('浮窗现场：中心坐标 + 派生边', () => {
   })
 
   it('松手吸附：gap ≤ 24 贴齐、25 不吸，两轴独立能落角', () => {
-    setMiniBarCenter(840, 660, DEFAULT_MINI_BAR_SIZE, VP)     // 右 gap 24、底 gap 8
+    setMiniBarCenter(840, 660, DEFAULT_MINI_BAR_SIZE, VP) // 右 gap 24、底 gap 8
     snapMiniBarToEdge(DEFAULT_MINI_BAR_SIZE, VP)
-    expect(miniBarStore.get()).toMatchObject({ cx: 864, cy: 668 })   // 右贴齐 + 底贴齐
-    setMiniBarCenter(839, 384, DEFAULT_MINI_BAR_SIZE, VP)     // 右 gap 25
+    expect(miniBarStore.get()).toMatchObject({ cx: 864, cy: 668 }) // 右贴齐 + 底贴齐
+    setMiniBarCenter(839, 384, DEFAULT_MINI_BAR_SIZE, VP) // 右 gap 25
     snapMiniBarToEdge(DEFAULT_MINI_BAR_SIZE, VP)
-    expect(miniBarStore.get()).toMatchObject({ cx: 839, cy: 384 })   // 原地不动
+    expect(miniBarStore.get()).toMatchObject({ cx: 839, cy: 384 }) // 原地不动
   })
 
   it('缺省轴参与吸附判定：没拖过时贴的就是右缘，吸完仍不写坐标', () => {
     resetMiniBarPosition()
     snapMiniBarToEdge(DEFAULT_MINI_BAR_SIZE, VP)
-    expect(miniBarStore.get(), '缺省状态吸完仍是缺省（不写死坐标）').toEqual({ cx: null, cy: null, w: null, h: null, collapsed: false })
+    expect(miniBarStore.get(), '缺省状态吸完仍是缺省（不写死坐标）').toEqual({
+      cx: null,
+      cy: null,
+      w: null,
+      h: null,
+      collapsed: false,
+    })
   })
 
   it('resize 跟住贴着的边：贴右缘 / 贴底缘继续贴，自由位置只夹不漂', () => {
-    setMiniBarCenter(864, 668, DEFAULT_MINI_BAR_SIZE, VP)     // 贴右 + 贴底
+    setMiniBarCenter(864, 668, DEFAULT_MINI_BAR_SIZE, VP) // 贴右 + 贴底
     followFlushEdgesOnResize(DEFAULT_MINI_BAR_SIZE, VP, { width: 1280, height: 800, chromeTopInset: 0 })
     expect(miniBarStore.get()).toMatchObject({ cx: 1120, cy: 700 })
-    setMiniBarCenter(484, 354, DEFAULT_MINI_BAR_SIZE, VP)     // 自由位置
+    setMiniBarCenter(484, 354, DEFAULT_MINI_BAR_SIZE, VP) // 自由位置
     followFlushEdgesOnResize(DEFAULT_MINI_BAR_SIZE, VP, { width: 1280, height: 800, chromeTopInset: 0 })
     expect(miniBarStore.get()).toMatchObject({ cx: 484, cy: 354 })
   })
@@ -117,7 +140,7 @@ describe('浮窗现场：中心坐标 + 派生边', () => {
   })
 
   it('resize 不把缺省轴钉成数字：只有横向落过位时，高度变化后纵向仍居中', () => {
-    miniBarStore.set({ cx: 200, cy: null, w: null, h: null, collapsed: false })   // 旧现场 left + anchorY null 的形状
+    miniBarStore.set({ cx: 200, cy: null, w: null, h: null, collapsed: false }) // 旧现场 left + anchorY null 的形状
     followFlushEdgesOnResize(DEFAULT_MINI_BAR_SIZE, VP, { width: 1024, height: 1080, chromeTopInset: 0 })
     expect(miniBarStore.get(), '纵向缺省不该被写成旧视口中心 384').toMatchObject({ cx: 200, cy: null })
   })
@@ -132,69 +155,102 @@ describe('浮窗现场：中心坐标 + 派生边', () => {
 
   it('只认当前形状：未发布过的旧现场（side/anchorY、x/y）回缺省，不猜', () => {
     // 键由听书面引入，没有已发布版本写过这两种形状；保留迁移分支等于为不存在的用户维护第二条读法。
-    expect(parseMiniBarState(JSON.stringify({ side: 'left', anchorY: 300, collapsed: false })))
-      .toEqual({ cx: null, cy: null, w: null, h: null, collapsed: false })
-    expect(parseMiniBarState(JSON.stringify({ x: 100, y: 200, collapsed: true })))
-      .toEqual({ cx: null, cy: null, w: null, h: null, collapsed: true })
+    expect(parseMiniBarState(JSON.stringify({ side: 'left', anchorY: 300, collapsed: false }))).toEqual({
+      cx: null,
+      cy: null,
+      w: null,
+      h: null,
+      collapsed: false,
+    })
+    expect(parseMiniBarState(JSON.stringify({ x: 100, y: 200, collapsed: true }))).toEqual({
+      cx: null,
+      cy: null,
+      w: null,
+      h: null,
+      collapsed: true,
+    })
   })
 
   it('新形状读写一致；垃圾与未知形状回缺省', () => {
-    expect(parseMiniBarState(JSON.stringify({ cx: 200, cy: 300, collapsed: true })))
-      .toEqual({ cx: 200, cy: 300, w: null, h: null, collapsed: true })
+    expect(parseMiniBarState(JSON.stringify({ cx: 200, cy: 300, collapsed: true }))).toEqual({
+      cx: 200,
+      cy: 300,
+      w: null,
+      h: null,
+      collapsed: true,
+    })
     expect(parseMiniBarState('not json')).toEqual(DEFAULT_MINI_BAR)
-    expect(parseMiniBarState(JSON.stringify({ side: 'top', anchorY: 'x' })))
-      .toEqual({ cx: null, cy: null, w: null, h: null, collapsed: true })
+    expect(parseMiniBarState(JSON.stringify({ side: 'top', anchorY: 'x' }))).toEqual({
+      cx: null,
+      cy: null,
+      w: null,
+      h: null,
+      collapsed: true,
+    })
   })
 })
 
 describe('布局读数：缺省轴解析、一次给全的落位样式、弹层翻转判据', () => {
   it('miniBarCenterOf：缺省轴解析成贴右缘 / 视口中心，落过位的轴原样给', () => {
     expect(miniBarCenterOf(DEFAULT_MINI_BAR, DEFAULT_MINI_BAR_SIZE, VP)).toEqual({ x: 864, y: 384 })
-    expect(miniBarCenterOf({ cx: 200, cy: 500, w: null, h: null, collapsed: false }, DEFAULT_MINI_BAR_SIZE, VP))
-      .toEqual({ x: 200, y: 500 })
+    expect(
+      miniBarCenterOf({ cx: 200, cy: 500, w: null, h: null, collapsed: false }, DEFAULT_MINI_BAR_SIZE, VP),
+    ).toEqual({ x: 200, y: 500 })
     // 只落过纵向：横向仍是缺省，解析成贴右缘（胶囊半宽 104）
-    expect(miniBarCenterOf({ cx: null, cy: 500, w: null, h: null, collapsed: true }, CAPSULE_SIZE, VP))
-      .toEqual({ x: 920, y: 500 })
+    expect(miniBarCenterOf({ cx: null, cy: 500, w: null, h: null, collapsed: true }, CAPSULE_SIZE, VP)).toEqual({
+      x: 920,
+      y: 500,
+    })
   })
 
   it('miniBarLayout：缺省 = 右缘居中的行内 style；落位后 = cx/cy 的像素 style', () => {
     const styleOf = (state: typeof DEFAULT_MINI_BAR): unknown => miniBarLayout(state, VP, DEFAULT_MINI_BAR_SIZE).style
     /** 两个形态的尺寸值槽都由布局读数给（胶囊尺寸从 CAPSULE_SIZE 派生，与边栏对称）。 */
     const sizeVars = {
-      '--novel-tts-panel-w': '320px', '--novel-tts-panel-h': '200px',
-      '--novel-tts-capsule-w': '208px', '--novel-tts-capsule-h': '44px',
+      '--novel-tts-panel-w': '320px',
+      '--novel-tts-panel-h': '200px',
+      '--novel-tts-capsule-w': '208px',
+      '--novel-tts-capsule-h': '44px',
     }
-    expect(styleOf(DEFAULT_MINI_BAR))
-      .toEqual({
-        transform: 'translate(-50%,-50%)', left: '864px', top: '384px', ...sizeVars,
-      })
-    expect(styleOf({ cx: 484, cy: 354, w: null, h: null, collapsed: false }))
-      .toEqual({
-        transform: 'translate(-50%,-50%)', left: '484px', top: '354px', ...sizeVars,
-      })
+    expect(styleOf(DEFAULT_MINI_BAR)).toEqual({
+      transform: 'translate(-50%,-50%)',
+      left: '864px',
+      top: '384px',
+      ...sizeVars,
+    })
+    expect(styleOf({ cx: 484, cy: 354, w: null, h: null, collapsed: false })).toEqual({
+      transform: 'translate(-50%,-50%)',
+      left: '484px',
+      top: '354px',
+      ...sizeVars,
+    })
     // 只落过纵向：X 也是解析后的右缘像素——缺省轴不再分「交给样式层」这一路
-    expect(styleOf({ cx: null, cy: 500, w: null, h: null, collapsed: false }))
-      .toEqual({
-        transform: 'translate(-50%,-50%)', left: '864px', top: '500px', ...sizeVars,
-      })
+    expect(styleOf({ cx: null, cy: 500, w: null, h: null, collapsed: false })).toEqual({
+      transform: 'translate(-50%,-50%)',
+      left: '864px',
+      top: '500px',
+      ...sizeVars,
+    })
   })
 
   it('miniBarLayout 的 side / flush 就是两个 derive 的答案（派生口径不变）', () => {
     const states = [
       DEFAULT_MINI_BAR,
-      { cx: 140, cy: 384, w: null, h: null, collapsed: false },   // 贴左缘
-      { cx: 600, cy: 384, w: null, h: null, collapsed: false },   // 右半屏自由落位
-      { cx: 400, cy: 384, w: null, h: null, collapsed: false },   // 左半屏自由落位
+      { cx: 140, cy: 384, w: null, h: null, collapsed: false }, // 贴左缘
+      { cx: 600, cy: 384, w: null, h: null, collapsed: false }, // 右半屏自由落位
+      { cx: 400, cy: 384, w: null, h: null, collapsed: false }, // 左半屏自由落位
     ]
     for (const state of states) {
       const layout = miniBarLayout(state, VP, DEFAULT_MINI_BAR_SIZE)
       expect(layout.side, 'side 仍是 deriveMiniBarSide 的答案').toBe(deriveMiniBarSide(state, VP.width))
-      expect(layout.flush, 'flush 仍是 deriveMiniBarFlush 的答案')
-        .toBe(deriveMiniBarFlush(state, DEFAULT_MINI_BAR_SIZE, VP))
+      expect(layout.flush, 'flush 仍是 deriveMiniBarFlush 的答案').toBe(
+        deriveMiniBarFlush(state, DEFAULT_MINI_BAR_SIZE, VP),
+      )
     }
     expect(miniBarLayout(DEFAULT_MINI_BAR, VP, DEFAULT_MINI_BAR_SIZE)).toMatchObject({ side: 'right', flush: 'right' })
-    expect(miniBarLayout({ cx: 600, cy: 384, w: null, h: null, collapsed: false }, VP, DEFAULT_MINI_BAR_SIZE))
-      .toMatchObject({ side: 'right', flush: 'none' })
+    expect(
+      miniBarLayout({ cx: 600, cy: 384, w: null, h: null, collapsed: false }, VP, DEFAULT_MINI_BAR_SIZE),
+    ).toMatchObject({ side: 'right', flush: 'none' })
   })
 })
 describe('浮窗尺寸现场：意图与呈现分离', () => {
@@ -214,15 +270,31 @@ describe('浮窗尺寸现场：意图与呈现分离', () => {
   it('视口小于下限：呈现尺寸取下限（块可溢出视口，不崩）', () => {
     const small = { width: 200, height: 120, chromeTopInset: 0 }
     expect(resolvedMiniBarSize(DEFAULT_MINI_BAR, small)).toEqual({ width: 260, height: 162 })
-    expect(resolvedMiniBarSize({ cx: null, cy: null, w: 480, h: 300, collapsed: false }, small))
-      .toEqual({ width: 260, height: 162 })
+    expect(resolvedMiniBarSize({ cx: null, cy: null, w: 480, h: 300, collapsed: false }, small)).toEqual({
+      width: 260,
+      height: 162,
+    })
   })
 
   it('视口夹取：视口 600×500 时 520×420 原样，视口 500×450 时宽夹到 484', () => {
-    expect(resolvedMiniBarSize({ cx: null, cy: null, w: 520, h: 420, collapsed: false }, { width: 600, height: 500, chromeTopInset: 0 }))
-      .toEqual({ width: 520, height: 420 })
-    expect(resolvedMiniBarSize({ cx: null, cy: null, w: 520, h: 420, collapsed: false }, { width: 500, height: 450, chromeTopInset: 0 }))
-      .toEqual({ width: 484, height: 420 })
+    expect(
+      resolvedMiniBarSize(
+        { cx: null, cy: null, w: 520, h: 420, collapsed: false },
+        { width: 600, height: 500, chromeTopInset: 0 },
+      ),
+    ).toEqual({
+      width: 520,
+      height: 420,
+    })
+    expect(
+      resolvedMiniBarSize(
+        { cx: null, cy: null, w: 520, h: 420, collapsed: false },
+        { width: 500, height: 450, chromeTopInset: 0 },
+      ),
+    ).toEqual({
+      width: 484,
+      height: 420,
+    })
   })
 
   it('设置与复位：写数值 / 写 null；同值不触发订阅（commit 早退含两轴）', () => {
@@ -238,12 +310,17 @@ describe('浮窗尺寸现场：意图与呈现分离', () => {
   })
 
   it('旧形状与垃圾：w/h 缺失或非法 → 该轴回 null，不猜', () => {
-    expect(parseMiniBarState(JSON.stringify({ cx: null, cy: null, collapsed: false })))
-      .toMatchObject({ w: null, h: null })
-    expect(parseMiniBarState(JSON.stringify({ cx: null, cy: null, w: '900', h: Number.NaN, collapsed: false })))
-      .toMatchObject({ w: null, h: null })
-    expect(parseMiniBarState(JSON.stringify({ cx: null, cy: null, w: 380, collapsed: false })))
-      .toMatchObject({ w: 380, h: null })
+    expect(parseMiniBarState(JSON.stringify({ cx: null, cy: null, collapsed: false }))).toMatchObject({
+      w: null,
+      h: null,
+    })
+    expect(
+      parseMiniBarState(JSON.stringify({ cx: null, cy: null, w: '900', h: Number.NaN, collapsed: false })),
+    ).toMatchObject({ w: null, h: null })
+    expect(parseMiniBarState(JSON.stringify({ cx: null, cy: null, w: 380, collapsed: false }))).toMatchObject({
+      w: 380,
+      h: null,
+    })
   })
 })
 
@@ -309,10 +386,10 @@ describe('浮窗可达区：宿主窗控带是不可达区', () => {
   const topEdgeOf = (cy: number | null, size: Size): number => (cy ?? 0) - size.height / 2
 
   it('缺省纵向落位在可达区中心，不在视口中心（§1 缺省轴）', () => {
-    expect(miniBarCenterOf(DEFAULT_MINI_BAR, CAPSULE_SIZE, VP_CHROME).y)
-      .toBe(chromeTop + (VP_CHROME.height - chromeTop) / 2)
-    expect(miniBarCenterOf(DEFAULT_MINI_BAR, CAPSULE_SIZE, VP_CHROME).x)
-      .toBe(VP_CHROME.width - CAPSULE_SIZE.width / 2)   // 横轴没有带：照旧贴右缘
+    expect(miniBarCenterOf(DEFAULT_MINI_BAR, CAPSULE_SIZE, VP_CHROME).y).toBe(
+      chromeTop + (VP_CHROME.height - chromeTop) / 2,
+    )
+    expect(miniBarCenterOf(DEFAULT_MINI_BAR, CAPSULE_SIZE, VP_CHROME).x).toBe(VP_CHROME.width - CAPSULE_SIZE.width / 2) // 横轴没有带：照旧贴右缘
   })
 
   it('拖到右上角松手吸附：落角，顶边正好压在安全顶上', () => {
@@ -329,8 +406,10 @@ describe('浮窗可达区：宿主窗控带是不可达区', () => {
     const tight = { width: 1024, height: 200, chromeTopInset: chromeTop }
     setMiniBarCenter(500, 148, DEFAULT_MINI_BAR_SIZE, tight)
     snapMiniBarToEdge(DEFAULT_MINI_BAR_SIZE, tight)
-    expect(topEdgeOf(miniBarStore.get().cy, DEFAULT_MINI_BAR_SIZE), '吸附主动把块送进带里 = §1 违例')
-      .toBeGreaterThanOrEqual(chromeTop)
+    expect(
+      topEdgeOf(miniBarStore.get().cy, DEFAULT_MINI_BAR_SIZE),
+      '吸附主动把块送进带里 = §1 违例',
+    ).toBeGreaterThanOrEqual(chromeTop)
   })
 
   it('落在窗控带下的旧现场，重夹时捞回可达区（§6 卡死自愈）', () => {
@@ -413,8 +492,7 @@ describe('窗控带读数：落盘旧现场与晚出现的标记都要自愈', (
       x: VP_CHROME.width - CAPSULE_SIZE.width / 2,
       y: chromeTop + CAPSULE_SIZE.height / 2,
     })
-    expect(miniBarLayout(stale, VP_CHROME, CAPSULE_SIZE).style.top)
-      .toBe(`${chromeTop + CAPSULE_SIZE.height / 2}px`)
+    expect(miniBarLayout(stale, VP_CHROME, CAPSULE_SIZE).style.top).toBe(`${chromeTop + CAPSULE_SIZE.height / 2}px`)
   })
 
   it('窗控带标记晚于首渲出现：根节点属性一变，控制器不等 resize 就更新安全顶', async () => {

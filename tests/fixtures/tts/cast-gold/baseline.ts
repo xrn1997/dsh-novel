@@ -1,7 +1,7 @@
 /**
  * 金标基线读数：**只许变好**。
  * 每次规则改进后手动下调对应误差项、上调准确度；任何一项变差都说明这次改动在别处捅了洞。
- * 数字来源：`pnpm vitest run tests/services/tts/planner/cast-precision.test.ts` 的报告行。
+ * 数字来源：`pnpm vitest run tests/server/services/tts/planner/cast-precision.test.ts` 的报告行。
  *
  * 口径：这是**回归闸**，不是「改前 / 改后」的对照——改前的实现没有准入投影与这些金标判据，
  * 跑不出同一张表。要证明「比上一版好」，得拿对应的旧实现另跑一遍，别把这张表当改进证据。

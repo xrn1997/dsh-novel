@@ -18,17 +18,45 @@ export const RULE_CONTAINERS = ['rules', 'ruleSearch', 'ruleBookInfo', 'ruleToc'
  * 各有消费者。未列出的按 `rule-value`（新字段冒出来靠普查的拒绝读数与矩阵行发现，不再设字段分母）。
  */
 export const FIELD_CONSUMERS: Record<string, 'rule-list' | 'rule-value' | 'js' | 'regex' | 'words' | 'flag'> = {
-  bookList: 'rule-list', chapterList: 'rule-list', ruleBookList: 'rule-list', ruleChapterList: 'rule-list',
-  downloadUrls: 'rule-list', relatedBooks: 'rule-list', ruleContentList: 'rule-list',
-  nextContentUrl: 'rule-value', nextTocUrl: 'rule-value', ruleNextContentUrl: 'rule-value', ruleNextTocUrl: 'rule-value',
-  formatJs: 'js', preUpdateJs: 'js', webJs: 'js', callBackJs: 'js', coverDecodeJs: 'js',
-  ruleContentDecode: 'js', imageDecode: 'js', payAction: 'js', ruleReview: 'js',
-  sourceRegex: 'regex', replaceRegex: 'regex', ruleReplaceRegex: 'regex', ruleSourceRegex: 'regex',
-  checkKeyWord: 'words', ruleCheckKeyWord: 'words',
-  canReName: 'flag', isVolume: 'flag', isVip: 'flag', isPay: 'flag', imageStyle: 'flag', ruleImageStyle: 'flag',
+  bookList: 'rule-list',
+  chapterList: 'rule-list',
+  ruleBookList: 'rule-list',
+  ruleChapterList: 'rule-list',
+  downloadUrls: 'rule-list',
+  relatedBooks: 'rule-list',
+  ruleContentList: 'rule-list',
+  nextContentUrl: 'rule-value',
+  nextTocUrl: 'rule-value',
+  ruleNextContentUrl: 'rule-value',
+  ruleNextTocUrl: 'rule-value',
+  formatJs: 'js',
+  preUpdateJs: 'js',
+  webJs: 'js',
+  callBackJs: 'js',
+  coverDecodeJs: 'js',
+  ruleContentDecode: 'js',
+  imageDecode: 'js',
+  payAction: 'js',
+  ruleReview: 'js',
+  sourceRegex: 'regex',
+  replaceRegex: 'regex',
+  ruleReplaceRegex: 'regex',
+  ruleSourceRegex: 'regex',
+  checkKeyWord: 'words',
+  ruleCheckKeyWord: 'words',
+  canReName: 'flag',
+  isVolume: 'flag',
+  isVip: 'flag',
+  isPay: 'flag',
+  imageStyle: 'flag',
+  ruleImageStyle: 'flag',
   // authorPrefix / authorPattern / ruleBookAuthor 这类是**字面量前后缀**，直接拼接，不过规则引擎
-  authorPrefix: 'flag', ruleBookAuthor: 'flag', authorPattern: 'flag', bookListUrl: 'flag',
-  init: 'rule-value', ruleInit: 'rule-value',
+  authorPrefix: 'flag',
+  ruleBookAuthor: 'flag',
+  authorPattern: 'flag',
+  bookListUrl: 'flag',
+  init: 'rule-value',
+  ruleInit: 'rule-value',
 }
 
 /** 非规则字段不计入编译入口分母，但要报出来：它们是「书源读得出、本仓字段都没取」的候选面 */
@@ -37,7 +65,12 @@ export const isRuleField = (field: string): boolean => {
   return !kind || kind.startsWith('rule-')
 }
 
-export interface RuleSite { src: string; where: string; rule: string; usage: 'list' | 'value' }
+export interface RuleSite {
+  src: string
+  where: string
+  rule: string
+  usage: 'list' | 'value'
+}
 
 /** 条目 → raw 容器（`raw` 缺席时条目本身就是 raw 层，与导入前的旧库形态同口径） */
 export const rawOf = (entry: unknown): RawSource => {
@@ -69,7 +102,9 @@ export function collectRules(entry: unknown): RuleSite[] {
       try {
         const parsed: unknown = JSON.parse(box)
         if (isRecord(parsed)) collectBox(container, parsed, src, out)
-      } catch { /* 坏 JSON 由导入面点名，不在这里重复判 */ }
+      } catch {
+        /* 坏 JSON 由导入面点名，不在这里重复判 */
+      }
       continue
     }
     if (isRecord(box)) collectBox(container, box, src, out)
@@ -82,7 +117,7 @@ export function collectBox(container: string, box: RawSource, src: string, out: 
     if (!isRuleField(field)) continue
     const usage = FIELD_CONSUMERS[field] === 'rule-list' ? 'list' : 'value'
     // Json 数组元素在运行时是任意 JSON；逐个判形，元素不是串就不进规则面。
-    const vals: unknown[] = Array.isArray(value) ? value as unknown[] : [value]
+    const vals: unknown[] = Array.isArray(value) ? (value as unknown[]) : [value]
     for (const v of vals) {
       if (typeof v === 'string' && v.trim() !== '') out.push({ src, where: `${container}.${field}`, rule: v, usage })
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { paperInk, paperLiveInk } from '../../../src/client/app/util.js'
-import { TOKENS_CSS } from '../../../src/client/styles/tokens.js'
+import { paperInk, paperLiveInk } from '../../../packages/client/src/app/util.js'
+import { TOKENS_CSS } from '../../../packages/client/src/styles.js'
 
 /**
  * 跟读高亮的字色由纸色现算（`ADR-0076`）：纸色是用户自选的，固定一个 hex 会在某些纸上
@@ -13,7 +13,13 @@ type Rgb = [number, number, number]
 function rgbOf(hex: string): Rgb {
   const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex)
   if (m === null || m[1] === undefined) throw new Error(`不是 hex：${hex}`)
-  const digits = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1]
+  const digits =
+    m[1].length === 3
+      ? m[1]
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : m[1]
   const n = parseInt(digits, 16)
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
@@ -107,8 +113,7 @@ describe('paperLiveInk：纸色 → 跟读字色（离墨最远且够读）', ()
       const live = paperLiveInk(paper)
       expect(live, `${paper} 算出一个 hex`).toMatch(/^#[0-9a-f]{6}$/)
       const body = contrast(paperInk(paper), paper)
-      expect(contrast(live, paper), `${paper} 上不比正文更弱`)
-        .toBeGreaterThanOrEqual(Math.min(READABLE, body) - 0.01)
+      expect(contrast(live, paper), `${paper} 上不比正文更弱`).toBeGreaterThanOrEqual(Math.min(READABLE, body) - 0.01)
       const side = (luminance(live) - luminance(paper)) * (luminance(paperInk(paper)) - luminance(paper))
       expect(side, `${paper} 上与正文同一侧（不反色）`).toBeGreaterThan(0)
       expect(live, `${paper} 上不是正文墨色`).not.toBe(paperInk(paper))
