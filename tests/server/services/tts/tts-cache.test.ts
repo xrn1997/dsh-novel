@@ -219,6 +219,7 @@ describe('TtsAudioCache', () => {
     await fs.utimes(external, oldT, oldT)
 
     const cache = new TtsAudioCache(dir, 50) // 上限比旧文件小、比新条目更小
+    const prune = vi.spyOn(SizeLedger.prototype, 'prune')
     const gate = gateNextReaddir()
     // 本实例的第一笔写：字节与侧车都落盘之后，建索引的那一发 readdir 停在闸上——保留集仍握着
     const writing = cache.put(KEY_B, Buffer.alloc(150, 2), 'audio/wav', 1)
@@ -228,7 +229,13 @@ describe('TtsAudioCache', () => {
     expect(await cache.has(KEY_B), '预约保留的刚写入条目仍在').toBe(true)
     gate.release()
     await writing
+    // 等释放预约时可能触发的后台清理完成，避免读口抢先返回造成假绿。
+    for (const result of prune.mock.results) {
+      if (result.type === 'return') await result.value
+    }
     expect(await cache.has(KEY_B), '写完之后的读口仍拿得到字节').toBe(true)
+    await cache.prune()
+    expect(await cache.has(KEY_B), '下一轮独立扫描仍可淘汰超限条目').toBe(false)
   })
 
   it('覆盖同一键不把旧字节重复计入总量', async () => {

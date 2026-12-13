@@ -159,6 +159,21 @@ describe('SizeLedger 的全扫间隔', () => {
     await expect(fs.stat(b)).rejects.toThrow()
   })
 
+  it('释放另一条预约触发的补扫仍保护本轮刚写入的文件', async () => {
+    const dir = await makeTempDir('novel-ledger-retry-')
+    const ledger = new SizeLedger(dir, 10)
+    const fresh = path.join(dir, 'fresh')
+    const other = path.join(dir, 'other')
+    const release = ledger.reserve([other])
+    await fs.writeFile(other, Buffer.alloc(20))
+    await fs.writeFile(fresh, Buffer.alloc(20))
+    await ledger.afterWrite([{ file: fresh, bytes: 20 }], new Set([fresh]))
+    release()
+    await vi.waitFor(() => expect(ledger.totalBytes).toBe(20))
+    await expect(fs.stat(fresh)).resolves.toMatchObject({ size: 20 })
+    await expect(fs.stat(other)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('同一路径两次预约：先释放一次仍受保护，全部释放后补跑 prune', async () => {
     const dir = await makeTempDir('novel-ledger-refcount-')
     let cap = 1000
@@ -188,7 +203,7 @@ describe('SizeLedger 的全扫间隔', () => {
 
     release2()
     await vi.waitFor(async () => {
-      await expect(fs.stat(b), '预约全释放 + prunePending 补跑后淘汰').rejects.toThrow()
+      await expect(fs.stat(b), '预约全释放后补扫淘汰').rejects.toThrow()
     })
   })
 })

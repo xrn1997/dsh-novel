@@ -38,7 +38,7 @@ export class SizeLedger {
   private pendingKeep = new Set<string>()
   /** 写入前的保留登记（按路径引用计数）：同一路径并发写入时，任一写方释放不会提前解除另一写方的保护。 */
   private readonly reserved = new Map<string, number>()
-  private prunePendingOnRelease = false
+  private retryKeep: ReadonlySet<string> | null = null
 
   constructor(dirs: string | readonly string[], maxBytes: ValueSource<number>) {
     this.dirs = typeof dirs === 'string' ? [dirs] : dirs
@@ -57,9 +57,10 @@ export class SizeLedger {
         if (next <= 0) this.reserved.delete(file)
         else this.reserved.set(file, next)
       }
-      if (this.reserved.size === 0 && this.prunePendingOnRelease) {
-        this.prunePendingOnRelease = false
-        void this.prune().catch(() => undefined)
+      if (this.reserved.size === 0 && this.retryKeep !== null) {
+        const keep = this.retryKeep
+        this.retryKeep = null
+        void this.prune(keep).catch(() => undefined)
       }
     }
   }
@@ -112,6 +113,7 @@ export class SizeLedger {
     const files = await this.scanFiles()
     let total = files.reduce((sum, f) => sum + f.size, 0)
     const deleted = new Set<string>()
+    const skippedReserved: string[] = []
     if (total > maxBytes) {
       files.sort((a, b) => a.mtimeMs - b.mtimeMs)
       for (const f of files) {
@@ -120,7 +122,7 @@ export class SizeLedger {
         // 以及写入前就预约的（落盘窗口里的文件）。
         if (keep.has(f.file) || this.pendingKeep.has(f.file)) continue
         if (this.reserved.has(f.file)) {
-          this.prunePendingOnRelease = true
+          skippedReserved.push(f.file)
           continue
         }
         try {
@@ -132,6 +134,12 @@ export class SizeLedger {
         }
       }
     }
+    // 只有最近一轮仍因预约而超限才补扫。补扫延续该轮的写后保留，
+    // 否则释放另一条预约也会误删刚写入的文件。
+    this.retryKeep =
+      total > maxBytes && skippedReserved.some((file) => !this.pendingKeep.has(file))
+        ? new Set([...keep, ...this.pendingKeep])
+        : null
     const raced = this.writesDuringScan
     this.writesDuringScan = []
     this.scanning = false
