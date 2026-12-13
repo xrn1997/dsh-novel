@@ -549,10 +549,10 @@ describe('cordis 源经 TtsService：源清单与合成分流', () => {
       return synth(req)
     }
     const svc = await serviceWith(() => normalizeSpeechSynthesis(mock.service))
-    const req = { engineId: CORDIS_ENGINE_ID, text: '换声', rate: 1, voice: '冰糖', speakerId: 'role' }
+    const req = { engineId: CORDIS_ENGINE_ID, text: '换声', rate: 1, voice: 'female_0033_b', speakerId: 'role' }
     const result = await svc.synthesize(req)
     expect(await svc.synthesize(req)).toEqual(result)
-    expect(mock.requests).toMatchObject([{ voice: '冰糖', expectedConfigFingerprint: 'new' }])
+    expect(mock.requests).toMatchObject([{ voice: 'female_0033_b', expectedConfigFingerprint: 'new' }])
   })
 
   it('外部供应商同指纹只在同实例复用，卸载后可续播最近缓存', async () => {
@@ -594,9 +594,9 @@ describe('cordis 源经 TtsService：源清单与合成分流', () => {
       throw Object.assign(new Error('voice changed'), { code: 'speech-engine-changed', status: 409 })
     }
     const svc = await serviceWith(() => normalizeSpeechSynthesis(mock.service))
-    const req = { engineId: CORDIS_ENGINE_ID, text: '重试', rate: 1, voice: '冰糖', speakerId: 'role' }
+    const req = { engineId: CORDIS_ENGINE_ID, text: '重试', rate: 1, voice: 'female_0033_b', speakerId: 'role' }
     expect((await rejectionOf(() => svc.synthesize(req))).code).toBe('TTS_ENGINE_UNAVAILABLE')
-    expect(mock.requests.map((r) => r.voice)).toEqual(['冰糖', '冰糖'])
+    expect(mock.requests.map((r) => r.voice)).toEqual(['female_0033_b', 'female_0033_b'])
   })
 
   it('目录显式语言优先于汉字名，音色表保留选角特征', () => {
@@ -791,6 +791,62 @@ describe('跨插件类型的边界', () => {
     )
     const imported = staticImportsOf(source).filter((i) => i.specifier.startsWith('dsh-xiaomi-tts'))
     expect(imported).toStrictEqual([{ specifier: 'dsh-xiaomi-tts/host-api', typeOnly: true }])
+  })
+})
+
+describe('effectiveVoice：非 customVoice 模型只发目录内音色（目录外旧音色退回缺省）', () => {
+  it('customVoice=false 且目录非空时：目录外旧音色从 synthesize 与 prepare 剥离，目录内音色原样透传', async () => {
+    const preparedVoices: Array<string | undefined> = []
+    const mock = mockSpeechService()
+    mock.service.prepareSynthesis = (req) => {
+      preparedVoices.push(req?.voice)
+      return {
+        provider: 'xiaomi',
+        format: 'wav',
+        engineRevision: 1,
+        configFingerprint: 'fp-1',
+      }
+    }
+    const normalized = normalizeSpeechSynthesis(mock.service)
+    await normalized.synthesize({ text: '旧书残留', voice: 'stale-other-provider-voice' })
+    await normalized
+      .prepare?.({ text: '快照残留', voice: 'stale-other-provider-voice' })
+      .synthesize({ text: '快照残留' })
+    await normalized.synthesize({ text: '命中目录', voice: 'female_0033_b' })
+
+    expect(mock.requests.map((r) => r.voice)).toEqual([undefined, undefined, 'female_0033_b'])
+    expect(preparedVoices).toEqual([undefined])
+  })
+
+  it('customVoice=true 时：目录外自定义音色原样透传', async () => {
+    const base = capabilitiesWith(VOICES)
+    const caps: SpeechCapabilities = {
+      ...base,
+      providers: base.providers.map((p) => ({
+        ...p,
+        models: p.models.map((m) => ({ ...m, customVoice: true })),
+      })),
+    }
+    const mock = mockSpeechService({ capabilities: caps })
+    const normalized = normalizeSpeechSynthesis(mock.service)
+    await normalized.synthesize({ text: '自定义声线', voice: 'custom-user-voice' })
+    expect(spokenOf(must(mock.requests[0], '宿主请求')).voice).toBe('custom-user-voice')
+  })
+
+  it('external:* 供应商：engine.models[].voices 非空时过滤目录外音色，为空时原样透传', async () => {
+    const withCatalog = mockSpeechService({ capabilities: externalEnumCapabilities() })
+    const normalizedWithCatalog = normalizeSpeechSynthesis(withCatalog.service)
+    await normalizedWithCatalog.synthesize({ text: '旧音色', voice: 'stale-voice' })
+    await normalizedWithCatalog.synthesize({ text: '有效音色', voice: 'male_0004_a' })
+    expect(withCatalog.requests.map((r) => r.voice)).toEqual([undefined, 'male_0004_a'])
+
+    const emptyCatalog = mockSpeechService({
+      capabilities: externalTakeoverCapabilities(),
+      currentProvider: () => 'external:test',
+    })
+    const normalizedEmpty = normalizeSpeechSynthesis(emptyCatalog.service)
+    await normalizedEmpty.synthesize({ text: '无列表模型', voice: 'external-voice-id' })
+    expect(spokenOf(must(emptyCatalog.requests[0], '外部请求')).voice).toBe('external-voice-id')
   })
 })
 

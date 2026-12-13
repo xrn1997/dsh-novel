@@ -95,6 +95,31 @@ function voiceRateOf(
 }
 
 /**
+ * 音色兜底守卫：非 `customVoice` 且当前模型已声明非空音色表时，只转发目录内存在的音色 id；
+ * 目录外旧 id（常见于旧书切换供应商后的 `ShelfBook.listen.voice` 残留）丢弃并退回服务默认选择，
+ * 避免上游按未知音色直接报 400。`customVoice: true` 或未声明音色表时原样透传。
+ */
+function effectiveVoiceOf(
+  svc: SpeechSynthesisService,
+  caps: SpeechCapabilities,
+  voice: string | undefined,
+): string | undefined {
+  if (voice === undefined) return undefined
+  const providerId = effectiveProviderId(svc, caps)
+  if (providerId.startsWith('external:')) {
+    const engineModels = caps.engine?.models ?? []
+    const modelId = caps.engine?.selection?.model ?? effectiveModelId(caps, providerId)
+    const extModel = engineModels.find((m) => m.id === modelId) ?? engineModels[0]
+    const extVoices = extModel?.voices ?? []
+    return extVoices.length === 0 || extVoices.some((v) => v.id === voice) ? voice : undefined
+  }
+  const provider = caps.providers.find((p) => p.id === providerId)
+  const model = provider?.models.find((m) => m.id === provider.selectedModel)
+  if (model === undefined || model.customVoice || model.voices.length === 0) return voice
+  return model.voices.some((v) => v.id === voice) ? voice : undefined
+}
+
+/**
  * cordis 支的缓存键材料（`TtsSynthesisPlan.identity` 的那一位）。**键材料与 rate→voiceRate 映射同侧**：取的是映射的
  * 输入（原始音色与语速），服务换口径时这里必须跟着看。本支没有 URL，用服务身份串当哨兵顶上（它不可能是 http(s) 地址）。
  *
@@ -204,12 +229,13 @@ export function normalizeSpeechSynthesis(svc: SpeechSynthesisService): Normalize
       capabilities: live,
       effectiveProviderId: liveProvider,
     })
+    const voice = effectiveVoiceOf(svc, live, req.voice)
     const voiceRate = voiceRateOf(svc, live, req.rate)
     const instruction = speechInstructionOf(liveProfile, req.instruction)
     // VoiceDesign 是能力闸：只有当前模型真的声明了 voiceDesign 才发；逐片流式从不填这一格。
     const voiceDesignPrompt = liveProfile.hasVoiceDesign ? req.voiceDesignPrompt : undefined
     return {
-      ...(req.voice === undefined ? {} : { voice: req.voice }),
+      ...(voice === undefined ? {} : { voice }),
       ...(voiceRate === undefined ? {} : { voiceRate }),
       ...(instruction === undefined ? {} : { speechInstruction: instruction }),
       ...(voiceDesignPrompt === undefined ? {} : { voiceDesignPrompt }),
