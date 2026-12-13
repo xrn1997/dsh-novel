@@ -85,7 +85,8 @@ Thumbs.db
 # Qoder 里整棵重生成；入库会让一份落后的“现状”跟着每次 clone 跑门漂，导致误导。
 .qoder/
 
-# 发布包根的构建期文档与截图（事实源在仓根，pack 前由 scripts/sync-package-docs.ts 复制）
+# 发布包根的构建期文档（事实源在仓根，pack 前由 scripts/sync-package-docs.ts 复制）。
+# 截图不在此列：它是入库镜像——市场按条目 URL( packages/plugin )读取包内 screenshots.json，
+# 指不到的图在 GitHub 上就是 404，所以包内那份必须入库，prepack 只负责从仓根刷新它。
 packages/plugin/README.md
 packages/plugin/LICENSE
-packages/plugin/docs/screenshots

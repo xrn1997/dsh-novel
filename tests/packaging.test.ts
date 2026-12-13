@@ -147,6 +147,29 @@ describe('包形态声明', () => {
       ).toBe(true)
     }
   })
+  it('包内截图是仓根截图的入库镜像：市场按条目 URL 解析包内相对路径', () => {
+    // 市场（awesome-dsh-plugin 的 recorder）取图的基准是**条目 URL 目录** + screenshots.json
+    // 里的相对路径。条目指到 packages/plugin 之后，那个基准就是包根，所以清单里的图必须真在
+    // 包目录下；指不到的图会被静默判 404 丢掉。仓根 docs/screenshots 仍是唯一事实源，
+    // 包内这份由 prepack 刷新，本门钉住两侧同一份字节，免得改了图只更新一边。
+    const declared = JSON.parse(readFileSync('packages/plugin/screenshots.json', 'utf8')) as unknown
+    expect(Array.isArray(declared) && declared.length > 0 && declared.every((item) => typeof item === 'string')).toBe(
+      true,
+    )
+    const images = declared as string[]
+    for (const image of images) {
+      expect(image.startsWith('/'), `截图不能是绝对路径：${image}`).toBe(false)
+      expect(image.split('/'), `截图不能跳出包目录：${image}`).not.toContain('..')
+      const mirror = path.join('packages/plugin', image)
+      expect(existsSync(image), `仓根缺截图：${image}`).toBe(true)
+      expect(existsSync(mirror), `包内缺截图（改图后忘了提交镜像？）：${mirror}`).toBe(true)
+      expect(readFileSync(mirror).equals(readFileSync(image)), `包内截图与仓根不一致：${image}`).toBe(true)
+    }
+    // 镜像目录里不许有清单之外的文件：多出来的图既不会被市场读到，也会跟着 npm 包发出去。
+    expect(readdirSync('packages/plugin/docs/screenshots').sort()).toEqual(
+      images.map((image) => path.basename(image)).sort(),
+    )
+  })
   it('展示元信息：icon 与 locale meta 随包导出（宿主未激活也读，缺失即落包名与默认插画）', () => {
     expect(at(pkg, 'icon')).toBe('./icon.svg')
     expect(at(pkg, 'exports', './icon')).toBe('./icon.svg')

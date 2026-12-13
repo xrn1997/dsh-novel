@@ -17,7 +17,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xrn1997/dsh-novel.git"
+    "url": "git+https://github.com/xrn1997/dsh-novel.git",
+    "directory": "packages/plugin"
   },
   "homepage": "https://github.com/xrn1997/dsh-novel#readme",
   "bugs": {
