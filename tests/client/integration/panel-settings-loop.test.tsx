@@ -41,7 +41,7 @@ const installShelfFetch = (): void => {
 
 /** 表单里的「单源搜索超时」输入框：值是生效值，改它即产生一条脏草稿。 */
 const timeoutInput = (): HTMLInputElement =>
-  must(screen.getByLabelText('单源搜索超时'), '单源搜索超时输入框') as HTMLInputElement
+  must<HTMLElement>(screen.getByLabelText('单源搜索超时'), '单源搜索超时输入框') as HTMLInputElement
 
 beforeEach(() => {
   resetSettingsSurfaceForTests()

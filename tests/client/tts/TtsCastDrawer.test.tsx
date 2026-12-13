@@ -139,7 +139,7 @@ afterEach(() => {
 
 async function findCard(name: string): Promise<HTMLElement> {
   const select = await screen.findByLabelText(`音色 · ${name}`)
-  return must(select.closest('.novel-tts-cast-card'), `${name} card`) as HTMLElement
+  return must<Element>(select.closest('.novel-tts-cast-card'), `${name} card`) as HTMLElement
 }
 
 describe('TtsCastDrawer · 演员表读数', () => {
