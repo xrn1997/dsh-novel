@@ -128,6 +128,7 @@ function mockSpeechService(
     subscribeEngine: unused,
     configureProvider: unused,
     resolveProvider: unused,
+    prepareSynthesis: unused,
     streamPcm: unused,
     capabilities: () => opts.capabilities ?? capabilitiesWith(VOICES),
     synthesize: async (request) => {

@@ -13,7 +13,7 @@ import type { TtsSourceProfile } from '@dsh-novel/shared/wire.js'
 /**
  * 能力分档的假体穷举。分档是**闸门**：T0 不许出角色块、T2 才允许逐片指令；判据全在可读能力位上，
  * 不碰网络也不碰宿主服务实例。九个假体各自钉一条来路（内置 / 浏览器直出 / HttpTTS / 小米 / VoiceDesign /
- * Breeze / 豆包复刻 / DeepSeek / 外部枚举），外加指纹不变量。
+ * Breeze / 豆包复刻 / 外部 DeepSeek / 外部枚举），外加指纹不变量。
  *
  * `browser:local` 固定 T0 与外部枚举位是两条最贵的红线：前者防「系统语音多就进多声」，后者防
  * 向只收枚举 id 的外部适配器发自由文本（会 400）。
@@ -274,10 +274,10 @@ describe('profileOf：cordis 内置供应商', () => {
     expect(p.instructionKind).toBe('none')
   })
 
-  it('8. DeepSeek deepseek-tts（stella / tide、无指令）→ zh 下 T1，instructionKind none', () => {
+  it('8. 外部 DeepSeek deepseek-tts（stella / tide、无指令）→ zh 下 T1，instructionKind none', () => {
     const caps = capabilities([
       provider({
-        id: 'deepseek',
+        id: 'external:deepseek',
         selectedModel: 'deepseek-tts',
         models: [
           model({
@@ -291,7 +291,12 @@ describe('profileOf：cordis 内置供应商', () => {
         ],
       }),
     ])
-    const p = profileOf({ kind: 'cordis', capabilities: caps, effectiveProviderId: 'deepseek', targetLang: 'zh' })
+    const p = profileOf({
+      kind: 'cordis',
+      capabilities: caps,
+      effectiveProviderId: 'external:deepseek',
+      targetLang: 'zh',
+    })
     expect(p.tier).toBe('T1')
     expect(p.voiceCountSameLang).toBe(2)
     expect(p.instructionKind).toBe('none')

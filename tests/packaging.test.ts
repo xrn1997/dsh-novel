@@ -255,17 +255,17 @@ describe('包形态声明', () => {
     // 比较模式必须与宿主一致：若按默认 semver（排除预发布）来验，会得出相反读数。
     const asHost = (v: string): boolean => semver.satisfies(v, range, { includePrerelease: true })
     expect(asHost(dev)).toBe(true)
-    // 线内下一个 rc / patch 跟着放行：宿主升级不再要求本插件同步发一版
+    // 早期宿主忽略 register 的 when 选项，关闭工具后仍会向模型投递。
+    expect(asHost('0.1.7-rc.1')).toBe(false)
+    expect(asHost('0.2.1-rc.5')).toBe(false)
+    expect(asHost('0.2.2-alpha.1')).toBe(false)
     expect(asHost('0.2.2-rc.1')).toBe(true)
-    // 上界必须挡住**下一条宿主线**：0.3 起要先真机验过再开口
-    expect(asHost('0.3.0-rc.1')).toBe(false)
-    // 下限的理由是**任务输出契约**：0.1.7-rc.1 起 `JobSpec` 才有 `output` 拉源（注册表按自己的
-    // 字节游标拉 `read(fromByte)`）；更早的 0.1 宿主只有 hooks 上的消费式 `readOutput`，本插件按
-    // 新契约接线，装进去任务过程行会静默丢失。区间与实测名单的事实源都在 `package.json`
-    // （两层的关系见 `ADR-0020`），这里只钉区间语义：低于下限必须挡，实测名单最早的 rc 必须放行。
-    expect(asHost('0.1.5-rc.3')).toBe(false) // 旧契约：hooks 上的 readOutput
-    expect(asHost('0.1.6-alpha.2')).toBe(false) // 同上，仍未出现 output 拉源
-    expect(asHost('0.1.7-rc.1')).toBe(true) // output 拉源从这一版开始
+    expect(asHost('0.2.2-rc.2')).toBe(true)
+    expect(asHost('0.3.0-rc.1')).toBe(true)
+    expect(asHost('0.3.1')).toBe(true)
+    expect(asHost('0.4.0-alpha.1')).toBe(false)
+    const releases = recordAt(pkg, 'dsh', 'compatibility', 'dshReleases')
+    expect(Object.keys(releases).filter((version) => !asHost(version))).toEqual([])
   })
   it('cordis.patch.yml：单条 insert，name=包名', () => {
     expect(patch.trimStart().startsWith('- insert:')).toBe(true)

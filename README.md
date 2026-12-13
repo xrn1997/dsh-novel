@@ -3,7 +3,7 @@
 [![CI](https://github.com/xrn1997/dsh-novel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xrn1997/dsh-novel/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/@xrn1997/dsh-novel.svg)](https://www.npmjs.com/package/@xrn1997/dsh-novel)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Tested with DSH 0.1.7-rc.1 … 0.2.3-alpha.4](https://img.shields.io/badge/DSH-0.1.7--rc.1%20%E2%80%A6%200.2.3--alpha.4-brightgreen)](#兼容性)
+[![Tested with DSH 0.2.2-rc.1 … 0.3.0-rc.1](https://img.shields.io/badge/DSH-0.2.2--rc.1%20%E2%80%A6%200.3.0--rc.1-brightgreen)](#兼容性)
 
 **在 DeepSeek Harness（DSH）里读网络小说与本地书。** 支持导入 [legado](https://github.com/gedoor/legado) 书源、聚合搜索与按源逛书城；提供**连续滚动、翻页阅读、摸鱼模式**三种阅读方式，支持**多角色有声剧听书**（能力分档、演员表纠错、可选章节导演、整章导出）与 **TXT / EPUB** 本地导入，并附带按需暴露的六个 `dshnovel_` AI 助手工具与中英双语界面。
 
@@ -237,8 +237,8 @@ _书源管理：待办箱置顶坏源与未验证源，下方列表统一承载�
 
 事实源：`packages/plugin/package.json` 的 `peerDependencies` 与 `dsh.compatibility.dshReleases`；本节是它们的投影。
 
-- **装得上**：`@deepseek-ai/dsh-tools` 的 peer 窗口是 **`>=0.1.7-rc.1 <0.3.0-0`**；窗口外没有支持面。
-- **真跑过**：DSH **0.1.7-rc.1、0.1.7-rc.2、0.2.0-rc.2、0.2.1-rc.1、0.2.1-rc.2、0.2.1-rc.3、0.2.1-rc.5、0.2.2-rc.1、0.2.2-rc.3、0.2.2-rc.5、0.2.3-alpha.4**。窗口内其他版本没实测过。
+- **装得上**：`@deepseek-ai/dsh-tools` 的 peer 窗口是 **`>=0.2.2-rc.1 <0.4.0-0`**；窗口外没有支持面。
+- **真跑过**：DSH **0.2.2-rc.1、0.2.2-rc.3、0.2.2-rc.5、0.2.3-alpha.4、0.3.0-rc.1**。窗口内其他版本没实测过。
 - **Node**：`engines.node >= 24`（事实源同上）。
 - **退化行为**：不带 `slots` / `layout` 界面 bundle 的 profile 只挂 Node 半与 AI 工具，不显示侧栏入口；宿主 `skills` 服务缺席时 `on-demand` 退回常驻并留日志。
 
