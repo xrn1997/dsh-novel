@@ -70,6 +70,10 @@ jobs:
 
       - name: Verify tarball contents
         run: |
+          # 清单先落盘再逐条比对：`tar | grep -q` 会让 tar 吃 SIGPIPE、刷一串 "stdout: write error"，
+          # 也省掉每检查一条就重新解一遍包。
+          tar -tzf "$TGZ" > tarball-files.txt
+          check() { grep -Fqx "$1" tarball-files.txt || { echo "tarball missing $1"; exit 1; }; }
           for p in \
             package/lib/index.js \
             package/lib/client.js \
@@ -77,11 +81,14 @@ jobs:
             package/lib/client.d.ts \
             package/cordis.patch.yml \
             package/icon.svg \
-            package/package.json; do
-            tar -tzf "$TGZ" | grep -Fqx "$p" || { echo "tarball missing $p"; exit 1; }
+            package/package.json \
+            package/docs/screenshots/screenshot-01.png; do
+            check "$p"
           done
-          for f in locale/*.json; do
-            tar -tzf "$TGZ" | grep -Fqx "package/$f" || { echo "tarball missing $f"; exit 1; }
+          # 路径按**包根**写，glob 按**仓根**取：workspace 拆包后 locale 住 packages/plugin/locale，
+          # 仍从仓根数 `locale/*.json` 会让这步在 tag 上假红（V0.17.0 的那次就是）。
+          for f in packages/plugin/locale/*.json; do
+            check "package/locale/$(basename "$f")"
           done
 
       # Release 正文：从 `CHANGELOG.md` 该版条目与 `package.json` 事实投影（规则住
