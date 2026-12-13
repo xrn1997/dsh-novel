@@ -70,7 +70,11 @@ function RowBlock<T>({
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)
       }}
-      style={shown || !observe ? undefined : { height: (height.current?.count === count ? height.current.px : 0) || count * rowHeight }}
+      style={
+        shown || !observe
+          ? undefined
+          : { height: (height.current?.count === count ? height.current.px : 0) || count * rowHeight }
+      }
     >
       {shown ? (
         list ? (

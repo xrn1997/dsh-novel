@@ -62,7 +62,9 @@ describe('WindowedRows 分段挂载', () => {
     )
     try {
       const view = (items: readonly string[]) => (
-        <WindowedRows rows={items} rowHeight={20}>{(row) => <div key={row}>{row}</div>}</WindowedRows>
+        <WindowedRows rows={items} rowHeight={20}>
+          {(row) => <div key={row}>{row}</div>}
+        </WindowedRows>
       )
       const { rerender, container } = render(view(rows(120)))
       // 第 3 段（81–120）移出可视区，实测高 800px。
