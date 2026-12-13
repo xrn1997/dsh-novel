@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import * as semver from 'semver'
-import { NOVEL_GLYPH_PATH, NOVEL_GLYPH_VIEWBOX } from '../packages/client/src/app/novel-glyph.js'
 import { must } from './support/fixture.js'
 
 /**
@@ -155,8 +154,9 @@ describe('包形态声明', () => {
     expect(stringsAt(pkg, 'files')).toEqual(expect.arrayContaining(['locale', 'icon.svg']))
     const icon = readFileSync('packages/plugin/icon.svg', 'utf8')
     expect(icon).toContain('<svg')
-    // 宿主把解析后的主题写成根节点 color-scheme，SVG 内部据此切换深浅两档颜色
-    expect(icon).toContain('prefers-color-scheme: dark')
+    // 宿主按**图片**渲染图标（不内联、不继承 currentColor、页面样式层进不去），所以图标必须是
+    // 自包含几何：不写 <style>、不写媒体查询，深浅两档的对比度由固定色自己兜住（见 icon.svg 头注）。
+    expect(icon, '图标写了样式层或媒体查询').not.toMatch(/<style|@media/)
     expect(Buffer.byteLength(icon)).toBeLessThanOrEqual(256 * 1024)
     for (const lang of ['zh', 'en']) {
       const meta = recordAt(jsonOf(`packages/plugin/locale/${lang}.json`), 'meta')
@@ -206,7 +206,9 @@ describe('包形态声明', () => {
   })
   // 详情插图按**图片**读（宿主给响应挂 CSP sandbox，不解析内容），所以必须自包含：不引外部资源、
   // 不带脚本与事件处理器。形状钉 640×300：详情页给图片的位置就这么多，超尺寸只会被缩放。
-  it('详情插图自包含、640×300、深浅两档各一套配色', () => {
+  // 画面里的字一律是描边后的 path：字体不参与图片渲染（缺字体会换字形、平台间会漂），
+  // 文案住 locale 的 meta.description 与详情文档的 alt。中英各一张，各自带自己的界面词。
+  it('详情插图自包含、640×300、无样式层与文字', () => {
     for (const path of ['packages/plugin/docs/preview.svg', 'packages/plugin/docs/preview.zh.svg']) {
       const svg = readFileSync(path, 'utf8')
       expect(svg).toContain('width="640"')
@@ -214,14 +216,22 @@ describe('包形态声明', () => {
       expect(svg).toContain('viewBox="0 0 640 300"')
       expect(svg, `${path} 带脚本或事件处理器`).not.toMatch(/<script|\son[a-z]+="/)
       expect(svg, `${path} 引了外部资源`).not.toMatch(/href="https?:|<image|xlink:/)
-      expect(svg, `${path} 没有深色档`).toContain('prefers-color-scheme: dark')
-      expect(Buffer.byteLength(svg)).toBeLessThanOrEqual(1024 * 1024)
+      expect(svg, `${path} 带样式层`).not.toMatch(/<style|@media/)
+      expect(svg, `${path} 带文字`).not.toContain('<text')
+      expect(svg, `${path} 带 foreignObject 或动画`).not.toMatch(/<foreignObject|<animate/)
+      expect(Buffer.byteLength(svg), `${path} 超过 1 MiB`).toBeLessThanOrEqual(1024 * 1024)
     }
   })
-  it('图标字形与侧栏组件同一份 pathData（静态资源不能 import 单点，测试对齐）', () => {
+  // 图标是**用途定制**的 36 画布几何（书脊 + 书页，星形是 evenodd 真镂空），不再复用侧栏的
+  // 1025 单位「书」字形：宿主按图片渲染，那套笔画密度在 20 px 行内尺寸下会糊成一团。侧栏
+  // 仍用 `NOVEL_GLYPH_PATH`（currentColor 跟随主题），两者不共享单点是有意的。
+  it('图标：36 画布、自包含几何，不借用侧栏字形', () => {
     const icon = readFileSync('packages/plugin/icon.svg', 'utf8')
-    expect(icon).toContain(`viewBox="${NOVEL_GLYPH_VIEWBOX}"`)
-    expect(icon).toContain(`d="${NOVEL_GLYPH_PATH}"`)
+    expect(icon).toContain('width="36"')
+    expect(icon).toContain('height="36"')
+    expect(icon).toContain('viewBox="0 0 36 36"')
+    expect(icon, '图标带文字、位图或动画').not.toMatch(/<text|<image|foreignObject|<animate/)
+    expect(icon, '图标引了外部资源').not.toMatch(/xlink:|href="https?:/)
   })
   it('peerDeps 覆盖宿主面：官方 @deepseek-ai/* 一律 peer，不进 dependencies', () => {
     expect(Object.keys(recordAt(pkg, 'peerDependencies'))).toEqual(
