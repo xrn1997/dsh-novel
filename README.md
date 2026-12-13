@@ -211,7 +211,7 @@ _书源管理：待办箱置顶坏源与未验证源，下方列表统一承载�
 - **脚本与状态面**：`@js` 沙箱（脚本完成值语义 + 顶层 `return`/`await` 回落，`eval`/`Function` 可用，Rhino 形参遮蔽重写、宽松 JSON 对象）、`jsLib` 源级函数库、`searchUrl` 的 `@js`/`<js>` 形态、宿主垫片（`java.log` / `getElement` / `setContent` / `cookie` / `source.getVariable` 等）、对称加密侧、中文简繁转换（`opencc-js`）、真实 cookie jar、`loginCheckJs`、源级 `concurrentRate` 限速、源变量/cache 落盘，以及 `webView` / `webJs`（支持 POST 与内联 html，驱动本机 Edge / Chrome；**对书源默认关闭**，需在设置页逐源授予，见下条「权限」）。缺省请求携带浏览器 UA。
 - **确定性报错（宁炸不猜）**：认不出的语法在**解析期**抛出 `UnsupportedRuleError` 并带段级定位，绝不拿空结果冒充失败；触发灾难性回溯的病态正则受单规则时间死线保护，超时只中止该条规则并点名。没有可用浏览器或依赖移动端宿主专有 API 时会明确报错。
 
-兼容状态的机器口径由 `tests/legado-coverage/matrix.ts` 逐行记录（实现 / 环境不适用 / 待拍板三态，随 `pnpm test` 自证，说明见 [AGENTS.md](https://github.com/xrn1997/dsh-novel/blob/main/AGENTS.md)）。
+兼容状态的机器口径由 `tests/legado-coverage/matrix.ts` 逐行记录（实现 / 环境不适用 / 待拍板三态，随 `pnpm test` 自证，说明见 [AGENTS.md](AGENTS.md)）。
 
 ## HTTP API
 
@@ -325,19 +325,19 @@ DSH 的 Node 进程通过 undici 发请求，**不会读取系统代理设置**�
 `/novel-api` 的同源 fence 默认只认 `localhost` / `127.0.0.1` / `[::1]`，防止 DNS rebinding 攻击。若通过自定义域名、hosts 别名或反向代理访问面板，请将该 Host（403 正文会点名）加入 `apiAllowHosts` 后重启插件——注意只填入自己控制的域名。
 
 **安装后侧栏没有出现「小说」入口？**
-请先重启宿主；若从源码目录调试安装，确认已先执行 `pnpm build` 生成 `packages/plugin/lib/`（详见 [AGENTS.md 的「构建与门」](https://github.com/xrn1997/dsh-novel/blob/main/AGENTS.md#2-构建与门)）。不带 `slots` / `layout` 界面 bundle 的 profile 仅提供后台与 AI 工具，不显示侧栏入口。
+请先重启宿主；若从源码目录调试安装，确认已先执行 `pnpm build` 生成 `packages/plugin/lib/`（详见 [AGENTS.md 的「构建与门」](AGENTS.md#2-构建与门)）。不带 `slots` / `layout` 界面 bundle 的 profile 仅提供后台与 AI 工具，不显示侧栏入口。
 
 ## 文档
 
 - 用户面事实与界面：本文件
-- 结构、依赖方向、不变量与术语：[ARCHITECTURE.md](https://github.com/xrn1997/dsh-novel/blob/main/ARCHITECTURE.md)
-- 开发、门、真机验证与发版：[AGENTS.md](https://github.com/xrn1997/dsh-novel/blob/main/AGENTS.md)
-- 已发布变化与升级注意：[CHANGELOG.md](https://github.com/xrn1997/dsh-novel/blob/main/CHANGELOG.md)
-- 决策记录与取舍：[docs/adr/README.md](https://github.com/xrn1997/dsh-novel/blob/main/docs/adr/README.md)
+- 结构、依赖方向、不变量与术语：[ARCHITECTURE.md](ARCHITECTURE.md)
+- 开发、门、真机验证与发版：[AGENTS.md](AGENTS.md)
+- 已发布变化与升级注意：[CHANGELOG.md](CHANGELOG.md)
+- 决策记录与取舍：[docs/adr/README.md](docs/adr/README.md)
 
 ## 贡献与许可
 
-欢迎 Issue 与 PR。约定与提交流程见 [AGENTS.md](https://github.com/xrn1997/dsh-novel/blob/main/AGENTS.md)；提交前至少运行 `pnpm test`、`pnpm typecheck` 与 `pnpm lint` 并核对退出码。若扩展书源语法，请补充脱敏回放 fixture（判据见 `tests/replay/sanitize.ts`）并在 `tests/legado-coverage/matrix.ts` 落定状态。提交即表示同意以 [Apache-2.0](LICENSE) 协议授权你的贡献。
+欢迎 Issue 与 PR。约定与提交流程见 [AGENTS.md](AGENTS.md)；提交前至少运行 `pnpm test`、`pnpm typecheck` 与 `pnpm lint` 并核对退出码。若扩展书源语法，请补充脱敏回放 fixture（判据见 `tests/replay/sanitize.ts`）并在 `tests/legado-coverage/matrix.ts` 落定状态。提交即表示同意以 [Apache-2.0](LICENSE) 协议授权你的贡献。
 
 **致谢**
 
