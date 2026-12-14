@@ -2533,6 +2533,123 @@ describe('MoyuStage 工作区会话草稿', () => {
     expect(screen.getByRole('button', { name: '访问模式，当前：工作区内修改' })).toBeTruthy()
   })
 
+  it('本代宿主新增的「聊天模式」按宿主文案出现在模式菜单，选中后随发射送达', async () => {
+    const { host } = setupLaunchHost()
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }))
+    const chatRow = screen.getByRole('menuitemradio', { name: /聊天模式/ })
+    expect(chatRow.textContent).toContain('接近 DeepSeek 网页端的对话体验')
+    fireEvent.click(chatRow)
+    expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }).textContent).toContain('聊天模式')
+
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(box, { target: { value: '聊两句' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+
+    await waitFor(() =>
+      expect(host.conversation.submits).toEqual([
+        { sessionId: 's-1', draft: '聊两句', mode: 'queue', source: 'enter' },
+      ]),
+    )
+    expect(host.launch.presetSelectCalls).toEqual([{ sessionId: 's-1', preset: 'chat' }])
+  })
+
+  it('模式菜单跟宿主名册：滤掉 broken 行、开发者工具关闭时藏 PTC / 极简、无描述行给「暂无描述。」', async () => {
+    const { host } = setupLaunchHost()
+    host.launch.presetRoster = {
+      presets: [
+        { id: 'standard', isDefault: true },
+        { id: 'chat' },
+        { id: 'ptc' },
+        { id: 'minimal' },
+        { id: 'cordis', broken: 'plugin dsh-plugin-missing is missing' },
+        { id: 'custom', name: '我的模式' },
+      ],
+    }
+    host.port.developerTools = { isEnabled: () => false }
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }))
+    expect(screen.queryByRole('menuitemradio', { name: /PTC 模式/ })).toBeNull()
+    expect(screen.queryByRole('menuitemradio', { name: /极简模式/ })).toBeNull()
+    expect(screen.queryByRole('menuitemradio', { name: /创造模式/ })).toBeNull()
+    expect(screen.getByRole('menuitemradio', { name: /聊天模式/ })).toBeTruthy()
+    expect(screen.getByRole('menuitemradio', { name: /我的模式/ }).textContent).toContain('暂无描述。')
+  })
+
+  it('名册里没有可选预设时模式 chip 退场（不画一个选不动的模式）', async () => {
+    const { host } = setupLaunchHost()
+    host.launch.presetRoster = {
+      presets: [{ id: 'standard', isDefault: true, broken: 'composition failed' }],
+    }
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(screen.getByRole<HTMLTextAreaElement>('textbox')).toBeTruthy())
+    expect(screen.queryByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeNull()
+  })
+
+  it('缺省预设 broken 而其余可选时，chip 回退到第一个可选行（不显示选不动的缺省）', async () => {
+    const { host } = setupLaunchHost()
+    host.launch.presetRoster = {
+      presets: [{ id: 'standard', isDefault: true, broken: 'composition failed' }, { id: 'chat' }],
+    }
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
+    expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }).textContent).toContain('聊天模式')
+  })
+
+  it('选中 PTC 后开发者工具关闭：chip 回退缺省，发射不再送达 PTC', async () => {
+    const { host } = setupLaunchHost()
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /PTC 模式/ }))
+    expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }).textContent).toContain('PTC 模式')
+
+    host.port.developerTools = { isEnabled: () => false }
+    const box = screen.getByRole<HTMLTextAreaElement>('textbox')
+    fireEvent.change(box, { target: { value: '跑一趟' } })
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }).textContent).toContain('标准模式'),
+    )
+
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() =>
+      expect(host.conversation.submits).toEqual([
+        { sessionId: 's-1', draft: '跑一趟', mode: 'queue', source: 'enter' },
+      ]),
+    )
+    expect(host.launch.presetSelectCalls).toEqual([])
+  })
+
+  it('选中 PTC 后开发者工具关闭：切工作区绑定不再送达 PTC', async () => {
+    const { host } = setupLaunchHost()
+    host.workspaces.setItems([
+      { workspaceId: 'w-1', title: '工作区一' },
+      { workspaceId: 'w-2', title: '工作区二' },
+    ])
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /PTC 模式/ }))
+    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+
+    host.port.developerTools = { isEnabled: () => false }
+    fireEvent.click(screen.getByRole('button', { name: '工作区一' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '选择目标工作区「工作区二」' }))
+    await waitFor(() => expect(host.connectCalls).toHaveLength(2))
+    expect(host.connectCalls[1]).toMatchObject({ workspaceId: 'w-2' })
+    expect(host.connectCalls[1]?.agentPreset).toBeUndefined()
+  })
+
   it('宿主 /model popup 成功后清除旧 chip 覆盖，发送前不再覆盖宿主选择', async () => {
     const { host } = setupLaunchHost()
     bindMoyuWorkspace('w-1')

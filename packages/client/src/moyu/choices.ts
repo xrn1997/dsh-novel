@@ -16,6 +16,8 @@ export interface MoyuPresetOption {
   name?: string
   description?: string
   isDefault: boolean
+  /** 宿主名册里的组合失败原因：在场即不可选（宿主选择器会把它过滤掉）。 */
+  broken?: string
 }
 
 /** 一行访问模式（宿主权限预设目录）。 */
@@ -75,6 +77,7 @@ export function parsePresetRoster(value: unknown): MoyuPresetOption[] | null {
       ...(typeof row.name === 'string' && row.name !== '' ? { name: row.name } : {}),
       ...(typeof row.description === 'string' ? { description: row.description } : {}),
       isDefault: row.isDefault === true,
+      ...(typeof row.broken === 'string' && row.broken !== '' ? { broken: row.broken } : {}),
     })
   }
   return presets
@@ -190,6 +193,7 @@ export async function loadMoyuLaunchCatalog(port: MoyuHostPort): Promise<MoyuLau
 /** 内置预设的显示文案键：宿主内置预设不发名称，复制键按预设 id 定（与宿主同一张表）。 */
 const PRESET_COPY: Readonly<Record<string, { name: CopyKeyOf; description: CopyKeyOf }>> = {
   standard: { name: 'reader.moyu.launch.presetStandard', description: 'reader.moyu.launch.presetStandardDesc' },
+  chat: { name: 'reader.moyu.launch.presetChat', description: 'reader.moyu.launch.presetChatDesc' },
   ptc: { name: 'reader.moyu.launch.presetPtc', description: 'reader.moyu.launch.presetPtcDesc' },
   minimal: { name: 'reader.moyu.launch.presetMinimal', description: 'reader.moyu.launch.presetMinimalDesc' },
   cordis: { name: 'reader.moyu.launch.presetCordis', description: 'reader.moyu.launch.presetCordisDesc' },
@@ -203,6 +207,21 @@ export function presetText(preset: MoyuPresetOption, t: Translate): { name: stri
     name: preset.name ?? preset.id,
     ...(preset.description === undefined ? {} : { description: preset.description }),
   }
+}
+
+/** 一行预设是否可选：宿主名册带 `broken` 的行在组合期就不可用，选择器不列它。 */
+export function isPresetSelectable(preset: MoyuPresetOption): boolean {
+  return preset.broken === undefined
+}
+
+/** 宿主「开发者工具」关掉时隐藏的两档内置预设（PTC / 极简）；自定义同名预设仍展示。 */
+export function presetNeedsCodingTools(preset: MoyuPresetOption): boolean {
+  return preset.name === undefined && (preset.id === 'ptc' || preset.id === 'minimal')
+}
+
+/** 一行预设是否向用户提供：菜单、chip 回退与发射选择共用这一条判据，别只在菜单滤。 */
+export function isPresetOffered(preset: MoyuPresetOption, developerTools: boolean): boolean {
+  return isPresetSelectable(preset) && (developerTools || !presetNeedsCodingTools(preset))
 }
 
 /** 宿主内置访问模式的文案键（`auto` 是实验位的独立标签）。 */
@@ -236,11 +255,13 @@ export function permissionDescription(option: MoyuPermissionOption, t: Translate
   return option.value === 'auto' ? t('reader.moyu.launch.permAutoDesc') : option.description
 }
 
-/** 目录里的缺省预设（`isDefault` 优先，否则第一行）；空表＝null。 */
+/** 目录里的缺省预设（可选行里 `isDefault` 优先，否则第一行）；空表或全不可选＝null。 */
 export function defaultPresetOf(from: MoyuLaunchCatalog): MoyuPresetOption | null {
   const presets = from.presets
-  if (presets === null || presets.length === 0) return null
-  return presets.find((preset) => preset.isDefault) ?? presets[0] ?? null
+  if (presets === null) return null
+  return (
+    presets.find((preset) => preset.isDefault && isPresetSelectable(preset)) ?? presets.find(isPresetSelectable) ?? null
+  )
 }
 
 /** 在目录里按 id 找预设行。 */

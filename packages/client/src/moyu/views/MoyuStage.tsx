@@ -367,6 +367,8 @@ function useStageModel(props: MoyuStageProps) {
     draftSnapshot: bindings.draftSnapshot,
     draft: bindings.draft,
     presetChoice: bindings.presetChoice,
+    launchCatalog: bindings.launchCatalog,
+    developerTools: bindings.hostPort?.developerTools?.isEnabled() ?? true,
     t: bindings.t,
     setMenu: bindings.setMenu,
     setToast,
@@ -406,6 +408,7 @@ function useStageModel(props: MoyuStageProps) {
   } = useMoyuLaunch({
     t: bindings.t,
     launchCatalog: bindings.launchCatalog,
+    developerTools: bindings.hostPort?.developerTools?.isEnabled() ?? true,
     presetChoice: bindings.presetChoice,
     permissionChoice: bindings.permissionChoice,
     modelChoice: bindings.modelChoice,

@@ -46,6 +46,23 @@ describe('摸鱼宿主服务窄口', () => {
     stop()
   })
 
+  it('开发者工具偏好：读宿主 ui-settings，只在明确关闭时返回 false；设置服务缺席＝不误伤', () => {
+    const withForm = (enabled: unknown): Context => {
+      const ctx = new Context()
+      ctx.reflect.provide('configForms', {
+        get: (entryId: string) => ({
+          getSnapshot: () => (entryId === 'ui-settings' ? { value: { enabled } } : {}),
+        }),
+      })
+      return ctx
+    }
+    expect(moyuHostPortOf(withForm(false)).developerTools?.isEnabled()).toBe(false)
+    expect(moyuHostPortOf(withForm(true)).developerTools?.isEnabled()).toBe(true)
+    // 文档未载入（value 缺席）按开启处理，避免首帧把 PTC / 极简误藏。
+    expect(moyuHostPortOf(withForm(undefined)).developerTools?.isEnabled()).toBe(true)
+    expect(moyuHostPortOf(new Context()).developerTools).toBeUndefined()
+  })
+
   it('工作区选择落 localStorage，恢复读同一份', () => {
     bindMoyuWorkspace('w-9')
     expect(moyuWorkspaceStore.get().boundId).toBe('w-9')

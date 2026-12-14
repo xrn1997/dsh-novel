@@ -192,6 +192,8 @@ export interface MoyuHostPort {
     | undefined
   /** 「浏览更多插件」的导航面（可选、可缺席；Discover tab 无公开动词）。 */
   pluginNavigation?: { openList(): void } | undefined
+  /** 宿主「开发者工具」偏好的只读窄面；缺席＝按开启处理（不误伤 PTC / 极简）。 */
+  developerTools?: { isEnabled(): boolean } | undefined
 }
 
 export type MoyuRemoteOutcome<T> =
@@ -218,6 +220,20 @@ interface MoyuSessionRemoteFace {
     model: string
     reasoningEffort?: string
   }): Promise<MoyuRemoteOutcome<unknown>>
+}
+
+/** 宿主设置服务的窄镜像：只读 `ui-settings.enabled`（「开发者工具」开关）。 */
+interface MoyuConfigFormsLike {
+  get?(entryId: string): { getSnapshot?: () => { value?: { enabled?: unknown } } | undefined } | undefined
+}
+
+/** 读「开发者工具」偏好：只有宿主明确关闭时才返回 false；文档未载入 / 形状不认都按开启处理。 */
+function developerToolsFaceOf(forms: unknown): MoyuHostPort['developerTools'] {
+  const form = (forms as MoyuConfigFormsLike | undefined)?.get?.('ui-settings')
+  const getSnapshot = form?.getSnapshot
+  const readSnapshot = typeof getSnapshot === 'function' ? getSnapshot.bind(form) : undefined
+  if (readSnapshot === undefined) return undefined
+  return { isEnabled: () => readSnapshot()?.value?.enabled !== false }
 }
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
@@ -258,6 +274,7 @@ export function moyuHostPortOf(ctx: Context): MoyuHostPort {
     commandUi: read('commandUi') as MoyuCommandUiPort | undefined,
     uiWorkspace: read('uiWorkspace') as Pick<UiWorkspace, 'connectWorkspace' | 'openSession'> | undefined,
     pluginNavigation: read('pluginNavigation') as { openList(): void } | undefined,
+    developerTools: developerToolsFaceOf(read('configForms')),
   }
 }
 

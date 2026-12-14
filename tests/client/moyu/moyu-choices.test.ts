@@ -7,6 +7,8 @@ import {
   effortChoicesOf,
   effortLabelOf,
   filterModelGroups,
+  isPresetOffered,
+  isPresetSelectable,
   loadMoyuLaunchCatalog,
   matchModelRoute,
   modelRouteGroups,
@@ -17,10 +19,12 @@ import {
   permissionDescription,
   permissionText,
   presetById,
+  presetNeedsCodingTools,
   presetText,
   titleCasePresetName,
 } from '../../../packages/client/src/moyu/choices.js'
 import { zhTranslate } from '../../../packages/client/src/copy/index.js'
+import type { MoyuPresetOption } from '../../../packages/client/src/moyu/choices.js'
 import { makeFakeMoyuHost } from './fake-moyu-host.js'
 
 const t = zhTranslate
@@ -114,11 +118,42 @@ describe('摸鱼发射参数目录', () => {
 
   it('预设显示名：内置（不发名称）走词典，自发布名称原样', () => {
     expect(presetText({ id: 'standard', isDefault: true }, t).name).toBe('标准模式')
+    expect(presetText({ id: 'chat', isDefault: false }, t)).toEqual({
+      name: '聊天模式',
+      description: '接近 DeepSeek 网页端的对话体验：按需联网搜索、阅读链接后作答。不读写文件，也不运行命令。',
+    })
     expect(presetText({ id: 'ptc', isDefault: false }, t).name).toBe('PTC 模式')
     expect(presetText({ id: 'custom', name: '我的模式', description: '自述', isDefault: false }, t)).toEqual({
       name: '我的模式',
       description: '自述',
     })
+  })
+
+  it('名册 broken 与开发者工具档：坏行不可选，PTC / 极简跟随宿主开关，自定义同名不受影响', () => {
+    const parsed = parsePresetRoster({
+      presets: [
+        { id: 'standard', isDefault: true },
+        { id: 'ptc', broken: 'plugin dsh-tool-x is missing' },
+        { id: 'ptc-custom', name: '我的 PTC' },
+      ],
+    })
+    expect(parsed?.[0]).toEqual({ id: 'standard', isDefault: true })
+    expect(parsed?.[1]?.broken).toBe('plugin dsh-tool-x is missing')
+    const healthy: MoyuPresetOption = { id: 'standard', isDefault: true }
+    const broken: MoyuPresetOption = { id: 'ptc', isDefault: false, broken: 'plugin dsh-tool-x is missing' }
+    const custom: MoyuPresetOption = { id: 'ptc-custom', name: '我的 PTC', isDefault: false }
+    expect(isPresetSelectable(healthy)).toBe(true)
+    expect(isPresetSelectable(broken)).toBe(false)
+    expect(presetNeedsCodingTools(healthy)).toBe(false)
+    expect(presetNeedsCodingTools(broken)).toBe(true)
+    expect(presetNeedsCodingTools(custom), '自定义同名预设不跟开发工具开关').toBe(false)
+    expect(isPresetSelectable({ id: 'ptc', isDefault: false })).toBe(true)
+    // 提供判据 = 可选 + 开发者工具档位：菜单、chip 回退与发射共用
+    const ptc: MoyuPresetOption = { id: 'ptc', isDefault: false }
+    expect(isPresetOffered(ptc, true)).toBe(true)
+    expect(isPresetOffered(ptc, false)).toBe(false)
+    expect(isPresetOffered(custom, false)).toBe(true)
+    expect(isPresetOffered(broken, true)).toBe(false)
   })
 
   it('访问模式显示名：内置走词典，自定义按宿主规则标题化', () => {
@@ -148,6 +183,11 @@ describe('摸鱼发射参数目录', () => {
     expect(presetById(catalog, 'a')?.id).toBe('a')
     expect(presetById(catalog, 'gone')).toBeNull()
     expect(defaultPresetOf({ presets: [], permissions: null, models: null })).toBeNull()
+    // 缺省行 broken 时回退到第一个可选行；全 broken ＝ null（chip 退场）
+    const brokenDefault = parsePresetRoster({ presets: [{ id: 'a', isDefault: true, broken: 'x' }, { id: 'b' }] }) ?? []
+    expect(defaultPresetOf({ presets: brokenDefault, permissions: null, models: null })?.id).toBe('b')
+    const allBroken = parsePresetRoster({ presets: [{ id: 'a', isDefault: true, broken: 'x' }] }) ?? []
+    expect(defaultPresetOf({ presets: allBroken, permissions: null, models: null })).toBeNull()
 
     const permissions = parsePermissionCatalog({
       options: [{ value: 'read-only', name: 'read-only' }],
@@ -235,14 +275,14 @@ describe('摸鱼发射参数目录', () => {
 
     const wired = makeFakeMoyuHost({ launchFaces: true })
     const catalog = await loadMoyuLaunchCatalog(wired.port)
-    expect(catalog.presets?.map((preset) => preset.id)).toEqual(['standard', 'ptc'])
+    expect(catalog.presets?.map((preset) => preset.id)).toEqual(['standard', 'chat', 'ptc', 'minimal', 'custom'])
     expect(catalog.permissions?.defaultPreset).toBe('workspace-write')
     expect(catalog.models?.routes).toHaveLength(2)
 
     wired.launch.failPermissionCatalog = true
     wired.launch.modelCatalogValue = { junk: true }
     const partial = await loadMoyuLaunchCatalog(wired.port)
-    expect(partial.presets).toHaveLength(2)
+    expect(partial.presets).toHaveLength(5)
     expect(partial.permissions).toBeNull()
     expect(partial.models).toBeNull()
 

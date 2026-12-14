@@ -919,7 +919,14 @@ export function makeFakeMoyuHost(options: { launchFaces?: boolean } = {}): FakeM
   const workspaces = new FakeWorkspaces()
   const launch: FakeLaunchFaces = {
     presetRoster: {
-      presets: [{ id: 'standard', isDefault: true }, { id: 'ptc' }],
+      // 宿主 0.3 名册的投影：内置预设不发布 name（显示名走文案词典），另带一条无描述的自定义预设。
+      presets: [
+        { id: 'standard', isDefault: true },
+        { id: 'chat' },
+        { id: 'ptc' },
+        { id: 'minimal' },
+        { id: 'custom', name: '我的模式' },
+      ],
     },
     permissionCatalog: {
       options: [

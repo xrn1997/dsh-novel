@@ -9,6 +9,7 @@ import {
   defaultPresetOf,
   effortChoicesOf,
   effortLabelOf,
+  isPresetOffered,
   modelRouteGroups,
   modelRouteOf,
   permissionByValue,
@@ -31,6 +32,8 @@ export interface MoyuLaunchState {
 export function useMoyuLaunch(input: {
   t: Translate
   launchCatalog: MoyuLaunchCatalog
+  /** 宿主「开发者工具」开关（缺席按开启）：与模式菜单同一条提供判据。 */
+  developerTools: boolean
   presetChoice: string | null
   permissionChoice: string | null
   modelChoice: { provider: string; model: string; reasoningEffort?: string } | null
@@ -43,6 +46,7 @@ export function useMoyuLaunch(input: {
   const {
     t,
     launchCatalog,
+    developerTools,
     presetChoice,
     permissionChoice,
     modelChoice,
@@ -52,7 +56,16 @@ export function useMoyuLaunch(input: {
     setPermissionAck,
     setPermissionConfirm,
   } = input
-  const presetRow = presetById(launchCatalog, presetChoice) ?? defaultPresetOf(launchCatalog)
+  // 宿主名册里没有可提供的预设时整个模式 chip 退场（与宿主选择器「没有可选行就不渲染」同口径）；
+  // 显式选择只认仍可提供（不 broken、开发者工具档位相符）的行，名册刷新或开关变化后退回宿主缺省。
+  const offered = launchCatalog.presets?.filter((preset) => isPresetOffered(preset, developerTools)) ?? null
+  const chosenPreset = presetById(launchCatalog, presetChoice)
+  const presetRow =
+    offered === null || offered.length === 0
+      ? null
+      : chosenPreset !== null && isPresetOffered(chosenPreset, developerTools)
+        ? chosenPreset
+        : defaultPresetOf({ ...launchCatalog, presets: offered })
   const permissionRow = permissionByValue(
     launchCatalog,
     permissionChoice ?? draftSnapshot.sessionPermission ?? launchCatalog.permissions?.defaultPreset ?? null,
@@ -67,7 +80,8 @@ export function useMoyuLaunch(input: {
 
   const launchChoicesOf = (): MoyuLaunchChoices | undefined => {
     const choices: MoyuLaunchChoices = {}
-    if (presetChoice !== null && presetById(launchCatalog, presetChoice) !== null) choices.agentPreset = presetChoice
+    if (presetChoice !== null && chosenPreset !== null && isPresetOffered(chosenPreset, developerTools))
+      choices.agentPreset = presetChoice
     if (permissionChoice !== null && permissionByValue(launchCatalog, permissionChoice) !== null)
       choices.permission = permissionChoice
     if (modelChoice !== null && modelRouteOf(launchCatalog, modelChoice) !== null) choices.model = modelChoice

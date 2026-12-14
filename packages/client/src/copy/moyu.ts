@@ -271,6 +271,10 @@ export const MOYU_ZH = {
   'reader.moyu.launch.presetStandard': '标准模式',
   'reader.moyu.launch.presetStandardDesc':
     '处理代码、文件和资料，适合大多数任务。Agent 会按需使用检索、编辑和终端等工具。',
+  'reader.moyu.launch.presetChat': '聊天模式',
+  'reader.moyu.launch.presetChatDesc':
+    '接近 DeepSeek 网页端的对话体验：按需联网搜索、阅读链接后作答。不读写文件，也不运行命令。',
+  'reader.moyu.launch.presetNoDescription': '暂无描述。',
   'reader.moyu.launch.presetPtc': 'PTC 模式',
   'reader.moyu.launch.presetPtcDesc':
     '包含标准模式的所有能力，更适合批量调用工具，并对结果进行筛选、整理、去重、统计或汇总的任务。',
@@ -596,6 +600,10 @@ export const MOYU_EN: Record<keyof typeof MOYU_ZH, string> = {
   'reader.moyu.launch.presetStandard': 'Standard mode',
   'reader.moyu.launch.presetStandardDesc':
     'Work with code, files, and information. Suitable for most tasks, with search, editing, terminal commands, and other tools available as needed.',
+  'reader.moyu.launch.presetChat': 'Chat mode',
+  'reader.moyu.launch.presetChatDesc':
+    'A conversation close to DeepSeek Chat on the web. It searches the web and reads links as needed, and does not read or change files or run commands.',
+  'reader.moyu.launch.presetNoDescription': 'No description.',
   'reader.moyu.launch.presetPtc': 'PTC mode',
   'reader.moyu.launch.presetPtcDesc':
     'Includes all Standard mode capabilities. Better suited to tasks that call tools in batches and then filter, organize, deduplicate, count, or summarize the results.',
