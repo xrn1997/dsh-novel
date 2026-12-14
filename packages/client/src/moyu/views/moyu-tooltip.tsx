@@ -15,6 +15,16 @@ interface BubbleState {
   timer: number | null
 }
 
+/** 收气泡：清计时器 + 摘节点。模块级纯操作（只吃 state，不吃组件闭包），卸载、失焦、`disabled` 翻转共用一份。 */
+function clearBubble(state: BubbleState): void {
+  if (state.timer !== null) {
+    window.clearTimeout(state.timer)
+    state.timer = null
+  }
+  state.node?.remove()
+  state.node = null
+}
+
 function buildBubble(node: HTMLDivElement, label: string, keys: MoyuShortcutKeys): void {
   node.replaceChildren()
   const text = document.createElement('span')
@@ -74,38 +84,38 @@ export function MoyuTooltip({
   labelRef.current = label
   const keysRef = useRef(keys)
   keysRef.current = keys
+  /** 延时窗口里也要读得到当前 `disabled`：悬停后才翻转的 `disabled` 不能等下一轮鼠标事件才生效。 */
+  const disabledRef = useRef(disabled)
+  disabledRef.current = disabled
 
   useEffect(() => {
     const state = bubbleRef.current
-    return () => {
-      if (state.timer !== null) window.clearTimeout(state.timer)
-      state.node?.remove()
-      state.node = null
-    }
+    return () => clearBubble(state)
   }, [])
 
-  const hide = (): void => {
-    const state = bubbleRef.current
-    if (state.timer !== null) {
-      window.clearTimeout(state.timer)
-      state.timer = null
-    }
-    state.node?.remove()
-    state.node = null
-  }
+  // 已在显示时翻成 disabled：立刻收，别等 mouseleave。
+  useEffect(() => {
+    if (disabled) clearBubble(bubbleRef.current)
+  }, [disabled])
+
+  const hide = (): void => clearBubble(bubbleRef.current)
 
   const show = (delay: number): void => {
-    if (disabled) return
+    if (disabledRef.current) return
     const state = bubbleRef.current
     if (state.timer !== null) window.clearTimeout(state.timer)
     state.timer = window.setTimeout(() => {
       state.timer = null
+      // 计时器期间可能刚翻成 disabled：这一格与 mouseleave 的清理赛跑，赢了也别弹。
+      if (disabledRef.current) return
       const wrap = wrapRef.current
       const anchor = wrap?.firstElementChild?.getBoundingClientRect()
       if (anchor === undefined) return
       /* 气泡挂舞台根（fixed 坐标＝视口）：舞台是唯一能读到 --novel-* 局部 token 的作用域树，
-         视觉规则只读局部 token 的守卫（tests/client/logic.test.ts）不允许规则里散写宿主 token。 */
-      const host = wrap?.closest('[data-novel-moyu]') ?? document.body
+         视觉规则只读局部 token 的守卫（tests/client/logic.test.ts）不允许规则里散写宿主 token。
+         找不到舞台根就不弹：退到 body 会让 token 读空，还等于往舞台树外做命令式 DOM 注入。 */
+      const host = wrap?.closest('[data-novel-moyu]')
+      if (!host) return
       const node = state.node ?? host.appendChild(document.createElement('div'))
       node.className = 'novel-moyu-tooltip'
       node.setAttribute('role', 'tooltip')
