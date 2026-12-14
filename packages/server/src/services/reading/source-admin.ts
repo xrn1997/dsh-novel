@@ -139,15 +139,16 @@ export class SourceAdmin {
 
   /** loginUi 表单录入：只更新 loginInfo，保留既有 cookie/header（不拿空 cookie 覆盖登录态）。 */
   async saveLoginInfo(id: string, loginInfo: Record<string, string>): Promise<void> {
-    const s = this.requireSource(id)
-    const prev = s.auth
-    const auth: SourceAuth = {
-      cookies: prev?.cookies ?? {},
-      ...(prev?.headers === undefined ? {} : { headers: prev.headers }),
-      loginInfo,
-      acquiredAt: Date.now(),
-    }
-    await this.deps.registry.edit((tx) => tx.setAuth(id, auth))
+    this.requireSource(id)
+    // prev 必须在配方内读：锁外读再进 edit 会把并发编辑的旧值写回（RMW）。
+    await this.deps.registry.edit((tx) =>
+      tx.updateAuth(id, (prev) => ({
+        cookies: prev?.cookies ?? {},
+        ...(prev?.headers === undefined ? {} : { headers: prev.headers }),
+        loginInfo,
+        acquiredAt: Date.now(),
+      })),
+    )
   }
 
   // ── 导入与探针 ───────────────────────────────────────────────────────
@@ -236,15 +237,19 @@ export class SourceAdmin {
     )
     const cookies = parseCookieString(firstValue(v, 'rule') ?? '')
     if (Object.keys(cookies).length === 0) return null
-    const prev = s.auth
-    const auth: SourceAuth = {
-      cookies,
-      ...(prev?.headers === undefined ? {} : { headers: prev.headers }),
-      ...(prev?.loginInfo === undefined ? {} : { loginInfo: prev.loginInfo }),
-      acquiredAt: Date.now(),
-    }
-    await this.deps.registry.edit((tx) => tx.setAuth(id, auth))
-    return auth
+    let next: SourceAuth | undefined
+    await this.deps.registry.edit((tx) =>
+      tx.updateAuth(id, (prev) => {
+        next = {
+          cookies,
+          ...(prev?.headers === undefined ? {} : { headers: prev.headers }),
+          ...(prev?.loginInfo === undefined ? {} : { loginInfo: prev.loginInfo }),
+          acquiredAt: Date.now(),
+        }
+        return next
+      }),
+    )
+    return next ?? null
   }
 
   /** `loginUi` 按钮动作：绝对 URL 回传 UI；其余拼 loginUrl 脚本后执行，`result` 绑定 loginInfo。 */

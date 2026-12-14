@@ -41,7 +41,7 @@ describe('TtsEngineRegistry 加载与投影', () => {
   it('put/get/list round-trip：get 给全量（含凭据），list 只给投影（剥 auth + hasAuth 位）', async () => {
     const reg = await open()
     const before = Date.now()
-    const pub = reg.put('http:1', {
+    const pub = await reg.put('http:1', {
       name: '甲',
       url: 'http://a.example/tts?text={{speakText}}',
       contentType: 'audio/mpeg',
@@ -70,42 +70,42 @@ describe('TtsEngineRegistry 加载与投影', () => {
 
   it('put 整体替换可编辑字段；凭据缺席 = 保留（投影读不回来，改元数据不该抹掉登录态）', async () => {
     const reg = await open()
-    reg.put('e1', {
+    await reg.put('e1', {
       name: '甲',
       url: 'http://a.example',
       jsLib: 'function f() {}',
       header: '{"X":"1"}',
       auth: { cookies: { sid: 'SECRET' } },
     })
-    reg.put('e1', { name: '甲（改名）', url: 'http://b.example' })
+    await reg.put('e1', { name: '甲（改名）', url: 'http://b.example' })
     const got = must(reg.get('e1'), '更新后的引擎')
     expect(got).toMatchObject({ id: 'e1', name: '甲（改名）', url: 'http://b.example' })
     expect(got.jsLib).toBeUndefined()
     expect(got.header).toBeUndefined()
     expect(got.auth?.cookies).toEqual({ sid: 'SECRET' })
     // 显式交凭据 = 覆盖
-    reg.put('e1', { name: '甲（改名）', url: 'http://b.example', auth: { cookies: { sid: 'NEW' } } })
+    await reg.put('e1', { name: '甲（改名）', url: 'http://b.example', auth: { cookies: { sid: 'NEW' } } })
     expect(must(reg.get('e1'), '再次更新后的引擎').auth?.cookies).toEqual({ sid: 'NEW' })
   })
 
   it('显式空凭据 = 删掉 auth：hasAuth 不为一条没有凭据的记录报 true', async () => {
     const reg = await open()
-    reg.put('e1', { name: '甲', url: 'http://a.example', auth: { cookies: { sid: 'SECRET' } } })
+    await reg.put('e1', { name: '甲', url: 'http://a.example', auth: { cookies: { sid: 'SECRET' } } })
     expect(pick(reg.list(), 0).hasAuth).toBe(true)
 
     // 空 cookies 且 headers / loginInfo 缺席 = 用户把凭据清空了：auth 键整个消失，不是留一条空表
-    const cleared = reg.put('e1', { name: '甲', url: 'http://a.example', auth: { cookies: {} } })
+    const cleared = await reg.put('e1', { name: '甲', url: 'http://a.example', auth: { cookies: {} } })
     expect(cleared.hasAuth).toBe(false)
     expect(must(reg.get('e1'), '清空凭据后的引擎')).not.toHaveProperty('auth')
 
     // 缺席仍是保留（改名不该抹凭据）：清空之后显式再交一份，同样能覆盖回来
-    reg.put('e1', { name: '甲', url: 'http://a.example', auth: { cookies: { sid: 'KEEP' } } })
-    reg.put('e1', { name: '甲（改名）', url: 'http://a.example' })
+    await reg.put('e1', { name: '甲', url: 'http://a.example', auth: { cookies: { sid: 'KEEP' } } })
+    await reg.put('e1', { name: '甲（改名）', url: 'http://a.example' })
     expect(pick(reg.list(), 0).hasAuth).toBe(true)
     expect(must(reg.get('e1'), '改名后的引擎').auth?.cookies).toEqual({ sid: 'KEEP' })
 
     // 空 cookies 但有 headers 仍是一份凭据（「空」只看三格合起来是不是都没内容）
-    reg.put('e2', { name: '乙', url: 'http://b.example', auth: { cookies: {}, headers: { 'X-Api-Key': 'K' } } })
+    await reg.put('e2', { name: '乙', url: 'http://b.example', auth: { cookies: {}, headers: { 'X-Api-Key': 'K' } } })
     expect(pick(reg.list(), 1).hasAuth).toBe(true)
     expect(must(reg.get('e2'), '只有 headers 的引擎').auth).toEqual({ cookies: {}, headers: { 'X-Api-Key': 'K' } })
   })
@@ -113,7 +113,7 @@ describe('TtsEngineRegistry 加载与投影', () => {
   it('更新不丢源声明的音色表：音色经导入写口落盘，put 缺席 = 保留盘上那份', async () => {
     const dir = await tmp()
     const reg = await open(dir)
-    reg.importJson(
+    await reg.importJson(
       JSON.stringify({
         id: 'http:v',
         name: '带音色',
@@ -121,7 +121,7 @@ describe('TtsEngineRegistry 加载与投影', () => {
         voices: [{ id: 'v1', name: '音色一' }],
       }),
     )
-    reg.put('http:v', { name: '带音色（改名）', url: 'http://v.example/tts' })
+    await reg.put('http:v', { name: '带音色（改名）', url: 'http://v.example/tts' })
     expect(pick(reg.list(), 0).voices).toEqual([{ id: 'v1', name: '音色一' }])
     expect(must(reg.get('http:v'), '更新后的引擎').voices).toEqual([{ id: 'v1', name: '音色一' }])
     await reg.flush()
@@ -130,12 +130,12 @@ describe('TtsEngineRegistry 加载与投影', () => {
 
   it('put 的 voices 三态：缺席 = 保留；显式数组 = 整组替换；空数组 = 清掉', async () => {
     const reg = await open()
-    reg.put('http:v', { name: '甲', url: 'http://a.example', voices: [{ id: 'v1', name: '音色一' }] })
+    await reg.put('http:v', { name: '甲', url: 'http://a.example', voices: [{ id: 'v1', name: '音色一' }] })
     // 缺席 = 保留（与 auth 同族：改名不该抹掉源声明的音色表）
-    reg.put('http:v', { name: '甲（改名）', url: 'http://a.example' })
+    await reg.put('http:v', { name: '甲（改名）', url: 'http://a.example' })
     expect(must(reg.get('http:v'), '改名后的引擎').voices).toEqual([{ id: 'v1', name: '音色一' }])
     // 显式数组 = 整组替换（不是逐项合并）
-    reg.put('http:v', {
+    await reg.put('http:v', {
       name: '甲（改名）',
       url: 'http://a.example',
       voices: [
@@ -145,14 +145,14 @@ describe('TtsEngineRegistry 加载与投影', () => {
     })
     expect(must(reg.get('http:v'), '替换后的引擎').voices).toHaveLength(2)
     // 空数组 = 清掉（合法值，不是「缺席」）
-    reg.put('http:v', { name: '甲（改名）', url: 'http://a.example', voices: [] })
+    await reg.put('http:v', { name: '甲（改名）', url: 'http://a.example', voices: [] })
     expect(must(reg.get('http:v'), '清空后的引擎').voices).toBeUndefined()
     expect(pick(reg.list(), 0)).not.toHaveProperty('voices')
   })
 
   it('import 带 voices 往返不丢：导出 → 导入 → list 的 voices 保留', async () => {
     const seeded = await open()
-    seeded.importJson(
+    await seeded.importJson(
       JSON.stringify({
         id: 'http:v',
         name: '带音色',
@@ -163,17 +163,19 @@ describe('TtsEngineRegistry 加载与投影', () => {
     // 导出走 client 的真出口（公共投影 + 剥凭据），不是手搓 JSON
     const exported = exportJsonOf(seeded.list())
     const fresh = await open()
-    expect(fresh.importJson(exported)).toEqual({ added: 1, updated: 0, failed: [] })
+    expect(await fresh.importJson(exported)).toEqual({ added: 1, updated: 0, failed: [] })
     expect(pick(fresh.list(), 0).voices).toEqual([{ id: 'v1', name: '音色一' }])
     // 形状不符的音色表按缺席：坏表整键不带，不折成半份
     const noVoices = await open()
-    noVoices.importJson(JSON.stringify({ id: 'http:bad', name: '坏表', url: 'http://b.example/tts', voices: 'nope' }))
+    await noVoices.importJson(
+      JSON.stringify({ id: 'http:bad', name: '坏表', url: 'http://b.example/tts', voices: 'nope' }),
+    )
     expect(pick(noVoices.list(), 0)).not.toHaveProperty('voices')
   })
 
   it('导入条的音色表只落 { id, name } 两格：多余键（如 lang）不进持久化形状', async () => {
     const reg = await open()
-    reg.importJson(
+    await reg.importJson(
       JSON.stringify({
         id: 'http:v',
         name: '带音色',
@@ -384,9 +386,9 @@ describe('TtsEngineRegistry 加载与投影', () => {
 
   it('put / remove 的 id 首尾空白归一：不会长出「同一个 id 的两条记录」', async () => {
     const reg = await open()
-    reg.put(' http:1 ', { name: '甲', url: 'http://a.example' })
+    await reg.put(' http:1 ', { name: '甲', url: 'http://a.example' })
     expect(reg.list().map((e) => e.id)).toEqual(['http:1'])
-    expect(reg.remove(' http:1 ')).toBe(true)
+    await expect(reg.remove(' http:1 ')).resolves.toBe(true)
     expect(reg.list()).toEqual([])
   })
 
@@ -400,7 +402,7 @@ describe('TtsEngineRegistry 加载与投影', () => {
   it('落盘到自己那一份 tts-engines.json（不碰 sources.json），flush 前不写', async () => {
     const dir = await tmp()
     const reg = await open(dir)
-    reg.put('e1', { name: '甲', url: 'http://a.example' })
+    await reg.put('e1', { name: '甲', url: 'http://a.example' })
     const file = path.join(dir, 'tts-engines.json')
     await expect(fs.readFile(file, 'utf8')).rejects.toThrow() // 防抖窗口里还没落
     await reg.flush()
@@ -412,9 +414,9 @@ describe('TtsEngineRegistry 加载与投影', () => {
   it('remove：命中删一条并落盘；未知 id → false', async () => {
     const dir = await tmp()
     const reg = await open(dir)
-    reg.put('e1', { name: '甲', url: 'http://a.example' })
-    expect(reg.remove('nope')).toBe(false)
-    expect(reg.remove('e1')).toBe(true)
+    await reg.put('e1', { name: '甲', url: 'http://a.example' })
+    await expect(reg.remove('nope')).resolves.toBe(false)
+    await expect(reg.remove('e1')).resolves.toBe(true)
     expect(reg.list()).toEqual([])
     await reg.flush()
     expect((await TtsEngineRegistry.load(dir)).list()).toEqual([])
@@ -423,7 +425,7 @@ describe('TtsEngineRegistry 加载与投影', () => {
   it('重载后凭据仍在盘上；list 仍不含凭据', async () => {
     const dir = await tmp()
     const reg = await open(dir)
-    reg.put('e1', {
+    await reg.put('e1', {
       name: '甲',
       url: 'http://a.example',
       auth: {
@@ -433,7 +435,8 @@ describe('TtsEngineRegistry 加载与投影', () => {
       },
     })
     await reg.flush()
-    expect(await fs.readFile(path.join(dir, 'tts-engines.json'), 'utf8')).toContain('SECRET') // 盘上含凭据
+    // 本用例不传 vault = 旧口径：凭据内嵌在业务清单里（拆层行为由 tts-engines-secrets 覆盖）。
+    expect(await fs.readFile(path.join(dir, 'tts-engines.json'), 'utf8')).toContain('SECRET')
     const again = await open(dir)
     expect(must(again.get('e1'), '重载后的引擎').auth).toEqual({
       cookies: { sid: 'SECRET' },
@@ -461,7 +464,7 @@ describe('importJson（legado HttpTTS 订阅）', () => {
   it('单对象 → added=1；数字 id 字符串化保留；flush 后重载可见', async () => {
     const dir = await tmp()
     const reg = await open(dir)
-    const receipt = reg.importJson(JSON.stringify(baidu))
+    const receipt = await reg.importJson(JSON.stringify(baidu))
     expect(receipt).toEqual({ added: 1, updated: 0, failed: [] })
     expect(reg.list()).toEqual([
       {
@@ -479,7 +482,7 @@ describe('importJson（legado HttpTTS 订阅）', () => {
 
   it('数组 → added=2；缺 id 生成 http:<uuid>', async () => {
     const reg = await open()
-    const receipt = reg.importJson(JSON.stringify([baidu, { name: '乙', url: 'http://b.example/tts' }]))
+    const receipt = await reg.importJson(JSON.stringify([baidu, { name: '乙', url: 'http://b.example/tts' }]))
     expect(receipt).toEqual({ added: 2, updated: 0, failed: [] })
     expect(reg.list().map((e) => e.id)).toEqual(['-100', expect.stringMatching(UUID_ID)])
   })
@@ -499,7 +502,7 @@ describe('importJson（legado HttpTTS 订阅）', () => {
       enabledCookieJar: false,
       concurrentRate: '500/1000',
     }
-    reg.importJson(JSON.stringify(entry))
+    await reg.importJson(JSON.stringify(entry))
     expect(reg.get('7')).toEqual({
       id: '7',
       name: '订阅',
@@ -515,7 +518,7 @@ describe('importJson（legado HttpTTS 订阅）', () => {
    *  「此刻可用、合成必失败」的幽灵源；同名内置还会让清单长出两行同 id 的源。 */
   it('导入条自带保留 id：只剪那一条并点名，其余照进', async () => {
     const reg = await open()
-    const receipt = reg.importJson(
+    const receipt = await reg.importJson(
       JSON.stringify([
         { id: 'builtin:baidu', name: '假内置', url: 'http://x.example/tts' },
         { id: 'browser:local', name: '假直出', url: 'http://x.example/tts' },
@@ -538,7 +541,7 @@ describe('importJson（legado HttpTTS 订阅）', () => {
   it('写入口收保留 id → InvalidRequestError（put 与导入同一条判据，不各写一份）', async () => {
     const reg = await open()
     for (const id of ['builtin:x', 'browser:local', 'cordis:speechSynthesis']) {
-      expect(() => reg.put(id, { name: '甲', url: 'http://x.example/tts' }), id).toThrow(InvalidRequestError)
+      await expect(reg.put(id, { name: '甲', url: 'http://x.example/tts' })).rejects.toBeInstanceOf(InvalidRequestError)
     }
     expect(reg.list()).toEqual([])
   })
@@ -547,7 +550,7 @@ describe('importJson（legado HttpTTS 订阅）', () => {
    *  `tts/engines/:id` 命中，id 恰为 `import` 的引擎能创建，但 PUT / DELETE 永远 405。 */
   it('导入条 id 与静态路由段重名（import）：只剪那一条并点名，其余照进', async () => {
     const reg = await open()
-    const receipt = reg.importJson(
+    const receipt = await reg.importJson(
       JSON.stringify([{ id: 'import', name: '撞静态段', url: 'http://x.example/tts' }, baidu]),
     )
     expect(receipt).toEqual({ added: 1, updated: 0, failed: [{ index: 0, message: containing('静态路由') }] })
@@ -556,16 +559,18 @@ describe('importJson（legado HttpTTS 订阅）', () => {
 
   it('写入口收与静态路由段重名的 id → InvalidRequestError；只是前缀相同的 id 不受影响', async () => {
     const reg = await open()
-    expect(() => reg.put('import', { name: '甲', url: 'http://x.example/tts' })).toThrow(InvalidRequestError)
+    await expect(reg.put('import', { name: '甲', url: 'http://x.example/tts' })).rejects.toBeInstanceOf(
+      InvalidRequestError,
+    )
     expect(reg.list()).toEqual([])
-    reg.put('http:import', { name: '乙', url: 'http://x.example/tts' })
+    await reg.put('http:import', { name: '乙', url: 'http://x.example/tts' })
     expect(reg.list().map((e) => e.id)).toEqual(['http:import'])
   })
 
   it('失败回执只回显可定位身份：header / auth / 超长 jsLib 里的凭据与正文不进 message', async () => {
     const reg = await open()
     const token = 'Bearer SECRET-TOKEN-7f2a'
-    const receipt = reg.importJson(
+    const receipt = await reg.importJson(
       JSON.stringify([
         {
           id: 'http:leaky',
@@ -592,7 +597,7 @@ describe('importJson（legado HttpTTS 订阅）', () => {
 
   it('失败半径：坏条只剪自己并点名 index，其余照进', async () => {
     const reg = await open()
-    const receipt = reg.importJson(
+    const receipt = await reg.importJson(
       JSON.stringify([
         null, // 非对象
         { name: '甲' }, // 缺 url
@@ -610,15 +615,15 @@ describe('importJson（legado HttpTTS 订阅）', () => {
 
   it('单条坏对象不是整次失败：回执 failed[0]（只有顶层形状才整次抛）', async () => {
     const reg = await open()
-    const receipt = reg.importJson(JSON.stringify({ name: '没有地址' }))
+    const receipt = await reg.importJson(JSON.stringify({ name: '没有地址' }))
     expect(receipt).toEqual({ added: 0, updated: 0, failed: [{ index: 0, message: containing('url') }] })
     expect(reg.list()).toEqual([])
   })
 
   it('id 冲突 → updated 计数（不是 failed），记录被新内容覆盖', async () => {
     const reg = await open()
-    reg.importJson(JSON.stringify(baidu))
-    const receipt = reg.importJson(JSON.stringify({ ...baidu, name: '百度（新版）' }))
+    await reg.importJson(JSON.stringify(baidu))
+    const receipt = await reg.importJson(JSON.stringify({ ...baidu, name: '百度（新版）' }))
     expect(receipt).toEqual({ added: 0, updated: 1, failed: [] })
     expect(pick(reg.list(), 0).name).toBe('百度（新版）')
   })
@@ -626,8 +631,8 @@ describe('importJson（legado HttpTTS 订阅）', () => {
   it('重新导入同一个 id 不抹掉盘上凭据（导入条不带 auth）', async () => {
     const dir = await tmp()
     const reg = await open(dir)
-    reg.put('-100', { name: '百度', url: baidu.url, auth: { cookies: { sid: 'SECRET' } } })
-    reg.importJson(JSON.stringify({ ...baidu, contentType: 'audio/mpeg' }))
+    await reg.put('-100', { name: '百度', url: baidu.url, auth: { cookies: { sid: 'SECRET' } } })
+    await reg.importJson(JSON.stringify({ ...baidu, contentType: 'audio/mpeg' }))
     expect(must(reg.get('-100'), '导入更新后的引擎').auth?.cookies).toEqual({ sid: 'SECRET' })
     await reg.flush()
     expect(must((await TtsEngineRegistry.load(dir)).get('-100'), '重载后的引擎').auth?.cookies).toEqual({
@@ -637,15 +642,15 @@ describe('importJson（legado HttpTTS 订阅）', () => {
 
   it('空数组 → 全零回执', async () => {
     const reg = await open()
-    expect(reg.importJson('[]')).toEqual({ added: 0, updated: 0, failed: [] })
+    expect(await reg.importJson('[]')).toEqual({ added: 0, updated: 0, failed: [] })
   })
 
   it('顶层既非对象也非数组 / 非法 JSON → 整次失败（抛 InvalidRequestError），不落任何条目', async () => {
     const reg = await open()
     for (const bad of ['"nope"', '42', 'null', 'true']) {
-      expect(() => reg.importJson(bad), bad).toThrow(InvalidRequestError)
+      await expect(reg.importJson(bad)).rejects.toBeInstanceOf(InvalidRequestError)
     }
-    expect(() => reg.importJson('{oops')).toThrow(InvalidRequestError)
+    await expect(reg.importJson('{oops')).rejects.toBeInstanceOf(InvalidRequestError)
     expect(reg.list()).toEqual([])
   })
 })

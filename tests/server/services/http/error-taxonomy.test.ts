@@ -21,6 +21,7 @@ import {
   LocalImportError,
 } from '@dsh-novel/server/services/local/localbooks.js'
 import { EpubImportError } from '@dsh-novel/epub/errors.js'
+import { CredentialStoreReadOnlyError } from '@dsh-novel/server/services/cache/vault.js'
 import { JobRunningError } from '@dsh-novel/server/services/local/import-job.js'
 import type { JobState } from '@dsh-novel/shared/wire.js'
 import { errorStatusOf } from '@dsh-novel/server/api/wire.js'
@@ -72,6 +73,8 @@ const TABLE: Array<[unknown, ErrorCategory, number, string, string]> = [
   [new TtsNotMountedError(), 'unavailable', 503, 'Unavailable', 'Error'],
   // 注册表降级也落 503，但消息带原因（两个主语：部件缺席 vs 订阅那一格坏，半径各归各）
   [new TtsEnginesDegradedError('数据文件损坏（tts-engines.json）'), 'unavailable', 503, 'Unavailable', 'Error'],
+  // 凭据文件只读会话：与部件缺席同档 503（消息带原因），不落通用 500
+  [new CredentialStoreReadOnlyError('版本不符'), 'unavailable', 503, 'Unavailable', 'Error'],
   [new JobRunningError(RUNNING_JOB), 'job-running', 409, 'JobRunning', 'Error'],
   // 段合成四档：同一个类按 code 落四个类目——引擎缺席 400、引擎未就绪 503，
   // 上游/坏响应 502（code 原样上 wire）。未就绪单列一档：它不是「参数写错了」，

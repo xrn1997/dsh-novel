@@ -165,7 +165,7 @@ describe('TtsService 合成与缓存', () => {
   it('identity 变化 ⟺ 实际请求变化：POST body 随语速变 → 换键并重新合成', async () => {
     const mock = mockFetcher(() => pageOf(WAV, 'audio/mpeg'))
     const { engines, svc } = await setup({ fetcher: mock.fetcher })
-    engines.put('http:post', {
+    await engines.put('http:post', {
       name: 'POST 体',
       url: 'http://x.test/tts,{"method":"POST","body":"spd={{String(speakSpeed)}}&t={{java.encodeURI(speakText)}}"}',
       contentType: 'audio/mpeg',
@@ -183,11 +183,11 @@ describe('TtsService 合成与缓存', () => {
     const mock = mockFetcher(() => pageOf(WAV, 'audio/mpeg'))
     const { engines, svc } = await setup({ fetcher: mock.fetcher })
     const url = 'http://x.test/tts?t={{speakText}}'
-    engines.put('http:hdr', { name: '静态头', url, contentType: 'audio/mpeg', header: '{"X-Api-Key":"K-1"}' })
+    await engines.put('http:hdr', { name: '静态头', url, contentType: 'audio/mpeg', header: '{"X-Api-Key":"K-1"}' })
     const first = await svc.synthesize({ engineId: 'http:hdr', text: '你好', rate: 1 })
 
     // 同一引擎换静态头：出站请求的头变了，键材料（method/url/body）没变 → 同一段缓存照常命中
-    engines.put('http:hdr', { name: '静态头', url, contentType: 'audio/mpeg', header: '{"X-Api-Key":"K-2"}' })
+    await engines.put('http:hdr', { name: '静态头', url, contentType: 'audio/mpeg', header: '{"X-Api-Key":"K-2"}' })
     const second = await svc.synthesize({ engineId: 'http:hdr', text: '你好', rate: 1 })
     expect(second).toEqual(first)
     expect(mock.calls).toHaveLength(1)
@@ -201,11 +201,15 @@ describe('TtsService 合成与缓存', () => {
   it('求值失败先于缓存命中：同参改坏模板后，旧字节不许冒充可用', async () => {
     const mock = mockFetcher(() => pageOf(WAV, 'audio/mpeg'))
     const { engines, svc } = await setup({ fetcher: mock.fetcher })
-    engines.put('http:eval', { name: '先求值', url: 'http://x.test/tts?t={{speakText}}', contentType: 'audio/mpeg' })
+    await engines.put('http:eval', {
+      name: '先求值',
+      url: 'http://x.test/tts?t={{speakText}}',
+      contentType: 'audio/mpeg',
+    })
     await svc.synthesize({ engineId: 'http:eval', text: '你好', rate: 1 })
 
     // 相对地址 = 坏配置（HttpTTS 没有可解析基准）：计划必须在查缓存之前就炸
-    engines.put('http:eval', { name: '先求值', url: '/tts?t={{speakText}}', contentType: 'audio/mpeg' })
+    await engines.put('http:eval', { name: '先求值', url: '/tts?t={{speakText}}', contentType: 'audio/mpeg' })
     await expect(svc.synthesize({ engineId: 'http:eval', text: '你好', rate: 1 })).rejects.toThrow(UnsupportedRuleError)
     expect(mock.calls).toHaveLength(1) // 既没发新请求，也没把缓存里的旧回执端出来
   })
@@ -242,7 +246,7 @@ describe('TtsService 合成与缓存', () => {
   it('订阅引擎消费 speakVoice：换音色改请求、换键并重新合成', async () => {
     const mock = mockFetcher(() => pageOf(WAV, 'audio/mpeg'))
     const { engines, svc } = await setup({ fetcher: mock.fetcher })
-    engines.put('http:voice', {
+    await engines.put('http:voice', {
       name: '带音色',
       url: 'http://x.test/tts?t={{java.encodeURI(speakText)}}&p={{speakVoice}}',
       contentType: 'audio/mpeg',
@@ -257,7 +261,7 @@ describe('TtsService 合成与缓存', () => {
   it('注册表引擎按 id 取用；未知 id → TTS_ENGINE_MISSING 且不触网', async () => {
     const mock = mockFetcher(() => pageOf(Buffer.from([1, 2, 3]), 'audio/mpeg'))
     const { engines, svc } = await setup({ fetcher: mock.fetcher })
-    engines.put('http:1', { name: '甲', url: 'http://x.test/tts?t={{speakText}}', contentType: 'audio/mpeg' })
+    await engines.put('http:1', { name: '甲', url: 'http://x.test/tts?t={{speakText}}', contentType: 'audio/mpeg' })
 
     await svc.synthesize({ engineId: 'http:1', text: '你好', rate: 1 })
     expect(pick(mock.calls, 0).url).toBe('http://x.test/tts?t=%E4%BD%A0%E5%A5%BD')
@@ -313,7 +317,7 @@ describe('TtsService 合成与缓存', () => {
     // fetcher 的原话与 TTS 请求面走的是同一个串：失败消息里的地址就是这次真发出去的那个
     const mock = mockFetcher((call) => new FetchError(`请求失败 500: ${call.url}`, { url: call.url, status: 500 }))
     const { engines, svc } = await setup({ fetcher: mock.fetcher })
-    engines.put('http:auth', {
+    await engines.put('http:auth', {
       name: '带凭据',
       url: 'http://x.test/tts?token={{source.getLoginInfoMap().get("appkey")}}',
       contentType: 'audio/mpeg',
@@ -455,7 +459,7 @@ describe('TtsService 合成与缓存', () => {
     expect(builtin.playbackRate, '字节里已掺了语速，播放端不许再乘一遍').toBe(1)
 
     // 订阅引擎不写 speakSpeed：这一发请求里根本没有语速这件事，倍率只能由播放端补
-    engines.put('http:flat', {
+    await engines.put('http:flat', {
       name: '不吃语速',
       url: 'http://x.test/say?text={{speakText}}',
       contentType: 'audio/mpeg',
@@ -468,7 +472,7 @@ describe('TtsService 合成与缓存', () => {
   it('同一份字节跨倍率重放：补速按这次的请求算，不按第一次写下的那一格（ADR-0081 的不变式）', async () => {
     const mock = mockFetcher(() => pageOf(WAV, 'audio/mpeg'))
     const { engines, svc } = await setup({ fetcher: mock.fetcher })
-    engines.put('http:flat', {
+    await engines.put('http:flat', {
       name: '不吃语速',
       url: 'http://x.test/say?text={{speakText}}',
       contentType: 'audio/mpeg',
@@ -501,7 +505,7 @@ describe('TtsService 合成与缓存', () => {
       },
     }
     const { engines, svc } = await setup({ fetcher })
-    engines.put('http:flat', {
+    await engines.put('http:flat', {
       name: '不吃语速',
       url: 'http://x.test/say?text={{speakText}}',
       contentType: 'audio/mpeg',
@@ -876,7 +880,7 @@ describe('不变量 7：单片降级半径（自定义音色/指令被拒 → �
 describe('TtsService sourcesView()', () => {
   it('内置 + 浏览器直出 + 注册表引擎；cordis 缺席不列', async () => {
     const { engines, svc } = await setup({ fetcher: mockFetcher(() => pageOf(WAV, 'audio/wav')).fetcher })
-    engines.put('http:1', { name: '甲', url: 'http://x.test/tts' })
+    await engines.put('http:1', { name: '甲', url: 'http://x.test/tts' })
     const sources = (await svc.sourcesView()).sources
     // 展示名只属于订阅数据：http 行带订阅名；插件自有源（内置/浏览器）不带 name（归 client 文案）。
     // 内置行也不带 voices：端点不读音色（见 `BUILTIN_TTS_ENGINES` 的实测注），界面因此不渲染音色行。

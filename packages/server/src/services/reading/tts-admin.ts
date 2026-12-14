@@ -84,7 +84,7 @@ export class TtsAdmin {
     return this.deps.directorModels()
   }
 
-  engineImport(json: string): TtsEngineImportReceipt {
+  engineImport(json: string): Promise<TtsEngineImportReceipt> {
     return requireEnginesOf(this.deps.tts).importJson(json)
   }
 
@@ -107,14 +107,14 @@ export class TtsAdmin {
       // 解码失败原话嵌的是**落地地址**（重定向后的那一跳），同样可能带订阅 token
       throw redactOutboundError(e, page.finalUrl)
     }
-    return engines.importJson(text)
+    return await engines.importJson(text)
   }
 
-  enginePut(id: string, input: TtsEngineInput): TtsEnginePublic {
+  enginePut(id: string, input: TtsEngineInput): Promise<TtsEnginePublic> {
     return requireEnginesOf(this.deps.tts).put(id, input)
   }
 
-  engineRemove(id: string): RemoveReceipt {
-    return { removed: requireEnginesOf(this.deps.tts).remove(id) }
+  async engineRemove(id: string): Promise<RemoveReceipt> {
+    return { removed: await requireEnginesOf(this.deps.tts).remove(id) }
   }
 }

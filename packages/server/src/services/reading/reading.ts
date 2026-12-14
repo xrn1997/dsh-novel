@@ -495,7 +495,7 @@ export class ReadingService {
     return this.ttsAdmin.directorModels()
   }
 
-  ttsEngineImport(json: string): TtsEngineImportReceipt {
+  ttsEngineImport(json: string): Promise<TtsEngineImportReceipt> {
     return this.ttsAdmin.engineImport(json)
   }
 
@@ -503,11 +503,11 @@ export class ReadingService {
     return this.ttsAdmin.engineImportFromUrl(url)
   }
 
-  ttsEnginePut(id: string, input: TtsEngineInput): TtsEnginePublic {
+  ttsEnginePut(id: string, input: TtsEngineInput): Promise<TtsEnginePublic> {
     return this.ttsAdmin.enginePut(id, input)
   }
 
-  ttsEngineRemove(id: string): RemoveReceipt {
+  ttsEngineRemove(id: string): Promise<RemoveReceipt> {
     return this.ttsAdmin.engineRemove(id)
   }
 

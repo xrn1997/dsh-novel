@@ -3,7 +3,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createFileSourceSession } from '@dsh-novel/server/services/sources/source-session.js'
-import { backupPathOf, CorruptJsonError } from '@dsh-novel/server/services/cache/storage.js'
+import { backupPathOf, CorruptJsonError, isAtomicTemp } from '@dsh-novel/server/services/cache/storage.js'
 
 describe('FileSourceSession', () => {
   it('persists vars/string/cache/cookies across instances', async () => {
@@ -46,6 +46,29 @@ describe('FileSourceSession', () => {
     await fs.rm(dir, { recursive: true, force: true })
   })
 
+  it.skipIf(process.platform === 'win32')('同步落盘的 source-state.json 是 0600（含 cookie 垫片）', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'novel-session-'))
+    const a = createFileSourceSession(dir)
+    a.cookieJar('src').set('ck', '1')
+    a.flush()
+    const mode = (await fs.stat(path.join(dir, 'source-state.json'))).mode & 0o777
+    expect(mode).toBe(0o600)
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  it('落盘失败清掉孤儿临时件，不把 cookie 垫片留在半截文件里', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'novel-session-'))
+    const file = path.join(dir, 'source-state.json')
+    const a = createFileSourceSession(dir)
+    a.cookieJar('src').set('ck', '1')
+    // rename 目标换成目录：rename 一律 EISDIR（root 下同样成立），persist 必失败
+    await fs.mkdir(file)
+    a.flush()
+    const leftovers = (await fs.readdir(dir)).filter((entry) => isAtomicTemp(file, entry))
+    expect(leftovers).toEqual([])
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
   it('forget clears every bucket of a source and persists the removal', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'novel-session-'))
     const a = createFileSourceSession(dir)
@@ -74,6 +97,26 @@ describe('FileSourceSession', () => {
     await fs.writeFile(file, '{"vars":', 'utf8')
     expect(() => createFileSourceSession(dir)).toThrow(CorruptJsonError)
     await expect(fs.stat(backupPathOf(file))).resolves.toBeTruthy()
+    if (process.platform !== 'win32') {
+      // 备份里有 cookie 垫片：与主文件同口径 0600，别留一份可读的副本。
+      expect((await fs.stat(backupPathOf(file))).mode & 0o777).toBe(0o600)
+    }
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+
+  it('损坏解析错误不摘录原文：cookie 片段不进错误消息', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'novel-session-'))
+    const file = path.join(dir, 'source-state.json')
+    // V8 的 SyntaxError 会摘录出错点附近的原文（`SUPER-SECR` 片段）。
+    await fs.writeFile(file, '{"cookies": SUPER-SECRET-VALUE}', 'utf8')
+    let message = ''
+    try {
+      createFileSourceSession(dir)
+    } catch (e) {
+      message = (e as Error).message
+    }
+    expect(message).toContain('source-state.json')
+    expect(message).not.toContain('SUPER-SECR')
     await fs.rm(dir, { recursive: true, force: true })
   })
 

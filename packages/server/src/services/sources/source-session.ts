@@ -27,8 +27,10 @@ const BUCKETS: readonly Bucket[] = ['vars', 'cache', 'cookies']
 function corrupt(file: string, cause: unknown): never {
   try {
     fs.copyFileSync(file, backupPathOf(file))
+    // source-state.json 含跨源 cookie 垫片：备份别按旧 0644 的默认权限摊出去。
+    fs.chmodSync(backupPathOf(file), 0o600)
   } catch {
-    /* 备份失败仍要抛：不拿空表继续 */
+    /* 备份或收紧权限失败仍要抛：不拿空表继续 */
   }
   log.error(`${file} 解析失败，已尝试备份为 ${backupPathOf(file)}，拒绝按空结果继续：`, cause)
   throw new CorruptJsonError(file, cause)
@@ -48,7 +50,8 @@ function readState(file: string): State {
   try {
     parsed = JSON.parse(text)
   } catch (e) {
-    corrupt(file, e)
+    // V8 的 SyntaxError 会摘录原文：source-state.json 含 cookie 垫片，只留错误名（与 readJson 敏感口径一致）。
+    corrupt(file, new Error(`${e instanceof Error ? e.name : 'Error'}（内容略，原文见备份）`))
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     corrupt(file, new Error('根不是对象'))
@@ -139,12 +142,19 @@ export class FileSourceSession implements SourceSession {
   private persist(): void {
     if (!this.dirty) return
     this.syncMaps()
+    const tmp = tempPathOf(this.file)
     try {
-      const tmp = tempPathOf(this.file)
-      fs.writeFileSync(tmp, JSON.stringify(this.state), 'utf8')
+      // 同步例外（ADR-0013）仍要带权限：source-state.json 里有跨源 cookie 垫片。
+      fs.writeFileSync(tmp, JSON.stringify(this.state), { encoding: 'utf8', mode: 0o600 })
       fs.renameSync(tmp, this.file)
       this.dirty = false
     } catch (e) {
+      // 临时件可能已经按 0600 建出来了：失败后清掉，别在数据根里留一份孤儿凭据副本。
+      try {
+        fs.rmSync(tmp, { force: true })
+      } catch {
+        // 清残留失败不盖过落盘错误本身
+      }
       // 不打断读链路；保留 dirty，下一次 flush 重试（源状态是派生数据，正文/书架另有原子写）
       log.error(`源状态落盘失败（下一次 flush 重试）：${this.file}`, e)
     }

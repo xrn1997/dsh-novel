@@ -2,6 +2,7 @@ import { isEngineError } from '@dsh-novel/engine/index.js'
 import type { JobState } from '@dsh-novel/shared/wire.js'
 import { LocalArtifactNotFoundError, LocalFileTooLargeError, LocalImportError } from '../local/localbooks.js'
 import { EpubImportError } from '@dsh-novel/epub/errors.js'
+import { CredentialStoreReadOnlyError } from '../cache/vault.js'
 
 /** 书源不存在（API 层映射 404）。不要用裸 Error + 中文前缀匹配来分类：分类权会活在文案作者手里；本类走 instanceof 作唯一判据。 */
 export class SourceNotFoundError extends Error {
@@ -242,7 +243,9 @@ export function classify(e: unknown): ErrorCategory {
     e instanceof LocalNotMountedError ||
     e instanceof TtsNotMountedError ||
     e instanceof TtsEnginesDegradedError ||
-    e instanceof DirectorUnavailableError
+    e instanceof DirectorUnavailableError ||
+    // 凭据文件只读会话：与部件缺席同档 503，消息带原因，不落通用 500。
+    e instanceof CredentialStoreReadOnlyError
   ) {
     return 'unavailable'
   }

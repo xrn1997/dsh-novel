@@ -25,7 +25,8 @@ import { LocalBooks } from '../local/localbooks.js'
 import { LocalLifecycle } from '../local/local-lifecycle.js'
 import { OnlineReading } from './online-reading.js'
 
-import { CorruptJsonError, writeFileAtomic } from '../cache/storage.js'
+import { CorruptJsonError, hardenDataDir, writeFileAtomic } from '../cache/storage.js'
+import { SecretVault } from '../cache/vault.js'
 import { probeSource } from '../sources/probe.js'
 
 import { Shelf } from '../local/shelf.js'
@@ -156,7 +157,11 @@ export interface ReadingServiceInternals {
  */
 export async function loadReadingParts(opts: ReadingServiceOptions): Promise<ReadingServiceParts> {
   // 主动建数据目录：保证存在 + 快速失败（dir 指向文件时 mkdir 抛错——ready 拒绝，入口层零注册）
-  await fs.mkdir(opts.dir, { recursive: true })
+  await fs.mkdir(opts.dir, { recursive: true, mode: 0o700 })
+  // 权限纠偏必须早于任何读：否则损坏备份会按旧 0644 复制，`.bak` 就成了绕过 0600 的后门。
+  await hardenDataDir(opts.dir)
+  // 凭据层先于两个注册表加载：迁移要「先确认凭据文件写成，再让业务 JSON 剥 auth」。
+  const vault = await SecretVault.load(opts.dir)
   const live = opts.config ?? resolveConfig(undefined)
   const cookieJar = new CookieJar()
   const deviceId = await readDeviceId(opts.dir)
@@ -169,7 +174,7 @@ export async function loadReadingParts(opts: ReadingServiceOptions): Promise<Rea
   // 音频都不读它（失败半径 = 判据的主语，`ADR-0077`）。readJson 已备份 `.bak` 并留过 error，这里记后果。
   let engines: TtsEngineRegistry
   try {
-    engines = await TtsEngineRegistry.load(opts.dir)
+    engines = await TtsEngineRegistry.load(opts.dir, vault)
   } catch (e) {
     log.error('朗读引擎注册表加载失败（只降订阅那一格：订阅动词 503 带原因，内置 / 直出 / 缓存照常）：', e)
     engines = TtsEngineRegistry.degraded(opts.dir, degradedTtsEnginesReason(e))
@@ -187,7 +192,7 @@ export async function loadReadingParts(opts: ReadingServiceOptions): Promise<Rea
   return {
     fetcher,
     cookieJar,
-    registry: await SourceRegistry.load(opts.dir),
+    registry: await SourceRegistry.load(opts.dir, vault),
     shelf: await Shelf.load(opts.dir),
     cache: new PageCache(opts.dir, () => live.cacheMaxBytes),
     local: await LocalBooks.create(opts.dir, { maxImportBytes: () => live.localImportMaxBytes }),

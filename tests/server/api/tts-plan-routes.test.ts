@@ -151,7 +151,7 @@ beforeAll(async () => {
   sourceId = must(imported.sourceId, '导入源 id')
   bookKey = BOOK_URL
   svc.shelfAdd(bookKey, { sourceId, title: '计划之书', author: '某作者' })
-  svc.ttsEnginePut('http:plan', {
+  await svc.ttsEnginePut('http:plan', {
     name: '计划引擎',
     url: 'http://plan.example/tts?t={{java.encodeURI(speakText)}}&v={{speakVoice}}',
     contentType: 'audio/mpeg',

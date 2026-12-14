@@ -13,6 +13,7 @@ import {
   writeFileAtomic,
   writeJsonAtomic,
   createDebouncedWriter,
+  hardenDataDir,
 } from '@dsh-novel/server/services/cache/storage.js'
 import { log } from '@dsh-novel/server/services/http/log.js'
 import { makeTempDir } from '../../../temp-dir.js'
@@ -307,5 +308,85 @@ describe('原子写与备份的命名约定（唯一住址在 storage.ts）', ()
     await fs.writeFile(file, '{这不是 JSON', 'utf8')
     await expect(readJson(file, null)).rejects.toBeInstanceOf(CorruptJsonError)
     expect(await fs.readFile(backupPathOf(file), 'utf8')).toBe('{这不是 JSON')
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('权限口径（敏感文件 0600 / 目录 0700）', () => {
+  /** 组与其他用户的读写位；非 0 即「同机他人能读」 */
+  const exposed = async (target: string): Promise<boolean> => ((await fs.stat(target)).mode & 0o077) !== 0
+
+  it('writeJsonAtomic 显式 mode 落到最终文件（rename 不丢权限）', async () => {
+    const dir = await tmp()
+    const file = path.join(dir, 'secrets.json')
+    await writeJsonAtomic(file, { cookie: 'x' }, { mode: 0o600 })
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o600)
+    expect(await exposed(file)).toBe(false)
+  })
+
+  it('dirMode 只作用于这次新建的父目录', async () => {
+    const dir = await tmp()
+    const nested = path.join(dir, 'nested')
+    await writeJsonAtomic(path.join(nested, 'x.json'), { n: 1 }, { mode: 0o600, dirMode: 0o700 })
+    expect((await fs.stat(nested)).mode & 0o777).toBe(0o700)
+  })
+
+  it('防抖 writer 透传 mode：schedule 落地的文件也是 0600', async () => {
+    const dir = await tmp()
+    const file = path.join(dir, 'sources.json')
+    const w = createDebouncedWriter(5, { mode: 0o600 })
+    void w.schedule(file, [{ id: 'a' }])
+    await w.flush()
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o600)
+  })
+
+  it('读损坏的敏感文件时，.bak 也收紧到 0600', async () => {
+    const dir = await tmp()
+    const file = path.join(dir, 'sources.json')
+    await fs.writeFile(file, '{坏', { encoding: 'utf8', mode: 0o644 })
+    await expect(readJson(file, [], undefined, { mode: 0o600 })).rejects.toBeInstanceOf(CorruptJsonError)
+    expect((await fs.stat(backupPathOf(file))).mode & 0o777).toBe(0o600)
+  })
+
+  it('敏感文件解析错误不摘录原文：凭据片段不进错误消息；非敏感文件保留细节', async () => {
+    const dir = await tmp()
+    // V8 的 SyntaxError 会摘录出错点附近的原文（`SUPER-SECR` 片段）——敏感文件必须脱敏。
+    const corrupt = '{"a": SUPER-SECRET-VALUE}'
+    const sensitive = path.join(dir, 'secrets.json')
+    await fs.writeFile(sensitive, corrupt, 'utf8')
+    const e = await readJson(sensitive, {}, undefined, { mode: 0o600 }).catch((err: unknown) => err)
+    expect(e).toBeInstanceOf(CorruptJsonError)
+    expect((e as Error).message).not.toContain('SUPER-SECR')
+    expect(await fs.readFile(backupPathOf(sensitive), 'utf8')).toBe(corrupt)
+
+    const plain = path.join(dir, 'shelf.json')
+    await fs.writeFile(plain, corrupt, 'utf8')
+    const p = await readJson(plain, {}).catch((err: unknown) => err)
+    expect(p).toBeInstanceOf(CorruptJsonError)
+    expect((p as Error).message).toContain('SUPER-SECR')
+  })
+
+  it('hardenDataDir 纠偏存量：目录 0700、四份凭据文件及其 .bak / .invalid.json 0600、书架不碰', async () => {
+    const dir = await tmp()
+    await fs.chmod(dir, 0o775)
+    const sensitive = ['sources.json', 'tts-engines.json', 'source-state.json', 'secrets.json']
+    // 派生件（损坏备份 / 坏行隔离）是原文副本，旧数据根按 0644 复制出来的同样要收紧；4×3 全组合都断言。
+    const derived = sensitive.flatMap((name) => [`${name}.bak`, `${name}.invalid.json`])
+    for (const name of [...sensitive, ...derived, 'shelf.json']) {
+      await fs.writeFile(path.join(dir, name), '{}', 'utf8')
+      // 显式摆成宽松权限，别让断言依赖跑测试那台机的 umask。
+      await fs.chmod(path.join(dir, name), 0o664)
+    }
+    await hardenDataDir(dir)
+    expect((await fs.stat(dir)).mode & 0o777).toBe(0o700)
+    for (const name of [...sensitive, ...derived]) {
+      expect((await fs.stat(path.join(dir, name))).mode & 0o777).toBe(0o600)
+    }
+    // 书架不敏感：口径是「缺省写什么就是什么」，不参与逐文件收紧（否则启动 0600、下次写回 0664 两头打架）。
+    expect((await fs.stat(path.join(dir, 'shelf.json'))).mode & 0o777).toBe(0o664)
+  })
+
+  it('hardenDataDir 容忍首启的缺席文件（不抛）', async () => {
+    const dir = await tmp()
+    await expect(hardenDataDir(dir)).resolves.toBeUndefined()
   })
 })

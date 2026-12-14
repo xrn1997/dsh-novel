@@ -509,9 +509,11 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   },
   ttsEnginesImport: async ({ req, res, service }) => {
     // 两条来路恰一（形状判据住 readBodies）；URL 支经门面同一个出站 fetcher 拉取
-    const body = await readJsonBody(req)
-    const want = readBodies.ttsEnginesImport(body)
-    writeOk(res, 'json' in want ? service.ttsEngineImport(want.json) : await service.ttsEngineImportFromUrl(want.url))
+    const want = readBodies.ttsEnginesImport(await readJsonBody(req))
+    writeOk(
+      res,
+      'json' in want ? await service.ttsEngineImport(want.json) : await service.ttsEngineImportFromUrl(want.url),
+    )
   },
   ttsDirectorModels: async ({ res, service }) => {
     // 配置页下拉的读面：服务缺席也回合法目录（available:false），不当 404/空数组糊过去
@@ -598,11 +600,10 @@ const PARAM_HANDLERS: { [K in ParamRouteName]: (ctx: HandlerCtx) => void | Promi
     // 引擎 id 含 `:`：构造器编码成段，这里解码（非法百分号 → 400，不归 500）
     const id = decodeSegKey(paramOf(params))
     const body = await readJsonBody(req)
-    writeOk(res, service.ttsEnginePut(id, readBodies.ttsEnginePut(body)))
+    writeOk(res, await service.ttsEnginePut(id, readBodies.ttsEnginePut(body)))
   },
-  ttsEngineDelete: ({ res, service, params }) => {
-    writeOk(res, service.ttsEngineRemove(decodeSegKey(paramOf(params))))
-  },
+  ttsEngineDelete: async ({ res, service, params }) =>
+    writeOk(res, await service.ttsEngineRemove(decodeSegKey(paramOf(params)))),
 }
 
 /** 匹配 → 查表：问匹配器（`routes.ts`）、查分发表、调 handler；405/404 信封落点也在这里。 */

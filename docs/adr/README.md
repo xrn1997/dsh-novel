@@ -40,7 +40,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0010`](./0010-intake-dedup-by-address.md) | 生效中 | 同一个站点的源重复导入时保留谁、为什么 |
 | [`0011`](./0011-registry-edit-flush-only.md) | 生效中 | 注册表为什么不暴露 `setX` / `persist`（配方抛错时的写入由 0181 收窄） |
 | [`0012`](./0012-cache-epoch-and-slot.md) | 生效中 | 缓存为什么靠指纹入文件名，且没有清缓存入口是设计 |
-| [`0013`](./0013-single-atomic-write-queue.md) | 生效中 | 落盘为什么只有一条排队写（同步小文件是例外），以及为什么不许「先删再写」 |
+| [`0013`](./0013-single-atomic-write-queue.md) | 生效中 | 落盘为什么只有一条排队写（同步小文件是例外），以及为什么不许「先删再写」（凭据文件的自家单写链由 0185/0186 收窄，失败账已删除） |
 | [`0014`](./0014-local-books-split-by-content.md) | 生效中 | 本地书为什么按内容分流、两条路互不兜底 |
 | [`0015`](./0015-one-door-for-request-and-outbound.md) | 生效中 | 请求组装与出站为什么各只有一个门口，URL 为什么要带选项 |
 | [`0016`](./0016-error-two-tier-and-origin-fence.md) | 生效中 | 错误到 HTTP 为什么是两分法，fence 为什么放行无 Referer、又为什么要钉 Host 名单（含别名逃生口的代价） |
@@ -208,7 +208,10 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0178`](./0178-large-txt-import-worker.md) | 生效中 | 大 TXT 导入为什么把解码、切章与元数据写进 worker |
 | [`0179`](./0179-four-docs-and-meta-test-retirement.md) | 生效中 | 文档为什么收敛为四份、文档元测试为什么退役（取代 0098） |
 | [`0180`](./0180-retire-local-supersession-markers.md) | 生效中 | 局部取代标记为什么退役、收窄记录为什么只住索引「管什么」列 |
-| [`0181`](./0181-registry-recipe-rollback.md) | 生效中 | 书源编辑配方抛错为什么回滚并跳过写入 |
+| [`0181`](./0181-registry-recipe-rollback.md) | 生效中 | 书源编辑配方抛错为什么回滚并跳过写入（写失败回滚边界由 0187 改写：凭据提交） |
 | [`0182`](./0182-doc-links-relative-and-gated.md) | 生效中 | 文档互引为什么写相对路径、链接门为什么只判存在性、大小写与自指绝对地址 |
 | [`0183`](./0183-speech-registry-voice-scope-and-snapshot-cache.md) | 生效中 | 语音源为什么收进 `SpeechRegistry`、音色与预置为什么按作用域与声明归属隔离、服务快照缓存身份为什么按配置指纹与实例分账 |
 | [`0184`](./0184-install-gate-in-engines-dsh.md) | 生效中 | 安装闸为什么改由 `engines.dsh` 说、peer 为什么保留为同窗回退、真机账本为什么移入私有命名空间 |
+| [`0185`](./0185-credentials-split-and-stay-local.md) | 生效中 | 登录态为什么拆出业务清单落 `secrets.json`、为什么不接宿主 `credentials` 与 `storageDomain`（决定 3/4 由 0186 收窄） |
+| [`0186`](./0186-credential-single-owner.md) | 生效中 | 登录态为什么只有一个持久之家、写入确认与迁移/删除排序（收窄 0185 决定 3/4） |
+| [`0187`](./0187-edit-exclusive-credential-rollback.md) | 生效中 | 注册表编辑为什么串行、凭据写失败为什么可回滚（改写 0181 的写失败边界） |

@@ -1,0 +1,384 @@
+import { describe, expect, it } from 'vitest'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { writeJsonAtomic } from '@dsh-novel/server/services/cache/storage.js'
+import { CredentialStoreReadOnlyError, SecretVault } from '@dsh-novel/server/services/cache/vault.js'
+import type { SecretWriter } from '@dsh-novel/server/services/cache/vault.js'
+import { SourceRegistry } from '@dsh-novel/server/services/sources/sources.js'
+import { normalizeSource } from '@dsh-novel/server/services/sources/normalize.js'
+import type { SourceAuth } from '@dsh-novel/server/services/types.js'
+import { makeTempDir } from '../../../temp-dir.js'
+import { must } from '../../../support/fixture.js'
+
+const raw = {
+  bookSourceName: 'A',
+  bookSourceUrl: 'https://a.example',
+  ruleContent: '@css:#c@text',
+}
+
+const raw2 = {
+  bookSourceName: 'A2',
+  bookSourceUrl: 'https://a2.example',
+  ruleContent: '@css:#c@text',
+}
+
+const S1: SourceAuth = { cookies: { sid: 'S1' }, headers: { 'X-A': 'b' } }
+
+function fileOf(dir: string, name: string): string {
+  return path.join(dir, name)
+}
+
+async function rowsOf(dir: string): Promise<Array<Record<string, unknown>>> {
+  return JSON.parse(await fs.readFile(fileOf(dir, 'sources.json'), 'utf8')) as Array<Record<string, unknown>>
+}
+
+async function secretsOf(dir: string): Promise<{ entries: Record<string, unknown> }> {
+  return JSON.parse(await fs.readFile(fileOf(dir, 'secrets.json'), 'utf8')) as { entries: Record<string, unknown> }
+}
+
+/** 造旧口径：凭据内嵌在 sources.json 里（不传 vault 加载即旧口径）。 */
+async function seedLegacy(): Promise<{ dir: string; id: string }> {
+  const dir = await makeTempDir('novel-secret-')
+  const legacy = await SourceRegistry.load(dir)
+  const row = await legacy.edit((tx) => {
+    const source = tx.add(normalizeSource(raw))
+    tx.setAuth(source.id, S1)
+    return source
+  })
+  await legacy.flush()
+  return { dir, id: row.id }
+}
+
+/** 第 n 笔（0 基）写失败的 writer；后续成功。 */
+function writerFailingAt(n: number): { writer: SecretWriter; calls: () => number } {
+  let calls = 0
+  return {
+    writer: async (file, data, opts) => {
+      if (calls++ === n) throw new Error('EACCES: 写不进')
+      await writeJsonAtomic(file, data, opts)
+    },
+    calls: () => calls,
+  }
+}
+
+/** 手改坏给定 id 的行（缺 rules）写回；其余行不动。 */
+async function quarantineRow(dir: string, id: string): Promise<void> {
+  const rows = await rowsOf(dir)
+  const broken = rows.map((row) =>
+    row.id === id
+      ? { id: row.id, name: row.name, baseUrl: row.baseUrl, importedAt: row.importedAt, status: row.status }
+      : row,
+  )
+  await fs.writeFile(fileOf(dir, 'sources.json'), JSON.stringify(broken), 'utf8')
+}
+
+describe('书源凭据拆层（secrets.json）', () => {
+  it('加载旧数据根时一次性迁移：内存仍有 auth、业务 JSON 剥掉、凭据文件接管', async () => {
+    const { dir, id } = await seedLegacy()
+    expect((await rowsOf(dir))[0]?.auth).toBeTruthy()
+
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+
+    expect(reg.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+    expect(reg.toPublic(must(reg.get(id), '按 id 取回书源'))).toMatchObject({ hasAuth: true })
+    expect((await rowsOf(dir))[0]?.auth).toBeUndefined()
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toEqual({ cookies: { sid: 'S1' }, headers: { 'X-A': 'b' } })
+  })
+
+  it('迁移后下次启动从凭据文件水合，登录态不掉', async () => {
+    const { dir, id } = await seedLegacy()
+    await SourceRegistry.load(dir, await SecretVault.load(dir))
+
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(reg.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+  })
+
+  it('改非 auth 字段落盘不会把 auth 写回 sources.json', async () => {
+    const { dir, id } = await seedLegacy()
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+
+    await reg.edit((tx) => tx.setEnabled(id, false))
+    await reg.flush()
+
+    const row = (await rowsOf(dir))[0]
+    expect(row?.auth).toBeUndefined()
+    expect(row?.enabled).toBe(false)
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeTruthy()
+  })
+
+  it('删源同步清凭据，不留孤儿', async () => {
+    const { dir, id } = await seedLegacy()
+    const vault = await SecretVault.load(dir)
+    const reg = await SourceRegistry.load(dir, vault)
+
+    await reg.edit((tx) => tx.remove(id))
+    await reg.flush()
+
+    expect(await rowsOf(dir)).toEqual([])
+    expect(vault.get('source', id)).toBeUndefined()
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeUndefined()
+  })
+
+  it('edit 抛错回滚时凭据层不动（配方在提交前失败）', async () => {
+    const { dir, id } = await seedLegacy()
+    const vault = await SecretVault.load(dir)
+    const reg = await SourceRegistry.load(dir, vault)
+
+    await expect(
+      reg.edit((tx) => {
+        tx.setAuth(id, { cookies: { sid: 'NEW' } })
+        throw new Error('boom')
+      }),
+    ).rejects.toThrow('boom')
+    await reg.flush()
+
+    expect(reg.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+    expect(vault.get('source', id)).toMatchObject({ cookies: { sid: 'S1' } })
+  })
+
+  it('迁移写失败：内嵌保留、服务可用；下一次 edit 重试并收敛', async () => {
+    const { dir, id } = await seedLegacy()
+    const { writer } = writerFailingAt(0)
+    const vault = await SecretVault.load(dir, { writer })
+    const reg = await SourceRegistry.load(dir, vault)
+    expect(reg.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+    expect((await rowsOf(dir))[0]?.auth).toBeTruthy()
+
+    await reg.edit((tx) => tx.setEnabled(id, false))
+    await reg.flush()
+
+    expect((await rowsOf(dir))[0]?.auth).toBeUndefined()
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toMatchObject({ cookies: { sid: 'S1' } })
+  })
+
+  it('改登录态写失败：编辑失败、内存与盘都回滚，重启仍是旧值', async () => {
+    const { dir, id } = await seedLegacy()
+    const { writer } = writerFailingAt(1) // 0 = 迁移成功，1 = 本次 setAuth 失败
+    const vault = await SecretVault.load(dir, { writer })
+    const reg = await SourceRegistry.load(dir, vault)
+
+    await expect(reg.edit((tx) => tx.setAuth(id, { cookies: { sid: 'NEW' } }))).rejects.toThrow('EACCES')
+    expect(reg.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+    await reg.flush()
+
+    const again = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(again.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+  })
+
+  it('登出写失败：编辑失败、重启仍是旧登录态（不出现 store 空、内嵌在）', async () => {
+    const { dir, id } = await seedLegacy()
+    const { writer } = writerFailingAt(1)
+    const vault = await SecretVault.load(dir, { writer })
+    const reg = await SourceRegistry.load(dir, vault)
+
+    await expect(reg.edit((tx) => tx.setAuth(id, undefined))).rejects.toThrow('EACCES')
+    expect(reg.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+
+    const again = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(again.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+  })
+
+  it('legacy 登出：先确认业务写，再删 store；重启不复活', async () => {
+    const { dir, id } = await seedLegacy()
+    const { writer } = writerFailingAt(0) // 迁移失败 → 该行仍在 legacy 窗口
+    const vault = await SecretVault.load(dir, { writer })
+    const reg = await SourceRegistry.load(dir, vault)
+    expect(reg.get(id)?.auth).toBeTruthy()
+
+    await reg.edit((tx) => tx.setAuth(id, undefined))
+    await reg.flush()
+
+    expect((await rowsOf(dir))[0]?.auth).toBeUndefined()
+    expect(vault.get('source', id)).toBeUndefined()
+    const again = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(again.get(id)?.auth).toBeUndefined()
+  })
+
+  it('实体删除：业务写是提交点；store 清孤儿失败只留孤儿，重启自然清掉', async () => {
+    const { dir, id } = await seedLegacy()
+    const { writer } = writerFailingAt(1) // 0 = 迁移成功，1 = 删除凭据失败
+    const vault = await SecretVault.load(dir, { writer })
+    const reg = await SourceRegistry.load(dir, vault)
+
+    await reg.edit((tx) => tx.remove(id))
+    expect(reg.get(id)).toBeUndefined()
+    expect(await rowsOf(dir)).toEqual([])
+    // 删除已提交，孤儿留在 store 里；重启后投影为空，sync 清掉。
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeTruthy()
+    await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeUndefined()
+  })
+
+  it('只读会话：元数据编辑照常；凭据编辑在任何业务写之前失败', async () => {
+    const { dir, id } = await seedLegacy()
+    await SourceRegistry.load(dir, await SecretVault.load(dir))
+    // 版本 2 = 只读会话；业务清单已是无 auth 的稳态。
+    await fs.writeFile(
+      fileOf(dir, 'secrets.json'),
+      JSON.stringify({ version: 2, entries: { [`source/${id}`]: S1 } }),
+      'utf8',
+    )
+    const vault = await SecretVault.load(dir)
+    expect(vault.readOnly).toBe(true)
+    const reg = await SourceRegistry.load(dir, vault)
+
+    await reg.edit((tx) => tx.setEnabled(id, false))
+    await reg.flush()
+    expect((await rowsOf(dir))[0]?.enabled).toBe(false)
+
+    const before = await fs.readFile(fileOf(dir, 'sources.json'), 'utf8')
+    await expect(reg.edit((tx) => tx.setAuth(id, { cookies: { sid: 'NEW' } }))).rejects.toBeInstanceOf(
+      CredentialStoreReadOnlyError,
+    )
+    await reg.flush()
+    const after = await fs.readFile(fileOf(dir, 'sources.json'), 'utf8')
+    expect(after).toBe(before)
+    expect(reg.get(id)?.auth).toBeUndefined() // 只读会话没水合出凭据
+  })
+
+  it('内嵌坏 auth：行照加载，原文保留在盘上，内存不启用', async () => {
+    const { dir, id } = await seedLegacy()
+    const rows = await rowsOf(dir)
+    rows[0] = { ...rows[0], auth: { cookies: 5 } }
+    await fs.writeFile(fileOf(dir, 'sources.json'), JSON.stringify(rows), 'utf8')
+
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(reg.get(id)?.auth).toBeUndefined()
+
+    await reg.edit((tx) => tx.setEnabled(id, false))
+    await reg.flush()
+    expect((await rowsOf(dir))[0]?.auth).toEqual({ cookies: 5 })
+  })
+
+  it('no-op 登出不销毁坏内嵌原文（与 vault 保留损坏条目同口径）', async () => {
+    const { dir, id } = await seedLegacy()
+    const rows = await rowsOf(dir)
+    rows[0] = { ...rows[0], auth: { cookies: 5 } }
+    await fs.writeFile(fileOf(dir, 'sources.json'), JSON.stringify(rows), 'utf8')
+
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(reg.get(id)?.auth).toBeUndefined()
+
+    await reg.edit((tx) => tx.setAuth(id, undefined))
+    await reg.flush()
+    expect((await rowsOf(dir))[0]?.auth).toEqual({ cookies: 5 })
+  })
+
+  it('隔离行的凭据不被清：修复重导后登录态还在', async () => {
+    const { dir, id } = await seedLegacy()
+    const migrated = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    const other = await migrated.edit((tx) => tx.add(normalizeSource(raw2)))
+    await migrated.flush()
+
+    await quarantineRow(dir, id)
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(reg.get(id)).toBeUndefined()
+    expect(reg.get(other.id)).toBeTruthy()
+    // 凭据不随隔离行被当孤儿清掉
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeTruthy()
+
+    // 修复该行重启：登录态从凭据文件水合回来
+    const repaired = [
+      ...(await rowsOf(dir)),
+      {
+        id,
+        name: 'A',
+        baseUrl: 'https://a.example',
+        importedAt: 1,
+        status: 'unverified',
+        rules: { ruleContent: '@css:#c@text' },
+      },
+    ]
+    await fs.writeFile(fileOf(dir, 'sources.json'), JSON.stringify(repaired), 'utf8')
+    const again = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(again.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+  })
+
+  it('隔离行的损坏凭据条目保留原文（不被当孤儿清）', async () => {
+    const { dir, id } = await seedLegacy()
+    const migrated = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    await migrated.edit((tx) => tx.add(normalizeSource(raw2)))
+    await migrated.flush()
+
+    const secrets = await secretsOf(dir)
+    secrets.entries[`source/${id}`] = { cookies: 5 }
+    await fs.writeFile(fileOf(dir, 'secrets.json'), JSON.stringify({ version: 1, entries: secrets.entries }), 'utf8')
+    await quarantineRow(dir, id)
+
+    await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toEqual({ cookies: 5 })
+  })
+
+  it('等值 setAuth 不算凭据变更：可与实体删除同批（只有一个提交点）', async () => {
+    const { dir, id } = await seedLegacy()
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    const other = await reg.edit((tx) => tx.add(normalizeSource(raw2)))
+
+    await reg.edit((tx) => {
+      tx.setAuth(id, { cookies: { sid: 'S1' }, headers: { 'X-A': 'b' } })
+      tx.remove(other.id)
+    })
+    await reg.flush()
+
+    expect(reg.get(other.id)).toBeUndefined()
+    expect(reg.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeTruthy()
+  })
+
+  it('重导入 replace 保留登录态', async () => {
+    const { dir, id } = await seedLegacy()
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+
+    await reg.edit((tx) => tx.replace(id, normalizeSource(raw2)))
+    await reg.flush()
+
+    expect(reg.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+    expect((await rowsOf(dir))[0]?.auth).toBeUndefined()
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toMatchObject({ cookies: { sid: 'S1' } })
+  })
+
+  it('同批实体删除 + 凭据变更被拒绝，内存与盘都不变', async () => {
+    const { dir, id } = await seedLegacy()
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    const other = await reg.edit((tx) => tx.add(normalizeSource(raw2)))
+
+    await expect(
+      reg.edit((tx) => {
+        tx.setAuth(id, { cookies: { sid: 'NEW' } })
+        tx.remove(other.id)
+      }),
+    ).rejects.toThrow('提交点不同')
+    await reg.flush()
+
+    expect(reg.get(other.id)).toBeTruthy()
+    expect(reg.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+  })
+
+  it('两个编辑并发：失败的那个回滚，不覆盖后一个', async () => {
+    const { dir, id } = await seedLegacy()
+    const { writer } = writerFailingAt(1)
+    const vault = await SecretVault.load(dir, { writer })
+    const reg = await SourceRegistry.load(dir, vault)
+
+    const failed = reg.edit((tx) => tx.setAuth(id, { cookies: { sid: 'NEW' } }))
+    const ok = reg.edit((tx) => tx.setEnabled(id, false))
+    await expect(failed).rejects.toThrow('EACCES')
+    await expect(ok).resolves.toBe(true)
+    await reg.flush()
+
+    expect(reg.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+    expect(reg.get(id)?.enabled).toBe(false)
+  })
+
+  it('两份并存：凭据文件胜，业务清单重写成不含 auth', async () => {
+    const { dir, id } = await seedLegacy()
+    await SourceRegistry.load(dir, await SecretVault.load(dir))
+    const rows = await rowsOf(dir)
+    rows[0] = { ...rows[0], auth: { cookies: { sid: 'S2' } } }
+    await fs.writeFile(fileOf(dir, 'sources.json'), JSON.stringify(rows), 'utf8')
+
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(reg.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+    expect((await rowsOf(dir))[0]?.auth).toBeUndefined()
+  })
+})

@@ -17,6 +17,8 @@ import {
   readJson,
   writeJsonAtomic,
 } from '../cache/storage.js'
+import { CredentialStoreReadOnlyError, parseAuth } from '../cache/vault.js'
+import type { SecretVault } from '../cache/vault.js'
 import { log } from '../http/log.js'
 
 /**
@@ -37,6 +39,8 @@ export interface SourceEdit {
   setEnabled(id: string, enabled: boolean): boolean
   setAiSearch(id: string, aiSearch: boolean): boolean
   setAuth(id: string, auth: SourceAuth | undefined): boolean
+  /** 基于当前活体的合并：`fn` 在配方内（锁内）读 `prev`，避免锁外 RMW 把并发编辑的回滚值复活。 */
+  updateAuth(id: string, fn: (prev: SourceAuth | undefined) => SourceAuth | undefined): boolean
   /** 授权位合并：只写 patch 里在场的位，返回是否找到该源（能力表本身归 `capabilities.ts`） */
   setCapabilities(id: string, patch: SourceCapabilityPatch): boolean
 }
@@ -88,7 +92,6 @@ export function loginUiOf(raw: unknown): LoginUiRow[] | undefined {
   return out.length === 0 ? undefined : out
 }
 
-const credentials = z.record(z.string(), z.string())
 const storedSource = z.object({
   id: z.string().min(1),
   name: z.string(),
@@ -98,16 +101,19 @@ const storedSource = z.object({
   groups: z.array(z.string()).optional(),
   enabled: z.boolean().optional(),
   rules: z.record(z.string(), z.unknown()),
-  auth: z
-    .object({
-      cookies: credentials,
-      headers: credentials.optional(),
-      loginInfo: credentials.optional(),
-      acquiredAt: z.number().optional(),
-      expired: z.boolean().optional(),
-    })
-    .optional(),
+  // 行级只做「可能带 auth」的占位：auth 的语义校验归凭据层的 parseAuth（坏 auth 只废该条登录态，不隔离整行）。
+  auth: z.unknown().optional(),
 })
+
+/** 两份 auth 的规范形比较：只比 parseAuth 认得的格，避免键序/多余键造成假分歧。 */
+function sameAuth(a: SourceAuth, b: SourceAuth): boolean {
+  return JSON.stringify(parseAuth(a).auth) === JSON.stringify(parseAuth(b).auth)
+}
+
+function sameAuthOrUndefined(a: SourceAuth | undefined, b: SourceAuth | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b
+  return sameAuth(a, b)
+}
 
 export class SourceRegistry {
   /** 落盘调度只住 writer：注册表只排写（调用 schedule）与等 flush，不另持 timer/chain。 */
@@ -115,11 +121,25 @@ export class SourceRegistry {
   private readonly byId = new Map<string, NovelSource>()
   private readonly dir: string
   private readonly sources: NovelSource[]
+  /** 凭据层：投影与消费方仍读内存里的 `auth`，只有落盘位置变了。缺席 = 旧口径（凭据内嵌 sources.json）。 */
+  private readonly vault: SecretVault | undefined
+  /** 加载时内嵌有效过的 id（会话级）：删除走「先确认业务写」的顺序，防止 store 删了、内嵌还在。 */
+  private readonly legacy = new Set<string>()
+  /** 内嵌原文但无法解析的 id：内存不启用，写回时原样放回，不销毁证据。 */
+  private readonly unparsed = new Map<string, unknown>()
+  /** 注册表级串行：配方同步跑，提交异步；撤销只在锁内发生。 */
+  private editTail: Promise<unknown> = Promise.resolve()
 
-  private constructor(dir: string, sources: NovelSource[]) {
+  private constructor(dir: string, sources: NovelSource[], vault?: SecretVault) {
     this.dir = dir
     this.sources = sources
-    this.writer = createDebouncedWriter(PERSIST_WINDOW_MS, { threshold: PERSIST_EVERY })
+    this.vault = vault
+    // sources.json 含源凭据（auth）：落盘与新建目录都按敏感口径，别让一次 edit 把 hardenDataDir 的 0600 写回 0644。
+    this.writer = createDebouncedWriter(PERSIST_WINDOW_MS, {
+      threshold: PERSIST_EVERY,
+      mode: 0o600,
+      dirMode: 0o700,
+    })
     for (const source of sources) this.byId.set(source.id, source)
   }
 
@@ -127,11 +147,16 @@ export class SourceRegistry {
    *  （绝不折叠成空表——下一次 edit 会覆盖整文件）。**单行形状不合法 / id 重复** → 该行隔离到 `.invalid.json`，
    *  合法行继续加载（失败半径只到那一行）；全部行都读不出时仍整份拒收并留 `.bak`，避免空表被下一次写覆盖。
    *  存量收敛的逐字段机械住 `normalize.rehydrateStoredSource`；这里只触发一次并落盘。 */
-  static async load(dir: string): Promise<SourceRegistry> {
+  static async load(dir: string, vault?: SecretVault): Promise<SourceRegistry> {
     const file = path.join(dir, 'sources.json')
-    const rows = await readJson<unknown[]>(file, [], (raw) => {
-      if (!Array.isArray(raw)) throw new Error('sources.json 顶层必须是数组')
-    })
+    const rows = await readJson<unknown[]>(
+      file,
+      [],
+      (raw) => {
+        if (!Array.isArray(raw)) throw new Error('sources.json 顶层必须是数组')
+      },
+      { mode: 0o600 },
+    )
     const sources: NovelSource[] = []
     const rejected: unknown[] = []
     const seen = new Set<string>()
@@ -150,12 +175,15 @@ export class SourceRegistry {
     }
     if (rejected.length > 0) {
       const quarantine = quarantinePathOf(file)
-      await writeJsonAtomic(quarantine, rejected)
+      // 坏行可能内嵌 auth：隔离文件与源清单同口径，不把凭据按缺省权限摊出来。
+      await writeJsonAtomic(quarantine, rejected, { mode: 0o600, dirMode: 0o700 })
       if (sources.length === 0) {
         // 备份失败不盖过整份拒收的响亮错误，但留痕（隔离文件已保住坏行原文）。
         await fs.copyFile(file, backupPathOf(file)).catch((e: unknown) => {
           log.warn(`sources.json 全损备份失败（${backupPathOf(file)}）：${e instanceof Error ? e.message : String(e)}`)
         })
+        // 备份同样含凭据：副本权限随源文件走，但不赌 copyFile 的实现，显式收紧一次。
+        await fs.chmod(backupPathOf(file), 0o600).catch(() => undefined)
         throw new CorruptJsonError(file, new Error(`${rejected.length} 条书源均无法读取（已隔离到 ${quarantine}）`))
       }
       log.error(
@@ -168,75 +196,271 @@ export class SourceRegistry {
       if (normalizeStoredProbe(s)) changed = true
       if (normalizeStoredCapabilities(s)) changed = true
     }
-    const reg = new SourceRegistry(dir, sources)
+    /* 凭据：内嵌只作种子，store 有已确认条目即权威；坏内嵌原文保留但不启用。
+       顺序是「先确认 store 写成，再让业务 JSON 剥 auth」；失败只降级为继续内嵌，下次 edit/启动重试。 */
+    const live = new Map<string, SourceAuth | undefined>()
+    const legacy = new Set<string>()
+    const unparsed = new Map<string, unknown>()
+    let hadInline = false
+    for (const s of sources) {
+      const rawAuth = (s as { auth?: unknown }).auth
+      if (rawAuth === undefined) {
+        const stored = vault?.get('source', s.id)
+        if (stored !== undefined) s.auth = stored
+        live.set(s.id, stored)
+        continue
+      }
+      hadInline = true
+      const { auth, issues } = parseAuth(rawAuth)
+      if (issues.length > 0) {
+        log.warn(`书源 ${s.id} 的登录态字段无法识别（坏格已剪除；无可用 auth 时保留原文）：${issues.join('；')}`)
+      }
+      if (auth === undefined) {
+        const stored = vault?.get('source', s.id)
+        if (stored !== undefined) {
+          // 凭据文件有可用值：以它为准，内嵌坏原文不再写回。
+          s.auth = stored
+          live.set(s.id, stored)
+          changed = true
+        } else {
+          // 唯一副本是坏原文：原样留在业务 JSON 里（写回时放回），内存不启用。
+          unparsed.set(s.id, rawAuth)
+          delete s.auth
+          live.set(s.id, undefined)
+        }
+        continue
+      }
+      legacy.add(s.id)
+      const stored = vault?.get('source', s.id)
+      if (stored !== undefined) {
+        if (!sameAuth(stored, auth)) {
+          log.warn(`书源 ${s.id} 的登录态在业务清单与凭据文件不一致（以凭据文件为准）`)
+        }
+        s.auth = stored
+        live.set(s.id, stored)
+        changed = true // 盘上那份内嵌 auth 要重写掉
+      } else {
+        s.auth = auth
+        live.set(s.id, auth)
+      }
+    }
+    // 隔离的坏行不是「属主消失」：id 以 store 现值带入投影，凭据保留待修复重导（I4 失败半径只到那一行）。
+    // 损坏条目 get 给不出值，commit 按「无可用 auth」保留原文；has 判存在，避免被当孤儿清掉。
+    for (const row of rejected) {
+      const id = (row as Record<string, unknown> | null)?.id
+      if (typeof id !== 'string' || id === '' || live.has(id)) continue
+      if (vault?.has('source', id) === true) live.set(id, vault.get('source', id))
+    }
+    if (vault !== undefined && !vault.readOnly) {
+      try {
+        await vault.sync('source', live)
+        if (hadInline) changed = true // 迁移/剥除已确认，重写业务清单
+      } catch (e) {
+        log.error('凭据同步失败：sources.json 继续内嵌 auth，下次 edit/启动重试', e)
+      }
+    }
+    const reg = new SourceRegistry(dir, sources, vault)
+    for (const id of legacy) reg.legacy.add(id)
+    for (const [id, raw] of unparsed) reg.unparsed.set(id, raw)
     if (changed) {
-      await reg.scheduleWrite() // flush 只处理挂起写；迁移后的内存必须先 schedule 成待写
-      await reg.flush() // 迁移即落盘：脏数据一次收敛，不每次重算
+      await reg.scheduleWrite()
+      await reg.writer
+        .flush(reg.file)
+        .catch((e: unknown) => log.error('sources.json 凭据重写失败：本次继续内嵌 auth，下次启动重试', e))
     }
     return reg
   }
 
   // ── 变更面（唯一入口）────────────────────────────────────────────────
 
-  /** 原子变更：recipe 同步执行（事件循环下一次 edit 内的多步变更对外不可分割），返回 recipe 的值；recipe 抛错 → edit reject。落盘由内部
-   *  合并调度——累计 ≥PERSIST_EVERY 的那次 edit 会**等写落地**，否则 100ms 尾沿防抖；需要立即持久用 flush()。 */
+  /**
+   * 原子变更：recipe 在注册表锁内同步执行，返回 recipe 的值；recipe 抛错 → edit reject。
+   * 提交（凭据 sync / 删除的业务写）异步，撤销只在锁内发生。只有凭据提交失败（或 legacy 登出的
+   * 强制业务写失败）回滚内存；实体删除的业务写一旦成功就是提交点，之后孤儿清理失败只告警。
+   */
   async edit<T>(recipe: (tx: SourceEdit) => T): Promise<T> {
-    // 仅记录本次写过的行。更新只替换顶层字段，逆序撤销时保留列表和行的活体身份。
-    const undo: (() => void)[] = []
-    const change = (id: string, apply: () => boolean): boolean => {
-      const row = this.get(id)
-      if (!row) return false
-      const before = { ...row }
-      undo.push(() => {
-        for (const key of Object.keys(row)) if (!Object.hasOwn(before, key)) Reflect.deleteProperty(row, key)
-        Object.assign(row, before)
-      })
-      return apply()
-    }
-    let result: T
-    try {
-      result = recipe({
-        add: (r) => {
-          const row = this.add(r)
-          undo.push(() => {
-            this.sources.pop()
-          })
-          return row
-        },
-        replace: (id, r) => {
-          const before = this.get(id)
-          const row = this.replace(id, r)
-          if (before)
+    return this.exclusive(async () => {
+      // 仅记录本次写过的行。更新只替换顶层字段，逆序撤销时保留列表和行的活体身份。
+      const undo: (() => void)[] = []
+      const legacyDeletions = new Set<string>()
+      /** 本次确实写入/清除过凭据的 id（尺寸判提交要求；Set 不被 TS 窄化成字面量）。 */
+      const requiredWrites = new Set<string>()
+      /** 本次删掉的实体 id：业务写成功即提交点。 */
+      const removals = new Set<string>()
+      const change = (id: string, apply: () => boolean): boolean => {
+        const row = this.get(id)
+        if (!row) return false
+        const before = { ...row }
+        undo.push(() => {
+          for (const key of Object.keys(row)) if (!Object.hasOwn(before, key)) Reflect.deleteProperty(row, key)
+          Object.assign(row, before)
+        })
+        return apply()
+      }
+      const rollback = (): void => {
+        for (const revert of undo.reverse()) revert()
+        this.byId.clear()
+        for (const source of this.sources) this.byId.set(source.id, source)
+      }
+      /** 凭据写入的唯一入口：规范形落内存，并按「值变了 / 是 legacy 登出」记提交要求。 */
+      const applyAuth = (id: string, nextRaw: unknown): boolean => {
+        const row = this.get(id)
+        if (!row) return false
+        const prev = row.auth
+        const parsed = nextRaw === undefined ? { auth: undefined, issues: [] } : parseAuth(nextRaw)
+        if (parsed.issues.length > 0) log.warn(`书源 ${id} 的登录态字段被忽略：${parsed.issues.join('；')}`)
+        const next = parsed.auth
+        // 等值写不是凭据变更：不记提交要求（只读会话里等值 setAuth 按 no-op 成功，与 TTS 同口径），
+        // 也不动坏原文——no-op 登出不销毁唯一证据（vault 对损坏条目同样保留）。
+        if (sameAuthOrUndefined(prev, next)) return true
+        const raw = this.unparsed.get(id)
+        if (raw !== undefined) {
+          this.unparsed.delete(id)
+          undo.push(() => this.unparsed.set(id, raw))
+        }
+        requiredWrites.add(id)
+        if (prev !== undefined && next === undefined && this.legacy.has(id)) legacyDeletions.add(id)
+        return change(id, () => this.setAuth(id, next))
+      }
+      let result: T
+      try {
+        result = recipe({
+          add: (r) => {
+            const row = this.add(r)
             undo.push(() => {
-              this.sources[this.sources.indexOf(row)] = before
+              this.sources.pop()
             })
-          return row
-        },
-        remove: (id) => this.removeAll([id], undo) > 0,
-        removeAll: (ids) => this.removeAll(ids, undo),
-        setStatus: (id, s, d, p, r) => change(id, () => this.setStatus(id, s, d, p, r)),
-        setEnabled: (id, e) => change(id, () => this.setEnabled(id, e)),
-        setAiSearch: (id, e) => change(id, () => this.setAiSearch(id, e)),
-        setAuth: (id, a) => change(id, () => this.setAuth(id, a)),
-        setCapabilities: (id, p) => change(id, () => this.setCapabilities(id, p)),
-      })
-    } catch (error) {
-      for (const revert of undo.reverse()) revert()
-      this.byId.clear()
-      for (const source of this.sources) this.byId.set(source.id, source)
-      throw error
-    }
+            return row
+          },
+          replace: (id, r) => {
+            const before = this.get(id)
+            const row = this.replace(id, r)
+            if (before)
+              undo.push(() => {
+                this.sources[this.sources.indexOf(row)] = before
+              })
+            return row
+          },
+          remove: (id) => {
+            const removed = this.removeAll([id], undo)
+            if (removed > 0) removals.add(id)
+            return removed > 0
+          },
+          removeAll: (ids) => {
+            const live = ids.filter((id) => this.get(id) !== undefined)
+            const removed = this.removeAll(ids, undo)
+            if (removed > 0) for (const id of live) removals.add(id)
+            return removed
+          },
+          setStatus: (id, s, d, p, r) => change(id, () => this.setStatus(id, s, d, p, r)),
+          setEnabled: (id, e) => change(id, () => this.setEnabled(id, e)),
+          setAiSearch: (id, e) => change(id, () => this.setAiSearch(id, e)),
+          setAuth: (id, a) => applyAuth(id, a),
+          updateAuth: (id, fn) => {
+            const row = this.get(id)
+            if (!row) return false
+            return applyAuth(id, fn(row.auth))
+          },
+          setCapabilities: (id, p) => change(id, () => this.setCapabilities(id, p)),
+        })
+      } catch (error) {
+        rollback()
+        throw error
+      }
+
+      // 两种提交点不能同批：一个已提交、另一个失败时无法用一次撤销同时保证。
+      if (removals.size > 0 && (requiredWrites.size > 0 || legacyDeletions.size > 0)) {
+        rollback()
+        throw new Error('同一次 edit 不允许同时删除实体与变更凭据（提交点不同）')
+      }
+      const vault = this.vault
+      // 凭据变更先判只读：只读时只撤销内存，绝不先抹业务 JSON 再撞 store。
+      if ((requiredWrites.size > 0 || legacyDeletions.size > 0) && vault?.readOnly === true) {
+        rollback()
+        throw new CredentialStoreReadOnlyError(vault.degradedReason ?? '只读会话')
+      }
+
+      // 实体删除：业务写就是提交点；之后的孤儿清理失败不回滚。
+      if (removals.size > 0) {
+        try {
+          await this.forceWrite()
+        } catch (e) {
+          rollback()
+          throw e
+        }
+      }
+      // legacy 登出：先让业务文件确认「没有 auth」，再删 store（反过来会复活）。
+      if (legacyDeletions.size > 0) {
+        try {
+          await this.forceWrite()
+        } catch (e) {
+          rollback()
+          throw e
+        }
+        for (const id of legacyDeletions) this.legacy.delete(id)
+      }
+
+      if (vault !== undefined && !vault.readOnly) {
+        try {
+          await vault.sync('source', this.credentialProjection())
+        } catch (e) {
+          if (requiredWrites.size > 0 || legacyDeletions.size > 0) {
+            rollback()
+            throw e
+          }
+          // 仅元数据：凭据重试失败不阻断本次编辑，种子继续留在内嵌里。
+          log.error('凭据同步失败（本次沿用内嵌/上次确认值，下次 edit 再试）', e)
+        }
+      }
+      if (removals.size === 0 && legacyDeletions.size === 0) await this.scheduleWrite()
+      return result
+    })
+  }
+
+  /** 注册表级串行：前一编辑（含其异步提交）完成后才轮到下一次。 */
+  private exclusive<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.editTail.then(run, run)
+    this.editTail = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+
+  /** 强制把当前内存快照落盘（删除/legacy 登出的提交点）。 */
+  private async forceWrite(): Promise<void> {
     await this.scheduleWrite()
-    return result
+    await this.writer.flush(this.file)
+  }
+
+  private credentialProjection(): Map<string, SourceAuth | undefined> {
+    const live = new Map<string, SourceAuth | undefined>()
+    for (const source of this.sources) live.set(source.id, source.auth)
+    return live
   }
 
   private scheduleWrite(): Promise<void> | undefined {
-    return this.writer.schedule(this.file, this.sources)
+    return this.writer.schedule(this.file, this.persistedRows())
   }
 
-  /** 等待全部待写落地（任务收尾 / 测试断言）；排到静默、失败如实抛——合同归 writer 一份。 */
+  /** 等待全部待写落地（任务收尾 / 测试断言）；先等注册表锁尾，再等业务 writer 与凭据队列。 */
   async flush(): Promise<void> {
-    return this.writer.flush(this.file)
+    await this.editTail
+    // 两半都等到落地再抛：`Promise.all` 会在第一笔失败时提前 reject，断言方接着读盘会读到在途的旧文件。
+    const settled = await Promise.allSettled([this.writer.flush(this.file), this.vault?.flush() ?? Promise.resolve()])
+    for (const result of settled) if (result.status === 'rejected') throw result.reason
+  }
+
+  /** 落盘快照：**按条**剥 auth——只有 store 已有该 id 的已确认条目才删；种子/迁移失败保留内嵌。
+   *  损坏原文（`unparsed`）写回，避免一次元数据写销毁证据。 */
+  private persistedRows(): unknown[] {
+    return this.sources.map((source) => {
+      const row: Record<string, unknown> = { ...source }
+      if (this.vault?.get('source', source.id) !== undefined) delete row.auth
+      const raw = this.unparsed.get(source.id)
+      if (raw !== undefined) row.auth = raw
+      return row
+    })
   }
 
   /** 调用方接住了 `edit` 的落盘失败、但仍要让收尾 `flush` 看见时，把失败移交 writer 的失败账；同一文件下一次写成功即清账（批量探针用）。 */
@@ -319,6 +543,8 @@ export class SourceRegistry {
       importedAt,
       aiSearch: prev?.aiSearch ?? false,
       ...result.source,
+      // 重导入换的是规则，不是登录态：与 aiSearch / capabilities 同一口径，保留旧 auth。
+      ...(prev?.auth === undefined ? {} : { auth: prev.auth }),
       // 重导入换的是规则，不是用户授予的权限：与 aiSearch 同一口径，保留旧表
       capabilities: normalizeCapabilities(prev?.capabilities),
     }
@@ -340,6 +566,12 @@ export class SourceRegistry {
         undo.push(() => {
           this.sources.splice(i, 0, victim)
         })
+        // 删除成功后不再保留坏凭据原文；失败回滚时连同原文一起恢复。
+        const raw = this.unparsed.get(victim.id)
+        if (raw !== undefined) {
+          this.unparsed.delete(victim.id)
+          undo.push(() => this.unparsed.set(victim.id, raw))
+        }
       }
     }
     return before - this.sources.length

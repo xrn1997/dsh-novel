@@ -3,7 +3,9 @@ import path from 'node:path'
 import { UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
 import { InvalidRequestError } from '../http/errors.js'
 import { log } from '../http/log.js'
-import { createDebouncedWriter, readJson } from '../cache/storage.js'
+import { PERSIST_WINDOW_MS, createDebouncedWriter, readJson } from '../cache/storage.js'
+import { CredentialStoreReadOnlyError, parseAuth } from '../cache/vault.js'
+import type { SecretVault } from '../cache/vault.js'
 import type { HttpTtsEngine, SourceAuth } from '../types.js'
 import { TTS_ENGINE_TEXT_FIELDS, isReservedTtsEngineId, readTtsVoices } from '@dsh-novel/shared/wire.js'
 import type {
@@ -103,38 +105,6 @@ function engineIdOf(obj: Record<string, unknown>, where: Where): string {
   return `http:${randomUUID()}`
 }
 
-/** 字符串值记录（cookies / headers / loginInfo 三格的公共形状）：非对象、null、数组、值非 string 都不算可用凭据——混进
- *  对象/数字会原样进 SourceAuth，最后被 fetch 的 WebIDL 强转成垃圾出站头。空对象是**合法的空表**，算不算「有内容」由调用方判。 */
-function stringRecordOf(value: unknown): Record<string, string> | undefined {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const entries = Object.entries(value)
-  return entries.every(([, v]) => typeof v === 'string') ? Object.fromEntries(entries) : undefined
-}
-
-/** 可选凭据格：空表与缺席同义（落位不建键——`hasAuth` 与出站头都只认有内容的表）。 */
-function nonEmptyRecord(value: Record<string, string> | undefined): Record<string, string> | undefined {
-  return value === undefined || Object.keys(value).length === 0 ? undefined : value
-}
-
-/**
- * 凭据的可用形状判据（**单点**：写入口 `upsert` 与落盘读口 `load` 共用）：只收 SourceAuth 的三个可录入键，逐格校验字符串值记录。
- * 坏格只剪该格（cookies 坏必填 → 整份 auth 不留；headers / loginInfo 坏或空 → 少那格）；空凭据 = 没有 auth（否则 `hasAuth` 会为空记录报 true）。
- */
-function authOf(value: unknown): SourceAuth | undefined {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const record = value as Record<string, unknown>
-  const cookies = stringRecordOf(record.cookies)
-  if (cookies === undefined) return undefined
-  const headers = nonEmptyRecord(stringRecordOf(record.headers))
-  const loginInfo = nonEmptyRecord(stringRecordOf(record.loginInfo))
-  if (Object.keys(cookies).length === 0 && headers === undefined && loginInfo === undefined) return undefined
-  return {
-    cookies,
-    ...(headers === undefined ? {} : { headers }),
-    ...(loginInfo === undefined ? {} : { loginInfo }),
-  }
-}
-
 /** 对外投影：显式字段组装，**剥 auth**、只给 `hasAuth` 一个布尔位（与 `SourceRegistry.toPublic` 同口径；按需建键）。TTS 没有登录面，故不投 authExpired。 */
 function toPublic(e: HttpTtsEngine): TtsEnginePublic {
   const out: TtsEnginePublic = {
@@ -178,32 +148,65 @@ function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
 }
 
+/** 两份 auth 的规范形比较：只比 parseAuth 认得的格，避免键序/多余键造成假分歧。 */
+function sameAuth(a: SourceAuth, b: SourceAuth): boolean {
+  return JSON.stringify(parseAuth(a).auth) === JSON.stringify(parseAuth(b).auth)
+}
+
+function sameAuthOrUndefined(a: SourceAuth | undefined, b: SourceAuth | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b
+  return sameAuth(a, b)
+}
+
+/** `edit` 的提交计划：由写动词在配方外算好，提交阶段只看它。 */
+interface EditPlan {
+  /** 本次确实改动了凭据（或登出）：sync 失败必须回滚。 */
+  required?: boolean
+  /** 删除实体：业务写是提交点，之后的孤儿清理失败不回滚。 */
+  entityDeletion?: boolean
+  /** 本次登出的 legacy id：先强制业务写，再删 store。 */
+  legacyDeletions?: ReadonlySet<string>
+  /** 本次显式覆盖/清除的 id：仅在凭据变更或实体删除确认后清；no-op 写保留坏原文（与 sources 同口径）。 */
+  clearUnparsed?: readonly string[]
+}
+
 export class TtsEngineRegistry {
   private readonly dir: string
   private readonly engines: HttpTtsEngine[]
-  /** 落盘调度只住 writer：注册表只排写（schedule）与等 flush，不另持 timer / chain */
+  /** 凭据层：`list` / `get` 仍读内存里的 `auth`，只有落盘位置变了。缺席 = 旧口径（凭据内嵌 tts-engines.json）。 */
+  private readonly vault: SecretVault | undefined
+  /** 落盘调度只住 writer：注册表只排写（schedule）与等 flush，不持 timer、不自己写盘。 */
   private readonly writer: ReturnType<typeof createDebouncedWriter>
+  /** 注册表级串行：配方同步跑，提交异步；撤销只在锁内发生。 */
+  private editTail: Promise<unknown> = Promise.resolve()
+  /** 加载时内嵌有效过的 id（会话级）：删除走「先确认业务写」的顺序。 */
+  private readonly legacy = new Set<string>()
+  /** 内嵌原文但无法解析的 id：内存不启用，写回时放回。 */
+  private readonly unparsed = new Map<string, unknown>()
   /** 非空 = 注册表降级（`load` 失败的落点）：值是原因。半径的判据只此一处——门面的订阅动词
    *  按它抛具名错误，读面（list/get）照常给空，源清单因此只少订阅行、不整片停摆。 */
   readonly degradedReason?: string
 
-  private constructor(dir: string, engines: HttpTtsEngine[], degradedReason?: string) {
+  private constructor(dir: string, engines: HttpTtsEngine[], vault?: SecretVault, degradedReason?: string) {
     this.dir = dir
     this.engines = engines
-    this.writer = createDebouncedWriter()
+    this.vault = vault
+    // 引擎条目含登录态（auth）：与源清单同口径（0600 / 0700），损坏备份与隔离也走同一个 mode。
+    this.writer = createDebouncedWriter(PERSIST_WINDOW_MS, { mode: 0o600, dirMode: 0o700 })
     if (degradedReason !== undefined) this.degradedReason = degradedReason
   }
 
   /** dir = novel 根；`tts-engines.json` **缺失** → 空表（首启常态）；**损坏**（语法错、顶层不是数组）→ 响亮失败，绝不折叠成
    *  空表（下一次 put 会把整文件覆盖成一条）。换降级注册表是装配处的裁决。解析成功后逐条校验：保留命名空间、重复 id、缺
    *  id/name/url 的行都剪除并点名（坏行半径 = 该行，好行照留）——源清单的承诺是「列出的源都在此刻可用」。 */
-  static async load(dir: string): Promise<TtsEngineRegistry> {
-    const parsed = await readJson<unknown>(path.join(dir, 'tts-engines.json'), [])
+  static async load(dir: string, vault?: SecretVault): Promise<TtsEngineRegistry> {
+    const parsed = await readJson<unknown>(path.join(dir, 'tts-engines.json'), [], undefined, { mode: 0o600 })
     if (!Array.isArray(parsed)) {
       throw new Error('tts-engines.json 顶层应为引擎订阅数组（读到的是其它 JSON 形状）')
     }
     const engines: HttpTtsEngine[] = []
     const seenIds = new Set<string>()
+    const inlineAuth = new Map<string, unknown>()
     for (const row of parsed as unknown[]) {
       // 行的字段不设类型信任（手改文件塞什么都不奇怪）：只做「合成链能安全消费」的最低校验；这里是落盘读口，不是第二个导入解析器。
       if (row === null || typeof row !== 'object' || Array.isArray(row)) {
@@ -248,19 +251,83 @@ export class TtsEngineRegistry {
         // 空表与缺席同义：wire 的口径是「缺席 = 没有音色表」，而有 `[]` 会在界面渲染一行选不出东西的假控件；与 `upsert` 的「空数组 = 清掉」同口径。
         ...(voices === undefined || voices.length === 0 ? {} : { voices }),
       }
-      // 凭据与变更时刻：形状对才留（手改文件塞错类型不该让合成链或投影炸）；凭据按 `authOf` 逐格校验，坏格只剪该格。
-      const auth = authOf(record.auth)
-      if (auth !== undefined) engine.auth = auth
+      // 凭据延后到全部行读完后统一处理（store 有值即权威；内嵌只作种子）。
+      if (record.auth !== undefined) inlineAuth.set(id, record.auth)
       if (typeof record.lastUpdateTime === 'number') engine.lastUpdateTime = record.lastUpdateTime
       seenIds.add(id)
       engines.push(engine)
     }
-    return new TtsEngineRegistry(dir, engines)
+    /* 凭据：store 有已确认条目即权威；内嵌只作种子；坏内嵌保留原文但不启用。
+       先确认 store 写成，再重写清单剥 auth；失败只降级为继续内嵌，下次 edit/启动重试。 */
+    const live = new Map<string, SourceAuth | undefined>()
+    const legacy = new Set<string>()
+    const unparsed = new Map<string, unknown>()
+    let hadInline = false
+    let changed = false
+    for (const engine of engines) {
+      const rawAuth = inlineAuth.get(engine.id)
+      if (rawAuth === undefined) {
+        const stored = vault?.get('tts-engine', engine.id)
+        if (stored !== undefined) engine.auth = stored
+        live.set(engine.id, stored)
+        continue
+      }
+      hadInline = true
+      const { auth, issues } = parseAuth(rawAuth)
+      if (issues.length > 0) {
+        log.warn(
+          `朗读引擎 ${engine.id} 的登录态字段无法识别（坏格已剪除；无可用 auth 时保留原文）：${issues.join('；')}`,
+        )
+      }
+      if (auth === undefined) {
+        const stored = vault?.get('tts-engine', engine.id)
+        if (stored !== undefined) {
+          engine.auth = stored
+          live.set(engine.id, stored)
+          changed = true
+        } else {
+          unparsed.set(engine.id, rawAuth)
+          live.set(engine.id, undefined)
+        }
+        continue
+      }
+      legacy.add(engine.id)
+      const stored = vault?.get('tts-engine', engine.id)
+      if (stored !== undefined) {
+        if (!sameAuth(stored, auth)) {
+          log.warn(`朗读引擎 ${engine.id} 的登录态在业务清单与凭据文件不一致（以凭据文件为准）`)
+        }
+        engine.auth = stored
+        live.set(engine.id, stored)
+        changed = true
+      } else {
+        engine.auth = auth
+        live.set(engine.id, auth)
+      }
+    }
+    if (vault !== undefined && !vault.readOnly) {
+      try {
+        await vault.sync('tts-engine', live)
+        if (hadInline) changed = true
+      } catch (e) {
+        log.error('朗读引擎凭据同步失败：tts-engines.json 继续内嵌 auth，下次 edit/启动重试', e)
+      }
+    }
+    const reg = new TtsEngineRegistry(dir, engines, vault)
+    for (const id of legacy) reg.legacy.add(id)
+    for (const [id, raw] of unparsed) reg.unparsed.set(id, raw)
+    if (changed) {
+      await reg.scheduleWrite()
+      await reg.writer
+        .flush(reg.file)
+        .catch((e: unknown) => log.error('tts-engines.json 凭据重写失败：本次继续内嵌 auth，下次启动重试', e))
+    }
+    return reg
   }
 
   /** 降级注册表：`load` 失败时的落点——空表 + 原因，读面照常（不炸、不冒充有数据）；半径的判据只写一份，由门面的订阅动词按 `degradedReason` 抛错。 */
   static degraded(dir: string, reason: string): TtsEngineRegistry {
-    return new TtsEngineRegistry(dir, [], reason)
+    return new TtsEngineRegistry(dir, [], undefined, reason)
   }
 
   /** 对外清单（剥凭据）。顺序 = 落盘顺序（导入 / 新增的次序） */
@@ -274,9 +341,9 @@ export class TtsEngineRegistry {
   }
 
   /** 新增 / 更新一条引擎（id 是身份，来自路由路径）：返回对外投影。`auth` 三态：缺席 = 保留盘上凭据（「改个名字」不该连带
-   *  抹掉登录态）；非空 = 覆盖；显式空凭据 = 删掉 auth（判据住 `authOf`）。其余可编辑字段整体替换（缺席 = 删掉那格）。
+   *  抹掉登录态）；非空 = 覆盖；显式空凭据 = 删掉 auth（判据住 `parseAuth`）。其余可编辑字段整体替换（缺席 = 删掉那格）。
    *  第二个特例是 `voices`：缺席 = 保留、显式数组 = 整组替换、空数组 = 清掉。 */
-  put(id: string, input: TtsEngineInput): TtsEnginePublic {
+  async put(id: string, input: TtsEngineInput): Promise<TtsEnginePublic> {
     // 身份首尾空白归一：导入路径已 trim，写入口不归一会让 ' http:1 ' 与 'http:1' 成为两条逻辑相同的记录。
     const key = id.trim()
     if (key === '') throw new InvalidRequestError('朗读引擎 id 不能为空')
@@ -288,18 +355,38 @@ export class TtsEngineRegistry {
     if (RESERVED_ENGINE_IDS.includes(key)) {
       throw new InvalidRequestError(`朗读引擎 id 与静态路由段重名（PUT / DELETE 会命中静态路由）：${id}`)
     }
-    return this.edit(() => toPublic(this.upsert(key, input).engine))
+    if (input.auth !== undefined) {
+      const { issues } = parseAuth(input.auth)
+      if (issues.length > 0) log.warn(`朗读引擎 ${key} 的登录态字段被忽略：${issues.join('；')}`)
+    }
+    // 计划在配方内算：prev 必须是锁内的当前值，锁外读会被并发 put 的旧值带偏。
+    const plan: EditPlan = input.auth === undefined ? {} : { clearUnparsed: [key] }
+    return this.edit(() => {
+      const prev = this.get(key)?.auth
+      const next = input.auth === undefined ? prev : parseAuth(input.auth).auth
+      plan.required = !sameAuthOrUndefined(prev, next)
+      if (plan.required && prev !== undefined && next === undefined && this.legacy.has(key)) {
+        plan.legacyDeletions = new Set([key])
+      }
+      return toPublic(this.upsert(key, input).engine)
+    }, plan)
   }
 
-  /** 删除；返回是否命中（未知 id 静默 false，不排空写） */
-  remove(id: string): boolean {
+  /** 删除；返回是否命中（未知 id 静默 false，不排空写）。业务写是提交点；之后清凭据失败只留孤儿。 */
+  async remove(id: string): Promise<boolean> {
     const key = id.trim()
-    const i = this.engines.findIndex((e) => e.id === key)
-    if (i < 0) return false
-    this.edit(() => {
-      this.engines.splice(i, 1)
-    })
-    return true
+    if (this.get(key) === null) return false
+    let removed = false
+    await this.edit(
+      () => {
+        const i = this.engines.findIndex((e) => e.id === key)
+        if (i < 0) return
+        this.engines.splice(i, 1)
+        removed = true
+      },
+      { entityDeletion: true, clearUnparsed: [key] },
+    )
+    return removed
   }
 
   /**
@@ -307,7 +394,7 @@ export class TtsEngineRegistry {
    * 单条认不出 → 解析期抛 UnsupportedRuleError，只剪那一条并记 `failed`（半径 = 该条）；id 已在表里 → `updated`，否则 `added`。
    * 导入不携带凭据（更新既有 id 时盘上凭据照旧保留）；音色表随条携带，缺席同样保留盘上那份。
    */
-  importJson(json: string): TtsEngineImportReceipt {
+  async importJson(json: string): Promise<TtsEngineImportReceipt> {
     let parsed: unknown
     try {
       parsed = JSON.parse(stripBom(json)) as unknown
@@ -318,33 +405,137 @@ export class TtsEngineRegistry {
       throw new InvalidRequestError('导入 JSON 需为对象或数组（legado HttpTTS 订阅）')
     }
     const receipt: TtsEngineImportReceipt = { added: 0, updated: 0, failed: [] }
+    const inputs: Array<TtsEngineInput & { id: string }> = []
     for (const [index, raw] of (Array.isArray(parsed) ? parsed : [parsed]).entries()) {
-      let input: TtsEngineInput & { id: string }
       try {
-        input = parseImported(raw, index)
+        inputs.push(parseImported(raw, index))
       } catch (e) {
         // 只接解析器那一种：别的异常是 bug，不许被吞成「导入了一条坏数据」
         if (!(e instanceof UnsupportedRuleError)) throw e
         receipt.failed.push({ index, message: e.message })
-        continue
       }
-      const { existed } = this.edit(() => this.upsert(input.id, input))
-      if (existed) receipt.updated += 1
-      else receipt.added += 1
+    }
+    if (inputs.length > 0) {
+      // 解析先完成，配方只收已解析项：一次 edit / 一次业务写；中途失败整批回滚（不留下半批导入）。
+      await this.edit(() => {
+        for (const input of inputs) {
+          const { existed } = this.upsert(input.id, input)
+          if (existed) receipt.updated += 1
+          else receipt.added += 1
+        }
+      })
     }
     return receipt
   }
 
-  /** 等待全部待写落地（任务收尾 / 测试断言）；排到静默、失败如实抛——合同归 writer 一份 */
+  /** 等待全部待写落地（任务收尾 / 测试断言）；先等注册表锁尾，再等业务 writer 与凭据队列。 */
   async flush(): Promise<void> {
-    return this.writer.flush(this.file)
+    await this.editTail
+    // 两半都等到落地再抛：`Promise.all` 会在第一笔失败时提前 reject，断言方接着读盘会读到在途的旧文件。
+    const settled = await Promise.allSettled([this.writer.flush(this.file), this.vault?.flush() ?? Promise.resolve()])
+    for (const result of settled) if (result.status === 'rejected') throw result.reason
   }
 
-  /** 写配方口：recipe 改内存 → 排一次防抖写 → 返回 recipe 值（同步执行是公开写动词保持同步签名的前提，不 await 落地）。 */
-  private edit<T>(recipe: () => T): T {
-    const value = recipe()
-    void this.writer.schedule(this.file, this.engines)
-    return value
+  /** 写配方口：锁内同步改内存，再按计划提交凭据/业务写；撤销只在锁内发生。 */
+  private async edit<T>(recipe: () => T, plan: EditPlan = {}): Promise<T> {
+    return this.exclusive(async () => {
+      const snapshot = [...this.engines]
+      const rollback = (): void => {
+        this.engines.splice(0, this.engines.length, ...snapshot)
+      }
+      let result: T
+      try {
+        result = recipe()
+      } catch (e) {
+        rollback()
+        throw e
+      }
+      const legacyDeletions = plan.legacyDeletions ?? new Set<string>()
+      // 两种提交点不能同批：一个已提交、另一个失败时无法用一次撤销同时保证。
+      if (plan.entityDeletion === true && (plan.required === true || legacyDeletions.size > 0)) {
+        rollback()
+        throw new Error('同一次 edit 不允许同时删除实体与变更凭据（提交点不同）')
+      }
+      const vault = this.vault
+      // 凭据变更先判只读：只读时只撤销内存，绝不先抹业务 JSON 再撞 store。
+      if (vault !== undefined && vault.readOnly && (plan.required === true || legacyDeletions.size > 0)) {
+        rollback()
+        throw new CredentialStoreReadOnlyError(vault.degradedReason ?? '只读会话')
+      }
+      // 实体删除：业务写就是提交点；之后的孤儿清理失败不回滚。
+      if (plan.entityDeletion === true) {
+        try {
+          await this.forceWrite()
+        } catch (e) {
+          rollback()
+          throw e
+        }
+      }
+      // legacy 登出：先让业务文件确认「没有 auth」，再删 store（反过来会复活）。
+      if (legacyDeletions.size > 0) {
+        try {
+          await this.forceWrite()
+        } catch (e) {
+          rollback()
+          throw e
+        }
+        for (const id of legacyDeletions) this.legacy.delete(id)
+      }
+      if (vault !== undefined && !vault.readOnly) {
+        try {
+          await vault.sync('tts-engine', this.projection())
+        } catch (e) {
+          if (plan.required === true || legacyDeletions.size > 0) {
+            rollback()
+            throw e
+          }
+          log.error('朗读引擎凭据同步失败（本次沿用内嵌/上次确认值，下次 edit 再试）', e)
+        }
+      }
+      // 坏原文只在凭据变更 / 实体删除确认后清：no-op 写（等值 / 空登出）不销毁唯一证据。
+      if (plan.required === true || plan.entityDeletion === true) {
+        for (const id of plan.clearUnparsed ?? []) this.unparsed.delete(id)
+      }
+      if (plan.entityDeletion !== true && legacyDeletions.size === 0) await this.scheduleWrite()
+      return result
+    })
+  }
+
+  /** 注册表级串行：前一编辑（含其异步提交）完成后才轮到下一次。 */
+  private exclusive<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.editTail.then(run, run)
+    this.editTail = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+
+  /** 强制把当前内存快照落盘（删除/legacy 登出的提交点）。 */
+  private async forceWrite(): Promise<void> {
+    await this.scheduleWrite()
+    await this.writer.flush(this.file)
+  }
+
+  private projection(): Map<string, SourceAuth | undefined> {
+    const live = new Map<string, SourceAuth | undefined>()
+    for (const engine of this.engines) live.set(engine.id, engine.auth)
+    return live
+  }
+
+  /** 落盘快照：按条剥 auth——store 已有该 id 才删；种子/迁移失败保留内嵌；损坏原文写回。 */
+  private persistedEngines(): unknown[] {
+    return this.engines.map((engine) => {
+      const row: Record<string, unknown> = { ...engine }
+      if (this.vault?.get('tts-engine', engine.id) !== undefined) delete row.auth
+      const raw = this.unparsed.get(engine.id)
+      if (raw !== undefined) row.auth = raw
+      return row
+    })
+  }
+
+  private scheduleWrite(): Promise<void> | undefined {
+    return this.writer.schedule(this.file, this.persistedEngines())
   }
 
   /** 新增或原位替换：id 命中 → 保位次（列表序不因更新而漂），miss → 追加。lastUpdateTime 由注册表盖章。 */
@@ -355,7 +546,7 @@ export class TtsEngineRegistry {
     if (url === '') throw new InvalidRequestError('朗读引擎 url 不能为空')
     const i = this.engines.findIndex((e) => e.id === id)
     const prev = i < 0 ? undefined : this.engines[i]
-    const auth = input.auth === undefined ? prev?.auth : authOf(input.auth)
+    const auth = input.auth === undefined ? prev?.auth : parseAuth(input.auth).auth
     // 音色表的落位是特例：缺席 = 保留盘上那份（与 `auth` 同族），显式数组 = 整组替换、空数组 = 清掉。清掉落成**删键**而不是存 `[]`：
     // 「没有音色表」的表达是缺席（界面据此不渲染），存空表会渲染出一行假控件。
     const voices = input.voices === undefined ? prev?.voices : input.voices
