@@ -10,10 +10,10 @@ on:
     tags: ["V*"]
   workflow_dispatch:
 
-# 发布 tag 受 `protect-release-tags` 规则保护：既不能删也不能挪。所以某次 tag 上的 Release
-# 卡在门里时，修法是把修复提交进 main 后**打一个新版本**，不要试图把 tag 指到新提交
-# （`git push origin :refs/tags/V*` 会被规则拒掉）。如果产物本身已经过门、坏的只是校验步骤，
-# 可以按 `build` job 里同样的 `pnpm pack` 与 `scripts/release-notes.ts` 在本地复现产物，再
+# 发布 tag 不再受服务端规则保护（原 `protect-release-tags` 已移除），可删可重打；但这会改变
+# 同名版本的内容，非必要仍优先「修复合进 main 后打新版本」。确需重建同一版本时，删掉旧 tag /
+# Release 后在新提交重打。如果产物本身已经过门、坏的只是校验步骤，可以按 `build` job 里同样的
+# `pnpm pack` 与 `scripts/release-notes.ts` 在本地复现产物，再
 # `gh release create <tag> --verify-tag --notes-file <正文> <tgz…>` 手工补建——V0.17.0 走的就是这条路。
 
 concurrency:
