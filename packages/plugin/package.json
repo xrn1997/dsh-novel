@@ -42,7 +42,11 @@
   },
   "icon": "./icon.svg",
   "files": [
-    "lib",
+    "lib/index.js",
+    "lib/index.d.ts",
+    "lib/client.js",
+    "lib/client.js.map",
+    "lib/client.d.ts",
     "locale",
     "icon.svg",
     "cordis.patch.yml",

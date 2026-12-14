@@ -85,6 +85,7 @@ jobs:
             package/lib/client.js \
             package/lib/index.d.ts \
             package/lib/client.d.ts \
+            package/lib/client.js.map \
             package/cordis.patch.yml \
             package/icon.svg \
             package/package.json \

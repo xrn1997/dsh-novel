@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 
 // 构建产物自检（先 pnpm build 或 pnpm test:pack）——常规集已排除本文件
 const LIB = 'packages/plugin/lib'
 const hasLib = existsSync(`${LIB}/index.js`) && existsSync(`${LIB}/client.js`)
+
+/** 盘上 `lib/` 的全部产物，按包根相对路径（与 `package.json` 的 `files` 同一形状）。 */
+function builtArtifacts(dir: string = LIB, prefix = 'lib'): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory()
+      ? builtArtifacts(`${dir}/${entry.name}`, `${prefix}/${entry.name}`)
+      : [`${prefix}/${entry.name}`],
+  )
+}
 
 /** 在 vm 里真跑一遍注册壳：拿 `load` 行、调一次 factory，交回 exports 与它**实际请求**的模块表。
  *  为什么不扫文本：压缩后 `require("x")` 的形态没了（factory 的参数名与调用点一起短化），
@@ -90,5 +99,13 @@ describe.skipIf(!hasLib)('构建产物（先跑 pnpm build 或 pnpm test:pack）
     const dts = readFileSync(`${LIB}/index.d.ts`, 'utf8')
     expect(dts).toContain('apply')
     expect(dts).toContain('Config')
+  })
+  it('发布清单里的 lib 条目与构建产物逐项相等', () => {
+    // `files` 精确到产物后，「构建多出一个文件却没进清单」不会再被默认门抓到：默认门只钉几条必在项，
+    // 发版工作流也只核 tarball 里的固定名单。判据取**集合相等**：多一条盘上垃圾与漏一条产物都会红。
+    const manifest = JSON.parse(readFileSync('packages/plugin/package.json', 'utf8')) as { files?: string[] }
+    const declared = (manifest.files ?? []).filter((entry) => entry.startsWith('lib/')).sort()
+    expect(declared.length, '发布清单没有 lib 条目：上一行过滤条件写错了').toBeGreaterThan(0)
+    expect(builtArtifacts().sort()).toEqual(declared)
   })
 })

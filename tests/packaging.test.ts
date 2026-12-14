@@ -136,7 +136,17 @@ describe('包形态声明', () => {
   })
   it('files 含挂载产物与包级文档', () => {
     const files = stringsAt(pkg, 'files')
-    expect(files).toContain('lib')
+    // `files` 精确到产物：整目录 `lib` 会把盘上任何构建垃圾一起发出去。本包的 client 产物是压缩过的
+    // 浏览器 bundle，构建期特意保留 `//# sourceMappingURL` 供宿主取图谱（tsdown 配置有注释），
+    // 所以那份 map 是**产物的一部分**，必须显式随包发布；除此之外不许再带别的 map。
+    expect(files).not.toContain('lib')
+    expect(files).toEqual(
+      expect.arrayContaining(['lib/index.js', 'lib/index.d.ts', 'lib/client.js', 'lib/client.d.ts']),
+    )
+    expect(files).toContain('lib/client.js.map')
+    for (const entry of files.filter((file) => file.endsWith('.map'))) {
+      expect(entry, '只有被 sourceMappingURL 指到的 client map 允许进包').toBe('lib/client.js.map')
+    }
     expect(files).toContain('cordis.patch.yml')
     // 用户入口与许可随包发：删掉它们不会有别的门变红（README 不在包内不影响本仓测试），
     // 但装好的包里没有 README / LICENSE 就是发布事故。判据只钉「在清单里」，不钉内容。
