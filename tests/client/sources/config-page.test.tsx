@@ -175,7 +175,6 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     const { reg, view } = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 5, proxyUrl: '' } }))
     expect(reg.options.key).toBe('@xrn1997/dsh-novel.panel')
     expect(screen.getByRole('button', { name: '设置' }).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByText(/dataDir/)).toBeTruthy()
     // 一次只放当前页：逐页切过去点名字段，别的页的行不在这屏里。
     const pages: Record<string, string[]> = {
       'config.group.search': ['单源搜索超时', '搜索并发源数'],
@@ -593,6 +592,7 @@ describe('英文渲染：配置页', { timeout: SLOW_PAGE }, () => {
     expect(unit(en.view.container, 'searchParallel')).toBe('source')
     gotoSection(en.view.container, 'config.group.storage')
     expect(unit(en.view.container, 'cacheMaxBytes')).toBe('byte')
+    expect(screen.getByRole('button', { name: 'Data directory help' })).toBeTruthy()
     gotoSection(en.view.container, 'config.group.network')
     // 说明的主语必须是代理：原文把站点写成被填对象，会教用户往代理框里填站点 URL。
     expect(screen.getByText(/enter the proxy here explicitly/)).toBeTruthy()
@@ -908,6 +908,83 @@ describe('配置页的导航 / 搜索 / 仅看已改', { timeout: SLOW_PAGE }, (
     const nav = must(view.container.querySelector('[data-novel-cfg-nav="config.group.storage"]'), '存储上限导航项')
     expect(nav.getAttribute('aria-current')).toBe('true')
     expect(nav.textContent).toContain('2')
+  })
+
+  it('数据目录说明只在「存储上限」分区以问号帮助出现，气泡带完整说明', async () => {
+    const { view } = await mountConfigPage()
+    // 不再是每一页底部的常驻文字
+    expect(screen.queryByText(/dataDir/)).toBeNull()
+
+    gotoSection(view.container, 'config.group.storage')
+    const help = screen.getByRole('button', { name: '数据目录说明' })
+    const tipId = must(help.getAttribute('aria-describedby'), '数据目录说明气泡 id')
+    const tip = must(view.container.querySelector('[role="tooltip"]'), '数据目录说明气泡')
+    const wrap = must(view.container.querySelector('[data-novel-cfg-help]'), '数据目录帮助外壳')
+    expect(tip.id).toBe(tipId)
+    expect(help.getAttribute('aria-controls')).toBe(tipId)
+    expect(help.getAttribute('aria-expanded')).toBe('false')
+    expect(tip.getAttribute('role')).toBe('tooltip')
+    expect(tip.textContent).toContain('dataDir')
+    expect(tip.textContent).toContain('cordis.patch.yml')
+    expect(tip.textContent).toContain('新旧数据分家')
+
+    // 点击钉住 / 再点收起；Esc 收起；键盘聚焦展开、失焦收起
+    fireEvent.click(help)
+    expect(help.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.pointerDown(document.body)
+    expect(help.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(help)
+    expect(help.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(help)
+    expect(help.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(help)
+    expect(help.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(help.getAttribute('aria-expanded')).toBe('false')
+
+    // 键盘聚焦后按 Enter 两次：aria-expanded 与视觉钩子 data-open 必须同步，第二次收起后不得被焦点拉回
+    fireEvent.focus(help)
+    expect(help.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(help)
+    expect(help.getAttribute('aria-expanded')).toBe('true')
+    expect(wrap.getAttribute('data-open')).toBe('true')
+    fireEvent.click(help)
+    expect(help.getAttribute('aria-expanded')).toBe('false')
+    expect(wrap.getAttribute('data-open')).toBeNull()
+    fireEvent.blur(help)
+    expect(help.getAttribute('aria-expanded')).toBe('false')
+
+    gotoSection(view.container, 'config.group.search')
+    expect(screen.queryByRole('button', { name: '数据目录说明' })).toBeNull()
+  })
+
+  it('数据目录帮助：悬停有宽限可移入气泡，触摸不靠 hover 打开', async () => {
+    const { view } = await mountConfigPage()
+    gotoSection(view.container, 'config.group.storage')
+    const help = screen.getByRole('button', { name: '数据目录说明' })
+    const wrap = must(view.container.querySelector('[data-novel-cfg-help]'), '数据目录帮助外壳')
+    const tip = must(view.container.querySelector('[role="tooltip"]'), '数据目录说明气泡')
+
+    fireEvent.pointerOver(help, { pointerType: 'touch' })
+    expect(help.getAttribute('aria-expanded'), '触摸悬停不应展开').toBe('false')
+
+    vi.useFakeTimers()
+    fireEvent.pointerOver(help, { pointerType: 'mouse' })
+    expect(help.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.pointerOut(help, { pointerType: 'mouse', relatedTarget: document.body })
+    expect(help.getAttribute('aria-expanded'), '离开后先留宽限').toBe('true')
+    // 指针跨过按钮与气泡之间的空隙、进入气泡：宽限内到达应取消关闭
+    fireEvent.pointerOver(tip, { pointerType: 'mouse' })
+    act(() => {
+      vi.advanceTimersByTime(500)
+    })
+    expect(help.getAttribute('aria-expanded'), '移入气泡后应保持展开').toBe('true')
+    // 真正离开整个帮助区：宽限后收起
+    fireEvent.pointerOut(wrap, { pointerType: 'mouse', relatedTarget: document.body })
+    act(() => {
+      vi.advanceTimersByTime(250)
+    })
+    expect(help.getAttribute('aria-expanded')).toBe('false')
   })
 
   it('子页挂在听书下面：章节导演与引擎管理各占一页，不挤进听书那一屏', async () => {

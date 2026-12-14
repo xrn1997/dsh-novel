@@ -1,9 +1,10 @@
 /** 配置页与阅读偏好共用的文案：两个读者是同一块「插件设置」可见面，故同住一处。
- *  `config.*` 由设置页「运行参数」表单消费（字段行、分区、壳层文案与页脚；页内听书组的
+ *  `config.*` 由设置页「运行参数」表单消费（字段行、分区与壳层文案；页内听书组的
  *  分组标题 `config.engines` 也在这一份，引擎管理区自身的按钮 / 确认 / 清除入口归
  *  `copy/tts.ts` 的 `tts.engines.*`——界面属听书那一面）；`prefs.*` 由阅读设置面板消费。
- *  页脚里两处代码字（`dataDir` / `cordis.patch.yml`）是 JSX 元素，字典只装它们之间的句子；
- *  `config.footer.between` / `.after` 首尾的空格**故意留着**——trim 掉中文就少了一个间隔。 */
+ *  「存储上限」问号气泡里两处代码字（`dataDir` / `cordis.patch.yml`）是 JSX 元素，字典只装
+ *  它们之间的句子；`config.storageHelp.between` / `.after` 首尾的空格**故意留着**——trim 掉中文
+ *  就少了一个间隔。 */
 export const SETTINGS_ZH = {
   'config.title': '运行参数',
   'config.subtitle': '改完点保存即生效，不需要重启插件。',
@@ -132,10 +133,11 @@ export const SETTINGS_ZH = {
   'config.field.ttsDirectorMaxFragments.label': '单批片段上限',
   'config.field.ttsDirectorMaxFragments.meaning':
     '单批交给宿主模型复核的片段上限（1–100），「AI 整理演员表」也共用这一格。压缩剧本优先保低置信度对白及其上下文，再补其余对白；调小更省 token，调大覆盖更多。',
-  'config.footer.before': '数据目录（',
-  'config.footer.between':
-    '）不在这里：它决定书架 / 缓存 / 本地书的落盘根，运行期换根会让新旧数据分家， 只能改宿主 profile 的 ',
-  'config.footer.after': ' 并重启插件。',
+  'config.storageHelp.label': '数据目录说明',
+  'config.storageHelp.before': '数据目录（',
+  'config.storageHelp.between':
+    '）不在本页修改：它决定书架 / 缓存 / 本地书的落盘根，运行期换根会让新旧数据分家，只能改宿主 profile 的 ',
+  'config.storageHelp.after': ' 并重启宿主。',
   'prefs.measure.narrow': '窄',
   'prefs.measure.medium': '中',
   'prefs.measure.standard': '标准',
@@ -293,10 +295,11 @@ export const SETTINGS_EN: Record<keyof typeof SETTINGS_ZH, string> = {
   'config.field.ttsDirectorMaxFragments.label': 'Fragments per batch',
   'config.field.ttsDirectorMaxFragments.meaning':
     'Maximum fragments sent to the host model per batch (1-100); "AI organize cast" shares this cap. The compressed script keeps low-confidence dialogue and its context first, then fills in the rest; lower saves tokens, higher covers more.',
-  'config.footer.before': 'Data directory (',
-  'config.footer.between':
-    ") is not here: it sets the root where the shelf, cache and local books live, and changing it at runtime splits old and new data, so change it in the host profile's ",
-  'config.footer.after': ' and restart the plugin.',
+  'config.storageHelp.label': 'Data directory help',
+  'config.storageHelp.before': 'Data directory (',
+  'config.storageHelp.between':
+    ") cannot be changed on this page: it sets the root where the shelf, cache and local books live, and changing it at runtime splits old and new data. Change it in the host profile's ",
+  'config.storageHelp.after': ' and restart the host.',
   'prefs.measure.narrow': 'Narrow',
   'prefs.measure.medium': 'Medium',
   'prefs.measure.standard': 'Standard',

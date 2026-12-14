@@ -134,8 +134,28 @@
    reader/search 是 tab 之下的沉浸内容流，各有自己的返回导航，本行不随行。 */
 .novel-tabs {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--novel-sp-0);
   padding: var(--novel-sp-4) var(--novel-sp-5) 0;
+}
+.novel-tabs-issue {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  padding: var(--novel-sp-1) var(--novel-sp-3);
+  border-radius: var(--novel-r-sm);
+  color: var(--novel-text-3);
+  font-size: var(--novel-fs-sm);
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    color var(--novel-dur) var(--novel-ease),
+    background var(--novel-dur) var(--novel-ease);
+}
+.novel-tabs-issue:hover {
+  color: var(--novel-business);
+  background: var(--novel-hover);
 }
 .novel-tabs button {
   background: none;

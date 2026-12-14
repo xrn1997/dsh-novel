@@ -401,6 +401,66 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
     expect(out.meaning, '说明不该与标签同大').toBeLessThan(out.label)
   })
 
+  it('数据目录帮助的样式契约：静息隐藏，data-open 展开后可移入气泡', async () => {
+    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
+    await page.setContent(
+      '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+        markupOf({ section: 'config.group.storage' }) +
+        '</body></html>',
+    )
+    const help = page.getByRole('button', { name: '数据目录说明' })
+    const wrap = page.locator('[data-novel-cfg-help]')
+    const tip = page.locator('[role="tooltip"]')
+    const read = () =>
+      tip.evaluate((node) => {
+        if (!(node instanceof HTMLElement)) return null
+        const style = getComputedStyle(node)
+        return {
+          display: style.display,
+          visibility: style.visibility,
+          opacity: style.opacity,
+          pointerEvents: style.pointerEvents,
+        }
+      })
+    const shown = (
+      r: { display: string; visibility: string; opacity: string; pointerEvents: string } | null,
+    ): boolean => r !== null && r.display !== 'none' && r.visibility === 'visible' && r.opacity === '1'
+    /** 气泡显隐带 opacity 过渡：等过渡结束再读终态，别拿中间帧当判据。 */
+    const settled = async (): Promise<boolean> => {
+      await page.waitForTimeout(300)
+      return shown(await read())
+    }
+
+    expect(await help.getAttribute('aria-expanded'), '静息态 aria 报收起').toBe('false')
+    expect(await settled(), '静息态气泡应隐藏').toBe(false)
+    // 展开态只由 data-open 驱动（状态转换归 jsdom 交互用例）；这里钉住 CSS 显隐与可命中契约
+    await wrap.evaluate((node) => {
+      node.setAttribute('data-open', 'true')
+    })
+    expect(await settled(), 'data-open 后气泡应展开').toBe(true)
+    expect((await read())?.pointerEvents, '展开后气泡应接收指针（可移入/可选中）').toBe('auto')
+    const bridge = await page.evaluate(() => {
+      const button = document.querySelector('[aria-label="数据目录说明"]')
+      const tooltip = document.querySelector('[role="tooltip"]')
+      if (!(button instanceof HTMLElement) || !(tooltip instanceof HTMLElement)) return null
+      const b = button.getBoundingClientRect()
+      const t = tooltip.getBoundingClientRect()
+      return {
+        gap: t.top - b.bottom,
+        hit: document.elementFromPoint(t.left + 10, (b.bottom + t.top) / 2) === tooltip,
+      }
+    })
+    expect(bridge?.gap, '按钮与气泡之间应留有视觉间隙').toBeGreaterThan(0)
+    expect(bridge?.hit, '间隙应落在气泡的透明桥接命中区内（指针可直接移入气泡）').toBe(true)
+    await tip.hover()
+    expect(await settled(), '指针移入气泡后应保持展开').toBe(true)
+    await wrap.evaluate((node) => {
+      node.removeAttribute('data-open')
+    })
+    expect(await settled(), '收起状态应隐藏气泡').toBe(false)
+    await page.context().close()
+  })
+
   it('布尔开关的视觉状态跟随勾选：true 时滑块位移、轨道变绿，false 时不动', async () => {
     async function styleOf(enabled: boolean): Promise<{ transform: string; background: string }> {
       const markup = renderToStaticMarkup(

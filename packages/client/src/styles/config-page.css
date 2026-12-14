@@ -307,7 +307,8 @@
 .novel-cfg-reset:focus-visible,
 .novel-cfg-clear:focus-visible,
 .novel-cfg-only:focus-visible,
-.novel-cfg-retry:focus-visible {
+.novel-cfg-retry:focus-visible,
+.novel-cfg-help:focus-visible {
   outline: 2px solid var(--novel-ring);
   outline-offset: 2px;
 }
@@ -327,7 +328,6 @@
 /* 超宽屏阅读护栏：右栏再宽也把内容列收在 860px 内，标签与控件保持一眼可扫的间距。 */
 .novel-cfg-main > .novel-cfg-group,
 .novel-cfg-main > .novel-cfg-empty,
-.novel-cfg-main > .novel-cfg-foot,
 .novel-cfg-main > .novel-cfg-note {
   width: 100%;
   max-width: 860px;
@@ -338,12 +338,97 @@
   gap: var(--novel-sp-2);
 }
 .novel-cfg-grouphead {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--novel-sp-2);
   margin: 0;
   padding-bottom: var(--novel-sp-3);
   border-bottom: 1px solid var(--novel-border-faint);
   font-size: var(--novel-fs-lg);
   font-weight: 600;
+  /* 固定行高让 18px 问号与下方气泡的垂直间距可算，供气泡上方透明桥接层对齐。 */
+  line-height: 21px;
   color: var(--novel-text);
+}
+/* 「存储上限」标题旁的数据目录说明：悬停 / 键盘聚焦展开，点击钉住；气泡可移入、可选中，
+   并给出 Esc / 点外部 / 再点问号的收起路径。显隐只认 state 派生的 data-open——样式层不用
+   :hover / :focus 兜底，避免视觉展开而 aria-expanded 仍报收起。气泡以分组标题为定位基准、
+   限宽在标题宽度内，窄屏也不会越出右栏。 */
+.novel-cfg-helpwrap {
+  display: inline-flex;
+  align-items: center;
+}
+.novel-cfg-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--novel-border-mid);
+  border-radius: 50%;
+  background: none;
+  color: var(--novel-text-3);
+  font: inherit;
+  font-size: var(--novel-fs-xs);
+  font-weight: 500;
+  line-height: 1;
+  cursor: help;
+  transition:
+    color var(--novel-dur) var(--novel-ease),
+    background var(--novel-dur) var(--novel-ease),
+    border-color var(--novel-dur) var(--novel-ease);
+}
+.novel-cfg-help:hover {
+  color: var(--novel-business);
+  border-color: var(--novel-business-line);
+  background: var(--novel-business-soft);
+}
+.novel-cfg-help-tip {
+  position: absolute;
+  left: 0;
+  top: calc(100% + var(--novel-sp-2));
+  z-index: var(--novel-z-toolbar);
+  width: max-content;
+  max-width: min(420px, 100%);
+  padding: var(--novel-sp-2) var(--novel-sp-3);
+  border: 1px solid var(--novel-border);
+  border-radius: var(--novel-r-sm);
+  background: var(--novel-tooltip-bg);
+  color: var(--novel-tooltip-label);
+  font-size: var(--novel-fs-sm);
+  font-weight: 400;
+  line-height: 1.6;
+  box-shadow: var(--novel-shadow-2);
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--novel-dur) var(--novel-ease);
+}
+/* 透明桥接：按钮与气泡之间的空隙也算气泡命中区，指针连续移入气泡不会先触发 leave。
+   行高在 grouphead 上钉死，故高度 = padding-bottom 8 + 气泡上偏移 6 + 问号居中余量 1.5 ≈ 16px。 */
+.novel-cfg-help-tip::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 16px;
+}
+.novel-cfg-helpwrap[data-open="true"] .novel-cfg-help-tip {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+.novel-cfg-help-tip code {
+  padding: 1px 5px;
+  border-radius: var(--novel-r-xs);
+  background: var(--novel-inline-code);
+  color: var(--novel-text-2);
+  font-family: var(--novel-font-mono);
+  font-size: var(--novel-fs-xs);
 }
 .novel-cfg-rows {
   display: flex;
@@ -723,24 +808,6 @@
   background: var(--novel-info-hover);
   border-color: var(--novel-info-hover);
 }
-.novel-cfg-foot {
-  margin: auto 0 0;
-  padding: var(--novel-sp-4) 0 0;
-  border-top: 1px solid var(--novel-border-faint);
-  background: none;
-  border-radius: 0;
-  font-size: var(--novel-fs-xs);
-  line-height: 1.65;
-  color: var(--novel-text-3);
-}
-.novel-cfg-foot code {
-  padding: 1px 5px;
-  border-radius: var(--novel-r-xs);
-  background: var(--novel-inline-code);
-  color: var(--novel-text-2);
-  font-family: var(--novel-font-mono);
-  font-size: var(--novel-fs-xs);
-}
 .novel-cfg-empty {
   padding: var(--novel-sp-5) 0;
 }
@@ -757,37 +824,6 @@
   margin-left: var(--novel-sp-2);
   font-family: var(--novel-font-mono);
   font-size: var(--novel-fs-xs);
-}
-/* ── 设置 tab 页脚：项目入口（问题反馈 / GitHub Star）。不随宿主设置面缺席消失——
-   入口是插件自己的，跟宿主是否提供设置服务无关。 ─────────────────────────── */
-.novel-about {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--novel-sp-2) var(--novel-sp-5);
-  padding: var(--novel-sp-3) 0;
-  border-top: 1px solid var(--novel-border-faint);
-  font-size: var(--novel-fs-sm);
-  color: var(--novel-text-3);
-}
-.novel-about a {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--novel-sp-1);
-  color: var(--novel-text-2);
-  text-decoration: none;
-  border-radius: var(--novel-r-sm);
-  transition: color var(--novel-dur) var(--novel-ease);
-}
-.novel-about a:hover {
-  color: var(--novel-business);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.novel-about-star {
-  flex: none;
-  color: var(--novel-business);
 }
 /* 窄档（卡片自身不足 760px）：导航折成顶部横向一排，行内「标签在上、控件在下」。 */
 @container (max-width: 760px) {

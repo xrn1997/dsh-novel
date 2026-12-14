@@ -33,6 +33,9 @@ const TABS: Array<{ key: 'shelf' | 'city' | 'sources' | 'settings'; labelKey: Co
   { key: 'settings', labelKey: 'nav.tabs.settings', route: { name: 'settings' } },
 ]
 
+/** 问题反馈入口：顶部 tab 行最右，新标签页打开。 */
+const ISSUE_URL = 'https://github.com/xrn1997/dsh-novel/issues/new/choose'
+
 export function NovelView(): ReactNode {
   const t = useCopy()
   const { route } = useStore(routeStore)
@@ -62,6 +65,9 @@ export function NovelView(): ReactNode {
               {t(tab.labelKey)}
             </button>
           ))}
+          <a className="novel-tabs-issue" href={ISSUE_URL} target="_blank" rel="noopener noreferrer">
+            {t('nav.about.issue')}
+          </a>
         </div>
       ) : null}
       <div data-novel-main className="novel-main">

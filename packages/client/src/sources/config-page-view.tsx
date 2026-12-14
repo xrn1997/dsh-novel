@@ -1,9 +1,9 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { dirtyCountOf, useConfigDraft, type FieldState } from './config-draft.js'
 import { FIELDS, type FieldName } from './config-fields.js'
 import type { RemoteSettingsLike } from './config-settings.js'
 import { useConfigIndex, CONFIG_PAGES } from './config-index.js'
-import { TTS_DIRECTOR_GROUP } from './config-groups.js'
+import { TTS_DIRECTOR_GROUP, type NavSectionKey } from './config-groups.js'
 import {
   modelChoices,
   modelKnown,
@@ -29,6 +29,126 @@ function Unavailable({ reason, withStyles = true }: { reason?: string | undefine
       </p>
       {reason === undefined ? null : <p className="novel-cfg-note novel-cfg-mono">{reason}</p>}
     </section>
+  )
+}
+
+interface HelpState {
+  hover: boolean
+  focus: boolean
+  pinned: boolean
+}
+const HELP_CLOSED: HelpState = { hover: false, focus: false, pinned: false }
+/** 指针离开后留的宽限：按钮与气泡之间有空隙，连续移入气泡时先经过空隙，立刻收起就永远进不去。 */
+const HELP_CLOSE_DELAY_MS = 200
+
+/** 「存储上限」标题旁的数据目录说明：悬停 / 键盘聚焦展开，点击可钉住，Esc 或点外部收起。
+ *  气泡本身可移入、可选中；显隐只认 state 派生的 `data-open`（样式层不再用 :hover / :focus
+ *  兜底，免得视觉展开而 aria-expanded 仍报收起）。`aria-describedby` 始终指向气泡；id 用
+ *  useId，避免同一棵 React 树里多份配置页撞号。 */
+function StorageHelp(): ReactNode {
+  const t = useCopy()
+  const tipId = useId()
+  const wrapRef = useRef<HTMLSpanElement | null>(null)
+  const closeTimer = useRef<number | null>(null)
+  const [state, setState] = useState<HelpState>(HELP_CLOSED)
+  const open = state.hover || state.focus || state.pinned
+
+  const clearClose = (): void => {
+    if (closeTimer.current === null) return
+    window.clearTimeout(closeTimer.current)
+    closeTimer.current = null
+  }
+
+  useEffect(
+    () => () => {
+      if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
+    },
+    [],
+  )
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      clearClose()
+      setState(HELP_CLOSED)
+    }
+    const onPointerDown = (event: PointerEvent): void => {
+      const wrap = wrapRef.current
+      if (wrap === null) return
+      if (event.target instanceof Node && wrap.contains(event.target)) return
+      clearClose()
+      setState(HELP_CLOSED)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [open])
+
+  return (
+    <span
+      ref={wrapRef}
+      className="novel-cfg-helpwrap"
+      data-novel-cfg-help
+      data-open={open ? 'true' : undefined}
+      onPointerEnter={(event) => {
+        if (event.pointerType === 'touch') return
+        clearClose()
+        setState((current) => ({ ...current, hover: true }))
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === 'touch') return
+        clearClose()
+        closeTimer.current = window.setTimeout(() => {
+          closeTimer.current = null
+          setState((current) => ({ ...current, hover: false }))
+        }, HELP_CLOSE_DELAY_MS)
+      }}
+      onFocus={() => {
+        setState((current) => ({ ...current, focus: true }))
+      }}
+      onBlur={(event) => {
+        const next = event.relatedTarget
+        if (next instanceof Node && event.currentTarget.contains(next)) return
+        setState((current) => ({ ...current, focus: false, pinned: false }))
+      }}
+    >
+      <button
+        type="button"
+        className="novel-cfg-help"
+        aria-label={t('config.storageHelp.label')}
+        aria-describedby={tipId}
+        aria-expanded={open}
+        aria-controls={tipId}
+        onClick={() => {
+          clearClose()
+          setState((current) => ({ hover: current.hover, focus: false, pinned: !current.pinned }))
+        }}
+      >
+        ?
+      </button>
+      <span id={tipId} role="tooltip" className="novel-cfg-help-tip" tabIndex={-1}>
+        {t('config.storageHelp.before')}
+        <code>dataDir</code>
+        {t('config.storageHelp.between')}
+        <code>cordis.patch.yml</code>
+        {t('config.storageHelp.after')}
+      </span>
+    </span>
+  )
+}
+
+/** 分组标题：数据目录说明只挂在「存储上限」这一组上，不再作为每一页底部常驻的脚注。 */
+function GroupHead({ groupKey }: { groupKey: NavSectionKey }): ReactNode {
+  const t = useCopy()
+  return (
+    <h4 className="novel-cfg-grouphead">
+      {t(groupKey)}
+      {groupKey === 'config.group.storage' ? <StorageHelp /> : null}
+    </h4>
   )
 }
 
@@ -396,14 +516,14 @@ export function NovelConfigPageView({
                 if (shown.length === 0) return null
                 return (
                   <section key={candidate.key} className="novel-cfg-group" data-novel-cfg-group={candidate.key}>
-                    <h4 className="novel-cfg-grouphead">{t(candidate.key)}</h4>
+                    <GroupHead groupKey={candidate.key} />
                     {pageRows(candidate.names)}
                   </section>
                 )
               })
             ) : page === undefined ? null : (
               <section className="novel-cfg-group" data-novel-cfg-group={page.key}>
-                <h4 className="novel-cfg-grouphead">{t(page.key)}</h4>
+                <GroupHead groupKey={page.key} />
                 {/* 对象数据管理区（引擎清单）：切到这一页才挂载，不进这一屏就一笔网络读都不发。 */}
                 {page.manager === true ? engineManager : pageRows(page.names)}
               </section>
@@ -411,13 +531,6 @@ export function NovelConfigPageView({
             {index.anyVisible || page?.manager === true ? null : (
               <p className="novel-cfg-note novel-cfg-empty">{t('config.filter.noMatch')}</p>
             )}
-            <p className="novel-cfg-foot">
-              {t('config.footer.before')}
-              <code>dataDir</code>
-              {t('config.footer.between')}
-              <code>cordis.patch.yml</code>
-              {t('config.footer.after')}
-            </p>
             {failure === null ? null : (
               <p className="novel-cfg-note" role="alert">
                 {t('config.saveFailed')}
