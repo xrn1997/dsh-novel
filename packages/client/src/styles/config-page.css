@@ -758,6 +758,37 @@
   font-family: var(--novel-font-mono);
   font-size: var(--novel-fs-xs);
 }
+/* ── 设置 tab 页脚：项目入口（问题反馈 / GitHub Star）。不随宿主设置面缺席消失——
+   入口是插件自己的，跟宿主是否提供设置服务无关。 ─────────────────────────── */
+.novel-about {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--novel-sp-2) var(--novel-sp-5);
+  padding: var(--novel-sp-3) 0;
+  border-top: 1px solid var(--novel-border-faint);
+  font-size: var(--novel-fs-sm);
+  color: var(--novel-text-3);
+}
+.novel-about a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--novel-sp-1);
+  color: var(--novel-text-2);
+  text-decoration: none;
+  border-radius: var(--novel-r-sm);
+  transition: color var(--novel-dur) var(--novel-ease);
+}
+.novel-about a:hover {
+  color: var(--novel-business);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.novel-about-star {
+  flex: none;
+  color: var(--novel-business);
+}
 /* 窄档（卡片自身不足 760px）：导航折成顶部横向一排，行内「标签在上、控件在下」。 */
 @container (max-width: 760px) {
   .novel-cfg-head {

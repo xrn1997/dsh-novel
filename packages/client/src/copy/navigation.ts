@@ -7,6 +7,8 @@ export const NAVIGATION_ZH = {
   'nav.tabs.sources': '书源管理',
   'nav.tabs.settings': '设置',
   'nav.tabs.label': '小说视图导航',
+  'nav.about.issue': '问题反馈',
+  'nav.about.star': '去 GitHub 点个 Star',
 } as const
 
 export const NAVIGATION_EN: Record<keyof typeof NAVIGATION_ZH, string> = {
@@ -17,4 +19,6 @@ export const NAVIGATION_EN: Record<keyof typeof NAVIGATION_ZH, string> = {
   'nav.tabs.sources': 'Sources',
   'nav.tabs.settings': 'Settings',
   'nav.tabs.label': 'Novel view navigation',
+  'nav.about.issue': 'Report an issue',
+  'nav.about.star': 'Star on GitHub',
 }
