@@ -5,7 +5,7 @@
  *
  * 为什么不用 `--generate-notes`：它只列 PR / commit 标题，读者看不到「这一版改了什么、
  * 兼容窗口是什么、升级需要注意什么」。各事实只认各自唯一的主人，本脚本只做投影：
- * - 📋 版本与兼容 ← `package.json`（`name` / `version` / `peerDependencies["@deepseek-ai/dsh-tools"]` / `engines.node` / `dsh.compatibility.dshReleases`）
+ * - 📋 版本与兼容 ← `package.json`（`name` / `version` / `engines.dsh` / `engines.node` / `xrn1997.dshReleases`）
  * - ✨ 更新内容 ← `CHANGELOG.md` 该版条目原文；文中的 `ADR-NNNN` 补成 GitHub 可点链接
  * - ✅ 发布验证 ← 发版工作流实跑项；门链从 `scripts.gates` 原样投影，不抄第二份清单
  * - 📦 安装 ← 由 `name` / `version` 派生的安装命令；compare 链接的上一版取 `CHANGELOG.md` 的上一条目
@@ -25,11 +25,10 @@ const USAGE = '用法：node scripts/release-notes.ts [--root <仓根>] [--versi
 interface PackageFacts {
   name?: string
   version?: string
-  engines?: { node?: string }
+  engines?: { node?: string; dsh?: string }
   scripts?: Record<string, string>
-  peerDependencies?: Record<string, string>
   repository?: { url?: string } | string
-  dsh?: { compatibility?: { dshReleases?: Record<string, string> } }
+  xrn1997?: { dshReleases?: Record<string, string> }
 }
 
 interface Options {
@@ -158,14 +157,14 @@ function buildNotes({
   const packageName = pkg.name
   const repoUrl = repoWebUrl(pkg.repository)
   if (!repoUrl) fail('package.json 缺 repository.url：compare 与 ADR 链接没处可指')
-  const dshRange = pkg.peerDependencies?.['@deepseek-ai/dsh-tools']
-  if (!dshRange) fail("package.json 缺 peerDependencies['@deepseek-ai/dsh-tools']：DSH 兼容窗口没处可指")
+  const dshRange = pkg.engines?.dsh
+  if (!dshRange) fail('package.json 缺 engines.dsh：DSH 兼容窗口没处可指')
   const nodeRange = pkg.engines?.node
   if (!nodeRange) fail('package.json 缺 engines.node：Node 要求没处可指')
   const gates = pkg.scripts?.gates
   if (!gates) fail('package.json 缺 scripts.gates：发布验证的门链没处可指')
 
-  const ledger = Object.entries(pkg.dsh?.compatibility?.dshReleases ?? {})
+  const ledger = Object.entries(pkg.xrn1997?.dshReleases ?? {})
     .filter(([, status]) => status === 'compatible')
     .map(([ver]) => ver)
   const tarball = `${packageName.replace(/^@/, '').replace('/', '-')}-${version}.tgz`
@@ -175,12 +174,12 @@ function buildNotes({
     '## 📋 版本与兼容',
     '',
     `- 插件版本：\`${packageName}@${version}\``,
-    `- DSH 兼容窗口：\`${dshRange}\`（\`peerDependencies["@deepseek-ai/dsh-tools"]\`）`,
+    `- DSH 兼容窗口：\`${dshRange}\`（\`engines.dsh\`）`,
     `- Node 要求：\`${nodeRange}\``,
   ]
   if (ledger.length > 0) {
     lines.push(
-      `- 真机实测：DSH ${ledger.map((ver) => `\`${ver}\``).join('、')}（实测账本 \`dsh.compatibility.dshReleases\`；窗口内未列的版本未实测）`,
+      `- 真机实测：DSH ${ledger.map((ver) => `\`${ver}\``).join('、')}（实测账本 \`xrn1997.dshReleases\`；窗口内未列的版本未实测）`,
     )
   }
   lines.push(

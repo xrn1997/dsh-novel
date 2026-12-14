@@ -21,7 +21,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | 听书 / 选角 / 导出 | [`0104`](./0104-tts-defaults-source-chain.md)（起播参数来源链）、[`0129`](./0129-moyu-dock-reader-readouts.md)（听书控制器收进状态坞）、[`0132`](./0132-tts-rule-first-casting-and-optional-director.md)（选角规则为先）、[`0183`](./0183-speech-registry-voice-scope-and-snapshot-cache.md)（语音注册表、音色作用域与快照缓存） |
 | 契约 / 路由 / body | [`0009`](./0009-wire-single-owner.md)（wire 单点）、[`0051`](./0051-dispatch-derived-matching.md)（路由表派生）、[`0175`](./0175-wire-split-values-routes.md)（wire 拆两段） |
 | 浏览器半 / 面板 / 状态 | [`0023`](./0023-client-disposable-projection.md)（可丢弃投影）、[`0114`](./0114-feature-first-directories.md)（feature-first 目录） |
-| 宿主 / 打包 / 发布 | [`0020`](./0020-host-contract-boundaries.md)（前缀 / peer / 类型镜像）、[`0021`](./0021-platform-modules-intersection.md)（平台模块交集）、[`0049`](./0049-release-artifact-channel.md)（Release tarball）、[`0109`](./0109-host-contract-types-borrowed.md)（type-only 借） |
+| 宿主 / 打包 / 发布 | [`0020`](./0020-host-contract-boundaries.md)（前缀 / peer / 类型镜像）、[`0021`](./0021-platform-modules-intersection.md)（平台模块交集）、[`0049`](./0049-release-artifact-channel.md)（Release tarball）、[`0109`](./0109-host-contract-types-borrowed.md)（type-only 借）、[`0184`](./0184-install-gate-in-engines-dsh.md)（安装闸 / 真机账本） |
 | 文档与门 | [`0053`](./0053-typescript-strict-tiers-and-lint-ownership.md)（严格档位与 lint 归属）、[`0179`](./0179-four-docs-and-meta-test-retirement.md)（四份文档与元测试退役）、[`0180`](./0180-retire-local-supersession-markers.md)（局部取代标记退役） |
 
 导读只指地基，篇目状态与取代关系以编号表为准。完整的编号表如下。
@@ -47,7 +47,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0017`](./0017-degrade-with-boundary.md) | 生效中 | 哪些失败允许降级留痕，哪些必须炸（这条边界在哪）（「零命中不得静默」的适用面已由 `0031` 收窄到首屏） |
 | [`0018`](./0018-server-side-jobs-and-progress.md) | 生效中 | 在途工作为什么归服务端，停止为什么不等于失败 |
 | [`0019`](./0019-tool-surface-vs-wire-contracts.md) | 生效中 | 工具面与 HTTP 面为什么共用门面、两套可空口径为什么不冲突 |
-| [`0020`](./0020-host-contract-boundaries.md) | 生效中 | 前缀、peer 区间、类型镜像为什么都不是口味问题（决定② 的下限收窄到支持工具可见性判据的宿主，决定④ 已由 `0109` 收窄） |
+| [`0020`](./0020-host-contract-boundaries.md) | 生效中 | 前缀、peer 区间、类型镜像为什么都不是口味问题（决定② 的下限收窄到支持工具可见性判据的宿主；决定② 的安装闸已由 `0184` 改到 `engines.dsh`、决定③ 的账本移入 `xrn1997.dshReleases`；决定④ 已由 `0109` 收窄） |
 | [`0021`](./0021-platform-modules-intersection.md) | 生效中 | 平台模块表为什么取交集不取并集 |
 | [`0022`](./0022-reader-session-and-seats.md) | 被 0084 取代 | 阅读时序为什么归会话、为什么不提供往回翻页（已被 `0084` 取代） |
 | [`0023`](./0023-client-disposable-projection.md) | 被 0046 取代 | 浏览器半为什么只留可丢弃投影、反馈为什么不弹全局条（已被 `0046` 取代） |
@@ -211,3 +211,4 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0181`](./0181-registry-recipe-rollback.md) | 生效中 | 书源编辑配方抛错为什么回滚并跳过写入 |
 | [`0182`](./0182-doc-links-relative-and-gated.md) | 生效中 | 文档互引为什么写相对路径、链接门为什么只判存在性、大小写与自指绝对地址 |
 | [`0183`](./0183-speech-registry-voice-scope-and-snapshot-cache.md) | 生效中 | 语音源为什么收进 `SpeechRegistry`、音色与预置为什么按作用域与声明归属隔离、服务快照缓存身份为什么按配置指纹与实例分账 |
+| [`0184`](./0184-install-gate-in-engines-dsh.md) | 生效中 | 安装闸为什么改由 `engines.dsh` 说、peer 为什么保留为同窗回退、真机账本为什么移入私有命名空间 |

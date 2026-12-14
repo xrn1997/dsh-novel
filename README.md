@@ -55,7 +55,7 @@ dsh plugin --profile <profile> add @xrn1997/dsh-novel
 dsh plugin --profile <profile> remove @xrn1997/dsh-novel
 ```
 
-**宿主兼容声明分两层**：安装许可由 `peerDependencies` 决定，`dsh plugin add` 校验不满足时直接拒绝安装（`installation rejected`）；实测名单只列真机跑过的版本。两层的事实源与完整名单见[兼容性](#兼容性)（`ADR-0020`）。
+**宿主兼容声明分三层**：安装许可由 `engines.dsh` 决定，`dsh plugin add` 校验不满足时直接拒绝安装（`installation rejected`）；`@deepseek-ai/dsh-tools` 的 peer 是宿主包要求（旧代次不认 `engines.dsh` 时按同一窗口回退判定）；实测名单只列真机跑过的版本。三层的事实源与完整名单见[兼容性](#兼容性)（`ADR-0184`）。
 
 ## 快速上手
 
@@ -237,9 +237,9 @@ _书源管理：待办箱置顶坏源与未验证源，下方列表统一承载�
 
 ## 兼容性
 
-事实源：`packages/plugin/package.json` 的 `peerDependencies` 与 `dsh.compatibility.dshReleases`；本节是它们的投影。
+事实源：`packages/plugin/package.json` 的 `engines.dsh`（安装闸）、`peerDependencies["@deepseek-ai/dsh-tools"]`（宿主包要求，旧代次回退）与 `xrn1997.dshReleases`（真机账本）；本节是它们的投影。
 
-- **装得上**：`@deepseek-ai/dsh-tools` 的 peer 窗口是 **`>=0.2.2-rc.1 <0.4.0-0`**；窗口外没有支持面。
+- **装得上**：`engines.dsh` 窗口是 **`>=0.2.2-rc.1 <0.4.0-0`**；窗口外没有支持面。旧代次宿主不读 `engines.dsh` 时，回退按 `@deepseek-ai/dsh-tools` 的同窗口 peer 判断。
 - **真跑过**：DSH **0.2.2-rc.1、0.2.2-rc.3、0.2.2-rc.5、0.2.3-alpha.4、0.3.0-rc.1**。窗口内其他版本没实测过。
 - **Node**：`engines.node >= 24`（事实源同上）。
 - **退化行为**：不带 `slots` / `layout` 界面 bundle 的 profile 只挂 Node 半与 AI 工具，不显示侧栏入口；宿主 `skills` 服务缺席时 `on-demand` 退回常驻并留日志。

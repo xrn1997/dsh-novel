@@ -101,22 +101,34 @@ describe('包形态声明', () => {
     // 「对话区 tab 已撤 / 单一归属」由 tests/client/panel-registration.test.tsx 钉（座位集合），
     // 本文件不重复那条读数，只钉包声明面。
   })
-  it('兼容面声明：编译所依的宿主必须在册，且状态词只许「compatible」', () => {
-    const releases = at(pkg, 'dsh', 'compatibility', 'dshReleases')
-    expect(releases).toBeDefined()
+  it('engines.dsh 是安装闸：窗口盖住全部真机代次、下界就是支持地板、不越过下一条线', () => {
+    const releases = recordAt(pkg, 'xrn1997', 'dshReleases')
     // 编译所依的 dsh-tools 号 = 宿主号（官方包同号下发）：它必须自己就在册，
     // 否则就是拿一版没声明过的类型面在编译
     const dev = textAt(pkg, 'devDependencies', '@deepseek-ai/dsh-tools')
     expect(at(releases, dev)).toBe('compatible') // 在册即声称实测过：每一版「真跑了什么」住把它加进册的那次提交正文，注释不抄那份读数
     // 只许出现已验过的状态词：多一个 'unknown' / 'incompatible' 就是把「没验过」写进兼容门面
-    expect([...new Set(Object.values(recordAt(releases)))]).toEqual(['compatible'])
+    expect([...new Set(Object.values(releases))]).toEqual(['compatible'])
+    const range = textAt(pkg, 'engines', 'dsh')
+    expect(range).toBe('>=0.2.2-rc.1 <0.4.0-0')
+    const asHost = (v: string): boolean => semver.satisfies(v, range, { includePrerelease: true })
+    for (const version of Object.keys(releases)) expect(asHost(version), `${version} 在账本里就必须在窗口内`).toBe(true)
+    expect(asHost('0.2.2-rc.1'), '支持地板必须在窗口内').toBe(true)
+    expect(asHost('0.1.7-rc.1'), '窗口外的旧线不许放行').toBe(false)
+    // 天花板必须是下一条线的起点：`<0.4.0` 在 includePrerelease 语义下会放行 0.4.0-alpha.1
+    expect(asHost('0.4.0-alpha.1'), '天花板越过下一条线').toBe(false)
+    // 范围会原样进市场清单卡的一行字段：不写成长串组合，这里留 256 的防御上界。
+    expect(range.length).toBeLessThanOrEqual(256)
+    // 公开 `dsh` 字段只留官方声明：账本进私有命名空间，`dsh.engines` 不是官方字段
+    expect(at(pkg, 'dsh')).not.toHaveProperty('compatibility')
+    expect(at(pkg, 'dsh')).not.toHaveProperty('engines')
   })
   it('编译期 dsh-tools：精确钉版 + 不早于已声明兼容的最新宿主（否则漂移 typecheck 抓不住）', () => {
     const dev = textAt(pkg, 'devDependencies', '@deepseek-ai/dsh-tools')
     // 精确版本（不带 ^/>=）：契约对齐口径——range 会让「今天绿」随安装悄悄漂
     expect(dev).toMatch(/^\d+\.\d+\.\d+(?:-[a-z]+\.\d+)?$/)
     // 已声明兼容的宿主版本里取最高宿主，逐位比到预发布序号
-    const newest = Object.keys(recordAt(pkg, 'dsh', 'compatibility', 'dshReleases'))
+    const newest = Object.keys(recordAt(pkg, 'xrn1997', 'dshReleases'))
       .map(verTuple)
       .reduce((a, b) => (cmpVer(b, a) > 0 ? b : a))
     // devDep 编译于比声称兼容的宿主更老的类型面 = 假绿
@@ -271,20 +283,24 @@ describe('包形态声明', () => {
   })
   it('README 兼容窗口、实测名单和徽章与发布清单一致', () => {
     const readme = readFileSync('README.md', 'utf8')
-    const versions = Object.keys(recordAt(pkg, 'dsh', 'compatibility', 'dshReleases'))
+    const versions = Object.keys(recordAt(pkg, 'xrn1997', 'dshReleases'))
     const span = `${versions[0]} … ${versions.at(-1)}`
-    expect(readme).toContain('`' + textAt(pkg, 'peerDependencies', '@deepseek-ai/dsh-tools') + '`')
+    expect(readme).toContain('`' + textAt(pkg, 'engines', 'dsh') + '`')
     expect(readme).toContain(versions.join('、'))
     expect(readme).toContain(
       `![Tested with DSH ${span}](https://img.shields.io/badge/DSH-${encodeURIComponent(span.replaceAll('-', '--'))}-brightgreen)`,
     )
+    expect(readme).toContain('engines.dsh')
+    expect(readme).toContain('xrn1997.dshReleases')
   })
 
-  it('dsh-tools peer 区间按宿主线开口——线内 rc / patch 放行，跨线挡住', () => {
-    const range = textAt(pkg, 'peerDependencies', '@deepseek-ai/dsh-tools')
+  it('dsh-tools peer 与 engines.dsh 同窗：旧代次不认 engines.dsh 时按 peer 回退', () => {
+    const range = textAt(pkg, 'engines', 'dsh')
+    expect(textAt(pkg, 'peerDependencies', '@deepseek-ai/dsh-tools')).toBe(range)
     const dev = textAt(pkg, 'devDependencies', '@deepseek-ai/dsh-tools')
-    // 宿主安装闸按 `includePrerelease` 比较 peer 区间：一条连续区间即可放行线内所有 rc / patch，
-    // 不必逐代开口。这里钉区间语义而不是字符串形状——线内自动放行，跨到下一宿主线才要重验。
+    // 宿主判定带 `includePrerelease`：`engines.dsh` 在场时只认它，缺它时才按同一模式比较 dsh* peer。
+    // 一条连续区间即可放行线内所有 rc / patch，不必逐代开口。这里钉区间语义而不是字符串形状——
+    // 线内自动放行，跨到下一宿主线才要重验。
     // 比较模式必须与宿主一致：若按默认 semver（排除预发布）来验，会得出相反读数。
     const asHost = (v: string): boolean => semver.satisfies(v, range, { includePrerelease: true })
     expect(asHost(dev)).toBe(true)
@@ -297,7 +313,7 @@ describe('包形态声明', () => {
     expect(asHost('0.3.0-rc.1')).toBe(true)
     expect(asHost('0.3.1')).toBe(true)
     expect(asHost('0.4.0-alpha.1')).toBe(false)
-    const releases = recordAt(pkg, 'dsh', 'compatibility', 'dshReleases')
+    const releases = recordAt(pkg, 'xrn1997', 'dshReleases')
     expect(Object.keys(releases).filter((version) => !asHost(version))).toEqual([])
   })
   it('cordis.patch.yml：单条 insert，name=包名', () => {

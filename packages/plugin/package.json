@@ -63,15 +63,15 @@
         "@deepseek-ai/dsh-client-locale"
       ],
       "platform": "web"
-    },
-    "compatibility": {
-      "dshReleases": {
-        "0.2.2-rc.1": "compatible",
-        "0.2.2-rc.3": "compatible",
-        "0.2.2-rc.5": "compatible",
-        "0.2.3-alpha.4": "compatible",
-        "0.3.0-rc.1": "compatible"
-      }
+    }
+  },
+  "xrn1997": {
+    "dshReleases": {
+      "0.2.2-rc.1": "compatible",
+      "0.2.2-rc.3": "compatible",
+      "0.2.2-rc.5": "compatible",
+      "0.2.3-alpha.4": "compatible",
+      "0.3.0-rc.1": "compatible"
     }
   },
   "scripts": {
@@ -110,7 +110,8 @@
     "react-dom": "^19.3.1"
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=24",
+    "dsh": ">=0.2.2-rc.1 <0.4.0-0"
   },
   "peerDependenciesMeta": {
     "react": {

@@ -12,11 +12,10 @@ const SCRIPT = join(ROOT, 'scripts', 'release-notes.ts')
 interface PackageFacts {
   name: string
   version: string
-  engines?: { node?: string }
+  engines?: { node?: string; dsh?: string }
   scripts?: Record<string, string>
-  peerDependencies?: Record<string, string>
   repository?: { url?: string } | string
-  dsh?: { compatibility?: { dshReleases?: Record<string, string> } }
+  xrn1997?: { dshReleases?: Record<string, string> }
 }
 
 interface Generation {
@@ -28,16 +27,13 @@ interface Generation {
 const BASE_PKG: PackageFacts = {
   name: '@acme/demo',
   version: '0.2.0',
-  engines: { node: '>=24' },
+  engines: { node: '>=24', dsh: '>=0.1.7-rc.1 <0.3.0-0' },
   scripts: { gates: 'pnpm typecheck && pnpm test' },
-  peerDependencies: { '@deepseek-ai/dsh-tools': '>=0.1.7-rc.1 <0.3.0-0' },
   repository: { url: 'git+https://github.com/acme/demo.git' },
-  dsh: {
-    compatibility: {
-      dshReleases: {
-        '0.2.2-rc.5': 'compatible',
-        '0.1.0-rc.1': 'pending',
-      },
+  xrn1997: {
+    dshReleases: {
+      '0.2.2-rc.5': 'compatible',
+      '0.1.0-rc.1': 'pending',
     },
   },
 }
@@ -104,7 +100,7 @@ describe('release-notes：Release 正文从 CHANGELOG 与 package.json 投影', 
     expect(status).toBe(0)
     expect(notes).toContain('## 📋 版本与兼容')
     expect(notes).toContain('- 插件版本：`@acme/demo@0.2.0`')
-    expect(notes).toContain('- DSH 兼容窗口：`>=0.1.7-rc.1 <0.3.0-0`（`peerDependencies["@deepseek-ai/dsh-tools"]`）')
+    expect(notes).toContain('- DSH 兼容窗口：`>=0.1.7-rc.1 <0.3.0-0`（`engines.dsh`）')
     expect(notes).toContain('- Node 要求：`>=24`')
     expect(notes).toContain('DSH `0.2.2-rc.5`')
     expect(notes).not.toContain('0.1.0-rc.1')
@@ -218,13 +214,13 @@ describe('release-notes：Release 正文从 CHANGELOG 与 package.json 投影', 
       expectedError: 'name',
     },
     {
-      name: 'package.json 缺 peerDependencies["@deepseek-ai/dsh-tools"]',
-      pkg: { ...BASE_PKG, peerDependencies: {} },
-      expectedError: 'peerDependencies',
+      name: 'package.json 缺 engines.dsh',
+      pkg: { ...BASE_PKG, engines: { node: '>=24' } },
+      expectedError: 'engines.dsh',
     },
     {
       name: 'package.json 缺 engines.node',
-      pkg: { ...BASE_PKG, engines: {} },
+      pkg: { ...BASE_PKG, engines: { dsh: '>=0.1.7-rc.1 <0.3.0-0' } },
       expectedError: 'engines.node',
     },
     {
@@ -266,8 +262,8 @@ describe('release-notes：Release 正文从 CHANGELOG 与 package.json 投影', 
       expect(notes).toContain(heading)
     }
     expect(notes).toContain(`\`${pkg.name}@${pkg.version}\``)
-    const dshToolsRange = must(pkg.peerDependencies?.['@deepseek-ai/dsh-tools'], 'dsh-tools peer 区间')
-    expect(notes).toContain(`\`${dshToolsRange}\``)
+    const dshRange = must(pkg.engines?.dsh, 'engines.dsh 兼容窗口')
+    expect(notes).toContain(`\`${dshRange}\``)
     const prev = headings[currentIndex + 1]
     if (prev !== undefined) {
       expect(notes).toContain(`[V${prev}...V${pkg.version}]`)

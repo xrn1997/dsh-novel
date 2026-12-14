@@ -135,7 +135,7 @@ packages/client/src/
 5. **I5 取值规约**：取位失败 → Miss、解析到空集合 → 空 List，两种值绝不折叠；唯一实现 `reducePicked`。
 6. **I6 两半隔离与纯度**：浏览器半运行时 import 只认平台模块表与构建期内联依赖；宿主契约类型只许 `import type`；读宿主可选服务只经 `ctx.get`；两半只在 `packages/shared/src` 相交。
 7. **I7 前缀**：对外注册名一律带插件专属前缀（路由前缀 / 工具名 / locale 命名空间 / DOM 标记）；工具名字集合由 `tests/server/tools/tools.test.ts` 钉住。
-8. **I8 兼容性事实单源**：宿主 peer 区间与实测名单的事实源是 `packages/plugin/package.json`；README 与徽章是投影，由 `tests/packaging.test.ts` 与评审核对。
+8. **I8 兼容性事实单源**：安装闸 `engines.dsh`、同窗回退的 `@deepseek-ai/dsh-tools` peer 与实测名单的事实源是 `packages/plugin/package.json`；README 与徽章是投影，由 `tests/packaging.test.ts` 与评审核对。
 9. **I9 客户端文案与样式单源**：可见文案只住 `copy/**`；样式只住 `styles/*.css`，`styles.tsx` 不写规则。
 10. **I10 落盘纪律**：源清单与书架是内存活体 + 按文件名排队的原子写；「不存在」与「损坏」不折叠；缓存有效性靠指纹入名，不做删除式失效；本地副本发布与入架之间不建跨文件事务。
 
