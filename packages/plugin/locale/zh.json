@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "小说",
-    "description": "在 DeepSeek Harness（DSH）里读网络小说：legado 书源导入、聚合搜索、书架与连续滚动阅读，也能让它念给你听，并提供六个 AI 助手工具。",
+    "description": "在 DeepSeek Harness 里读网络小说：打开左侧栏「小说」面板，管书架、逛书城、导入与排查书源、改设置。导入 legado 书源后可聚合搜索、加入书架并连续滚动阅读；正文从书源网页抓取，常规规则脚本在 JS 沙箱里执行，webView 源另在本机浏览器中运行（默认关闭，需授权），书源、缓存正文与阅读进度存在 $DSH_HOME/novel。听书调用已配置的语音引擎（默认在线）；可选的 AI 导演默认关闭，开启后会把片段发给模型。需要时会向助手提供 dshnovel_ 工具（受 agentTools 控制）。关闭插件后入口与工具消失，数据仍留在磁盘。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

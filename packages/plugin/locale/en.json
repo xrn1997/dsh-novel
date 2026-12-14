@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Novel",
-    "description": "Read web novels in DeepSeek Harness (DSH): import legado book sources, search across them, keep a bookshelf, read with continuous scrolling, and have it read aloud to you, with six AI assistant tools for search and reading.",
+    "description": "Read web novels in DeepSeek Harness: open the Novel panel in the left sidebar to keep a shelf, browse the catalog by source, import and probe legado book sources, and change settings. Imported sources are searched together; books can be shelved and read with continuous scrolling. Chapter text is fetched from those source sites over the network; regular rule scripts run in a JS sandbox, while webView sources run in a local browser (off by default, only after you grant permission). Book sources, cached text and reading progress stay under $DSH_HOME/novel. Read-aloud uses the configured speech engine (online by default); the optional AI director is off by default and, when enabled, sends fragments to a model. dshnovel_ tools are offered to the assistant when needed (controlled by agentTools). Turning the plugin off hides the panel and tools; data stays on disk.",
     "detail": "docs/DETAIL.md"
   }
 }
