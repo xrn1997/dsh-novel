@@ -58,7 +58,16 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
   const [sourceQuery, setSourceQuery] = useState('')
   const [kindQuery, setKindQuery] = useState('')
   const [picked, setPicked] = useState<ExploreBook | null>(null)
-  const [imgFailed, setImgFailed] = useState<Record<string, boolean>>({})
+  /** 封面失败表：**带着轮次身份**。换轮即失效，不用 effect 清——清表 effect 落在封面 error 事件
+   *  之后时，会把刚记下的失败擦掉，那张坏封面于是重新加载、再报错（Windows 的时序真撞到过）。 */
+  const [imgFailed, setImgFailed] = useState<{ roundId: string | null; keys: Record<string, boolean> }>({
+    roundId: null,
+    keys: {},
+  })
+  const roundId = round?.id ?? null
+  if (imgFailed.roundId !== roundId) setImgFailed({ roundId, keys: {} })
+  /** 本轮这张卡是否已经坏过封面：轮次身份一起判，旧轮的同名条目不会拖累本轮。 */
+  const coverFailed = (key: string): boolean => imgFailed.roundId === roundId && imgFailed.keys[key] === true
   /** 落位的三件锚：整栏（本视图唯一的滚动容器）、展开的那一行、它下面刚长出来的那一串 */
   const railRef = useRef<HTMLElement | null>(null)
   const headRef = useRef<HTMLButtonElement | null>(null)
@@ -106,11 +115,6 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
     select({ sourceId: decision.sourceId, kind: decision.kind }, { asked: true })
     if (decision.action === 'submit') submit(decision.sourceId, decision.kind)
   }, [sources, restored, round, submit, select, isAsked])
-
-  // 换轮即清空封面失败表：封面坏掉是**这一轮这张卡**的事实，上一轮的同名条目不该继承。
-  useEffect(() => {
-    setImgFailed({})
-  }, [round?.id])
 
   /** 与手点同一条路：记住源+分类、写现场、立刻提交（不等恢复读，切源/切类必须马上有反应）。 */
   const pick = (nextSourceId: string, nextKind: string): void => {
@@ -260,13 +264,19 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
                           aria-label={t('city.card.open', { title: b.name })}
                           onClick={() => setPicked(b)}
                         >
-                          {b.coverUrl !== null && imgFailed[key] !== true ? (
+                          {b.coverUrl !== null && !coverFailed(key) ? (
                             <img
                               className="novel-city-cover"
                               src={b.coverUrl}
                               alt=""
                               loading="lazy"
-                              onError={() => setImgFailed((m) => ({ ...m, [key]: true }))}
+                              onError={() =>
+                                setImgFailed((m) =>
+                                  m.roundId === roundId
+                                    ? { roundId, keys: { ...m.keys, [key]: true } }
+                                    : { roundId, keys: { [key]: true } },
+                                )
+                              }
                             />
                           ) : (
                             <span className={`novel-city-cover ${coverTintClass(b.name)}`}>

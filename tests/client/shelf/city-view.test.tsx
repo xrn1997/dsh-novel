@@ -398,6 +398,32 @@ describe('CityView', () => {
     expect(container.querySelectorAll('.novel-city-cover:not(img)')).toHaveLength(1) // 只有那一条降级成首字块
   })
 
+  it('首屏落轮与封面 error 同拍：失败记录不许被清表吞掉（时序不押在平台上）', async () => {
+    current = {
+      ...snap,
+      books: [
+        { name: '剑起长安', author: '甲', bookUrl: 'https://a/broken', coverUrl: 'https://a/broken' },
+        { name: '剑起长安', author: '乙', bookUrl: 'https://a/ok', coverUrl: 'https://a/ok' },
+        { name: '同名同作者', author: '同一人', bookUrl: 'https://a/x1', coverUrl: 'https://a/x1' },
+        { name: '同名同作者', author: '同一人', bookUrl: 'https://a/x2', coverUrl: 'https://a/x2' },
+      ],
+    }
+    const { container } = render(<CityView deps={depsOf()} />)
+    // 第 4 张封面一进 DOM 就报错：MutationObserver 的微任务跑在被动 effect 之前，
+    // 这正是「清表 effect 落在 error 之后、把刚记下的失败擦掉」的窗口（Windows 的调度曾真撞上）。
+    const early = new MutationObserver(() => {
+      const imgs = container.querySelectorAll('img.novel-city-cover')
+      if (imgs.length !== 4) return
+      early.disconnect()
+      fireEvent.error(pick([...imgs], 0))
+    })
+    early.observe(container, { childList: true, subtree: true })
+    await waitFor(() => {
+      expect(container.querySelectorAll('img.novel-city-cover')).toHaveLength(3)
+    })
+    expect(container.querySelectorAll('.novel-city-cover:not(img)')).toHaveLength(1)
+  })
+
   it('换轮即清空封面失败表：新一轮里那张图要重来（不该一次坏封面永久降级）', async () => {
     const book = { name: '剑起长安', author: '青衫客', bookUrl: 'https://a/1', coverUrl: 'https://a/1' }
     const { over, frame } = pushable()
