@@ -1,0 +1,67 @@
+name: 问题反馈
+description: 报告插件缺陷或兼容问题
+labels: ["needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先搜索已有 issue。**请勿粘贴带 token 的 URL、书源登录态或 cookie**；日志里的此类内容请先删除。
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DSH 版本
+      description: 宿主版本号（如 0.3.0-rc.2）
+    validations:
+      required: true
+  - type: input
+    id: plugin-version
+    attributes:
+      label: 插件版本
+      description: 插件行显示的版本或 npm 包版本
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 相关功能
+      options:
+        - 书架 / 搜索 / 书城
+        - 阅读器（滚动 / 翻页 / 摸鱼）
+        - 听书 / 有声剧
+        - 书源导入与验证
+        - 本地书 TXT / EPUB
+        - AI 助手工具
+        - 设置 / 安装 / 界面
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. …
+        2. …
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 有报错时请贴错误码与原文；先删除 token、cookie 与登录态。
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: 其他环境
+      description: 操作系统、Node 版本、相关设置（如是否配置 proxyUrl）。
+    validations:
+      required: false
