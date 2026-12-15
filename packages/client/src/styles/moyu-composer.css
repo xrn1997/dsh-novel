@@ -886,6 +886,12 @@ button.novel-moyu-att-thumb {
   padding: 0;
   max-height: min(72vh, calc(100vh - 120px));
 }
+/* 演员表把滚动收在角色列表：外层菜单面不许再当第二只滚动容器，否则同屏两条竖滚动条。
+   面板自身已有高度上限，菜单面按内容放开即可；其余菜单仍由菜单面的 60vh 滚动兜底。 */
+.novel-moyu-menu-surface.is-dialog:has(> .novel-moyu-listen.is-cast) {
+  max-height: none;
+  overflow: hidden;
+}
 .novel-moyu-listen-head {
   display: flex;
   align-items: center;

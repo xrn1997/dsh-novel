@@ -509,7 +509,7 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
     expect(read.dockScrollW).toBeLessThanOrEqual((read.dockClientW ?? 0) + 1)
   })
 
-  it('听书弹层：无进度条，暂停/停止 2:1 同行并列不溢出，2×2 配置格不溢出且原地设置面板不被裁切', async () => {
+  it('听书弹层：无进度条，暂停/停止 2:1 同行并列不溢出，2×2 配置格不溢出且原地设置面板不被裁切；演员表只留角色列表一条滚动条', async () => {
     const context = await browser.newContext({ viewport: { width: 1024, height: 720 } })
     const page = await context.newPage()
     const styles = renderToStaticMarkup(<NovelStyles />)
@@ -548,10 +548,43 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
               </div>
             </div>
           </div>
+          <div id="cast-surface" class="novel-moyu-menu-surface is-dialog" role="dialog" style="left:430px;bottom:80px;max-width:360px;">
+            <div class="novel-moyu-listen is-settings is-cast">
+              <div class="novel-tts-panel" role="dialog" data-scroll="inner">
+                <div class="novel-tts-panel-head">
+                  <button type="button" class="novel-tts-panel-back">‹</button>
+                  <span class="novel-tts-panel-title">演员表与纠错</span>
+                  <button type="button" class="novel-tts-panel-close">×</button>
+                </div>
+                <div class="novel-tts-cast">
+                  <div class="novel-tts-group novel-tts-cast-mode"><div class="novel-tts-row"><span class="novel-tts-label">朗读模式</span></div></div>
+                  <div class="novel-tts-group novel-tts-cast-fix"><span class="novel-tts-cast-badge">张三</span></div>
+                  <div class="novel-tts-group novel-tts-cast-list">
+                    <div class="novel-tts-cast-list-head"><span class="novel-tts-label">角色</span></div>
+                    <div class="novel-tts-cast-scroll">
+                      ${Array.from({ length: 12 }, (_, i) => `<div class="novel-tts-cast-card"><div class="novel-tts-cast-card-head"><span class="novel-tts-cast-name">角色 ${i + 1}</span></div></div>`).join('')}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </body></html>`)
     const read = await page.evaluate(() => {
+      const rectOf = (el: Element | null): { top: number; bottom: number } | null => {
+        if (el === null) return null
+        const r = el.getBoundingClientRect()
+        return { top: r.top, bottom: r.bottom }
+      }
+      const castSurface = document.querySelector('#cast-surface')
+      const castList = document.querySelector('#cast-surface .novel-tts-cast-scroll')
+      // 可见竖滚动条 = overflow 允许滚动且内容确实溢出；两条就是用户看到的那对滚动条
+      const scrollables = [...(castSurface?.querySelectorAll('*') ?? [])].filter((el) => {
+        const style = getComputedStyle(el)
+        return (style.overflowY === 'auto' || style.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 1
+      })
       const vals = [...document.querySelectorAll('.novel-moyu-listen-tile-val > span')].map((el) => ({
         scrollW: el.scrollWidth,
         clientW: el.clientWidth,
@@ -586,6 +619,17 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
           pr === undefined
             ? null
             : { left: pr.left, right: pr.right, top: pr.top, bottom: pr.bottom, width: pr.width, height: pr.height },
+        cast: {
+          surface: rectOf(castSurface),
+          panel: rectOf(castSurface?.querySelector('.novel-tts-panel') ?? null),
+          surfaceScrollHeight: castSurface?.scrollHeight ?? 0,
+          surfaceClientHeight: castSurface?.clientHeight ?? 0,
+          scrollables: scrollables.length,
+          listIsScroller: castList !== null && scrollables.includes(castList),
+          listScrollHeight: castList?.scrollHeight ?? 0,
+          listClientHeight: castList?.clientHeight ?? 0,
+          viewportHeight: innerHeight,
+        },
       }
     })
     await context.close()
@@ -610,5 +654,18 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
     expect(read.panelRect.right).toBeLessThanOrEqual(read.surfaceRect.right + 0.5)
     expect(read.panelRect.top).toBeGreaterThanOrEqual(read.surfaceRect.top - 0.5)
     expect(read.panelRect.bottom).toBeLessThanOrEqual(read.surfaceRect.bottom + 0.5)
+    // 演员表只留角色列表一条滚动条：外层菜单面不再滚动，也不许把面板顶出视口
+    if (read.cast.surface === null || read.cast.panel === null) throw new Error('missing cast surface/panel')
+    expect(read.cast.surfaceScrollHeight, '外层菜单面不再溢出（少了那条多余滚动条）').toBeLessThanOrEqual(
+      read.cast.surfaceClientHeight + 1,
+    )
+    expect(read.cast.scrollables, '演员表视图里只有一个可见滚动容器').toBe(1)
+    expect(read.cast.listIsScroller, '那一条滚动条属于角色列表').toBe(true)
+    expect(read.cast.listScrollHeight, '角色列表真的溢出了，滚动条不是摆设').toBeGreaterThan(
+      read.cast.listClientHeight + 1,
+    )
+    expect(read.cast.surface.top, '菜单面仍在视口内').toBeGreaterThanOrEqual(0)
+    expect(read.cast.surface.bottom, '菜单面收在视口底缘以上').toBeLessThanOrEqual(read.cast.viewportHeight + 0.5)
+    expect(read.cast.panel.bottom, '面板收在菜单面内（不被裁切）').toBeLessThanOrEqual(read.cast.surface.bottom + 0.5)
   })
 })
