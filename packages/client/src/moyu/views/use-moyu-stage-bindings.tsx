@@ -215,6 +215,9 @@ export function useMoyuStageBindings(props: MoyuStageProps) {
    *  跟随 effect 重跑（resume 那一下若重跑，会先按旧播放章跳一次）。 */
   const followRef = useRef(follow)
   followRef.current = follow
+  /** 听书跟段的所有权：本书在听 ∧ 舞台就在播放章 ∧ 读者没让位。跟段 effect、揭示贴底闸与
+   *  「回到底部」抑制共用这一条判据——听书推着视口走时，正文增长不再把视口拽回尾部。 */
+  const listenFollowOwns = listen.showing && listen.chapterIndex === currentChapter && !follow.yielded
   /** 窄口上的两个动词：身份稳定（阅读器 memo 出来的就是控制器方法），回调用它们而不是 `follow.xxx`。 */
   const { takeOver: takeOverFollow, resume: resumeFollow } = follow
   /** 摸鱼台的听书跟章现场：上一拍位置。 */
@@ -356,6 +359,7 @@ export function useMoyuStageBindings(props: MoyuStageProps) {
     listenSettingsBtnRef,
     lastMoyuListenRef,
     followRef,
+    listenFollowOwns,
     pendingScrollTurnRef,
     session,
     uiRef,

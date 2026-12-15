@@ -12,6 +12,7 @@ import { useMoyuSubmit } from './use-moyu-submit.js'
 import { useMoyuDockMetrics } from './use-moyu-dock-metrics.js'
 import { useMoyuReadingSample } from './use-moyu-reading-sample.js'
 import { useMoyuChapterNav } from './use-moyu-chapter-nav.js'
+import { useMoyuListenFollow } from './use-moyu-listen-follow.js'
 import { useQuickEntries } from './moyu-quick-entries.js'
 import { useMoyuVisited } from './use-moyu-visited.js'
 import { useMoyuComposerActions } from './use-moyu-composer-actions.js'
@@ -292,12 +293,13 @@ function useStageModel(props: MoyuStageProps) {
   useEffect(() => {
     const node = bindings.conversationRef.current
     if (node === null) return
-    if (followTailRef.current) {
+    // 听书跟段期间视口归播放推进：贴底会把正在念的段顶出去，也与跟段 effect 每 tick 互相拉扯。
+    if (followTailRef.current && !bindings.listenFollowOwns) {
       node.scrollTop = node.scrollHeight
       setShowToBottom(false)
       return
     }
-    setShowToBottom(!isPinnedToTail(node))
+    setShowToBottom(bindings.listenFollowOwns ? false : !isPinnedToTail(node))
   }, [
     bindings.revealed,
     bindings.turns,
@@ -305,6 +307,7 @@ function useStageModel(props: MoyuStageProps) {
     bindings.activeTab,
     bindings.conversationRef,
     setShowToBottom,
+    bindings.listenFollowOwns,
   ])
 
   /** 切章时树自动滚到当前行。 */
@@ -330,9 +333,19 @@ function useStageModel(props: MoyuStageProps) {
     setStripScrollSides: bindings.setStripScrollSides,
     sampleReadingPosition,
     resumeFollow: bindings.resumeFollow,
+    listenFollowOwns: bindings.listenFollowOwns,
     listen: bindings.listen,
     currentChapter: bindings.currentChapter,
     jump,
+  })
+
+  /** 听书跟段：播放推进把视口带到正在念的段；读者滚走即让位，「定位到正在念的段」接回。 */
+  useMoyuListenFollow({
+    conversationRef: bindings.conversationRef,
+    listen: bindings.listen,
+    revealed: bindings.revealed,
+    owns: bindings.listenFollowOwns,
+    takeOver: takeOverFollow,
   })
 
   useEffect(() => {

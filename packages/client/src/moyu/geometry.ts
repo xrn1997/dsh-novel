@@ -138,3 +138,57 @@ export function moyuReadingPositionAt(
   if (at === -1) return null
   return { chapterIndex, paragraphIndex: marked[at]?.pid ?? 0 }
 }
+
+/* ── 听书跟段（把正在念的段带进可视带）────────────────────────────────── */
+
+/** 跟段的视口安全带：正在念的段上下各留这么多像素才算「已看见」，落在带内就不动视口。 */
+export const MOYU_FOLLOW_MARGIN = 32
+
+/**
+ * 听书跟段的落位算式：正在念的段已完整落在安全带内 → null（不动，避免每段都抖一下）；
+ * 否则把它居中——与手动「定位到正在念的段」同一落点，读者按不按那颗钮都看到同一处。
+ * 段比可视带还高时对齐段首：居中会把段首推出视口，反而找不到从哪句念起。
+ *
+ * `bottomInset` = 吸底输入座吃掉的高度：安全带与居中中心都按**剩下的可见带**算，否则贴着
+ * 输入座上沿的段会被判成「已看见」，或者居中后正好落在卡后面。
+ *
+ * 纯算式：几何由调用方从 DOM 量（滚动区与段块），本函数不读 DOM，也不认识 React。
+ */
+export function moyuFollowScrollTopOf(input: {
+  scrollTop: number
+  clientHeight: number
+  scrollHeight: number
+  /** 段顶相对滚动区视口顶的偏移 */
+  top: number
+  /** 段高 */
+  height: number
+  /** 视口底部被吸底输入座吃掉的高度（`moyuComposerInsetOf` 的读数） */
+  bottomInset?: number
+}): number | null {
+  const { scrollTop, clientHeight, scrollHeight, top, height } = input
+  const margin = MOYU_FOLLOW_MARGIN
+  const band = clientHeight - Math.max(0, Math.min(clientHeight, input.bottomInset ?? 0))
+  // 输入座把可见带吃到一个段都放不下：跟也无处可落，留给手动定位。
+  if (band <= margin * 2) return null
+  if (top >= margin && top + height <= band - margin) return null
+  const desired = height > band - margin * 2 ? margin : (band - height) / 2
+  const max = Math.max(0, scrollHeight - clientHeight)
+  return Math.min(max, Math.max(0, Math.round(scrollTop + top - desired)))
+}
+
+/**
+ * 吸底输入座吃掉的可视高度：舞台的输入卡是 `position: sticky; bottom: 0` 挂在滚动区里的，
+ * 滚动区的 `clientHeight` 把它一并算进去——跟段与手动定位不扣掉这一段，目标段落就落在卡后面。
+ * 滚动区里没有输入座（轨迹分栏把座放在滚动区外）→ 0。
+ *
+ * 读数按「滚动区视口底 − 座上沿」量，不读座的 `offsetHeight`：座上有渐变与状态坞，量上沿
+ * 才不会漏掉半透明那一段。
+ */
+export function moyuComposerInsetOf(scroller: HTMLElement): number {
+  const seat = scroller.querySelector<HTMLElement>('.novel-moyu-composer-seat')
+  if (seat === null) return 0
+  const box = scroller.getBoundingClientRect()
+  const seatTop = seat.getBoundingClientRect().top - box.top
+  const covered = scroller.clientHeight - Math.max(0, seatTop)
+  return Math.max(0, Math.min(scroller.clientHeight, Math.round(covered)))
+}

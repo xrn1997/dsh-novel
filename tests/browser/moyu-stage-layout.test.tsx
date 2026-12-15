@@ -8,6 +8,7 @@ import type { ReaderSessionState } from '../../packages/client/src/reader/reader
 import { NovelStyles } from '../../packages/client/src/styles.js'
 import { resetTtsPlayerForTests, ttsPlayer } from '../../packages/client/src/tts/player.js'
 import { MoyuStage, measureMoyuStageRect } from '../../packages/client/src/moyu/views/MoyuStage.js'
+import { moyuFollowScrollTopOf } from '../../packages/client/src/moyu/geometry.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { attachMoyuHost, refreshMoyuWorkspaces, resetMoyuHostForTests } from '../../packages/client/src/moyu/host.js'
 import { makeFakeMoyuHost } from '../client/moyu/fake-moyu-host.js'
@@ -44,7 +45,16 @@ const sceneState: ReaderSceneState = {
   escOwner: 'none',
 }
 
-function markup(width = 1280, height = 900, left = 200, top = 40, dockOpen = true, listening = false): string {
+function markup(
+  width = 1280,
+  height = 900,
+  left = 200,
+  top = 40,
+  dockOpen = true,
+  listening = false,
+  text?: string,
+  listenParagraph = 1,
+): string {
   const session = { requestJump: () => {} }
   const scene = { toggle: () => {}, exitToShelf: () => {} }
   // 听书控制器的进料：真播放层的 store 先落到「正在听」状态，使第四格渲染出在听态读数。
@@ -75,12 +85,20 @@ function markup(width = 1280, height = 900, left = 200, top = 40, dockOpen = tru
           sourceId="s1"
           bookKey="k1"
           title="几何样本书"
-          state={state}
+          state={
+            text === undefined ? state : { ...state, chapters: [{ kind: 'text', text }, ...state.chapters.slice(1)] }
+          }
           prefs={{ ...DEFAULT_PREFS, readingMode: 'moyu', moyuReveal: 'instant' }}
           follow={{ yielded: false, takeOver: () => {}, resume: () => {} }}
           scene={scene}
           sceneState={sceneState}
-          listen={{ showing: listening, active: listening, busy: false, chapterIndex: 0, paragraphIndex: 1 }}
+          listen={{
+            showing: listening,
+            active: listening,
+            busy: false,
+            chapterIndex: 0,
+            paragraphIndex: listenParagraph,
+          }}
           importNotesCount={0}
           onOpenExport={() => {}}
           onListen={() => {}}
@@ -667,5 +685,68 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
     expect(read.cast.surface.top, '菜单面仍在视口内').toBeGreaterThanOrEqual(0)
     expect(read.cast.surface.bottom, '菜单面收在视口底缘以上').toBeLessThanOrEqual(read.cast.viewportHeight + 0.5)
     expect(read.cast.panel.bottom, '面板收在菜单面内（不被裁切）').toBeLessThanOrEqual(read.cast.surface.bottom + 0.5)
+  })
+
+  it('听书跟段扣掉吸底输入座：座盖住滚动区底部，落点让正在念的段整段落在座上方', async () => {
+    const longText = Array.from(
+      { length: 80 },
+      (_, i) => `这是第${i + 1}段正文，用来把会话流撑出滚动条，好把正在念的段摆到输入座后面。`,
+    ).join('\n')
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+    const page = await context.newPage()
+    await page.setContent(
+      `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">${markup(1280, 900, 200, 40, true, true, longText, 78)}</body></html>`,
+    )
+    // 把正在念的段滚到「贴着输入座上沿」的位置：实机上这一段会被卡挡住，但滚动区的 clientHeight 仍算得下。
+    await page.evaluate(() => {
+      const scroll = document.querySelector('.novel-moyu-scroll')
+      const live = document.querySelector('.novel-moyu-p.is-tts-live')
+      if (scroll === null || live === null) throw new Error('missing scroller or live paragraph')
+      const delta = live.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+      scroll.scrollTop += delta - (scroll.clientHeight - 60)
+    })
+    const geom = await page.evaluate<{
+      scroll: { top: number; bottom: number; height: number }
+      seat: { top: number; bottom: number; height: number }
+      live: { top: number; bottom: number; height: number }
+      scrollTop: number
+      scrollHeight: number
+      clientHeight: number
+    }>(`(() => {
+      const scroll = document.querySelector('.novel-moyu-scroll')
+      const live = document.querySelector('.novel-moyu-p.is-tts-live')
+      const seat = document.querySelector('.novel-moyu-composer-seat')
+      if (scroll === null || live === null || seat === null) throw new Error('missing moyu geometry')
+      const rect = (el) => {
+        const r = el.getBoundingClientRect()
+        return { top: r.top, bottom: r.bottom, height: r.height }
+      }
+      return {
+        scroll: rect(scroll),
+        seat: rect(seat),
+        live: rect(live),
+        scrollTop: scroll.scrollTop,
+        scrollHeight: scroll.scrollHeight,
+        clientHeight: scroll.clientHeight,
+      }
+    })()`)
+    await context.close()
+
+    expect(geom.seat.top, '输入座确实盖住了滚动区底部').toBeLessThan(geom.scroll.bottom)
+    expect(geom.live.bottom, '摆的位置就是「段在座后面」').toBeGreaterThan(geom.seat.top)
+    const bottomInset = Math.round(geom.clientHeight - (geom.seat.top - geom.scroll.top))
+    expect(bottomInset, '扣掉的正是座盖住的那一段').toBeGreaterThan(0)
+    const at = {
+      scrollTop: geom.scrollTop,
+      clientHeight: geom.clientHeight,
+      scrollHeight: geom.scrollHeight,
+      top: geom.live.top - geom.scroll.top,
+      height: geom.live.height,
+    }
+    // 不算输入座 → 以为段已看见（这就是实机跳偏的根因）；算进去 → 必须重排。
+    expect(moyuFollowScrollTopOf(at)).toBeNull()
+    const target = moyuFollowScrollTopOf({ ...at, bottomInset })
+    if (target === null) throw new Error('missing follow target')
+    expect(target, '把段从座后面拉回可见带中心').toBeGreaterThan(geom.scrollTop)
   })
 })

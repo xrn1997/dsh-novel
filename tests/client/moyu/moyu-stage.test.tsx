@@ -41,6 +41,7 @@ import { moyuMenuPlacementOf, moyuPointMenuPlacementOf } from '../../../packages
 import type { MoyuStageProps } from '../../../packages/client/src/moyu/views/MoyuStage.js'
 import type { ChapterContent } from '@dsh-novel/shared/wire.js'
 import { must, pick } from '../../support/fixture.js'
+import { rect } from '../scroll-stub.js'
 
 const chapters: ChapterContent[] = [
   { kind: 'text', text: '第一段正文。\n第二段正文，这里是一句足够长的叙事描写内容。' },
@@ -863,6 +864,63 @@ describe('MoyuStage', () => {
     openListenDock(view)
     fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' }))
     expect(view.requestJump).toHaveBeenLastCalledWith(3)
+  })
+
+  it('听书跟段：段推进把正在念的段居中；读者滚走即让位，再推进不拉回；定位接回', () => {
+    /** 滚动位与段位置联动：段落 rect 随 scrollTop 上移，落位后的第二次判定才是真读数。 */
+    let scrollTop = 0
+    const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ): DOMRect {
+      if (this.classList.contains('novel-moyu-scroll')) return rect(0, 600)
+      // 吸底输入座占掉视口底部 120px：跟段与定位都得扣掉这一段（实机口径）。
+      if (this.classList.contains('novel-moyu-composer-seat')) return rect(480, 120)
+      const pid = this.getAttribute('data-pidx')
+      // 四段各差 800px：第 1 段在可视带内，第 3 / 4 段在带外。
+      if (pid !== null) return rect(100 + Number(pid) * 800 - scrollTop, 40)
+      return rect(0, 0)
+    })
+    try {
+      const view = setup({
+        prefs: { moyuReveal: 'instant' },
+        readerState: { chapters: [{ kind: 'text', text: '第一段正文。\n第二段正文。\n第三段正文。\n第四段正文。' }] },
+        listenScope: { showing: true, active: true, chapterIndex: 0, paragraphIndex: 0 },
+      })
+      const scroller = view.container.querySelector('.novel-moyu-scroll') as HTMLElement
+      Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 3000 })
+      Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 600 })
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTop,
+        set: (value: number) => {
+          scrollTop = value
+        },
+      })
+
+      // 首拍念第 1 段：段在安全带内，视口不动
+      expect(view.container.querySelector('.novel-moyu-p.is-tts-live')?.textContent).toContain('第一段')
+      expect(scroller.scrollTop).toBe(0)
+
+      // 推进到第 3 段（带外）：居中落位（0 + 1700 − (600 − 120 − 40) / 2）
+      view.rerender(<MoyuStage {...view.props} listen={{ ...view.props.listen, paragraphIndex: 2 }} />)
+      expect(view.container.querySelector('.novel-moyu-p.is-tts-live')?.textContent).toContain('第三段')
+      expect(scroller.scrollTop).toBe(1480)
+
+      // 读者滚走 = 让位：段再推进也不把视口拉回（换成第 4 段，effect 一定会重跑才算数）
+      scroller.scrollTop = 0
+      fireEvent.wheel(scroller, { deltaY: -120 })
+      view.rerender(<MoyuStage {...view.props} listen={{ ...view.props.listen, paragraphIndex: 3 }} />)
+      expect(scroller.scrollTop).toBe(0)
+
+      // 定位 = 接回：手动落到正在念的段，之后的推进重新跟
+      openListenDock(view)
+      fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' }))
+      expect(scroller.scrollTop, '定位把正在念的段居中到输入卡上方').toBe(2280)
+      view.rerender(<MoyuStage {...view.props} listen={{ ...view.props.listen, paragraphIndex: 3 }} />)
+      expect(scroller.scrollTop).toBe(2280)
+    } finally {
+      rectSpy.mockRestore()
+    }
   })
 
   it('听书控制器收进状态坞：坞面只留段读数，弹层无多余进度条且支持原地设置', () => {

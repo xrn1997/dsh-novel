@@ -24,6 +24,7 @@ import { makeReaderDeps } from '../fake-deps.js'
 import type { DepsOverrides, FakeReaderDeps } from '../fake-deps.js'
 import { attachMoyuHost, refreshMoyuWorkspaces, resetMoyuHostForTests } from '../../../packages/client/src/moyu/host.js'
 import { makeFakeMoyuHost } from '../moyu/fake-moyu-host.js'
+import { resetTtsPlayerForTests, ttsPlayer } from '../../../packages/client/src/tts/player.js'
 import { readerRouteGetMock } from './reader-fakes.js'
 import { rect } from '../scroll-stub.js'
 import { installWiringLifecycle, sentCalls } from '../wiring-harness.js'
@@ -211,6 +212,47 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
       await waitFor(() => expect(container.querySelector('.novel-moyu-stage')).not.toBeNull())
       await waitFor(() => expect(fetched).toContain(1))
     } finally {
+      setPref({ readingMode: 'scroll', pageAnimation: 'flip' })
+    }
+  })
+
+  it('摸鱼模式：播放层推进到下一章，舞台跟到正在念的那一章', async () => {
+    const chapters: ChapterEntry[] = [
+      { name: '第一章', url: 'u1' },
+      { name: '第二章', url: 'u2' },
+    ]
+    const deps = readerDeps({
+      apiGet: readerRouteGetMock({
+        chapters: () => chapters,
+        chapter: (i) => ({ kind: 'text', text: `第${i + 1}章正文` }),
+        shelf: () => [],
+      }),
+    })
+    setPref({ readingMode: 'moyu', moyuReveal: 'instant' })
+    try {
+      const { container } = render(reader(deps))
+      await waitFor(() => expect(container.querySelector('.novel-moyu-stage')).not.toBeNull())
+      await waitFor(() => expect(container.textContent).toContain('第1章正文'))
+      // 播放层单例是本文件的真实链路：范围投影 → 舞台跟章 effect → 会话 requestJump。
+      act(() => {
+        ttsPlayer.set({
+          active: true,
+          bookKey: 'k1',
+          sourceId: 's1',
+          chapterIndex: 0,
+          paragraphIndex: 0,
+          paragraphCount: 3,
+          playing: true,
+          rate: 1,
+          paragraphText: '第1章正文',
+        })
+      })
+      act(() => {
+        ttsPlayer.set({ chapterIndex: 1, paragraphIndex: 0, paragraphText: '第2章正文' })
+      })
+      await waitFor(() => expect(container.textContent).toContain('第2章正文'), { timeout: 3000 })
+    } finally {
+      resetTtsPlayerForTests()
       setPref({ readingMode: 'scroll', pageAnimation: 'flip' })
     }
   })

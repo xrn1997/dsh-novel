@@ -215,3 +215,4 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0185`](./0185-credentials-split-and-stay-local.md) | 生效中 | 登录态为什么拆出业务清单落 `secrets.json`、为什么不接宿主 `credentials` 与 `storageDomain`（决定 3/4 由 0186 收窄） |
 | [`0186`](./0186-credential-single-owner.md) | 生效中 | 登录态为什么只有一个持久之家、写入确认与迁移/删除排序（收窄 0185 决定 3/4） |
 | [`0187`](./0187-edit-exclusive-credential-rollback.md) | 生效中 | 注册表编辑为什么串行、凭据写失败为什么可回滚（改写 0181 的写失败边界） |
+| [`0188`](./0188-moyu-listen-follow-paragraph.md) | 生效中 | 摸鱼台听书为什么也跟段：段级推进为什么居中带视口、可见带为什么扣掉吸底输入座、已看见的段为什么不重排、读者滚走为什么即让位（承接 0115 的摸鱼 actuation 与 0128 的让位状态机） |

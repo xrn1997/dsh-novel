@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 import type { RefObject } from 'react'
 import { isPinnedToTail } from '../stream.js'
+import { moyuComposerInsetOf, moyuFollowScrollTopOf } from '../geometry.js'
 import type { ListenScope } from '../../tts/listen-scope.js'
 
 export interface MoyuScroll {
@@ -20,6 +21,8 @@ export function useMoyuScroll(input: {
   setStripScrollSides: (value: string) => void
   sampleReadingPosition: () => void
   resumeFollow: () => void
+  /** 听书跟段中：视口归播放推进，不浮「回到底部」（读者让位后才浮）。 */
+  listenFollowOwns: boolean
   listen: ListenScope
   currentChapter: number
   jump: (index: number, allowCurrent?: boolean, userIntent?: boolean) => boolean
@@ -33,6 +36,7 @@ export function useMoyuScroll(input: {
     setStripScrollSides,
     sampleReadingPosition,
     resumeFollow,
+    listenFollowOwns,
     listen,
     currentChapter,
     jump,
@@ -43,7 +47,7 @@ export function useMoyuScroll(input: {
     if (node === null) return
     const pinned = isPinnedToTail(node)
     followTailRef.current = pinned
-    setShowToBottom(!pinned)
+    setShowToBottom(listenFollowOwns ? false : !pinned)
     sampleReadingPosition()
   }
 
@@ -63,10 +67,21 @@ export function useMoyuScroll(input: {
       jump(listen.chapterIndex, true, false)
       return
     }
-    const node = conversationRef.current?.querySelector<HTMLElement>('.novel-moyu-p.is-tts-live')
-    if (node === null || node === undefined) return
-    if (typeof node.scrollIntoView === 'function') node.scrollIntoView({ block: 'center' })
-    else node.parentElement?.scrollIntoView({ block: 'center' })
+    const scroller = conversationRef.current
+    const live = scroller?.querySelector<HTMLElement>('.novel-moyu-p.is-tts-live') ?? null
+    if (scroller === null || live === null) return
+    // 落点与自动跟段同一个算式：扣掉吸底输入座，页内居中——`scrollIntoView` 不认 sticky
+    // 遮挡，实机上会把正在念的段居中到输入卡后面。
+    const rect = live.getBoundingClientRect()
+    const next = moyuFollowScrollTopOf({
+      scrollTop: scroller.scrollTop,
+      clientHeight: scroller.clientHeight,
+      scrollHeight: scroller.scrollHeight,
+      top: rect.top - scroller.getBoundingClientRect().top,
+      height: rect.height,
+      bottomInset: moyuComposerInsetOf(scroller),
+    })
+    if (next !== null) scroller.scrollTop = next
   }
 
   const updateStripScroll = useCallback((): void => {
