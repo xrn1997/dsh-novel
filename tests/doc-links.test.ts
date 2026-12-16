@@ -23,6 +23,7 @@ const SKIP_DIRS = new Set([
   '.pnpm-store',
   '.superpowers',
   '.task-scratch',
+  '.tmp',
   '.worktrees',
   'coverage',
   'lib',

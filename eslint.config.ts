@@ -381,6 +381,7 @@ export default tseslint.config(
       '.qoder/**',
       '.task-scratch/**',
       '.superpowers/**',
+      '.tmp/**',
       '.worktrees/**',
       'docs/**',
     ],
