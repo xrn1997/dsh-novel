@@ -231,7 +231,13 @@ function markup(listening = true, view = PAGE_VIEW, centered = false): string {
               <TtsSettingsRows sources={[{ id: 'builtin:baidu', kind: 'builtin' }]} surface="bar" />
             </TtsSettingsPanel>
           </div>
-          <TtsBar darkController={false} apiGet={async () => [] as never} pushError={() => {}} onLocate={() => {}} />
+          <TtsBar
+            darkController={false}
+            apiGet={async () => [] as never}
+            pushError={() => {}}
+            onLocate={() => {}}
+            onStartFromReading={() => {}}
+          />
           <ChapterBody
             content={{ kind: 'text', text: '第一段正文。\n第二段正文，正在被念的那一段。\n第三段正文。\n第四段正文。' }}
             bookKey="k1"

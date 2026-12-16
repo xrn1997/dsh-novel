@@ -222,6 +222,10 @@ export function useReaderTtsBridge(sourceId: string, bookKey: string, title: str
     },
     [startListeningAt],
   )
+  /** 听书条上的「从阅读位置起播」：接回跟读的决定归主动起播（探针只读位置，`ADR-0119`）。 */
+  const onStartFromReading = useCallback((): void => {
+    startListeningAt()
+  }, [startListeningAt])
   /** 选区起播的落点：document 监听只有阅读器一份（3 条，不随已载章数长），按段号 + 章身份归属。 */
   const listenFrom = useListenFromSelection(bodyRef)
   listenFromClearRef.current = listenFrom.clear
@@ -321,6 +325,7 @@ export function useReaderTtsBridge(sourceId: string, bookKey: string, title: str
     currentChapter,
     returnDepth,
     onListenFrom,
+    onStartFromReading,
     listenFrom,
     onListenPill,
     onMoyuListen,

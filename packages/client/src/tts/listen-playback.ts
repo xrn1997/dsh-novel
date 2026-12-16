@@ -53,13 +53,18 @@ export class ListenPlayback {
   private async refreshDirectorTail(run: PlayerRun): Promise<void> {
     const before = run.plan
     const beforeFragments = run.fragments
+    const planSeq = run.planSeq
     const st = this.host.state.get()
     if (before === null || beforeFragments === null || before.directorPending !== true) return
     if (this.host.current() !== run || !st.active) return
     const plan = await this.host.loadChapterPlan(run.sourceId, run.bookKey, st.chapterIndex, st.engineId, st.voice)
     const now = this.host.state.get()
     if (this.host.current() !== run || !now.active) return
-    if (now.chapterIndex !== st.chapterIndex || now.engineId !== st.engineId) return
+    if (now.chapterIndex !== st.chapterIndex || now.engineId !== st.engineId || now.voice !== st.voice) return
+    // 等待期间换章或新的计划请求已抬代际：旧计划的尾部不再补进现场。
+    if (run.planSeq !== planSeq) return
+    // 等待期间整张片单已被换章 / 刷新替换时，不把旧计划的尾部补进新片单。
+    if (run.plan !== before) return
     if (plan === null || plan.planKey !== before.planKey) return
     if (plan.planVersion <= before.planVersion) return
     if (plan.fragments.length !== beforeFragments.length) return

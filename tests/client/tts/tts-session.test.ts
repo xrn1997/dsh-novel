@@ -259,6 +259,8 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     holdSynth: (text: string) => () => void
     /** 挂起某章的正文拉取，返回放行函数（模拟章正文在途的窗口）。 */
     holdFetch: (index: number) => () => void
+    /** 只挂起下一次正文拉取（不按章号），返回放行函数（模拟同一章的两次起播竞争）。 */
+    holdNextFetch: () => () => void
     /** 让某章的正文拉取直接失败（模拟换起播点时的网络抖动）。 */
     failFetch: (index: number) => void
     /** 挂起下一次「等平台语音表」，返回放行函数（模拟直出源起播在途的窗口）。 */
@@ -286,6 +288,7 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     const failOnce = new Set<string>()
     const holds = new Map<string, Promise<void>>()
     const fetchHolds = new Map<number, Promise<void>>()
+    const fetchGates: Promise<void>[] = []
     const fetchFailures = new Set<number>()
     let voiceHold: Promise<boolean> | null = null
     let readerPresent = false
@@ -324,6 +327,8 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     const platform: ListenPlatform = {
       fetchChapters: async () => fixture.names.map((name, i) => ({ name, url: `u${i}` })),
       fetchUnits: async (_sourceId, _bookKey, index) => {
+        const next = fetchGates.shift()
+        if (next !== undefined) await next
         const hold = fetchHolds.get(index)
         if (hold !== undefined) await hold
         if (fetchFailures.has(index)) throw new Error(`fetch 说第 ${index} 章不成`)
@@ -400,6 +405,17 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
         }
         fetchHolds.set(
           index,
+          new Promise<void>((resolve) => {
+            release = resolve
+          }),
+        )
+        return release
+      },
+      holdNextFetch: () => {
+        let release = (): void => {
+          throw new Error('正文闸未就绪')
+        }
+        fetchGates.push(
           new Promise<void>((resolve) => {
             release = resolve
           }),
@@ -1035,6 +1051,84 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     } finally {
       setReadingProbe(null)
     }
+  })
+
+  it('同书两次「从阅读位置起播」：被作废的旧起播不覆盖后发起播的位置与定时', async () => {
+    const h = makeHarness()
+    await start(h)
+    const releaseFirst = h.holdNextFetch()
+    const first = h.session.startFromReadingPosition({
+      sourceId: 's1',
+      bookKey: 'b1',
+      title: '书一',
+      target: { chapterIndex: 0, paragraphIndex: 1 },
+      timerChoice: 15,
+    })
+    await microtasks()
+
+    await h.session.startFromReadingPosition({
+      sourceId: 's1',
+      bookKey: 'b1',
+      title: '书一',
+      target: { chapterIndex: 0, paragraphIndex: 2 },
+      timerChoice: 30,
+    })
+    await microtasks()
+    const expectedEnd = h.clock.now + 30 * 60_000
+    expect(h.session.state.get()).toMatchObject({
+      chapterIndex: 0,
+      paragraphIndex: 2,
+      timerChoice: 30,
+      timerEndAt: expectedEnd,
+    })
+
+    releaseFirst()
+    await first
+    await microtasks()
+    expect(h.session.state.get(), '旧起播迟到不得改第二段的定时').toMatchObject({
+      chapterIndex: 0,
+      paragraphIndex: 2,
+      timerChoice: 30,
+      timerEndAt: expectedEnd,
+    })
+  })
+
+  it('同书并发起播在首次接管后：已有定时仍随新会话保留', async () => {
+    const h = makeHarness()
+    await start(h)
+    const armedAt = h.clock.now
+    h.session.setListenTimer(15)
+    const releaseFirstSynth = h.holdSynth('第二段。')
+    const first = h.session.startFromReadingPosition({
+      sourceId: 's1',
+      bookKey: 'b1',
+      title: '书一',
+      target: { chapterIndex: 0, paragraphIndex: 1 },
+    })
+    await microtasks()
+    expect(h.session.state.get().paragraphIndex, '第一次起播已接管现场').toBe(1)
+
+    const second = h.session.startFromReadingPosition({
+      sourceId: 's1',
+      bookKey: 'b1',
+      title: '书一',
+      target: { chapterIndex: 0, paragraphIndex: 2 },
+    })
+    await microtasks()
+    expect(h.session.state.get(), '第二次起播仍读到原定时的到点时刻').toMatchObject({
+      paragraphIndex: 2,
+      timerChoice: 15,
+      timerEndAt: armedAt + 15 * 60_000,
+    })
+
+    releaseFirstSynth()
+    await Promise.all([first, second])
+    await microtasks()
+    expect(h.session.state.get(), '旧起播收尾不改第二次会话的定时').toMatchObject({
+      paragraphIndex: 2,
+      timerChoice: 15,
+      timerEndAt: armedAt + 15 * 60_000,
+    })
   })
 
   it('插件收口无条件放介质：放音、暂停、用户已停三种状态各恰好放一次', async () => {

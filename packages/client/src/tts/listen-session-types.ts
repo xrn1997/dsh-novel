@@ -249,6 +249,8 @@ export interface StartListeningInput {
    * `'position'`（缺省）= 用传入位置——阅读器 pill 跟随眼前位置，旧存档不把进度拽回去。
    */
   resume?: 'archive' | 'position'
+  /** 同书换起播点时接管原定时（缺省 = 新会话不带定时）。 */
+  timer?: { choice: number | 'chapter'; endAt: number | null }
   engineId?: string
   voice?: string | null
   rate?: number
@@ -387,6 +389,8 @@ export interface PlayerRun {
   nextChapter: NextChapterPrefetch | null
   /** 章节载入代际：迟到的正文只服务它出发时的那一趟 */
   loadSeq: number
+  /** 章计划请求代际：每次计划请求出发与换章开始时抬它，只有最后一发的回包可被采纳（迟到 / 被取代的结果整块丢弃）。 */
+  planSeq: number
   /** 播放代际：pause/参数变更/跳段都会抬它，迟到的合成结果据此丢弃 */
   playSeq: number
   timer: TimerState | null
@@ -397,6 +401,22 @@ export interface PlayerRun {
   segAbort: AbortController
   /** 字节型：当前段合成请求的 playSeq 身份（无在途 = null）；只认 `loading` 会把章正文加载误当成合成在途。 */
   synthToken: number | null
+}
+
+/** 一次章计划请求的出身票：回包必须与它（会话 / 章 / 引擎 / 旁白 / 代际）对得上才允许写片单与读数。 */
+export interface PlanRequest {
+  run: PlayerRun
+  chapterIndex: number
+  engineId: string
+  voice: string | null
+  token: number
+}
+
+/** 旁白保存票据：每次设置面发起 PUT /tts/cast 前领一张；结算只认票据，不认哪张设置卡还挂着。 */
+export interface VoiceSaveTicket {
+  bookKey: string
+  engineId: string
+  id: number
 }
 
 /** 「回阅读器」的交接现场（一次性、按书键）：取走即空，两键不匹配既不消费也不应用。 */

@@ -70,7 +70,6 @@ export function ReaderView({
     sentinelRef,
     chapterRefs,
     relocationRef,
-    followControllerRef,
     ttsBarRef,
     ttsSettingsOpen,
     setTtsSettingsOpen,
@@ -96,6 +95,7 @@ export function ReaderView({
     currentChapter,
     returnDepth,
     onListenFrom,
+    onStartFromReading,
     listenFrom,
     onListenPill,
     onMoyuListen,
@@ -287,14 +287,12 @@ export function ReaderView({
   }, [follow, session, sourceId, bookKey, chapterRefs, relocationRef])
 
   /** DOM 侧接线：滚动模式下由 binding 接管监听、探针与帧拍点；翻页模式下由 BookStage 接管进度与
-   *  当前页段号探针（被「听书 / 从阅读位置起播」消费时同时恢复自动跟翻）。 */
+   *  当前页段号探针。探针只回答位置；接回跟读归主动起播 / 定位（`ADR-0119`）。 */
   useEffect(() => {
     if (!isScrollView) {
       wasPagedRef.current = true
       if (isPaged) {
         setReadingProbe(() => {
-          followControllerRef.current?.resume()
-          setPagedLocateTick((n) => n + 1)
           return {
             chapterIndex: session.currentPosition.chapterIndex,
             paragraphIndex: pagedProbeParagraphRef.current?.() ?? 0,
@@ -336,18 +334,7 @@ export function ReaderView({
     return () => {
       binding.unmount()
     }
-  }, [
-    binding,
-    session,
-    isScrollView,
-    isPaged,
-    isMoyu,
-    wasPagedRef,
-    followControllerRef,
-    setPagedLocateTick,
-    pagedProbeParagraphRef,
-    moyuProbePositionRef,
-  ])
+  }, [binding, session, isScrollView, isPaged, isMoyu, wasPagedRef, pagedProbeParagraphRef, moyuProbePositionRef])
 
   /** 翻页与摸鱼模式预取相邻章（N±1）：本章正文到位后静默拉取前后各一章，前后翻章都无等待。 */
   const currentChapterContent = chapters[currentChapter] ?? null
@@ -782,6 +769,7 @@ export function ReaderView({
           apiGet={deps.apiGet}
           pushError={deps.pushError}
           onLocate={locateListen}
+          onStartFromReading={onStartFromReading}
           rootRef={ttsBarRef}
           onPanelOpenChange={setTtsSettingsOpen}
         />

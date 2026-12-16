@@ -27,6 +27,7 @@ import type {
   StartFromReadingPositionInput,
   StartListeningInput,
   TtsDefaults,
+  VoiceSaveTicket,
 } from './listen-session.js'
 import { createTtsDefaults } from './tts-defaults.js'
 import type { TtsDefaultsFace, TtsDefaultsSource } from './tts-defaults.js'
@@ -50,6 +51,7 @@ export type {
   StartFromReadingPositionInput,
   ListenStartOptions,
   TtsDefaults,
+  VoiceSaveTicket,
 } from './listen-session.js'
 
 // ── 平台音色表（直出型的展示面）──────────────────────────────────────────────
@@ -352,6 +354,19 @@ export function setListenVolume(volume: number): void {
 
 export function setListenVoice(voice: string | null, opts?: { deferPlanRefresh?: boolean }): boolean {
   return session.setListenVoice(voice, opts)
+}
+
+/** 旁白保存跨设置面的票据与结算（设置卡卸载后旧回包仍按票据收编，不推翻更新已确认值）。 */
+export function beginListenVoiceSave(bookKey: string, engineId: string): VoiceSaveTicket {
+  return session.beginVoiceSave(bookKey, engineId)
+}
+
+export function confirmListenVoiceSave(ticket: VoiceSaveTicket, voice: string | null): boolean {
+  return session.confirmVoiceSave(ticket, voice)
+}
+
+export function rollbackListenVoiceSave(ticket: VoiceSaveTicket): string | null | undefined {
+  return session.rollbackVoiceSave(ticket)
 }
 
 export function setListenEngine(engineId: string): Promise<void> {

@@ -98,7 +98,13 @@ function markup(withTts = false, width = 1200, height = 800): string {
           />
         </div>
         {withTts && (
-          <TtsBar darkController={false} apiGet={async () => [] as never} pushError={() => {}} onLocate={() => {}} />
+          <TtsBar
+            darkController={false}
+            apiGet={async () => [] as never}
+            pushError={() => {}}
+            onLocate={() => {}}
+            onStartFromReading={() => {}}
+          />
         )}
       </div>
     </div>,

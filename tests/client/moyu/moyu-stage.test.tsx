@@ -923,6 +923,112 @@ describe('MoyuStage', () => {
     }
   })
 
+  it('输入卡操作不让位：无操作 / 方向下键 / 滚轮 / 轻触后下一段仍跟随到输入座上方', async () => {
+    const cases: Array<{ name: string; act: (box: HTMLElement) => void }> = [
+      { name: '无操作', act: () => undefined },
+      {
+        name: '方向下键',
+        act: (box) => {
+          box.focus()
+          fireEvent.keyDown(box, { key: 'ArrowDown' })
+        },
+      },
+      { name: '滚轮', act: (box) => fireEvent.wheel(box, { deltaY: 120 }) },
+      { name: '轻触', act: (box) => fireEvent.touchStart(box) },
+    ]
+    for (const item of cases) {
+      const host = makeFakeMoyuHost()
+      const stop = attachMoyuHost(host.port)
+      refreshMoyuWorkspaces(host.port)
+      host.workspaces.setItems([{ workspaceId: 'w-1', title: '工作区一' }])
+      bindMoyuWorkspace('w-1')
+      let scrollTop = 0
+      const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+        this: Element,
+      ): DOMRect {
+        if (this.classList.contains('novel-moyu-scroll')) return rect(0, 600)
+        if (this.classList.contains('novel-moyu-composer-seat')) return rect(480, 120)
+        const pid = this.getAttribute('data-pidx')
+        if (pid !== null) return rect(100 + Number(pid) * 800 - scrollTop, 40)
+        return rect(0, 0)
+      })
+      try {
+        const view = setup({
+          prefs: { moyuReveal: 'instant' },
+          readerState: {
+            chapters: [{ kind: 'text', text: '第一段正文。\n第二段正文。\n第三段正文。\n第四段正文。' }],
+          },
+          listenScope: { showing: true, active: true, chapterIndex: 0, paragraphIndex: 0 },
+        })
+        await waitFor(() => expect(host.connectCalls).toHaveLength(1))
+        const scroller = must(
+          view.container.querySelector<HTMLElement>('.novel-moyu-scroll'),
+          `${item.name}：对话流滚动区`,
+        )
+        Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 3000 })
+        Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 600 })
+        Object.defineProperty(scroller, 'scrollTop', {
+          configurable: true,
+          get: () => scrollTop,
+          set: (value: number) => {
+            scrollTop = value
+          },
+        })
+        const box = must(screen.getByRole<HTMLTextAreaElement>('textbox'), `${item.name}：输入框`)
+        expect(box.disabled, `${item.name}：输入框应启用`).toBe(false)
+        item.act(box)
+
+        view.rerender(<MoyuStage {...view.props} listen={{ ...view.props.listen, paragraphIndex: 1 }} />)
+        expect(scroller.scrollTop, `${item.name}：下一段仍居中到输入座上方`).toBe(680)
+      } finally {
+        rectSpy.mockRestore()
+        cleanup()
+        stop()
+        resetMoyuHostForTests()
+        resetMoyuDraftForTests()
+      }
+    }
+  })
+
+  it('正文行内链接上的滚轮与轻触仍算读者接管', () => {
+    const rich: ChapterContent = {
+      kind: 'rich',
+      documentId: 'd1',
+      nodes: [
+        {
+          kind: 'element',
+          id: 'p1',
+          tag: 'p',
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
+          children: [
+            { kind: 'text', text: '正文' },
+            {
+              kind: 'link',
+              id: 'l1',
+              target: { kind: 'chapter', index: 1, anchorId: null },
+              role: 'normal',
+              children: [{ kind: 'text', text: '链接' }],
+            },
+          ],
+        },
+      ],
+    }
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: { chapters: [rich, { kind: 'text', text: '第二章。' }] },
+      listenScope: { showing: true, active: true, chapterIndex: 0, paragraphIndex: 0 },
+    })
+    const link = must(view.container.querySelector<HTMLElement>('button.novel-moyu-link'), '正文行内链接')
+    fireEvent.wheel(link, { deltaY: 120 })
+    expect(view.props.follow.yielded, '正文行内链接上的滚轮仍让位').toBe(true)
+    view.props.follow.resume()
+    fireEvent.touchStart(link)
+    expect(view.props.follow.yielded, '正文行内链接上的轻触仍让位').toBe(true)
+  })
+
   it('听书控制器收进状态坞：坞面只留段读数，弹层无多余进度条且支持原地设置', () => {
     ttsPlayer.set({
       active: true,

@@ -31,7 +31,21 @@ import type {
   PendingRelocation,
   InFlightReceipt,
   ReceiptEntry,
+  PlanRequest,
+  VoiceSaveTicket,
 } from './listen-session-types.js'
+
+/** 旁白保存账的一条：按「架位 + 朗读源」记最近确认值、初始基准与最后一笔仍有效的修改代际。 */
+interface VoiceSaveTrack {
+  latestId: number
+  confirmedId: number
+  confirmedVoice: string | null
+  baseVoice: string | null
+}
+
+function voiceSaveKeyOf(bookKey: string, engineId: string): string {
+  return `${bookKey}\u0000${engineId}`
+}
 
 export abstract class ListenSessionCore {
   /** 上屏读数的主 store：视图经 `player.ts` 的 `ttsPlayer` 订阅。 */
@@ -52,6 +66,9 @@ export abstract class ListenSessionCore {
   /** 章正文（段域）载入在途：`paragraphIndex` / `paragraphCount` 还是上一章的读数，跳段与滑杆照它走会念错章。
    *  它是协调事实（不是渲染读数），不进 store；与 `loading` 分开：本段合成在途时跳段是安全的。 */
   protected chapterLoading = false
+  /** 旁白保存账：设置卡可以卸载重挂，账不能跟着卡走（`ADR-0072` / `ADR-0183`）。 */
+  private readonly voiceSaveTracks = new Map<string, VoiceSaveTrack>()
+  private voiceSaveSeq = 0
 
   constructor(platform: ListenPlatform) {
     this.platform = platform
@@ -98,7 +115,13 @@ export abstract class ListenSessionCore {
     engineId: string,
     voice: string | null,
   ): Promise<TtsChapterPlan | null>
-  abstract startListening(p: StartListeningInput): Promise<void>
+  /** 起播（公开入口）：被更新的起播 / 停止作废时静默返回；接管结果由 `startSessionOutcome` 交给内部调用方。 */
+  async startListening(p: StartListeningInput): Promise<void> {
+    await this.startSessionOutcome(p)
+  }
+
+  /** 起播真正执行：返回本发创建的运行现场（接管成功），被作废 / 未接管时返回 null。 */
+  protected abstract startSessionOutcome(p: StartListeningInput): Promise<PlayerRun | null>
 
   setListenRate(rate: number): void {
     const st = this.state.get()
@@ -140,6 +163,46 @@ export abstract class ListenSessionCore {
     }
     this.synthesisParamsChanged()
     return false
+  }
+
+  /** 设置面发起旁白保存：领票并记这一笔尝试（基准 = 该键最近已确认值，或会话此刻的旁白）。 */
+  beginVoiceSave(bookKey: string, engineId: string): VoiceSaveTicket {
+    const key = voiceSaveKeyOf(bookKey, engineId)
+    let track = this.voiceSaveTracks.get(key)
+    if (track === undefined) {
+      const st = this.state.get()
+      const base = st.bookKey === bookKey && st.engineId === engineId ? st.voice : null
+      track = { latestId: 0, confirmedId: 0, confirmedVoice: base, baseVoice: base }
+      this.voiceSaveTracks.set(key, track)
+    }
+    const id = ++this.voiceSaveSeq
+    track.latestId = id
+    return { bookKey, engineId, id }
+  }
+
+  /** 保存成功：推进该键最近确认的旁白；返回这一笔是否仍是该键最新修改（可按新旁白刷新计划）。 */
+  confirmVoiceSave(ticket: VoiceSaveTicket, voice: string | null): boolean {
+    const track = this.voiceSaveTracks.get(voiceSaveKeyOf(ticket.bookKey, ticket.engineId))
+    if (track === undefined) return false
+    if (ticket.id > track.confirmedId) {
+      track.confirmedId = ticket.id
+      track.confirmedVoice = voice
+    }
+    return ticket.id === track.latestId
+  }
+
+  /** 保存失败：只有该键最新一笔、且会话还停在同架位同朗读源时才给回滚值；返回 undefined = 旧失败忽略。 */
+  rollbackVoiceSave(ticket: VoiceSaveTicket): string | null | undefined {
+    const track = this.voiceSaveTracks.get(voiceSaveKeyOf(ticket.bookKey, ticket.engineId))
+    if (track === undefined || ticket.id !== track.latestId) return undefined
+    const st = this.state.get()
+    if (st.bookKey !== ticket.bookKey || st.engineId !== ticket.engineId) return undefined
+    return track.confirmedId > 0 ? track.confirmedVoice : track.baseVoice
+  }
+
+  /** 会话换书 / 停止时清掉旁白保存账：旧会话的保存回包不再有机会写进新会话。 */
+  protected clearVoiceSaves(): void {
+    this.voiceSaveTracks.clear()
   }
 
   /**
@@ -221,19 +284,19 @@ export abstract class ListenSessionCore {
     }
 
     const token = ++run.playSeq
-    const targetChapter = latest.chapterIndex
+    const planRequest = this.beginPlanRequest(run, latest.chapterIndex)
     const plan =
       run.units.length === 0
         ? null
-        : await this.loadChapterPlan(run.sourceId, run.bookKey, targetChapter, engineId, narrator ?? null)
+        : await this.loadChapterPlan(
+            run.sourceId,
+            run.bookKey,
+            planRequest.chapterIndex,
+            planRequest.engineId,
+            planRequest.voice,
+          )
+    if (!this.planStillApplies(planRequest)) return
     const nowState = this.state.get()
-    if (
-      this.current !== run ||
-      !nowState.active ||
-      nowState.engineId !== engineId ||
-      nowState.chapterIndex !== targetChapter
-    )
-      return
     const fragments = playableFragmentsOf(plan)
     run.plan = plan
     run.fragments = fragments
@@ -258,6 +321,25 @@ export abstract class ListenSessionCore {
     run.prefetched.clear()
     run.prefetchFailedAt.clear()
     this.branchOf(mode).dropPreload()
+  }
+
+  /** 发起一次章计划请求：抬代际并记下为谁而问（会话 / 章 / 引擎 / 旁白），回包据此收编。 */
+  protected beginPlanRequest(run: PlayerRun, chapterIndex: number): PlanRequest {
+    const st = this.state.get()
+    return { run, chapterIndex, engineId: st.engineId, voice: st.voice, token: ++run.planSeq }
+  }
+
+  /**
+   * 章计划回包唯一接纳判据：同一趟会话仍活跃，引擎 / 旁白没变，且没有被更新的计划请求取代。
+   * 换章载入中的请求由调用方另核 `loadSeq`（目标章尚未写进 state，故 `chapterInFlight` 跳过章比对）。
+   */
+  protected planStillApplies(request: PlanRequest, opts: { chapterInFlight?: boolean } = {}): boolean {
+    const st = this.state.get()
+    if (this.current !== request.run || !st.active) return false
+    if (st.engineId !== request.engineId || st.voice !== request.voice) return false
+    if (request.run.planSeq !== request.token) return false
+    if (opts.chapterInFlight !== true && st.chapterIndex !== request.chapterIndex) return false
+    return true
   }
 
   /** 引擎/音色/语速变了：旧回执与预载作废；正在放就按新参数重取当前段（`deferred` 走防抖，别逐档打断）。 */
@@ -404,6 +486,7 @@ export abstract class ListenSessionCore {
       bookKey: p.bookKey,
       title: p.title,
       resume: 'position',
+      ...(timerChoice === null ? {} : { timer: { choice: timerChoice, endAt: timerEndAt } }),
       ...(activeSame ? { engineId: st.engineId, voice: st.voice, rate: st.rate, volume: st.volume } : {}),
       ...(p.engineId !== undefined ? { engineId: p.engineId } : {}),
       ...(p.voice !== undefined ? { voice: p.voice } : {}),
@@ -422,12 +505,7 @@ export abstract class ListenSessionCore {
             fallbackToShelfParagraph: true,
           }),
     }
-    await this.startListening(base)
-    if (!this.stillOn(p.bookKey)) return
-    if (timerChoice !== null) {
-      if (timerChoice === 'chapter' || timerEndAt === null) this.setListenTimer(timerChoice)
-      else this.restoreTimerAt(timerChoice, timerEndAt)
-    }
+    await this.startSessionOutcome(base)
   }
 
   /** 会话重建后的定时复位（`startFromReadingPosition` 专用）：只认到点时刻，不重算时长。 */
@@ -435,11 +513,6 @@ export abstract class ListenSessionCore {
     const run = this.current
     if (run === null || !this.state.get().active) return
     this.armTimer(run, choice, endAt)
-  }
-
-  protected stillOn(bookKey: string): boolean {
-    const st = this.state.get()
-    return st.active && st.bookKey === bookKey
   }
 
   // ── 回阅读器（一次性重定位现场）────────────────────────────────────────────

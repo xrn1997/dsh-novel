@@ -6,7 +6,6 @@ import { castCapsuleOf, lineOf, listenFaceOf, rateLabel, segmentLabel, timerChoi
 import { useTimerReadout } from './use-timer-readout.js'
 import {
   pauseListening,
-  playFromReadingPosition,
   refreshListenPlan,
   setListenRate,
   setListenTimer,
@@ -47,6 +46,8 @@ export interface TtsBarProps {
   pushError: (message: string) => void
   /** 「定位到正在念的段」：滚动归阅读器视图（它才持滚动容器与章块 ref），条只发意图 */
   onLocate: () => void
+  /** 「从阅读位置起播」：接回跟读与落位的决定归阅读器视图（探针只回答位置，`ADR-0119`） */
+  onStartFromReading: () => void
   /** 条根 ref：跟读自动跟随要量它的高度，作为「正文看得见的底界」（条贴视口底，目标段不许藏它下面） */
   rootRef?: Ref<HTMLDivElement>
   /** 听书设置卡片开关变化通知：供阅读器在卡片打开时让出翻页快捷键 */
@@ -58,6 +59,7 @@ export function TtsBar({
   apiGet,
   pushError,
   onLocate,
+  onStartFromReading,
   rootRef,
   onPanelOpenChange,
 }: TtsBarProps): ReactNode {
@@ -166,7 +168,7 @@ export function TtsBar({
                     type="button"
                     className="novel-chip"
                     onClick={() => {
-                      run(playFromReadingPosition())
+                      onStartFromReading()
                     }}
                   >
                     {t('tts.fromReading')}

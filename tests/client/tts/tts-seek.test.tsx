@@ -549,6 +549,7 @@ describe('听书条与迷你条的进度面', () => {
           apiGet: async () => [] as never,
           pushError: () => {},
           onLocate: () => {},
+          onStartFromReading: () => {},
         }),
       )
       const slider = must(screen.getByLabelText<HTMLInputElement>('章内进度'), '章内滑杆')
@@ -589,6 +590,7 @@ describe('听书条与迷你条的进度面', () => {
         apiGet: async () => [] as never,
         pushError: () => {},
         onLocate: () => {},
+        onStartFromReading: () => {},
       }),
     )
     const status = screen.getByRole('status')

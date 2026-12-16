@@ -25,9 +25,12 @@ import { sourceLabel, engineLabelOf } from './engine-rows.js'
 import { listenFaceOf, rateLabel, timerChoiceLabel } from './listen-readout.js'
 import { ttsErrorMessage } from './tts-error.js'
 import {
+  beginListenVoiceSave,
+  confirmListenVoiceSave,
   directVoicesStore,
   jumpToChapter,
   refreshListenPlan,
+  rollbackListenVoiceSave,
   setListenEngine,
   setListenRate,
   setListenTimer,
@@ -461,46 +464,28 @@ export function TtsSettingsRows({
                   const persist = narratorScopedEngine ? saveCast({ narratorVoiceId: next ?? '' }) : null
                   if (binding === undefined) {
                     // builtin: / platform 不走 /tts/cast 选角落盘；分片模式下先落盘再重拉计划，防止清空旁白时 GET /tts/plan 跑在 PUT /tts/cast 前读回旧旁白。
-                    if (persist !== null) {
-                      const seq = ++voiceSaveSeqRef.current
+                    if (persist !== null && effectiveBookKey !== null) {
                       const targetBook = effectiveBookKey
                       const targetEngine = activeEngineId
-                      if (
-                        pendingRollbackVoiceRef.current === null ||
-                        pendingRollbackVoiceRef.current.bookKey !== targetBook ||
-                        pendingRollbackVoiceRef.current.engineId !== targetEngine
-                      ) {
-                        pendingRollbackVoiceRef.current = {
-                          bookKey: targetBook,
-                          engineId: targetEngine,
-                          voice: ttsPlayer.get().voice,
-                        }
-                      }
+                      // 保存序号与回滚值跟着常驻播放会话走，不跟这张设置卡的挂载走：别的设置面关闭后
+                      // 迟到的失败不能把这里已确认的旁白写回旧值（ADR-0072 / ADR-0183）。
+                      const ticket = beginListenVoiceSave(targetBook, targetEngine)
                       const deferred = setListenVoice(next, { deferPlanRefresh: true })
                       void persist.then(
                         () => {
-                          if (voiceSaveSeqRef.current === seq) pendingRollbackVoiceRef.current = null
+                          const latest = confirmListenVoiceSave(ticket, next)
                           const now = ttsPlayer.get()
-                          if (
-                            deferred &&
-                            voiceSaveSeqRef.current === seq &&
-                            now.bookKey === targetBook &&
-                            now.engineId === targetEngine
-                          ) {
+                          if (deferred && latest && now.bookKey === targetBook && now.engineId === targetEngine) {
                             void refreshListenPlan({ restartOnNull: true }).catch(() => undefined)
                           }
                         },
                         (error: unknown) => {
                           pushError(ttsErrorMessage(t, error))
-                          if (voiceSaveSeqRef.current !== seq) return
-                          const rollbackVoice = pendingRollbackVoiceRef.current?.voice ?? null
-                          pendingRollbackVoiceRef.current = null
-                          const now = ttsPlayer.get()
-                          if (now.bookKey === targetBook && now.engineId === targetEngine) {
-                            const revertDeferred = setListenVoice(rollbackVoice, { deferPlanRefresh: deferred })
-                            if (revertDeferred) {
-                              void refreshListenPlan({ restartOnNull: true }).catch(() => undefined)
-                            }
+                          const rollbackVoice = rollbackListenVoiceSave(ticket)
+                          if (rollbackVoice === undefined) return
+                          const revertDeferred = setListenVoice(rollbackVoice, { deferPlanRefresh: deferred })
+                          if (revertDeferred) {
+                            void refreshListenPlan({ restartOnNull: true }).catch(() => undefined)
                           }
                         },
                       )
