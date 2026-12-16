@@ -35,12 +35,11 @@ import type {
   VoiceSaveTicket,
 } from './listen-session-types.js'
 
-/** 旁白保存账的一条：按「架位 + 朗读源」记最近确认值、初始基准与最后一笔仍有效的修改代际。 */
+/** 按架位与朗读源记录最近确认值和仍在界面上生效的乐观修改。 */
 interface VoiceSaveTrack {
-  latestId: number
+  pending: { id: number; settled: Promise<void>; finish: () => void } | null
   confirmedId: number
   confirmedVoice: string | null
-  baseVoice: string | null
 }
 
 function voiceSaveKeyOf(bookKey: string, engineId: string): string {
@@ -114,6 +113,7 @@ export abstract class ListenSessionCore {
     chapterIndex: number,
     engineId: string,
     voice: string | null,
+    opts?: { followStateVoice?: boolean },
   ): Promise<TtsChapterPlan | null>
   /** 起播（公开入口）：被更新的起播 / 停止作废时静默返回；接管结果由 `startSessionOutcome` 交给内部调用方。 */
   async startListening(p: StartListeningInput): Promise<void> {
@@ -121,7 +121,7 @@ export abstract class ListenSessionCore {
   }
 
   /** 起播真正执行：返回本发创建的运行现场（接管成功），被作废 / 未接管时返回 null。 */
-  protected abstract startSessionOutcome(p: StartListeningInput): Promise<PlayerRun | null>
+  protected abstract startSessionOutcome(p: StartListeningInput, inheritVoice?: boolean): Promise<PlayerRun | null>
 
   setListenRate(rate: number): void {
     const st = this.state.get()
@@ -172,36 +172,54 @@ export abstract class ListenSessionCore {
     if (track === undefined) {
       const st = this.state.get()
       const base = st.bookKey === bookKey && st.engineId === engineId ? st.voice : null
-      track = { latestId: 0, confirmedId: 0, confirmedVoice: base, baseVoice: base }
+      // 以本轮之前的序号为下界，停止后重开同一本书也不接纳前一轮的回包。
+      track = { pending: null, confirmedId: this.voiceSaveSeq, confirmedVoice: base }
       this.voiceSaveTracks.set(key, track)
     }
     const id = ++this.voiceSaveSeq
-    track.latestId = id
+    // 连续改旁白时等待同一次结算，较早的回包不能放行新章的计划读取。
+    if (track.pending === null) {
+      let finish: () => void = () => undefined
+      const settled = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      track.pending = { id, settled, finish }
+    } else {
+      track.pending.id = id
+    }
     return { bookKey, engineId, id }
   }
 
-  /** 保存成功：推进该键最近确认的旁白；返回这一笔是否仍是该键最新修改（可按新旁白刷新计划）。 */
+  /** 保存成功只推进确认值。若更新的尝试已失败，迟到的成功仍可接替回滚值。 */
   confirmVoiceSave(ticket: VoiceSaveTicket, voice: string | null): boolean {
     const track = this.voiceSaveTracks.get(voiceSaveKeyOf(ticket.bookKey, ticket.engineId))
-    if (track === undefined) return false
-    if (ticket.id > track.confirmedId) {
-      track.confirmedId = ticket.id
-      track.confirmedVoice = voice
-    }
-    return ticket.id === track.latestId
+    if (track === undefined || ticket.id <= track.confirmedId) return false
+    track.confirmedId = ticket.id
+    track.confirmedVoice = voice
+    if (track.pending !== null && track.pending.id !== ticket.id) return false
+    track.pending?.finish()
+    track.pending = null
+    return true
   }
 
   /** 保存失败：只有该键最新一笔、且会话还停在同架位同朗读源时才给回滚值；返回 undefined = 旧失败忽略。 */
   rollbackVoiceSave(ticket: VoiceSaveTicket): string | null | undefined {
     const track = this.voiceSaveTracks.get(voiceSaveKeyOf(ticket.bookKey, ticket.engineId))
-    if (track === undefined || ticket.id !== track.latestId) return undefined
+    if (track === undefined || track.pending?.id !== ticket.id) return undefined
+    track.pending.finish()
+    track.pending = null
     const st = this.state.get()
     if (st.bookKey !== ticket.bookKey || st.engineId !== ticket.engineId) return undefined
-    return track.confirmedId > 0 ? track.confirmedVoice : track.baseVoice
+    return track.confirmedVoice
+  }
+
+  protected pendingVoiceSave(bookKey: string, engineId: string): Promise<void> | undefined {
+    return this.voiceSaveTracks.get(voiceSaveKeyOf(bookKey, engineId))?.pending?.settled
   }
 
   /** 会话换书 / 停止时清掉旁白保存账：旧会话的保存回包不再有机会写进新会话。 */
   protected clearVoiceSaves(): void {
+    for (const track of this.voiceSaveTracks.values()) track.pending?.finish()
     this.voiceSaveTracks.clear()
   }
 
@@ -247,7 +265,8 @@ export abstract class ListenSessionCore {
       return
     }
 
-    const shouldPlay = this.shouldRestart(run)
+    // 连续切源时前一张计划尚未到达，旧介质和片单都已清空。暂停会清 loading，换章另管起播。
+    const shouldPlay = this.shouldRestart(run) || (latest.loading && !this.chapterLoading)
     this.branchOf(prevMode).fragments?.stop()
     this.branchOf(prevMode).pause()
     run.fragmentPaused = false
@@ -284,18 +303,15 @@ export abstract class ListenSessionCore {
     }
 
     const token = ++run.playSeq
-    const planRequest = this.beginPlanRequest(run, latest.chapterIndex)
-    const plan =
-      run.units.length === 0
-        ? null
-        : await this.loadChapterPlan(
-            run.sourceId,
-            run.bookKey,
-            planRequest.chapterIndex,
-            planRequest.engineId,
-            planRequest.voice,
-          )
-    if (!this.planStillApplies(planRequest)) return
+    let plan: TtsChapterPlan | null = null
+    while (run.units.length > 0) {
+      const pending = this.beginPlanRequest(run, latest.chapterIndex)
+      plan = await this.loadChapterPlan(run.sourceId, run.bookKey, pending.chapterIndex, engineId, pending.voice)
+      const status = this.planStatus(pending)
+      if (status === 'superseded') return
+      if (status === 'ready') break
+      // 切源已清掉旧片单，改旁白不会自行刷新：同一趟切源里按新旁白重问（是否起播另看 shouldPlay）。
+    }
     const nowState = this.state.get()
     const fragments = playableFragmentsOf(plan)
     run.plan = plan
@@ -330,16 +346,19 @@ export abstract class ListenSessionCore {
   }
 
   /**
-   * 章计划回包唯一接纳判据：同一趟会话仍活跃，引擎 / 旁白没变，且没有被更新的计划请求取代。
+   * 章计划回包接纳判据：同一趟会话仍活跃、引擎没变、没被更新的计划请求取代才可收编；
+   * 旁白变了记为 `voice-changed`（切源 / 换章在途可按新旁白重问），其余不匹配一律 `superseded`。
    * 换章载入中的请求由调用方另核 `loadSeq`（目标章尚未写进 state，故 `chapterInFlight` 跳过章比对）。
    */
-  protected planStillApplies(request: PlanRequest, opts: { chapterInFlight?: boolean } = {}): boolean {
+  protected planStatus(
+    request: PlanRequest,
+    opts: { chapterInFlight?: boolean } = {},
+  ): 'ready' | 'voice-changed' | 'superseded' {
     const st = this.state.get()
-    if (this.current !== request.run || !st.active) return false
-    if (st.engineId !== request.engineId || st.voice !== request.voice) return false
-    if (request.run.planSeq !== request.token) return false
-    if (opts.chapterInFlight !== true && st.chapterIndex !== request.chapterIndex) return false
-    return true
+    if (this.current !== request.run || !st.active || st.engineId !== request.engineId) return 'superseded'
+    if (request.run.planSeq !== request.token) return 'superseded'
+    if (opts.chapterInFlight !== true && st.chapterIndex !== request.chapterIndex) return 'superseded'
+    return st.voice === request.voice ? 'ready' : 'voice-changed'
   }
 
   /** 引擎/音色/语速变了：旧回执与预载作废；正在放就按新参数重取当前段（`deferred` 走防抖，别逐档打断）。 */
@@ -405,22 +424,20 @@ export abstract class ListenSessionCore {
       this.state.set({ timerEndAt: null, timerChoice: 'chapter' })
       return
     }
-    this.armTimer(run, minutes, this.platform.now() + minutes * 60_000)
+    if (!this.armTimer(run, minutes, this.platform.now() + minutes * 60_000)) this.pauseListening()
   }
 
-  /** 按**到点时刻**挂定时（换起播点后复位共用）：已过期当场收口，不从「现在」重新充满——换起播点不是重定一次时。 */
-  protected armTimer(run: PlayerRun, choice: number, at: number): void {
+  /** 按原到点时刻挂定时。已过期返回 false，由调用方暂停或跳过尚未发起的播放。 */
+  protected armTimer(run: PlayerRun, choice: number, at: number): boolean {
     this.clearRunTimer(run)
     const remaining = at - this.platform.now()
-    if (remaining <= 0) {
-      this.pauseListening()
-      return
-    }
+    if (remaining <= 0) return false
     const cancel = this.platform.after(remaining, () => {
       this.expireTimer(run)
     })
     run.timer = { kind: 'at', at, cancel }
     this.state.set({ timerEndAt: at, timerChoice: choice })
+    return true
   }
 
   protected expireTimer(run: PlayerRun): void {
@@ -505,14 +522,7 @@ export abstract class ListenSessionCore {
             fallbackToShelfParagraph: true,
           }),
     }
-    await this.startSessionOutcome(base)
-  }
-
-  /** 会话重建后的定时复位（`startFromReadingPosition` 专用）：只认到点时刻，不重算时长。 */
-  protected restoreTimerAt(choice: number, endAt: number): void {
-    const run = this.current
-    if (run === null || !this.state.get().active) return
-    this.armTimer(run, choice, endAt)
+    await this.startSessionOutcome(base, activeSame && base.engineId === st.engineId && p.voice === undefined)
   }
 
   // ── 回阅读器（一次性重定位现场）────────────────────────────────────────────

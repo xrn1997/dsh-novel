@@ -711,7 +711,10 @@ describe('设置面板', () => {
     expect(planUrls[1], '回滚后按原旁白 v1 重建章计划').toContain('v1')
   })
 
-  it('旧设置面迟到的 PUT /tts/cast 失败不推翻另一设置面已确认的旁白', async () => {
+  it.each([
+    { failed: 'v2', confirmed: 'v3' },
+    { failed: 'v3', confirmed: 'v2' },
+  ])('浮窗先返回、听书条后返回，$failed 保存失败时播放器与章计划都使用 $confirmed', async ({ failed, confirmed }) => {
     singleChapter()
     const engineId = 'http:multi'
     ttsSources = [
@@ -812,10 +815,8 @@ describe('设置面板', () => {
     vi.mocked(apiSend).mockImplementation(async (target: RouteTarget<WriteMethod>, body?: unknown) => {
       if (target.path === ROUTES.ttsCastPut.path) {
         const payload = body as { narratorVoiceId?: string }
-        if (payload.narratorVoiceId === 'v2') {
-          await v2Gate
-          throw new Error('保存失败')
-        }
+        if (payload.narratorVoiceId === 'v2') await v2Gate
+        if (payload.narratorVoiceId === failed) throw new Error('保存失败')
         if (payload.narratorVoiceId !== undefined) {
           narratorOnServer = payload.narratorVoiceId === '' ? null : payload.narratorVoiceId
         }
@@ -844,23 +845,22 @@ describe('设置面板', () => {
     expect(ttsPlayer.get().voice).toBe('v2')
     bar.unmount()
 
-    // 浮窗（第二张设置面）同书同源选 v3，保存成功。
+    // 浮窗（第二张设置面）先返回。若它失败，此时 v2 尚未确认，播放器应先回到 v1。
     render(createElement(TtsSettingsRows, { sources: ttsSources, surface: 'float', bookKey: 'k1' }))
     const floatVoice = await screen.findByLabelText<HTMLSelectElement>('音色')
     fireEvent.change(floatVoice, { target: { value: 'v3' } })
-    await waitFor(() => expect(planVoices.at(-1)).toBe('v3'))
-    expect(ttsPlayer.get().voice).toBe('v3')
+    const interim = failed === 'v3' ? 'v1' : 'v3'
+    await waitFor(() => expect(planVoices[1]).toBe(interim))
+    expect(ttsPlayer.get().voice).toBe(interim)
 
-    // 让早先那张卡的 v2 请求失败：已确认的 v3 必须继续生效，下一次合成仍按 v3。
     releaseV2()
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
-    expect(ttsPlayer.get().voice, '旧设置面迟到的失败不推翻已确认的 v3').toBe('v3')
-    expect(
-      planVoices.some((voice) => voice === 'v2'),
-      '失败态不该被拿去重拉计划',
-    ).toBe(false)
+    expect(narratorOnServer).toBe(confirmed)
+    expect(ttsPlayer.get().voice).toBe(confirmed)
+    expect(planVoices.at(-1)).toBe(confirmed)
+    expect(planVoices, '失败态不该被拿去重拉计划').not.toContain(failed)
   })
 
   it('待机绑定（摸鱼待机卡）：读入服务端旁白、选音色落盘 PUT /tts/cast、失败回滚，且切引擎不清成 null 遮蔽 narratorOf', async () => {

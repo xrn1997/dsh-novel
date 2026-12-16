@@ -50,7 +50,7 @@ export class ListenSession extends ListenSessionCore {
    * 开始听一本书：拉目录 → clamp 存档 → 拉正文切段 → 起播指定段。已在放另一本时**取到数据之后**
    * 才停旧会话（flush 旧书位置）；失败会 reject，单段合成失败不会（走跳过径）。
    */
-  protected async startSessionOutcome(p: StartListeningInput): Promise<PlayerRun | null> {
+  protected async startSessionOutcome(p: StartListeningInput, inheritVoice = false): Promise<PlayerRun | null> {
     // 取数在停旧会话**之前**：旧会话继续放着，一次网络抖动不该放大成「声音全没」。
     const gen = ++this.runSeq
     this.ensurePagehide()
@@ -85,7 +85,7 @@ export class ListenSession extends ListenSessionCore {
       units.length === 0
         ? 0
         : clampIndex(archive?.paragraphIndex ?? p.paragraphIndex ?? shelfParagraph, units.length - 1)
-    const voice = narrator === undefined ? storedVoice : narrator
+    let voice = narrator === undefined ? storedVoice : narrator
     const mode = modeOf(engineId)
     const branch = this.branchOf(mode)
     // 源级闸门（直出型等语音表，字节型同步可过）：等不到才报「设备没有语音」；在停旧会话之前。
@@ -97,9 +97,19 @@ export class ListenSession extends ListenSessionCore {
       if (!voicesReady) throw new TtsPlayerError('TTS_NO_VOICES')
     }
     // 章计划失败不阻塞起播：null 直接回落逐段。计划必须在停旧会话之前取（同一条「取数先于停」）。
-    const plan =
-      units.length === 0 ? null : await this.loadChapterPlan(p.sourceId, p.bookKey, chapterIndex, engineId, voice)
-    if (gen !== this.runSeq) return null
+    let plan: TtsChapterPlan | null = null
+    for (;;) {
+      // 换起点继承的旁白可能在取数期间被确认或回滚。显式选择的音色不随旧会话改变。
+      const current = this.state.get()
+      if (inheritVoice && current.engineId === engineId) voice = current.voice
+      if (units.length === 0) break
+      plan = await this.loadChapterPlan(p.sourceId, p.bookKey, chapterIndex, engineId, voice, {
+        followStateVoice: inheritVoice,
+      })
+      if (gen !== this.runSeq) return null
+      const latest = this.state.get()
+      if (!inheritVoice || latest.engineId !== engineId || latest.voice === voice) break
+    }
     const fragments = playableFragmentsOf(plan)
     // 数据到手才停旧会话：stop 会 flush 旧书位置并抬 `runSeq`，此后没有可被打断的 await。
     if (this.state.get().active) this.stopListening()
@@ -168,7 +178,11 @@ export class ListenSession extends ListenSessionCore {
     // 定时随本次接管一起落位：并发起播在接管后的等待窗口里也能读到它，不丢原到点时刻。
     if (p.timer !== undefined) {
       if (p.timer.choice === 'chapter' || p.timer.endAt === null) this.setListenTimer(p.timer.choice)
-      else this.restoreTimerAt(p.timer.choice, p.timer.endAt)
+      else if (!this.armTimer(run, p.timer.choice, p.timer.endAt)) {
+        // 等正文或章计划时已到点，保留新位置供手动继续，两个播放分支都不能开声。
+        this.state.set({ loading: false })
+        return run
+      }
     }
     if (units.length === 0) {
       this.state.set({ loading: false })
@@ -189,6 +203,7 @@ export class ListenSession extends ListenSessionCore {
     chapterIndex: number,
     engineId: string,
     voice: string | null,
+    opts?: { followStateVoice?: boolean },
   ): Promise<TtsChapterPlan | null> {
     if (this.platform.fetchPlan === undefined) return null
     // T0 没有可分片计划：服务端会回一张整段旁白图，客户端拉到也只会丢掉。档位只认清单读数；
@@ -202,6 +217,17 @@ export class ListenSession extends ListenSessionCore {
       })
     })
     try {
+      // 空音色会让服务端读存档。换章、切源也必须等选角落盘，等待计入原有的计划超时。
+      // 显式音色且不跟随旧会话时，请求不依赖存档、也不受旧保存结果影响，无需等待。
+      const followStateVoice = opts?.followStateVoice !== false
+      const saving = this.pendingVoiceSave(bookKey, engineId)
+      if (saving !== undefined && (followStateVoice || voice === null)) {
+        if ((await Promise.race([saving, expired])) === null) return null
+        if (followStateVoice) {
+          const now = this.state.get()
+          if (!now.active || now.bookKey !== bookKey || now.engineId !== engineId || now.voice !== voice) return null
+        }
+      }
       const plan = await Promise.race([
         this.platform.fetchPlan({
           sourceId,
@@ -243,7 +269,7 @@ export class ListenSession extends ListenSessionCore {
       request.engineId,
       request.voice,
     )
-    if (!this.planStillApplies(request)) return
+    if (this.planStatus(request) !== 'ready') return
     const now = this.state.get()
     // 取不到新计划（网络失败 / 引擎不提供计划）就保持当前现场不动：停掉正在响的图只会制造静音；
     // 若本次刷新由切旁白音色触发，仍按新旁白音色重排既有片单。
@@ -525,7 +551,7 @@ export class ListenSession extends ListenSessionCore {
           const request = this.beginPlanRequest(run, target)
           plan = await this.loadChapterPlan(run.sourceId, run.bookKey, target, request.engineId, request.voice)
           if (this.current !== run || loadToken !== run.loadSeq) return 'superseded'
-          if (this.planStillApplies(request, { chapterInFlight: true })) break
+          if (this.planStatus(request, { chapterInFlight: true }) === 'ready') break
           // 载入在途里切了引擎 / 旁白（或更新的一发计划请求已发出）：旧回包丢弃，按最新参数再问一次，
           // 不把旧引擎的片单带进新引擎。
         }

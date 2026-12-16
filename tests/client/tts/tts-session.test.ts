@@ -1053,6 +1053,36 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     }
   })
 
+  it('同书换起点等待正文时定时到点：新位置保持暂停，主动继续才出声', async () => {
+    const h = makeHarness()
+    await start(h)
+    h.session.setListenTimer(15)
+    h.clock.advance(15 * 60_000 - 30)
+    const release = h.holdNextFetch()
+    const pending = h.session.startFromReadingPosition({
+      sourceId: 's1',
+      bookKey: 'b1',
+      title: '书一',
+      target: { chapterIndex: 0, paragraphIndex: 1 },
+    })
+    await microtasks()
+    h.clock.advance(50)
+    expect(h.session.state.get().playing).toBe(false)
+    release()
+    await pending
+    await microtasks()
+    expect(h.session.state.get()).toMatchObject({
+      paragraphIndex: 1,
+      playing: false,
+      loading: false,
+      timerChoice: null,
+      timerEndAt: null,
+    })
+    h.session.resumeListening()
+    await microtasks()
+    expect(h.session.state.get()).toMatchObject({ paragraphIndex: 1, playing: true })
+  })
+
   it('同书两次「从阅读位置起播」：被作废的旧起播不覆盖后发起播的位置与定时', async () => {
     const h = makeHarness()
     await start(h)

@@ -475,7 +475,10 @@ export function TtsSettingsRows({
                         () => {
                           const latest = confirmListenVoiceSave(ticket, next)
                           const now = ttsPlayer.get()
-                          if (deferred && latest && now.bookKey === targetBook && now.engineId === targetEngine) {
+                          if (!latest || now.bookKey !== targetBook || now.engineId !== targetEngine) return
+                          // 另一张设置卡可能已经失败并回滚，此时要让播放器也跟上刚确认的值。
+                          if (now.voice !== next) setListenVoice(next)
+                          else if (deferred) {
                             void refreshListenPlan({ restartOnNull: true }).catch(() => undefined)
                           }
                         },

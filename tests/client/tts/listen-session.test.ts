@@ -1091,6 +1091,99 @@ it('setListenEngine 等待 gate 期间切换另一引擎时，旧 gate 失败不
 })
 
 describe('ListenSession × 章计划归属', () => {
+  it('切源等待章计划时改旁白，旧回包后用新旁白继续播放', async () => {
+    const h = gatedSession()
+    const starting = h.session.startListening({
+      sourceId: 's1',
+      bookKey: 'book-1',
+      title: '书',
+      engineId: 'http:a',
+    })
+    await tick()
+    h.gate('http:a', 0).release(planOfChapter(0, 'a', 'a-second'))
+    await starting
+    h.player.handlers?.onFragmentActive(0, 0)
+    expect(h.session.state.get().playing).toBe(true)
+
+    const switching = h.session.setListenEngine('http:b')
+    await tick()
+    const old = h.gate('http:b', 0, 'b-narrator')
+    const ticket = h.session.beginVoiceSave('book-1', 'http:b')
+    const deferred = h.session.setListenVoice('b-new', { deferPlanRefresh: true })
+    const latest = h.session.confirmVoiceSave(ticket, 'b-new')
+    if (deferred && latest) void h.session.refreshPlan({ restartOnNull: true })
+    old.release(planOfChapter(0, 'b', 'b-second'))
+    await tick()
+    h.gate('http:b', 0, 'b-new').release(planOfChapter(0, 'b-new', 'new-second'))
+    await switching
+
+    const first = h.player.starts.at(-1)?.fragments[0]
+    if (first === undefined || !h.player.synthesize) throw new Error('新片单未起播')
+    expect(h.player.starts).toHaveLength(2)
+    await h.player.synthesize(first, 0, new AbortController().signal)
+    expect(h.synthCalls.at(-1)).toMatchObject({ engineId: 'http:b', voice: 'b-new' })
+    h.player.handlers?.onFragmentActive(0, 0)
+    expect(h.session.state.get()).toMatchObject({ playing: true, loading: false })
+  })
+
+  it('切源改旁白后再次切源，最后选中的源接管起播，迟到的计划不打断', async () => {
+    const h = gatedSession()
+    const starting = h.session.startListening({ sourceId: 's1', bookKey: 'book-1', title: '书', engineId: 'http:a' })
+    await tick()
+    h.gate('http:a', 0).release(planOfChapter(0, 'a', 'a-second'))
+    await starting
+    h.player.handlers?.onFragmentActive(0, 0)
+    const switching = h.session.setListenEngine('http:b')
+    await tick()
+    h.session.setListenVoice('b-new')
+    h.gate('http:b', 0, 'b-narrator').release(planOfChapter(0, 'b', 'b-second'))
+    await tick()
+    const last = h.session.setListenEngine('http:c')
+    await tick()
+    h.gate('http:c', 0).release(planOfChapter(0, 'c', 'c-second'))
+    await last
+    h.gate('http:b', 0, 'b-new').release(planOfChapter(0, 'b-new', 'new-second'))
+    await switching
+    expect(h.player.starts.at(-1)?.fragments[1]?.voiceId).toBe('c-second')
+    h.player.handlers?.onFragmentActive(0, 0)
+    expect(h.session.state.get()).toMatchObject({ engineId: 'http:c', playing: true, loading: false })
+  })
+
+  it('换章在途清空旁白：等保存成功再取新章计划，合成不带存档里的旧旁白', async () => {
+    const h = gatedSession()
+    const starting = h.session.startListening({
+      sourceId: 's1',
+      bookKey: 'book-1',
+      title: '书',
+      engineId: 'http:a',
+    })
+    await tick()
+    h.gate('http:a', 0).release(planOfChapter(0, 'a', 'a-second'))
+    await starting
+    const jumping = h.session.jumpToChapter(1)
+    await tick()
+    const ticket = h.session.beginVoiceSave('book-1', 'http:a')
+    const deferred = h.session.setListenVoice(null, { deferPlanRefresh: true })
+    h.gate('http:a', 1, 'a-narrator').release(planOfChapter(1, 'old', 'a-second'))
+    await tick()
+    // 显式音色为空时服务端回退存档。保存前发出的请求即使迟到也会带旧旁白。
+    const early = h.gates.find((g) => g.chapterIndex === 1 && g.voice === null)
+    const latest = h.session.confirmVoiceSave(ticket, null)
+    if (deferred && latest) await h.session.refreshPlan({ restartOnNull: true })
+    early?.release({ ...planOfChapter(1, 'stale', 'a-second'), fragments: [fragment({ voiceId: 'a-narrator' })] })
+    await tick()
+    h.gates
+      .find((g) => g !== early && g.chapterIndex === 1 && g.voice === null)
+      ?.release(planOfChapter(1, 'new', 'a-second'))
+    await jumping
+    const first = h.player.starts.at(-1)?.fragments[0]
+    if (first === undefined || !h.player.synthesize) throw new Error('新章未起播')
+    expect(h.session.state.get()).toMatchObject({ chapterIndex: 1, voice: null })
+    await h.player.synthesize(first, 0, new AbortController().signal)
+    expect(h.synthCalls.at(-1)?.voice).toBeUndefined()
+    expect(early).toBeUndefined()
+  })
+
   it('换章载入中切源：旧引擎迟到的计划不接管新引擎的片单', async () => {
     const h = gatedSession()
     const starting = h.session.startListening({
@@ -1296,8 +1389,8 @@ describe('ListenSession × 章计划归属', () => {
 })
 
 describe('ListenSession × 旁白保存票据', () => {
-  async function playing(): Promise<ReturnType<typeof setup>> {
-    const h = setup()
+  async function playing(planQueue: TtsChapterPlan[] = []): Promise<ReturnType<typeof setup>> {
+    const h = setup(planQueue)
     await h.session.startListening({
       sourceId: 's1',
       bookKey: 'book-1',
@@ -1309,6 +1402,46 @@ describe('ListenSession × 旁白保存票据', () => {
     })
     return h
   }
+
+  it('同书换起点显式指定音色：不被在途旁白保存挡掉章计划', async () => {
+    const h = await playing([planOf(), planOfChapter(1, 'v3-plan', 'v3-voice')])
+    const ticket = h.session.beginVoiceSave('book-1', 'http:plan')
+    h.session.setListenVoice('v2', { deferPlanRefresh: true })
+    const starting = h.session.startFromReadingPosition({
+      sourceId: 's1',
+      bookKey: 'book-1',
+      title: '书',
+      target: { chapterIndex: 1, paragraphIndex: 0 },
+      voice: 'v3',
+    })
+    await tick()
+    h.session.confirmVoiceSave(ticket, 'v2')
+    await starting
+    expect(h.session.state.get()).toMatchObject({ chapterIndex: 1, voice: 'v3' })
+    expect(h.player.starts.at(-1)?.fragments[0]?.id).toBe('ch1:p0:f0')
+  })
+
+  it('同书换起点期间旁白保存失败：新位置使用回滚后的旁白', async () => {
+    const h = await playing()
+    const ticket = h.session.beginVoiceSave('book-1', 'http:plan')
+    h.session.setListenVoice('v2', { deferPlanRefresh: true })
+    const starting = h.session.startFromReadingPosition({
+      sourceId: 's1',
+      bookKey: 'book-1',
+      title: '书',
+      target: { chapterIndex: 1, paragraphIndex: 0 },
+    })
+    await tick()
+    const rollback = h.session.rollbackVoiceSave(ticket)
+    if (rollback === undefined) throw new Error('当前旁白应能回滚')
+    h.session.setListenVoice(rollback)
+    await starting
+    expect(h.session.state.get()).toMatchObject({ chapterIndex: 1, voice: 'v1' })
+    const first = h.player.starts.at(-1)?.fragments[0]
+    if (first === undefined || !h.player.synthesize) throw new Error('新章未起播')
+    await h.player.synthesize(first, 0, new AbortController().signal)
+    expect(h.synthCalls.at(-1)?.voice).toBe('v1')
+  })
 
   it('最新失败回到最近确认值；旧失败不推翻新确认', async () => {
     const h = await playing()
