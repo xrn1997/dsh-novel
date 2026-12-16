@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { CorruptJsonError, quarantinePathOf, writeJsonAtomic } from '@dsh-novel/server/services/cache/storage.js'
@@ -366,6 +366,47 @@ describe('书源凭据拆层（secrets.json）', () => {
     const again = await SourceRegistry.load(dir, await SecretVault.load(dir))
     expect(again.get(id)).toBeUndefined()
     expect((await secretsOf(dir)).entries[`source/${id}`]).toBeUndefined()
+  })
+
+  it('同一 id 同时有正常行和隔离行时，批量删除只计一个书源', async () => {
+    const { dir, id } = await seedLegacy()
+    const rows = await rowsOf(dir)
+    await writeJsonAtomic(fileOf(dir, 'sources.json'), [...rows, ...rows])
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(await reg.edit((tx) => tx.removeAll([id, id, 'missing']))).toBe(1)
+    const again = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(again.baseUrlOf(id)).toBeUndefined()
+    expect((await SecretVault.load(dir)).has('source', id)).toBe(false)
+  })
+
+  it.each(['sources.json.invalid.json', 'sources.json'])('%s 写失败时拒绝删除，保留凭据和属主供重试', async (file) => {
+    const { dir, id } = await seedLegacy()
+    const migrated = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    const other = await migrated.edit((tx) => tx.add(normalizeSource(raw2)))
+    await migrated.flush()
+    await quarantineRow(dir, id)
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    const rename = fs.rename
+    const failure = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (to === fileOf(dir, file)) throw new Error('清单写失败')
+      await rename(from, to)
+    })
+    try {
+      await expect(reg.edit((tx) => tx.removeAll([id, other.id]))).rejects.toThrow('清单写失败')
+    } finally {
+      failure.mockRestore()
+    }
+    expect(reg.baseUrlOf(id)).toBe(raw.bookSourceUrl)
+    expect(reg.get(other.id)).toBeDefined()
+    const reloaded = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(reloaded.baseUrlOf(id)).toBe(raw.bookSourceUrl)
+    expect(reloaded.get(other.id)).toBeDefined()
+    expect((await SecretVault.load(dir)).has('source', id)).toBe(true)
+
+    expect(await reg.edit((tx) => tx.remove(id))).toBe(true)
+    const again = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(again.baseUrlOf(id)).toBeUndefined()
+    expect((await SecretVault.load(dir)).has('source', id)).toBe(false)
   })
 
   it('删隔离行：脚本会话仍按它的 baseUrl 清理', async () => {

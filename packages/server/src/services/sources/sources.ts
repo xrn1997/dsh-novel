@@ -337,10 +337,14 @@ export class SourceRegistry {
       const legacyDeletions = new Set<string>()
       /** 本次确实写入/清除过凭据的 id（尺寸判提交要求；Set 不被 TS 窄化成字面量）。 */
       const requiredWrites = new Set<string>()
-      /** 本次删掉的实体 id：业务写成功即提交点。 */
-      const removals = new Set<string>()
-      /** 本次编辑前的隔离名单快照：明确删除隔离行时要把它从持久名单里撤掉。 */
-      const quarantineBefore = JSON.stringify(this.quarantined)
+      let removalCount = 0
+      const removeAll = (ids: string[]): number => {
+        const removed = this.removeAll(ids, undo)
+        removalCount += removed
+        return removed
+      }
+      // 编辑只能从隔离名单移除条目，新增隔离只发生在加载时。
+      const quarantineCount = this.quarantined.length
       const change = (id: string, apply: () => boolean): boolean => {
         const row = this.get(id)
         if (!row) return false
@@ -395,18 +399,8 @@ export class SourceRegistry {
               })
             return row
           },
-          remove: (id) => {
-            const removed = this.removeAll([id], undo)
-            if (removed > 0) removals.add(id)
-            return removed > 0
-          },
-          removeAll: (ids) => {
-            // 隔离行没有活体，但明确删除同样要清凭据（投影里不再算属主）。
-            const existed = ids.filter((id) => this.get(id) !== undefined || this.hasQuarantined(id))
-            const removed = this.removeAll(ids, undo)
-            if (removed > 0) for (const id of existed) removals.add(id)
-            return removed
-          },
+          remove: (id) => removeAll([id]) > 0,
+          removeAll,
           setStatus: (id, s, d, p, r) => change(id, () => this.setStatus(id, s, d, p, r)),
           setEnabled: (id, e) => change(id, () => this.setEnabled(id, e)),
           setAiSearch: (id, e) => change(id, () => this.setAiSearch(id, e)),
@@ -424,7 +418,7 @@ export class SourceRegistry {
       }
 
       // 两种提交点不能同批：一个已提交、另一个失败时无法用一次撤销同时保证。
-      if (removals.size > 0 && (requiredWrites.size > 0 || legacyDeletions.size > 0)) {
+      if (removalCount > 0 && (requiredWrites.size > 0 || legacyDeletions.size > 0)) {
         rollback()
         throw new Error('同一次 edit 不允许同时删除实体与变更凭据（提交点不同）')
       }
@@ -435,12 +429,29 @@ export class SourceRegistry {
         throw new CredentialStoreReadOnlyError(vault.degradedReason ?? '只读会话')
       }
 
-      // 实体删除：业务写就是提交点；之后的孤儿清理失败不回滚。
-      if (removals.size > 0) {
+      // 隔离名单也是属主记录。先确认名单，再提交主清单，最后才允许凭据层清理孤儿。
+      if (removalCount > 0) {
+        const writeQuarantine = (): Promise<void> =>
+          writeJsonAtomic(quarantinePathOf(this.file), this.quarantined, { mode: 0o600, dirMode: 0o700 })
+        let quarantineWritten = false
         try {
+          if (this.quarantined.length !== quarantineCount) {
+            await writeQuarantine()
+            quarantineWritten = true
+          }
           await this.forceWrite()
         } catch (e) {
           rollback()
+          // 混合删除的主清单写失败时，用撤销后的原文恢复隔离名单。
+          if (quarantineWritten) {
+            try {
+              await writeQuarantine()
+            } catch (restoreError) {
+              throw new AggregateError([e, restoreError], '书源清单写入失败，隔离清单也未能恢复', {
+                cause: restoreError,
+              })
+            }
+          }
           throw e
         }
       }
@@ -467,13 +478,7 @@ export class SourceRegistry {
           log.error('凭据同步失败（本次沿用内嵌/上次确认值，下次 edit 再试）', e)
         }
       }
-      if (removals.size > 0 && JSON.stringify(this.quarantined) !== quarantineBefore) {
-        // 隔离清单的删除随凭据同步一起提交；写失败只留痕，重启后投影仍会把该 id 当孤儿清掉。
-        await writeJsonAtomic(quarantinePathOf(this.file), this.quarantined, { mode: 0o600, dirMode: 0o700 }).catch(
-          (e: unknown) => log.error('书源隔离清单更新失败：下次启动重试', e),
-        )
-      }
-      if (removals.size === 0 && legacyDeletions.size === 0) await this.scheduleWrite()
+      if (removalCount === 0 && legacyDeletions.size === 0) await this.scheduleWrite()
       return result
     })
   }
@@ -504,10 +509,6 @@ export class SourceRegistry {
       live.set(id, this.vault?.get('source', id))
     }
     return live
-  }
-
-  private hasQuarantined(id: string): boolean {
-    return this.quarantined.some((row) => quarantineRowId(row) === id)
   }
 
   private scheduleWrite(): Promise<void> | undefined {
@@ -636,17 +637,18 @@ export class SourceRegistry {
     return src
   }
 
-  /** 批量删除：返回实删数；未知 id 静默跳过、重复 id 幂等。隔离行同 id 一并移出（明确删除才真正清属主与凭据）。
+  /** 批量删除：返回按 id 去重的实删数；未知 id 静默跳过、重复 id 幂等。隔离行同 id 一并移出（明确删除才真正清属主与凭据）。
    *  一次 removeAll + 一次合并落盘，替代逐删逐写的 N 次全量重写。 */
   private removeAll(ids: string[], undo: (() => void)[]): number {
     const doomed = new Set(ids)
-    const before = this.sources.length
+    const removed = new Set<string>()
     for (let i = this.sources.length - 1; i >= 0; i--) {
       // 倒序 splice：就地删，保持 readonly 引用
       const victim = this.sources[i]
       if (victim !== undefined && doomed.has(victim.id)) {
         this.sources.splice(i, 1)
         this.byId.delete(victim.id)
+        removed.add(victim.id)
         undo.push(() => {
           this.sources.splice(i, 0, victim)
         })
@@ -658,7 +660,6 @@ export class SourceRegistry {
         }
       }
     }
-    let removed = before - this.sources.length
     for (let i = this.quarantined.length - 1; i >= 0; i--) {
       const row = this.quarantined[i]
       const id = quarantineRowId(row)
@@ -667,9 +668,9 @@ export class SourceRegistry {
       undo.push(() => {
         this.quarantined.splice(i, 0, row)
       })
-      removed += 1
+      removed.add(id)
     }
-    return removed
+    return removed.size
   }
 
   /** 更新探针状态；probedAt 缺省取当前时间。返回是否找到。detail 缺省时清空旧 statusDetail——verified 不许残留上次 broken 的原因。
