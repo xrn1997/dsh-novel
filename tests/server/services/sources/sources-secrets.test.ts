@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { writeJsonAtomic } from '@dsh-novel/server/services/cache/storage.js'
+import { CorruptJsonError, quarantinePathOf, writeJsonAtomic } from '@dsh-novel/server/services/cache/storage.js'
 import { CredentialStoreReadOnlyError, SecretVault } from '@dsh-novel/server/services/cache/vault.js'
 import type { SecretWriter } from '@dsh-novel/server/services/cache/vault.js'
 import { SourceRegistry } from '@dsh-novel/server/services/sources/sources.js'
 import { normalizeSource } from '@dsh-novel/server/services/sources/normalize.js'
+import { SourceAdmin } from '@dsh-novel/server/services/reading/source-admin.js'
 import type { SourceAuth } from '@dsh-novel/server/services/types.js'
 import { makeTempDir } from '../../../temp-dir.js'
 import { must } from '../../../support/fixture.js'
@@ -70,6 +71,24 @@ async function quarantineRow(dir: string, id: string): Promise<void> {
       : row,
   )
   await fs.writeFile(fileOf(dir, 'sources.json'), JSON.stringify(broken), 'utf8')
+}
+
+/** 用原 id + 无凭据定义写回一条可读的书源行（模拟用户/修复流程重导）。 */
+async function repairRow(dir: string, id: string): Promise<void> {
+  const rows = await rowsOf(dir)
+  rows.push({
+    id,
+    name: 'A',
+    baseUrl: 'https://a.example',
+    importedAt: 1,
+    status: 'unverified',
+    rules: { ruleContent: '@css:#c@text' },
+  })
+  await fs.writeFile(fileOf(dir, 'sources.json'), JSON.stringify(rows), 'utf8')
+}
+
+function quarantineFileOf(dir: string): string {
+  return quarantinePathOf(fileOf(dir, 'sources.json'))
 }
 
 describe('书源凭据拆层（secrets.json）', () => {
@@ -292,6 +311,132 @@ describe('书源凭据拆层（secrets.json）', () => {
     await fs.writeFile(fileOf(dir, 'sources.json'), JSON.stringify(repaired), 'utf8')
     const again = await SourceRegistry.load(dir, await SecretVault.load(dir))
     expect(again.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+  })
+
+  it('隔离行跨后续编辑仍保留属主：停用另一源后修复重导，登录态还在', async () => {
+    const { dir, id } = await seedLegacy()
+    const migrated = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    const other = await migrated.edit((tx) => tx.add(normalizeSource(raw2)))
+    await migrated.flush()
+
+    await quarantineRow(dir, id)
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(reg.get(id)).toBeUndefined()
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeTruthy()
+
+    await reg.edit((tx) => tx.setEnabled(other.id, false))
+    await reg.flush()
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeTruthy()
+
+    await repairRow(dir, id)
+    const again = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(again.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+  })
+
+  it('隔离行多一次重启仍保留属主：修复重导后登录态还在', async () => {
+    const { dir, id } = await seedLegacy()
+    const migrated = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    await migrated.edit((tx) => tx.add(normalizeSource(raw2)))
+    await migrated.flush()
+
+    await quarantineRow(dir, id)
+    await SourceRegistry.load(dir, await SecretVault.load(dir))
+    await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeTruthy()
+
+    await repairRow(dir, id)
+    const again = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(again.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+  })
+
+  it('明确删除隔离行：凭据清理且重启不复活', async () => {
+    const { dir, id } = await seedLegacy()
+    const migrated = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    await migrated.edit((tx) => tx.add(normalizeSource(raw2)))
+    await migrated.flush()
+
+    await quarantineRow(dir, id)
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(reg.get(id)).toBeUndefined()
+
+    await expect(reg.edit((tx) => tx.remove(id))).resolves.toBe(true)
+    await reg.flush()
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeUndefined()
+
+    const again = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(again.get(id)).toBeUndefined()
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeUndefined()
+  })
+
+  it('删隔离行：脚本会话仍按它的 baseUrl 清理', async () => {
+    const { dir, id } = await seedLegacy()
+    const migrated = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    await migrated.edit((tx) => tx.add(normalizeSource(raw2)))
+    await migrated.flush()
+
+    await quarantineRow(dir, id)
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    const forgotten: string[] = []
+    const admin = new SourceAdmin({
+      registry: reg,
+      sourceRequest: {} as never,
+      live: { searchTimeoutMs: 1, jsTimeoutMs: 1 },
+      forgetSourceSession: (key) => {
+        forgotten.push(key)
+      },
+    })
+    expect(await admin.removeSource(id)).toBe(true)
+    expect(forgotten).toEqual(['https://a.example'])
+  })
+
+  it('从隔离清单移走条目：重启后按明确删除清理凭据', async () => {
+    const { dir, id } = await seedLegacy()
+    const migrated = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    await migrated.edit((tx) => tx.add(normalizeSource(raw2)))
+    await migrated.flush()
+
+    await quarantineRow(dir, id)
+    await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeTruthy()
+
+    await fs.writeFile(quarantineFileOf(dir), '[]', 'utf8')
+    await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeUndefined()
+  })
+
+  it('修复重导后删除：隔离旧条目不让凭据复活', async () => {
+    const { dir, id } = await seedLegacy()
+    const migrated = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    await migrated.edit((tx) => tx.add(normalizeSource(raw2)))
+    await migrated.flush()
+
+    await quarantineRow(dir, id)
+    await SourceRegistry.load(dir, await SecretVault.load(dir))
+    await repairRow(dir, id)
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(reg.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
+
+    await reg.edit((tx) => tx.remove(id))
+    await reg.flush()
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeUndefined()
+
+    const again = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(again.get(id)).toBeUndefined()
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeUndefined()
+  })
+
+  it('隔离清单损坏：拒绝加载，不把隔离属主的凭据当孤儿清掉', async () => {
+    const { dir, id } = await seedLegacy()
+    const migrated = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    await migrated.edit((tx) => tx.add(normalizeSource(raw2)))
+    await migrated.flush()
+
+    await quarantineRow(dir, id)
+    await SourceRegistry.load(dir, await SecretVault.load(dir))
+    await fs.writeFile(quarantineFileOf(dir), '{not json', 'utf8')
+
+    await expect(SourceRegistry.load(dir, await SecretVault.load(dir))).rejects.toBeInstanceOf(CorruptJsonError)
+    expect((await secretsOf(dir)).entries[`source/${id}`]).toBeTruthy()
   })
 
   it('隔离行的损坏凭据条目保留原文（不被当孤儿清）', async () => {

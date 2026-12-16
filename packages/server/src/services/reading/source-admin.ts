@@ -104,7 +104,7 @@ export class SourceAdmin {
 
   /** 删单源；不存在 → false。**缺席在本动词是幂等成功**（与更新路径把缺席翻成错误相对）。 */
   async removeSource(id: string): Promise<boolean> {
-    const key = this.deps.registry.get(id)?.baseUrl
+    const key = this.deps.registry.baseUrlOf(id)
     const removed = await this.deps.registry.edit((tx) => tx.remove(id))
     if (removed && key !== undefined) this.deps.forgetSourceSession(key)
     return removed
@@ -112,9 +112,7 @@ export class SourceAdmin {
 
   /** 批量删源；返回实际删除数 */
   async removeSources(ids: string[]): Promise<number> {
-    const keys = new Set(
-      ids.map((id) => this.deps.registry.get(id)?.baseUrl).filter((k): k is string => k !== undefined),
-    )
+    const keys = new Set(ids.map((id) => this.deps.registry.baseUrlOf(id)).filter((k): k is string => k !== undefined))
     const n = await this.deps.registry.edit((tx) => tx.removeAll(ids))
     for (const key of keys) this.deps.forgetSourceSession(key)
     return n

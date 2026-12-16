@@ -115,6 +115,26 @@ function sameAuthOrUndefined(a: SourceAuth | undefined, b: SourceAuth | undefine
   return sameAuth(a, b)
 }
 
+/** 隔离行（`.invalid.json` 条目）里可用的 id：行本身读不出，但凭据属主仍算它的，直到修复或明确删除。 */
+function quarantineRowId(row: unknown): string | undefined {
+  if (row === null || typeof row !== 'object' || Array.isArray(row)) return undefined
+  const id = (row as Record<string, unknown>).id
+  return typeof id === 'string' && id !== '' ? id : undefined
+}
+
+/** 读隔离清单（`.invalid.json`）：缺失 → 空表；损坏与源清单同口径，由 `readJson` 备份并抛错——
+ *  按空名单继续会把仍算属主的隔离行凭据当孤儿清掉。 */
+async function readQuarantinedRows(file: string): Promise<unknown[]> {
+  return readJson<unknown[]>(
+    file,
+    [],
+    (raw) => {
+      if (!Array.isArray(raw)) throw new Error('sources.json 隔离清单顶层必须是数组')
+    },
+    { mode: 0o600 },
+  )
+}
+
 export class SourceRegistry {
   /** 落盘调度只住 writer：注册表只排写（调用 schedule）与等 flush，不另持 timer/chain。 */
   private readonly writer: ReturnType<typeof createDebouncedWriter>
@@ -127,13 +147,16 @@ export class SourceRegistry {
   private readonly legacy = new Set<string>()
   /** 内嵌原文但无法解析的 id：内存不启用，写回时原样放回，不销毁证据。 */
   private readonly unparsed = new Map<string, unknown>()
+  /** 隔离行的原文名单（`.invalid.json`）：带 id 的条目仍算凭据属主，修复或明确删除前不移出。 */
+  private readonly quarantined: unknown[]
   /** 注册表级串行：配方同步跑，提交异步；撤销只在锁内发生。 */
   private editTail: Promise<unknown> = Promise.resolve()
 
-  private constructor(dir: string, sources: NovelSource[], vault?: SecretVault) {
+  private constructor(dir: string, sources: NovelSource[], vault?: SecretVault, quarantined: unknown[] = []) {
     this.dir = dir
     this.sources = sources
     this.vault = vault
+    this.quarantined = quarantined
     // sources.json 含源凭据（auth）：落盘与新建目录都按敏感口径，别让一次 edit 把 hardenDataDir 的 0600 写回 0644。
     this.writer = createDebouncedWriter(PERSIST_WINDOW_MS, {
       threshold: PERSIST_EVERY,
@@ -144,8 +167,10 @@ export class SourceRegistry {
   }
 
   /** dir = novel 根；sources.json **缺失** → 空表（首启常态）；**结构损坏**（非 JSON / 非数组）→ CorruptJsonError 响亮失败
-   *  （绝不折叠成空表——下一次 edit 会覆盖整文件）。**单行形状不合法 / id 重复** → 该行隔离到 `.invalid.json`，
+   *  （绝不折叠成空表——下一次 edit 会覆盖整文件）。**单行形状不合法 / id 重复** → 该行移入 `.invalid.json`，
    *  合法行继续加载（失败半径只到那一行）；全部行都读不出时仍整份拒收并留 `.bak`，避免空表被下一次写覆盖。
+   *  `.invalid.json` 同时是隔离属主的持久名单：带 id 的坏行在修复重导（源清单出现同 id 合法行）或明确删除前
+   *  始终算活属主，凭据不被整表同步当孤儿清掉（`ADR-0186`）。
    *  存量收敛的逐字段机械住 `normalize.rehydrateStoredSource`；这里只触发一次并落盘。 */
   static async load(dir: string, vault?: SecretVault): Promise<SourceRegistry> {
     const file = path.join(dir, 'sources.json')
@@ -173,10 +198,34 @@ export class SourceRegistry {
       seen.add(source.id)
       sources.push(source)
     }
-    if (rejected.length > 0) {
-      const quarantine = quarantinePathOf(file)
+    const quarantine = quarantinePathOf(file)
+    const priorQuarantine = await readQuarantinedRows(quarantine)
+    const validIds = new Set(sources.map((s) => s.id))
+    // 合并隔离名单：同 id 的合法行是修复，取代旧的隔离条目；本轮新隔离的坏行原样追加（只在完全相同的行上去重）。
+    const quarantined: unknown[] = []
+    const quarantinedKeys = new Set<string>()
+    const keepQuarantined = (row: unknown): void => {
+      const key = JSON.stringify(row)
+      if (quarantinedKeys.has(key)) return
+      quarantinedKeys.add(key)
+      quarantined.push(row)
+    }
+    for (const row of priorQuarantine) {
+      const id = quarantineRowId(row)
+      if (id !== undefined && validIds.has(id)) continue
+      keepQuarantined(row)
+    }
+    for (const row of rejected) keepQuarantined(row)
+    const quarantineChanged =
+      quarantined.length !== priorQuarantine.length ||
+      quarantined.some((row, index) => JSON.stringify(row) !== JSON.stringify(priorQuarantine[index]))
+    const writeQuarantine = async (): Promise<void> => {
+      if (!quarantineChanged) return
       // 坏行可能内嵌 auth：隔离文件与源清单同口径，不把凭据按缺省权限摊出来。
-      await writeJsonAtomic(quarantine, rejected, { mode: 0o600, dirMode: 0o700 })
+      await writeJsonAtomic(quarantine, quarantined, { mode: 0o600, dirMode: 0o700 })
+    }
+    if (rejected.length > 0) {
+      await writeQuarantine()
       if (sources.length === 0) {
         // 备份失败不盖过整份拒收的响亮错误，但留痕（隔离文件已保住坏行原文）。
         await fs.copyFile(file, backupPathOf(file)).catch((e: unknown) => {
@@ -189,6 +238,9 @@ export class SourceRegistry {
       log.error(
         `sources.json 有 ${rejected.length} 条书源无法读取，已隔离到 ${quarantine}；其余 ${sources.length} 条继续加载`,
       )
+    } else if (quarantineChanged) {
+      // 修复后撤掉旧的隔离条目；写失败只留痕，下次启动按合并结果重试。
+      await writeQuarantine().catch((e: unknown) => log.error('书源隔离清单更新失败：下次启动重试', e))
     }
     let changed = rejected.length > 0
     for (const s of sources) {
@@ -244,11 +296,11 @@ export class SourceRegistry {
         live.set(s.id, auth)
       }
     }
-    // 隔离的坏行不是「属主消失」：id 以 store 现值带入投影，凭据保留待修复重导（I4 失败半径只到那一行）。
-    // 损坏条目 get 给不出值，commit 按「无可用 auth」保留原文；has 判存在，避免被当孤儿清掉。
-    for (const row of rejected) {
-      const id = (row as Record<string, unknown> | null)?.id
-      if (typeof id !== 'string' || id === '' || live.has(id)) continue
+    // 隔离的坏行不是「属主消失」：只要 id 还在隔离名单里就算活属主，凭据按 store 现值带入投影，保留待修复重导
+    // （I4 失败半径只到那一行）。损坏条目 get 给不出值，commit 按「无可用 auth」保留原文；has 判存在，避免被当孤儿清掉。
+    for (const row of quarantined) {
+      const id = quarantineRowId(row)
+      if (id === undefined || live.has(id)) continue
       if (vault?.has('source', id) === true) live.set(id, vault.get('source', id))
     }
     if (vault !== undefined && !vault.readOnly) {
@@ -259,7 +311,7 @@ export class SourceRegistry {
         log.error('凭据同步失败：sources.json 继续内嵌 auth，下次 edit/启动重试', e)
       }
     }
-    const reg = new SourceRegistry(dir, sources, vault)
+    const reg = new SourceRegistry(dir, sources, vault, quarantined)
     for (const id of legacy) reg.legacy.add(id)
     for (const [id, raw] of unparsed) reg.unparsed.set(id, raw)
     if (changed) {
@@ -287,6 +339,8 @@ export class SourceRegistry {
       const requiredWrites = new Set<string>()
       /** 本次删掉的实体 id：业务写成功即提交点。 */
       const removals = new Set<string>()
+      /** 本次编辑前的隔离名单快照：明确删除隔离行时要把它从持久名单里撤掉。 */
+      const quarantineBefore = JSON.stringify(this.quarantined)
       const change = (id: string, apply: () => boolean): boolean => {
         const row = this.get(id)
         if (!row) return false
@@ -347,9 +401,10 @@ export class SourceRegistry {
             return removed > 0
           },
           removeAll: (ids) => {
-            const live = ids.filter((id) => this.get(id) !== undefined)
+            // 隔离行没有活体，但明确删除同样要清凭据（投影里不再算属主）。
+            const existed = ids.filter((id) => this.get(id) !== undefined || this.hasQuarantined(id))
             const removed = this.removeAll(ids, undo)
-            if (removed > 0) for (const id of live) removals.add(id)
+            if (removed > 0) for (const id of existed) removals.add(id)
             return removed
           },
           setStatus: (id, s, d, p, r) => change(id, () => this.setStatus(id, s, d, p, r)),
@@ -412,6 +467,12 @@ export class SourceRegistry {
           log.error('凭据同步失败（本次沿用内嵌/上次确认值，下次 edit 再试）', e)
         }
       }
+      if (removals.size > 0 && JSON.stringify(this.quarantined) !== quarantineBefore) {
+        // 隔离清单的删除随凭据同步一起提交；写失败只留痕，重启后投影仍会把该 id 当孤儿清掉。
+        await writeJsonAtomic(quarantinePathOf(this.file), this.quarantined, { mode: 0o600, dirMode: 0o700 }).catch(
+          (e: unknown) => log.error('书源隔离清单更新失败：下次启动重试', e),
+        )
+      }
       if (removals.size === 0 && legacyDeletions.size === 0) await this.scheduleWrite()
       return result
     })
@@ -436,7 +497,17 @@ export class SourceRegistry {
   private credentialProjection(): Map<string, SourceAuth | undefined> {
     const live = new Map<string, SourceAuth | undefined>()
     for (const source of this.sources) live.set(source.id, source.auth)
+    // 隔离行仍算活属主：按 store 现值带入投影（损坏条目 get 给不出值，commit 按损坏保留原文）。
+    for (const row of this.quarantined) {
+      const id = quarantineRowId(row)
+      if (id === undefined || live.has(id)) continue
+      live.set(id, this.vault?.get('source', id))
+    }
     return live
+  }
+
+  private hasQuarantined(id: string): boolean {
+    return this.quarantined.some((row) => quarantineRowId(row) === id)
   }
 
   private scheduleWrite(): Promise<void> | undefined {
@@ -481,6 +552,18 @@ export class SourceRegistry {
 
   get(id: string): NovelSource | undefined {
     return this.byId.get(id)
+  }
+
+  /** 按 id 取脚本侧会话键（baseUrl）：活源优先；隔离行在修复或显式删除前同样给出自己的 baseUrl。 */
+  baseUrlOf(id: string): string | undefined {
+    const live = this.byId.get(id)
+    if (live !== undefined) return live.baseUrl
+    for (const row of this.quarantined) {
+      if (quarantineRowId(row) !== id) continue
+      const baseUrl = (row as Record<string, unknown>).baseUrl
+      if (typeof baseUrl === 'string' && baseUrl !== '') return baseUrl
+    }
+    return undefined
   }
 
   /** 对外视图：显式字段组装，剥离 raw/rules/auth */
@@ -553,7 +636,8 @@ export class SourceRegistry {
     return src
   }
 
-  /** 批量删除：返回实删数；未知 id 静默跳过、重复 id 幂等。一次 removeAll + 一次合并落盘，替代逐删逐写的 N 次全量重写。 */
+  /** 批量删除：返回实删数；未知 id 静默跳过、重复 id 幂等。隔离行同 id 一并移出（明确删除才真正清属主与凭据）。
+   *  一次 removeAll + 一次合并落盘，替代逐删逐写的 N 次全量重写。 */
   private removeAll(ids: string[], undo: (() => void)[]): number {
     const doomed = new Set(ids)
     const before = this.sources.length
@@ -574,7 +658,18 @@ export class SourceRegistry {
         }
       }
     }
-    return before - this.sources.length
+    let removed = before - this.sources.length
+    for (let i = this.quarantined.length - 1; i >= 0; i--) {
+      const row = this.quarantined[i]
+      const id = quarantineRowId(row)
+      if (id === undefined || !doomed.has(id)) continue
+      this.quarantined.splice(i, 1)
+      undo.push(() => {
+        this.quarantined.splice(i, 0, row)
+      })
+      removed += 1
+    }
+    return removed
   }
 
   /** 更新探针状态；probedAt 缺省取当前时间。返回是否找到。detail 缺省时清空旧 statusDetail——verified 不许残留上次 broken 的原因。
