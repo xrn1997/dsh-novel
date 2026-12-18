@@ -67,7 +67,7 @@ packages/plugin/src/index.ts  组合根：配置解析 → 部件装配 → 三�
 - **方向只向下**：`engine` 不认识服务与界面；`services` 不 import `api` / `tools` / 组合根；`api` 与 `tools` 互不 import，各自只消费服务门面。类型面反边同样算方向违例——「只是类型」不是绕过这张表的理由。
 - **规则前端**：`packages/engine/src/rule/*` 是编译前端区，只许按 `ENGINE_FRONTEND` 登记表取兄弟与判据单点（`packages/engine/src/grammar.ts` / `mode.ts`）；前端区之外只许经 `packages/engine/src/compiler.ts` 取用。
 - **两个投影面**：`packages/server/src/api/dispatch.ts` 只做传输关注点，路由身份与 body 形状从 wire 派生；`tools` 只 `import type` 门面，拥有工具声明、render、搜索结果派生与缺键投影。
-- **工具授权** 由 `packages/shared/src/config-names.ts` 的 `AGENT_CAPABILITIES` 定义工具、动作、权限与默认值。`packages/server/src/tools/agent-surface.ts` 按授权注册，`packages/server/src/tools/write-gate.ts` 在执行和审批后复核。`agentTools` 关闭或全部拒绝时撤下工具与技能。
+- **工具授权** 由 `packages/shared/src/config-names.ts` 的 `AGENT_CAPABILITIES` 定义工具、动作、权限与默认值。`packages/server/src/tools/agent-surface.ts` 按授权注册，`packages/server/src/tools/write-gate.ts` 在审批前校验参数快照和动作必填项，批准后复核授权，执行同一快照。`agentTools` 关闭或全部拒绝时撤下工具与技能。设置页由插件自绘，宿主设置服务可用时按插件实例退出自动建页，保留配置读写。
 - **错误**：认不出的规则语法在解析期抛 `UnsupportedRuleError`，带段级定位（`packages/engine/src/errors.ts`）；服务层只做投影，不吞错。
 - **校验**：配置 schema 由宿主 `schemastery` 提供（Cordis 装配契约）；HTTP body 由 `packages/shared` 的构造器与 `body-readers.ts` 成对保证。
 - **取值规约**：取位失败 → Miss、解析到空集合 → 空 List，两种值绝不折叠；唯一实现 `packages/engine/src/select.ts` 的 `reducePicked`。

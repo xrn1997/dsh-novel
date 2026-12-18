@@ -2,7 +2,8 @@
 import { AGENT_CAPABILITIES, AGENT_KEYS, type AgentCapability } from '@dsh-novel/shared/config-names.js'
 import { LOCAL_SOURCE_ID } from '@dsh-novel/shared/wire.js'
 import type { ResolvedConfig } from '../config.js'
-import type { ToolDefinition } from './tools.js'
+import { ToolArgsError, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
+import type { CheckAction, ToolDefinition } from './tools.js'
 
 interface Approval {
   request(question: {
@@ -41,18 +42,22 @@ function clean(value: unknown): string {
 
 function target(key: AgentCapability, args: Record<string, unknown>): string {
   if (key === 'agentImport' && typeof args.sourceJson === 'string') {
+    let raw: unknown
     try {
-      const raw: unknown = JSON.parse(args.sourceJson)
-      const rows: unknown[] = Array.isArray(raw) ? raw : [raw]
-      const labels = rows.slice(0, 5).map((row) => {
-        if (!row || typeof row !== 'object') return '?'
-        const item = row as Record<string, unknown>
-        return clean(item.bookSourceName) || clean(item.bookSourceUrl) || '?'
-      })
-      return `${rows.length} × ` + labels.join(', ') + (rows.length > 5 ? ' …' : '')
+      raw = JSON.parse(args.sourceJson)
     } catch {
-      return 'JSON (?)'
+      throw new ToolArgsError(['书源 JSON 解析失败'])
     }
+    const rows: unknown[] = Array.isArray(raw) ? raw : [raw]
+    if (!rows.some((item) => item !== null && typeof item === 'object' && !Array.isArray(item))) {
+      throw new ToolArgsError(['至少需要一个书源对象'])
+    }
+    const labels = rows.slice(0, 5).map((row) => {
+      if (!row || typeof row !== 'object') return '?'
+      const item = row as Record<string, unknown>
+      return clean(item.bookSourceName) || clean(item.bookSourceUrl) || '?'
+    })
+    return `${rows.length} × ` + labels.join(', ') + (rows.length > 5 ? ' …' : '')
   }
   const details = [args.action, args.title, args.sourceId, args.bookKey, args.keyword].map(clean).filter(Boolean)
   if (typeof args.chapterIndex === 'number') details.push(`#${args.chapterIndex}`)
@@ -66,19 +71,41 @@ export function createAgentGate(config: ResolvedConfig, approval: () => unknown,
     config.agentTools !== 'off' &&
     AGENT_KEYS.some((key) => has(AGENT_CAPABILITIES[key].tools, name) && config[key] !== 'deny')
   const mode = () => (AGENT_KEYS.some((key) => config[key] !== 'deny') ? config.agentTools : 'off')
-  function protect(tool: ToolDefinition, visible: (agent: object) => boolean): ToolDefinition {
+  function protect(
+    tool: ToolDefinition,
+    visible: (agent: object) => boolean,
+    checkAction: CheckAction,
+  ): ToolDefinition {
     const name = tool.name
+    const parameters = { ...tool.parameters, additionalProperties: false }
     return {
       ...tool,
+      parameters,
       async execute(args, exec) {
         const agent = exec.agent
-        const input = args as Record<string, unknown>
-        const key = capabilityOf(name, input)
-        if (!agent || !key || !visible(agent) || !permitted(name)) throw new Error('未授权此小说工具')
-        const access = config[key]
-        if (access !== 'allow' && access !== 'ask') throw new Error('未授权此小说操作')
+        if (!args || typeof args !== 'object' || Array.isArray(args)) throw new ToolArgsError(['工具参数必须是对象'])
+        // 与宿主工具调用的快照语义一致，审批展示和执行始终使用同一份参数。
+        const input = structuredClone(args) as Record<string, unknown>
+        if (!agent || !visible(agent) || !permitted(name)) throw new Error('未授权此小说工具')
         const signal = AbortSignal.any([exec.signal, lifetime.signal])
         signal.throwIfAborted()
+        // defineTool 在 execute 内才验形。询问前先用注册时的同一份 schema 和动作行排除无效调用，
+        // 包括未知 action：capabilityOf 认不出动作时也要给出参数错误，而不是误报工具未授权。
+        const errors = validateJsonSchemaValue(parameters, input, '')
+        if (errors.length) throw new ToolArgsError(errors)
+        checkAction(input)
+        for (const field of ['sourceId', 'bookKey', 'title', 'keyword']) {
+          const value = input[field]
+          if (typeof value === 'string' && !value.trim()) throw new ToolArgsError([field + ' 不能为空'])
+        }
+        if (typeof input.chapterIndex === 'number' && input.chapterIndex < 0)
+          throw new ToolArgsError(['chapterIndex 不能为负'])
+        if (typeof input.offsetRatio === 'number' && (input.offsetRatio < 0 || input.offsetRatio > 1))
+          throw new ToolArgsError(['offsetRatio 必须在 [0,1] 内'])
+        const key = capabilityOf(name, input)
+        if (!key) throw new Error('未授权此小说工具')
+        const access = config[key]
+        if (access !== 'allow' && access !== 'ask') throw new Error('未授权此小说操作')
         if (access === 'ask') {
           const service = approval() as Approval | undefined
           if (typeof service?.request !== 'function' || !exec.callId) {
@@ -114,8 +141,8 @@ export function createAgentGate(config: ResolvedConfig, approval: () => unknown,
           key === 'agentLocalRead' ||
           key === 'agentShelfRead' ||
           key === 'agentSourceRead'
-        if (!read && key !== 'agentSourceProbe') return tool.execute(args, exec)
-        const result = await tool.execute(args, { ...exec, signal })
+        if (!read && key !== 'agentSourceProbe') return tool.execute(input, exec)
+        const result = await tool.execute(input, { ...exec, signal })
         signal.throwIfAborted()
         return result
       },

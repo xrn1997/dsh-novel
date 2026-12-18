@@ -1,4 +1,4 @@
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import type { InferValue } from '@deepseek-ai/dsh-tools'
 import type { ReadingService } from '../services/reading/reading.js'
 import { SOURCE_STATUSES } from '@dsh-novel/shared/wire.js'
@@ -29,6 +29,10 @@ import { failedSources, truncationNotice } from './search-value.js'
 /** defineTool 产物；registerTools 的 ctxLike 镜像 Cordis ToolRuntime。 */
 export type ToolDefinition = ReturnType<typeof defineTool>
 
+/** action 相关的必填项不在宿主的静态 schema 中。验证函数仅供本插件使用，不交给注册表。 */
+export type CheckAction = (args: Record<string, unknown>) => void
+type ProtectTool = (tool: ToolDefinition, checkAction: CheckAction) => ToolDefinition
+
 /** 逐 step 激活判据（宿主 `register(def, { when })` 的窄镜像）：false 时工具既不进声明也不可调用。
  *  档位语义不在这里——`on-demand` 的判据由 `tools/exposure.ts` 生成，本层只认形状。 */
 export interface ToolActivationLike {
@@ -44,12 +48,12 @@ export interface ToolsCtxLike {
 const requireArgs = (action: string, present: object, needs: readonly string[]): void => {
   const values = present as Record<string, unknown>
   const missing = needs.filter((k) => values[k] === undefined || values[k] === null)
-  if (missing.length > 0) throw new Error(`dshnovel_${action} 缺少参数：${missing.join('、')}`)
+  if (missing.length > 0) throw new ToolArgsError([`dshnovel_${action} 缺少参数：${missing.join('、')}`])
 }
 
 /** 必填实参取用：`requireArgs` 已按 `needs` 验过，取不到是不可能状态，仍按同一错误通道炸。 */
 const needArg = <T>(value: T | undefined, name: string): T => {
-  if (value === undefined) throw new Error(`缺少必填参数：${name}`)
+  if (value === undefined) throw new ToolArgsError([`缺少必填参数：${name}`])
   return value
 }
 
@@ -113,7 +117,7 @@ const ACTION_FIELD = { type: 'string', required: true, description: '回显所�
  * 形状取「工具少 + action 枚举」而非每动词一工具：弱模型对 6 个工具名的辨识远好于 11+，
  * action 的合法取值、描述与缺参清单从 action 行派生，渲染纯函数住 `tools/render.ts`。
  */
-export function buildTools(service: ReadingService): ToolDefinition[] {
+export function buildTools(service: ReadingService, protect?: ProtectTool): ToolDefinition[] {
   const text = (s: string): Array<{ type: 'text'; text: string }> => [{ type: 'text', text: s }]
 
   const searchBooks = defineTool({
@@ -757,7 +761,16 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
     },
   })
 
-  return [searchBooks, readChapter, tocTool, shelf, sourceTool, addSource]
+  const definitions = [searchBooks, readChapter, tocTool, shelf, sourceTool, addSource]
+  if (!protect) return definitions
+  return definitions.map((tool) =>
+    protect(tool, (args) => {
+      const rows = tool === shelf ? shelfRows : tool === sourceTool ? sourceRows : undefined
+      if (!rows) return
+      if (typeof args.action !== 'string') throw new ToolArgsError(['缺少参数：action'])
+      requireArgs(args.action, args, rowOf<{ needs: readonly string[] }>(rows, args.action, tool.name).needs)
+    }),
+  )
 }
 
 /** 按定义表注册并返回聚合 disposer：新旧两条投递路径共用的注册形状。

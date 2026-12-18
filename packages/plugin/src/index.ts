@@ -248,6 +248,16 @@ export function apply(ctx: Context, config?: NovelConfig): void {
     'dsh-novel: log sink',
   )
 
+  // 自绘设置页仍使用宿主读写服务，只退出按 schema 自动建页。策略归插件实例，随注入子作用域释放。
+  ctx.inject(['settings'], (child) => {
+    const settings = child.get('settings') as
+      | { configure?: (policy: { auto: boolean }, owner: unknown) => () => void }
+      | undefined
+    if (typeof settings?.configure !== 'function') return
+    const configure = settings.configure.bind(settings)
+    child.effect(() => configure({ auto: false }, ctx.fiber), 'dsh-novel: settings presentation')
+  })
+
   const unknownKeys = Object.keys(config ?? {}).filter((key) => !Object.hasOwn(CONFIG_FIELDS, key))
   if (unknownKeys.length) log.warn('忽略未知配置项：' + unknownKeys.join(', '))
   // volatile 热更只留痕、不重建（消费方用时读当前值）；代理需重算一次，因为 fallback 启动期只取一次；
@@ -486,7 +496,9 @@ export function apply(ctx: Context, config?: NovelConfig): void {
             }
           ).on(event, listener),
       }
-      const definitions = buildTools(r.service).map((tool) => gate.protect(tool, (agent) => exposure.visible(agent)))
+      const definitions = buildTools(r.service, (tool, checkAction) =>
+        gate.protect(tool, (agent) => exposure.visible(agent), checkAction),
+      )
       void installAgentToolSurface(host, definitions, { ...exposure, permitted: gate.permitted }, undefined, (...a) =>
         log.warn(...a),
       )

@@ -43,6 +43,7 @@ interface FakeLogger {
   error(...args: unknown[]): void
 }
 interface FakeCtx {
+  fiber: object
   /** 缺成员的两条腿按可缺席建模：tests 里要故意拔掉它们验「响亮失败且不锁死 applied」 */
   logger?: ((name: string) => FakeLogger) | undefined
   on?: ((event: string, listener: (...args: unknown[]) => void) => () => boolean) | undefined
@@ -178,16 +179,19 @@ function fakeCtx(
    *  是 Connection 的关联服务，准入面内部读它时要过调用方的注入门禁（`connectionOf` 的注释）。
    *  旧宿主（`oldHostConnection`）没有这条关联服务：注入面永远等不齐，宿主的裸读仍是可用路径。 */
   const oldHostConnection = options.oldHostConnection === true
+  let settings: unknown
   const serviceOf = (name: string): unknown =>
-    name === 'skills'
-      ? skillsService
-      : name === 'connection'
-        ? options.connection
-        : name === 'connection.authentication'
-          ? options.connection === undefined || oldHostConnection
-            ? undefined
-            : { authenticate: () => undefined }
-          : undefined
+    name === 'settings'
+      ? settings
+      : name === 'skills'
+        ? skillsService
+        : name === 'connection'
+          ? options.connection
+          : name === 'connection.authentication'
+            ? options.connection === undefined || oldHostConnection
+              ? undefined
+              : { authenticate: () => undefined }
+            : undefined
   /** 新宿主 `ctx.agents` 目录的假面：`get` 按会话 id 找活 agent（与宿主 `agents.get` 的入参一致）。 */
   const agents: Array<{ session: { id: string } }> = []
   /** 新宿主上被 `ctx.tools.include` 收下的分面注册表。 */
@@ -226,6 +230,7 @@ function fakeCtx(
   /** 裸读准入面被调解的次数：本仓应当恒为 0（走了注入门禁那条路）。 */
   let bareAdmitCalls = 0
   const ctx: FakeCtx = {
+    fiber: {},
     logger: namedLogger,
     // 宿主服务读取口（cordis 的 `ctx.get`）：准入面按用时重查，`options` 由用例持有——用例中途接上
     // 或摘掉 connection，就是在验「在场按凭据判」与「缺席只留 fence」两条腿。
@@ -318,6 +323,10 @@ function fakeCtx(
     /** 裸读准入面被调解的次数：本仓应当恒为 0（只走注入门禁那条路）。 */
     bareAdmitCalls: (): number => bareAdmitCalls,
     /** 接上 / 摘掉准入面：等价于宿主里连接服务挂载与卸装（会重算 inject 的挂载状态）。 */
+    setSettings: (service: unknown) => {
+      settings = service
+      settleInjects()
+    },
     setConnection: (connection: FakeConnection | undefined) => {
       options.connection = connection
       settleInjects()
@@ -410,6 +419,27 @@ describe('Cordis 插件入口', () => {
     } finally {
       disposeAll()
     } // 断言失败也要复位 applied 守卫，别污染后续用例（目录归 setup.ts 登记簿）
+  })
+  it('自绘设置页按插件实例退出自动建页，支持服务晚到、替换与卸载', async () => {
+    const dir = await makeTempDir('novel-settings-policy-')
+    const { ctx, calls, setSettings, disposeAll } = fakeCtx()
+    const off = vi.fn()
+    const configure = vi.fn(() => off)
+    try {
+      mount(ctx, { dataDir: dir })
+      await waitFor(() => calls.some(isRoute))
+      setSettings({})
+      setSettings(undefined)
+      setSettings({ configure })
+      expect(configure).toHaveBeenCalledWith({ auto: false }, ctx.fiber)
+      setSettings(undefined)
+      expect(off).toHaveBeenCalledOnce()
+      setSettings({ configure })
+      expect(configure).toHaveBeenCalledTimes(2)
+    } finally {
+      disposeAll()
+    }
+    expect(off).toHaveBeenCalledTimes(2)
   })
   it('缺省关闭，不挂工具或 skill；热开启后按动作复核，撤销时旧引用失效', async () => {
     const dir = await makeTempDir('novel-tools-off-')
