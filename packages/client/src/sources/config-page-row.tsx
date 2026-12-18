@@ -90,7 +90,7 @@ export function NavIcon({ section }: { section: NavSectionKey }): ReactNode {
     case 'config.group.tts':
       return <Icon name="listen" className="novel-cfg-navicon" />
     case 'config.group.ttsDirector':
-      return <Icon name="ai" className="novel-cfg-navicon" />
+      return <Icon name="director" className="novel-cfg-navicon" />
     case 'config.engines':
       body = (
         <>
