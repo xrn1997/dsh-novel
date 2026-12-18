@@ -24,6 +24,7 @@ import type {
 import { apiGet, apiSend } from '../../../packages/client/src/app/api.js'
 import { engineKindOf, engineLabelOf } from '../../../packages/client/src/tts/engine-rows.js'
 import { EngineManager } from '../../../packages/client/src/tts/EngineManager.js'
+import { AGENT_CAPABILITIES, AGENT_KEYS, type AgentCapability } from '../../../packages/shared/src/config-names.js'
 import { NovelConfigCard, NovelConfigPageView } from '../../../packages/client/src/sources/config-page.js'
 import { zhTranslate } from '../../../packages/client/src/copy/index.js'
 import { must, pick } from '../../support/fixture.js'
@@ -837,6 +838,9 @@ describe('配置卡挂载', () => {
     ttsDirectorModel: field,
     ttsDirectorTimeoutMs: field,
     ttsDirectorMaxFragments: field,
+    ...(Object.fromEntries<typeof field>(
+      AGENT_KEYS.map((key) => [key, { ...field, text: AGENT_CAPABILITIES[key].default }]),
+    ) as Record<AgentCapability, typeof field>),
     agentTools: field,
   }
   const actions = { onEdit: () => {}, onReset: () => {}, onSave: () => {}, onDiscard: () => {} }

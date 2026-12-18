@@ -1,3 +1,4 @@
+import { skipKey } from '../app/util.js'
 import { hostWindow } from './mini-bar-state.js'
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
@@ -107,6 +108,7 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
     const win = hostWindow()
     if (win === null) return
     const onKey = (event: KeyboardEvent): void => {
+      if (skipKey(event)) return
       if (event.ctrlKey || event.metaKey || event.altKey) return
       // 事件可能落在 window / document 上（没有焦点控件的那一档）：那时 `el` 为 null，快捷键照常生效
       const el = event.target instanceof HTMLElement ? event.target : null
@@ -117,7 +119,7 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
         return
       // 同场有模态 / 浮层卡片认领了键盘层：全局快捷键让位给最上面那层。
       if (keyLayerActive()) return
-      if (event.key === ' ') {
+      if (event.key === ' ' && !event.shiftKey) {
         // Space 归手上的控件：焦点在按钮上时它是原生激活，不是全局播放/暂停。
         if (el !== null && el.closest('button, a[href], [role="button"]')) return
         // 按住不放的自动重复不算一次次「播放 / 暂停」意图（否则长按 Space 来回抖）。

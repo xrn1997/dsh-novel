@@ -1,3 +1,4 @@
+import { skipKey } from '../app/util.js'
 import type { ReactNode, RefObject } from 'react'
 import { useEffect, useId, useRef } from 'react'
 import { useCopy } from '../copy/index.js'
@@ -51,11 +52,11 @@ function isTabbable(el: HTMLElement): boolean {
 
 /** 键盘层序（`ADR-0037` 的「同场 Esc 的归属」）：同场两层各挂一条 document 监听时，一次 Esc 会把两层
  *  一起收——顶上那层还没表态，底下就已丢了现场。层序只住这一处，认领顺序 = 打开顺序，最上层先吃。 */
-const layers: symbol[] = []
+const layers: { stage: boolean }[] = []
 
 /** 认领一层键盘现场：`isTop()` 为假时这一层的 Esc / Tab 圈都不出手（入场焦点与还焦仍按挂载时机走）。 */
-export function claimKeyLayer(): { isTop: () => boolean; release: () => void } {
-  const token = Symbol('key-layer')
+export function claimKeyLayer(stage = false): { isTop: () => boolean; release: () => void } {
+  const token = { stage }
   layers.push(token)
   return {
     isTop: () => layers.at(-1) === token,
@@ -67,8 +68,8 @@ export function claimKeyLayer(): { isTop: () => boolean; release: () => void } {
 }
 
 /** 同场是否有任何一层认领了键盘现场：常驻层全局快捷键据此让路——一次 Esc 只收最上面那一层。 */
-export function keyLayerActive(): boolean {
-  return layers.length > 0
+export function keyLayerActive(allowStage = false): boolean {
+  return layers.some((layer) => !allowStage || !layer.stage)
 }
 
 /**
@@ -79,17 +80,20 @@ export function keyLayerActive(): boolean {
 export function useDialogContract({
   panelRef,
   onClose,
+  stage = false,
   opener = null,
 }: {
   panelRef: RefObject<HTMLDivElement | null>
   onClose: () => void
+  /** 摸鱼舞台自身接管 Esc，但不拦切换阅读方式。 */
+  stage?: boolean
   opener?: HTMLElement | null
 }): void {
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose // 每 render 刷新 ref：effect 内永远调到最新闭包
   useEffect(() => {
     const entered = document.activeElement
-    const layer = claimKeyLayer()
+    const layer = claimKeyLayer(stage)
     const focusables = (): HTMLElement[] =>
       panelRef.current === null ? [] : [...panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(isTabbable)
     const panel = panelRef.current
@@ -100,8 +104,9 @@ export function useDialogContract({
     initial?.focus()
     const onKey = (e: KeyboardEvent): void => {
       // 上面还压着一层时这一层不出手：Esc 与 Tab 圈都只归最上层。
-      if (!layer.isTop()) return
+      if (skipKey(e) || !layer.isTop()) return
       if (e.key === 'Escape') {
+        e.preventDefault()
         onCloseRef.current()
         return
       }

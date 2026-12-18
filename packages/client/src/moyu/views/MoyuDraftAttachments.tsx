@@ -1,5 +1,6 @@
+import { Icon } from '../../ui/icons.js'
 import type { Translate } from '../../copy/index.js'
-import { AttachmentFileIcon, CloseIcon, RefreshIcon } from './moyu-icons.js'
+import { RefreshIcon } from './moyu-icons.js'
 import { attachmentExtOf, attachmentSizeOf } from './moyu-stage-format.js'
 import { removeMoyuDraftAttachment, retryMoyuDraftAttachment } from '../draft.js'
 import type { MoyuDraftSnapshot } from '../draft.js'
@@ -66,7 +67,7 @@ export function MoyuDraftAttachments(props: MoyuDraftAttachmentsProps) {
                     aria-label={t('reader.moyu.attachment.remove', { name: imageName })}
                     onClick={() => removeMoyuDraftAttachment(attachment.id)}
                   >
-                    <CloseIcon />
+                    <Icon name="close" />
                   </button>
                 </div>
               )
@@ -85,7 +86,7 @@ export function MoyuDraftAttachments(props: MoyuDraftAttachmentsProps) {
                 title={fileName}
               >
                 <span className="novel-moyu-att-file-icon" aria-hidden="true">
-                  {uploading ? <span className="novel-moyu-att-spinner" /> : <AttachmentFileIcon />}
+                  {uploading ? <span className="novel-moyu-att-spinner" /> : <Icon name="file" />}
                 </span>
                 {failed ? (
                   <button
@@ -119,7 +120,7 @@ export function MoyuDraftAttachments(props: MoyuDraftAttachmentsProps) {
                   aria-label={t('reader.moyu.attachment.remove', { name: fileName })}
                   onClick={() => removeMoyuDraftAttachment(attachment.id)}
                 >
-                  <CloseIcon />
+                  <Icon name="close" />
                 </button>
               </div>
             )

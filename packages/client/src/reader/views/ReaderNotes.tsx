@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { queries } from '@dsh-novel/shared/wire.js'
@@ -136,6 +137,7 @@ export function ReaderNotes({
         <div className="novel-toolbar novel-notes-head">
           {stack.length > 1 && (
             <button type="button" className="novel-btn sm" onClick={back}>
+              <Icon name="left" size={14} />
               {t('reader.notesBack')}
             </button>
           )}

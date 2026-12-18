@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { navigate, routeStore } from '../../packages/client/src/app/store.js'
+import { navigate, routeStore, prefsStore, setPref } from '../../packages/client/src/app/store.js'
 import { ShelfView } from '../../packages/client/src/shelf/views/ShelfView.js'
 import { ProbePane } from '../../packages/client/src/sources/views/SettingsSection.js'
 import type { LocalImportResponse, LocalImportWarning } from '@dsh-novel/shared/wire.js'
@@ -363,7 +363,7 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
     navigate({ name: 'shelf' })
   })
 
-  it('本地书有封面走已有封面 img 分支；无封面仍是本地占位（不发明第二条封面路）', async () => {
+  it('本地书与在线书共用封面和首字占位，摸鱼模式不加载封面且保留出处与操作', async () => {
     const cover = '/novel-api/local/resource?id=local%3Au1&resourceId=r0'
     const deps = coreDeps({
       apiGet: vi.fn(async () => [
@@ -373,19 +373,24 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
     })
     render(createElement(ShelfView, { deps }))
     await waitFor(() => expect(screen.getByText('有封面')).toBeTruthy())
-    const cells = [...document.querySelectorAll('.novel-cell')]
-    const withCover = must(
-      cells.find((c) => c.textContent.includes('有封面')),
-      '有封面那张卡',
-    )
-    const img = withCover.querySelector<HTMLImageElement>('img.novel-cover')
-    expect(img?.getAttribute('src')).toBe(cover)
-    expect(withCover.querySelector('.novel-cover-fallback')).toBeNull() // 有封面就不写「本地」占位
-    const noCover = must(
-      cells.find((c) => c.textContent.includes('无封面')),
-      '无封面那张卡',
-    )
-    expect(noCover.querySelector('img.novel-cover')).toBeNull()
-    expect(noCover.querySelector('.novel-cover-fallback')?.textContent).toBe('本地')
+    const read = (): HTMLElement => screen.getByRole('button', { name: '阅读 有封面' })
+    expect(read().querySelector('img')?.getAttribute('src')).toBe(cover)
+    const missing = screen.getByRole('button', { name: '阅读 无封面' })
+    expect(missing.querySelector('img')).toBeNull()
+    expect(within(missing).getByText('无')).toBeTruthy()
+    expect(within(read()).getAllByText('本地')).toHaveLength(1)
+    expect(within(missing).getAllByText('本地')).toHaveLength(1)
+    const initial = prefsStore.get()
+    try {
+      act(() => setPref({ readingMode: 'moyu' }))
+      expect(read().querySelector('img')).toBeNull()
+      expect(within(read()).getAllByText('本地')).toHaveLength(1)
+      expect(within(missing).getAllByText('本地')).toHaveLength(1)
+      expect(screen.getByRole('button', { name: '导入本地书籍' })).toBeTruthy()
+      act(() => setPref({ readingMode: 'scroll' }))
+      expect(read().querySelector('img')?.getAttribute('src')).toBe(cover)
+    } finally {
+      act(() => setPref(initial))
+    }
   })
 })

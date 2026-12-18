@@ -1,4 +1,4 @@
-import { CheckIcon, CopyIcon } from './moyu-icons.js'
+import { Icon } from '../../ui/icons.js'
 import type { CSSProperties, ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useCopy } from '../../copy/index.js'
@@ -276,7 +276,7 @@ export function MoyuPreviewPane({
                     })
                   }}
                 >
-                  {copied ? <CheckIcon /> : <CopyIcon />}
+                  {copied ? <Icon name="check" /> : <Icon name="copy" />}
                 </button>
               </MoyuTooltip>
             </div>

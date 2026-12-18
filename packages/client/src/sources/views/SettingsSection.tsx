@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { paramOps, ROUTES } from '@dsh-novel/shared/wire.js'
@@ -124,16 +125,17 @@ export function SettingsSection({
       {loadError === null ? null : (
         <div className="novel-err novel-note-md">{t('sources.loadFailed', { detail: loadError })}</div>
       )}
-      {/* ① 待办收件箱：反常置顶；加载中/加载失败不渲染 */}
-      <InboxSection inbox={inbox} loadError={loadError} job={job} onVerify={verifyIds} />
-      {/* ② 任务槽：验证类任务的运行卡归位于此（导入任务的运行卡在导入弹层内——kind 分家） */}
+      {/* 任务槽：验证类任务的运行卡归位于此（导入任务的运行卡在导入弹层内——kind 分家） */}
       {job !== null && job.kind !== 'import' && job.phase === 'running' && (
         <div data-novel-job-slot>
           <ProbeRunCard job={job} />
         </div>
       )}
-      {/* ③ 源列表（资产清单）：过滤/编辑/批量/删除模态/行内动作全在其内 */}
+      {/* 源列表（资产清单）：过滤/编辑/批量/删除模态/行内动作全在其内 */}
       <SourceList
+        inboxAction={
+          inbox === null || loadError !== null ? null : <InboxSection inbox={inbox} job={job} onVerify={verifyIds} />
+        }
         sources={sources}
         job={job}
         onChanged={reload}
@@ -144,7 +146,7 @@ export function SettingsSection({
         loadError={loadError}
         deps={deps}
       />
-      {/* ④ 导入弹层：低频任务收纳；提交后自动关闭，完成事项经待办收件箱回流（闭环）。
+      {/* 导入弹层：低频任务收纳；提交后自动关闭，完成事项经待办收件箱回流（闭环）。
           焦点闭环与 Esc 归 `views/dialog.tsx`（宽档几何 = `.novel-modal.wide`，主人仍是样式层）。
           入场焦点按契约落面板内第一颗未禁用钮：缺省态是动作行「关闭」（更早的「导入粘贴内容」
           在无有效 JSON 时禁用），有完成回执时是回执里的「查看明细」。
@@ -184,88 +186,131 @@ export function SettingsSection({
   )
 }
 
-/** 待办收件箱：坏源/未验证两张任务卡——它是**提示**，不是台账。卡标题不印计数（读数唯一住址是
- * 列表头状态带）；每卡「✕ 忽略」按成员签名记账，成员集一变提示自动复现，忽略的卡折成「已忽略 N 张」。
- * **零待办整块不渲染**；加载中 / 加载失败也不渲染（不拿未知当「全部良好」）。每卡只留处置动作，
- * 逐源排查在列表行内「试跑」。`inbox` 由壳层一次派生后传下来。 */
+/** 提醒只在有未处理的书源时亮起。全部忽略后保留入口供恢复，任务进度和失败仍在列表外显示。 */
 function InboxSection({
   inbox,
-  loadError,
   job,
   onVerify,
 }: {
-  inbox: SourceInbox | null
-  loadError: string | null
+  inbox: SourceInbox
   job: JobState | null
   onVerify: (ids: string[]) => void
 }): ReactNode {
   const t = useCopy()
   const { muted } = useStore(inboxUi)
-  if (inbox === null || loadError !== null) return null
+  const [open, setOpen] = useState(false)
+  const closeRef = useRef<HTMLButtonElement>(null)
   const { shown, hidden } = visibleInboxCards(inboxCards(inbox), muted)
   if (shown.length === 0 && hidden.length === 0) return null
+  const count = shown.reduce((sum, card) => sum + card.sources.length, 0)
+  const hint =
+    count > 0 ? plural(t, count, 'sources.inbox.pending.one', 'sources.inbox.pending.other') : t('sources.inbox.muted')
   // 在途禁用面 = 任何任务：服务端**单任务槽**，import 在途时提交探针同样无处可去。
   const probing = job?.phase === 'running'
   return (
-    <div data-novel-inbox className="novel-inbox">
-      <div className="novel-inbox-head">
-        <strong>{t('sources.inbox.title')}</strong>
-        {/* 忽略态必须看得见才有出路：只剩隐藏行时网格不渲染，但「重新显示」一直在 */}
-        {hidden.length === 0 ? null : (
-          <span className="novel-muted" data-novel-inbox-hidden>
-            {plural(t, hidden.length, 'sources.inbox.hidden.one', 'sources.inbox.hidden.other')}
-            <button className="novel-btn sm" onClick={unmuteAllInboxCards}>
-              {t('sources.inbox.showAll')}
+    <>
+      <button
+        type="button"
+        className="novel-icon-btn novel-inbox-trigger"
+        data-novel-inbox-trigger
+        data-pending={count > 0}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={hint}
+        title={hint}
+        onClick={() => setOpen(true)}
+      >
+        <Icon name="inbox" size={17} />
+      </button>
+      {open && (
+        <Dialog
+          title={t('sources.inbox.title')}
+          onClose={() => setOpen(false)}
+          actions={
+            <button ref={closeRef} data-dialog-initial className="novel-btn sm" onClick={() => setOpen(false)}>
+              {t('common.close')}
             </button>
-          </span>
-        )}
-      </div>
-      {shown.length === 0 ? null : (
-        <div className="novel-inbox-grid">
-          {shown.map((c) => {
-            const copy = TODO_CARD[c.kind]
-            const label = t(copy.labelKey)
-            return (
-              <div key={c.kind} className={`novel-todo-card ${copy.tone}`} data-novel-todo={c.kind}>
-                <div className="novel-todo-head">
-                  <span className={`novel-todo-label ${copy.tone}`}>
-                    {copy.icon} {label}
-                  </span>
-                  <span className="novel-grow" />
-                  <button
-                    className="novel-btn sm"
-                    aria-label={t('sources.inbox.muteAria', { label })}
-                    title={t(copy.muteTitleKey)}
-                    onClick={() => muteInboxCard(c.kind, c.signature)}
-                  >
-                    {t('sources.inbox.mute')}
-                  </button>
-                </div>
-                <span className="novel-todo-names">{c.sources.map((s) => s.name).join(' · ')}</span>
+          }
+        >
+          <div data-novel-inbox className="novel-inbox">
+            {hidden.length === 0 ? null : (
+              <span className="novel-muted" data-novel-inbox-hidden>
+                {plural(t, hidden.length, 'sources.inbox.hidden.one', 'sources.inbox.hidden.other')}
                 <button
-                  className="novel-btn sm primary"
-                  disabled={probing}
-                  onClick={() => onVerify(inboxIds(inbox, c.kind))}
+                  className="novel-btn sm"
+                  onClick={() => {
+                    unmuteAllInboxCards()
+                    closeRef.current?.focus()
+                  }}
                 >
-                  {t(copy.actionKey)}
+                  {t('sources.inbox.showAll')}
                 </button>
-                <span className="novel-muted">{t(copy.hintKey)}</span>
+              </span>
+            )}
+            {shown.length === 0 ? null : (
+              <div className="novel-inbox-grid">
+                {shown.map((c) => {
+                  const copy = TODO_CARD[c.kind]
+                  const label = t(copy.labelKey)
+                  return (
+                    <div key={c.kind} className={`novel-todo-card ${copy.tone}`} data-novel-todo={c.kind}>
+                      <div className="novel-todo-head">
+                        <span className={`novel-todo-label ${copy.tone}`}>
+                          <Icon name={copy.icon} size={14} /> {label}
+                        </span>
+                        <span className="novel-grow" />
+                        <button
+                          className="novel-link-btn muted novel-todo-mute"
+                          aria-label={t('sources.inbox.muteAria', { label })}
+                          title={t(copy.muteTitleKey)}
+                          onClick={() => {
+                            muteInboxCard(c.kind, c.signature)
+                            closeRef.current?.focus()
+                          }}
+                        >
+                          {t('sources.inbox.mute')}
+                        </button>
+                      </div>
+                      <span className="novel-todo-names">{c.sources.map((s) => s.name).join(' · ')}</span>
+                      <div className="novel-todo-foot">
+                        <span className="novel-todo-hint">{t(copy.hintKey)}</span>
+                        <button
+                          className="novel-btn sm"
+                          disabled={probing}
+                          onClick={() => {
+                            setOpen(false)
+                            onVerify(inboxIds(inbox, c.kind))
+                          }}
+                        >
+                          {t(copy.actionKey)}
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
-            )
-          })}
-        </div>
+            )}
+          </div>
+        </Dialog>
       )}
-    </div>
+    </>
   )
 }
 
 /** 两类待办的卡面文案：表驱动——两分支各写一份 JSX 是近逐字双胞胎。文字只存键，图标与色档是数据。 */
 const TODO_CARD: Record<
   InboxKind,
-  { icon: string; labelKey: CopyKey; tone: 'err' | 'warn'; actionKey: CopyKey; hintKey: CopyKey; muteTitleKey: CopyKey }
+  {
+    icon: 'warning' | 'info'
+    labelKey: CopyKey
+    tone: 'err' | 'warn'
+    actionKey: CopyKey
+    hintKey: CopyKey
+    muteTitleKey: CopyKey
+  }
 > = {
   broken: {
-    icon: '✗',
+    icon: 'warning',
     labelKey: 'sources.filter.broken',
     tone: 'err',
     actionKey: 'sources.inbox.broken.action',
@@ -273,7 +318,7 @@ const TODO_CARD: Record<
     muteTitleKey: 'sources.inbox.broken.muteTitle',
   },
   unverified: {
-    icon: '?',
+    icon: 'info',
     labelKey: 'sources.filter.unverified',
     tone: 'warn',
     actionKey: 'sources.inbox.unverified.action',
@@ -331,6 +376,7 @@ export function ProbePane({
     <div className="novel-group">
       <div className="novel-toolbar">
         <button className="novel-btn" onClick={onBack}>
+          <Icon name="left" size={14} />
           {t('sources.probe.back')}
         </button>
         <button className="novel-btn" disabled={probing} onClick={run}>

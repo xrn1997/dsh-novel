@@ -155,7 +155,10 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
       expect(pagedSpy).toHaveBeenCalledWith(true)
       pagedSpy.mockClear()
 
-      fireEvent.keyDown(document, { key: 'm', altKey: true })
+      for (const extra of [{ ctrlKey: true }, { isComposing: true }, { repeat: true }, { shiftKey: true }]) {
+        expect(fireEvent.keyDown(document, { key: 'm', altKey: true, ...extra })).toBe(true)
+      }
+      fireEvent.keyDown(document, { key: 'µ', code: 'KeyM', altKey: true })
       await waitFor(() => expect(container.querySelector('.novel-moyu-stage')).not.toBeNull())
       expect(pagedSpy).not.toHaveBeenCalledWith(false)
       expect(container.querySelector('[data-novel-book-stage]')).toBeNull()
@@ -638,14 +641,14 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
     expect(container.querySelector('.novel-rdr-chap')?.textContent).toBe(name)
   })
 
-  it('点条上「下载」→ 弹范围面板（此时不开流）；点面板「⤓ 下载」→ streamExport 在途，成功后 saveBlob 按书名落盘', async () => {
+  it('点条上「下载」→ 弹范围面板（此时不开流）；点面板「确认下载」→ streamExport 在途，成功后 saveBlob 按书名落盘', async () => {
     const deps = readerDeps()
     render(reader(deps))
     await waitFor(() => expect(screen.getByText('1 / 1')).toBeTruthy()) // 目录未就绪时确认钮本就该禁用
     fireEvent.click(screen.getByRole('button', { name: '下载' }))
     expect(screen.getByRole('dialog', { name: '导出范围' })).toBeTruthy() // 第一步只开面板
     expect(deps.streamExport).not.toHaveBeenCalled()
-    fireEvent.click(within(screen.getByRole('dialog', { name: '导出范围' })).getByText('⤓ 下载'))
+    fireEvent.click(within(screen.getByRole('dialog', { name: '导出范围' })).getByText('确认下载'))
     await waitFor(() => expect(deps.streamExport).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(deps.saveBlob).toHaveBeenCalledTimes(1))
     expect(String(pick(pick(deps.saveBlob.mock.calls, 0), 1))).toBe('斗罗.txt')
@@ -659,7 +662,7 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
     const dlg = screen.getByRole('dialog', { name: '导出范围' })
     const inputs = within(dlg).getAllByRole('spinbutton') // type="number" → spinbutton
     fireEvent.change(pick(inputs, 0), { target: { value: '3' } }) // 3 > 1 倒置
-    const confirm = within(dlg).getByText('⤓ 下载')
+    const confirm = within(dlg).getByText('确认下载')
     expect((confirm as HTMLButtonElement).disabled).toBe(true)
     fireEvent.change(pick(inputs, 0), { target: { value: '1' } })
     expect((confirm as HTMLButtonElement).disabled).toBe(false)
@@ -675,7 +678,7 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
     render(reader(deps))
     await waitFor(() => expect(screen.getByText('1 / 1')).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: '下载' }))
-    fireEvent.click(within(screen.getByRole('dialog', { name: '导出范围' })).getByText('⤓ 下载'))
+    fireEvent.click(within(screen.getByRole('dialog', { name: '导出范围' })).getByText('确认下载'))
     await waitFor(() => expect(screen.getByText(/ExportFailed/)).toBeTruthy())
   })
 
@@ -1106,7 +1109,7 @@ describe('NovelView 顶部 tab 导航（书架|书城|书源管理|设置 并列
     const tabs = () => within(screen.getByRole('group', { name: '小说视图导航' }))
     fireEvent.click(tabs().getByRole('button', { name: '设置' }))
     await waitFor(() => expect(document.querySelector('[data-novel-view="settings"]')).not.toBeNull())
-    expect(screen.getByText('宿主没有提供设置服务，运行参数暂时不可改；其余功能不受影响。')).toBeTruthy()
+    expect(screen.getByText(/宿主没有提供设置服务.*cordis\.patch\.yml/)).toBeTruthy()
     expect(tabs().getByRole('button', { name: '设置' }).getAttribute('aria-pressed')).toBe('true')
   })
 })

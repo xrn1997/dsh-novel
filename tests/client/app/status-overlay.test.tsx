@@ -318,7 +318,7 @@ describe('任务卡去现场（消费半：喂现场 → 消费意图 → 滚动
       const section = render(<SettingsSection deps={deps} />)
       fireEvent.click(await screen.findByLabelText('更多动作 示例源'))
       fireEvent.click(screen.getByRole('menuitem', { name: '试跑 trace' }))
-      expect(await screen.findByText('← 返回源列表'), '没进试跑子视图').toBeTruthy()
+      expect(await screen.findByRole('button', { name: '返回源列表' }), '没进试跑子视图').toBeTruthy()
 
       act(() => requestJobOpen('probe'))
 
@@ -326,7 +326,7 @@ describe('任务卡去现场（消费半：喂现场 → 消费意图 → 滚动
       await waitFor(() => expect(into).toHaveBeenCalledTimes(1))
       expect(into.mock.instances[0], '滚动落点必须是任务卡根节点').toBe(card)
       expect(into).toHaveBeenCalledWith({ block: 'center' })
-      expect(screen.queryByText('← 返回源列表'), '意图到达后应已退回源列表、不在子视图里').toBeNull()
+      expect(screen.queryByRole('button', { name: '返回源列表' }), '意图到达后应已退回源列表、不在子视图里').toBeNull()
       expect(takeJobOpen()).toBeNull()
     } finally {
       if (originalInto === undefined) delete proto.scrollIntoView

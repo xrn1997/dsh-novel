@@ -1,9 +1,10 @@
+import { Icon } from '../../ui/icons.js'
 import type { Dispatch, SetStateAction } from 'react'
 import type { RefObject } from 'react'
 import type { Translate } from '../../copy/index.js'
 import type { MoyuMenuKey } from '../stage-chrome.js'
 import { MoyuTooltip } from './moyu-tooltip.js'
-import { MoreIcon, PanelIcon } from './moyu-icons.js'
+import { PanelIcon } from './moyu-icons.js'
 import { TabLabel } from './moyu-parts.js'
 
 export interface MoyuStageHeaderProps {
@@ -62,7 +63,7 @@ export function MoyuStageHeader(props: MoyuStageHeaderProps) {
                 aria-expanded={menu === 'more'}
                 onClick={() => setMenu((value) => (value === 'more' ? null : 'more'))}
               >
-                <MoreIcon />
+                <Icon name="more" />
               </button>
             </MoyuTooltip>
           </div>
@@ -114,7 +115,7 @@ export function MoyuStageHeader(props: MoyuStageHeaderProps) {
               aria-expanded={menu === 'views'}
               onClick={() => setMenu((value) => (value === 'views' ? null : 'views'))}
             >
-              <MoreIcon />
+              <Icon name="more" />
             </button>
           </MoyuTooltip>
         </div>

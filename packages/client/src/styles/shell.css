@@ -10,6 +10,9 @@
   flex-direction: column;
   height: 100%;
   overflow: hidden;
+  /* 容器查询锚：顶栏与各视图的窄档按**面板自身宽度**判定（宿主侧栏可拖窄）。 */
+  container-type: inline-size;
+  container-name: novel-panel;
 }
 .novel-main {
   flex: 1 1 auto;
@@ -79,10 +82,10 @@
   --novel-text: #eef0f4;
   --novel-text-2: #b4bcc8;
   --novel-text-3: #838c99;
-  --novel-fg: #ffffff;
+  --novel-fg: #17191d;
   --novel-brand: #5b93f5;
-  --novel-primary-fill: #3b76e8;
-  --novel-primary-hover: #4d85f0;
+  --novel-primary-fill: #eef0f4;
+  --novel-primary-hover: #cfd3d6;
   /* 派生色在此层必须重钉：自定义属性在声明处算完就继承下去，暗层换 --novel-brand 不会回填上层派生值。
      --novel-ring 不属此列：它直接读宿主 focus 语义 token（两态同名），暗层不重钉。 */
   --novel-brand-soft: color-mix(in srgb, #5b93f5 11%, transparent);
@@ -90,10 +93,12 @@
   --novel-brand-line: color-mix(in srgb, #5b93f5 38%, transparent);
   --novel-brand-strong: #8ab4f8;
   --novel-accent: #3b76e8;
-  --novel-accent-hover: #4d85f0;
   --novel-accent-soft: color-mix(in srgb, #5b93f5 18%, transparent);
   --novel-accent-line: color-mix(in srgb, #5b93f5 40%, transparent);
-  --novel-business: #5b93f5;
+  --novel-business: #7aaaff;
+  --novel-highlight: #94b9ff;
+  --novel-control-on: #8eabe0;
+  --novel-field: #1f2228;
   --novel-business-soft: color-mix(in srgb, #5b93f5 16%, transparent);
   --novel-business-line: color-mix(in srgb, #5b93f5 38%, transparent);
   --novel-business-ring: color-mix(in srgb, #5b93f5 22%, transparent);
@@ -123,7 +128,7 @@
   box-sizing: border-box;
 }
 .novel-view {
-  padding: var(--novel-sp-4) var(--novel-sp-5);
+  padding: 0;
   display: flex;
   flex-direction: column;
   gap: var(--novel-sp-4);
@@ -131,54 +136,126 @@
 /* ── 顶部 tab 导航（书架 | 书城 | 书源管理 | 设置）：IA 上四者并列，选择即切换下方内容。
    不做「书城预留位占位 chip」：占位不如真导航（书城已是两级分类浏览页本身）；书源管理 =
    宿主设置「小说」区块整体（不在 settings slot 再注册，单一归属在本面板）；设置 = 运行参数表单。
-   reader/search 是 tab 之下的沉浸内容流，各有自己的返回导航，本行不随行。 */
+   reader/search 是 tab 之下的沉浸内容流，各有自己的返回导航，本行不随行。
+   与会话清理共用顶栏尺寸。反馈入口靠右固定，极窄列或加大字号时页签可横向滚动。 */
 .novel-tabs {
+  flex: none;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--novel-sp-0);
-  padding: var(--novel-sp-4) var(--novel-sp-5) 0;
+  align-items: stretch;
+  gap: var(--novel-sp-4);
+  height: 52px;
+  padding: 0 18px 0 20px;
+  border-bottom: 1px solid var(--novel-border);
+}
+.novel-tab-strip {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--novel-sp-6);
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 .novel-tabs-issue {
   margin-left: auto;
+  align-self: center;
   display: inline-flex;
+  flex: none;
   align-items: center;
-  padding: var(--novel-sp-1) var(--novel-sp-3);
-  border-radius: var(--novel-r-sm);
-  color: var(--novel-text-3);
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 7px;
+  border-radius: 7px;
+  color: var(--novel-text-2);
   font-size: var(--novel-fs-sm);
+  line-height: 18px;
+  font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
   transition:
-    color var(--novel-dur) var(--novel-ease),
-    background var(--novel-dur) var(--novel-ease);
+    background-color var(--novel-dur-fast) var(--novel-ease),
+    color var(--novel-dur-fast) var(--novel-ease);
 }
 .novel-tabs-issue:hover {
-  color: var(--novel-business);
   background: var(--novel-hover);
+  color: var(--novel-link);
 }
 .novel-tabs button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 7px;
   background: none;
   border: none;
   color: var(--novel-text-2);
-  font-size: var(--novel-fs-base);
-  padding: var(--novel-sp-1) var(--novel-sp-5);
-  border-radius: var(--novel-r-sm);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 20px;
+  padding: 0 2px;
   cursor: pointer;
   font-family: inherit;
   white-space: nowrap;
-  transition:
-    background var(--novel-dur) var(--novel-ease),
-    color var(--novel-dur) var(--novel-ease);
+  transition: color var(--novel-dur-fast) var(--novel-ease);
+}
+.novel-tabs-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
 }
 .novel-tabs button:hover {
-  background: var(--novel-hover);
-  color: var(--novel-text);
+  color: var(--novel-link);
 }
 .novel-tabs button.on {
-  color: var(--novel-business);
-  background: var(--novel-business-soft);
+  color: var(--novel-highlight);
   font-weight: 600;
+}
+.novel-tabs button.on::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.5px;
+  border-radius: 2px 2px 0 0;
+  background: var(--novel-business);
+}
+/* 先收反馈文字，再收页签图标；触控和键盘均能抵达最后一项。 */
+@container novel-panel (max-width: 580px) {
+  .novel-tabs {
+    height: 44px;
+    padding: 0 var(--novel-sp-4);
+  }
+  .novel-tab-strip {
+    gap: 14px;
+  }
+  .novel-tabs button {
+    font-size: var(--novel-fs-md);
+  }
+  .novel-tabs-issue-label {
+    display: none;
+  }
+  .novel-tabs-issue {
+    padding: var(--novel-sp-1);
+  }
+}
+@container novel-panel (max-width: 450px) {
+  .novel-tabs {
+    padding: 0 10px;
+    gap: var(--novel-sp-3);
+  }
+  .novel-tab-strip {
+    gap: clamp(6px, 2.5cqi, 12px);
+  }
+  .novel-tabs button {
+    gap: 0;
+    font-size: var(--novel-fs-sm);
+  }
+  .novel-tabs-icon {
+    display: none;
+  }
+}
+.novel-tabs button:focus-visible {
+  outline-offset: -3px;
 }
 /* ── 全局状态条＝浮层 ─────────────────────────
    状态条必须是**浮层**：作为普通流内元素，泳道一挂就把下面内容顶下去、settle 再弹回，
@@ -219,18 +296,25 @@
   align-items: center;
 }
 .novel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--novel-sp-2);
   font: inherit;
   font-size: var(--novel-fs-md);
-  padding: var(--novel-sp-1) var(--novel-sp-4);
+  line-height: 20px;
+  min-height: 34px;
+  padding: 0 var(--novel-sp-4);
   border-radius: var(--novel-r-sm);
   cursor: pointer;
   border: 1px solid var(--novel-border);
-  background: transparent;
-  color: inherit;
+  background: var(--novel-bg);
+  color: var(--novel-text);
+  white-space: nowrap;
   transition:
-    background var(--novel-dur) var(--novel-ease),
-    border-color var(--novel-dur) var(--novel-ease),
-    color var(--novel-dur) var(--novel-ease);
+    background var(--novel-dur-fast) var(--novel-ease),
+    border-color var(--novel-dur-fast) var(--novel-ease),
+    color var(--novel-dur-fast) var(--novel-ease);
 }
 .novel-btn:hover {
   background: var(--novel-hover);
@@ -244,29 +328,99 @@
 }
 .novel-btn.sm {
   font-size: var(--novel-fs-sm);
-  padding: var(--novel-sp-0) var(--novel-sp-3);
+  min-height: 28px;
+  padding: 0 var(--novel-sp-3);
+  border-radius: calc(var(--novel-r-sm) - 1px);
+}
+.novel-btn.ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--novel-text-2);
+}
+.novel-btn.ghost:hover {
+  color: var(--novel-text);
+  background: var(--novel-hover);
 }
 .novel-btn.primary {
-  background: var(--novel-info-fill);
-  border-color: var(--novel-info-fill);
-  color: var(--novel-on-solid);
+  background: var(--novel-primary-fill);
+  border-color: transparent;
+  color: var(--novel-fg);
+  font-weight: 500;
 }
 .novel-btn.primary:hover {
-  background: var(--novel-info-hover);
-  border-color: var(--novel-info-hover);
+  background: var(--novel-primary-hover);
+  border-color: transparent;
 }
 /* 选中/在态的 ghost 钮（状态 chips、表头「编辑」）：business 描边 + 弱底 */
 .novel-btn.on {
   border-color: var(--novel-business-line);
   background: var(--novel-business-soft);
-  color: var(--novel-business);
+  color: var(--novel-highlight);
   font-weight: 500;
 }
 /* 危险动作：红字红边，但底不刷红——危险性由文案与确认动作表达（删除确认统一走模态） */
 .novel-btn.danger {
   color: var(--novel-err);
   border-color: var(--novel-err-line);
+  background: transparent;
 }
 .novel-btn.danger:hover {
   background: var(--novel-err-weak);
+}
+/* 纯文字动作（回到本轮 / 全选 / 清空选择 / 忽略）：低频工具只留文字，不画钮框。 */
+.novel-link-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--novel-highlight);
+  font: inherit;
+  font-size: var(--novel-fs-md);
+  line-height: 20px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.novel-link-btn:hover {
+  text-decoration: underline;
+}
+.novel-link-btn.muted {
+  color: var(--novel-text-2);
+  font-size: var(--novel-fs-sm);
+}
+.novel-link-btn.muted:hover {
+  color: var(--novel-text);
+}
+.novel-link-btn:focus-visible,
+.novel-icon-btn:focus-visible {
+  outline: 2px solid var(--novel-ring);
+  outline-offset: 2px;
+}
+.novel-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--novel-r-sm) - 1px);
+  background: transparent;
+  color: var(--novel-text-2);
+  cursor: pointer;
+  flex: none;
+  transition:
+    background var(--novel-dur-fast) var(--novel-ease),
+    color var(--novel-dur-fast) var(--novel-ease);
+}
+.novel-icon-btn:hover {
+  background: var(--novel-hover);
+  color: var(--novel-text);
+}
+.novel-icon-btn svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.novel-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }

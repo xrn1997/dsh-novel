@@ -1,5 +1,5 @@
 import type { ExposureChange, InstalledExposure } from './exposure.js'
-import { registerToolDefinitions, type ToolDefinition, type ToolWhen } from './tools.js'
+import type { ToolDefinition, ToolWhen } from './tools.js'
 
 /**
  * 工具面的**投递路径**：宿主新一代把逐 step 判据 `register(def, { when })` 换成「每个 Agent
@@ -9,7 +9,7 @@ import { registerToolDefinitions, type ToolDefinition, type ToolWhen } from './t
  * 两条路径共用同一份判据（`exposure.visible`），这里只管「按哪一代宿主的口投递」：
  * - 新宿主：`AgentToolRegistry` + `set`（逐 agent 重算，档位热更当场生效）。
  * - 旧宿主：`register(def, when)`（判据逐 step 求值）；新宿主上若拿不到注册表同样退到这条，
- *   宿主会忽略第二个实参 → 三档都表现为常驻，与 `ADR-0144` 决定5 的旧宿主口径一致，不炸也不藏。
+ *   宿主若忽略第二个实参，按需档已授权的工具声明可能常驻，执行入口仍检查可见性。
  */
 
 /** 宿主 `AgentToolRegistry` 的结构面（真类带私有成员，按名取构造口更省事，见 `loadAgentToolRegistry`）。 */
@@ -119,25 +119,41 @@ export async function installAgentToolSurface(
 ): Promise<AgentToolSurface> {
   const tools = host.tools
   const ctor = tools.include === undefined ? undefined : await load()
-  if (ctor === undefined || tools.include === undefined) {
-    // 旧宿主（或新宿主上取不到注册表）：逐 step 判据。新宿主会忽略 `{ when }` 第二实参，
-    // 表现为常驻——这正是 ADR-0144 给旧宿主定的口径，不炸不藏。
-    if (tools.include !== undefined) {
-      warn(
-        '宿主工具面没有 AgentToolRegistry（按需档退化为常驻）：工具仍可用，但「按需 / 关闭」两档在本次运行里不生效。',
-      )
-    }
-    // 旧路径逐 step 读判据：注册即完成，没有可见集要重算。
-    const disposeRegistered = registerToolDefinitions({ tools: host.tools }, definitions, exposure.when)
-    return {
-      reapply: () => undefined,
-      dispose: disposeRegistered,
+  const registered = new Map<string, () => void>()
+  const clear = () => {
+    for (const off of registered.values()) off()
+    registered.clear()
+  }
+  const sync = (register: (tool: ToolDefinition) => () => void) => {
+    try {
+      for (const tool of definitions) {
+        const off = registered.get(tool.name)
+        if (exposure.permitted?.(tool.name) === false) {
+          off?.()
+          registered.delete(tool.name)
+        } else if (!off) registered.set(tool.name, register(tool))
+      }
+    } catch (error) {
+      clear()
+      throw error
     }
   }
+  if (ctor === undefined || tools.include === undefined) {
+    // 旧宿主（或新宿主上取不到注册表）：逐 step 判据。新宿主会忽略 `{ when }` 第二实参，
+    // 按需档的工具声明可能常驻，关闭或没有授权动作的工具仍会注销。
+    if (tools.include !== undefined) {
+      warn(
+        '宿主工具面没有 AgentToolRegistry（按需档退化为常驻）：工具仍可用，按需工具声明可能常驻，调用时仍会检查权限。',
+      )
+    }
+    const reapply = () => sync((tool) => tools.register(tool, { when: exposure.when }))
+    reapply()
+    return { reapply, dispose: clear }
+  }
 
-  const names = definitions.map((tool) => tool.name)
   const registry = new ctor()
-  const toolDisposers = definitions.map((tool) => registry.register(tool))
+  const update = () => sync((tool) => registry.register(tool))
+  update()
   // 包含必须先于第一次 `set`：注册表要先进调用作用域，逐 agent 的可见集才有人读。
   let uninclude: () => void
   try {
@@ -145,7 +161,7 @@ export async function installAgentToolSurface(
   } catch (e) {
     // 包含失败是同名冲突一类硬错：同一作用域再 `register` 同名会再抛，收回这批注册、交入口留 error 痕。
     // 这不是可按档位降级的失败——宁可让「工具面这一轮不可用」显形，也不假装还能退回常驻。
-    for (const dispose of toolDisposers) dispose()
+    clear()
     throw e
   }
   /** `agents` 是可选服务，可能晚于本插件安装才出现：目录按用时重读，不把「缺席」冻结成永久缺格。 */
@@ -161,7 +177,7 @@ export async function installAgentToolSurface(
   // 整个 agent 创建；全量重算也会被一格拖住。失败一律 fail-closed（这一行保持空集）并留痕。
   const apply = (agent: object): void => {
     try {
-      registry.set(agent, exposure.visible(agent) ? names : [])
+      registry.set(agent, exposure.visible(agent) ? [...registered.keys()] : [])
     } catch (e) {
       try {
         registry.set(agent, [])
@@ -187,6 +203,7 @@ export async function installAgentToolSurface(
       if (agent !== undefined) apply(agent)
       return
     }
+    update()
     for (const agent of agentsNow()?.list() ?? []) apply(agent)
   }
 
@@ -205,7 +222,7 @@ export async function installAgentToolSurface(
     } catch {
       /* 取消失败也不再遮住原始错误 */
     }
-    for (const dispose of toolDisposers) dispose()
+    clear()
     uninclude()
     throw e
   }
@@ -214,7 +231,7 @@ export async function installAgentToolSurface(
     reapply,
     dispose: () => {
       offCreated()
-      for (const dispose of toolDisposers) dispose()
+      clear()
       uninclude()
     },
   }

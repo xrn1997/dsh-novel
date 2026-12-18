@@ -7,10 +7,9 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px 10px;
-  padding: 8px var(--novel-sp-5);
+  gap: 6px 12px;
+  padding: 10px var(--novel-sp-5) 12px;
   border-top: 1px solid color-mix(in srgb, var(--novel-paper-ink) 12%, transparent);
-  box-shadow: 0 -6px 20px color-mix(in srgb, var(--novel-paper-ink) 6%, transparent);
   color: var(--novel-paper-ink);
 }
 .novel-rdr.is-paged .novel-tts-bar {
@@ -127,12 +126,13 @@
 .novel-tts-now-meta {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
 }
 .novel-tts-seg {
   font-size: var(--novel-fs-xs);
-  opacity: 0.62;
+  opacity: 0.78;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -147,6 +147,10 @@
   align-items: center;
   gap: 2px;
   flex: none;
+}
+.novel-tts-chips .novel-rdr-ctl,
+.novel-tts-nav .novel-rdr-ctl {
+  min-height: 30px;
 }
 /* 听书选中态 / 设置开关的回显色跟纸走（跟读字色，ReaderView 现算）；brand 只在强制深色那一档回退。 */
 .novel-rdr-ctl.novel-tts-on {
@@ -189,15 +193,11 @@
      否则设置卡在触屏上滑不动。 */
   touch-action: auto;
   padding: 14px 16px;
-  background: color-mix(in srgb, var(--novel-layer-2) 94%, transparent);
-  backdrop-filter: blur(18px) saturate(1.15);
-  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  background: var(--novel-layer-2);
   color: var(--novel-text);
   border: 1px solid var(--novel-border);
-  border-radius: 13px;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 12%, transparent),
-    var(--novel-shadow-2);
+  border-radius: var(--novel-r-md);
+  box-shadow: var(--novel-shadow-pop);
   transform-origin: bottom right;
   animation: novel-tts-pop var(--novel-dur-mid) var(--novel-ease-out);
 }
@@ -207,6 +207,9 @@
   width: min(460px, calc(100vw - 32px));
   max-height: min(76vh, calc(100vh - 96px));
   padding: 12px 14px;
+}
+.novel-tts-bar .novel-tts-panel {
+  max-width: calc(100% - 16px);
 }
 .novel-tts-panel[data-scroll="inner"] > .novel-tts-cast {
   flex: 1 1 auto;
@@ -598,6 +601,16 @@
   color: var(--novel-text);
   border-color: var(--novel-border);
 }
+/* 阅读器可独立选择纸张和深色控制器。条上角色名与读数跟随条的墨色，浮窗和设置仍使用各自的面板色。 */
+.novel-tts-bar .novel-tts-now .novel-tts-cast-capsule {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  border-color: color-mix(in srgb, currentColor 14%, transparent);
+}
+.novel-tts-bar .novel-tts-now .novel-tts-cast-capsule:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  border-color: color-mix(in srgb, currentColor 25%, transparent);
+}
 .novel-tts-cast-capsule:focus-visible {
   outline: 2px solid var(--novel-ring);
   outline-offset: 2px;
@@ -658,7 +671,7 @@
   padding: 1px 6px;
   border-radius: 999px;
   font-size: 11px;
-  color: var(--novel-text-3);
+  color: var(--novel-text-2);
   background: var(--novel-hover);
   font-variant-numeric: tabular-nums;
 }
@@ -761,7 +774,7 @@
   border-radius: 999px;
   border: 1px solid var(--novel-border);
   background: var(--novel-hover);
-  color: var(--novel-text-3);
+  color: var(--novel-text-2);
   font: inherit;
   font-size: 11px;
   font-weight: 500;
@@ -769,16 +782,6 @@
   transition:
     border-color var(--novel-dur-fast) ease,
     background var(--novel-dur-fast) ease;
-}
-.novel-tts-cast-gender.is-male {
-  border-color: var(--novel-business-line);
-  background: var(--novel-tag-user-bg);
-  color: var(--novel-tag-user-fg);
-}
-.novel-tts-cast-gender.is-female {
-  border-color: var(--novel-err-line);
-  background: var(--novel-tag-msg-bg);
-  color: var(--novel-tag-msg-fg);
 }
 .novel-tts-cast-gender:hover:not(:disabled) {
   border-color: var(--novel-border-strong);
@@ -1567,23 +1570,6 @@
   stroke-width: 1.9;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-/* ── 书架「正在听」徽标（消费位置归 progress，这里只标播放态）──────────────── */
-/* 徽标钉在**封面顶左**（角落分工与「多选态让位给勾选标记」归 shelf.ts 那处注释）。 */
-.novel-card-head {
-  display: block;
-}
-.novel-card-now {
-  position: absolute;
-  top: var(--novel-sp-2);
-  left: var(--novel-sp-2);
-  z-index: 1;
-  padding: 0 var(--novel-sp-2);
-  border-radius: 999px;
-  font-size: var(--novel-fs-xs);
-  color: var(--novel-business);
-  background: color-mix(in srgb, var(--novel-bg) 68%, transparent);
-  white-space: nowrap;
 }
 /* ── 配置卡「引擎管理」（听书组内的对象数据管理区）────────────────────────── */
 /* 右侧工作区已回归宿主底色 --novel-bg，引擎行与导入导出面板轻抬一层到 --novel-layer-2。 */

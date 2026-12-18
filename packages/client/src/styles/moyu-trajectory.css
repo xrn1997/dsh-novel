@@ -1597,8 +1597,8 @@ button.novel-moyu-cmd-crumb:hover {
   cursor: pointer;
 }
 .novel-moyu-menu-confirm-actions .novel-btn.primary {
-  background: var(--novel-info-fill);
-  color: var(--novel-on-solid);
+  background: var(--novel-primary-fill);
+  color: var(--novel-fg);
 }
 .novel-moyu-menu-confirm-actions button:disabled {
   opacity: 0.5;
@@ -1638,6 +1638,9 @@ button.novel-moyu-cmd-crumb:hover {
   color: var(--novel-text);
 }
 .novel-moyu-menu-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--novel-sp-1);
   color: var(--novel-text-3);
   font-family: var(--novel-font-mono);
   font-size: var(--novel-fs-xs);

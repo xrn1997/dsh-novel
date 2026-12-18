@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 import type { CSSProperties, ReactNode, RefObject } from 'react'
 import type { ChapterEntry } from '@dsh-novel/shared/wire.js'
 import type { ExportRunState } from '../../app/export-run.js'
@@ -64,6 +65,9 @@ export function ReaderTopBar(props: {
     onListen,
   } = props
   const t = useCopy()
+  const exportLabel = exportState.running
+    ? t('reader.export.toolbarRunning', { kb: exportState.kb })
+    : t('reader.download')
   /** 下载钮的运行中标题：范围 > 全本（流未报总章数时只说「整本」）> 空闲态入口名。 */
   const exportTitle = exportState.running
     ? exportState.range === null
@@ -82,9 +86,7 @@ export function ReaderTopBar(props: {
     >
       <div className="novel-rdr-left">
         <button type="button" className="novel-rdr-ctl" aria-label={t('reader.shelf')} onClick={onExitToShelf}>
-          <svg aria-hidden="true" viewBox="0 0 16 16">
-            <path d="M10 3 5 8l5 5" />
-          </svg>
+          <Icon name="left" />
           <span className="novel-rdr-back-label">{t('reader.shelf')}</span>
         </button>
         {/* 正文内链的返回入口：**一次返回一条**；没押返回项时不渲染——不给点了没反应的按钮。 */}
@@ -92,10 +94,14 @@ export function ReaderTopBar(props: {
           <button
             type="button"
             className="novel-rdr-ctl novel-rdr-back-origin"
+            aria-label={t('reader.backToOrigin')}
             onClick={onBackOrigin}
             title={t('reader.backToOriginTitle')}
           >
-            {t('reader.backToOrigin')}
+            <svg className="novel-rdr-compact-icon" aria-hidden="true" viewBox="0 0 16 16">
+              <path d="m6 3-4 4 4 4M2 7h8a4 4 0 0 1 4 4v2" />
+            </svg>
+            <span className="novel-rdr-label">{t('reader.backToOrigin')}</span>
           </button>
         )}
       </div>
@@ -136,7 +142,8 @@ export function ReaderTopBar(props: {
             onClick={onToggleImportNotes}
             title={plural(t, importNotesCount, 'reader.importNotesTitle.one', 'reader.importNotesTitle.other')}
           >
-            {t('reader.importNotes')}
+            <Icon name="info" className="novel-rdr-compact-icon" />
+            <span className="novel-rdr-label">{t('reader.importNotes')}</span>
           </button>
         )}
         <button
@@ -144,17 +151,10 @@ export function ReaderTopBar(props: {
           className={exportState.running ? 'novel-rdr-ctl is-running' : 'novel-rdr-ctl'}
           onClick={onExport}
           title={exportTitle}
+          aria-label={exportLabel}
         >
-          {exportState.running ? (
-            t('reader.export.toolbarRunning', { kb: exportState.kb })
-          ) : (
-            <>
-              <svg aria-hidden="true" viewBox="0 0 16 16">
-                <path d="M8 2.5v8m0 0L5 7.5M8 10.5l3-3M3 13h10" />
-              </svg>
-              {t('reader.download')}
-            </>
-          )}
+          <Icon name="download" />
+          <span className="novel-rdr-label">{exportLabel}</span>
         </button>
         {/* 导出面板与 Aa／目录／注释／导入说明永不同场：互斥判据在 `reader-surfaces`，这里只摆当场面 */}
         {exportPanel}
@@ -177,7 +177,8 @@ export function ReaderTopBar(props: {
           onClick={onToggleToc}
           title={toc === null ? t('reader.contents') : t('reader.contentsWithCount', { n: toc.length })}
         >
-          {t('reader.contents')}
+          <Icon name="list" />
+          <span className="novel-rdr-label">{t('reader.contents')}</span>
         </button>
         <span className="novel-rdr-sep" aria-hidden="true" />
         {/* 听书 pill：起播入口与本书播放中的暂停/继续；选中态才用 brand。 */}
@@ -189,12 +190,8 @@ export function ReaderTopBar(props: {
           title={t('tts.listen')}
           onClick={onListen}
         >
-          <svg aria-hidden="true" viewBox="0 0 16 16">
-            <path d="M3 9a5 5 0 0 1 10 0" />
-            <rect x="2" y="9" width="2.6" height="4.6" rx="1.3" />
-            <rect x="11.4" y="9" width="2.6" height="4.6" rx="1.3" />
-          </svg>
-          {t('tts.listen')}
+          <Icon name="listen" />
+          <span className="novel-rdr-label">{t('tts.listen')}</span>
         </button>
         {prefsPanel}
       </div>

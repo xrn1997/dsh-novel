@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 import { WindowedRows } from '../../app/WindowedRows.js'
 /** 快速打开面板（原 `MoyuStage.tsx` 里的 `{quickOpen && (<div className="novel-moyu-quick">…)}` 子树）：
  *  输入过滤、↑↓ 选择、Enter 开预览、Esc / 点面板外收起。查询与选中状态随渲染树一起搬进本组件；
@@ -6,7 +7,6 @@ import { WindowedRows } from '../../app/WindowedRows.js'
 import type { ReactNode, RefObject } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useCopy } from '../../copy/index.js'
-import { SearchIcon } from './moyu-icons.js'
 import { highlightName } from './moyu-parts.js'
 import type { QuickEntry } from './types.js'
 
@@ -94,7 +94,7 @@ export function MoyuQuickOpen(props: MoyuQuickOpenProps): ReactNode {
     >
       <div className="novel-moyu-quick-head">
         <span className="novel-moyu-quick-icon">
-          <SearchIcon />
+          <Icon name="search" />
         </span>
         <input
           ref={quickInputRef}

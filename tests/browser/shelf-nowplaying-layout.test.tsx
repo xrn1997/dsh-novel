@@ -7,13 +7,14 @@ import { LOCAL_SOURCE_ID } from '@dsh-novel/shared/wire.js'
 import type { ShelfEntry } from '@dsh-novel/shared/wire.js'
 import { NovelView } from '../../packages/client/src/app/views/NovelView.js'
 import { routeStore } from '../../packages/client/src/app/store.js'
-import { NOVEL_CSS, NovelStyles } from '../../packages/client/src/styles.js'
+import { NovelStyles } from '../../packages/client/src/styles.js'
 import { ShelfView } from '../../packages/client/src/shelf/views/ShelfView.js'
 import { panelShelf, resetPanelShelf } from '../../packages/client/src/shelf/panel-shelf.js'
 import { ttsPlayer } from '../../packages/client/src/tts/player.js'
 import { makeCoreDeps } from '../client/fake-deps.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { launchBrowser } from './epub-host.js'
+import { contrastRatio, panelDocument } from './panel-theme.js'
 
 /**
  * 书架「正在听」徽标的几何门（`DSH_BROWSER_GATE=1` 打开，旧名 `DSH_EPUB_BROWSER` 仍认；默认整门跳过，`pnpm test` 不跑它）。
@@ -165,6 +166,39 @@ describe.skipIf(!ENABLED)('浏览器几何：书架「正在听」徽标 vs 书�
     return out.rows
   }
 
+  it.each([
+    [685, 5],
+    [1280, 9],
+  ])('%ipx 面板首行至少容纳 %i 本，避免书少时放大', async (width, minimum) => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 800 } })
+    try {
+      for (const count of [1, 14]) {
+        const books = Array.from({ length: count }, (_, i) => ({ ...entry(`样书${i}`, 'online'), bookKey: String(i) }))
+        panelShelf.set({ books, error: null, filter: 'all', keyword: '' })
+        const content = renderToStaticMarkup(
+          <div className="novel-root" data-novel-root data-novel-scope style={{ width }}>
+            <NovelStyles />
+            <ShelfView deps={makeCoreDeps({ apiGet: async () => books })} />
+          </div>,
+        )
+        await page.setContent('<!doctype html>' + content)
+        const cards = await page.getByRole('button', { name: /^阅读 样书/ }).evaluateAll((nodes) =>
+          nodes.map((node) => {
+            const { width, top } = node.getBoundingClientRect()
+            return { width, top }
+          }),
+        )
+        expect(cards).toHaveLength(count)
+        expect(cards.filter((card) => card.top === cards[0]?.top).length).toBeGreaterThanOrEqual(
+          Math.min(count, minimum),
+        )
+        expect(Math.max(...cards.map((card) => card.width))).toBeLessThanOrEqual(136)
+      }
+    } finally {
+      await page.close()
+    }
+  })
+
   /** 取那一本有书名的卡（网格末位还有导入引导卡） */
   function book(rows: Row[]): Row {
     const row = rows.find((r) => r.text === LONG_TITLE)
@@ -244,11 +278,11 @@ describe.skipIf(!ENABLED)('浏览器视觉：顶部 Tab 与书架深色模式勾
     resetPanelShelf()
   })
 
-  it('深色模式下多选勾选框不隐身（底色≠勾号字色），激活 Tab 跟随 business 蓝', async () => {
+  it.each(['light', 'dark'] as const)('%s 下多选勾、激活页签和搜索按钮有充足对比度', async (theme) => {
     routeStore.set({ route: { name: 'shelf' } })
     const novelHtml = renderToStaticMarkup(<NovelView />)
     const tabDoc = new DOMParser().parseFromString(novelHtml, 'text/html')
-    const tabsMarkup = tabDoc.querySelector('.novel-tabs')?.outerHTML ?? ''
+    const tabsMarkup = tabDoc.querySelector('[role=group]')?.outerHTML ?? ''
 
     const deps = makeCoreDeps({ apiGet: vi.fn(async () => [entry(LONG_TITLE, 'online')]) })
     const { container } = render(<ShelfView deps={deps} />)
@@ -257,35 +291,14 @@ describe.skipIf(!ENABLED)('浏览器视觉：顶部 Tab 与书架深色模式勾
     fireEvent.click(screen.getByRole('button', { name: `选择《${LONG_TITLE}》` }))
     const shelfMarkup = container.innerHTML
 
-    const darkVars = `
-      --dsw-alias-bg-base: #18181b;
-      --dsw-alias-bg-layer-2: #222226;
-      --dsw-alias-label-primary: #f9fafb;
-      --dsw-alias-brand-primary: #f9fafb;
-      --dsw-alias-button-info-fill: #4d6bfe;
-      --dsw-alias-label-on-color: #ffffff;
-      --dsw-alias-state-business-primary: #7aaaff;
-      --dsw-alias-state-business-tertiary: rgba(122, 170, 255, 0.16);
-    `
-    const page = await (await browser.newContext({ viewport: { width: 1200, height: 860 } })).newPage()
-    await page.setContent(
-      `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}body{${darkVars}}${NOVEL_CSS}</style></head>` +
-        `<body><div class="novel-root" data-novel-root data-novel-scope>${tabsMarkup}<div class="novel-main">${shelfMarkup}</div></div></body></html>`,
-    )
-    const res = await page.evaluate(() => {
-      const check = document.querySelector('.novel-cell.on .novel-check')
-      const tabOn = document.querySelector('.novel-tabs button.on')
-      return {
-        checkBg: check ? getComputedStyle(check).backgroundColor : '',
-        checkColor: check ? getComputedStyle(check).color : '',
-        tabColor: tabOn ? getComputedStyle(tabOn).color : '',
-      }
-    })
-    await page.context().close()
-
-    expect(res.checkBg).toBe('rgb(77, 107, 254)')
-    expect(res.checkColor).toBe('rgb(255, 255, 255)')
-    expect(res.checkBg).not.toBe(res.checkColor)
-    expect(res.tabColor).toBe('rgb(122, 170, 255)')
+    const page = await browser.newPage({ viewport: { width: 1200, height: 860 } })
+    try {
+      await page.setContent(panelDocument(tabsMarkup + shelfMarkup, theme))
+      expect(await contrastRatio(page.locator('[data-novel-pick="true"]'))).toBeGreaterThanOrEqual(3)
+      expect(await contrastRatio(page.getByRole('button', { name: '书架', pressed: true }))).toBeGreaterThanOrEqual(4.5)
+      expect(await contrastRatio(page.getByRole('button', { name: '搜索', exact: true }))).toBeGreaterThanOrEqual(4.5)
+    } finally {
+      await page.close()
+    }
   })
 })

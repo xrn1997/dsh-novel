@@ -53,13 +53,13 @@
   margin-top: var(--novel-sp-1);
 }
 .novel-btn.danger.solid {
-  background: var(--novel-err);
-  border-color: var(--novel-err);
+  background: var(--novel-err-solid);
+  border-color: var(--novel-err-solid);
   color: var(--novel-on-solid);
 }
 .novel-btn.danger.solid:hover {
-  filter: brightness(1.08);
-  background: var(--novel-err);
+  filter: brightness(0.93);
+  background: var(--novel-err-solid);
 }
 @keyframes novel-fade {
   from {

@@ -391,7 +391,7 @@ describe('Cordis 插件入口', () => {
     const dir = await makeTempDir('novel-entry-')
     const { ctx, calls, disposeAll } = fakeCtx()
     try {
-      mount(ctx, { dataDir: dir })
+      mount(ctx, { dataDir: dir, agentTools: 'on-demand' })
       // 任务准入闸：`start` 拒绝「没有已挂载 controller 服务该 owner」的工作，而宿主自带的
       // tool-jobs 在本机 web profile 里是 disabled → controller 必须由本插件自己挂。
       expect(calls.filter(isAttach).map((c) => c.label)).toEqual(['dsh-novel'])
@@ -411,22 +411,32 @@ describe('Cordis 插件入口', () => {
       disposeAll()
     } // 断言失败也要复位 applied 守卫，别污染后续用例（目录归 setup.ts 登记簿）
   })
-  it('agentTools=off：工具仍注册但判据恒 false，skill 不挂（判据恒 false 就不进声明）', async () => {
+  it('缺省关闭，不挂工具或 skill；热开启后按动作复核，撤销时旧引用失效', async () => {
     const dir = await makeTempDir('novel-tools-off-')
-    const { ctx, calls, skillCalls, disposeAll } = fakeCtx()
+    const { ctx, calls, skillCalls, emit, disposeAll } = fakeCtx()
+    const mode = ref<'always' | 'on-demand' | 'off'>('off')
+    const access = ref<'deny' | 'ask' | 'allow'>('allow')
     try {
-      mount(ctx, { dataDir: dir, agentTools: 'off' })
-      await waitFor(() => calls.filter(isTool).length === 6)
-      const gated = calls.filter(isTool)
-      expect(
-        gated.every((c) => typeof c.when === 'function'),
-        '关档必须走判据（页面上要能热切）',
-      ).toBe(true)
-      expect(
-        gated.every((c) => c.when?.({ agent: {} }) === false),
-        '关档判据不该放行',
-      ).toBe(true)
+      mount(ctx, { dataDir: dir, agentTools: mode, agentShelfRead: access } as never)
+      await waitFor(() => calls.some(isRoute))
+      expect(calls.filter(isTool)).toHaveLength(0)
       expect(skillCalls).toHaveLength(0)
+      mode[VOLATILE_WRITE]('always')
+      emit('loader/volatile-update', [['agentTools']])
+      await waitFor(() => calls.filter(isTool).length === 6)
+      const shelf = must(
+        calls.filter(isTool).find((c) => c.tool.name === 'dshnovel_shelf'),
+        'shelf',
+      ).tool
+      const exec = { agent: { id: 'caller' }, callId: '1', signal: new AbortController().signal } as never
+      await expect(shelf.execute({ action: 'list' }, exec)).resolves.toMatchObject({ books: [] })
+      await expect(shelf.execute({ action: 'remove', bookKey: 'k' }, exec)).rejects.toThrow(/审批/)
+      access[VOLATILE_WRITE]('deny')
+      emit('loader/volatile-update', [['agentShelfRead']])
+      await expect(shelf.execute({ action: 'list' }, exec)).rejects.toThrow()
+      mode[VOLATILE_WRITE]('off')
+      emit('loader/volatile-update', [['agentTools']])
+      expect(calls.filter((c) => c.kind === 'off-tool')).toHaveLength(6)
     } finally {
       disposeAll()
     }
@@ -450,11 +460,11 @@ describe('Cordis 插件入口', () => {
       disposeAll()
     }
   })
-  it('agentTools 缺省 = on-demand：工具按需、skill 在场；加载成功后该 agent 才可见', async () => {
+  it('agentTools = on-demand：工具按需、skill 在场；加载成功后该 agent 才可见', async () => {
     const dir = await makeTempDir('novel-tools-ondemand-')
     const { ctx, calls, skillCalls, emit, disposeAll } = fakeCtx()
     try {
-      mount(ctx, { dataDir: dir })
+      mount(ctx, { dataDir: dir, agentTools: 'on-demand' })
       await waitFor(() => calls.filter(isTool).length === 6)
       expect(skillCalls.map((s) => s.name)).toEqual(['novel-reading'])
       const gated = calls.filter(isTool)
@@ -471,7 +481,7 @@ describe('Cordis 插件入口', () => {
     const dir = await makeTempDir('novel-tools-user-invoke-')
     const { ctx, calls, emit, disposeAll } = fakeCtx()
     try {
-      mount(ctx, { dataDir: dir })
+      mount(ctx, { dataDir: dir, agentTools: 'on-demand' })
       await waitFor(() => calls.filter(isTool).length === 6)
       const when = must(mustAt(calls.filter(isTool), 0).when, '第一枚工具的 when')
       const session = { id: 'session-1' }
@@ -523,7 +533,7 @@ describe('Cordis 插件入口', () => {
     const { ctx, calls, emit, agents, includedRegistries, disposeAll } = fakeCtx({ generationTools: true })
     agents.push({ session: { id: 's-existing' } })
     try {
-      mount(ctx, { dataDir: dir })
+      mount(ctx, { dataDir: dir, agentTools: 'on-demand' })
       await waitFor(() => includedRegistries().length === 1)
       expect(includedRegistries(), '新宿主应走 include 那条投递路径').toHaveLength(1)
       expect(calls.filter(isTool), '新路径不再经 ctx.tools.register').toHaveLength(0)
@@ -557,7 +567,7 @@ describe('Cordis 插件入口', () => {
     const dir = await makeTempDir('novel-flush-')
     const { ctx, calls, disposeAll } = fakeCtx()
     try {
-      mount(ctx, { dataDir: dir })
+      mount(ctx, { dataDir: dir, agentTools: 'always', agentShelfWrite: 'allow' })
       await waitFor(() => calls.filter((c) => c.kind === 'tool').length === 6)
       const shelf = must(
         calls.find((c): c is CallOf<'tool'> => isTool(c) && c.tool.name === 'dshnovel_shelf'),
@@ -568,8 +578,14 @@ describe('Cordis 插件入口', () => {
       // 慢机器上窗口先到点，断言的就不是这条性质了。setImmediate 留给真实 I/O 轮询。
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
       // 工具体只从 exec.signal 取取消位（可选链，同 tests/tools）：按位置交一份最小面即可
-      await shelf.execute({ action: 'add', bookKey: 'k', title: '书', sourceId: 's' }, {} as never)
-      await shelf.execute({ action: 'save_progress', bookKey: 'k', chapterIndex: 7, offsetRatio: 0.5 }, {} as never)
+      await shelf.execute({ action: 'add', bookKey: 'k', title: '书', sourceId: 's' }, {
+        agent: { id: 'caller' },
+        signal: new AbortController().signal,
+      } as never)
+      await shelf.execute({ action: 'save_progress', bookKey: 'k', chapterIndex: 7, offsetRatio: 0.5 }, {
+        agent: { id: 'caller' },
+        signal: new AbortController().signal,
+      } as never)
       disposeAll() // 立刻卸载
       const file = path.join(dir, 'shelf.json')
       for (let i = 0; i < 2000 && !existsSync(file); i++) await new Promise((r) => setImmediate(r))

@@ -1,3 +1,5 @@
+import { useSearchShortcut } from '../../ui/shortcuts.js'
+import { Icon } from '../../ui/icons.js'
 import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { bodies, LOCAL_SOURCE_ID, paramOps, queries, ROUTES } from '@dsh-novel/shared/wire.js'
@@ -12,10 +14,10 @@ import {
   setPanelShelfFilter,
   setPanelShelfKeyword,
 } from '../panel-shelf.js'
-import { navigate, useStore, useStoreValue } from '../../app/store.js'
+import { navigate, prefsStore, useStore, useStoreValue } from '../../app/store.js'
 import { ttsPlayer } from '../../tts/player.js'
 import type { LocalImportResponse, ShelfEntry } from '@dsh-novel/shared/wire.js'
-import { coverFallbackChar, EmptyState, ProgressBar, SearchIcon, WarningList } from '../../ui/bits.js'
+import { coverFallbackChar, EmptyState, ProgressBar, WarningList } from '../../ui/bits.js'
 import { Dialog } from '../../ui/dialog.js'
 import { SearchRoundBar } from '../../search/views/SearchRoundBar.js'
 import {
@@ -32,8 +34,7 @@ import { coverTintClass, sourceTintClass } from '../../app/util.js'
 
 /** 本地书保留源 id 归 wire 契约（`LOCAL_SOURCE_ID`）：不要手抄 '__local__'，双份即漂移。 */
 
-/** 书架 tab 内容（与书城/书源管理并列）：行1 内容标题 + 灰字计数；行2 搜索框单独一行且整簇居中；
- * 行3 筛选簇（有书才渲染）；网格末位常驻「导入本地书籍」引导卡（空书架以 .novel-grid.solo 兜底）。
+/** 书架：标题与搜索、筛选、书单，网格末位常驻导入卡。摸鱼模式下用无封面的紧凑列表。
  * 不做「搜一本书」引导卡——同一职责不留第二个入口。筛选与卡片元信息归 shelf-model。
  * 承载元素口径：卡片与引导卡是真 <button>，删除钮是其**兄弟**而非后代（守卫 ui-system）；零行内 style。
  *
@@ -46,9 +47,11 @@ import { coverTintClass, sourceTintClass } from '../../app/util.js'
 
 export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): ReactNode {
   const t = useCopy()
+  const shortcut = useSearchShortcut()
   // 书架读取面、筛选/关键字与落架账都住面板期投影（`panel-shelf`）：切 tab 再回来不被卸载洗掉。
   const { books, error: loadError, keyword, filter } = useStore(panelShelf)
   /** 「正在听」只投影播放层的一格原语：整店订阅会让每段推进（段号、当前句）都把整张网格重渲染。 */
+  const plain = useStoreValue(prefsStore, (p) => p.readingMode === 'moyu')
   const playingBookKey = useStoreValue(ttsPlayer, (s) => (s.playing ? s.bookKey : null))
   const [imgFailed, setImgFailed] = useState<Record<string, boolean>>({})
   // 本地书导入（TXT / EPUB 按内容分流，服务端说了算）：隐藏 file input + 上传后直进阅读器
@@ -146,9 +149,13 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
       aria-label={t('shelf.import')}
       onClick={() => fileRef.current?.click()}
     >
-      <span className="novel-ghost-cover">＋</span>
-      <span className="novel-card-title">{t('shelf.import')}</span>
-      <span className="novel-card-meta">{t('shelf.importHint')}</span>
+      <span className="novel-ghost-cover">
+        <span className="novel-ghost-plus" aria-hidden="true">
+          +
+        </span>
+        <span className="novel-card-title">{t('shelf.import')}</span>
+        <span className="novel-card-meta">{t('shelf.importHint')}</span>
+      </span>
     </button>
   )
   /** 有警告的导入留在本页：先把新书摆进网格（服务端真相，含来源投影），再让用户自己点进阅读器 */
@@ -159,7 +166,7 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
     navigate({ name: 'reader', sourceId: b.sourceId, bookKey: b.bookKey, title: b.title })
   }
   return (
-    <div data-novel-view="shelf" className="novel-view">
+    <div ref={shortcut.root} data-novel-view="shelf" data-plain={plain} className="novel-view">
       <div className="novel-wrap">
         <header className="novel-shelf-head">
           <h1 className="novel-shelf-title">
@@ -180,8 +187,11 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
               aria-label={t('shelf.search.label')}
             >
               <label className="novel-searchbox">
-                <SearchIcon />
+                <Icon name="search" size={17} />
                 <input
+                  ref={shortcut.input}
+                  aria-keyshortcuts={shortcut.hint?.aria}
+                  title={shortcut.hint?.text}
                   value={keyword}
                   onChange={(e) => setPanelShelfKeyword(e.target.value)}
                   placeholder={t('shelf.search.placeholder')}
@@ -198,23 +208,28 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
               多选态里这一行让位给批量条（复用书源管理的 .novel-selbar 与同款词汇）——筛选
               随入场定格，「全选」的口径才有唯一答案。 */}
           {books === null || books.length === 0 ? null : selectMode ? (
-            <div data-novel-selbar className="novel-selbar">
+            <div data-novel-selbar className="novel-selbar novel-shelf-selbar">
               <strong>
                 {plural(t, selected.length, 'shelf.selected.one', 'shelf.selected.other', { n: selected.length })}
               </strong>
-              <button className="novel-btn sm" onClick={selectAllVisible}>
-                {t('shelf.selectAll')}
-              </button>
-              <button className="novel-btn sm" onClick={() => setSelected([])}>
-                {t('shelf.clearSelection')}
-              </button>
-              <button className="novel-btn sm danger" disabled={selected.length === 0} onClick={openBatchConfirm}>
-                {t('shelf.deleteSelected')}
-              </button>
+              <span className="novel-selbar-links">
+                <button className="novel-link-btn" onClick={selectAllVisible}>
+                  {t('shelf.selectAll')}
+                </button>
+                <button className="novel-link-btn" onClick={() => setSelected([])}>
+                  {t('shelf.clearSelection')}
+                </button>
+              </span>
               <span className="novel-grow" />
-              <button className="novel-btn sm" onClick={exitSelect}>
-                {t('shelf.exitSelect')}
-              </button>
+              <span className="novel-selbar-end">
+                <button className="novel-btn sm danger" disabled={selected.length === 0} onClick={openBatchConfirm}>
+                  {t('shelf.deleteSelected')}
+                </button>
+                <button className="novel-btn sm ghost" onClick={exitSelect}>
+                  <Icon name="exitSelect" size={14} />
+                  {t('shelf.exitSelect')}
+                </button>
+              </span>
             </div>
           ) : (
             <div className="novel-shelf-filter">
@@ -230,9 +245,12 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
                   </button>
                 ))}
               </div>
-              <button className="novel-btn sm" onClick={() => setSelectMode(true)}>
+              <span className="novel-sep" aria-hidden="true" />
+              <button className="novel-check-toggle" onClick={() => setSelectMode(true)}>
+                <Icon name="select" />
                 {t('shelf.select')}
               </button>
+              <span className="novel-sep" aria-hidden="true" />
               <span className="novel-shelf-sort">{t('shelf.sortNote')}</span>
             </div>
           )}
@@ -409,10 +427,8 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
                     }}
                   >
                     <span className="novel-cover-box">
-                      {/* 封面只有**这一条** img 分支（在线书与本地书共用）：本地 EPUB 的封面就是
-                              服务端落盘的封面资源 URL（SHELF_META 的 coverUrl），能显示就显示；
-                              本地书没有封面（或图挂了）才落「本地」占位——不发明第二条封面路。 */}
-                      {b.coverUrl !== undefined && !failed ? (
+                      {/* 在摸鱼模式下跳过封面请求，切换布局仍共用同一个书架和进度。 */}
+                      {plain ? null : b.coverUrl !== undefined && !failed ? (
                         <img
                           className="novel-cover"
                           src={b.coverUrl}
@@ -420,11 +436,9 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
                           loading="lazy"
                           onError={() => setImgFailed((m) => ({ ...m, [b.bookKey]: true }))}
                         />
-                      ) : isLocal ? (
-                        <span className="novel-cover-fallback sm">{t('shelf.local')}</span>
                       ) : (
-                        <span className={`novel-cover-fallback ${coverTintClass(b.title)}`}>
-                          {coverFallbackChar(b.title)}
+                        <span className={`novel-cover-fallback ${isLocal ? 'sm' : coverTintClass(b.title)}`}>
+                          <span className="novel-cover-char">{coverFallbackChar(b.title)}</span>
                         </span>
                       )}
                       {/* 封面顶左 = 「正在听」徽标（出流角标，不吃任何一行文字的宽度；待在书名行
@@ -432,18 +446,23 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
                               tests/browser/shelf-nowplaying-layout.test.tsx）。多选态顶左归勾选标记，
                               徽标让位（与「勾选占左上」的既有角落政策同一条判据；在听哪一本仍由迷你条说）。 */}
                       {nowPlaying && !selectMode ? (
-                        <span className="novel-card-now">{t('tts.shelf.nowPlaying')}</span>
+                        <span className="novel-card-now">
+                          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path d="M2 9h3v6H2zM8 3h3v18H8zM14 6h3v12h-3zM20 10h3v4h-3z" />
+                          </svg>
+                          {t('tts.shelf.nowPlaying')}
+                        </span>
                       ) : null}
-                      {/* 封面底左 = 出处身份，**同一个槽位只住一条**：在线书是来源 chip（色点按
-                              sourceId 派生四档 + 源名，超长省略、title 给全名），本地书是「本地」——
-                              shelfSourceTag 对本地书返回 null（判据与 isLocal 同一条），两者互斥，
-                              这一层永远只装一条，不会互相挤。多选态不动这一角。 */}
+                      {/* 来源只标一次，本地与在线共用同一个位置。 */}
                       <span className="novel-cover-foot">
                         {srcTag === null ? (
                           <span className="novel-local-tag">{t('shelf.local')}</span>
                         ) : (
-                          <span className={`novel-src-tag${srcTag.deleted ? ' gone' : ''}`} title={srcTag.text}>
-                            <span className={`novel-src-dot ${sourceTintClass(b.sourceId)}`} />
+                          <span
+                            className={`novel-src-tag ${sourceTintClass(b.sourceId)}${srcTag.deleted ? ' gone' : ''}`}
+                            title={srcTag.text}
+                          >
+                            <span className="novel-src-dot" />
                             {srcTag.text}
                           </span>
                         )}
@@ -453,18 +472,18 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
                       <span className="novel-card-title">{b.title}</span>
                     </span>
                     <span className="novel-card-meta">{meta.text}</span>
-                    {meta.pct === null ? null : <ProgressBar pct={meta.pct} />}
+                    {meta.pct === null ? null : <ProgressBar pct={meta.pct} label={b.title} />}
                   </button>
                   {/* 多选态：勾选标记占顶左（「正在听」徽标让位，见封面盒那一处）；单本 ✕ 退场
                           （同一职责不留第二个入口）。「本地」不在这里——它是出处身份，归封面底左槽位。 */}
                   {!selectMode ? null : (
-                    <span className="novel-check" aria-hidden="true">
-                      {picked ? '✓' : ''}
+                    <span className="novel-check" data-novel-pick={picked} aria-hidden="true">
+                      {picked ? <Icon name="check" size={14} /> : null}
                     </span>
                   )}
                   {!selectMode ? (
                     <button
-                      className="novel-btn sm novel-card-x"
+                      className="novel-card-x"
                       title={t('shelf.deleteBook')}
                       aria-label={t('shelf.deleteBookAria', { title: b.title })}
                       onClick={() => {
@@ -472,7 +491,9 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
                         setPendingDel({ books: [b], batch: false })
                       }}
                     >
-                      ✕
+                      <span className="novel-card-x-chip" aria-hidden="true">
+                        <Icon name="remove" size={14} />
+                      </span>
                     </button>
                   ) : null}
                 </div>

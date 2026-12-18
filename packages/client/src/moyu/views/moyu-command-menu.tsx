@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronRightIcon, AttachmentFileIcon as DocIcon } from './moyu-icons.js'
+import { Icon } from '../../ui/icons.js'
 import { Fragment, useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import type { KeyboardEvent, ReactNode, RefObject } from 'react'
 import type {
@@ -57,14 +57,6 @@ function PaperclipIcon(): ReactNode {
   )
 }
 
-function FolderSmallIcon(): ReactNode {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M1.75 3.5C1.75 2.95 2.2 2.5 2.75 2.5H6L7.5 4H13.25C13.8 4 14.25 4.45 14.25 5V12.5C14.25 13.05 13.8 13.5 13.25 13.5H2.75C2.2 13.5 1.75 13.05 1.75 12.5V3.5Z" />
-    </svg>
-  )
-}
-
 function ChatBubbleIcon(): ReactNode {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -77,13 +69,13 @@ function CandidateGlyph({ icon }: { icon: NonNullable<InputTriggerCandidate['ico
   if (icon === 'file')
     return (
       <span className="novel-moyu-cmd-icon" aria-hidden="true">
-        <DocIcon />
+        <Icon name="file" />
       </span>
     )
   if (icon === 'folder')
     return (
       <span className="novel-moyu-cmd-icon" aria-hidden="true">
-        <FolderSmallIcon />
+        <Icon name="folderClosed" />
       </span>
     )
   if (icon === 'session')
@@ -92,10 +84,10 @@ function CandidateGlyph({ icon }: { icon: NonNullable<InputTriggerCandidate['ico
         <ChatBubbleIcon />
       </span>
     )
-  const Icon = icon
+  const CandidateIcon = icon
   return (
     <span className="novel-moyu-cmd-icon" aria-hidden="true">
-      <Icon size={16} />
+      <CandidateIcon size={16} />
     </span>
   )
 }
@@ -280,7 +272,7 @@ export function MoyuCommandMenu(props: MoyuCommandMenuProps): ReactNode {
               onClick={() => controller?.pick(groupSource, index, 'drill')}
             >
               <span className="novel-moyu-cmd-tab-hint">{t('reader.moyu.command.drillHint')}</span>
-              <ChevronRightIcon />
+              <Icon name="right" />
             </button>
           </div>
         ) : (
@@ -443,7 +435,7 @@ export function MoyuCommandMenu(props: MoyuCommandMenuProps): ReactNode {
                       )}
                       {option.active === true && (
                         <span className="novel-moyu-popup-check" aria-hidden="true">
-                          <CheckIcon />
+                          <Icon name="check" />
                         </span>
                       )}
                     </button>

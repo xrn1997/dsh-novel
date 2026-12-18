@@ -1,4 +1,4 @@
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon } from './moyu-icons.js'
+import { Icon } from '../../ui/icons.js'
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FocusEvent, KeyboardEvent, ReactNode } from 'react'
 import { useIsomorphicLayoutEffect } from '../../app/use-isomorphic-layout-effect.js'
@@ -19,14 +19,6 @@ export interface MoyuModelSelectProps {
   effortChoices: readonly MoyuEffortChoice[]
   effortLabel: string | undefined
   onSelect: (selection: { provider: string; model: string; reasoningEffort?: string }) => void
-}
-
-function ChevronDownIcon(): ReactNode {
-  return (
-    <svg viewBox="1 1 14 14" aria-hidden="true">
-      <path d="M4 6L7.29289 9.29289C7.68342 9.68342 8.31658 9.68342 8.70711 9.29289L12 6" />
-    </svg>
-  )
 }
 
 function CloseFillIcon(): ReactNode {
@@ -329,7 +321,7 @@ export function MoyuModelSelect({
           <span className="novel-moyu-model-name">{modelName}</span>
           {effortLabel !== undefined && <span className="novel-moyu-model-effort">{effortLabel}</span>}
           <span className="novel-moyu-select-chevron" aria-hidden="true">
-            <ChevronDownIcon />
+            <Icon name="down" />
           </span>
         </button>
       </MoyuTooltip>
@@ -356,7 +348,7 @@ export function MoyuModelSelect({
                 <span className="novel-moyu-model-cell-label">{t('reader.moyu.launch.modelPaneLabel')}</span>
                 <span className="novel-moyu-model-cell-value">{modelName}</span>
                 <span className="novel-moyu-model-cell-chevron" aria-hidden="true">
-                  <ChevronRightIcon />
+                  <Icon name="right" />
                 </span>
               </button>
               {effortChoices.length > 0 && (
@@ -372,7 +364,7 @@ export function MoyuModelSelect({
                   <span className="novel-moyu-model-cell-label">{t('reader.moyu.launch.effortGroup')}</span>
                   <span className="novel-moyu-model-cell-value">{effortLabel}</span>
                   <span className="novel-moyu-model-cell-chevron" aria-hidden="true">
-                    <ChevronRightIcon />
+                    <Icon name="right" />
                   </span>
                 </button>
               )}
@@ -388,7 +380,7 @@ export function MoyuModelSelect({
                   aria-label={t('reader.moyu.launch.modelBack')}
                   onClick={() => backToRoot('model')}
                 >
-                  <ChevronLeftIcon />
+                  <Icon name="left" />
                   <span>{t('reader.moyu.launch.modelPaneLabel')}</span>
                 </button>
               )}
@@ -461,7 +453,7 @@ export function MoyuModelSelect({
                           <span className="novel-moyu-menu-item-left">
                             <span>{route.name}</span>
                           </span>
-                          {checked && <CheckIcon />}
+                          {checked && <Icon name="check" />}
                         </button>
                       )
                     })}
@@ -485,7 +477,7 @@ export function MoyuModelSelect({
                   aria-label={t('reader.moyu.launch.modelBack')}
                   onClick={() => backToRoot('effort')}
                 >
-                  <ChevronLeftIcon />
+                  <Icon name="left" />
                   <span>{t('reader.moyu.launch.effortGroup')}</span>
                 </button>
               )}
@@ -509,7 +501,7 @@ export function MoyuModelSelect({
                         <span className="novel-moyu-menu-item-left">
                           <span>{choice.label}</span>
                         </span>
-                        {checked && <CheckIcon />}
+                        {checked && <Icon name="check" />}
                       </button>
                     )
                   })

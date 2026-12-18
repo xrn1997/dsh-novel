@@ -1,3 +1,4 @@
+import { AGENT_CAPABILITIES, AGENT_KEYS } from '@dsh-novel/shared/config-names.js'
 import { vi } from 'vitest'
 import type { Mock } from 'vitest'
 
@@ -112,7 +113,8 @@ export function fakeRemoteSettings(options: FakeRemoteSettingsOptions = {}): Fak
     cacheMaxBytes: 209715200,
     localImportMaxBytes: 52428800,
     proxyUrl: '',
-    agentTools: 'on-demand',
+    agentTools: 'off',
+    ...Object.fromEntries(AGENT_KEYS.map((name) => [name, AGENT_CAPABILITIES[name].default])),
     ttsDefaultEngine: 'builtin:baidu',
     ttsDefaultRate: 1,
     ttsDefaultVolume: 0.8,

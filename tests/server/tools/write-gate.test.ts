@@ -1,97 +1,79 @@
 import { describe, expect, it, vi } from 'vitest'
-import { installWriteGate, writeActionOf, WRITE_ACTIONS } from '@dsh-novel/server/tools/write-gate.js'
-import type { PendingToolCall, PreToolDecision } from '@dsh-novel/server/tools/write-gate.js'
+import { resolveConfig } from '@dsh-novel/server/config.js'
+import { createAgentGate, capabilityOf } from '@dsh-novel/server/tools/write-gate.js'
+import { buildTools } from '@dsh-novel/server/tools/tools.js'
+import type { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
+import { must } from '../../support/fixture.js'
 
-/**
- * 写动作确认门：认表（工具名 → 写动作集）、置 ask、不替宿主做决定。
- * 三态：审批在场 → ask（不调 next，工具体不执行）；审批缺席 → 放行并记一次 info；读动作 → 放行。
- */
-
-type Handler = (exec: PendingToolCall, next: () => Promise<PreToolDecision>) => Promise<PreToolDecision>
-
-function fakeHost(opts: { approval?: unknown; throwOn?: boolean } = {}) {
-  let handler: Handler | undefined
-  return {
-    get: vi.fn((name: string) => (name === 'approval' ? opts.approval : undefined)),
-    on: vi.fn((_event: 'tools/pre-execute', h: Handler) => {
-      if (opts.throwOn === true) throw new Error('unknown event')
-      handler = h
-      return () => undefined
-    }),
-    invoke: (name: string, args: unknown): Promise<PreToolDecision> => {
-      if (handler === undefined) throw new Error('门没装上')
-      return handler({ name, arguments: args }, async () => ({ kind: 'allow' }))
-    },
-  }
+function setup() {
+  const removeBook = vi.fn(async () => ({ removed: true }))
+  const shelfList = vi.fn(() => [])
+  const request = vi
+    .fn<(input: { callId: string; displayReason: { zh: string } }) => Promise<string>>()
+    .mockResolvedValue('allowed-once')
+  const gate = createAgentGate(resolveConfig({ agentTools: 'always' }), () => ({ request }), vi.fn())
+  const raw = buildTools({ removeBook, shelfList } as unknown as ReadingService)
+  const shelf = gate.protect(
+    must(
+      raw.find((tool) => tool.name === 'dshnovel_shelf'),
+      'shelf',
+    ),
+    () => true,
+  )
+  const exec = { agent: { id: 'a' }, signal: new AbortController().signal, callId: 'c' }
+  const remove = () => shelf.execute({ action: 'remove', bookKey: 'local:a\nB' }, exec as never)
+  return { removeBook, shelfList, request, gate, shelf, exec, remove }
 }
-
-const silentLog = { info: vi.fn(), warn: vi.fn() }
-
-describe('writeActionOf：写动作表是唯一判据', () => {
-  it('导入整个工具都是写；书架与书源只认点名动作', () => {
-    expect(WRITE_ACTIONS.dshnovel_import_source).toEqual(['*'])
-    expect(writeActionOf('dshnovel_import_source', { sourceJson: '[]' })).toBe('*')
-    for (const action of ['add', 'remove', 'save_progress']) {
-      expect(writeActionOf('dshnovel_shelf', { action }), action).toBe(action)
+describe('Agent 执行授权', () => {
+  it('按动作和来源判定，未知动作无授权项', () => {
+    for (const [tool, actions] of Object.entries({
+      shelf: {
+        list: 'agentShelfRead',
+        add: 'agentShelfWrite',
+        save_progress: 'agentShelfWrite',
+        remove: 'agentShelfRemove',
+      },
+      source: {
+        list: 'agentSourceRead',
+        probe: 'agentSourceProbe',
+        remove: 'agentSourceRemove',
+        enable: 'agentSourceToggle',
+        disable: 'agentSourceToggle',
+        'ai-enable': 'agentSourceAiToggle',
+        'ai-disable': 'agentSourceAiToggle',
+      },
+    })) {
+      for (const [action, key] of Object.entries(actions))
+        expect(capabilityOf('dshnovel_' + tool, { action })).toBe(key)
+      expect(capabilityOf('dshnovel_' + tool, { action: 'unexpected' })).toBeUndefined()
     }
-    expect(writeActionOf('dshnovel_shelf', { action: 'list' })).toBeNull()
-    for (const action of ['remove', 'enable', 'disable', 'ai-enable', 'ai-disable']) {
-      expect(writeActionOf('dshnovel_source', { action }), action).toBe(action)
-    }
-    expect(writeActionOf('dshnovel_source', { action: 'probe' })).toBeNull()
-    expect(writeActionOf('dshnovel_source', { action: 'list' })).toBeNull()
+    expect(capabilityOf('dshnovel_read', { sourceId: '__local__' })).toBe('agentLocalRead')
+    expect(capabilityOf('dshnovel_read', { sourceId: 'online' })).toBe('agentRead')
+    expect(capabilityOf('dshnovel_toc', { sourceId: '__local__' })).toBe('agentLocalRead')
+    expect(capabilityOf('dshnovel_import_source', {})).toBe('agentImport')
   })
-
-  it('不认识的工具 / 形状不全的参数都不判成写（不替调用方猜）', () => {
-    expect(writeActionOf('dshnovel_read', { sourceId: 's' })).toBeNull()
-    expect(writeActionOf('other_tool', { action: 'remove' })).toBeNull()
-    expect(writeActionOf('dshnovel_shelf', null)).toBeNull()
-    expect(writeActionOf('dshnovel_shelf', {})).toBeNull()
-    expect(writeActionOf('dshnovel_shelf', { action: 42 })).toBeNull()
+  it('同一工具的查看可免审，移除每次审批，非一次性批准不执行', async () => {
+    const w = setup()
+    await w.shelf.execute({ action: 'list' }, w.exec as never)
+    expect(w.request).not.toHaveBeenCalled()
+    w.request.mockResolvedValueOnce('rejected')
+    await expect(w.remove()).rejects.toThrow()
+    expect(w.removeBook).not.toHaveBeenCalled()
+    await w.remove()
+    expect(w.request).toHaveBeenCalledTimes(2)
+    expect(w.request.mock.calls[1]?.[0].callId).toBe('c')
+    expect(w.request.mock.calls[1]?.[0].displayReason.zh).toContain('local:a B')
+    expect(w.removeBook).toHaveBeenCalledOnce()
   })
-})
-
-describe('installWriteGate：ask / 放行 / 缺席三态', () => {
-  it('审批在场：写动作置 ask 且不调 next（工具体不执行），文案带中英两档', async () => {
-    const host = fakeHost({ approval: {} })
-    installWriteGate(host, silentLog)
-    const decision = await host.invoke('dshnovel_source', { action: 'remove', sourceId: 's1' })
-    expect(decision.kind).toBe('ask')
-    if (decision.kind === 'ask') {
-      expect(decision.reason).toMatch(/remove/)
-      expect(decision.displayReason?.['en']).toContain('dshnovel_source')
-      expect(decision.displayReason?.['zh-CN']).toContain('dshnovel_source')
-    }
-  })
-
-  it('读动作直接放行（next 被调用一次）', async () => {
-    const host = fakeHost({ approval: {} })
-    installWriteGate(host, silentLog)
-    await expect(host.invoke('dshnovel_source', { action: 'probe', sourceId: 's1' })).resolves.toEqual({
-      kind: 'allow',
+  it('撤权使在途批准失效，缺少 Agent 身份的目录调用也拒绝', async () => {
+    const w = setup()
+    w.request.mockImplementationOnce(async () => {
+      w.gate.invalidate()
+      return 'allowed-once'
     })
-    await expect(host.invoke('dshnovel_read', { sourceId: 's', bookKey: 'k', chapterIndex: 0 })).resolves.toEqual({
-      kind: 'allow',
-    })
-  })
-
-  it('审批缺席：放行且只记一次 info（老宿主上 ask 会被折成拒绝，不能假门封死写）', async () => {
-    const info = vi.fn()
-    const host = fakeHost()
-    installWriteGate(host, { info, warn: vi.fn() })
-    await expect(host.invoke('dshnovel_shelf', { action: 'add', sourceId: 's', title: 'T' })).resolves.toEqual({
-      kind: 'allow',
-    })
-    await expect(host.invoke('dshnovel_shelf', { action: 'remove', bookKey: 'k' })).resolves.toEqual({ kind: 'allow' })
-    expect(info).toHaveBeenCalledTimes(1)
-    expect(info.mock.calls[0]?.[0]).toMatch(/approval/)
-  })
-
-  it('事件不存在（更老宿主）：不抛、记 warn、返回可调用的卸载函数', async () => {
-    const warn = vi.fn()
-    const host = fakeHost({ throwOn: true })
-    const dispose = installWriteGate(host, { info: vi.fn(), warn })
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(() => dispose()).not.toThrow()
+    await expect(w.remove()).rejects.toThrow()
+    expect(w.removeBook).not.toHaveBeenCalled()
+    await expect(w.shelf.execute({ action: 'list' }, {} as never)).rejects.toThrow()
+    expect(w.shelfList).not.toHaveBeenCalled()
   })
 })

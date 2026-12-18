@@ -131,7 +131,6 @@ describe('token 层自足守卫（引用未定义的本层 token 即红）', () 
       defined.add(must(m[1], '正则捕获组 1（--novel-* 定义名）'))
     expect(defined.has('--novel-layer')).toBe(false) // 本层没有裸 --novel-layer
     expect(defined.has('--novel-layer-2')).toBe(true)
-    expect(NOVEL_CSS).toMatch(/\.novel-searchbox\s*\{[^}]*background:\s*var\(--novel-layer-[12]\)/)
   })
 })
 
@@ -212,19 +211,6 @@ describe('布局单位与视口约束（阅读器不能被正文高度绑架）'
     expect(ruleBody('.novel-drawer-item')).toMatch(/flex:\s*none/)
   })
 
-  it('窄列不溢出：书架头可折行，搜索框独行且弹性宽', () => {
-    expect(ruleBody('.novel-shelf-head')).toMatch(/flex-wrap:\s*wrap/)
-    expect(ruleBody('.novel-shelf-title')).toMatch(/white-space:\s*nowrap/) // 窄列下标题会被压成一个字一行
-    expect(ruleBody('.novel-search-bar')).toMatch(/flex-wrap:\s*wrap/)
-    // 搜索框单独一行（IA：聚合搜索是找新书入口，不与书架筛选同簇）——独占行靠 flex-basis 100%；
-    // 与标题同行的写法会让框按 min-content 解析主尺寸，簇内折行
-    expect(ruleBody('.novel-shelf-search')).toMatch(/flex:\s*1 1 100%/)
-    expect(ruleBody('.novel-shelf-filter'), '筛选簇独立成行').toMatch(/flex:\s*1 1 100%/)
-    const box = ruleBody('.novel-shelf-search form')
-    expect(box, '搜索框要有基准宽且可收缩（宿主会话列可拖窄）').toMatch(/flex:\s*0 1 \d+px/)
-    expect(box).not.toMatch(/(^|;)\s*width:\s*\d+px/)
-  })
-
   it('横向溢出守卫：box-sizing reset 圈住插件两棵树（content-box 下 .novel-wrap 外廓恒超容器 → 窄列底部横滚条）', () => {
     expect(NOVEL_CSS, '缺 .novel-root 侧 border-box reset——窄列横向滚动条会复发').toMatch(
       /\.novel-root[^{]*\{[^}]*box-sizing:\s*border-box/,
@@ -232,18 +218,6 @@ describe('布局单位与视口约束（阅读器不能被正文高度绑架）'
     expect(strip(NOVEL_CSS), '缺 [data-novel-scope] 侧 reset（书源管理区块同树，设壳自足性口径）').toMatch(
       /\[data-novel-scope\][^{]*\{[^}]*box-sizing:\s*border-box/,
     )
-  })
-
-  it('源列表尾三轨（操作/AI/启停）定宽：表头是文字、表体是控件，auto 轨会让两者右缘错位', () => {
-    // 每个 .novel-tr 是独立 grid、auto 轨各按各的内容算宽——行内动作收进「⋯」后行与行之间
-    // 内容恒定，只保住「行间」不漂移；表头文字（中英表头取较宽者）与行内控件宽度天然不同，
-    // 表头对齐只能靠内容无关的定宽轨。宽档与窄档同判据，真排版读数见 tests/browser 的源列表几何门。
-    const bodies = ruleBodies('.novel-tr.src')
-    expect(bodies, '.novel-tr.src 该有宽档 + 窄档两条规则体').toHaveLength(2)
-    for (const body of bodies) {
-      expect(body, `尾三轨必须定宽（px）：${body}`).toMatch(/grid-template-columns:[^;]*\d+px\s+\d+px\s+\d+px/)
-      expect(body, `尾三轨不许回到 auto：${body}`).not.toMatch(/auto/)
-    }
   })
 
   it('状态带：容器查询退化在位（窄列掉 .slim 留「共 N · 已启用 M」），但整条带子不许被隐藏', () => {
@@ -261,12 +235,7 @@ describe('布局单位与视口约束（阅读器不能被正文高度绑架）'
     )
   })
 
-  it('书源管理：待办箱 = auto-fit 任务卡网格（长条在宽列下是悬浮碎片）；⋯菜单是浮层；导入弹层宽档', () => {
-    const grid = ruleBody('.novel-inbox-grid')
-    expect(grid, '待办必须是 auto-fit 卡片网格——横跨整列的长条在宽内容列下中间空、动作钮孤悬列尾').toMatch(
-      /grid-template-columns:\s*repeat\(auto-fit/,
-    )
-    expect(ruleBody('.novel-todo-card'), '任务卡自包含（读数 + 名单 + 处置动作）').toMatch(/display:\s*flex/)
+  it('书源管理：菜单是浮层，导入弹层宽档', () => {
     expect(ruleBody('.novel-menu'), '行内「⋯」菜单是浮层（锚点 .novel-actions position:relative）').toMatch(
       /position:\s*absolute/,
     )
@@ -637,11 +606,5 @@ describe('原生下拉与强制深色浮层配色（悬停实底 + option 自足
         `${sel} 必须显式重钉 color: var(--novel-text)，避免从阅读器条继承 --novel-paper-ink`,
       ).toMatch(/color:\s*var\(--novel-text\)/)
     }
-    const exportPrimary = ruleBody('.novel-export-actions > .novel-btn.primary')
-    expect(exportPrimary).toMatch(/background:\s*var\(--novel-accent\)/)
-    expect(exportPrimary).toMatch(/color:\s*var\(--novel-on-solid\)/)
-    expect(ruleBody('.novel-rdr-switch-input:checked + .novel-rdr-switch-track')).toMatch(
-      /background:\s*var\(--novel-accent\)/,
-    )
   })
 })

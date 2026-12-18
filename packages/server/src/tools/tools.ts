@@ -436,7 +436,7 @@ export function buildTools(service: ReadingService): ToolDefinition[] {
       render: (v) => renderShelfBook('save_progress', v),
     },
     remove: {
-      doc: '移出书架',
+      doc: '移出书架（本地书同时删除磁盘副本）',
       needs: ['bookKey'],
       execute: async (args: ShelfArgs, exec) => {
         checkAbort(exec)

@@ -1,3 +1,4 @@
+import { skipKey } from '../app/util.js'
 import { createReaderGeometry } from './reader-geometry.js'
 import type { ReaderPort } from './reader-session.js'
 import type { ReaderViewportFeed } from './reader-session.js'
@@ -100,7 +101,8 @@ export const PROD_HOST: ReaderBindingHost = {
       return body === null || !inner.contains(body)
     }
     const onKey = (event: KeyboardEvent): void => {
-      if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (skipKey(event)) return
+      if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
       if (!SCROLL_KEYS.has(event.key)) return
       const target = event.target instanceof HTMLElement ? event.target : null
       if (

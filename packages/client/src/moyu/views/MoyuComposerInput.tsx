@@ -1,3 +1,4 @@
+import { skipKey } from '../../app/util.js'
 import { Fragment } from 'react'
 import type { Dispatch, RefObject, SetStateAction } from 'react'
 import type { Translate } from '../../copy/index.js'
@@ -126,7 +127,7 @@ export function MoyuComposerInput(props: MoyuComposerInputProps) {
           addDraftFiles(files)
         }}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return
+          if (skipKey(event.nativeEvent)) return
           const activePopup =
             popupController !== null && popupController.state.getSnapshot().open ? popupController : null
           const activeCommand =
@@ -196,7 +197,7 @@ export function MoyuComposerInput(props: MoyuComposerInputProps) {
               return
             }
           }
-          if (event.key === ' ' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          if (event.key === ' ' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
             if (commandController?.onSpace?.() === true) {
               event.preventDefault()
               return

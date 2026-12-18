@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 import type { ReactNode, RefObject } from 'react'
 import type { Translate } from '../../copy/index.js'
 import type { ChapterEntry, LinkRole, ReadingTarget } from '@dsh-novel/shared/wire.js'
@@ -14,17 +15,7 @@ import { MoyuBody } from './MoyuBody.js'
 import { EMPTY_PROJECTION, paragraphTextOf } from './moyu-stage-projection.js'
 import { CopyActionButton, DurationText, ProcessRow } from './moyu-parts.js'
 import { MoyuTooltip } from './moyu-tooltip.js'
-import {
-  AudiobookIcon,
-  AudiobookPlayingIcon,
-  BrowseIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  DatabaseIcon,
-  ForkIcon,
-  ThinkIcon,
-  WhaleIcon,
-} from './moyu-icons.js'
+import { AudiobookPlayingIcon, BrowseIcon, DatabaseIcon, ForkIcon, ThinkIcon, WhaleIcon } from './moyu-icons.js'
 import { moyuChapterPath } from '../stream.js'
 import { moyuRevealSecondsOf } from '../reveal.js'
 import { estimateRevealSecondsOf, errorCodeOf, tokOf } from '../metrics.js'
@@ -205,7 +196,7 @@ export function MoyuTurn(props: MoyuTurnProps): ReactNode {
             <DurationText parts={turnLabel.parts} className="novel-moyu-process-dur" />
           </span>
           <span className="novel-moyu-process-chevron">
-            <ChevronDownIcon up={!folded} />
+            <Icon name={!folded ? 'up' : 'down'} />
           </span>
         </button>
       )}
@@ -223,7 +214,7 @@ export function MoyuTurn(props: MoyuTurnProps): ReactNode {
             <span className="novel-moyu-disclosure-leading">
               <span className="novel-moyu-disclosure-icon">{live ? <BrowseIcon /> : <ThinkIcon />}</span>
               <span className="novel-moyu-disclosure-chevron">
-                <ChevronDownIcon up={groupOpen} />
+                <Icon name={groupOpen ? 'up' : 'down'} />
               </span>
             </span>
             <span
@@ -336,7 +327,7 @@ export function MoyuTurn(props: MoyuTurnProps): ReactNode {
                 toggleListenPlayback()
               }}
             >
-              {listen.showing && listenFace.busy ? <AudiobookPlayingIcon /> : <AudiobookIcon />}
+              {listen.showing && listenFace.busy ? <AudiobookPlayingIcon /> : <Icon name="listen" />}
             </button>
           </MoyuTooltip>
           <MoyuTooltip label={t('reader.moyu.fork')}>
@@ -355,7 +346,7 @@ export function MoyuTurn(props: MoyuTurnProps): ReactNode {
           {isLatest && toc !== null && turnIndex < toc.length - 1 && (
             <button type="button" className="novel-moyu-next-chapter" onClick={() => jump(turnIndex + 1)}>
               <span>{t('reader.moyu.nextChapter')}</span>
-              <ChevronRightIcon />
+              <Icon name="right" />
             </button>
           )}
         </div>

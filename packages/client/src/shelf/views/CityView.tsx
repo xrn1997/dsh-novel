@@ -1,5 +1,6 @@
+import { Icon } from '../../ui/icons.js'
 import type { ReactNode } from 'react'
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ROUTES } from '@dsh-novel/shared/wire.js'
 import type { ExploreBook, ExploreSources } from '@dsh-novel/shared/wire.js'
 import { describeError } from '../../app/api.js'
@@ -20,6 +21,8 @@ import { prodJobViewDeps } from '../../app/deps.js'
 import type { JobViewDeps } from '../../app/deps.js'
 import { coverTintClass, topAlignIfClipped } from '../../app/util.js'
 import { coverFallbackChar, EmptyState } from '../../ui/bits.js'
+import { prefsStore, useStoreValue } from '../../app/store.js'
+import { Dialog } from '../../ui/dialog.js'
 import { CityBookSheet } from './CityBookSheet.js'
 
 /** 在途骨架的**张数上界**：首屏第一眼不该空白，也不能无界地铺。这是上界、不是「列数 × 排数」
@@ -47,6 +50,7 @@ const sourceSub = (s: ExploreSources['sources'][number]): string =>
  */
 export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): ReactNode {
   const t = useCopy()
+  const plain = useStoreValue(prefsStore, (p) => p.readingMode === 'moyu')
   const { round, error, submit, restored, loadMore } = useExploreJob(deps, t)
   /** 可选源清单（`null` = 还在读）：**空清单**是「库里没有源提供分类浏览」，与读面失败不是一件事 */
   const [sources, setSources] = useState<ExploreSources['sources'] | null>(null)
@@ -55,6 +59,22 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
   const { selection, select, isAsked } = useCitySelection()
   const sourceId = selection?.sourceId ?? null
   const kind = selection?.kind ?? null
+  // 侧栏宽度可独立于窗口变化。断点同时决定目录的挂载位置和焦点范围，切回宽版就撤掉模态。
+  const view = useRef<HTMLDivElement>(null)
+  const [navigation, setNavigation] = useState<'side' | 'closed' | 'open'>('side')
+  useLayoutEffect(() => {
+    const panel = view.current
+    if (panel === null || typeof ResizeObserver === 'undefined') return
+    const update = (): void => {
+      const width = panel.clientWidth
+      if (width === 0) return
+      setNavigation((last) => (width > 820 ? 'side' : last === 'side' ? 'closed' : last))
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(panel)
+    return () => observer.disconnect()
+  }, [])
   const [sourceQuery, setSourceQuery] = useState('')
   const [kindQuery, setKindQuery] = useState('')
   const [picked, setPicked] = useState<ExploreBook | null>(null)
@@ -125,7 +145,9 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
   /** 换源：分类栏跟着换成新源声明的那几条；当前分类若新源也声明了就沿用，否则落新源的第一个分类。 */
   const pickSource = (s: ExploreSources['sources'][number]): void => {
     const chosen = resolveCitySelection([s], { sourceId: s.id, kind })
-    if (chosen !== null) pick(chosen.sourceId, chosen.kind)
+    if (chosen === null || (navigation === 'open' && s.id === sourceId)) return
+    setKindQuery('')
+    pick(chosen.sourceId, chosen.kind)
   }
 
   const shownSources = sources === null ? [] : sources.filter((s) => s.name.includes(sourceQuery.trim()))
@@ -138,111 +160,135 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
     if (railRef.current !== null && headRef.current !== null) {
       topAlignIfClipped(railRef.current, headRef.current, kidsRef.current)
     }
-  }, [sourceId, shownSources.length])
+  }, [sourceId, shownSources.length, navigation])
   const books = round?.books ?? []
   const empty = round === null ? null : bookListEmpty(round, error, t)
-  return (
-    <div data-novel-view="city" className="novel-view">
-      <div className="novel-city">
-        <aside className="novel-city-rail" aria-label={t('city.rail')} ref={railRef}>
-          <div className="novel-city-searchwrap">
-            <div className="novel-city-searchbox">
-              <svg className="novel-city-searchicon" aria-hidden="true" viewBox="0 0 16 16">
-                <circle cx="7" cy="7" r="4.5" />
-                <path d="M10.5 10.5 14 14" />
-              </svg>
-              <input
-                className="novel-city-filter"
-                value={sourceQuery}
-                onChange={(e) => setSourceQuery(e.target.value)}
-                placeholder={t('city.sourceSearch')}
-                aria-label={t('city.sourceSearch')}
-              />
-              {sourceQuery === '' ? null : (
-                <button
-                  type="button"
-                  className="novel-city-clear"
-                  aria-label={t('city.filterClear')}
-                  onClick={() => setSourceQuery('')}
-                >
-                  ×
-                </button>
-              )}
-            </div>
+  const compact = navigation !== 'side'
+  const sub = currentSource === null ? null : <span className="novel-city-sub">{sourceSub(currentSource)}</span>
+  const rail =
+    navigation === 'closed' ? null : (
+      <aside className="novel-city-rail" aria-label={t('city.rail')} ref={railRef}>
+        <div className="novel-city-searchwrap">
+          <div className="novel-city-searchbox">
+            <Icon name="search" className="novel-city-searchicon" />
+            <input
+              className="novel-city-filter"
+              data-dialog-initial
+              value={sourceQuery}
+              onChange={(e) => setSourceQuery(e.target.value)}
+              placeholder={t('city.sourceSearch')}
+              aria-label={t('city.sourceSearch')}
+            />
+            {sourceQuery === '' ? null : (
+              <button
+                type="button"
+                className="novel-city-clear"
+                aria-label={t('city.filterClear')}
+                onClick={() => setSourceQuery('')}
+              >
+                <Icon name="close" size={12} />
+              </button>
+            )}
           </div>
-          {shownSources.map((s) => {
-            const on = s.id === sourceId
-            return (
-              <Fragment key={s.id}>
-                <button
-                  ref={on ? headRef : undefined}
-                  className={`novel-city-source${on ? ' on' : ''}`}
-                  aria-expanded={on}
-                  onClick={() => pickSource(s)}
-                >
-                  <svg className="novel-city-chev" aria-hidden="true" viewBox="0 0 16 16">
-                    <path d="M6 4.5 9.5 8 6 11.5" />
-                  </svg>
-                  <span className="novel-city-source-name">{s.name}</span>
-                  {s.status === 'broken' ? (
-                    <span className="novel-city-source-broken">{t('city.sourceBroken')}</span>
-                  ) : null}
-                  <span className="novel-city-source-n">{kindCountLabel(s.kinds.length, t)}</span>
-                </button>
-                {/* 分类只长在**选中的那个源**下面：归属由嵌套说，不再另起一列、也不再写一遍源名 */}
-                {on ? (
-                  <div className="novel-city-kids" ref={kidsRef}>
-                    <div className="novel-city-searchbox sm">
-                      <svg className="novel-city-searchicon" aria-hidden="true" viewBox="0 0 16 16">
-                        <circle cx="7" cy="7" r="4.5" />
-                        <path d="M10.5 10.5 14 14" />
-                      </svg>
-                      <input
-                        className="novel-city-filter novel-city-kfilter"
-                        value={kindQuery}
-                        onChange={(e) => setKindQuery(e.target.value)}
-                        placeholder={t('city.kindFilter')}
-                        aria-label={t('city.kindFilter')}
-                      />
-                      {kindQuery === '' ? null : (
-                        <button
-                          type="button"
-                          className="novel-city-clear"
-                          aria-label={t('city.filterClear')}
-                          onClick={() => setKindQuery('')}
-                        >
-                          ×
-                        </button>
-                      )}
-                    </div>
-                    {shownKinds.map((k) => (
-                      <button
-                        key={k}
-                        className={`novel-city-kind${k === kind ? ' on' : ''}`}
-                        aria-pressed={k === kind}
-                        onClick={() => {
-                          pick(s.id, k)
-                        }}
-                      >
-                        {k}
-                      </button>
-                    ))}
-                  </div>
+        </div>
+        {shownSources.map((s) => {
+          const on = s.id === sourceId
+          return (
+            <Fragment key={s.id}>
+              <button
+                ref={on ? headRef : undefined}
+                className={`novel-city-source${on ? ' on' : ''}`}
+                aria-expanded={on}
+                onClick={() => pickSource(s)}
+              >
+                <Icon name={on ? 'down' : 'right'} className="novel-city-chev" />
+                <span className="novel-city-source-name">{s.name}</span>
+                {s.status === 'broken' ? (
+                  <span className="novel-city-source-broken">{t('city.sourceBroken')}</span>
                 ) : null}
-              </Fragment>
-            )
-          })}
-        </aside>
+                <span className="novel-city-source-n">{kindCountLabel(s.kinds.length, t)}</span>
+              </button>
+              {/* 分类只长在**选中的那个源**下面：归属由嵌套说，不再另起一列、也不再写一遍源名 */}
+              {on ? (
+                <div className="novel-city-kids" ref={kidsRef}>
+                  <div className="novel-city-searchbox sm">
+                    <Icon name="search" className="novel-city-searchicon" />
+                    <input
+                      className="novel-city-filter novel-city-kfilter"
+                      value={kindQuery}
+                      onChange={(e) => setKindQuery(e.target.value)}
+                      placeholder={t('city.kindFilter')}
+                      aria-label={t('city.kindFilter')}
+                    />
+                    {kindQuery === '' ? null : (
+                      <button
+                        type="button"
+                        className="novel-city-clear"
+                        aria-label={t('city.filterClear')}
+                        onClick={() => setKindQuery('')}
+                      >
+                        <Icon name="close" size={12} />
+                      </button>
+                    )}
+                  </div>
+                  {shownKinds.map((k) => (
+                    <button
+                      key={k}
+                      className={`novel-city-kind${k === kind ? ' on' : ''}`}
+                      aria-pressed={k === kind}
+                      onClick={() => {
+                        if (navigation === 'open') {
+                          setNavigation('closed')
+                          if (k === kind && error === null) return
+                        }
+                        pick(s.id, k)
+                      }}
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </Fragment>
+          )
+        })}
+      </aside>
+    )
+  return (
+    <div ref={view} data-novel-view="city" data-plain={plain} className="novel-view">
+      <div className="novel-city">
+        {navigation === 'open' ? (
+          <Dialog title={t('city.rail')} variant="drawer" onClose={() => setNavigation('closed')}>
+            {rail}
+          </Dialog>
+        ) : (
+          rail
+        )}
         <section className="novel-city-main">
-          {headKind === null ? null : (
+          {headKind !== null || (compact && sources !== null && sources.length > 0) ? (
             <div className="novel-city-topbar">
-              <header className="novel-city-head">
-                <h2>{headKind}</h2>
-                {currentSource === null ? null : <span className="novel-city-sub">{sourceSub(currentSource)}</span>}
-              </header>
-              <div className="novel-city-note">{t('city.orderNote')}</div>
+              {compact ? (
+                <button
+                  className="novel-city-choose"
+                  aria-haspopup="dialog"
+                  aria-expanded={navigation === 'open'}
+                  title={t('city.rail')}
+                  onClick={() => setNavigation('open')}
+                >
+                  <Icon name="list" />
+                  <strong>{headKind ?? t('city.rail')}</strong>
+                  {sub}
+                  <Icon name="down" size={14} />
+                </button>
+              ) : (
+                <header className="novel-city-head">
+                  <h2>{headKind}</h2>
+                  {sub}
+                </header>
+              )}
+              {headKind === null ? null : <div className="novel-city-note">{t('city.orderNote')}</div>}
             </div>
-          )}
+          ) : null}
           {sourcesError === null ? null : <div className="novel-err novel-note-sm novel-city-err">{sourcesError}</div>}
           {/* 抓失败说在这一条横幅上：已到的书单留在原位、尾行只报跑到哪儿。
               被停止的那一轮到不了这里——`useExploreJob` 已把「任务已取消」那句咽掉，停止不是失败。 */}
@@ -264,7 +310,7 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
                           aria-label={t('city.card.open', { title: b.name })}
                           onClick={() => setPicked(b)}
                         >
-                          {b.coverUrl !== null && !coverFailed(key) ? (
+                          {plain ? null : b.coverUrl !== null && !coverFailed(key) ? (
                             <img
                               className="novel-city-cover"
                               src={b.coverUrl}
@@ -279,8 +325,8 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
                               }
                             />
                           ) : (
-                            <span className={`novel-city-cover ${coverTintClass(b.name)}`}>
-                              {coverFallbackChar(b.name)}
+                            <span className={`novel-city-cover novel-cover-fallback ${coverTintClass(b.name)}`}>
+                              <span className="novel-cover-char">{coverFallbackChar(b.name)}</span>
                             </span>
                           )}
                           <span className="novel-city-card-body">
@@ -302,7 +348,7 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
                     {round !== null && round.running
                       ? Array.from({ length: Math.max(0, SKELETON_CARDS - books.length) }, (_, i) => (
                           <div key={`sk-${i}`} className="novel-city-card novel-city-sk" aria-hidden="true">
-                            <div className="novel-sk novel-city-cover" />
+                            {plain ? null : <div className="novel-sk novel-city-cover" />}
                             <span className="novel-city-card-body">
                               <span className="novel-sk novel-sk-line" />
                               <span className="novel-sk novel-sk-line" />
@@ -335,6 +381,7 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
         {picked === null || round === null ? null : (
           <CityBookSheet
             book={picked}
+            hideCover={plain}
             sourceId={round.sourceId}
             sourceName={round.sourceName}
             deps={deps}

@@ -101,23 +101,18 @@ export function filterShelfBooks<T extends ShelfBook>(books: readonly T[], key: 
   return books.filter((b) => (key === 'reading' ? hasProgress(b.progress) : !hasProgress(b.progress)))
 }
 
-/** 卡片元信息：text = 卡片下的灰色一行；pct = 进度条百分比（null = 不渲染进度条）；chapterIndex 是 0 基，
- *  展示转 1 基。本地书只说「本地」、**不点名格式**：格式不是书目字段（`SHELF_META` 里没有），
- *  真实格式由服务端导入回执交代，卡片不猜。 */
+/** 本地书与在线书共用章节进度。来源在封面标明，不根据书架字段猜测本地书格式。 */
 export function shelfCardMeta(b: ShelfBook, t: Translate = zhTranslate): { text: string; pct: number | null } {
   const total = typeof b.totalChapters === 'number' ? b.totalChapters : 0
-  const isLocal = b.sourceId === LOCAL_SOURCE_ID
   if (!hasProgress(b.progress)) {
-    const text = isLocal
-      ? t('shelf.local')
-      : total > 0
-        ? plural(t, total, 'shelf.card.unreadTotal.one', 'shelf.card.unreadTotal.other', { n: total })
+    const text =
+      total > 0
+        ? plural(t, total, 'shelf.card.unreadTotal.one', 'shelf.card.unreadTotal.other')
         : t('shelf.card.unread')
     return { text, pct: null }
   }
   const pct =
     total > 0 ? Math.min(100, Math.round(((b.progress.chapterIndex + b.progress.offsetRatio) / total) * 100)) : null
-  if (isLocal) return { text: pct === null ? t('shelf.local') : t('shelf.card.localPct', { pct }), pct }
   if (pct === null) {
     const chapter = b.progress.chapterIndex + 1
     return { text: plural(t, chapter, 'shelf.card.reading.one', 'shelf.card.reading.other', { n: chapter }), pct }

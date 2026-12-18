@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 import type { Dispatch, SetStateAction } from 'react'
 import type { Translate } from '../../copy/index.js'
 import type { TtsPlayerState } from '../../tts/listen-session-types.js'
@@ -31,11 +32,8 @@ import { miniSegmentLabel } from '../../tts/listen-readout.js'
 import { MoyuTooltip } from './moyu-tooltip.js'
 
 import {
-  CloseIcon,
-  FolderIcon,
   PlusIcon,
   SendIcon,
-  ChevronDownIcon,
   PresetIcon,
   PermissionModeIcon,
   PlanOutlineIcon,
@@ -204,7 +202,7 @@ export function MoyuComposerSeat(props: MoyuComposerSeatProps): ReactNode {
                 aria-label={t('common.close')}
                 onClick={() => setNotices((prev) => prev.filter((item) => item.id !== notice.id))}
               >
-                <CloseIcon />
+                <Icon name="close" />
               </button>
             </div>
           ))}
@@ -222,13 +220,13 @@ export function MoyuComposerSeat(props: MoyuComposerSeatProps): ReactNode {
                   onClick={() => setMenu((value) => (value === 'workspace' ? null : 'workspace'))}
                 >
                   <span className="novel-moyu-select-icon" aria-hidden="true">
-                    <FolderIcon open={boundWorkspace !== null} />
+                    <Icon name={boundWorkspace !== null ? 'folderOpen' : 'folderClosed'} />
                   </span>
                   <span className="novel-moyu-select-label">
                     {boundWorkspace?.title ?? t('reader.moyu.workspace.choose')}
                   </span>
                   <span className="novel-moyu-select-chevron" aria-hidden="true">
-                    <ChevronDownIcon />
+                    <Icon name="down" />
                   </span>
                 </button>
               </MoyuTooltip>
@@ -250,7 +248,7 @@ export function MoyuComposerSeat(props: MoyuComposerSeatProps): ReactNode {
                     </span>
                     <span className="novel-moyu-select-label">{presetText(presetRow, t).name}</span>
                     <span className="novel-moyu-select-chevron" aria-hidden="true">
-                      <ChevronDownIcon />
+                      <Icon name="down" />
                     </span>
                   </button>
                 </MoyuTooltip>
@@ -398,7 +396,7 @@ export function MoyuComposerSeat(props: MoyuComposerSeatProps): ReactNode {
                         </span>
                         <span className="novel-moyu-select-label">{permissionText(permissionRow, t)}</span>
                         <span className="novel-moyu-select-chevron" aria-hidden="true">
-                          <ChevronDownIcon />
+                          <Icon name="down" />
                         </span>
                       </button>
                     </MoyuTooltip>

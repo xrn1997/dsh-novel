@@ -9,11 +9,15 @@
 [data-novel-view="settings"] {
   height: 100%;
   min-height: 0;
-  padding: var(--novel-sp-4) var(--novel-sp-5) 0;
+  padding: 0;
 }
 [data-novel-view="settings"] > .novel-cfg {
   flex: 1 1 auto;
   min-height: 0;
+}
+[data-novel-view="settings"] > .novel-cfg-note {
+  margin: 0;
+  padding: var(--novel-sp-6) var(--novel-sp-7);
 }
 [data-novel-view="settings"] > .novel-cfg > .novel-cfg-card {
   flex: 1 1 auto;
@@ -37,10 +41,10 @@
 .novel-cfg-head {
   flex: none;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--novel-sp-4);
-  padding-bottom: var(--novel-sp-4);
+  padding: var(--novel-sp-5) var(--novel-sp-6) var(--novel-sp-4);
   border-bottom: 1px solid var(--novel-border-faint);
 }
 .novel-cfg-title {
@@ -49,43 +53,45 @@
 }
 .novel-cfg-title h3 {
   margin: 0;
-  font-size: var(--novel-fs-xl);
+  font-size: var(--novel-fs-lg);
   font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1.3;
+  letter-spacing: 0.01em;
+  line-height: 24px;
   color: var(--novel-text);
 }
 .novel-cfg-title p {
-  margin: var(--novel-sp-1) 0 0;
-  font-size: var(--novel-fs-sm);
+  margin: 4px 0 0;
+  font-size: var(--novel-fs-md);
+  line-height: 20px;
   color: var(--novel-text-3);
 }
 .novel-cfg-tools {
   display: flex;
   align-items: center;
   gap: var(--novel-sp-2);
-  flex: 0 1 auto;
+  flex: 0 1 400px;
   min-width: 0;
+  justify-content: flex-end;
 }
 .novel-cfg-filter {
   position: relative;
-  flex: 0 1 300px;
-  min-width: 200px;
+  flex: 0 1 288px;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--novel-sp-2);
   height: 34px;
   padding: 0 var(--novel-sp-2) 0 var(--novel-sp-3);
-  border: 1px solid var(--novel-border-mid);
+  border: 1px solid var(--novel-border);
   border-radius: var(--novel-r-sm);
-  background: var(--novel-layer-2);
+  background: var(--novel-bg);
   color: var(--novel-text-3);
   transition:
-    border-color var(--novel-dur) var(--novel-ease),
-    box-shadow var(--novel-dur) var(--novel-ease);
+    border-color var(--novel-dur-fast) var(--novel-ease),
+    box-shadow var(--novel-dur-fast) var(--novel-ease);
 }
 .novel-cfg-filter:focus-within {
-  border-color: var(--novel-business);
+  border-color: var(--novel-highlight);
   box-shadow: 0 0 0 3px var(--novel-business-ring);
 }
 .novel-cfg-search {
@@ -101,6 +107,7 @@
 .novel-cfg-searchinput {
   flex: 1 1 auto;
   min-width: 0;
+  text-overflow: ellipsis;
   padding: 0;
   border: none;
   outline: none;
@@ -145,7 +152,7 @@
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--novel-business-soft);
-  color: var(--novel-business);
+  color: var(--novel-highlight);
   font-size: var(--novel-fs-xs);
   font-weight: 500;
   white-space: nowrap;
@@ -153,27 +160,27 @@
 .novel-cfg-only {
   flex: none;
   height: 34px;
-  padding: 0 var(--novel-sp-3);
-  border: 1px solid var(--novel-border-mid);
+  padding: 0 var(--novel-sp-4);
+  border: 1px solid var(--novel-border);
   border-radius: var(--novel-r-sm);
-  background: var(--novel-layer-2);
+  background: var(--novel-bg);
   color: var(--novel-text-2);
   font: inherit;
-  font-size: var(--novel-fs-xs);
+  font-size: var(--novel-fs-md);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   transition:
-    background var(--novel-dur) var(--novel-ease),
-    border-color var(--novel-dur) var(--novel-ease),
-    color var(--novel-dur) var(--novel-ease);
+    background var(--novel-dur-fast) var(--novel-ease),
+    border-color var(--novel-dur-fast) var(--novel-ease),
+    color var(--novel-dur-fast) var(--novel-ease);
 }
 .novel-cfg-only:hover {
   background: var(--novel-hover);
   color: var(--novel-text);
 }
 .novel-cfg-only.on {
-  color: var(--novel-business);
+  color: var(--novel-highlight);
   border-color: var(--novel-business-line);
   background: var(--novel-business-soft);
 }
@@ -183,7 +190,7 @@
 /* 卡片 = 左导航 | 右内容，保存条横跨两列贴底；直接平铺在宿主底色上，去掉外框与投影。 */
 .novel-cfg-card {
   display: grid;
-  grid-template-columns: 236px minmax(0, 1fr);
+  grid-template-columns: clamp(196px, 22%, 236px) minmax(0, 1fr);
   grid-template-areas: "nav main" "bar bar";
   background: transparent;
 }
@@ -191,8 +198,8 @@
   grid-area: nav;
   display: flex;
   flex-direction: column;
-  gap: var(--novel-sp-1);
-  padding: var(--novel-sp-4) var(--novel-sp-4) var(--novel-sp-4) 0;
+  gap: 2px;
+  padding: 12px;
   background: transparent;
   border-right: 1px solid var(--novel-border-faint);
   border-radius: 0;
@@ -201,74 +208,87 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--novel-sp-2);
+  gap: 10px;
   width: 100%;
-  padding: var(--novel-sp-2) var(--novel-sp-3);
-  border: none;
-  border-radius: var(--novel-r-sm);
-  background: none;
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
   color: var(--novel-text-2);
   font: inherit;
-  font-size: var(--novel-fs-md);
+  font-size: var(--novel-fs-base);
   text-align: left;
   cursor: pointer;
   transition:
-    background var(--novel-dur) var(--novel-ease),
-    color var(--novel-dur) var(--novel-ease);
+    background var(--novel-dur-fast) var(--novel-ease),
+    color var(--novel-dur-fast) var(--novel-ease),
+    border-color var(--novel-dur-fast) var(--novel-ease);
 }
 .novel-cfg-navitem:hover {
   background: var(--novel-hover);
   color: var(--novel-text);
 }
 .novel-cfg-navitem.on {
-  background: var(--novel-business-soft);
-  color: var(--novel-business);
+  background: var(--novel-hover);
+  color: var(--novel-highlight);
   font-weight: 600;
 }
-/* 含子页的分组上方留出细分割线，视觉上把基础参数与听书能力组切开。 */
+.novel-cfg-navitem.on::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--novel-business);
+}
+/* 含子页的分组上方留出细分割线。 */
 .novel-cfg-navitem.has-group-sep {
   margin-top: var(--novel-sp-3);
 }
 .novel-cfg-navitem.has-group-sep::before {
   content: "";
   position: absolute;
-  left: var(--novel-sp-2);
-  right: var(--novel-sp-2);
+  left: 4px;
+  right: 4px;
   top: calc(-1 * var(--novel-sp-2));
   height: 1px;
   background: var(--novel-border-faint);
   pointer-events: none;
 }
-/* 子页（章节导演 / 朗读引擎与订阅）挂在所属分区下面：缩进一档、字号降一档，左侧加一条树状导引线。 */
+/* 子页（章节导演 / 朗读引擎与订阅）挂在所属分区下面：缩进一档、字号降一档，左侧树状导引线。 */
 .novel-cfg-navitem.is-child {
   width: auto;
-  margin-left: var(--novel-sp-4);
-  padding-left: var(--novel-sp-3);
-  font-size: var(--novel-fs-sm);
+  height: 34px;
+  margin-left: 20px;
+  padding-left: 12px;
+  font-size: var(--novel-fs-md);
 }
 .novel-cfg-navitem.is-child::before {
   content: "";
   position: absolute;
-  left: calc(-1 * var(--novel-sp-2));
+  left: calc(-1 * var(--novel-sp-4));
   top: 3px;
   bottom: 3px;
   width: 1px;
-  background: var(--novel-border);
+  background: var(--novel-border-faint);
   pointer-events: none;
 }
 .novel-cfg-navicon {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   flex: none;
-  opacity: 0.82;
+  color: var(--novel-text-3);
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.65;
+  stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 .novel-cfg-navitem.on .novel-cfg-navicon {
-  opacity: 1;
+  color: var(--novel-highlight);
 }
 .novel-cfg-navname {
   flex: 1 1 auto;
@@ -293,8 +313,7 @@
   font-variant-numeric: tabular-nums;
 }
 .novel-cfg-navitem.on .novel-cfg-navcount {
-  color: var(--novel-business);
-  opacity: 0.85;
+  color: var(--novel-highlight);
 }
 /* 未保存圆点：找改动不用再开一个筛选面，导航自己报。 */
 .novel-cfg-navdot {
@@ -321,7 +340,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--novel-sp-5);
-  padding: var(--novel-sp-5) var(--novel-sp-6) var(--novel-sp-5) var(--novel-sp-7);
+  padding: 20px clamp(20px, 2.5cqi, var(--novel-sp-7)) 28px;
   background: transparent;
   border-radius: 0;
 }
@@ -342,13 +361,13 @@
   display: flex;
   align-items: center;
   gap: var(--novel-sp-2);
-  margin: 0;
+  margin: 0 0 4px;
   padding-bottom: var(--novel-sp-3);
   border-bottom: 1px solid var(--novel-border-faint);
   font-size: var(--novel-fs-lg);
   font-weight: 600;
   /* 固定行高让 18px 问号与下方气泡的垂直间距可算，供气泡上方透明桥接层对齐。 */
-  line-height: 21px;
+  line-height: 26px;
   color: var(--novel-text);
 }
 /* 「存储上限」标题旁的数据目录说明：悬停 / 键盘聚焦展开，点击钉住；气泡可移入、可选中，
@@ -382,7 +401,7 @@
     border-color var(--novel-dur) var(--novel-ease);
 }
 .novel-cfg-help:hover {
-  color: var(--novel-business);
+  color: var(--novel-highlight);
   border-color: var(--novel-business-line);
   background: var(--novel-business-soft);
 }
@@ -415,7 +434,7 @@
   left: 0;
   right: 0;
   bottom: 100%;
-  height: 16px;
+  height: 26px;
 }
 .novel-cfg-helpwrap[data-open="true"] .novel-cfg-help-tip {
   visibility: visible;
@@ -434,15 +453,42 @@
   display: flex;
   flex-direction: column;
 }
-/* 一行：左「标签 + 说明」/ 右「控件区」。标签列吃掉富余横向空间，控件列给够用就行的下限与上限。 */
+.novel-cfg-permissions {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 16px 0 0;
+}
+.novel-cfg-permissions > legend {
+  padding: 0;
+  color: var(--novel-text-2);
+  font-size: var(--novel-fs-md);
+  font-weight: 600;
+  line-height: 20px;
+}
+/* 短值靠右成列，预设、地址和模型名按内容放宽。侧栏展开时给说明保留至少半行。 */
 .novel-cfg-row {
+  --novel-cfg-control-size: 204px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(260px, 380px);
-  column-gap: var(--novel-sp-7);
-  row-gap: var(--novel-sp-2);
-  align-items: start;
-  padding: var(--novel-sp-5) 0;
+  grid-template-columns: minmax(0, 1fr) min(46%, var(--novel-cfg-control-size));
+  column-gap: clamp(16px, 2.5cqi, 28px);
+  row-gap: var(--novel-sp-3);
+  align-items: center;
+  padding: 16px 0;
   border-bottom: 1px solid var(--novel-border-faint);
+}
+.novel-cfg-row:is([data-novel-cfg-kind="bytes"], [data-novel-cfg-kind="number"]) {
+  --novel-cfg-control-size: 252px;
+}
+.novel-cfg-row:is([data-novel-cfg-kind="text"], [data-novel-cfg-kind="provider"], [data-novel-cfg-kind="model"]) {
+  --novel-cfg-control-size: 316px;
+}
+.novel-cfg-row[data-novel-cfg-kind="choice"] {
+  --novel-cfg-control-size: 184px;
+  padding-block: 13px;
+}
+.novel-cfg-row[data-novel-cfg-row="agentTools"] {
+  --novel-cfg-control-size: 252px;
 }
 .novel-cfg-row:last-child {
   border-bottom: none;
@@ -462,7 +508,7 @@
 }
 .novel-cfg-label-text {
   font-size: var(--novel-fs-base);
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.4;
   color: var(--novel-text);
   cursor: pointer;
@@ -470,9 +516,10 @@
 /* 说明常显：这一格管什么、调到哪会坏，看一眼就知道，不必先知道要去看。 */
 .novel-cfg-meaning {
   margin: 0;
-  font-size: var(--novel-fs-sm);
-  line-height: 1.65;
-  color: var(--novel-text-3);
+  overflow-wrap: anywhere;
+  font-size: var(--novel-fs-md);
+  line-height: 20px;
+  color: var(--novel-text-2);
 }
 /* 已覆盖 = 空心点（盘上的用户层）；有未保存草稿 = 实心点。两者都只占一个点，不挤标签。 */
 .novel-cfg-od {
@@ -525,18 +572,18 @@
   display: flex;
   align-items: center;
   gap: var(--novel-sp-2);
-  height: 36px;
+  height: 38px;
   min-width: 0;
   padding: 0 var(--novel-sp-3);
-  border: 1px solid var(--novel-border-mid);
+  border: 1px solid var(--novel-border);
   border-radius: var(--novel-r-sm);
-  background: var(--novel-layer-2);
+  background: var(--novel-field);
   transition:
-    border-color var(--novel-dur) var(--novel-ease),
-    box-shadow var(--novel-dur) var(--novel-ease);
+    border-color var(--novel-dur-fast) var(--novel-ease),
+    box-shadow var(--novel-dur-fast) var(--novel-ease);
 }
 .novel-cfg-field:focus-within {
-  border-color: var(--novel-business);
+  border-color: var(--novel-highlight);
   box-shadow: 0 0 0 3px var(--novel-business-ring);
 }
 .novel-cfg-field:has([aria-invalid="true"]) {
@@ -622,7 +669,7 @@
   padding: 0;
   border: none;
   background: none;
-  color: var(--novel-business);
+  color: var(--novel-highlight);
   font: inherit;
   font-size: var(--novel-fs-xs);
   cursor: pointer;
@@ -639,6 +686,7 @@
 /* 开关不是文本输入：不要输入框的边框/底色/内边距，整格只留「状态字 + 开关」。
    点击面仍是绝对定位的透明 checkbox，铺满这一格（label 的 htmlFor 也指向它）。 */
 .novel-cfg-field.is-bool {
+  align-self: flex-end;
   position: relative;
   display: flex;
   align-items: center;
@@ -653,27 +701,6 @@
 .novel-cfg-field.is-bool:focus-within {
   border-color: transparent;
   box-shadow: none;
-}
-.novel-cfg-field.is-bool .novel-switch {
-  width: 36px;
-  height: 20px;
-  background: var(--novel-border-mid);
-  border-color: var(--novel-border-strong);
-}
-.novel-cfg-field.is-bool .novel-switch > i {
-  top: 1px;
-  left: 1px;
-  width: 16px;
-  height: 16px;
-  background: var(--novel-on-solid);
-  box-shadow: var(--novel-shadow-1);
-}
-.novel-cfg-field.is-bool .novel-switch[data-checked="true"] {
-  background: var(--novel-ok);
-  border-color: var(--novel-ok);
-}
-.novel-cfg-field.is-bool .novel-switch[data-checked="true"] > i {
-  transform: translateX(16px);
 }
 .novel-cfg-bool-input {
   position: absolute;
@@ -691,7 +718,7 @@
   pointer-events: none;
 }
 .novel-cfg-field.is-bool:has(.novel-cfg-bool-input:checked) .novel-cfg-bool-state {
-  color: var(--novel-ok);
+  color: var(--novel-highlight);
   font-weight: 500;
 }
 .novel-cfg-field.is-bool:has(.novel-cfg-bool-input:disabled) {
@@ -717,7 +744,7 @@
   padding: 2px 6px;
   border-radius: var(--novel-r-xs);
   background: var(--novel-business-soft);
-  color: var(--novel-business);
+  color: var(--novel-highlight);
   font-size: var(--novel-fs-xs);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
@@ -729,31 +756,37 @@
   color: inherit;
   white-space: nowrap;
 }
-/* 预设档铺成一行分段：去掉底板灰条，用细描边收住边界，选中档用 business 软底。 */
+/* 预设档紧随输入框：独立描边按钮，当前档高亮。 */
 .novel-cfg-presets {
-  flex-wrap: wrap;
-  align-self: flex-start;
-  max-width: 100%;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  width: 100%;
   background: transparent;
-  border: 1px solid var(--novel-border);
-  border-radius: var(--novel-r-sm);
-  padding: 2px;
-  gap: 2px;
+  border: none;
+  padding: 0;
+  gap: 5px;
 }
 .novel-cfg-presets button {
-  padding: 3px var(--novel-sp-3);
-  font-size: var(--novel-fs-xs);
+  min-width: 0;
+  height: 30px;
+  padding: 0 2px;
+  border: 1px solid var(--novel-border);
+  background: var(--novel-bg);
+  font-size: var(--novel-fs-sm);
   font-variant-numeric: tabular-nums;
-  border-radius: var(--novel-r-xs);
+  border-radius: 7px;
   color: var(--novel-text-2);
 }
 .novel-cfg-presets button:hover {
   color: var(--novel-text);
-  background: var(--novel-hover);
+  border-color: var(--novel-border-mid);
+  background: var(--novel-bg);
 }
 .novel-cfg-presets button.on {
   background: var(--novel-business-soft);
-  color: var(--novel-business);
+  border-color: var(--novel-business-line);
+  color: var(--novel-highlight);
   font-weight: 600;
   box-shadow: none;
 }
@@ -770,11 +803,15 @@
   z-index: var(--novel-z-status);
   display: flex;
   align-items: center;
-  gap: var(--novel-sp-3);
-  padding: var(--novel-sp-3) var(--novel-sp-2);
+  gap: 10px;
+  padding: var(--novel-sp-4) var(--novel-sp-6);
   border-top: 1px solid var(--novel-border-faint);
   background: var(--novel-bg);
   border-radius: 0;
+}
+.novel-cfg-savebar .novel-btn {
+  min-height: 36px;
+  padding: 0 18px;
 }
 .novel-cfg-savebar.is-dirty {
   border-top-color: var(--novel-business-line);
@@ -795,18 +832,8 @@
   white-space: nowrap;
 }
 .novel-cfg-savedirty.on {
-  color: var(--novel-business);
+  color: var(--novel-highlight);
   font-weight: 500;
-}
-.novel-cfg-savebar .novel-btn.primary {
-  background: var(--novel-info-fill);
-  border-color: var(--novel-info-fill);
-  color: var(--novel-on-solid);
-  font-weight: 500;
-}
-.novel-cfg-savebar .novel-btn.primary:hover:not(:disabled) {
-  background: var(--novel-info-hover);
-  border-color: var(--novel-info-hover);
 }
 .novel-cfg-empty {
   padding: var(--novel-sp-5) 0;
@@ -825,11 +852,12 @@
   font-family: var(--novel-font-mono);
   font-size: var(--novel-fs-xs);
 }
-/* 窄档（卡片自身不足 760px）：导航折成顶部横向一排，行内「标签在上、控件在下」。 */
+/* 窄档（卡片自身不足 760px）：导航折成顶部横向一排（当前项底线），行内「标签在上、控件在下」。 */
 @container (max-width: 760px) {
   .novel-cfg-head {
     flex-wrap: wrap;
     align-items: stretch;
+    padding: var(--novel-sp-5) var(--novel-sp-5) var(--novel-sp-3);
   }
   .novel-cfg-tools {
     flex: 1 1 100%;
@@ -847,17 +875,33 @@
   }
   .novel-cfg-nav {
     flex-direction: row;
+    align-items: center;
     overflow-x: auto;
     overflow-y: hidden;
-    gap: var(--novel-sp-2);
+    gap: 4px;
     border-right: none;
     border-bottom: 1px solid var(--novel-border-faint);
     border-radius: 0;
-    padding: var(--novel-sp-3) 0;
+    padding: var(--novel-sp-3) var(--novel-sp-4);
   }
   .novel-cfg-navitem {
     width: auto;
+    height: 36px;
     flex: none;
+    padding: 0 10px;
+  }
+  .novel-cfg-navitem.on {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  .novel-cfg-navitem.on::after {
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: 0;
+    width: auto;
+    height: 2px;
   }
   .novel-cfg-navitem.has-group-sep {
     margin-top: 0;
@@ -867,19 +911,50 @@
     display: none;
   }
   .novel-cfg-navitem.is-child {
+    height: 36px;
     margin-left: 0;
-    padding-left: var(--novel-sp-3);
-  }
-  .novel-cfg-row {
-    grid-template-columns: minmax(0, 1fr);
-    padding: var(--novel-sp-4) 0;
+    padding-left: 10px;
   }
   .novel-cfg-main {
-    padding: var(--novel-sp-4) 0;
+    padding: var(--novel-sp-4) var(--novel-sp-5);
   }
   .novel-cfg-savebar {
     flex-wrap: wrap;
-    padding: var(--novel-sp-3) 0;
+    padding: var(--novel-sp-3) var(--novel-sp-4);
+  }
+}
+@container (max-width: 540px) {
+  .novel-cfg-row {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: var(--novel-sp-4);
+  }
+  .novel-cfg-field.is-bool {
+    align-self: flex-start;
+  }
+  .novel-cfg-presets button {
+    min-height: 34px;
+  }
+  .novel-cfg-kbd {
+    display: none;
+  }
+  .novel-cfg-savebar {
+    gap: var(--novel-sp-2);
+  }
+  .novel-cfg-savebar .novel-btn {
+    padding-inline: var(--novel-sp-3);
+  }
+  .novel-cfg-savedirty {
+    white-space: normal;
+    flex: 1 1 min-content;
+  }
+  .novel-cfg-blocked {
+    flex-basis: 100%;
+    order: -1;
+  }
+}
+@container novel-panel (max-width: 620px) {
+  [data-novel-view="settings"] > .novel-cfg-note {
+    padding: var(--novel-sp-5);
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -20,6 +20,13 @@ import { installWiringLifecycle } from './wiring-harness.js'
 
 installWiringLifecycle()
 
+async function openInbox(): Promise<HTMLElement> {
+  const trigger = await screen.findByRole('button', { name: /^待办 ·/ })
+  trigger.focus()
+  fireEvent.click(trigger)
+  return screen.getByRole('dialog', { name: '待办' })
+}
+
 describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环；SettingsDeps 注入）', () => {
   const unverifiedSrc: SourcePublic = {
     id: 'u1',
@@ -80,7 +87,7 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     const deps = settingsDeps()
     render(createElement(SettingsSection, { deps }))
     await waitFor(() => expect(document.querySelector('[data-novel-source-list]')).not.toBeNull())
-    await waitFor(() => expect(screen.getAllByText('未验源').length).toBeGreaterThan(0)) // 名字同时在待办卡与表格行（多匹配属正常）
+    await waitFor(() => expect(screen.getAllByText('未验源').length).toBeGreaterThan(0))
     expect(deps.apiGet).toHaveBeenCalledWith('sources')
   })
 
@@ -109,25 +116,28 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     await screen.findByRole('switch', { name: '启用 未验源' }) // 服务端已停用 → 界面跟上
   })
 
-  it('待办收件箱：坏源/未验证成任务卡（反常置顶，卡面不印计数）；「一键验证」走注入 deps', async () => {
+  it('待办默认收起，打开后列出相应书源，验证只提交未验证集合', async () => {
     const deps = settingsDeps({}, [unverifiedSrc, brokenSrc])
     render(createElement(SettingsSection, { deps }))
-    expect(await screen.findByText('? 未验证')).toBeTruthy()
-    expect(screen.getByText('✗ 坏源')).toBeTruthy()
-    // 读数只印一遍：读数的唯一住址是列表头状态带，卡标题带计数就是两份抄本各说各话
-    expect(screen.queryByText('✗ 坏源 1')).toBeNull()
-    expect(screen.queryByText('? 未验证 1')).toBeNull()
-    const brokenCard = document.querySelector('[data-novel-todo="broken"]')
-    expect(brokenCard, '坏源任务卡未渲染').not.toBeNull()
-    expect(within(brokenCard as HTMLElement).getByText('坏源甲')).toBeTruthy() // 名单在卡内
+    const trigger = await screen.findByRole('button', { name: '待办 · 2 个书源' })
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByText('一键验证')).toBeNull()
+    const panel = within(await openInbox())
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(panel.getByText('未验证')).toBeTruthy()
+    expect(panel.getByText('坏源')).toBeTruthy()
+    expect(panel.getByText('坏源甲')).toBeTruthy()
     fireEvent.click(screen.getByText('一键验证'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
     await waitFor(() => expect(deps.startBatchProbeJob).toHaveBeenCalledWith(['u1']))
   })
 
   it('待办卡可忽略：卡收起而读数留在状态带；「重新显示」把忽略掉的卡全开回来（不留黑洞）', async () => {
     const deps = settingsDeps({}, [unverifiedSrc, brokenSrc])
     render(createElement(SettingsSection, { deps }))
-    await screen.findByText('批量重验')
+    await openInbox()
     fireEvent.click(screen.getByLabelText('忽略 坏源 提示'))
     expect(document.querySelector('[data-novel-todo="broken"]')).toBeNull()
     expect(screen.getByText('一键验证')).toBeTruthy() // 只收起点的那一张
@@ -142,7 +152,7 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     // 后再导入同一批 id 会复现签名，残留记录会吞掉一张用户从未忽略过的卡。
     // 作废挂在「清单落地的那一处」（SettingsSection 的 reload），不挂 effect 等人记得调。
     const { unmount } = render(createElement(SettingsSection, { deps: settingsDeps({}, [brokenSrc]) }))
-    await screen.findByText('批量重验')
+    await openInbox()
     fireEvent.click(screen.getByLabelText('忽略 坏源 提示'))
     expect(document.querySelector('[data-novel-todo="broken"]')).toBeNull()
     unmount()
@@ -152,6 +162,7 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     unmount()
 
     render(createElement(SettingsSection, { deps: settingsDeps({}, [brokenSrc]) })) // 又导入同一批
+    await openInbox()
     await waitFor(() => expect(document.querySelector('[data-novel-todo="broken"]')).not.toBeNull())
   })
 
@@ -249,28 +260,31 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     const deps = settingsDeps({}, [healthy])
     const { container } = render(createElement(SettingsSection, { deps }))
     await waitFor(() => expect(container.querySelector('[data-novel-src-stats]')).not.toBeNull())
-    expect(container.querySelector('[data-novel-inbox]')).toBeNull()
+    expect(screen.queryByRole('button', { name: /^待办/ })).toBeNull()
     expect(screen.getByText('未验证 0')).toBeTruthy()
     expect(screen.getByText('坏源 0')).toBeTruthy()
   })
 
-  it('顺序不变量：待办区在源列表表格之前（反常置顶）', async () => {
-    const deps = settingsDeps({}, [unverifiedSrc, brokenSrc])
-    const { container } = render(createElement(SettingsSection, { deps }))
-    await screen.findByText('批量重验')
-    // 顺序断言走 DOM 比较而非 innerHTML.indexOf——innerHTML 里 <style>（NovelStyles）注入的
-    // CSS 文本先出现，字符串匹配会打到规则文本上（`.novel-table` 规则在 `.novel-inbox` 之前=假红）
-    const inbox = container.querySelector('[data-novel-inbox]')
-    const table = container.querySelector('.novel-table')
-    expect(inbox, '待办区未渲染').not.toBeNull()
-    expect(table, '表格未渲染').not.toBeNull()
-    expect((inbox as Element).compareDocumentPosition(table as Element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  it('忽略所有待办后保留恢复入口，Esc 只关待办并归还焦点', async () => {
+    render(createElement(SettingsSection, { deps: settingsDeps({}, [brokenSrc]) }))
+    const close = within(await openInbox()).getByRole('button', { name: '关闭' })
+    expect(document.activeElement).toBe(close)
+    fireEvent.click(screen.getByLabelText('忽略 坏源 提示'))
+    expect(document.activeElement).toBe(close)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    const trigger = screen.getByRole('button', { name: '待办 · 全部已忽略' })
+    expect(document.activeElement).toBe(trigger)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const panel = within(await openInbox())
+    expect(panel.queryByText('批量重验')).toBeNull()
+    fireEvent.click(panel.getByRole('button', { name: '重新显示' }))
+    expect(panel.getByRole('button', { name: '批量重验' })).toBeTruthy()
   })
 
   it('「批量重验」= 坏源集合的处置动作（ids 经 source-inbox 纯派生，点击时快照）', async () => {
     const deps = settingsDeps({}, [unverifiedSrc, brokenSrc])
     render(createElement(SettingsSection, { deps }))
-    fireEvent.click(await screen.findByText('批量重验'))
+    fireEvent.click(within(await openInbox()).getByRole('button', { name: '批量重验' }))
     await waitFor(() => expect(deps.startBatchProbeJob).toHaveBeenCalledWith(['b1']))
   })
 
@@ -280,7 +294,7 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     render(createElement(SettingsSection, { deps }))
     renderHook(() => useJobPolling({ fetchJobStatus })) // 观测面：常驻层同款轮询驱动
     await waitFor(() => expect(fetchJobStatus).toHaveBeenCalledTimes(1))
-    fireEvent.click(await screen.findByText('批量重验'))
+    fireEvent.click(within(await openInbox()).getByRole('button', { name: '批量重验' }))
     await waitFor(() => expect(deps.startBatchProbeJob).toHaveBeenCalledWith(['b1']))
     // 验证起任务 → 读任务：提交成功催读面（jobs.ts 领域动作缺省 refresh → 立刻重拉，不等 1s 拍）
     await waitFor(() => expect(fetchJobStatus).toHaveBeenCalledTimes(2))

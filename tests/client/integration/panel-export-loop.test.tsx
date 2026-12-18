@@ -113,7 +113,7 @@ describe('面板级导出链路（真实导出流 + fetch 边界）', () => {
 
     fireEvent.change(panel.from, { target: { value: '2' } })
     fireEvent.change(panel.to, { target: { value: '2' } })
-    fireEvent.click(screen.getByRole('button', { name: '⤓ 下载' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认下载' }))
 
     await waitFor(() => expect(exportCalls()).toHaveLength(1))
     const call = must(exportCalls()[0], '导出请求')
@@ -133,7 +133,7 @@ describe('面板级导出链路（真实导出流 + fetch 边界）', () => {
     act(() => {
       feed.close()
     })
-    await waitFor(() => expect(screen.getByRole('button', { name: '⤓ 下载' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByRole('button', { name: '确认下载' })).toBeTruthy())
     expect(downloaded).toEqual(['斗罗（第2-2章）.txt'])
     expect(createObjectURL).toHaveBeenCalledTimes(1)
   })
@@ -144,7 +144,7 @@ describe('面板级导出链路（真实导出流 + fetch 边界）', () => {
 
     fireEvent.change(panel.from, { target: { value: '' } })
     expect(screen.getByText('请输入章节号')).toBeTruthy()
-    const confirm = screen.getByRole<HTMLButtonElement>('button', { name: '⤓ 下载' })
+    const confirm = screen.getByRole<HTMLButtonElement>('button', { name: '确认下载' })
     expect(confirm.disabled).toBe(true)
     fireEvent.click(confirm)
     expect(exportCalls()).toHaveLength(0)
@@ -152,7 +152,7 @@ describe('面板级导出链路（真实导出流 + fetch 边界）', () => {
     fireEvent.change(panel.from, { target: { value: '2' } })
     fireEvent.change(panel.to, { target: { value: '3' } })
     expect(screen.getByText('范围需在 1–2 章内')).toBeTruthy()
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: '⤓ 下载' }).disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '确认下载' }).disabled).toBe(true)
     expect(exportCalls()).toHaveLength(0)
   })
 
@@ -161,7 +161,7 @@ describe('面板级导出链路（真实导出流 + fetch 边界）', () => {
     await openReader()
     openExportPanel()
 
-    fireEvent.click(screen.getByRole('button', { name: '⤓ 下载' }))
+    fireEvent.click(screen.getByRole('button', { name: '确认下载' }))
     await waitFor(() => expect(exportCalls()).toHaveLength(1))
     await waitFor(() => expect(screen.getByText(/没这本书/)).toBeTruthy())
     expect(screen.getByText(/NotFound/)).toBeTruthy()
@@ -170,6 +170,6 @@ describe('面板级导出链路（真实导出流 + fetch 边界）', () => {
     await waitFor(() => expect(screen.queryByText(/没这本书/)).toBeNull())
     // 错误不是从导出面板里扣掉操作：范围仍在、确认钮可再按（重发是用户的事）。
     expect(screen.getByRole('dialog', { name: '导出范围' })).toBeTruthy()
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: '⤓ 下载' }).disabled).toBe(false)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '确认下载' }).disabled).toBe(false)
   })
 })

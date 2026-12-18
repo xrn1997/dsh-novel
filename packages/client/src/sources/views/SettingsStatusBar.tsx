@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 import type { ReactNode } from 'react'
 import { useCopy } from '../../copy/index.js'
 import { useTransient } from '../../app/transient.js'
@@ -46,7 +47,9 @@ export function GlobalStatusBar({
       )}
       {errors.map((e) => (
         <div key={e.id} className="novel-err novel-lane cols-err">
-          <span>⚠ {e.label}</span>
+          <span>
+            <Icon name="warning" size={14} /> {e.label}
+          </span>
           <span />
           {e.anchor === undefined ? null : (
             <button
@@ -57,7 +60,7 @@ export function GlobalStatusBar({
             </button>
           )}
           <button className="novel-btn sm" aria-label={t('status.dismissError')} onClick={() => dismiss(e.id)}>
-            ✕
+            <Icon name="close" size={12} />
           </button>
         </div>
       ))}
@@ -66,14 +69,14 @@ export function GlobalStatusBar({
           <span className="novel-muted">{t('job.progress', { kind: jobKindLabel(job.kind, t) })}</span>
           <span className="novel-muted">{t('job.counts', { done: job.done, total: job.total, pct })}</span>
           {/* 迷你进度条与两区运行卡同源：ProgressBar + jobPct，仅高度覆写 */}
-          <ProgressBar pct={pct} style={{ height: 4 }} />
+          <ProgressBar pct={pct} label={jobKindLabel(job.kind, t)} />
           <span className="novel-lane-link">{t('status.viewTask')}</span>
         </button>
       )}
       {lanes}
       {oks.map((e) => (
         <div key={e.id} className="novel-ok novel-lane cols-1">
-          ✓ {e.label}
+          <Icon name="done" size={14} /> {e.label}
         </div>
       ))}
     </div>

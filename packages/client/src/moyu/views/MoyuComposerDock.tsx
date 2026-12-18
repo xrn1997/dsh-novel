@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 import type { Dispatch, RefObject, SetStateAction } from 'react'
 import type { Translate } from '../../copy/index.js'
 import type { ListenScope } from '../../tts/listen-scope.js'
@@ -5,7 +6,7 @@ import type { TtsPlayerState } from '../../tts/listen-session-types.js'
 import type { MoyuMenuKey } from '../stage-chrome.js'
 import { MoyuTooltip } from './moyu-tooltip.js'
 import { BookProgressRing, formatTok } from './moyu-parts.js'
-import { AudiobookIcon, AudiobookPlayingIcon, DatabaseIcon, GaugeIcon } from './moyu-icons.js'
+import { AudiobookPlayingIcon, DatabaseIcon, GaugeIcon } from './moyu-icons.js'
 
 export interface MoyuComposerDockProps {
   t: Translate
@@ -164,7 +165,7 @@ export function MoyuComposerDock(props: MoyuComposerDockProps) {
             }
           }}
         >
-          {listen.showing ? <AudiobookPlayingIcon /> : <AudiobookIcon />}
+          {listen.showing ? <AudiobookPlayingIcon /> : <Icon name="listen" />}
           {listenHalted !== null && <span className="novel-moyu-listen-dot is-halted" aria-hidden="true" />}
           {listenLiveSegments && (
             <>

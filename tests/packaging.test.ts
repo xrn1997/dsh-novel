@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import * as semver from 'semver'
+import { ENTRY_ID } from '../packages/client/src/sources/config-page-types.js'
 import { must } from './support/fixture.js'
 
 /**
@@ -328,7 +329,8 @@ describe('包形态声明', () => {
   })
   it('cordis.patch.yml：单条 insert，name=包名', () => {
     expect(patch.trimStart().startsWith('- insert:')).toBe(true)
-    expect(patch).toContain('id: dsh-novel')
+    expect(ENTRY_ID).toBe('dsh-novel')
+    expect(patch).toContain(`id: ${ENTRY_ID}`)
     expect(patch).toContain("name: '@xrn1997/dsh-novel'")
     expect(patch.match(/- insert:/g)).toHaveLength(1) // 双挂载 = 整树 boot 失败（调研 §风险 5）
   })

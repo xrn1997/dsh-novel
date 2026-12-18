@@ -1,104 +1,152 @@
-/* ── 书源待办收件箱（反常置顶、任务卡横排）──
-   宽屏口径：auto-fit 卡片网格——横跨整列的长条在宽内容列下中间空、动作钮孤悬列尾
-   （悬浮碎片病），故 auto-fit；窄屏/会话列拖窄自动堆叠。
-   读数职责归此处：坏源/未验证的数量与处置动作同框，不用状态 chips。 */
-.novel-inbox {
-  display: flex;
-  flex-direction: column;
-  gap: var(--novel-sp-3);
-  padding-bottom: var(--novel-sp-4);
-  border-bottom: 1px solid var(--novel-border-faint);
+/* ── 书源管理视图与待办收件箱 ── */
+[data-novel-view="sources"] {
+  padding: var(--novel-sp-5) var(--novel-sp-6) var(--novel-sp-6);
 }
-.novel-inbox-head {
+/* 待办就在标题旁，读数留给状态带。只在点开后才展开分组与操作。 */
+.novel-source-heading {
   display: flex;
   align-items: center;
-  gap: var(--novel-sp-3);
-  padding: 0;
+  gap: var(--novel-sp-1);
 }
-.novel-inbox-head strong {
-  font-size: var(--novel-fs-base);
+.novel-inbox-trigger {
+  position: relative;
+  flex: none;
+  color: var(--novel-text-2);
 }
-.novel-inbox-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 340px));
-  gap: var(--novel-sp-3);
-  padding: 0;
+.novel-inbox-trigger[data-pending="true"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin-top: -10px;
+  margin-left: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--novel-business);
+  box-shadow: 0 0 0 1.5px var(--novel-bg);
+}
+.novel-inbox {
+  min-width: 0;
+  white-space: normal;
+  max-height: 55vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+[data-novel-inbox-hidden],
+.novel-todo-head,
+.novel-todo-label,
+.novel-todo-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--novel-sp-2);
+}
+[data-novel-inbox-hidden] {
+  justify-content: space-between;
 }
 .novel-todo-card {
-  border: 1px solid var(--novel-border);
-  border-radius: var(--novel-r-md);
-  background: var(--novel-layer-2);
-  padding: var(--novel-sp-3) var(--novel-sp-4);
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: var(--novel-sp-2);
-  align-items: flex-start;
+  min-width: 0;
 }
-.novel-todo-card.err {
-  box-shadow: inset 3px 0 0 var(--novel-err);
-}
-.novel-todo-card.warn {
-  box-shadow: inset 3px 0 0 var(--novel-warn);
-}
-/* 卡内首行：状态名 + 忽略钮（右锚）。卡标题不印计数——读数唯一住址是列表头状态带 */
-.novel-todo-head {
-  display: flex;
-  align-items: center;
-  gap: var(--novel-sp-3);
-  width: 100%;
+.novel-todo-card + .novel-todo-card,
+[data-novel-inbox-hidden] + .novel-inbox-grid {
+  margin-top: var(--novel-sp-4);
+  padding-top: var(--novel-sp-4);
+  border-top: 1px solid var(--novel-border);
 }
 .novel-todo-label {
-  font-weight: 600;
+  font-weight: 500;
   font-size: var(--novel-fs-md);
-  white-space: nowrap;
+  color: var(--novel-text);
 }
-.novel-todo-label.err {
+.novel-todo-label.err svg {
   color: var(--novel-err);
 }
-.novel-todo-label.warn {
+.novel-todo-label.warn svg {
   color: var(--novel-warn);
 }
-.novel-todo-names {
-  color: var(--novel-text-3);
+.novel-todo-mute {
   font-size: var(--novel-fs-sm);
+}
+.novel-todo-names {
+  overflow-wrap: anywhere;
+  color: var(--novel-text-2);
+  font-size: var(--novel-fs-md);
   line-height: 1.5;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-/* 源列表头（标题 + 状态带 + 过滤工具 + 编辑切换 + 导入入口）与列表体。
-   container-type: inline-size 让下面的状态带退化按**这条头行自身宽度**判定（宿主会话列可拖窄，
-   视口断点量不准——与 .novel-table 收地址列同一套理由）。 */
-.novel-list-head {
-  display: flex;
+.novel-todo-foot {
   flex-wrap: wrap;
+  justify-content: space-between;
+}
+.novel-todo-hint {
+  flex: 1 1 120px;
+  min-width: 0;
+  color: var(--novel-text-3);
+  font-size: var(--novel-fs-sm);
+  line-height: 1.45;
+}
+/* 源列表头：第一行标题 + 七项全库读数；第二行左过滤、右编辑与导入。
+   container-type: inline-size 让状态带退化按这条头行自身宽度判定（宿主会话列可拖窄）。 */
+.novel-list-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "title title"
+    "filters actions";
   align-items: center;
-  gap: var(--novel-sp-3) var(--novel-sp-4);
-  padding: var(--novel-sp-2) 0 var(--novel-sp-3);
+  gap: 10px 14px;
+  padding: var(--novel-sp-1) 0 var(--novel-sp-3);
   border-bottom: 1px solid var(--novel-border-faint);
   container-type: inline-size;
 }
-.novel-list-head strong {
-  font-size: var(--novel-fs-base);
+.novel-list-head-title {
+  grid-area: title;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  min-width: 0;
 }
-/* 状态带：全库读数的唯一住址（待办卡可忽略，读数不能跟着提示一起消失）。
-   点号是分隔符不是内容，故走 ::before——加一条数就多一个点，视图里不抄分隔符。
-   非 0 的 未验证/坏源 才吃 warn/err 色（0 是"没事"，不该红）；.slim 是窄列可牺牲的部分 */
+.novel-source-heading > strong {
+  font-size: var(--novel-fs-lg);
+  line-height: 26px;
+}
+.novel-list-head-filters {
+  grid-area: filters;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
+}
+.novel-list-head-actions {
+  grid-area: actions;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-self: end;
+}
+/* 状态带：全库读数的唯一住址；非 0 的 未验证/待复核/坏源 吃语义色；.slim 窄列可牺牲。 */
 .novel-src-stats {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--novel-sp-2);
-  color: var(--novel-text-2);
+  gap: 4px 8px;
+  color: var(--novel-text-3);
   font-size: var(--novel-fs-sm);
+  line-height: 18px;
 }
 .novel-src-stats > span {
   white-space: nowrap;
 }
 .novel-src-stats > span:not(:first-child)::before {
   content: "·";
-  margin-right: var(--novel-sp-2);
+  margin-right: 8px;
   color: var(--novel-text-3);
 }
 .novel-src-stats .warn {
@@ -107,13 +155,56 @@
 .novel-src-stats .err {
   color: var(--novel-err);
 }
-/* 窄列退化：留「共 N 个源 · 已启用 M」，掉 已停用/未验证/坏源（丢了能从下拉再筛回来，宽列
-   也在同一屏）；再窄由 flex-wrap 自然折行（不裁字）。1000px 是分档线：宽于此全五项同线，
-   窄于此退化到两读数。 */
-@container (max-width: 1000px) {
-  .novel-src-stats .slim {
-    display: none;
-  }
+.novel-source-search {
+  display: flex;
+  align-items: center;
+  gap: var(--novel-sp-2);
+  flex: 0 1 240px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 var(--novel-sp-3);
+  border: 1px solid var(--novel-border);
+  border-radius: var(--novel-r-sm);
+  background: var(--novel-bg);
+  color: var(--novel-text-3);
+  transition:
+    border-color var(--novel-dur-fast) var(--novel-ease),
+    box-shadow var(--novel-dur-fast) var(--novel-ease);
+}
+.novel-source-search:focus-within {
+  border-color: var(--novel-business);
+  box-shadow: 0 0 0 3px var(--novel-business-ring);
+}
+.novel-source-search > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+.novel-source-search .novel-source-query {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  box-sizing: border-box;
+}
+.novel-source-search .novel-source-query:focus {
+  border: none;
+  box-shadow: none;
+}
+.novel-list-head-filters select.novel-input {
+  height: 34px;
+  padding-block: 0;
+  background: var(--novel-bg);
 }
 .novel-list-body {
   display: flex;
@@ -121,25 +212,34 @@
   gap: var(--novel-sp-3);
   padding: var(--novel-sp-3) 0 var(--novel-sp-4);
 }
-/* 行内「⋯」溢出菜单：低频动作收纳（登录态/试跑/删除）——行内只留当下要用的；
-   锚点是 .novel-actions（position:relative），菜单浮在该格下方。
-   .up = 向下放不下时朝上开（判据与理由在 SettingsSourceList 的 toggleMenu）：
-   长列表滚到滚动口底，末行菜单向下展开会越出容器可见底——菜单本身没错，是它伸到了外面。 */
+/* 行内「⋯」溢出菜单：低频动作收纳；锚点是 .novel-actions（position:relative）。 */
 .novel-menu {
   position: absolute;
   right: 0;
   top: calc(100% - 6px);
   z-index: var(--novel-z-panel);
-  min-width: 168px;
+  min-width: 160px;
+  padding: 4px;
   background: var(--novel-layer-2);
-  border: 1px solid var(--novel-border-mid);
+  border: 1px solid var(--novel-border);
   border-radius: var(--novel-r-md);
   box-shadow: var(--novel-shadow-pop);
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .novel-menu.up {
   top: auto;
   bottom: calc(100% - 6px);
+}
+/* 双行布局中触发钮接近表格中线，菜单以它为中心，避免在窄面板左侧被裁。 */
+@container (max-width: 460px) {
+  .novel-actions .novel-menu {
+    right: 50%;
+    transform: translateX(50%);
+    min-width: 0;
+    width: min(176px, calc(100cqw - 32px));
+  }
 }
 .novel-menu button {
   display: block;
@@ -147,10 +247,11 @@
   text-align: left;
   background: none;
   border: none;
-  color: var(--novel-text-2);
+  border-radius: calc(var(--novel-r-sm) - 2px);
+  color: var(--novel-text);
   font: inherit;
   font-size: var(--novel-fs-md);
-  padding: var(--novel-sp-2) var(--novel-sp-4);
+  padding: 7px 10px;
   cursor: pointer;
 }
 .novel-menu button:hover {
@@ -160,24 +261,36 @@
 .novel-menu button.danger {
   color: var(--novel-err);
 }
+/* 批量操作条（书架与书源管理共用）：左已选数量与作用范围，右删除/退出。 */
 .novel-selbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--novel-sp-3);
+  gap: var(--novel-sp-2) var(--novel-sp-3);
   background: var(--novel-business-soft);
   border: 1px solid var(--novel-business-line);
-  border-radius: var(--novel-r-md);
-  padding: var(--novel-sp-3) var(--novel-sp-4);
+  border-radius: 10px;
+  padding: 10px 14px;
 }
 .novel-selbar > strong {
-  color: var(--novel-business);
+  color: var(--novel-text);
+  font-weight: 600;
+}
+.novel-selbar-links {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--novel-sp-4);
+}
+.novel-selbar-end {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--novel-sp-2);
 }
 .novel-group-filter {
   max-width: 200px;
 }
 .novel-source-query {
-  max-width: 200px;
+  max-width: 220px;
 }
 .novel-cell-end {
   display: flex;
@@ -186,8 +299,6 @@
 .novel-cell-right {
   text-align: right;
 }
-/* AI 列：表头文字与行内方形勾都居中（与右侧启停开关的右对齐刻意不同——
-   集合成员是「勾不勾」，不是「开不开」，列心对齐比右缘对齐更像集合） */
 .novel-ai-head {
   text-align: center;
   white-space: nowrap;
@@ -200,7 +311,7 @@
 .novel-cell-groups {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--novel-sp-2);
+  gap: var(--novel-sp-1) var(--novel-sp-2);
   align-items: center;
   min-width: 0;
   overflow: hidden;
@@ -209,7 +320,6 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-/* details 折叠块（导入区粘贴小道等）：自带底与描边（.novel-panel），内边距归子件（summary 要顶到边） */
 .novel-panel.novel-collapsed {
   padding: 0;
 }
@@ -244,4 +354,85 @@
   flex: 1 1 100%;
   color: var(--novel-text-3);
   font-size: var(--novel-fs-sm);
+}
+/* 列表头窄档：保留总数/启用/生效过滤数，掉 .slim；编辑与导入跟标题，筛选另行。 */
+@container (max-width: 1000px) {
+  .novel-src-stats .slim {
+    display: none;
+  }
+  .novel-list-head {
+    grid-template-areas:
+      "title actions"
+      "filters filters";
+  }
+}
+@container (max-width: 560px) {
+  .novel-list-head {
+    gap: 8px 10px;
+  }
+  .novel-list-head-title {
+    gap: 2px 10px;
+  }
+  .novel-src-stats {
+    gap: 2px 10px;
+  }
+  .novel-src-stats > span:not(:first-child)::before {
+    content: none;
+  }
+  .novel-source-search {
+    flex: 1 1 100%;
+  }
+  .novel-list-head-filters select.novel-input {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+}
+@container (max-width: 320px) {
+  .novel-list-head {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "title" "filters" "actions";
+  }
+  .novel-list-head-actions {
+    justify-self: stretch;
+    justify-content: flex-end;
+  }
+  .novel-list-head-filters select.novel-input {
+    flex-basis: 0;
+  }
+}
+@container novel-panel (max-width: 620px) {
+  [data-novel-view="sources"] {
+    padding: var(--novel-sp-5) var(--novel-sp-5) var(--novel-sp-5);
+  }
+}
+/* 触控端控件与宿主 / 移动壳的 44px 触控底线对齐：搜索框、下拉、主操作同行等高；
+   行内小件（AI 勾选、批量条）留足点击面但不被外部最小尺寸撑成大白块。 */
+@media (pointer: coarse) {
+  [data-novel-view="sources"] .novel-list-head-actions .novel-btn,
+  [data-novel-view="sources"] .novel-list-head-filters .novel-input,
+  [data-novel-view="sources"] .novel-source-search {
+    height: 44px;
+    min-height: 44px;
+  }
+  [data-novel-view="sources"] .novel-source-search .novel-source-query {
+    height: 100%;
+    min-height: 0;
+  }
+  [data-novel-view="sources"] .novel-selbar .novel-btn {
+    min-height: 40px;
+  }
+  [data-novel-view="sources"] .novel-ai-check {
+    min-height: 44px;
+    padding-inline: var(--novel-sp-2);
+  }
+  [data-novel-view="sources"] .novel-tick {
+    width: 32px;
+    height: 32px;
+  }
+  [data-novel-view="sources"] .novel-tr.src:not(.head) > .novel-actions > .novel-btn {
+    min-height: 40px;
+    height: 40px;
+    width: 40px;
+    padding: 0;
+  }
 }

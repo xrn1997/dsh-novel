@@ -1,3 +1,5 @@
+import { MOYU_MODAL } from '../../ui/shortcuts.js'
+import { Icon } from '../../ui/icons.js'
 import type { CSSProperties, ReactNode } from 'react'
 import { useEffect, useMemo, useRef } from 'react'
 
@@ -22,7 +24,6 @@ import type { MoyuTrajectoryEvent, MoyuTrajectoryTurn } from './moyu-trajectory.
 import { MoyuQuickOpen } from './MoyuQuickOpen.js'
 import { Dialog } from '../../ui/dialog.js'
 import { MoyuTooltip } from './moyu-tooltip.js'
-import { ChevronDownIcon } from './moyu-icons.js'
 import type { MoyuCtxTarget } from './types.js'
 
 import { moyuRevealSecondsOf } from '../reveal.js'
@@ -352,6 +353,7 @@ export function MoyuStageShell(props: MoyuStageModel): ReactNode {
       data-novel-moyu
       role="dialog"
       aria-modal="true"
+      data-shortcut-modal={MOYU_MODAL}
       aria-label={`${props.reader.title} · ${t('prefs.readingMode.moyu')}`}
       style={
         {
@@ -426,7 +428,7 @@ export function MoyuStageShell(props: MoyuStageModel): ReactNode {
                         aria-label={t('reader.moyu.toBottom')}
                         onClick={props.reader.scrollToBottom}
                       >
-                        <ChevronDownIcon />
+                        <Icon name="down" />
                       </button>
                     </MoyuTooltip>
                   </div>

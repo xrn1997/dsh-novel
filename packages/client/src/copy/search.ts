@@ -2,7 +2,7 @@
  *  zh 逐字照录屏上现有文案（测试钉子在 wiring-search / search-job / search-view-model），
  *  en 只镜像同一批键；数量句一律走 `plural`，中文两侧同文、英文按 one/other 变单复数。 */
 export const SEARCH_ZH = {
-  'search.back': '‹ 书架',
+  'search.back': '书架',
   'search.label': '搜索书籍',
   'search.placeholder': '书名 / 作者',
   'search.submit': '搜索',
@@ -31,6 +31,8 @@ export const SEARCH_ZH = {
   'search.summary.failedUnit.other': '家未响应',
   'search.perSource.summary.one': '按源看（1 家 · 折叠）',
   'search.perSource.summary.other': '按源看（{n} 家 · 折叠）',
+  'search.perSource.summary.open.one': '按源看（1 家 · 收起）',
+  'search.perSource.summary.open.other': '按源看（{n} 家 · 收起）',
   'search.group.hits.one': '{n} 条',
   'search.group.hits.other': '{n} 条',
   'search.group.relevant': '相关 {n} · 共 {total}',
@@ -81,7 +83,7 @@ export const SEARCH_ZH = {
 } as const
 
 export const SEARCH_EN: Record<keyof typeof SEARCH_ZH, string> = {
-  'search.back': '‹ Shelf',
+  'search.back': 'Shelf',
   'search.label': 'Search books',
   'search.placeholder': 'Book title / author',
   'search.submit': 'Search',
@@ -112,6 +114,8 @@ export const SEARCH_EN: Record<keyof typeof SEARCH_ZH, string> = {
   'search.summary.failedUnit.other': 'sources did not respond',
   'search.perSource.summary.one': 'By source (1 source · collapsed)',
   'search.perSource.summary.other': 'By source ({n} sources · collapsed)',
+  'search.perSource.summary.open.one': 'By source (1 source · collapse)',
+  'search.perSource.summary.open.other': 'By source ({n} sources · collapse)',
   'search.group.hits.one': '{n} hit',
   'search.group.hits.other': '{n} hits',
   'search.group.relevant': '{n} relevant · {total} total',

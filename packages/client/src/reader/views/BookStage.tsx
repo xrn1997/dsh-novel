@@ -1,3 +1,5 @@
+import { skipKey } from '../../app/util.js'
+import { Icon } from '../../ui/icons.js'
 import type { CSSProperties, ReactNode, RefObject } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useIsomorphicLayoutEffect } from '../../app/use-isomorphic-layout-effect.js'
@@ -516,7 +518,8 @@ export function BookStage(props: BookStageProps): ReactNode {
   useEffect(() => {
     if (keyboardBlocked) return
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (skipKey(event)) return
+      if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
       if (insideEditableOrControl(event.target)) return
       if (event.key === 'ArrowRight' || event.key === 'PageDown' || event.key === ' ' || event.key === 'Spacebar') {
         event.preventDefault()
@@ -646,10 +649,10 @@ export function BookStage(props: BookStageProps): ReactNode {
             </>
           )}
           <span className="novel-book-zone-hint left" aria-hidden="true">
-            ‹
+            <Icon name="left" size={14} />
           </span>
           <span className="novel-book-zone-hint right" aria-hidden="true">
-            ›
+            <Icon name="right" size={14} />
           </span>
           <div className="novel-book-viewport" style={{ width: layout.contentWidth, height: pageHeight }}>
             {/* 静态正文裁剪盒：仅裁剪静态多栏轨道，外层 viewport 保持 overflow:visible 避免切掉翻页顶底角 */}
@@ -719,7 +722,7 @@ export function BookStage(props: BookStageProps): ReactNode {
               disabled={!canPrev}
               onClick={goPrev}
             >
-              ‹ {t('reader.pagePrev')}
+              <Icon name="left" size={14} /> {t('reader.pagePrev')}
             </button>
             <span className="novel-book-page-num" data-novel-page-num>
               {pageLabel}
@@ -731,7 +734,7 @@ export function BookStage(props: BookStageProps): ReactNode {
               disabled={!canNext}
               onClick={goNext}
             >
-              {t('reader.pageNext')} ›
+              {t('reader.pageNext')} <Icon name="right" size={14} />
             </button>
           </div>
         </div>

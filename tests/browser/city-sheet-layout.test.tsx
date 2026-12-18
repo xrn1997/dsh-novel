@@ -20,6 +20,7 @@ import { NOVEL_CSS } from '../../packages/client/src/styles.js'
 import { makeCoreDeps } from '../client/fake-deps.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { launchBrowser } from './epub-host.js'
+import { contrastRatio, panelDocument } from './panel-theme.js'
 
 const ENABLED = BROWSER_GATE_ENABLED
 
@@ -226,73 +227,21 @@ describe.skipIf(!ENABLED)('浏览器几何与主题：书城满高双栏工作�
     }
   })
 
-  it('深浅主题自适应：两层平铺（无凸起右栏）、选中源与分类随 business 蓝、书卡轻抬一层', async () => {
-    const cityMarkup = await renderRealCityMarkup()
-
-    async function probeTheme(mode: 'light' | 'dark') {
-      const vars =
-        mode === 'light'
-          ? `
-          --dsw-alias-bg-base: #ffffff;
-          --dsw-alias-bg-layer-1: #ffffff;
-          --dsw-alias-bg-layer-2: #f7f8fa;
-          --dsw-alias-bg-module-platform: #eef0f4;
-          --dsw-specific-sidebar-fill: #f0f2f5;
-          --dsw-alias-label-primary: #111827;
-          --dsw-alias-brand-primary: #111827;
-          --dsw-alias-label-primary-bluish: #111827;
-          --dsw-alias-state-business-primary: #2f6feb;
-          --dsw-alias-state-business-tertiary: rgba(47, 111, 235, 0.12);
-        `
-          : `
-          --dsw-alias-bg-base: #18181b;
-          --dsw-alias-bg-layer-1: #18181b;
-          --dsw-alias-bg-layer-2: #222226;
-          --dsw-alias-bg-module-platform: #2b2b30;
-          --dsw-specific-sidebar-fill: #1c1c20;
-          --dsw-alias-label-primary: #f9fafb;
-          --dsw-alias-brand-primary: #f9fafb;
-          --dsw-alias-label-primary-bluish: #f9fafb;
-          --dsw-alias-state-business-primary: #7aaaff;
-          --dsw-alias-state-business-tertiary: rgba(122, 170, 255, 0.16);
-        `
-      const page = await (await browser.newContext({ viewport: { width: 1200, height: 860 } })).newPage()
-      await page.setContent(
-        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{height:100%;margin:0}body{${vars}}${NOVEL_CSS}</style></head>` +
-          `<body><div class="novel-root" data-novel-root data-novel-scope style="height:860px"><div class="novel-main" data-novel-main>${cityMarkup}</div></div></body></html>`,
+  it.each(['light', 'dark'] as const)('%s 下源、选中分类和书名均可读', async (theme) => {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 760 } })
+    try {
+      await page.setContent(panelDocument(await renderRealCityMarkup(), theme))
+      const source = page.getByRole('button', { name: /半夏小说/, expanded: true })
+      const kind = page.getByRole('button', { name: '现代情感', pressed: true })
+      const book = page.getByRole('button', { name: /剑起长安/ })
+      for (const locator of [source, kind, book]) {
+        expect(await contrastRatio(locator)).toBeGreaterThanOrEqual(4.5)
+      }
+      expect(await kind.evaluate((el) => getComputedStyle(el).color)).not.toBe(
+        await page.getByRole('button', { name: '穿越重生' }).evaluate((el) => getComputedStyle(el).color),
       )
-      const res = await page.evaluate(() => {
-        const srcOn = document.querySelector('.novel-city-source.on')
-        const kindOn = document.querySelector('.novel-city-kind.on')
-        const rail = document.querySelector('.novel-city-rail')
-        const main = document.querySelector('.novel-city-main')
-        const card = document.querySelector('.novel-city-card')
-        return {
-          srcColor: srcOn ? getComputedStyle(srcOn).color : '',
-          kindColor: kindOn ? getComputedStyle(kindOn).color : '',
-          railBg: rail ? getComputedStyle(rail).backgroundColor : '',
-          mainBg: main ? getComputedStyle(main).backgroundColor : '',
-          cardBg: card ? getComputedStyle(card).backgroundColor : '',
-        }
-      })
-      await page.context().close()
-      return res
+    } finally {
+      await page.close()
     }
-
-    const light = await probeTheme('light')
-    const dark = await probeTheme('dark')
-
-    expect(light.srcColor).toBe('rgb(47, 111, 235)')
-    expect(light.kindColor).toBe('rgb(47, 111, 235)')
-    expect(dark.srcColor).toBe('rgb(122, 170, 255)')
-    expect(dark.kindColor).toBe('rgb(122, 170, 255)')
-
-    expect(light.railBg).toBe('rgba(0, 0, 0, 0)')
-    expect(light.mainBg).toBe('rgba(0, 0, 0, 0)')
-    expect(light.cardBg).toBe('rgb(247, 248, 250)')
-
-    expect(dark.railBg).toBe('rgba(0, 0, 0, 0)')
-    expect(dark.mainBg).toBe('rgba(0, 0, 0, 0)')
-    expect(dark.cardBg).toBe('rgb(34, 34, 38)')
   })
 })

@@ -280,7 +280,7 @@
   content: "";
 }
 .novel-moyu-tab.is-on {
-  color: var(--novel-business);
+  color: var(--novel-highlight);
 }
 .novel-moyu-tab.is-on::after {
   background: var(--novel-business);

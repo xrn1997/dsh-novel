@@ -1,6 +1,7 @@
+import { Icon } from '../../ui/icons.js'
 import { WindowedRows } from '../../app/WindowedRows.js'
 import type { ReactNode } from 'react'
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import {
   bodies,
   paramOps,
@@ -26,10 +27,10 @@ import {
 } from '../source-list.js'
 import type { StatusFilter } from '../source-list.js'
 import { deriveSourceListView, filterWrites } from '../source-list-view.js'
-import { findScrollport } from '../../reader/scrollport.js'
+import { SourceRowMenu } from './SourceRowMenu.js'
 import { useStore } from '../../app/store.js'
 import { useTransientFlag } from '../../app/transient.js'
-import { StatusBadge } from '../../ui/bits.js'
+import { EmptyState, StatusBadge } from '../../ui/bits.js'
 import { Dialog } from '../../ui/dialog.js'
 import { SourceAuthPane } from './SourceAuthPane.js'
 import { SourceCapabilitiesPane } from './SourceCapabilitiesPane.js'
@@ -45,6 +46,25 @@ import type { JobState, SourceCapabilities, SourcePublic } from '@dsh-novel/shar
  */
 
 const PAGE_SIZE = 100
+
+/** 自绘方框勾选：label 是点击面，原生 checkbox 透明收在框内（保留 role / 键盘 / 读屏），
+ * 方框由 span 画。宿主触控样式把 input 拉到 44px 时，被拉大的只是透明输入层，不改变视觉尺寸。 */
+function SourceTick({
+  checked,
+  label,
+  onChange,
+}: {
+  checked: boolean
+  label: string
+  onChange: () => void
+}): ReactNode {
+  return (
+    <label className="novel-tick">
+      <input type="checkbox" checked={checked} aria-label={label} onChange={onChange} />
+      <span className="novel-tick-box" aria-hidden="true" />
+    </label>
+  )
+}
 
 /** 单源行的错误锚点：全局条「定位 →」与行内红边共用同一个选择器，与行渲染的 `data-novel-source-row` 同源。 */
 export function rowAnchorOf(id: string): string {
@@ -114,6 +134,7 @@ export function SourceList({
   onChanged,
   onProbe,
   onImport,
+  inboxAction,
   loadError = null,
   deps = prodDeps,
 }: {
@@ -123,6 +144,7 @@ export function SourceList({
   onProbe: (id: string) => void
   /** 打开导入弹层（壳层持有弹层现场） */
   onImport: () => void
+  inboxAction?: ReactNode
   /** 上层取数失败信息：有错时既不渲染空态也不渲染表格——失败由壳层红字统一说一遍（三态见下方表体注释） */
   loadError?: string | null
   /** 依赖束：缺省生产实现；测试注入假 adapter 驱动接线层 */
@@ -216,86 +238,97 @@ export function SourceList({
   return (
     <div data-novel-source-list className="novel-group">
       <div className="novel-list-head">
-        <strong>{t('sources.list.title')}</strong>
-        {/* 状态带：全库读数的**唯一**住址。0 也显示读数；**只在真有数据可报时在场**——加载中不报，
-            0 源不报（空态已说同一件事）。 */}
-        {loaded && all.length > 0 && (
-          <span className="novel-src-stats" data-novel-src-stats>
-            <span>{plural(t, stats.total, 'sources.stats.total.one', 'sources.stats.total.other')}</span>
-            <span>{t('sources.stats.enabled', { n: stats.enabled })}</span>
-            <span className="slim">{t('sources.stats.disabled', { n: stats.disabled })}</span>
-            <span className="slim">{t('sources.stats.ai', { n: stats.ai })}</span>
-            <span className={stats.unverified > 0 ? 'slim warn' : 'slim'}>
-              {t('sources.stats.unverified', { n: stats.unverified })}
+        <div className="novel-list-head-title">
+          <div className="novel-source-heading">
+            <strong>{t('sources.list.title')}</strong>
+            {inboxAction}
+          </div>
+          {/* 状态带：全库读数的**唯一**住址。0 也显示读数；**只在真有数据可报时在场**——加载中不报，
+              0 源不报（空态已说同一件事）。 */}
+          {loaded && all.length > 0 && (
+            <span className="novel-src-stats" data-novel-src-stats>
+              <span>{plural(t, stats.total, 'sources.stats.total.one', 'sources.stats.total.other')}</span>
+              <span>{t('sources.stats.enabled', { n: stats.enabled })}</span>
+              <span className="slim">{t('sources.stats.disabled', { n: stats.disabled })}</span>
+              <span className="slim">{t('sources.stats.ai', { n: stats.ai })}</span>
+              <span className={stats.unverified > 0 ? 'slim warn' : 'slim'}>
+                {t('sources.stats.unverified', { n: stats.unverified })}
+              </span>
+              <span className={stats.review > 0 ? 'slim warn' : 'slim'}>
+                {t('sources.stats.review', { n: stats.review })}
+              </span>
+              <span className={stats.broken > 0 ? 'slim err' : 'slim'}>
+                {t('sources.stats.broken', { n: stats.broken })}
+              </span>
+              {filtered.length === stats.total ? null : (
+                <span>{t('sources.stats.filtered', { n: filtered.length })}</span>
+              )}
             </span>
-            <span className={stats.review > 0 ? 'slim warn' : 'slim'}>
-              {t('sources.stats.review', { n: stats.review })}
-            </span>
-            <span className={stats.broken > 0 ? 'slim err' : 'slim'}>
-              {t('sources.stats.broken', { n: stats.broken })}
-            </span>
-            {filtered.length === stats.total ? null : (
-              <span>{t('sources.stats.filtered', { n: filtered.length })}</span>
-            )}
-          </span>
-        )}
-        <span className="novel-grow" />
-        <input
-          data-novel-source-filter
-          className="novel-input novel-source-query"
-          value={ui.query}
-          onChange={(e) => filters.query(e.target.value)}
-          placeholder={t('sources.filter.placeholder')}
-          aria-label={t('sources.filter.label')}
-        />
-        <select
-          data-novel-status-filter
-          className="novel-input"
-          value={ui.statusFilter}
-          aria-label={t('sources.filter.statusLabel')}
-          onChange={(e) => filters.status(e.target.value as StatusFilter)}
-        >
-          {Object.entries(STATUS_OPTIONS).map(([key, labelKey]) => (
-            <option key={key} value={key}>
-              {t(labelKey)}
-            </option>
-          ))}
-        </select>
-        {/* 分组下拉：组名是用户数据、不可枚举，不配 chips——下拉单选收敛宽度，与状态/文本过滤叠加；
-            选项集按**全库**聚合计数，不随状态/文本过滤缩水（可组合过滤，语义钉在 view-model） */}
-        <select
-          data-novel-group-filter
-          className="novel-input novel-group-filter"
-          value={ui.groupFilter}
-          aria-label={t('sources.filter.groupLabel')}
-          onChange={(e) => filters.group(e.target.value)}
-        >
-          <option value="">{t('sources.group.all')}</option>
-          {/* 「未分组」伪选项：无分组源不属于任何真实组——单独入口才定位得到（批量补分组）；
-              哨兵值 UNGROUPED 防与真实组名撞名；计数 0 时不渲染（不添噪声选项） */}
-          {ungroupedCount > 0 && (
-            <option value={UNGROUPED}>{t('sources.group.ungrouped', { n: ungroupedCount })}</option>
           )}
-          {/* 分组名是用户数据（中文）；排序按中文 collation，界面语言切换不改变选项顺序 */}
-          {[...groupCounts.entries()]
-            .sort(([a], [b]) => a.localeCompare(b, 'zh'))
-            .map(([g, n]) => (
-              <option key={g} value={g}>
-                {t('sources.group.option', { name: g, n })}
+        </div>
+        <div className="novel-list-head-filters">
+          <label className="novel-source-search">
+            <Icon name="search" />
+            <input
+              data-novel-source-filter
+              className="novel-input novel-source-query"
+              value={ui.query}
+              onChange={(e) => filters.query(e.target.value)}
+              placeholder={t('sources.filter.placeholder')}
+              aria-label={t('sources.filter.label')}
+            />
+          </label>
+          <select
+            data-novel-status-filter
+            className="novel-input"
+            value={ui.statusFilter}
+            aria-label={t('sources.filter.statusLabel')}
+            onChange={(e) => filters.status(e.target.value as StatusFilter)}
+          >
+            {Object.entries(STATUS_OPTIONS).map(([key, labelKey]) => (
+              <option key={key} value={key}>
+                {t(labelKey)}
               </option>
             ))}
-        </select>
-        <button
-          className={ui.editMode ? 'novel-btn sm on' : 'novel-btn sm'}
-          data-novel-edit-toggle
-          onClick={() => setEditMode(!ui.editMode)}
-        >
-          {ui.editMode ? t('sources.done') : t('sources.edit')}
-        </button>
-        {/* 单任务槽：任何任务在跑时不允许再开导入（与待办动作、导入面板的 busy 同一判据） */}
-        <button className="novel-btn primary" data-novel-import-open disabled={probing} onClick={onImport}>
-          {t('sources.import.open')}
-        </button>
+          </select>
+          {/* 分组下拉：组名是用户数据、不可枚举，不配 chips——下拉单选收敛宽度，与状态/文本过滤叠加；
+              选项集按**全库**聚合计数，不随状态/文本过滤缩水（可组合过滤，语义钉在 view-model） */}
+          <select
+            data-novel-group-filter
+            className="novel-input novel-group-filter"
+            value={ui.groupFilter}
+            aria-label={t('sources.filter.groupLabel')}
+            onChange={(e) => filters.group(e.target.value)}
+          >
+            <option value="">{t('sources.group.all')}</option>
+            {/* 「未分组」伪选项：无分组源不属于任何真实组——单独入口才定位得到（批量补分组）；
+                哨兵值 UNGROUPED 防与真实组名撞名；计数 0 时不渲染（不添噪声选项） */}
+            {ungroupedCount > 0 && (
+              <option value={UNGROUPED}>{t('sources.group.ungrouped', { n: ungroupedCount })}</option>
+            )}
+            {/* 分组名是用户数据（中文）；排序按中文 collation，界面语言切换不改变选项顺序 */}
+            {[...groupCounts.entries()]
+              .sort(([a], [b]) => a.localeCompare(b, 'zh'))
+              .map(([g, n]) => (
+                <option key={g} value={g}>
+                  {t('sources.group.option', { name: g, n })}
+                </option>
+              ))}
+          </select>
+        </div>
+        <div className="novel-list-head-actions">
+          <button
+            className={ui.editMode ? 'novel-btn sm on' : 'novel-btn sm'}
+            data-novel-edit-toggle
+            onClick={() => setEditMode(!ui.editMode)}
+          >
+            {ui.editMode ? t('sources.done') : t('sources.edit')}
+          </button>
+          {/* 单任务槽：任何任务在跑时不允许再开导入（与待办动作、导入面板的 busy 同一判据） */}
+          <button className="novel-btn primary" data-novel-import-open disabled={probing} onClick={onImport}>
+            {t('sources.import.open')}
+          </button>
+        </div>
       </div>
 
       <div className="novel-list-body">
@@ -332,7 +365,7 @@ export function SourceList({
               {t('sources.batch.aiDisable')}
             </button>
             <button
-              className="novel-btn sm primary"
+              className="novel-btn sm"
               disabled={probing}
               onClick={() => void startSourceVerification(ui.selection, deps, t)}
             >
@@ -401,27 +434,26 @@ export function SourceList({
 
         {/* 表体三态：0 源 → 空态引导；取数失败 → 壳层红字；否则表格。 */}
         {loadError !== null ? null : showEmpty ? (
-          <div className="novel-muted">{t('sources.empty')}</div>
+          <EmptyState title={t('sources.empty')} hint={t('sources.empty.hint')} />
         ) : (
           <>
             {/* 表格：列宽归 .novel-tr.src（样式层单点），窄表由 @container 收掉地址列 */}
-            <div className="novel-table">
-              <div className="novel-tr src head">
-                <span>
+            <div className="novel-table" role="table" aria-label={t('sources.list.title')}>
+              <div className="novel-tr src head" role="row">
+                <span role="columnheader">
                   {ui.editMode && (
-                    <input
-                      type="checkbox"
+                    <SourceTick
                       checked={allFilteredSelected}
-                      aria-label={t('sources.selectAll')}
+                      label={t('sources.selectAll')}
                       onChange={() => {
                         if (!allFilteredSelected) selectMany(filtered.map((s) => s.id))
                       }}
                     />
-                  )}{' '}
+                  )}
                   {t('sources.col.name')}
                 </span>
-                <span>{t('sources.col.status')}</span>
-                <span>
+                <span role="columnheader">{t('sources.col.status')}</span>
+                <span role="columnheader">
                   {t('sources.col.groups')}
                   {/* 「?」图例：分组列只显示图标，悬停解释每个图标对应哪个组 */}
                   {groupLegend === '' ? null : (
@@ -435,12 +467,18 @@ export function SourceList({
                     </span>
                   )}
                 </span>
-                <span className="col-url">{t('sources.col.url')}</span>
-                <span className="novel-cell-end">{t('sources.col.actions')}</span>
-                <span className="novel-ai-head" title={t('sources.col.aiTitle')}>
+                <span role="columnheader" className="col-url">
+                  {t('sources.col.url')}
+                </span>
+                <span role="columnheader" className="novel-cell-end">
+                  {t('sources.col.actions')}
+                </span>
+                <span role="columnheader" className="novel-ai-head" title={t('sources.col.aiTitle')}>
                   {t('sources.col.ai')}
                 </span>
-                <span className="novel-cell-right">{t('sources.col.enabled')}</span>
+                <span role="columnheader" className="novel-cell-right">
+                  {t('sources.col.enabled')}
+                </span>
               </div>
               <WindowedRows rows={shown} rowHeight={48}>
                 {(s) => {
@@ -485,14 +523,6 @@ export function SourceList({
   )
 }
 
-/** 「⋯」菜单的固定项数（验证/重验、试跑、登录态…、权限…、删除）——**加减菜单项改这里**。
- *  空间预算按它推导，测试钉「渲染出的 menuitem 数 = 此数」。 */
-export const MENU_ITEM_COUNT = 5
-
-/** 行：「⋯」菜单向下展开所需的最小可用高度 = 项数 × 单项行高（40px）+ 盒体余量 40px。
- *  判据是「下方够不够」而非「是不是最后一行」。 */
-const MENU_SPACE_MIN = MENU_ITEM_COUNT * 40 + 40
-
 /** 行：状态/分组/地址常驻；低配动作全部收进「⋯」溢出菜单；右侧常驻 AI 搜索勾选 + 启停开关。 */
 function SourceRow({
   source: s,
@@ -523,36 +553,6 @@ function SourceRow({
   const t = useCopy()
   const [authOpen, setAuthOpen] = useState(false)
   const [permOpen, setPermOpen] = useState(false)
-  const [menuOpen, setMenuOpen] = useState(false)
-  /** 菜单开合方向：false = 向下（默认），true = 向上。 */
-  const [menuUp, setMenuUp] = useState(false)
-  // ⋯ 钮本体：作为删除模态的焦点归还对象——菜单项点完即卸载，触发件是这颗钮不是菜单项
-  const menuRef = useRef<HTMLButtonElement | null>(null)
-  /** 开菜单前定一次方向：判据用**真正会裁它的滚动口**而不是视口（宿主面板比视口小），
-   *  量不到触发件时不翻转——默认方向就是原行为。 */
-  const toggleMenu = (): void => {
-    if (menuOpen) {
-      setMenuOpen(false)
-      return
-    }
-    const trigger = menuRef.current
-    const port = findScrollport(trigger)
-    const box = (port ?? document.documentElement).getBoundingClientRect()
-    const rect = trigger?.getBoundingClientRect()
-    if (rect !== undefined) {
-      const below = box.bottom - rect.bottom
-      const above = rect.top - box.top
-      setMenuUp(below < MENU_SPACE_MIN && above > below)
-    }
-    setMenuOpen(true)
-  }
-  // 菜单开着时点页面任意处收起（行内菜单是浮层，不设「点两次才关」的谜题）
-  useEffect(() => {
-    if (!menuOpen) return
-    const close = (): void => setMenuOpen(false)
-    document.addEventListener('click', close)
-    return () => document.removeEventListener('click', close)
-  }, [menuOpen])
   // 启停与 AI 搜索两格共用同一份乐观格：点击即翻、失败回滚、服务端值落地即让位。
   const enabledCell = useOptimisticCell(s.enabled, (next) => onToggleEnabled(s, next))
   const aiCell = useOptimisticCell(s.aiSearch, (next) => onToggleAiSearch(s, next))
@@ -589,24 +589,27 @@ function SourceRow({
   }
   return (
     <Fragment>
-      <div data-novel-source-row={s.id} className={`novel-tr src${failed ? ' row-err' : ''}${enabled ? '' : ' off'}`}>
-        <span className="novel-td name" title={s.name}>
+      <div
+        role="row"
+        data-novel-source-row={s.id}
+        className={`novel-tr src${failed ? ' row-err' : ''}${enabled ? '' : ' off'}`}
+      >
+        <span role="rowheader" className="novel-td name" title={s.name}>
           {editMode && (
-            <input
-              type="checkbox"
+            <SourceTick
               checked={selected}
+              label={t('sources.row.select', { name: s.name })}
               onChange={() => toggleSelect(s.id)}
-              aria-label={t('sources.row.select', { name: s.name })}
             />
           )}
           <strong>{s.name}</strong>
         </span>
         {/* 状态列只放验证状态：不要用类型徽标（bookSourceType）顶掉验证位，会造成误读 */}
-        <span>
+        <span role="cell">
           <StatusBadge status={s.status} />
         </span>
         {/* 分组格：只留图标——图标即组的视觉身份，hover 出全名；无图标组回退全名（不造图标） */}
-        <span className="novel-cell-groups" title={s.groups.length > 0 ? s.groups.join(' / ') : undefined}>
+        <span role="cell" className="novel-cell-groups" title={s.groups.length > 0 ? s.groups.join(' / ') : undefined}>
           {s.groups.length > 0 ? (
             s.groups.map((g) => {
               const icon = groupIcon(g)
@@ -620,79 +623,22 @@ function SourceRow({
             <span className="novel-muted">—</span>
           )}
         </span>
-        <span className="novel-td novel-muted col-url" title={s.statusDetail ?? s.baseUrl}>
+        <span role="cell" className="novel-td novel-muted col-url" title={s.statusDetail ?? s.baseUrl}>
           {s.baseUrl}
           {s.hasAuth && <span> · {s.authExpired ? t('sources.row.authExpired') : t('sources.row.loggedIn')}</span>}
         </span>
-        <span className="novel-actions">
-          {/* 低配动作全收进「⋯」：验证/重验、试跑、登录态、删除。菜单项数固定（MENU_ITEM_COUNT）。 */}
-          <button
-            className="novel-btn sm"
-            aria-label={t('sources.row.more', { name: s.name })}
-            aria-haspopup="menu"
-            ref={menuRef}
-            onClick={(e) => {
-              e.stopPropagation()
-              toggleMenu()
-            }}
-          >
-            ⋯
-          </button>
-          {menuOpen && (
-            <div className={menuUp ? 'novel-menu up' : 'novel-menu'} role="menu">
-              <button
-                role="menuitem"
-                disabled={probing}
-                onClick={() => {
-                  setMenuOpen(false)
-                  verifyThis()
-                }}
-              >
-                {s.status === 'unverified' ? t('sources.row.verify') : t('sources.row.reverify')}
-              </button>
-              <button
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false)
-                  onProbe(s.id)
-                }}
-              >
-                {t('sources.menu.trace')}
-              </button>
-              <button
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false)
-                  setAuthOpen(!authOpen)
-                }}
-              >
-                {t('sources.menu.auth')}
-              </button>
-              <button
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false)
-                  setPermOpen(!permOpen)
-                }}
-              >
-                {t('sources.menu.capabilities')}
-              </button>
-              <button
-                role="menuitem"
-                className="danger"
-                onClick={() => {
-                  setMenuOpen(false)
-                  onDelete(s, menuRef.current)
-                }}
-              >
-                {s.hasAuth ? t('sources.menu.deleteAuth') : t('sources.menu.delete')}
-              </button>
-            </div>
-          )}
-        </span>
+        <SourceRowMenu
+          source={s}
+          probing={probing}
+          onVerify={verifyThis}
+          onProbe={onProbe}
+          onToggleAuth={() => setAuthOpen(!authOpen)}
+          onTogglePermissions={() => setPermOpen(!permOpen)}
+          onDelete={onDelete}
+        />
         {/* AI 搜索勾选：与启停正交，只影响 AI 工具面的参与集。方形勾 + 火花与右侧圆形开关
             不同形、不同列；停用源仍可预标记（启用后才生效），勾保留但整格灰化、不加额外标记。 */}
-        <span className="novel-ai-cell">
+        <span role="cell" className="novel-ai-cell">
           <label
             className={`novel-ai-check${aiInactive ? ' inactive' : ''}`}
             title={
@@ -707,7 +653,7 @@ function SourceRow({
             data-novel-ai-toggle
             data-busy={savingAi}
           >
-            <span className="novel-ai-box">
+            <span className="novel-ai-box" data-novel-ai-active={aiSearch}>
               <input
                 type="checkbox"
                 className="novel-ai-input"
@@ -720,15 +666,16 @@ function SourceRow({
                     : `${aiSearch ? t('sources.row.aiOn') : t('sources.row.aiOff')} ${s.name}`
                 }
               />
-              <svg className="novel-ai-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                <path d="M12 2c.4 5.7 3.9 9.2 9.6 9.6-5.7.4-9.2 3.9-9.6 9.6-.4-5.7-3.9-9.2-9.6-9.6C8.1 11.2 11.6 7.7 12 2Z" />
-              </svg>
+              <Icon name="ai" className="novel-ai-mark" />
+            </span>
+            <span className="novel-ai-label" aria-hidden="true">
+              {t('sources.row.aiShort')}
             </span>
           </label>
         </span>
         {/* 启停开关：右对齐常驻（两态都渲染——启停是高频决策，不进编辑模式）。
             外观与位移归 .novel-switch（状态靠 aria-checked 选样式），行内只剩 data-busy。 */}
-        <span className="novel-cell-end">
+        <span role="cell" className="novel-cell-end">
           <button
             className="novel-switch"
             data-novel-switch
@@ -750,30 +697,34 @@ function SourceRow({
         </span>
       </div>
       {authOpen && (
-        <div className="novel-tr one">
-          <SourceAuthPane
-            source={s}
-            anchor={rowAnchor}
-            onDone={() => {
-              setAuthOpen(false)
-              onChanged()
-            }}
-            deps={deps}
-          />
+        <div className="novel-tr one" role="row">
+          <div role="cell" aria-colspan={7}>
+            <SourceAuthPane
+              source={s}
+              anchor={rowAnchor}
+              onDone={() => {
+                setAuthOpen(false)
+                onChanged()
+              }}
+              deps={deps}
+            />
+          </div>
         </div>
       )}
       {permOpen && (
-        <div className="novel-tr one">
-          <SourceCapabilitiesPane
-            source={s}
-            anchor={rowAnchor}
-            onSaved={(capabilities) => {
-              setPermOpen(false)
-              onCapabilitiesSaved(capabilities)
-            }}
-            onChanged={onChanged}
-            deps={deps}
-          />
+        <div className="novel-tr one" role="row">
+          <div role="cell" aria-colspan={7}>
+            <SourceCapabilitiesPane
+              source={s}
+              anchor={rowAnchor}
+              onSaved={(capabilities) => {
+                setPermOpen(false)
+                onCapabilitiesSaved(capabilities)
+              }}
+              onChanged={onChanged}
+              deps={deps}
+            />
+          </div>
         </div>
       )}
     </Fragment>

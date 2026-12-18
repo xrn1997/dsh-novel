@@ -257,7 +257,7 @@ button.novel-moyu-att-thumb {
   border: 0;
   border-radius: 50%;
   background: var(--novel-text);
-  color: var(--novel-on-solid);
+  color: var(--novel-fg);
   opacity: 0;
   cursor: pointer;
   transition: opacity 0.16s ease;
@@ -271,7 +271,8 @@ button.novel-moyu-att-thumb {
   opacity: 1;
 }
 .novel-moyu-att-remove.is-failed {
-  background: var(--novel-err);
+  background: var(--novel-err-solid);
+  color: var(--novel-on-solid);
 }
 @media (hover: hover) {
   .novel-moyu-att-item:hover .novel-moyu-att-remove {
@@ -720,12 +721,12 @@ button.novel-moyu-att-thumb {
   border-radius: 999px;
   corner-shape: round;
   background: var(--novel-info-fill);
-  color: var(--novel-on-solid);
+  color: var(--novel-fg);
   transition: background-color 100ms ease;
 }
 @media (hover: hover) {
   .novel-moyu-send:hover:not(:disabled) {
-    background: var(--novel-info-hover);
+    background: color-mix(in srgb, var(--novel-info-hover) 72%, var(--novel-text));
   }
 }
 .novel-moyu-send:disabled {
@@ -984,14 +985,14 @@ button.novel-moyu-att-thumb {
   height: 36px;
   padding: 0 14px;
   border-radius: var(--novel-r-md);
-  background: var(--novel-info-fill);
-  color: var(--novel-on-solid);
+  background: var(--novel-primary-fill);
+  color: var(--novel-fg);
   font-size: var(--novel-fs-md);
   font-weight: 500;
 }
 @media (hover: hover) {
   .novel-moyu-listen-start:hover {
-    background: var(--novel-info-hover);
+    background: var(--novel-primary-hover);
   }
 }
 .novel-moyu-listen-start svg {
@@ -1024,8 +1025,8 @@ button.novel-moyu-att-thumb {
   font-weight: 500;
 }
 .novel-moyu-listen-toggle.is-paused {
-  background: var(--novel-info-fill);
-  color: var(--novel-on-solid);
+  background: var(--novel-primary-fill);
+  color: var(--novel-fg);
 }
 .novel-moyu-listen-stop {
   width: 100%;
@@ -1060,8 +1061,8 @@ button.novel-moyu-att-thumb {
     color: var(--novel-text);
   }
   .novel-moyu-listen-toggle.is-paused:hover {
-    background: var(--novel-info-hover);
-    color: var(--novel-on-solid);
+    background: var(--novel-primary-hover);
+    color: var(--novel-fg);
   }
   .novel-moyu-listen-stop:hover {
     background: var(--novel-err-weak);
@@ -1151,15 +1152,15 @@ button.novel-moyu-att-thumb {
   padding: 0 12px;
   border: 0;
   border-radius: 999px;
-  background: var(--novel-info-fill);
-  color: var(--novel-on-solid);
+  background: var(--novel-primary-fill);
+  color: var(--novel-fg);
   font-size: var(--novel-fs-xs);
   font-weight: 500;
   cursor: pointer;
 }
 @media (hover: hover) {
   .novel-moyu-listen-inline-start:hover {
-    background: var(--novel-info-hover);
+    background: var(--novel-primary-hover);
   }
 }
 .novel-moyu-mini-btn {

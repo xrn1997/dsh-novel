@@ -135,6 +135,31 @@ function fakeExposure(visible: (agent: unknown) => boolean): InstalledExposure {
 }
 
 describe('installAgentToolSurface：新宿主（AgentToolRegistry）', () => {
+  it('已有 Agent 随权限热改，只收到仍有可用动作的工具', async () => {
+    const registry = fakeRegistry()
+    const agent = {}
+    const host = fakeHost({ agents: [agent] })
+    let enabled = 'dshnovel_search'
+    const surface = await installAgentToolSurface(
+      host.host,
+      definitions,
+      {
+        ...fakeExposure(() => true),
+        permitted: (name) => name === enabled,
+      },
+      async () => registry.ctor,
+    )
+    expect(registry.sets.at(-1)?.names).toEqual([enabled])
+    enabled = 'dshnovel_source'
+    surface.reapply()
+    expect(registry.disposed).toEqual(['dshnovel_search'])
+    expect(registry.sets.at(-1)?.names).toEqual([enabled])
+    enabled = ''
+    surface.reapply()
+    expect(registry.sets.at(-1)?.names).toEqual([])
+    surface.dispose()
+  })
+
   it('六个工具进分面注册表、先包含再逐 agent 定可见集', async () => {
     const registry = fakeRegistry()
     const alice = { id: 'a' }

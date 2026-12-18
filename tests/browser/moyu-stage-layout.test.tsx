@@ -13,6 +13,7 @@ import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { attachMoyuHost, refreshMoyuWorkspaces, resetMoyuHostForTests } from '../../packages/client/src/moyu/host.js'
 import { makeFakeMoyuHost } from '../client/moyu/fake-moyu-host.js'
 import { launchBrowser } from './epub-host.js'
+import { contrastRatio } from './panel-theme.js'
 
 const ENABLED = BROWSER_GATE_ENABLED
 
@@ -458,17 +459,24 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
           cells: cells.map((cell) => rect(cell)),
           dockScrollW: dockEl === null ? null : dockEl.scrollWidth,
           dockClientW: dockEl === null ? null : dockEl.clientWidth,
-          pillColors: cells.map((cell) => getComputedStyle(cell).color),
           controllerInRow: document.querySelectorAll('.novel-moyu-workspace-row .novel-moyu-listen-btn').length,
           queueDock: q('.novel-moyu-queue-dock') !== null,
         }
       })
+      const controls = await page.locator('[data-composer-stat]').all()
+      const contrasts = await Promise.all(controls.map((control) => contrastRatio(control)))
+      const primaryContrast = await contrastRatio(page.locator('.novel-moyu-stage'))
       await context.close()
 
       expect(read.cells).toHaveLength(4)
-      // 状态坞沿用宿主次要灰度色阶（--novel-text-3 / 在听 --novel-text-2），不被舞台 button 通配继承覆盖成高亮主字色
-      expect(read.pillColors.slice(0, 3)).toEqual(['rgb(173, 178, 184)', 'rgb(173, 178, 184)', 'rgb(173, 178, 184)'])
-      expect(read.pillColors[3]).toBe('rgb(207, 211, 214)')
+      expect(contrasts).toHaveLength(4)
+      // 普通三格同一层级，在听格更清楚。实际对比度同时考虑宿主底色和半透明前景。
+      const [first, second, third, listening] = contrasts
+      if (first === undefined || listening === undefined) throw new Error('缺少统计与听书格')
+      expect([second, third]).toEqual([first, first])
+      expect(first).toBeGreaterThanOrEqual(4.5)
+      expect(listening).toBeGreaterThan(first)
+      expect(listening).toBeLessThan(primaryContrast)
       if (read.stage === null || read.card === null || read.dock === null) throw new Error('missing composer parts')
       // 坞在输入卡外下方（宿主 InputBar .dock 同位）
       expect(read.dock.top).toBeGreaterThanOrEqual(read.card.bottom - 0.5)

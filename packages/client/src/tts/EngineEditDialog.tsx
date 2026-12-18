@@ -1,3 +1,4 @@
+import { Icon } from '../ui/icons.js'
 import type { ReactNode } from 'react'
 import { useId, useState } from 'react'
 import { TTS_ENGINE_TEXT_FIELDS, bodies, paramOps } from '@dsh-novel/shared/wire.js'
@@ -217,9 +218,7 @@ export function EngineEditDialog({
       aria-controls={open ? bodyId : undefined}
       onClick={onToggle}
     >
-      <svg className="novel-tts-edit-chevron" aria-hidden="true" viewBox="0 0 16 16">
-        <path d="M6 4l4 4-4 4" />
-      </svg>
+      <Icon name="right" className="novel-tts-edit-chevron" />
       <span>{label}</span>
       <span className="novel-tts-edit-status">{status}</span>
     </button>

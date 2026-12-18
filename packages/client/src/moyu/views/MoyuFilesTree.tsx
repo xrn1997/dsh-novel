@@ -1,8 +1,9 @@
+import { Icon } from '../../ui/icons.js'
 import { WindowedRows } from '../../app/WindowedRows.js'
 import { memo } from 'react'
 import type { RefObject } from 'react'
 import type { Translate } from '../../copy/index.js'
-import { FolderIcon, TsBadgeIcon } from './moyu-icons.js'
+import { TsBadgeIcon } from './moyu-icons.js'
 import { highlightName } from './moyu-parts.js'
 import type { PreviewTargetReadme, PreviewTargetProject } from './types.js'
 
@@ -61,7 +62,7 @@ export const MoyuFilesTree = memo(function MoyuFilesTree(props: MoyuFilesTreePro
               onClick={() => setChaptersOpen((value) => !value)}
             >
               <span className="novel-moyu-tree-folder">
-                <FolderIcon open={chaptersOpen} />
+                <Icon name={chaptersOpen ? 'folderOpen' : 'folderClosed'} />
               </span>
               <span className="novel-moyu-tree-name">{t('reader.moyu.readme.meta.chapters')}</span>
             </button>

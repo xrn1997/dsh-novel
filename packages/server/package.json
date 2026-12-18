@@ -14,7 +14,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-text-to-speech": "0.3.0-rc.3",
+    "@deepseek-ai/dsh-text-to-speech": "0.3.0-rc.4",
     "dsh-xiaomi-tts": "^5.8.2",
     "playwright-core": "1.66.0"
   },

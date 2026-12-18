@@ -1,3 +1,5 @@
+import { useShortcutHint } from '../../ui/shortcuts.js'
+import { Icon } from '../../ui/icons.js'
 import type { CSSProperties, ReactNode } from 'react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useCopy, type Translate } from '../../copy/index.js'
@@ -22,22 +24,6 @@ import {
   paperLiveInk,
   rangePercent,
 } from '../../app/util.js'
-
-function CheckMark(): ReactNode {
-  return (
-    <svg className="novel-swatch-check" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M3.2 8.4 6.5 11.6 12.8 4.8" />
-    </svg>
-  )
-}
-
-function CloseGlyph(): ReactNode {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M4 4l8 8M12 4l-8 8" />
-    </svg>
-  )
-}
 
 /** 阅读方式档位标签：`badgeKey` 在场时跟一枚上标小徽章（摸鱼档的 beta 标记），
  *  常规 Aa 面板与摸鱼台宿主色浮层两处共用同一渲染；标签与徽章之间留一个空格节点，
@@ -68,6 +54,8 @@ export function PrefsPanel({
   hostThemed?: boolean
 }): ReactNode {
   const t = useCopy()
+  const modeKey = useShortcutHint('toggleMoyu')
+  const shortcutHelp = (modeKey ? t('prefs.moyu.toggle', { keys: modeKey.text }) : '') + t('prefs.moyu.shortcut')
   const prefs = useStore(prefsStore)
   const lhId = useId()
   const hexId = useId()
@@ -182,7 +170,7 @@ export function PrefsPanel({
               title={t('common.close')}
               onClick={onClose}
             >
-              <CloseGlyph />
+              <Icon name="close" size={12} />
             </button>
           )}
         </div>
@@ -256,7 +244,7 @@ export function PrefsPanel({
               ))}
             </div>
           </section>
-          <div className="novel-note-sm">{t('prefs.moyu.shortcut')}</div>
+          <div className="novel-note-sm">{shortcutHelp}</div>
         </div>
       </div>
     )
@@ -280,7 +268,7 @@ export function PrefsPanel({
             title={t('common.close')}
             onClick={onClose}
           >
-            <CloseGlyph />
+            <Icon name="close" size={12} />
           </button>
         )}
       </div>
@@ -379,7 +367,7 @@ export function PrefsPanel({
                     style={{ background: p.color, color: paperInk(p.color) }}
                     onClick={() => selectPreset(p.color)}
                   >
-                    <CheckMark />
+                    <Icon name="check" className="novel-swatch-check" />
                   </button>
                   <span className="novel-swatch-name">{t(p.nameKey)}</span>
                 </div>
@@ -398,7 +386,7 @@ export function PrefsPanel({
                   className="novel-custom-swatch-core"
                   style={savedCustom !== null ? { background: savedCustom, color: paperInk(savedCustom) } : undefined}
                 >
-                  <CheckMark />
+                  <Icon name="check" className="novel-swatch-check" />
                 </span>
               </button>
               <span className="novel-swatch-name">{t('prefs.paper.custom')}</span>
@@ -514,7 +502,7 @@ export function PrefsPanel({
                 checked={prefs.darkController}
                 onChange={(e) => setPref({ darkController: e.target.checked })}
               />
-              <span className="novel-rdr-switch-track" aria-hidden="true" />
+              <span data-novel-switch-track className="novel-rdr-switch-track" aria-hidden="true" />
             </span>
           </label>
         </section>
@@ -612,7 +600,7 @@ export function PrefsPanel({
                   </button>
                 ))}
               </div>
-              <div className="novel-note-sm">{t('prefs.moyu.shortcut')}</div>
+              <div className="novel-note-sm">{shortcutHelp}</div>
             </div>
           )}
         </section>

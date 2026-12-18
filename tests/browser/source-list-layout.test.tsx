@@ -19,14 +19,16 @@ import type { SourcePublic } from '@dsh-novel/shared/wire.js'
 import { SettingsSection } from '../../packages/client/src/sources/views/SettingsSection.js'
 import { SourceList } from '../../packages/client/src/sources/views/SettingsSourceList.js'
 import { NOVEL_CSS } from '../../packages/client/src/styles.js'
+import { CopyProvider, enTranslate } from '../../packages/client/src/copy/index.js'
 import { makeDeps } from '../client/fake-deps.js'
 import { pick } from '../support/fixture.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { launchBrowser } from './epub-host.js'
+import { contrastRatio, panelDocument } from './panel-theme.js'
 
 const ENABLED = BROWSER_GATE_ENABLED
 
-/** 两行真实形状：一行全亮（AI 勾着、长名分组都有），一行停用 + 坏源——尾三格的内容各不相同，
+/** 两行真实形状：一行全亮（AI 勾着），一行停用 + 坏源（长名分组都有）——尾三格的内容各不相同，
  *  「行间也不许漂移」才有得量。 */
 const src = (over: Partial<SourcePublic> & { id: string; name: string }): SourcePublic => ({
   baseUrl: `https://${over.id}.com`,
@@ -45,11 +47,21 @@ const src = (over: Partial<SourcePublic> & { id: string; name: string }): Source
 })
 const ROWS: SourcePublic[] = [
   src({ id: 'a', name: '源A', aiSearch: true, groups: ['小说'] }),
-  src({ id: 'b', name: '源B名字比较长一点', enabled: false, status: 'broken' }),
+  src({
+    id: 'b',
+    name: '源B名字比较长一点且分组也很长',
+    enabled: false,
+    status: 'broken',
+    groups: ['特别长的书源分组'],
+  }),
 ]
 
-/** 一次量到的读数：操作/启停取右缘，AI 取中心（表头格与行内勾都居中） */
+/** 一次量到的读数：操作/启停取右缘，AI 取中心（表头格与行内勾都居中）；
+ *  窄档表头只保留名称/状态，尾三列表头应隐藏。 */
 interface TailRects {
+  overflow: number
+  reachable: boolean
+  headTailHidden: boolean
   head: { actions: number; ai: number; enabled: number }
   rows: Array<{ actions: number; ai: number; enabled: number }>
 }
@@ -58,15 +70,24 @@ const probe = `(() => {
   const num = (v) => (typeof v === 'number' ? v : -1)
   const right = (el) => num(el.getBoundingClientRect().right)
   const center = (el) => { const r = el.getBoundingClientRect(); return num((r.left + r.right) / 2) }
-  const head = document.querySelector('.novel-tr.src.head')
-  const rows = [...document.querySelectorAll('.novel-tr.src')].filter((r) => !r.classList.contains('head'))
-  const cells = head.children
+  const table = document.querySelector('[role="table"]')
+  const rows = [...table.querySelectorAll('[data-novel-source-row]')]
+  const cells = table.querySelectorAll('[role="columnheader"]')
   return JSON.stringify({
+    overflow: table.scrollWidth - table.clientWidth,
+    reachable: rows.every(row => {
+      const controls = row.querySelectorAll('[aria-haspopup="menu"], [data-novel-ai-toggle], [role="switch"]')
+      return controls.length === 3 && [...controls].every(control => {
+        const rect = control.getBoundingClientRect()
+        return control.contains(document.elementFromPoint(center(control), rect.top + rect.height / 2))
+      })
+    }),
+    headTailHidden: [...cells].slice(4, 7).every(cell => getComputedStyle(cell).display === 'none'),
     head: { actions: right(cells[4]), ai: center(cells[5]), enabled: right(cells[6]) },
     rows: rows.map((r) => ({
-      actions: right(r.querySelector('.novel-actions button')),
+      actions: right(r.querySelector('[aria-haspopup="menu"]')),
       ai: center(r.querySelector('[data-novel-ai-toggle]')),
-      enabled: right(r.querySelector('.novel-switch')),
+      enabled: right(r.querySelector('[role="switch"]')),
     })),
   })
 })()`
@@ -82,8 +103,8 @@ describe.skipIf(!ENABLED)('浏览器几何：源列表尾三轨的表头/表体�
     await browser.close()
   }, 90_000)
 
-  async function measure(width: number): Promise<TailRects> {
-    const markup = renderToStaticMarkup(
+  async function measure(width: number, english = false): Promise<TailRects> {
+    const list = (
       <SourceList
         sources={ROWS}
         job={null}
@@ -91,8 +112,9 @@ describe.skipIf(!ENABLED)('浏览器几何：源列表尾三轨的表头/表体�
         onProbe={() => {}}
         onImport={() => {}}
         deps={makeDeps()}
-      />,
+      />
     )
+    const markup = renderToStaticMarkup(english ? <CopyProvider value={enTranslate}>{list}</CopyProvider> : list)
     const page = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage()
     await page.setContent(
       `<!doctype html><html><head><meta charset="utf-8"><style>${NOVEL_CSS}</style></head>` +
@@ -105,7 +127,10 @@ describe.skipIf(!ENABLED)('浏览器几何：源列表尾三轨的表头/表体�
 
   /** 逐列判：操作/启停按右缘、AI 按中心（差 0.5px 内算同一条线）；行与行之间同判。 */
   function expectTailAligned(m: TailRects): void {
+    expect(m.overflow, '书源表没有横向溢出').toBe(0)
+    expect(m.reachable, '每行三个控件的中心点都可点击').toBe(true)
     expect(m.rows.length, '两行都在场').toBe(2)
+    expect(m.headTailHidden, '单行表头下尾三列列头可见').toBe(false)
     for (const key of ['actions', 'enabled'] as const) {
       for (const [i, r] of m.rows.entries()) {
         expect
@@ -124,12 +149,29 @@ describe.skipIf(!ENABLED)('浏览器几何：源列表尾三轨的表头/表体�
     expect.soft(Math.abs(pick(m.rows, 1).ai - pick(m.rows, 0).ai), 'AI 列：行与行中心错位').toBeLessThanOrEqual(0.5)
   }
 
+  /** 两行卡片表：表头只留名称/状态（尾三列表头隐藏），行内控件逐行对齐且都可点。 */
+  function expectMobileRows(m: TailRects): void {
+    expect(m.overflow, '书源表没有横向溢出').toBe(0)
+    expect(m.reachable, '每行三个控件的中心点都可点击').toBe(true)
+    expect(m.rows.length, '两行都在场').toBe(2)
+    expect(m.headTailHidden, '两行卡片表隐藏操作/AI/启用列头（AI 勾选自带可见 label）').toBe(true)
+    for (const key of ['actions', 'ai', 'enabled'] as const) {
+      expect
+        .soft(Math.abs(pick(m.rows, 1)[key] - pick(m.rows, 0)[key]), `${key} 列：行与行错位`)
+        .toBeLessThanOrEqual(0.5)
+    }
+  }
+
   it('宽档：操作/启停右缘、AI 中心逐列对齐', async () => {
     expectTailAligned(await measure(1200))
   })
 
   it('窄档（容器查询收掉地址列后）：同判据——列轨数变了，对齐义务不变', async () => {
     expectTailAligned(await measure(500))
+  })
+
+  it.each([320, 360, 460])('双行表 %i px：长名称、英文状态与操作区互不遮挡', async (width) => {
+    expectMobileRows(await measure(width, true))
   })
 })
 
@@ -144,67 +186,23 @@ describe.skipIf(!ENABLED)('浏览器视觉：书源管理深浅对比度与两�
   }, 90_000)
   afterEach(cleanup)
 
-  it('AI 搜索勾深色模式不隐身（底色≠图标色），待办箱无嵌套重灰盒、待办卡轻抬一层', async () => {
-    const deps = makeDeps({
-      apiGet: vi.fn(async () => ROWS),
-    })
+  it.each(['light', 'dark'] as const)('%s 下 AI 标记与主按钮可辨认，待办入口不遮挡源列表', async (theme) => {
+    const deps = makeDeps({ apiGet: vi.fn(async () => ROWS) })
     const { container } = render(<SettingsSection deps={deps} withStyles={false} />)
-    await waitFor(() => expect(container.querySelector('[data-novel-inbox]')).not.toBeNull())
-    const markup = container.innerHTML
-
-    async function probeTheme(mode: 'light' | 'dark') {
-      const vars =
-        mode === 'light'
-          ? `
-          --dsw-alias-bg-base: #ffffff;
-          --dsw-alias-bg-layer-2: #f7f8fa;
-          --dsw-alias-label-primary: #111827;
-          --dsw-alias-brand-primary: #111827;
-          --dsw-alias-button-info-fill: #2f6feb;
-          --dsw-alias-label-on-color: #ffffff;
-          --dsw-alias-state-business-primary: #2f6feb;
-        `
-          : `
-          --dsw-alias-bg-base: #18181b;
-          --dsw-alias-bg-layer-2: #222226;
-          --dsw-alias-label-primary: #f9fafb;
-          --dsw-alias-brand-primary: #f9fafb;
-          --dsw-alias-button-info-fill: #4d6bfe;
-          --dsw-alias-label-on-color: #ffffff;
-          --dsw-alias-state-business-primary: #7aaaff;
-        `
-      const page = await (await browser.newContext({ viewport: { width: 1200, height: 860 } })).newPage()
-      await page.setContent(
-        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}body{${vars}}${NOVEL_CSS}</style></head>` +
-          `<body><div class="novel-root">${markup}</div></body></html>`,
-      )
-      const res = await page.evaluate(() => {
-        const inbox = document.querySelector('.novel-inbox')
-        const todoCard = document.querySelector('.novel-todo-card')
-        const aiChecked = document.querySelector('.novel-ai-input:checked')
-        const aiMark = aiChecked?.parentElement?.querySelector('.novel-ai-mark') ?? null
-        return {
-          inboxBg: inbox ? getComputedStyle(inbox).backgroundColor : '',
-          todoBg: todoCard ? getComputedStyle(todoCard).backgroundColor : '',
-          aiBg: aiChecked ? getComputedStyle(aiChecked).backgroundColor : '',
-          aiMarkColor: aiMark ? getComputedStyle(aiMark).color : '',
-        }
-      })
-      await page.context().close()
-      return res
+    await waitFor(() => expect(container.querySelector('[data-novel-inbox-trigger]')).not.toBeNull())
+    const page = await browser.newPage({ viewport: { width: 684, height: 760 } })
+    try {
+      await page.setContent(panelDocument(container.innerHTML, theme))
+      const trigger = page.getByRole('button', { name: /^待办/ })
+      expect(await trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(await page.getByRole('dialog').count()).toBe(0)
+      const first = await page.locator('[data-novel-source-row]').first().boundingBox()
+      expect(first?.y).toBeLessThan(220)
+      expect(await contrastRatio(page.locator('[data-novel-import-open]'))).toBeGreaterThanOrEqual(4.5)
+      const ai = page.locator('[data-novel-ai-active="true"]').first()
+      expect(await contrastRatio(ai.locator('svg'), ai.getByRole('checkbox'))).toBeGreaterThanOrEqual(3)
+    } finally {
+      await page.close()
     }
-
-    const light = await probeTheme('light')
-    const dark = await probeTheme('dark')
-
-    expect(light.inboxBg).toBe('rgba(0, 0, 0, 0)')
-    expect(light.todoBg).toBe('rgb(247, 248, 250)')
-    expect(light.aiBg).toBe('rgb(47, 111, 235)')
-    expect(light.aiBg).not.toBe(light.aiMarkColor)
-
-    expect(dark.inboxBg).toBe('rgba(0, 0, 0, 0)')
-    expect(dark.todoBg).toBe('rgb(34, 34, 38)')
-    expect(dark.aiBg).toBe('rgb(77, 107, 254)')
-    expect(dark.aiBg).not.toBe(dark.aiMarkColor)
   })
 })

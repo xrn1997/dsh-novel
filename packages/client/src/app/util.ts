@@ -415,3 +415,8 @@ export function coverTintClass(
 export function sourceTintClass(sourceId: string): 'novel-src-t1' | 'novel-src-t2' | 'novel-src-t3' | 'novel-src-t4' {
   return `novel-src-t${tintTier(sourceId)}`
 }
+
+/** 中文输入法确认候选时部分 WebView 只报告旧式 229。 */
+export function skipKey(event: KeyboardEvent): boolean {
+  return event.defaultPrevented || event.isComposing || Reflect.get(event, 'keyCode') === 229
+}

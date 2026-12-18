@@ -141,12 +141,12 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     expect(h.registrations.some((r) => r.name === 'sidebar.panellist')).toBe(true)
     renderSettingsPanel(h)
     expect(screen.getByText('正在等待宿主设置服务就绪…')).toBeTruthy()
-    expect(screen.queryByText('宿主没有提供设置服务，运行参数暂时不可改；其余功能不受影响。')).toBeNull()
+    expect(screen.queryByText(/宿主没有提供设置服务.*cordis\.patch\.yml/)).toBeNull()
 
     act(() => {
       vi.advanceTimersByTime(SETTINGS_SURFACE_WAIT_MS)
     })
-    expect(screen.getByText('宿主没有提供设置服务，运行参数暂时不可改；其余功能不受影响。')).toBeTruthy()
+    expect(screen.getByText(/宿主没有提供设置服务.*cordis\.patch\.yml/)).toBeTruthy()
   })
 
   it('晚到 remote.settings：等待期内到达直接切到表单，首帧与过渡期都不闪「不可用」', async () => {
@@ -171,7 +171,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     expect(screen.getByLabelText('搜索并发源数')).toBeTruthy()
   })
 
-  it('有设置面：挂进小说面板的「设置」tab；十八个字段各归其页、单位在框内不单独占行', async () => {
+  it('有设置面：挂进小说面板的「设置」tab；各字段各归其页、单位在框内不单独占行', async () => {
     const { reg, view } = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 5, proxyUrl: '' } }))
     expect(reg.options.key).toBe('@xrn1997/dsh-novel.panel')
     expect(screen.getByRole('button', { name: '设置' }).getAttribute('aria-pressed')).toBe('true')
@@ -181,7 +181,22 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
       'config.group.reading': ['JS 沙箱预算', '导出章间节流'],
       'config.group.storage': ['磁盘缓存上限', '本地文件导入上限'],
       'config.group.network': ['出站代理'],
-      'config.group.agent': ['AI 工具暴露'],
+      'config.group.agent': [
+        'AI 工具暴露',
+        '搜索小说',
+        '读取在线目录',
+        '读取在线正文',
+        '读取本地书',
+        '查看书架',
+        '加入书架与保存进度',
+        '移出书架',
+        '查看书源',
+        '验证书源',
+        '启停书源',
+        '更改 AI 搜索标记',
+        '删除书源',
+        '导入书源',
+      ],
       'config.group.tts': ['默认朗读引擎', '默认语速', '默认音量', '朗读音频缓存上限', '朗读预取段数'],
       'config.group.ttsDirector': ['启用章节导演', '模型服务商', '模型', '单次超时', '单批片段上限'],
     }
@@ -227,6 +242,17 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     gotoSection(view.container, 'config.group.storage')
     expect(readback(view.container, 'cacheMaxBytes')).toBe('200 MB')
     expect(readback(view.container, 'localImportMaxBytes')).toBe('70 MB')
+  })
+
+  it('移出书架只可禁止或逐次审批，单独保存这一项', async () => {
+    const { view, settings } = await mountConfigPage(fakeRemoteSettings({ value: { agentShelfRemove: 'ask' } }))
+    gotoSection(view.container, 'config.group.agent')
+    const select = screen.getByLabelText<HTMLSelectElement>('移出书架')
+    expect([...select.options].map((option) => option.value)).toEqual(['deny', 'ask'])
+    fireEvent.change(select, { target: { value: 'deny' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
+    expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'set', path: ['agentShelfRemove'], value: 'deny' }])
   })
 
   it('枚举位是下拉：三档、回显当前值、选完保存写 set', async () => {
@@ -386,7 +412,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
 
   it('条目不可用：显示不可用文案，表单字段不出现', async () => {
     await mountConfigPage(fakeRemoteSettings({ missing: true }))
-    expect(screen.getByText('该插件当前未加载，暂时无法配置。')).toBeTruthy()
+    expect(screen.getByText(/宿主未提供此插件的设置.*cordis\.patch\.yml/)).toBeTruthy()
     expect(screen.queryByLabelText('搜索并发源数')).toBeNull()
     expect(screen.queryByRole('button', { name: '保存' })).toBeNull()
   })
@@ -423,6 +449,38 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     await waitFor(() => expect(settings.mutateCalls).toHaveLength(2))
     expect(settings.mutateCalls[0]?.revision).toBe(0)
     expect(settings.mutateCalls[1]?.revision).toBe(1)
+  })
+
+  it('恢复工具档位先显示继承值，保存后才会开启', async () => {
+    const settings = fakeRemoteSettings({
+      defaults: { agentTools: 'always' },
+      value: { agentTools: 'off' },
+      user: { agentTools: 'off' },
+    })
+    const { view } = await mountConfigPage(settings)
+    gotoSection(view.container, 'config.group.agent')
+    fireEvent.click(screen.getByRole('button', { name: '恢复默认' }))
+    expect(settings.mutateCalls).toHaveLength(0)
+    expect(screen.getByLabelText<HTMLSelectElement>('AI 工具暴露').value).toBe('always')
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
+    expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'unset', path: ['agentTools'] }])
+  })
+
+  it('并发撤权后展示旧草稿，不能直接拿新版本号写回授权', async () => {
+    const settings = fakeRemoteSettings({ value: { agentRead: 'ask' } })
+    const { view } = await mountConfigPage(settings)
+    gotoSection(view.container, 'config.group.agent')
+    await settings.mutate('dsh-novel', [{ op: 'set', path: ['agentRead'], value: 'deny' }], 0)
+    const select = screen.getByLabelText<HTMLSelectElement>('读取在线正文')
+    fireEvent.change(select, { target: { value: 'allow' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await screen.findByText(/revision changed/)
+    expect(select.value).toBe('allow')
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存' }).disabled).toBe(true))
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }))
+    expect(select.value).toBe('deny')
+    expect(settings.mutateCalls).toHaveLength(2)
   })
 
   it('外部改动造成冲突：保留草稿，重读修订号后再次保存成功', async () => {
@@ -1027,6 +1085,15 @@ describe('配置页的导航 / 搜索 / 仅看已改', { timeout: SLOW_PAGE }, (
     expect(rowNames(view.container)).toEqual(['ttsDefaultRate'])
   })
 
+  it('按权限键搜索时，只保留命中项所属的分组', async () => {
+    const { view } = await mountConfigPage(fakeRemoteSettings())
+    fireEvent.change(filterBox(view.container), { target: { value: 'agentShelfRemove' } })
+    const shelf = screen.getByRole('group', { name: '书架与进度' })
+    expect(within(shelf).getByLabelText('移出书架')).toBeTruthy()
+    expect(screen.queryByRole('group', { name: '搜索与阅读' })).toBeNull()
+    expect(screen.queryByRole('group', { name: '书源管理' })).toBeNull()
+  })
+
   it('仅看已改：只留脏字段，再点一次复原', async () => {
     const { view } = await mountConfigPage()
     fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
@@ -1087,6 +1154,106 @@ describe('配置页的导航 / 搜索 / 仅看已改', { timeout: SLOW_PAGE }, (
 })
 
 describe('配置页的快捷键与离开提示', { timeout: SLOW_PAGE }, () => {
+  it('快捷键服务迟到后接管设置，跟随改键、冲突与解绑，卸载时释放命令', async () => {
+    const settings = fakeRemoteSettings()
+    const host = fakeHost({ remoteSettings: settings })
+    const ctx = fakeCtx(host) as {
+      get(name: string): unknown
+      inject(names: string[], fn: (child: unknown) => void): void
+    }
+    const dispose = fiberCleanupOf(ctx)
+    type Command = {
+      id: string
+      defaults: Record<string, unknown>
+      resolve(input: {
+        target: Element
+        modal: string | null
+        region: string
+      }): { status: 'pass' } | { status: 'handled'; run(): void }
+    }
+    const commands = new Map<string, Command>()
+    const entry = {
+      id: 'dsh-novel.focusFilter',
+      keys: ['Ctrl', '+', 'Shift', '+', 'F'],
+      aria: 'Control+Shift+F',
+      conflicts: [] as string[],
+      issue: null,
+    }
+    const listeners = new Set<() => void>()
+    const service = {
+      register(cmd: Command) {
+        commands.set(cmd.id, cmd)
+        return () => commands.delete(cmd.id)
+      },
+      catalog: {
+        getSnapshot: () => [entry],
+        subscribe(fn: () => void) {
+          listeners.add(fn)
+          return () => listeners.delete(fn)
+        },
+      },
+    }
+    const inject = ctx.inject.bind(ctx)
+    let ready = (): void => {
+      throw Error('missing shortcut injection')
+    }
+    ctx.inject = (names, fn) => {
+      if (!names.includes('shortcuts')) return inject(names, fn)
+      ready = () => fn({ ...ctx, get: () => service })
+    }
+    apply(ctx as never)
+    const view = renderSettingsPanel(host)
+    try {
+      const field = await screen.findByLabelText('搜索并发源数')
+      const filter = filterBox(view.container)
+      field.focus()
+      act(ready)
+      expect(commands.size).toBe(4)
+      const cmd = must(commands.get(entry.id), 'filter')
+      expect(cmd.defaults).toEqual({})
+      expect(view.container.querySelector('.novel-cfg-kbd')?.textContent).toBe('Ctrl+Shift+F')
+      expect(filter.getAttribute('aria-keyshortcuts')).toBe(entry.aria)
+      expect(fireEvent.keyDown(field, { key: 'k', ctrlKey: true })).toBe(true)
+      const input = { region: 'editable', target: field, modal: null }
+      for (const other of [
+        { ...input, region: 'terminal' },
+        { ...input, modal: 'host' },
+        { ...input, target: document.createElement('input') },
+      ]) {
+        expect(cmd.resolve(other).status).toBe('pass')
+      }
+      const result = cmd.resolve(input)
+      if (result.status !== 'handled') throw Error('missing filter action')
+      act(() => result.run())
+      expect(document.activeElement).toBe(filter)
+      const refresh = (): void => {
+        act(() => {
+          for (const fn of listeners) fn()
+        })
+      }
+      entry.conflicts = ['host.search']
+      refresh()
+      expect(filter.hasAttribute('aria-keyshortcuts')).toBe(false)
+      entry.conflicts = []
+      entry.keys = []
+      refresh()
+      expect(filter.hasAttribute('aria-keyshortcuts')).toBe(false)
+      fireEvent.change(field, { target: { value: '9' } })
+      expect(fireEvent.keyDown(field, { ctrlKey: true, key: 's' })).toBe(true)
+      expect(settings.mutateCalls).toHaveLength(0)
+      const save = must(commands.get('dsh-novel.saveSettings'), 'save').resolve(input)
+      if (save.status !== 'handled') throw Error('missing save action')
+      act(() => save.run())
+      await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
+      view.unmount()
+      expect(cmd.resolve(input).status).toBe('pass')
+    } finally {
+      act(dispose)
+    }
+    expect(commands.size).toBe(0)
+    expect(listeners.size).toBe(0)
+  })
+
   it('⌘/Ctrl+K：焦点在卡内才接管，卡外不抢宿主的同名命令', async () => {
     const { view } = await mountConfigPage()
     const outside = document.createElement('button')
@@ -1096,9 +1263,21 @@ describe('配置页的快捷键与离开提示', { timeout: SLOW_PAGE }, () => {
     // 卡外：默认行为没被拦、焦点没被抢
     expect(fireEvent.keyDown(document, { key: 'k', ctrlKey: true })).toBe(true)
     expect(document.activeElement).toBe(outside)
+    expect(fireEvent.keyDown(outside, { key: 's', ctrlKey: true })).toBe(true)
     outside.remove()
 
     screen.getByLabelText('搜索并发源数').focus()
+    for (const extra of [
+      { shiftKey: true },
+      { altKey: true },
+      { metaKey: true },
+      { isComposing: true },
+      { keyCode: 229 },
+      { repeat: true },
+      { code: 'KeyJ' },
+    ]) {
+      expect(fireEvent.keyDown(document, { key: 'k', ctrlKey: true, ...extra })).toBe(true)
+    }
     expect(fireEvent.keyDown(document, { key: 'k', ctrlKey: true })).toBe(false)
     expect(document.activeElement).toBe(filterBox(view.container))
   })

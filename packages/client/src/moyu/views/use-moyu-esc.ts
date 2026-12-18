@@ -67,5 +67,5 @@ export function useMoyuEsc(input: MoyuEscInput): void {
     escStopRef.current.reset()
     input.onClose()
   }
-  useDialogContract({ panelRef: input.panelRef, onClose: handleStageEsc })
+  useDialogContract({ stage: true, panelRef: input.panelRef, onClose: handleStageEsc })
 }

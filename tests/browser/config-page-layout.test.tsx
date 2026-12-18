@@ -2,11 +2,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
+import { AGENT_CAPABILITIES, AGENT_KEYS, type AgentCapability } from '../../packages/shared/src/config-names.js'
 import { NovelConfigPageView, watchSavebarPin } from '../../packages/client/src/sources/config-page.js'
 import { zhTranslate, type CopyKey } from '../../packages/client/src/copy/index.js'
 import { must } from '../support/fixture.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { launchBrowser } from './epub-host.js'
+import { contrastRatio } from './panel-theme.js'
 
 /**
  * 配置页几何门（`DSH_BROWSER_GATE=1` 打开，旧名 `DSH_EPUB_BROWSER` 仍认；默认整门跳过，`pnpm test` 不跑它）。
@@ -33,6 +35,9 @@ const fields = {
   cacheMaxBytes: { text: '209715200', overridden: false, invalid: false, dirty: false },
   localImportMaxBytes: { text: '52428800', overridden: true, invalid: false, dirty: false },
   proxyUrl: { text: 'http://127.0.0.1:7897', overridden: false, invalid: false, dirty: false },
+  ...(Object.fromEntries<typeof ok>(
+    AGENT_KEYS.map((key) => [key, { ...ok, text: AGENT_CAPABILITIES[key].default }]),
+  ) as Record<AgentCapability, typeof ok>),
   agentTools: { text: 'on-demand', overridden: false, invalid: false, dirty: false },
   ttsDefaultEngine: { text: 'builtin:baidu', overridden: false, invalid: false, dirty: false },
   ttsDefaultRate: { text: '1.2', overridden: false, invalid: false, dirty: false },
@@ -54,7 +59,7 @@ const PAGE_ROWS: readonly (readonly [CopyKey, number])[] = [
   ['config.group.reading', 2],
   ['config.group.storage', 2],
   ['config.group.network', 1],
-  ['config.group.agent', 1],
+  ['config.group.agent', 1 + AGENT_KEYS.length],
   ['config.group.tts', 5],
   ['config.group.ttsDirector', 5],
 ]
@@ -322,6 +327,22 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
     expect(there.rows.length, '管理区页没有字段行').toBe(0)
   })
 
+  it('数字和权限选择保持紧凑，长地址留足空间，中宽面板不挤压说明', async () => {
+    const search = await measure(1440)
+    const access = row(await measure(1440, { section: 'config.group.agent' }), 'agentRead')
+    const proxy = row(await measure(1440, { section: 'config.group.network' }), 'proxyUrl')
+    for (const x of [...search.rows, access]) {
+      expect(x.field.width, x.name).toBeLessThan(x.rowClient / 3)
+      expect(x.field.width, x.name).toBeLessThan(proxy.field.width)
+    }
+    const medium = await measure(800, { section: 'config.group.storage' })
+    for (const x of medium.rows) {
+      expect(x.label.width, x.name).toBeGreaterThanOrEqual(x.rowClient * 0.45)
+      expect(x.rowScroll, x.name).toBeLessThanOrEqual(x.rowClient)
+      expect(new Set(x.segs.map((seg) => seg.top)).size).toBe(1)
+    }
+  })
+
   it('预设档铺成一行分段：与框同列、在框下方，且不越出控件列', async () => {
     const r = await measure(1000, { section: 'config.group.storage' })
     const cache = row(r, 'cacheMaxBytes')
@@ -561,7 +582,7 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
     expect(group.width, '超宽屏下右栏正文应限宽 ≤860px，避免标签与控件之间拉出大空沟').toBeLessThanOrEqual(860.5)
   })
 
-  it('深浅主题自适应：两层平铺（无凸起右栏）、激活态与回读跟 business 蓝、select option 不透明且随主题切换', async () => {
+  it('深浅主题自适应：两层平铺（无凸起右栏）、激活态与字段回读同色且可读、select option 不透明且随主题切换', async () => {
     async function themeProbe(mode: 'light' | 'dark') {
       const vars =
         mode === 'light'
@@ -591,53 +612,65 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
         `
       const page = await (await browser.newContext({ viewport: { width: 1200, height: 800 } })).newPage()
       await page.setContent(
-        `<!doctype html><html><head><meta charset="utf-8"><style>body{${vars}}</style></head><body>` +
+        `<!doctype html><html><head><meta charset="utf-8"><style>body{${vars}background:var(--dsw-alias-bg-base)}</style></head><body>` +
           markupOf({ section: 'config.group.ttsDirector' }) +
           markupOf({ section: 'config.group.storage' }) +
           '</body></html>',
       )
       const out = await page.evaluate(() => {
-        const navOn = document.querySelector('.novel-cfg-navitem.on')
+        const navOn = document.querySelector('[data-novel-cfg-nav][aria-current="true"]')
+        const navRest = document.querySelector('[data-novel-cfg-nav]:not([aria-current])')
         const nav = document.querySelector('.novel-cfg-nav')
         const main = document.querySelector('.novel-cfg-main')
-        const field = document.querySelector('.novel-cfg-field:not(.is-bool)')
         const savebar = document.querySelector('.novel-cfg-savebar')
-        const readHint = document.querySelector('.novel-cfg-hint')
+        const readHint = document.querySelector('[data-novel-cfg-read]')
         const option = document.querySelector('.novel-cfg-select option')
         return {
+          navRestColor: navRest ? getComputedStyle(navRest).color : '',
           navOnColor: navOn ? getComputedStyle(navOn).color : '',
           navBg: nav ? getComputedStyle(nav).backgroundColor : '',
           mainBg: main ? getComputedStyle(main).backgroundColor : '',
-          fieldBg: field ? getComputedStyle(field).backgroundColor : '',
           savebarBg: savebar ? getComputedStyle(savebar).backgroundColor : '',
           hintColor: readHint ? getComputedStyle(readHint).color : '',
           optionBg: option ? getComputedStyle(option).backgroundColor : '',
           optionColor: option ? getComputedStyle(option).color : '',
         }
       })
+      const active = page.locator('[data-novel-cfg-nav][aria-current="true"]').first()
+      const hint = page.locator('[data-novel-cfg-read]').first()
+      const field = page.locator('.novel-cfg-field:not(.is-bool)').first()
+      const savebar = page.locator('.novel-cfg-savebar').first()
+      const ratios = [
+        await contrastRatio(active),
+        await contrastRatio(hint),
+        await contrastRatio(page.locator('select option').first()),
+      ]
+      const surfaceDelta = await contrastRatio(field, savebar, 'background')
       await page.context().close()
-      return out
+      return { ...out, ratios, surfaceDelta }
     }
 
     const light = await themeProbe('light')
     const dark = await themeProbe('dark')
 
-    // 即使宿主 brand-primary 在深浅模式下是黑白反色，激活导航与回读仍稳健取到自适应 business 蓝
-    expect(light.navOnColor).toBe('rgb(47, 111, 235)')
-    expect(light.hintColor).toBe('rgb(47, 111, 235)')
-    expect(dark.navOnColor).toBe('rgb(122, 170, 255)')
-    expect(dark.hintColor).toBe('rgb(122, 170, 255)')
+    // 选中分区和字段回读共享强调色，且与未选中的分区可区分。控件表面仅略高于页面底色。
+    for (const mode of [light, dark]) {
+      expect(mode.navOnColor).toBe(mode.hintColor)
+      expect(mode.navOnColor).not.toBe(mode.navRestColor)
+      for (const ratio of mode.ratios) expect(ratio).toBeGreaterThanOrEqual(4.5)
+      expect(mode.surfaceDelta).toBeGreaterThan(1)
+      expect(mode.surfaceDelta).toBeLessThan(1.5)
+    }
+    expect(light.navOnColor).not.toBe(dark.navOnColor)
 
     // 极简两层平铺：左右栏与保存条落回透明/宿主底色（无凸起右栏），仅输入控件轻抬一层到 layer-2
     expect(light.navBg).toBe('rgba(0, 0, 0, 0)')
     expect(light.mainBg).toBe('rgba(0, 0, 0, 0)')
     expect(light.savebarBg).toBe('rgb(255, 255, 255)')
-    expect(light.fieldBg).toBe('rgb(247, 248, 250)')
 
     expect(dark.navBg).toBe('rgba(0, 0, 0, 0)')
     expect(dark.mainBg).toBe('rgba(0, 0, 0, 0)')
     expect(dark.savebarBg).toBe('rgb(24, 24, 27)')
-    expect(dark.fieldBg).toBe('rgb(34, 34, 38)')
 
     // 原生 select option 在深浅主题下均保持不透明层板底色与高对比文字色
     expect(light.optionBg).toBe('rgb(247, 248, 250)')

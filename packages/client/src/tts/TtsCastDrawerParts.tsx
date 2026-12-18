@@ -1,3 +1,4 @@
+import { Icon } from '../ui/icons.js'
 import type { ReactNode } from 'react'
 import type { TtsBookCastView, TtsEngineTier, TtsVoice } from '@dsh-novel/shared/wire.js'
 import type { TtsCastGender } from '@dsh-novel/shared/cast-gender.js'
@@ -53,9 +54,5 @@ export function firstGenderOf(inferred: TtsCastGender): TtsCastGender {
 }
 
 export function SelectChevron(): ReactNode {
-  return (
-    <svg className="novel-select-chevron" viewBox="0 0 16 16" aria-hidden="true">
-      <path d="m4 6 4 4 4-4" />
-    </svg>
-  )
+  return <Icon name="down" className="novel-select-chevron" />
 }

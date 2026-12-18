@@ -15,10 +15,12 @@ import type { ShelfAddOutcome } from '../shelf/shelf-model.js'
  * 仍住 `ARCHITECTURE.md` 的「作品视图」与「单位律」，以及 `ADR-0032` / `ADR-0033`。
  */
 
-/** 一条逐源行的引用：哪个源上的哪条命中。行身份与 React key 从这一对算；架位不是这个键。 */
+/** 一条逐源行的引用：哪个源上的哪条命中。行身份与 React key 从这一对算；架位不是这个键。
+ *  `sourceName` 只给展开后的逐源行就近显示来源（沿归并带来的 `MergedSource` 传，不按书名反查）。 */
 export interface RowRef {
   sourceId: string
   hit: SearchHit
+  sourceName?: string
 }
 
 /** 逐源组在一个轮次里的呈现现场：这一组的分区 + 两档行与它们的 key。分档仍是**视图的**事
@@ -105,7 +107,11 @@ export function bookRowKey(book: MergedBook): string {
 /** 一本的逐源行 = 归并给的行身份 + 从本轮命中回读的元数据；回读而非抄一份——封面/简介/最新章
  *  仍住在命中本身，焊进 `MergedSource` 就是给同一份元数据第二个主人。 */
 export function bookRows(book: MergedBook, meta: Map<string, SearchHit>): RowRef[] {
-  return book.sources.map((s) => ({ sourceId: s.sourceId, hit: rowHit(s, meta.get(rowId(s.sourceId, s.url))) }))
+  return book.sources.map((s) => ({
+    sourceId: s.sourceId,
+    sourceName: s.sourceName,
+    hit: rowHit(s, meta.get(rowId(s.sourceId, s.url))),
+  }))
 }
 
 /** 逐源行那张命中：名字一律用归并带来的那一份，其余字段按 wire 的可空口径给（回读不到就是 null）。

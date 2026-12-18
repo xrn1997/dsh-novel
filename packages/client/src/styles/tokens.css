@@ -16,7 +16,8 @@
   --novel-active: var(--dsw-alias-interactive-bg-active, #ffffff24);
   --novel-text: var(--dsw-alias-label-primary, #f9fafb);
   --novel-text-2: var(--dsw-alias-label-secondary, #cfd3d6);
-  --novel-text-3: var(--dsw-alias-label-tertiary, #adb2b8);
+  /* 12px 说明字在浅色基面也要可读，图标与占位符仍可单独使用原始弱色。 */
+  --novel-text-3: color-mix(in srgb, var(--dsw-alias-label-tertiary, #adb2b8) 42%, var(--novel-text-2));
   /* 宿主会话面：摸鱼舞台按宿主的「对话流」真名取色。比通用层多出的这族只服务对话外观
      （气泡 / 输入卡 / 选底 / 业务蓝 / 代码块 / 次要说明 / 发丝边），不往别处扩散。 */
   --novel-caption: var(--dsw-alias-label-caption, #81858c);
@@ -24,6 +25,9 @@
   --novel-input-fill: var(--dsw-specific-input-major, #2c2c2e);
   --novel-selector-fill: var(--dsw-specific-selector, #353638);
   --novel-business: var(--dsw-alias-state-business-primary, #7aaaff);
+  --novel-highlight: color-mix(in srgb, var(--novel-business) 80%, var(--novel-text));
+  --novel-control-on: color-mix(in srgb, var(--novel-business) 62%, var(--novel-text-2));
+  --novel-field: color-mix(in srgb, var(--novel-layer-2) 52%, var(--novel-bg));
   --novel-business-soft: var(
     --dsw-alias-state-business-tertiary,
     color-mix(in srgb, var(--novel-business) 12%, transparent)
@@ -45,17 +49,16 @@
   --novel-on-solid: var(--dsw-alias-label-on-color, #fff);
   /* 内链色：宿主真名 alias-link（两态自动跟随）。 */
   --novel-link: var(--dsw-alias-link, #3b76e8);
-  --novel-brand: var(--dsw-alias-brand-primary, #2f6feb);
-  --novel-primary-fill: var(--dsw-alias-button-primary-fill, #2f6feb);
-  --novel-primary-hover: var(--dsw-alias-button-primary-hover, #3b7bf0);
+  --novel-brand: var(--dsw-alias-brand-primary, var(--novel-text));
+  --novel-primary-fill: var(--dsw-alias-button-primary-fill, var(--novel-brand));
+  --novel-primary-hover: var(--dsw-alias-button-primary-hover, var(--novel-text-2));
   /* brand 派生色：视图不要内联 #2f6feb14/1f/44 与 #79a8ff——brand 一换色即全部失联。 */
   --novel-brand-soft: color-mix(in srgb, var(--novel-brand) 8%, transparent); /* 选中动作条底 */
   --novel-brand-tint: color-mix(in srgb, var(--novel-brand) 12%, transparent); /* 选中 chip / 编辑态底 */
   --novel-brand-line: color-mix(in srgb, var(--novel-brand) 27%, transparent); /* 运行卡 / 选中条描边 */
   --novel-brand-strong: var(--dsw-alias-label-primary-bluish, #79a8ff); /* 亮蓝强调字 */
-  /* 阅读器子菜单彩色强调色：在深浅宿主下始终保持 DeepSeek 品牌蓝，避免宿主黑白反色主色在深色模式下与白字/白圆点撞色。 */
+  /* 纸色拾取环和进度轨道沿用品牌蓝；操作按钮、开关走通用色对。 */
   --novel-accent: var(--dsw-static-deepseek-500, #3b76e8);
-  --novel-accent-hover: var(--dsw-static-deepseek-600, #2f65d4);
   --novel-accent-soft: color-mix(in srgb, var(--novel-accent) 14%, transparent);
   --novel-accent-line: color-mix(in srgb, var(--novel-accent) 38%, transparent);
   --novel-skeleton: var(--dsw-alias-bg-skeleton, #ffffff14);
@@ -110,18 +113,20 @@
   --novel-tooltip-label: var(--dsw-alias-tooltip-label, var(--novel-text));
   --novel-tooltip-key-bg: var(--dsw-alias-tooltip-key-bg, color-mix(in srgb, var(--novel-tooltip-bg), white 18%));
   /* 状态：成功/错误/警告 + 其弱底（错误底用宿主 interactive-*-danger 而非自调 alpha） */
-  --novel-ok: var(--dsw-alias-state-success-primary, #3fb950);
+  --novel-ok: color-mix(in srgb, var(--dsw-alias-state-success-primary, #3fb950) 72%, var(--novel-text));
   --novel-ok-soft: var(--dsw-alias-state-success-tertiary, color-mix(in srgb, var(--novel-ok) 12%, transparent));
   --novel-ok-line: color-mix(in srgb, var(--novel-ok) 35%, transparent);
-  --novel-err: var(--dsw-alias-state-error-primary, #f85149);
-  --novel-warn: var(--dsw-alias-state-warn-primary, #d29922);
+  --novel-err: color-mix(in srgb, var(--dsw-alias-state-error-primary, #f85149) 85%, var(--novel-text));
+  --novel-warn: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d29922) 64%, var(--novel-text));
+  /* 危险实心按钮的白字固定，底色与跟随主题明暗切换的错误文字分开。 */
+  --novel-err-solid: color-mix(in srgb, var(--dsw-alias-state-error-primary, #f85149) 79%, #000);
   --novel-err-weak: var(--dsw-alias-interactive-bg-hover-danger, rgba(248, 81, 73, 0.08));
   --novel-err-line: color-mix(in srgb, var(--novel-err) 35%, transparent); /* 危险钮描边 */
   /* 源状态五色（徽标内联用）：可用/不可用/未验证/待复核/验证中——未验证=次要文字色，不是自造灰；
      待复核走警告色（网络类未通过），验证中沿用未验证色（瞬态静默，不抢眼）。 */
-  --novel-status-verified: var(--dsw-alias-state-success-primary, #3fb950);
-  --novel-status-broken: var(--dsw-alias-state-error-primary, #f85149);
-  --novel-status-unverified: var(--dsw-alias-label-tertiary, #8b949e);
+  --novel-status-verified: var(--novel-ok);
+  --novel-status-broken: var(--novel-err);
+  --novel-status-unverified: var(--novel-text-3);
   --novel-status-review: var(--novel-warn);
   --novel-status-probing: var(--novel-status-unverified);
   /* 焦点环：宿主焦点环的真口径——business 蓝（brand-primary 在宿主词表里是黑白反色主色，
@@ -144,6 +149,8 @@
   --novel-fs-base: 14px;
   --novel-fs-lg: 16px;
   --novel-fs-xl: 19px;
+  /* 页面主标题档（书架 / 书城 / 设置 / 作品标题）；窄屏回落到 fs-xl。 */
+  --novel-fs-2xl: 22px;
   /* 圆角标度逐档贴宿主 radius 标度（xs 4 / sm 8 / md 12 / lg 16 / xl 20 / panel 28），
      名字同序对齐——宿主换档时只动这里的 fallback。 */
   --novel-r-xs: var(--dsw-radius-xs, 4px);
@@ -236,11 +243,16 @@
   --novel-z-panel: 11;
   --novel-z-toolbar: 12;
   --novel-z-modal: 30;
-  /* 无封面降级的书名首字色块：低饱和四档（深浅两态都成立的中间调）。 */
-  --novel-cover-1: #3c4250;
-  --novel-cover-2: #3d4a42;
-  --novel-cover-3: #4d3a3a;
-  --novel-cover-4: #443a4d;
+  /* 封面首字和来源点共用色相。小标签用本主题的实底，避免透出原图影响文字。 */
+  --novel-cover-1: #617999;
+  --novel-cover-2: #66847a;
+  --novel-cover-3: #977967;
+  --novel-cover-4: #847698;
+  --novel-cover-chip-bg: var(--novel-layer-2);
+  --novel-cover-chip-ink: var(--novel-text-2);
+  --novel-cover-chip-muted: var(--novel-text-3);
+  --novel-cover-badge-bg: var(--novel-text);
+  --novel-cover-badge-ink: var(--novel-fg);
   color: var(--novel-text);
 }
 /* Elevation 三件套（宿主 elevation 的同款口径）：0.5px 发丝描边画在

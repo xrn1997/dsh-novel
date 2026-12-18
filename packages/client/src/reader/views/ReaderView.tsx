@@ -1,3 +1,5 @@
+import { useShortcut } from '../../ui/shortcuts.js'
+import { skipKey } from '../../app/util.js'
 import type { ReactNode } from 'react'
 import { useReaderTtsBridge } from './use-reader-tts-bridge.js'
 import type { CSSProperties } from 'react'
@@ -178,7 +180,10 @@ export function ReaderView({
     if (sceneState.escOwner !== 'surface') return
     const layer = claimKeyLayer()
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' && layer.isTop()) dismissSurface()
+      if (!skipKey(e) && e.key === 'Escape' && layer.isTop()) {
+        e.preventDefault()
+        dismissSurface()
+      }
     }
     document.addEventListener('keydown', onKey)
     return () => {
@@ -186,18 +191,10 @@ export function ReaderView({
       layer.release()
     }
   }, [dismissSurface, sceneState.escOwner])
-  useEffect(() => {
-    const onModeKey = (event: KeyboardEvent): void => {
-      if (!event.altKey || (event.key !== 'm' && event.key !== 'M')) return
-      event.preventDefault()
-      event.stopPropagation()
-      setPref({ readingMode: prefs.readingMode === 'moyu' ? prefs.lastNormalMode : 'moyu' })
-    }
-    document.addEventListener('keydown', onModeKey)
-    return () => {
-      document.removeEventListener('keydown', onModeKey)
-    }
-  }, [prefs.readingMode, prefs.lastNormalMode])
+  const readerRoot = useRef<HTMLDivElement>(null)
+  useShortcut('toggleMoyu', readerRoot, () => {
+    setPref({ readingMode: prefs.readingMode === 'moyu' ? prefs.lastNormalMode : 'moyu' })
+  })
   /** 目录高亮取一次读数（一次 DOM 测量，不在滚动路径上）：只在抽屉开着时调；**章块逐章到货**时
    *  由拍点后回调调——必须排在绑定测量与 `settleJump` 落位之后，否则量到落位前的几何。 */
   const recomputeNavActive = useCallback((): void => {
@@ -526,6 +523,7 @@ export function ReaderView({
   ) : null
   return (
     <div
+      ref={readerRoot}
       data-novel-view="reader"
       className={['novel-rdr', isPaged ? 'is-paged' : '', isPaged && listen.showing ? 'is-tts-open' : '']
         .filter(Boolean)

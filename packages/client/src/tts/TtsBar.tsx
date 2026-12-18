@@ -1,3 +1,4 @@
+import { Icon } from '../ui/icons.js'
 import type { ReactNode, Ref } from 'react'
 import { useEffect, useState } from 'react'
 import { useCopy } from '../copy/index.js'
@@ -15,14 +16,7 @@ import {
   ttsPlayer,
 } from './player.js'
 import { listenErrorReporter, runListen, toggleListenPlayback } from './listen-actions.js'
-import {
-  SETTINGS_ICON,
-  TtsSettingsNote,
-  TtsSettingsPanel,
-  TtsSettingsRows,
-  cycleRate,
-  nextTimerChoice,
-} from './TtsSettings.js'
+import { TtsSettingsNote, TtsSettingsPanel, TtsSettingsRows, cycleRate, nextTimerChoice } from './TtsSettings.js'
 import { TtsCastDrawer } from './TtsCastDrawer.js'
 import { TtsCastCapsule, activeFragmentOf } from './TtsCastCapsule.js'
 import { engineTierOf } from './cast-tier.js'
@@ -216,9 +210,7 @@ export function TtsBar({
             run(skipParagraph(-1))
           }}
         >
-          <svg aria-hidden="true" viewBox="0 0 16 16">
-            <path d="M10 3 5 8l5 5" />
-          </svg>
+          <Icon name="previous" />
         </button>
         <button
           className="novel-tts-play"
@@ -226,15 +218,7 @@ export function TtsBar({
           title={face.busy ? t('tts.pause') : t('tts.play')}
           onClick={toggleListenPlayback}
         >
-          {face.busy ? (
-            <svg aria-hidden="true" viewBox="0 0 16 16">
-              <path d="M5.5 3.5v9M10.5 3.5v9" />
-            </svg>
-          ) : (
-            <svg aria-hidden="true" viewBox="0 0 16 16">
-              <path d="M5 3l8 5-8 5z" />
-            </svg>
-          )}
+          {face.busy ? <Icon name="pause" /> : <Icon name="play" />}
         </button>
         <button
           className="novel-rdr-ctl"
@@ -244,9 +228,7 @@ export function TtsBar({
             run(skipParagraph(1))
           }}
         >
-          <svg aria-hidden="true" viewBox="0 0 16 16">
-            <path d="M6 3l5 5-5 5" />
-          </svg>
+          <Icon name="next" />
         </button>
       </div>
       <div className="novel-tts-now">
@@ -258,10 +240,7 @@ export function TtsBar({
       </div>
       <div className="novel-tts-chips">
         <button className="novel-rdr-ctl" aria-label={t('tts.locate')} title={t('tts.locate')} onClick={onLocate}>
-          <svg aria-hidden="true" viewBox="0 0 16 16">
-            <circle cx="8" cy="8" r="3.2" />
-            <path d="M8 1.5v2.3M8 12.2v2.3M1.5 8h2.3M12.2 8h2.3" />
-          </svg>
+          <Icon name="locate" />
         </button>
         <button
           className="novel-rdr-ctl"
@@ -286,12 +265,10 @@ export function TtsBar({
           aria-expanded={panelOpen}
           onClick={toggleSettings}
         >
-          {SETTINGS_ICON}
+          <Icon name="settings" />
         </button>
         <button className="novel-rdr-ctl" aria-label={t('tts.stop')} title={t('tts.stop')} onClick={stopListening}>
-          <svg aria-hidden="true" viewBox="0 0 16 16">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
+          <Icon name="stop" />
         </button>
       </div>
       {/* 连败暂停的可见读数：`role=status` 让读屏在不抢焦点的情况下播报；真开口后停因清零，

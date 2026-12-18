@@ -1,3 +1,4 @@
+import { installShortcuts } from './ui/shortcuts.js'
 import { speechHost } from './tts/SpeechPlugins.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ReactNode } from 'react'
@@ -132,6 +133,7 @@ export function apply(ctx: Context, config?: unknown): void {
   // 文案入口只有这一处：locale 服务缺席时回退 zhTranslate，侧栏 / 面板 / 状态层 / 配置页共用同一个 t。
   // 宿主槽位缓存的是这个稳定函数本身，切语言由它调用时读当前 locale（`ADR-0038`）。
   const t = createTranslate(ctx)
+  installShortcuts(ctx, t)
   // 直出语音表由平台异步给出：插件一挂上就触发首读并订阅，别等用户点开设置面才第一次问。
   ctx.effect(() => watchDirectVoices(), 'dsh-novel: direct voices')
   // 播放层随插件收口（热替换 / 停用 / 升级）：宿主拆 fiber 时会跑完 ctx.effect 清理，而模块图重建后

@@ -1,8 +1,9 @@
+import { AGENT_CAPABILITIES, AGENT_KEYS, type AgentCapability } from '@dsh-novel/shared/config-names.js'
 import type { VolatileConfigFieldName } from '@dsh-novel/shared/config-names.js'
 import type { CopyKey } from '../copy/index.js'
 import type { SettingsPathOp } from './config-settings.js'
 
-/** 可编辑字段的名字表由配置缝给（type-only import，运行时擦除、不过纯度门）。 */
+/** 可编辑字段和动作授权共用跨端清单。 */
 export type FieldName = VolatileConfigFieldName
 
 /** 换算口径决定字段行长什么样，故与字段清单同处一表。`number` = 非负小数位（语速 / 音量）。
@@ -107,6 +108,22 @@ export const FIELDS: Record<FieldName, FieldSpec> = {
     ],
     invalidKey: 'config.invalid.number',
   },
+  ...(Object.fromEntries<FieldSpec>(
+    AGENT_KEYS.map((name) => [
+      name,
+      {
+        name,
+        kind: 'choice',
+        labelKey: `config.field.${name}.label`,
+        meaningKey: `config.field.${name}.meaning`,
+        invalidKey: 'config.invalid.choice',
+        choices: AGENT_CAPABILITIES[name].choices.map((value) => ({
+          value,
+          labelKey: `config.agent.${value}` as const,
+        })),
+      } satisfies FieldSpec,
+    ]),
+  ) as Record<AgentCapability, FieldSpec>),
   agentTools: {
     name: 'agentTools',
     labelKey: 'config.field.agentTools.label',

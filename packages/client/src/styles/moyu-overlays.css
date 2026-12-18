@@ -566,11 +566,11 @@
   background: var(--novel-hover);
 }
 .novel-prefs-host .novel-btn.primary {
-  background: var(--novel-info-fill);
-  color: var(--novel-on-solid);
+  background: var(--novel-primary-fill);
+  color: var(--novel-fg);
 }
 .novel-prefs-host .novel-btn.primary:hover {
-  background: var(--novel-info-hover);
+  background: var(--novel-primary-hover);
 }
 .novel-prefs-host .novel-export-meta {
   color: var(--novel-text-3);

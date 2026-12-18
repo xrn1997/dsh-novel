@@ -12,6 +12,7 @@ import {
 } from './services/tts/director/director-plugin.js'
 import { DEFAULT_TTS_CACHE_MAX_BYTES } from './services/tts/tts-cache.js'
 import { TTS_DEFAULTS, TTS_RATE, TTS_VOLUME } from '@dsh-novel/shared/wire.js'
+import { AGENT_CAPABILITIES, AGENT_KEYS, type AgentCapability } from '@dsh-novel/shared/config-names.js'
 import type { VolatileConfigFieldName as SharedVolatileConfigFieldName } from '@dsh-novel/shared/config-names.js'
 
 /**
@@ -27,14 +28,19 @@ import type { VolatileConfigFieldName as SharedVolatileConfigFieldName } from '@
 export const DEFAULT_SEARCH_PARALLEL = 5
 
 /**
- * AI 工具暴露档的合法取值（`agentTools`）：`always` 六个工具常驻；`on-demand` 由内嵌 skill
- * `novel-reading` 触发，加载前不进工具表；`off` 判据恒 false（工具在注册表里但不声明、不可调用）。
+ * AI 工具暴露档的合法取值（`agentTools`）：`always` 已授权工具常驻；`on-demand` 由内嵌 skill
+ * `novel-reading` 触发，加载前不进工具表；`off` 撤下工具与技能，已缓存的调用也会被拒绝。
  * 取值表是唯一清单：schema 与类型由它派生；三档判据在 `tools/exposure.ts` 按档实现（新增一档要同批改判据），
  * 配置页候选在浏览器半镜像（`client/sources/config-fields.ts`），由 `tests/client/sources/config-fields.test.ts` 对读
  * （浏览器半不 import Node 半配置，`ADR-0144`）。
  */
 export const AGENT_TOOLS_MODES = ['always', 'on-demand', 'off'] as const
 export type AgentToolsMode = (typeof AGENT_TOOLS_MODES)[number]
+
+function capabilityField<K extends AgentCapability>(key: K) {
+  const spec = AGENT_CAPABILITIES[key]
+  return choiceField<(typeof AGENT_CAPABILITIES)[K]['choices'][number]>(spec.default, spec.choices)
+}
 
 export const CONFIG_FIELDS = {
   /** 书架 / 缓存 / 本地书的落盘根。刻意不做成活值：运行期换根会让新旧数据分家，改它等价于重启。 */
@@ -78,8 +84,21 @@ export const CONFIG_FIELDS = {
   /** 单批送审片段上限：只截低置信度窗口，避免整章文本与 token 成本。 */
   ttsDirectorMaxFragments: numberField(DEFAULT_TTS_DIRECTOR_MAX_FRAGMENTS, 1, 100),
   /** AI 工具暴露档：活值——判据读当前档，配置页下拉改完即生效；新宿主在打标 / 档位变化后
-   *  重算逐 agent 可见集。缺省按需：默认不让六个工具的 schema 常驻每个请求（`ADR-0144`、`ADR-0163`）。 */
-  agentTools: choiceField('on-demand', AGENT_TOOLS_MODES),
+   *  重算逐 agent 可见集。缺省关闭，显式设置沿用已有档位（`ADR-0144`、`ADR-0163`）。 */
+  agentTools: choiceField('off', AGENT_TOOLS_MODES),
+  agentSearch: capabilityField('agentSearch'),
+  agentToc: capabilityField('agentToc'),
+  agentRead: capabilityField('agentRead'),
+  agentLocalRead: capabilityField('agentLocalRead'),
+  agentShelfRead: capabilityField('agentShelfRead'),
+  agentShelfWrite: capabilityField('agentShelfWrite'),
+  agentShelfRemove: capabilityField('agentShelfRemove'),
+  agentSourceRead: capabilityField('agentSourceRead'),
+  agentSourceProbe: capabilityField('agentSourceProbe'),
+  agentSourceToggle: capabilityField('agentSourceToggle'),
+  agentSourceAiToggle: capabilityField('agentSourceAiToggle'),
+  agentSourceRemove: capabilityField('agentSourceRemove'),
+  agentImport: capabilityField('agentImport'),
 } as const
 
 /** 布尔位（活值）：开关类字段只收 true / false，缺省值由消费模块给。 */
@@ -214,6 +233,7 @@ export const VOLATILE_CONSUMERS: Record<VolatileConfigFieldName, 'service-live' 
   ttsDirectorTimeoutMs: 'service-live',
   ttsDirectorMaxFragments: 'service-live',
   agentTools: 'service-live',
+  ...(Object.fromEntries(AGENT_KEYS.map((key) => [key, 'service-live'])) as Record<AgentCapability, 'service-live'>),
 }
 
 /** 用户写的原始配置（插件页 / profile / `cordis.patch.yml` 三处同源）：字段全部可选。 */

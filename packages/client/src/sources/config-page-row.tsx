@@ -1,3 +1,4 @@
+import { Icon } from '../ui/icons.js'
 import type { ReactNode } from 'react'
 import { useCopy, type Translate } from '../copy/index.js'
 import { choicesOf, parseField, type FieldSpec } from './config-fields.js'
@@ -70,30 +71,11 @@ export function NavIcon({ section }: { section: NavSectionKey }): ReactNode {
   let body: ReactNode
   switch (section) {
     case 'config.group.search':
-      body = (
-        <>
-          <circle cx="7" cy="7" r="4.5" />
-          <path d="M10.5 10.5 14 14" />
-        </>
-      )
-      break
+      return <Icon name="search" className="novel-cfg-navicon" />
     case 'config.group.reading':
-      body = (
-        <>
-          <path d="M2.5 3.5h4a2 2 0 0 1 1.5.7 2 2 0 0 1 1.5-.7h4v9h-4a1.5 1.5 0 0 0-1.5 1.5 1.5 1.5 0 0 0-1.5-1.5h-4z" />
-          <path d="M8 4.2V14" />
-        </>
-      )
-      break
+      return <Icon name="book" className="novel-cfg-navicon" />
     case 'config.group.storage':
-      body = (
-        <>
-          <ellipse cx="8" cy="4.2" rx="5" ry="1.8" />
-          <path d="M3 4.2v7.6c0 1 2.2 1.8 5 1.8s5-.8 5-1.8V4.2" />
-          <path d="M3 8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8" />
-        </>
-      )
-      break
+      return <Icon name="storage" className="novel-cfg-navicon" />
     case 'config.group.network':
       body = (
         <>
@@ -104,27 +86,11 @@ export function NavIcon({ section }: { section: NavSectionKey }): ReactNode {
       )
       break
     case 'config.group.agent':
-      body = (
-        <path d="M10.5 2.8a2.7 2.7 0 0 0-3.3 3.4l-4 4a1.1 1.1 0 1 0 1.6 1.6l4-4a2.7 2.7 0 0 0 3.4-3.3l-1.5 1.5-1.7-1.7z" />
-      )
-      break
+      return <Icon name="ai" className="novel-cfg-navicon" />
     case 'config.group.tts':
-      body = (
-        <>
-          <path d="M3 9V7.5a5 5 0 0 1 10 0V9" />
-          <rect x="2.5" y="8.5" width="2.5" height="4.5" rx="1" />
-          <rect x="11" y="8.5" width="2.5" height="4.5" rx="1" />
-        </>
-      )
-      break
+      return <Icon name="listen" className="novel-cfg-navicon" />
     case 'config.group.ttsDirector':
-      body = (
-        <>
-          <path d="m8 2.2 1.2 3.1 3.1 1.2-3.1 1.2L8 10.8 6.8 7.7 3.7 6.5l3.1-1.2z" />
-          <path d="m12.5 10.5.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" />
-        </>
-      )
-      break
+      return <Icon name="ai" className="novel-cfg-navicon" />
     case 'config.engines':
       body = (
         <>
@@ -173,7 +139,7 @@ export function ConfigRow({
     .filter(Boolean)
     .join(' ')
   return (
-    <div className="novel-cfg-row" data-novel-cfg-row={spec.name}>
+    <div className="novel-cfg-row" data-novel-cfg-row={spec.name} data-novel-cfg-kind={spec.kind}>
       <div className="novel-cfg-label">
         <div className="novel-cfg-label-line">
           <label className="novel-cfg-label-text" htmlFor={id}>
@@ -258,9 +224,7 @@ export function ConfigRow({
                   </option>
                 ))}
               </select>
-              <svg className="novel-cfg-chevron" aria-hidden="true" viewBox="0 0 16 16">
-                <path d="M4.5 6.5 8 10l3.5-3.5" />
-              </svg>
+              <Icon name="down" className="novel-cfg-chevron" />
             </>
           ) : select === undefined ? (
             // 数值位**不用** type=number：浏览器会把认不出的输入静默清成空串，用户看不到自己
@@ -300,9 +264,7 @@ export function ConfigRow({
                   </option>
                 ))}
               </select>
-              <svg className="novel-cfg-chevron" aria-hidden="true" viewBox="0 0 16 16">
-                <path d="M4.5 6.5 8 10l3.5-3.5" />
-              </svg>
+              <Icon name="down" className="novel-cfg-chevron" />
             </>
           )}
           {unitKey === undefined ? null : (

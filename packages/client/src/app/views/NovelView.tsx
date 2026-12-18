@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 import type { ReactNode } from 'react'
 import { useEffect } from 'react'
 import { useCopy } from '../../copy/index.js'
@@ -55,18 +56,29 @@ export function NovelView(): ReactNode {
       <NovelStyles />
       {tabbed ? (
         <div className="novel-tabs" role="group" aria-label={t('nav.tabs.label')}>
-          {TABS.map((tab) => (
-            <button
-              key={tab.key}
-              className={route.name === tab.key ? 'on' : undefined}
-              aria-pressed={route.name === tab.key}
-              onClick={() => navigate(tab.route)}
-            >
-              {t(tab.labelKey)}
-            </button>
-          ))}
-          <a className="novel-tabs-issue" href={ISSUE_URL} target="_blank" rel="noopener noreferrer">
-            {t('nav.about.issue')}
+          <div className="novel-tab-strip">
+            {TABS.map((tab) => (
+              <button
+                key={tab.key}
+                className={route.name === tab.key ? 'on' : undefined}
+                aria-pressed={route.name === tab.key}
+                onClick={() => navigate(tab.route)}
+              >
+                <Icon name={tab.key} className="novel-tabs-icon" />
+                {t(tab.labelKey)}
+              </button>
+            ))}
+          </div>
+          <a
+            className="novel-tabs-issue"
+            href={ISSUE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={t('nav.about.issue')}
+            title={t('nav.about.issue')}
+          >
+            <Icon name="feedback" size={15} />
+            <span className="novel-tabs-issue-label">{t('nav.about.issue')}</span>
           </a>
         </div>
       ) : null}

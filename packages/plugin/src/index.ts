@@ -2,7 +2,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { createApiHandler } from '@dsh-novel/server/api/dispatch.js'
 import { ApiError, writeError } from '@dsh-novel/server/api/wire.js'
-import { resolveConfig, type NovelConfig } from '@dsh-novel/server/config.js'
+import { AGENT_KEYS } from '@dsh-novel/shared/config-names.js'
+import { CONFIG_FIELDS, resolveConfig, type NovelConfig } from '@dsh-novel/server/config.js'
 import { acquireRejectionGuard } from '@dsh-novel/engine/rejection-guard.js'
 import type { JobHost } from '@dsh-novel/server/services/jobs/job-holder.js'
 import { log, setLogSink } from '@dsh-novel/server/services/http/log.js'
@@ -18,8 +19,7 @@ import {
 import { normalizeSpeechSynthesis } from '@dsh-novel/server/services/tts/tts-cordis.js'
 import { NOVEL_API_PREFIX, type DirectorModelCatalog } from '@dsh-novel/shared/wire.js'
 import { installExposure } from '@dsh-novel/server/tools/exposure.js'
-import { installWriteGate } from '@dsh-novel/server/tools/write-gate.js'
-import type { PendingToolCall, PreToolDecision } from '@dsh-novel/server/tools/write-gate.js'
+import { createAgentGate } from '@dsh-novel/server/tools/write-gate.js'
 import type { InstalledExposure } from '@dsh-novel/server/tools/exposure.js'
 import {
   installAgentToolSurface,
@@ -89,7 +89,7 @@ function hostArgs(args: unknown[]): [unknown, ...unknown[]] {
 }
 
 /** `loader/volatile-update` 载荷：宿主给顶层路径段数组，会捕获监听器错误、不中断配置保存。异形载荷只许
- *  留可读痕迹，不许升级成故障；只有顶层单段 `proxyUrl` 才重算代理、`agentTools` 才重估 skill 的在场。
+ *  留可读痕迹，不许升级成故障；只有顶层单段 `proxyUrl` 才重算代理、工具档位与各动作权限才触发注册和可见性重算。
  *  最外层兜底吞掉连字符串化都会抛的极端载荷。 */
 function readVolatilePaths(payload: unknown): { text: string; proxyUrl: boolean; agentTools: boolean } {
   try {
@@ -101,12 +101,13 @@ function readVolatilePaths(payload: unknown): { text: string; proxyUrl: boolean;
       if (Array.isArray(entry)) {
         parts.push(entry.join('.'))
         if (entry.length === 1 && entry[0] === 'proxyUrl') proxyUrl = true
-        if (entry.length === 1 && entry[0] === 'agentTools') agentTools = true
+        if (entry.length === 1 && (entry[0] === 'agentTools' || AGENT_KEYS.some((key) => key === entry[0])))
+          agentTools = true
       } else {
         const text = String(entry)
         parts.push(text)
         if (text === 'proxyUrl') proxyUrl = true
-        if (text === 'agentTools') agentTools = true
+        if (text === 'agentTools' || AGENT_KEYS.some((key) => key === text)) agentTools = true
       }
     }
     return { text: parts.join(', '), proxyUrl, agentTools }
@@ -215,6 +216,11 @@ export function apply(ctx: Context, config?: NovelConfig): void {
   const c = ctx as unknown as NovelContext
   /** 暴露面句柄：档位热更要重挂 / 摘掉内嵌 skill（工具判据本就读活值，不用重挂）。 */
   let exposureRef: InstalledExposure | null = null
+  const gate = createAgentGate(
+    resolved,
+    () => ctx.get('approval') as unknown,
+    (message) => log.warn(message),
+  )
 
   // 日志 = console + ctx.logger 双腿：ctx.logger 只进 ring buffer 且缺省闸吞 warn/debug，只走它会让 warn 进不了
   // 宿主面、本机 stdout 也暗。console 腿保本机可见性；Error 原样进 stderr 才保住栈形，logger 腿才成形。
@@ -242,8 +248,10 @@ export function apply(ctx: Context, config?: NovelConfig): void {
     'dsh-novel: log sink',
   )
 
+  const unknownKeys = Object.keys(config ?? {}).filter((key) => !Object.hasOwn(CONFIG_FIELDS, key))
+  if (unknownKeys.length) log.warn('忽略未知配置项：' + unknownKeys.join(', '))
   // volatile 热更只留痕、不重建（消费方用时读当前值）；代理需重算一次，因为 fallback 启动期只取一次；
-  // AI 工具暴露档还要重估 skill 的在场（判据读活值，投递面按变化重算可见集，不重挂工具）。
+  // 工具权限改变时，撤回待审批请求并按当前权限更新注册和可见集。
   // 日志过 redactProxyUrl：地址可能带 userinfo 密码。
   let proxyFor: (() => string | null) | null = null
   // 载荷照 unknown 收：事件面形状不由本仓钉死，按窄镜像硬吃会把观测变成运行期 throw。
@@ -254,7 +262,10 @@ export function apply(ctx: Context, config?: NovelConfig): void {
     const off = events.on('loader/volatile-update', (payload) => {
       const changed = readVolatilePaths(payload)
       log.info(`配置热更: ${changed.text}`)
-      if (changed.agentTools) exposureRef?.sync()
+      if (changed.agentTools) {
+        gate.invalidate()
+        exposureRef?.sync()
+      }
       if (proxyFor !== null && changed.proxyUrl) {
         const next = proxyFor()
         log.info(`出站代理: ${next === null ? '(直连)' : redactProxyUrl(next)}`)
@@ -458,7 +469,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
       let surface: AgentToolSurface | null = null
       const exposure = installExposure(
         ctx,
-        () => resolved.agentTools,
+        gate.mode,
         (...a) => log.warn(...a),
         (change) => surface?.reapply(change),
       )
@@ -475,24 +486,10 @@ export function apply(ctx: Context, config?: NovelConfig): void {
             }
           ).on(event, listener),
       }
-      // 写动作确认门：与工具的投递同批装（同一份 `dshnovel_*` 名册判据）。宿主没有 approval
-      // 服务时门自行放行并记 info——不返回 ask（老宿主会把 ask 折成拒绝，等于封死所有写）。
-      const disposeWriteGate = installWriteGate(
-        {
-          on: (event, listener) =>
-            (
-              ctx as unknown as {
-                on(
-                  event: 'tools/pre-execute',
-                  listener: (exec: PendingToolCall, next: () => Promise<PreToolDecision>) => Promise<PreToolDecision>,
-                ): () => unknown
-              }
-            ).on(event, listener),
-          get: (name) => ctx.get(name) as unknown,
-        },
-        log,
+      const definitions = buildTools(r.service).map((tool) => gate.protect(tool, (agent) => exposure.visible(agent)))
+      void installAgentToolSurface(host, definitions, { ...exposure, permitted: gate.permitted }, undefined, (...a) =>
+        log.warn(...a),
       )
-      void installAgentToolSurface(host, buildTools(r.service), exposure, undefined, (...a) => log.warn(...a))
         .then((installed) => {
           // 卸载与安装赛跑：先卸载就把刚装好的当场收掉，不留幽灵注册。
           if (cancelled) {
@@ -506,7 +503,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
         })
       return () => {
         cancelled = true
-        disposeWriteGate()
+        gate.dispose()
         surface?.dispose()
         surface = null
         exposureRef = null

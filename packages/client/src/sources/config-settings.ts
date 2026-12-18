@@ -5,6 +5,7 @@ export type JsonValue = null | boolean | number | string | JsonValue[] | { [key:
 export interface SettingsNamespaceView {
   ns: string
   value: JsonValue
+  base?: JsonValue
   user?: JsonValue
   revision: number
 }

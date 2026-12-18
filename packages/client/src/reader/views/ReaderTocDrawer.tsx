@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 import type { ReactNode, RefObject } from 'react'
 import type { ChapterEntry, NavigationItem, ReadingTarget } from '@dsh-novel/shared/wire.js'
 import { plural, useCopy } from '../../copy/index.js'
@@ -63,17 +64,12 @@ export function ReaderTocDrawer(props: {
               title={t('common.close')}
               onClick={onClose}
             >
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M4 4l8 8M12 4l-8 8" />
-              </svg>
+              <Icon name="close" size={12} />
             </button>
           </div>
           <div className="novel-toc-toolbar">
             <div className="novel-toc-search">
-              <svg className="novel-toc-search-ic" viewBox="0 0 16 16" aria-hidden="true">
-                <circle cx="7.2" cy="7.2" r="4.5" />
-                <path d="m13.5 13.5-3-3" />
-              </svg>
+              <Icon name="search" className="novel-toc-search-ic" />
               <input
                 type="search"
                 value={query}
@@ -97,9 +93,7 @@ export function ReaderTocDrawer(props: {
                   title={t('reader.tocSearchClear')}
                   onClick={() => onQueryChange('')}
                 >
-                  <svg viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M4 4l8 8M12 4l-8 8" />
-                  </svg>
+                  <Icon name="close" size={12} />
                 </button>
               )}
             </div>
@@ -110,10 +104,7 @@ export function ReaderTocDrawer(props: {
               title={t('reader.tocLocateCurrent')}
               onClick={onLocateCurrent}
             >
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <circle cx="8" cy="8" r="2.6" />
-                <path d="M8 1.5v2.2M8 12.3v2.2M1.5 8h2.2M12.3 8h2.2" />
-              </svg>
+              <Icon name="locate" />
             </button>
           </div>
           {query.trim() !== '' && (

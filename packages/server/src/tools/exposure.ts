@@ -22,7 +22,7 @@ export const NOVEL_TOOL_SKILL = {
   content: [
     '# 小说阅读',
     '',
-    '本 skill 加载前，六个 `dshnovel_` 工具不在工具表里；加载后的下一步起出现在本会话。',
+    '本 skill 加载后，获授权的 `dshnovel_` 工具从下一步起可用。请只使用实际可见且已获授权的操作。',
     '（用户直接在输入框打 `/novel-reading` 时，本步的工具表已经定好，工具从**下一条消息**起可用；让用户把要找的书/要读的章再发一句即可。模型自己调用 `skill` 加载时，同一轮就能用。）',
     '',
     '调用顺序：`dshnovel_search` 找书 → `dshnovel_toc` 取目录与 `chapterIndex` → `dshnovel_read` 读正文；' +
@@ -51,6 +51,8 @@ export interface ExposureHost {
 }
 
 export interface InstalledExposure {
+  /** 对所有会话均关闭的工具直接撤销注册。 */
+  permitted?(name: string): boolean
   /** 逐 step 判据：某一档是否放行，按当前活值档位与这一行的打标状态回答。 */
   readonly when: ToolWhen
   /** 判据本体（`when` 的 `{ agent }` 半边）：按档位与打标回答「这一行现在该不该看见工具」。
@@ -129,7 +131,7 @@ export function installExposure(
     if (missingSkillsWarned || mode() !== 'on-demand' || host.get('skills') !== undefined) return
     missingSkillsWarned = true
     warn(
-      'agentTools=on-demand 需要宿主的 skills 服务（本 profile 没挂）：六个 dshnovel_ 工具按常驻暴露，档位未生效。' +
+      'agentTools=on-demand 需要宿主的 skills 服务（本 profile 没挂）：已授权的 dshnovel_ 工具按常驻暴露，档位未生效。' +
         '要真正按需，请挂载 skills；要关掉，请把 AI 工具暴露设为「关闭」。',
     )
   }
@@ -152,7 +154,7 @@ export function installExposure(
         degraded = false
       } catch (e) {
         degraded = true
-        warn('agentTools=on-demand 的 skill 注册失败：六个 dshnovel_ 工具按常驻暴露，档位未生效。', e)
+        warn('agentTools=on-demand 的 skill 注册失败：已授权的 dshnovel_ 工具按常驻暴露，档位未生效。', e)
       }
     } finally {
       // 可见性是写时状态：通知必须落在档位与 skill 在场都定下来之后，新宿主的逐 agent

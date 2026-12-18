@@ -1,5 +1,7 @@
+import { useSearchShortcut } from '../../ui/shortcuts.js'
+import { Icon } from '../../ui/icons.js'
 import type { ReactNode } from 'react'
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { SEARCH_BOOKS_CAP } from '@dsh-novel/shared/wire.js'
 import { firstLineOf } from '@dsh-novel/shared/message.js'
 import { describeError } from '../../app/api.js'
@@ -17,7 +19,7 @@ import type { BookView, GroupView, RowRef, RoundView } from '../search-view-mode
 import { addShelfSeat } from '../../shelf/shelf-model.js'
 import type { ShelfAddOutcome } from '../../shelf/shelf-model.js'
 import { navigate, routeStore, useStore } from '../../app/store.js'
-import { EmptyState, ProgressBar, SearchIcon, searchPct, StatusBadge } from '../../ui/bits.js'
+import { EmptyState, ProgressBar, searchPct, StatusBadge } from '../../ui/bits.js'
 import type { MergedBook, SearchHit } from '@dsh-novel/shared/wire.js'
 
 /** 搜索：提交一轮**后台任务** + 按游标轮询增量渲染 + 默认按书一行、逐源那一档降级成页尾折叠。
@@ -29,6 +31,7 @@ import type { MergedBook, SearchHit } from '@dsh-novel/shared/wire.js'
 
 export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): ReactNode {
   const t = useCopy()
+  const shortcut = useSearchShortcut()
   const { route } = useStore(routeStore)
   const initialKeyword = route.name === 'search' ? (route.keyword ?? '') : ''
   const [perSource, setPerSource] = useState(false)
@@ -106,10 +109,11 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
       </>
     )
   return (
-    <div data-novel-view="search" className="novel-view">
+    <div ref={shortcut.root} data-novel-view="search" className="novel-view">
       <div className="novel-wrap">
         <div className="novel-search-bar">
-          <button className="novel-btn" onClick={() => navigate({ name: 'shelf' })}>
+          <button className="novel-link-btn muted novel-search-back" onClick={() => navigate({ name: 'shelf' })}>
+            <Icon name="left" size={14} />
             {t('search.back')}
           </button>
           <form
@@ -121,8 +125,11 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
             aria-label={t('search.label')}
           >
             <label className="novel-searchbox">
-              <SearchIcon />
+              <Icon name="search" size={17} />
               <input
+                ref={shortcut.input}
+                aria-keyshortcuts={shortcut.hint?.aria}
+                title={shortcut.hint?.text}
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
                 placeholder={t('search.placeholder')}
@@ -134,8 +141,8 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
             </button>
           </form>
         </div>
-        <div data-novel-search-progress className="novel-search-prog">
-          <ProgressBar pct={pct} />
+        <div data-novel-search-progress data-running={running} className="novel-search-prog">
+          <ProgressBar pct={pct} label={t('search.label')} />
           {live === null && !running ? null : (
             <div className="novel-prog-text">
               <span>{live}</span>
@@ -169,9 +176,19 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
             onToggle={(event) => setPerSource(event.currentTarget.open)}
           >
             <summary>
-              {plural(t, view.parts.length, 'search.perSource.summary.one', 'search.perSource.summary.other', {
-                n: view.parts.length,
-              })}
+              {perSource
+                ? plural(
+                    t,
+                    view.parts.length,
+                    'search.perSource.summary.open.one',
+                    'search.perSource.summary.open.other',
+                    {
+                      n: view.parts.length,
+                    },
+                  )
+                : plural(t, view.parts.length, 'search.perSource.summary.one', 'search.perSource.summary.other', {
+                    n: view.parts.length,
+                  })}
             </summary>
             {(perSource || view.summary.hits + view.parts.length <= 40) &&
               renderGroups(view.groupViews, deps, landing, t)}
@@ -187,21 +204,32 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
  *  卸载）。url 为 null 渲染不可点行（空串产不出来）。 */
 function HitRow({
   sourceId,
+  sourceName,
   hit,
   deps,
   landing,
 }: {
   sourceId: string
+  /** 展开后的逐源行就近显示来源名；按源轴每组已有组头，不重复显示。 */
+  sourceName?: string
   hit: SearchHit
   deps: RowActionDeps
   landing: SearchLanding
 }): ReactNode {
   const t = useCopy()
   const sub = `${hit.author ?? ''}${hit.lastChapterName === null || hit.lastChapterName === '' ? '' : ` · ${hit.lastChapterName}`}`
+  const sourceLabelId = useId()
+  const sourceLabel =
+    sourceName === undefined || sourceName === '' ? null : (
+      <span className="novel-hit-source" id={sourceLabelId} title={sourceName}>
+        {sourceName}
+      </span>
+    )
   if (hit.url === null) {
     // 无 url：这条既进不了阅读器也加不了架——如实呈现为一行文字，不给假的可点态
     return (
       <div className="novel-row novel-row-dead">
+        {sourceLabel}
         <span className="novel-hit-title">{hit.title}</span>
         <span className="novel-hit-sub">{sub}</span>
       </div>
@@ -224,13 +252,20 @@ function HitRow({
   }
   return (
     <div className="novel-row">
-      <button className="novel-row-main" onClick={read} aria-label={t('search.hit.read', { title: hit.title })}>
+      {sourceLabel}
+      <button
+        className="novel-row-main"
+        onClick={read}
+        aria-label={t('search.hit.read', { title: hit.title })}
+        aria-describedby={sourceLabel === null ? undefined : sourceLabelId}
+      >
         <span className="novel-hit-title">{hit.title}</span>
         <span className="novel-hit-sub">{sub}</span>
       </button>
       {/* 兄弟入口没有后续动作：回执回调抛错时就地咽掉（add 的失败已上报过）。 */}
       <button
         className="novel-btn sm"
+        aria-describedby={sourceLabel === null ? undefined : sourceLabelId}
         disabled={landing.isLanded(hit)}
         onClick={() => {
           void add().catch(() => undefined)
@@ -436,7 +471,7 @@ function BookRow({
               : plural(t, rows.length, 'search.book.expand.one', 'search.book.expand.other', { n: rows.length })}
           </span>
           <span className="novel-book-chev" aria-hidden="true">
-            ▶
+            <Icon name="down" size={14} />
           </span>
         </span>
       </button>
@@ -448,7 +483,14 @@ function BookRow({
       {open ? (
         <div className="novel-list">
           {rows.map((r, i) => (
-            <HitRow key={keys[i]} sourceId={r.sourceId} hit={r.hit} deps={deps} landing={landing} />
+            <HitRow
+              key={keys[i]}
+              sourceId={r.sourceId}
+              {...(r.sourceName === undefined ? {} : { sourceName: r.sourceName })}
+              hit={r.hit}
+              deps={deps}
+              landing={landing}
+            />
           ))}
         </div>
       ) : null}

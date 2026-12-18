@@ -1,3 +1,4 @@
+import { AGENT_KEYS } from '@dsh-novel/shared/config-names.js'
 import { useEffect, useState } from 'react'
 import type { CopyKey, Translate } from '../copy/index.js'
 import { FIELDS, FIELD_NAMES, parseField, type FieldName } from './config-fields.js'
@@ -27,11 +28,14 @@ function textOf(value: JsonValue | undefined): string {
 }
 
 /** 页面读数面：`loading` 与 `unavailable` 是两种不同的「还没好」，不折叠成一个布尔。 */
+const permissionFields = new Set<FieldName>(['agentTools', ...AGENT_KEYS])
+
 interface ReadyPage {
   status: 'ready'
   writable: boolean
   revision: number
   value: Record<string, JsonValue>
+  base: Record<string, JsonValue>
   user: Record<string, JsonValue>
 }
 
@@ -45,6 +49,7 @@ function readyPage(view: SettingsNamespaceView, writable: boolean): ReadyPage {
     writable,
     revision: view.revision,
     value: isRecord(view.value) ? view.value : {},
+    base: isRecord(view.base) ? view.base : {},
     user: isRecord(view.user) ? view.user : {},
   }
 }
@@ -116,7 +121,9 @@ export function createConfigDraft(options: ConfigDraftOptions): ConfigDraft {
   let translate = options.translate
   let remote: RemoteSettingsLike | null = null
   let page: PageState = { status: 'loading' }
-  let drafts: Partial<Record<FieldName, string>> = {}
+  // null 表示待确认的恢复继承。权限可能因继承而扩大，必须先展示继承值再提交。
+  let drafts: Partial<Record<FieldName, string | null>> = {}
+  const stalePermissions = new Set<FieldName>()
   let saving = false
   let failure: string | null = null
   let seq = 0
@@ -130,8 +137,9 @@ export function createConfigDraft(options: ConfigDraftOptions): ConfigDraft {
     const stored = ready.value
     const fields = {} as Record<FieldName, FieldState>
     for (const name of FIELD_NAMES) {
-      const text = drafts[name] ?? textOf(stored[name])
-      const fieldDirty = drafts[name] !== undefined && text !== textOf(stored[name])
+      const draft = drafts[name]
+      const text = draft === null ? textOf(ready.base[name]) : (draft ?? textOf(stored[name]))
+      const fieldDirty = draft === null || (draft !== undefined && text !== textOf(stored[name]))
       const fieldInvalid = !parseField(FIELDS[name], text).ok
       fields[name] = {
         text,
@@ -141,7 +149,9 @@ export function createConfigDraft(options: ConfigDraftOptions): ConfigDraft {
       }
     }
     const dirtyCount = dirtyCountOf(fields)
-    const blocked = blockedOf(fields)
+    const blocked = [...stalePermissions].some((name) => fields[name].dirty)
+      ? 'config.saveBlocked.agentConflict'
+      : blockedOf(fields)
     return {
       status: 'ready',
       writable: ready.writable,
@@ -170,6 +180,7 @@ export function createConfigDraft(options: ConfigDraftOptions): ConfigDraft {
   const applyView = (view: SettingsNamespaceView, writable: boolean): void => {
     readPage(view, writable)
     drafts = {}
+    stalePermissions.clear()
     publish()
   }
 
@@ -177,6 +188,7 @@ export function createConfigDraft(options: ConfigDraftOptions): ConfigDraft {
     const next = { ...drafts }
     Reflect.deleteProperty(next, name)
     drafts = next
+    stalePermissions.delete(name)
   }
 
   const refresh = async (): Promise<void> => {
@@ -187,6 +199,8 @@ export function createConfigDraft(options: ConfigDraftOptions): ConfigDraft {
       if (disposed || !result.ok) return
       const view = result.value.namespaces.find((candidate) => candidate.ns === ns)
       if (view !== undefined) {
+        // 旧权限草稿不得直接套用重读后的版本号。普通参数仍可继续保存。
+        for (const key of permissionFields) if (drafts[key] !== undefined) stalePermissions.add(key)
         readPage(view, result.value.writable)
         publish()
       }
@@ -202,6 +216,7 @@ export function createConfigDraft(options: ConfigDraftOptions): ConfigDraft {
   }
 
   const edit = (name: FieldName, text: string): void => {
+    stalePermissions.delete(name)
     drafts = { ...drafts, [name]: text }
     failure = null
     publish()
@@ -209,6 +224,7 @@ export function createConfigDraft(options: ConfigDraftOptions): ConfigDraft {
 
   const discard = (): void => {
     drafts = {}
+    stalePermissions.clear()
     failure = null
     publish()
   }
@@ -248,6 +264,10 @@ export function createConfigDraft(options: ConfigDraftOptions): ConfigDraft {
     for (const name of FIELD_NAMES) {
       const field = snapshot.fields[name]
       if (!field.dirty) continue
+      if (drafts[name] === null) {
+        ops.push({ op: 'unset', path: [name] })
+        continue
+      }
       const parsed = parseField(FIELDS[name], field.text)
       if (parsed.ok) ops.push(parsed.op)
     }
@@ -263,6 +283,14 @@ export function createConfigDraft(options: ConfigDraftOptions): ConfigDraft {
     // 没有用户层覆盖：这一下只是撤本地草稿，不触远程。
     if (!Object.hasOwn(page.user, name)) {
       if (drafts[name] !== undefined) dropDraft(name)
+      publish()
+      return
+    }
+    if (permissionFields.has(name)) {
+      // 宿主不给继承值时不能盲目解除覆盖，改为显式关闭。
+      if (typeof page.base[name] !== 'string') return edit(name, name === 'agentTools' ? 'off' : 'deny')
+      stalePermissions.delete(name)
+      drafts = { ...drafts, [name]: null }
       publish()
       return
     }

@@ -1,9 +1,11 @@
+import { useShortcut, useShortcutHint } from '../ui/shortcuts.js'
+import { Icon } from '../ui/icons.js'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { dirtyCountOf, useConfigDraft, type FieldState } from './config-draft.js'
 import { FIELDS, type FieldName } from './config-fields.js'
 import type { RemoteSettingsLike } from './config-settings.js'
-import { useConfigIndex, CONFIG_PAGES } from './config-index.js'
-import { TTS_DIRECTOR_GROUP, type NavSectionKey } from './config-groups.js'
+import { useConfigIndex, CONFIG_PAGES, type ConfigPage } from './config-index.js'
+import { AGENT_SECTIONS, TTS_DIRECTOR_GROUP, type NavSectionKey } from './config-groups.js'
 import {
   modelChoices,
   modelKnown,
@@ -314,10 +316,14 @@ export function NovelConfigPageView({
   const index = useConfigIndex({
     t,
     fields,
-    onSave,
     ...(initialSection === undefined ? {} : { initialSection }),
   })
   const { cardRef, filterRef, page } = index
+  const root = useRef<HTMLElement>(null)
+  useShortcut('focusFilter', root, () => filterRef.current?.focus())
+  useShortcut('saveSettings', root, onSave)
+  const filterKey = useShortcutHint('focusFilter')
+  const saveKey = useShortcutHint('saveSettings')
   const savebarRef = useRef<HTMLDivElement | null>(null)
   const changed = dirtyCountOf(fields)
 
@@ -407,13 +413,30 @@ export function NovelConfigPageView({
       />
     )
   }
-  const pageRows = (names: readonly FieldName[]): ReactNode => (
-    <div className="novel-cfg-rows">{names.filter(index.visibleOf).map(row)}</div>
-  )
+  const pageRows = ({ key, names }: ConfigPage): ReactNode => {
+    if (key !== 'config.group.agent') {
+      return <div className="novel-cfg-rows">{names.filter(index.visibleOf).map(row)}</div>
+    }
+    return (
+      <div className="novel-cfg-rows">
+        {index.visibleOf('agentTools') && row('agentTools')}
+        {AGENT_SECTIONS.map((section) => {
+          const visible = section.names.filter(index.visibleOf)
+          if (visible.length === 0) return null
+          return (
+            <fieldset className="novel-cfg-permissions" key={section.titleKey}>
+              <legend>{t(section.titleKey)}</legend>
+              {visible.map(row)}
+            </fieldset>
+          )
+        })}
+      </div>
+    )
+  }
 
   return (
     <CopyProvider value={t}>
-      <section data-novel-scope className="novel-cfg">
+      <section ref={root} data-novel-scope className="novel-cfg">
         {/* 本页可以单飞（测试 / 独立挂载），也可能住进 NovelView（它已在根上注入）：按 withStyles 让位。 */}
         {withStyles ? <NovelStyles /> : null}
         <header className="novel-cfg-head">
@@ -423,12 +446,10 @@ export function NovelConfigPageView({
           </div>
           <div className="novel-cfg-tools">
             <div className="novel-cfg-filter">
-              <svg className="novel-cfg-search" aria-hidden="true" viewBox="0 0 16 16">
-                <circle cx="7" cy="7" r="4.5" />
-                <path d="M10.5 10.5 14 14" />
-              </svg>
+              <Icon name="search" className="novel-cfg-search" />
               <input
                 ref={filterRef}
+                aria-keyshortcuts={filterKey?.aria}
                 className="novel-cfg-searchinput"
                 value={index.query}
                 // 占位符不是可访问名：枚举位（select）同样是 combobox，按名字区分这两个框。
@@ -440,7 +461,7 @@ export function NovelConfigPageView({
                 onKeyDown={index.onFilterKey}
               />
               {index.query === '' ? (
-                <kbd className="novel-cfg-kbd">{t('config.filter.shortcut')}</kbd>
+                filterKey && <kbd className="novel-cfg-kbd">{filterKey.text}</kbd>
               ) : (
                 <button
                   type="button"
@@ -448,7 +469,7 @@ export function NovelConfigPageView({
                   aria-label={t('config.filter.clear')}
                   onClick={index.clearSearch}
                 >
-                  ×
+                  <Icon name="close" size={12} />
                 </button>
               )}
             </div>
@@ -517,7 +538,7 @@ export function NovelConfigPageView({
                 return (
                   <section key={candidate.key} className="novel-cfg-group" data-novel-cfg-group={candidate.key}>
                     <GroupHead groupKey={candidate.key} />
-                    {pageRows(candidate.names)}
+                    {pageRows(candidate)}
                   </section>
                 )
               })
@@ -525,7 +546,7 @@ export function NovelConfigPageView({
               <section className="novel-cfg-group" data-novel-cfg-group={page.key}>
                 <GroupHead groupKey={page.key} />
                 {/* 对象数据管理区（引擎清单）：切到这一页才挂载，不进这一屏就一笔网络读都不发。 */}
-                {page.manager === true ? engineManager : pageRows(page.names)}
+                {page.manager === true ? engineManager : pageRows(page)}
               </section>
             )}
             {index.anyVisible || page?.manager === true ? null : (
@@ -551,12 +572,13 @@ export function NovelConfigPageView({
               </span>
             )}
             <span className="novel-cfg-grow" />
-            <kbd className="novel-cfg-kbd">{t('config.shortcut.save')}</kbd>
+            {saveKey && <kbd className="novel-cfg-kbd">{saveKey.text}</kbd>}
             <button
               type="button"
               className="novel-btn primary"
               disabled={disabled || !dirty || invalid}
               onClick={onSave}
+              aria-keyshortcuts={saveKey?.aria}
             >
               {saving ? t('config.saving') : t('config.save')}
             </button>

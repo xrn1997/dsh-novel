@@ -74,7 +74,7 @@ export function TtsCastEntityCard({
         <div className="novel-tts-cast-meta-group">
           <button
             type="button"
-            className={`novel-tts-cast-gender is-${gender}`}
+            className="novel-tts-cast-gender"
             data-action="gender"
             aria-label={t('tts.cast.genderToggleAria', { name: nameOf(entity), gender: genderLabel })}
             title={t('tts.cast.genderToggleTitle')}

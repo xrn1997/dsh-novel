@@ -23,24 +23,6 @@ export function StatusBadge({ status }: { status: SourceStatus }): ReactNode {
   )
 }
 
-/** 搜索图标（放大镜）：书架头与搜索页的 `.novel-searchbox` 同款。aria-hidden：图标纯装饰不重复播报。 */
-export function SearchIcon(): ReactNode {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      aria-hidden="true"
-    >
-      <circle cx="11" cy="11" r="7" />
-      <path d="M21 21l-4.3-4.3" />
-    </svg>
-  )
-}
-
 export interface ApiErrorLike {
   code?: string
   message?: string
@@ -104,9 +86,9 @@ export function searchPct(round: { done: number; total: number } | null): number
   return Math.min(100, Math.round((round.done / round.total) * 100))
 }
 
-/** 进度段：运行卡、状态条迷你条与书架卡片同源——role/aria 三件套只写这一份。推进走 `--novel-pct` →
+/** 进度段：运行卡、状态条迷你条与书架卡片同源——role/aria只写这一份。推进走 `--novel-pct` →
  *  `transform: scaleX()`（改 width 每次触发布局）。元素用 span 而非 div：书架卡片是真 <button>。 */
-export function ProgressBar({ pct, style }: { pct: number; style?: CSSProperties }): ReactNode {
+export function ProgressBar({ pct, label }: { pct: number; label: string }): ReactNode {
   return (
     <span
       className="novel-progress"
@@ -114,7 +96,7 @@ export function ProgressBar({ pct, style }: { pct: number; style?: CSSProperties
       aria-valuenow={pct}
       aria-valuemin={0}
       aria-valuemax={100}
-      style={style}
+      aria-label={label}
     >
       <i style={{ '--novel-pct': String(pct / 100) } as CSSProperties} />
     </span>
@@ -156,7 +138,7 @@ export function RunCard({
         <span className="novel-grow" />
         <span className="novel-muted">{t('sources.run.canClose')}</span>
       </div>
-      <ProgressBar pct={pct} />
+      <ProgressBar pct={pct} label={label} />
       <div className="novel-toolbar">{counts}</div>
     </div>
   )

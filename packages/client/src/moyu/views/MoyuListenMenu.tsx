@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 /** 听书弹层（舞台底缘的 `<MoyuMenu open={menu === 'listen'}>`）：待机控制卡、设置卡与演员表。
  *  从 `MoyuStage.tsx` 原样搬出的子树，只搬家不改行为：播放 / 暂停 / 上一段 / 下一段 / 语速 / 定时 /
  *  起播定位与设置视图切换的 onClick 时序都保持原样。播放状态、草稿与设置绑定仍住舞台。 */
@@ -12,7 +13,6 @@ import type { CastCapsuleReadout, ListenFace } from '../../tts/listen-readout.js
 import { segmentLabel, timerChoiceLabel } from '../../tts/listen-readout.js'
 import type { TimerChoice, TtsSettingsBinding } from '../../tts/TtsSettings.js'
 import {
-  SETTINGS_ICON,
   TtsSettingsNote,
   TtsSettingsPanel,
   TtsSettingsRows,
@@ -24,7 +24,7 @@ import { TtsDramaExport } from '../../tts/TtsDramaExport.js'
 import { engineTierOf } from '../../tts/cast-tier.js'
 import { runListen } from '../../tts/listen-actions.js'
 import type { MoyuMenuKey } from '../stage-chrome.js'
-import { ChevronLeftIcon, ChevronRightIcon, GaugeIcon } from './moyu-icons.js'
+import { GaugeIcon } from './moyu-icons.js'
 import { MoyuMenu } from './moyu-menu.js'
 
 /** 待机卡草稿：播放参数与起播定位（与 `resolveListenPrefs` 的入参同形）。
@@ -330,7 +330,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                         runListen(skipParagraph(-1), reportTtsError)
                       }}
                     >
-                      <ChevronLeftIcon />
+                      <Icon name="previous" />
                     </button>
                     <button
                       type="button"
@@ -339,16 +339,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                       aria-label={listenFace.busy ? t('tts.pause') : t('tts.play')}
                       onClick={toggleListenPlayback}
                     >
-                      {listenFace.busy ? (
-                        <svg viewBox="0 0 16 16" aria-hidden="true" strokeWidth="1.8">
-                          <path d="M5.5 3.5V12.5" />
-                          <path d="M10.5 3.5V12.5" />
-                        </svg>
-                      ) : (
-                        <svg className="novel-moyu-svg-fill" viewBox="0 0 16 16" aria-hidden="true">
-                          <path d="M5 3.4L12.5 8L5 12.6Z" />
-                        </svg>
-                      )}
+                      <Icon name={listenFace.busy ? 'pause' : 'play'} />
                       <span>{listenFace.busy ? t('tts.pause') : t('tts.play')}</span>
                     </button>
                     <button
@@ -357,9 +348,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                       aria-label={t('tts.stop')}
                       onClick={stopListening}
                     >
-                      <svg className="novel-moyu-svg-fill" viewBox="0 0 16 16" aria-hidden="true">
-                        <rect x="3.5" y="3.5" width="9" height="9" rx="1.6" />
-                      </svg>
+                      <Icon name="stop" />
                       <span>{t('reader.moyu.dock.stop')}</span>
                     </button>
                     <button
@@ -370,7 +359,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                         runListen(skipParagraph(1), reportTtsError)
                       }}
                     >
-                      <ChevronRightIcon />
+                      <Icon name="next" />
                     </button>
                   </div>
                 ) : (
@@ -383,9 +372,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                       startMoyuListen(false)
                     }}
                   >
-                    <svg className="novel-moyu-svg-fill" viewBox="0 0 16 16" aria-hidden="true">
-                      <path d="M5 3.4L12.5 8L5 12.6Z" />
-                    </svg>
+                    <Icon name="play" />
                     <span>{t('reader.moyu.listen.start')}</span>
                   </button>
                 )}
@@ -486,12 +473,12 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                   }}
                 >
                   <span className="novel-moyu-listen-tile-label">
-                    {SETTINGS_ICON}
+                    <Icon name="settings" />
                     <span>{t('reader.moyu.dock.settings')}</span>
                   </span>
                   <span className="novel-moyu-listen-tile-val">
                     <span>{displayedEngineLabel}</span>
-                    <ChevronRightIcon />
+                    <Icon name="right" />
                   </span>
                 </button>
               </div>

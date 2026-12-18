@@ -125,10 +125,7 @@ describe('shelfCardMeta（卡片元信息与百分比唯一算式）', () => {
   it('未读且缺总数 → 未开始', () => {
     expect(shelfCardMeta(book({}))).toEqual({ text: '未开始', pct: null })
   })
-  /** 本地书刻意不点名格式：本地书有 TXT 与 EPUB 两种（格式不落书架条目——它是「可 patch 的书目字段」
-   *  的反面），卡片刻意只说「本地」；
-   *  真实格式由导入回执与阅读器的导入说明显示（那里有从服务端拿到的 format 字段）。 */
-  it('本地 → 「本地」不点名格式（格式不在书架条目上）', () => {
+  it('本地与在线书共用进度读数，来源独立展示', () => {
     expect(
       shelfCardMeta(
         book({
@@ -137,10 +134,10 @@ describe('shelfCardMeta（卡片元信息与百分比唯一算式）', () => {
           totalChapters: 700,
         }),
       ),
-    ).toEqual({ text: '本地 · 3%', pct: 3 })
+    ).toEqual({ text: '21/700 章 · 3%', pct: 3 })
   })
-  it('本地未读（缺总数）→ 「本地」，仍不出进度条', () => {
-    expect(shelfCardMeta(book({ sourceId: '__local__' }))).toEqual({ text: '本地', pct: null })
+  it('本地未读（缺总数）→ 「未开始」，仍不出进度条', () => {
+    expect(shelfCardMeta(book({ sourceId: '__local__' }))).toEqual({ text: '未开始', pct: null })
   })
   it('缺 totalChapters → pct null，文案退章节文字', () => {
     expect(shelfCardMeta(book({ progress: { chapterIndex: 3, offsetRatio: 0, updatedAt: 1 } }))).toEqual({

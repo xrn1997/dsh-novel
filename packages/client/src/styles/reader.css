@@ -16,7 +16,8 @@
 /* 控制器条**跟纸走，不跟宿主 chrome 走**：条底 = 纸往墨压一档，整屏读作「一张纸的顶部折了一道」。 */
 .novel-rdr-bar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  /* 两侧先保住操作的实际宽度，空间足够时等分，长章名在中间省略。 */
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   align-items: center;
   gap: var(--novel-sp-3);
   min-height: 48px;
@@ -63,9 +64,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 10.5px;
+  font-size: var(--novel-fs-xs);
   line-height: 1.2;
-  opacity: 0.6;
+  opacity: 0.74;
 }
 .novel-rdr-chap-row {
   min-width: 0;
@@ -87,7 +88,7 @@
 .novel-rdr-pos {
   flex: none;
   font-size: var(--novel-fs-xs);
-  opacity: 0.62;
+  opacity: 0.74;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -131,7 +132,7 @@
 }
 .novel-rdr-ctl[aria-expanded="true"] {
   background: color-mix(in srgb, var(--novel-live-ink) 13%, transparent);
-  color: var(--novel-live-ink);
+  color: color-mix(in srgb, var(--novel-live-ink) 74%, var(--novel-paper-ink));
   opacity: 1;
 }
 .novel-rdr-bar.novel-dark .novel-rdr-ctl[aria-expanded="true"] {
@@ -178,6 +179,9 @@
   font-size: 14px;
   font-weight: 600;
   letter-spacing: -0.04em;
+}
+.novel-rdr-compact-icon {
+  display: none;
 }
 .novel-rdr-back-origin {
   border-radius: 999px;
@@ -319,34 +323,29 @@
   position: absolute;
   right: var(--novel-sp-3);
   top: var(--novel-sp-3);
-  width: min(336px, calc(100vw - 32px));
+  /* 挂载点可能只占宿主视口一部分，抽屉槽自身宽度为零，按阅读区限宽。 */
+  width: min(340px, calc(100cqw - 16px));
   max-height: calc(100vh - 88px);
   overflow-y: auto;
   overscroll-behavior: contain;
   color: var(--novel-text);
-  background: color-mix(in srgb, var(--novel-layer-2) 96%, transparent);
-  backdrop-filter: blur(18px) saturate(1.15);
-  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  background: var(--novel-layer-2);
   border: 1px solid var(--novel-border);
-  border-radius: 13px;
-  padding: 0 10px 12px;
+  border-radius: var(--novel-r-md);
+  padding: 0 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 8%, transparent),
-    var(--novel-shadow-2);
+  box-shadow: var(--novel-shadow-pop);
   animation: novel-panel-enter var(--novel-dur-mid) var(--novel-ease-out);
 }
 .novel-drawer-top {
   position: sticky;
   top: 0;
   z-index: 3;
-  margin: 0 -10px 6px;
-  padding: 10px 12px 10px;
-  background: color-mix(in srgb, var(--novel-layer-2) 96%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  margin: 0 -12px 6px;
+  padding: 12px 14px 10px;
+  background: var(--novel-layer-2);
   border-bottom: 1px solid var(--novel-border-faint);
   display: flex;
   flex-direction: column;
@@ -529,16 +528,18 @@
 .novel-drawer-item {
   flex: none; /* 见上：可滚动容器里的 flex 条目必须先拒绝收缩 */
   position: relative;
+  z-index: 1;
   background: none;
   border: none;
   text-align: left;
   width: 100%;
+  min-height: 36px;
   color: var(--novel-text-2);
   font: inherit;
   font-size: var(--novel-fs-md);
-  padding: 7px 10px 7px 14px;
+  padding: 8px 10px 8px 30px;
   cursor: pointer;
-  border-radius: var(--novel-r-md);
+  border-radius: var(--novel-r-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -546,44 +547,49 @@
     background var(--novel-dur-fast) ease,
     color var(--novel-dur-fast) ease;
 }
+.novel-drawer-item::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  background: var(--novel-layer-2);
+  border: 1.5px solid var(--novel-border-mid);
+  box-sizing: border-box;
+}
 .novel-drawer-item:hover {
   background: var(--novel-hover);
   color: var(--novel-text);
 }
-/* 当前章：底色 + 左侧圆角胶囊指示条；选择器用 aria-current（语义与样式同一个源）。 */
+/* 当前章：实心点 + 强调字与字重；选择器用 aria-current（语义与样式同一个源）。 */
 .novel-drawer-item[aria-current="true"] {
-  background: var(--novel-brand-tint);
-  color: var(--novel-brand-strong);
+  color: var(--novel-highlight);
   font-weight: 600;
 }
 .novel-drawer-item[aria-current="true"]::before {
-  content: "";
-  position: absolute;
-  left: 3px;
-  top: 7px;
-  bottom: 7px;
-  width: 3px;
-  border-radius: 99px;
-  background: var(--novel-brand);
+  left: 11px;
+  width: 8px;
+  height: 8px;
+  background: var(--novel-business);
+  border-color: var(--novel-business);
 }
-/* 偏好与导出卡：毛玻璃卡片 + 入场动效 + 分组式排版控件（重钉 color 防从 .novel-rdr-bar 继承 --novel-paper-ink） */
+/* 偏好与导出卡：与目录共用宿主层板，重钉 color 防从 .novel-rdr-bar 继承纸墨。 */
 .novel-prefs {
   display: flex;
   flex-direction: column;
   padding: 0;
-  width: min(332px, calc(100vw - 24px));
+  width: min(332px, calc(100cqw - 24px));
   max-height: calc(100vh - 76px);
   overflow-y: auto;
   overscroll-behavior: contain;
   color: var(--novel-text);
-  background: color-mix(in srgb, var(--novel-layer-2) 96%, transparent);
-  backdrop-filter: blur(18px) saturate(1.15);
-  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  background: var(--novel-layer-2);
   border: 1px solid var(--novel-border);
-  border-radius: 13px;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 8%, transparent),
-    var(--novel-shadow-2);
+  border-radius: var(--novel-r-md);
+  box-shadow: var(--novel-shadow-pop);
   animation: novel-panel-enter var(--novel-dur-mid) var(--novel-ease-out);
 }
 .novel-prefs > .novel-panel-head {
@@ -1176,10 +1182,11 @@
   transition: transform var(--novel-dur-mid) var(--novel-ease-spring);
 }
 .novel-rdr-switch-input:checked + .novel-rdr-switch-track {
-  background: var(--novel-accent);
+  background: var(--novel-control-on);
 }
 .novel-rdr-switch-input:checked + .novel-rdr-switch-track::after {
   transform: translateX(18px);
+  background: var(--novel-fg);
 }
 .novel-prefs-reset-row {
   padding-top: 10px;
@@ -1353,13 +1360,14 @@
 }
 .novel-export-actions > .novel-btn.primary {
   flex: 1;
-  background: var(--novel-accent);
-  border-color: var(--novel-accent);
-  color: var(--novel-on-solid);
+  background: var(--novel-primary-fill);
+  border-color: transparent;
+  color: var(--novel-fg);
 }
 .novel-export-actions > .novel-btn.primary:hover:not(:disabled) {
-  background: var(--novel-accent-hover);
-  border-color: var(--novel-accent-hover);
+  background: var(--novel-primary-hover);
+  border-color: transparent;
+  color: var(--novel-fg);
 }
 /* ── 图文正文 / 目录树 / 注释面板（EPUB 三组件，规则一律住本层）───────────────
    三条口径：
@@ -1504,6 +1512,7 @@
 }
 /* 目录树：深度靠嵌套列表（结构即层级，不写行内缩进值）；组头不可点，故不是按钮样。 */
 .novel-nav {
+  position: relative;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1511,8 +1520,21 @@
   flex-direction: column;
   gap: var(--novel-sp-0);
 }
+.novel-drawer .novel-nav::before {
+  content: "";
+  position: absolute;
+  left: 14px;
+  top: 10px;
+  bottom: 10px;
+  width: 1px;
+  background: var(--novel-border-faint);
+  pointer-events: none;
+}
 .novel-nav .novel-nav {
-  padding-left: var(--novel-sp-4);
+  padding-left: 16px;
+}
+.novel-nav .novel-nav::before {
+  left: 30px;
 }
 .novel-nav-group {
   padding: var(--novel-sp-2) var(--novel-sp-4) 0;
@@ -1528,18 +1550,14 @@
   z-index: var(--novel-z-panel);
   display: flex;
   flex-direction: column;
-  width: min(376px, calc(100vw - 32px));
+  width: min(376px, calc(100cqw - 16px));
   max-height: calc(100vh - 88px);
   overflow: hidden;
   color: var(--novel-text);
-  background: color-mix(in srgb, var(--novel-layer-2) 96%, transparent);
-  backdrop-filter: blur(18px) saturate(1.15);
-  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  background: var(--novel-layer-2);
   border: 1px solid var(--novel-border);
-  border-radius: 13px;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 8%, transparent),
-    var(--novel-shadow-2);
+  border-radius: var(--novel-r-md);
+  box-shadow: var(--novel-shadow-pop);
   animation: novel-panel-enter var(--novel-dur-mid) var(--novel-ease-out);
 }
 .novel-notes-head {
@@ -2356,7 +2374,7 @@
   margin-top: 6px;
   padding-top: 4px;
   font-size: var(--novel-fs-xs);
-  color: color-mix(in srgb, var(--novel-paper-ink) 62%, transparent);
+  color: color-mix(in srgb, var(--novel-paper-ink) 74%, transparent);
 }
 .novel-rdr.is-paged.is-tts-open .novel-book-footer {
   visibility: hidden;
@@ -2367,6 +2385,9 @@
   letter-spacing: 0.02em;
 }
 .novel-book-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--novel-sp-0);
   font: inherit;
   color: inherit;
   background: none;
@@ -2436,7 +2457,7 @@
     padding: 6px 8px 20px;
   }
 }
-@container novel-reader (max-width: 500px) {
+@container novel-reader (max-width: 560px) {
   .novel-rdr-bar {
     gap: 4px;
     padding: 0 var(--novel-sp-2);
@@ -2444,10 +2465,21 @@
   .novel-rdr-acts {
     gap: 2px;
   }
-  .novel-rdr-acts .novel-rdr-ctl {
-    padding: 4px 6px;
-    font-size: var(--novel-fs-xs);
+  .novel-rdr-acts > .novel-rdr-ctl,
+  .novel-rdr-left > .novel-rdr-ctl {
+    justify-content: center;
+    width: 32px;
+    min-height: 32px;
+    padding: 0;
+    border-radius: var(--novel-r-sm);
   }
+  .novel-rdr-context {
+    padding-inline: var(--novel-sp-1);
+  }
+  .novel-rdr-compact-icon {
+    display: block;
+  }
+  .novel-rdr-label,
   .novel-rdr-sep {
     display: none;
   }

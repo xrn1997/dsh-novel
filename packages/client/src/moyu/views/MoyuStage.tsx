@@ -1,6 +1,6 @@
-import { useMoyuStageBindings } from './use-moyu-stage-bindings.js'
-import type { ReactNode } from 'react'
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { skipKey } from '../../app/util.js'
+import { type MoyuStageProps, useMoyuStageBindings } from './use-moyu-stage-bindings.js'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef } from 'react'
 import { useIsomorphicLayoutEffect } from '../../app/use-isomorphic-layout-effect.js'
 import { isPinnedToTail } from '../stream.js'
 import { useChapterIndex } from './moyu-chapter-index.js'
@@ -50,7 +50,6 @@ import { EscStopSequence, deriveMoyuEscState, escLayerOf, measureMoyuStageRect }
 export { EscStopSequence, deriveMoyuEscState, escLayerOf, measureMoyuStageRect }
 export type { MoyuEscAction, MoyuEscState, MoyuLayerSource, MoyuStageRect } from '../stage-chrome.js'
 export { MoyuOverlayLayer } from './moyu-parts.js'
-import type { MoyuStageProps } from './use-moyu-stage-bindings.js'
 export type { MoyuStageProps, MoyuFollowPort } from './use-moyu-stage-bindings.js'
 export function MoyuStage(props: MoyuStageProps): ReactNode {
   const model = useStageModel(props)
@@ -58,6 +57,14 @@ export function MoyuStage(props: MoyuStageProps): ReactNode {
 }
 
 export type MoyuStageModel = ReturnType<typeof useStageModel>
+
+function controlOwnsKey(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      target.closest('input,textarea,button,select,a[href],[role="separator"],[role="button"]') !== null)
+  )
+}
 
 function useStageModel(props: MoyuStageProps) {
   const bindings = useMoyuStageBindings(props)
@@ -163,10 +170,11 @@ function useStageModel(props: MoyuStageProps) {
   /** Space 补完（保留、不上屏）。 */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== ' ' || !bindings.uiRef.current.streaming) return
-      const target = event.target
-      const tag = target instanceof HTMLElement ? target.tagName : ''
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'SELECT') return
+      if (skipKey(event)) return
+      if (event.key !== ' ' || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.repeat) return
+      const ui = bindings.uiRef.current
+      if (!ui.streaming || ui.menu !== null || ui.sceneState.surface !== null || ui.sceneState.askShelf) return
+      if (controlOwnsKey(event.target)) return
       event.preventDefault()
       event.stopPropagation()
       completeReveal()
@@ -206,17 +214,12 @@ function useStageModel(props: MoyuStageProps) {
   /** 键盘左右方向键翻章（非输入控件 / 非分隔条 / 无菜单 / 无阅读浮层时才响应）。 */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+      if (skipKey(event) || (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft')) return
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
       const ui = bindings.uiRef.current
       if (bindings.activeTab !== 'chat' || ui.menu !== null || ui.sceneState.surface !== null || ui.sceneState.askShelf)
         return
-      const target = event.target
-      if (target instanceof HTMLElement) {
-        const tag = target.tagName
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'SELECT') return
-        if (target.isContentEditable || target.closest('[role="separator"]') !== null) return
-      }
+      if (controlOwnsKey(event.target)) return
       event.preventDefault()
       jump(bindings.currentChapter + (event.key === 'ArrowRight' ? 1 : -1))
     }

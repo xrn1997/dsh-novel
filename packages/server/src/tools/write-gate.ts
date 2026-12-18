@@ -1,96 +1,136 @@
-/**
- * 写动作的确认门：`dshnovel_*` 里会改用户数据的调用，在宿主 `tools/pre-execute` 瀑布上问一次
- * 审批（`{kind:'ask'}`）；宿主没有审批服务时**放行并记一条 info**——不假装自己有确认门。
- *
- * 为什么是这一层：工具的 schema 不该为「要不要确认」长出字段（那是策略不是入参），而六个工具
- * 的一批动作（导入、删源、启停、AI 标记、加书/移出/存进度）都由模型发起、用户看不见。确认门的
- * 判据只住这一张表：工具名 → 写动作集；读动作（list / probe / 搜索 / 读章 / 目录）一律不问。
- */
+/** Agent 动作授权。宿主自己的前置策略仍先执行。本插件只认本次调用拿到的一次性审批。 */
+import { AGENT_CAPABILITIES, AGENT_KEYS, type AgentCapability } from '@dsh-novel/shared/config-names.js'
+import { LOCAL_SOURCE_ID } from '@dsh-novel/shared/wire.js'
+import type { ResolvedConfig } from '../config.js'
+import type { ToolDefinition } from './tools.js'
 
-/** 宿主瀑布的决策形状（只声明本仓会返回的两档；`deny`/`cancel` 归宿主与审批服务）。 */
-export type PreToolDecision =
-  | { readonly kind: 'allow' }
-  | {
-      readonly kind: 'ask'
-      readonly reason: string
-      readonly displayReason?: { readonly en: string; readonly [locale: string]: string }
+interface Approval {
+  request(question: {
+    agent: object
+    callId: string
+    toolName: string
+    signal: AbortSignal
+    reason: string
+    displayReason: { en: string; zh: string }
+  }): Promise<unknown>
+}
+function has(values: readonly string[], value: unknown) {
+  return typeof value === 'string' && values.includes(value)
+}
+
+export function capabilityOf(name: string, args: Record<string, unknown>): AgentCapability | undefined {
+  const local = args.sourceId === LOCAL_SOURCE_ID
+  return AGENT_KEYS.find((key) => {
+    const rule = AGENT_CAPABILITIES[key]
+    if (!has(rule.tools, name)) return false
+    if (name === 'dshnovel_read' || name === 'dshnovel_toc') return local === (key === 'agentLocalRead')
+    return rule.actions.length === 0 || has(rule.actions, args.action)
+  })
+}
+
+function clean(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  return (
+    value
+      .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')
+      .replace(/(https?:\/\/)[^/\s]*@/gi, '$1')
+      .split(/[?#]/)[0]
+      ?.slice(0, 120) ?? ''
+  )
+}
+
+function target(key: AgentCapability, args: Record<string, unknown>): string {
+  if (key === 'agentImport' && typeof args.sourceJson === 'string') {
+    try {
+      const raw: unknown = JSON.parse(args.sourceJson)
+      const rows: unknown[] = Array.isArray(raw) ? raw : [raw]
+      const labels = rows.slice(0, 5).map((row) => {
+        if (!row || typeof row !== 'object') return '?'
+        const item = row as Record<string, unknown>
+        return clean(item.bookSourceName) || clean(item.bookSourceUrl) || '?'
+      })
+      return `${rows.length} × ` + labels.join(', ') + (rows.length > 5 ? ' …' : '')
+    } catch {
+      return 'JSON (?)'
     }
-
-/** 宿主执行对象在本仓用到的窄面（`ADR-0020`：只声明用到的成员）。 */
-export interface PendingToolCall {
-  readonly name: string
-  readonly arguments: unknown
-}
-
-/** 本仓在 `tools/pre-execute` 上需要的窄口：订阅事件 + 可选服务读口。 */
-export interface WriteGateHost {
-  on(
-    event: 'tools/pre-execute',
-    listener: (exec: PendingToolCall, next: () => Promise<PreToolDecision>) => Promise<PreToolDecision>,
-  ): () => unknown
-  get(name: string): unknown
-}
-
-export interface WriteGateLog {
-  info(message: string): void
-  warn(message: string): void
-}
-
-/** 写动作表：工具名 → 会改数据的 action；`'*'` 表示整个工具都是写（导入没有只读形态）。 */
-export const WRITE_ACTIONS: Readonly<Record<string, readonly string[]>> = {
-  dshnovel_import_source: ['*'],
-  dshnovel_shelf: ['add', 'remove', 'save_progress'],
-  dshnovel_source: ['remove', 'enable', 'disable', 'ai-enable', 'ai-disable'],
-}
-
-/** 一次调用是不是写：认工具名 + action 字段；`arguments` 不是对象时按「不认识的调用」放过（不替它判形）。 */
-export function writeActionOf(name: string, args: unknown): string | null {
-  const actions = WRITE_ACTIONS[name]
-  if (actions === undefined) return null
-  if (actions.includes('*')) return '*'
-  if (typeof args !== 'object' || args === null) return null
-  const action = (args as Record<string, unknown>).action
-  return typeof action === 'string' && actions.includes(action) ? action : null
-}
-
-/** 审批文案：一次调用一把；具体改了什么不写死在这里（理由只讲「会改数据」这一类）。 */
-function reasonOf(name: string, action: string): string {
-  return action === '*' ? `${name} 会写入本地书源库` : `${name} 的 ${action} 会修改本地数据`
-}
-
-/**
- * 装门：返回卸载函数。宿主没有 `approval` 服务时**不返回 ask**（老宿主上 ask 会被折成拒绝，
- * 等于把写动作全封死），只放行并记一条 info——「没有确认门」是明确取舍，不是静默降级。
- */
-export function installWriteGate(host: WriteGateHost, log: WriteGateLog): () => void {
-  let warnedMissing = false
-  let dispose: () => unknown
-  try {
-    dispose = host.on('tools/pre-execute', async (exec, next) => {
-      const action = writeActionOf(exec.name, exec.arguments)
-      if (action === null) return next()
-      if (host.get('approval') === undefined) {
-        if (!warnedMissing) {
-          warnedMissing = true
-          log.info('宿主没有 approval 服务：写动作的确认门缺席，本轮按放行处理（只记这一次）')
-        }
-        return next()
-      }
-      return {
-        kind: 'ask',
-        reason: reasonOf(exec.name, action),
-        displayReason: {
-          en: `Allow ${exec.name} to modify your local novel data?`,
-          'zh-CN': `允许 ${exec.name} 修改本地小说数据吗？`,
-        },
-      }
-    })
-  } catch (e) {
-    // 事件不存在（更老的宿主）：如实记一条，不假装门装上了
-    log.warn(`tools/pre-execute 订阅失败，写动作无确认门：${e instanceof Error ? e.message : String(e)}`)
-    return () => undefined
   }
-  return () => {
-    void dispose()
+  const details = [args.action, args.title, args.sourceId, args.bookKey, args.keyword].map(clean).filter(Boolean)
+  if (typeof args.chapterIndex === 'number') details.push(`#${args.chapterIndex}`)
+  return details.join(' · ')
+}
+
+export function createAgentGate(config: ResolvedConfig, approval: () => unknown, warn: (message: string) => void) {
+  let lifetime = new AbortController()
+  let warned = false
+  const permitted = (name: string) =>
+    config.agentTools !== 'off' &&
+    AGENT_KEYS.some((key) => has(AGENT_CAPABILITIES[key].tools, name) && config[key] !== 'deny')
+  const mode = () => (AGENT_KEYS.some((key) => config[key] !== 'deny') ? config.agentTools : 'off')
+  function protect(tool: ToolDefinition, visible: (agent: object) => boolean): ToolDefinition {
+    const name = tool.name
+    return {
+      ...tool,
+      async execute(args, exec) {
+        const agent = exec.agent
+        const input = args as Record<string, unknown>
+        const key = capabilityOf(name, input)
+        if (!agent || !key || !visible(agent) || !permitted(name)) throw new Error('未授权此小说工具')
+        const access = config[key]
+        if (access !== 'allow' && access !== 'ask') throw new Error('未授权此小说操作')
+        const signal = AbortSignal.any([exec.signal, lifetime.signal])
+        signal.throwIfAborted()
+        if (access === 'ask') {
+          const service = approval() as Approval | undefined
+          if (typeof service?.request !== 'function' || !exec.callId) {
+            if (!warned) {
+              warned = true
+              warn('宿主缺少可用的 approval 服务或调用标识，需审批的小说操作已拒绝')
+            }
+            throw new Error('无法发起审批，已拒绝此操作')
+          }
+          const summary = name + ' ' + target(key, input)
+          const remove = key === 'agentShelfRemove'
+          const result = await service.request({
+            agent,
+            callId: exec.callId,
+            toolName: name,
+            signal,
+            reason: name + ' / ' + key,
+            displayReason: {
+              en: 'Allow ' + summary + '?' + (remove ? ' Removing a local book deletes its stored copy.' : ''),
+              zh: '允许 ' + summary + ' 吗？' + (remove ? ' 移出本地书会删除磁盘副本。' : ''),
+            },
+          })
+          signal.throwIfAborted()
+          if (result !== 'allowed-once') throw new Error('本次操作未获批准')
+        }
+        if (!visible(agent) || !permitted(name) || config[key] !== access)
+          throw new Error('小说工具权限已变化，请重新发起操作')
+        // 在途读取不再向模型返回数据。已经提交的写操作仍如实回报结果，避免误导重试。
+        const read =
+          key === 'agentSearch' ||
+          key === 'agentToc' ||
+          key === 'agentRead' ||
+          key === 'agentLocalRead' ||
+          key === 'agentShelfRead' ||
+          key === 'agentSourceRead'
+        if (!read && key !== 'agentSourceProbe') return tool.execute(args, exec)
+        const result = await tool.execute(args, { ...exec, signal })
+        signal.throwIfAborted()
+        return result
+      },
+    }
+  }
+  return {
+    permitted,
+    mode,
+    protect,
+    invalidate() {
+      lifetime.abort()
+      lifetime = new AbortController()
+    },
+    dispose() {
+      lifetime.abort()
+    },
   }
 }

@@ -1,7 +1,8 @@
-import type { VolatileConfigFieldName } from '@dsh-novel/shared/config-names.js'
+import type { AgentCapability, VolatileConfigFieldName } from '@dsh-novel/shared/config-names.js'
+import type { CopyKey } from '../copy/index.js'
 
 /**
- * 配置页的分区表：纯数据、零运行时依赖（只有一个 type-only import，运行时擦除）。
+ * 配置页的分区表：权限项按用户操作分组，取值与默认值由共享能力表定义。
  * 它从视图文件里分出来的全部理由是让 Node 侧的 `tests/client/sources/config-fields.test.ts` 能拿它与
  * 字段表、文案字典对读——页面分区漏一项，字段就在界面上隐身。
  *
@@ -36,13 +37,30 @@ export interface ConfigGroup {
 /** 章节导演子页的文案键（导航、搜索与页面接线共用这一格）：子页不是「分区」，但同样是一页。 */
 export const TTS_DIRECTOR_GROUP: NavSectionKey = 'config.group.ttsDirector'
 
+/** 权限页内的分组只影响排版，导航和筛选仍按同一页计数。 */
+export const AGENT_SECTIONS: readonly { titleKey: CopyKey; names: readonly AgentCapability[] }[] = [
+  { titleKey: 'config.agent.reading', names: ['agentSearch', 'agentToc', 'agentRead', 'agentLocalRead'] },
+  { titleKey: 'config.agent.shelf', names: ['agentShelfRead', 'agentShelfWrite', 'agentShelfRemove'] },
+  {
+    titleKey: 'config.agent.sources',
+    names: [
+      'agentSourceRead',
+      'agentSourceProbe',
+      'agentSourceToggle',
+      'agentSourceAiToggle',
+      'agentSourceRemove',
+      'agentImport',
+    ],
+  },
+]
+
 /** 非空元组：导航要有第一个分区可落，空表在类型上就不成立（不必在视图里抛运行时断言）。 */
 export const GROUPS: readonly [ConfigGroup, ...ConfigGroup[]] = [
   { titleKey: 'config.group.search', names: ['searchTimeoutMs', 'searchParallel'] },
   { titleKey: 'config.group.reading', names: ['jsTimeoutMs', 'exportDelayMs'] },
   { titleKey: 'config.group.storage', names: ['cacheMaxBytes', 'localImportMaxBytes'] },
   { titleKey: 'config.group.network', names: ['proxyUrl'] },
-  { titleKey: 'config.group.agent', names: ['agentTools'] },
+  { titleKey: 'config.group.agent', names: ['agentTools', ...AGENT_SECTIONS.flatMap((section) => section.names)] },
   {
     titleKey: 'config.group.tts',
     names: [

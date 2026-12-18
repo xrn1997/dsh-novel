@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 /** 文件坞（dock）的渲染叶：从 `MoyuStage.tsx` 原样搬出的 `<aside className="novel-moyu-dock">` 子树。
  *  只搬家、不改行为：坞宽拖拽把手、标签条、文件头、搜索框、打开编辑器与文件树全部按原结构渲染。
  *  状态、effect、键盘处理与 ref 仍住舞台——本组件只接 props 给出的值 / 回调 / ref，`dockRef` 也由舞台创建
@@ -9,18 +10,14 @@ import type { MoyuMenuKey } from '../stage-chrome.js'
 import { MOYU_DOCK_WIDTH_STEP, clampMoyuDockWidth } from '../geometry.js'
 import type { PreviewTab } from './types.js'
 import {
-  ChevronDownIcon,
   CloseFillIcon,
-  CloseIcon,
   CollapseAllIcon,
   EyeIcon,
   EyeOffIcon,
   FolderSheetIcon,
   FullscreenIcon,
-  MoreIcon,
   PanelIcon,
   PlusIcon,
-  SearchIcon,
 } from './moyu-icons.js'
 import { PathLabel } from './moyu-preview.js'
 import { MoyuTooltip } from './moyu-tooltip.js'
@@ -326,7 +323,7 @@ export function MoyuDock(props: MoyuDockProps): ReactNode {
                   aria-expanded={searchOpen}
                   onClick={() => setSearchOpen((value) => !value)}
                 >
-                  <SearchIcon />
+                  <Icon name="search" />
                 </button>
               </MoyuTooltip>
               <MoyuTooltip label={t('reader.moyu.files.more')}>
@@ -339,7 +336,7 @@ export function MoyuDock(props: MoyuDockProps): ReactNode {
                   aria-expanded={menu === 'filesMore'}
                   onClick={() => setMenu((value) => (value === 'filesMore' ? null : 'filesMore'))}
                 >
-                  <MoreIcon />
+                  <Icon name="more" />
                 </button>
               </MoyuTooltip>
             </div>
@@ -357,7 +354,7 @@ export function MoyuDock(props: MoyuDockProps): ReactNode {
                     aria-expanded={searchSettingsOpen}
                     onClick={() => setSearchSettingsOpen((value) => !value)}
                   >
-                    <SearchIcon />
+                    <Icon name="search" />
                   </button>
                 </MoyuTooltip>
                 <input
@@ -387,7 +384,7 @@ export function MoyuDock(props: MoyuDockProps): ReactNode {
                     aria-label={t('reader.moyu.clearSearch')}
                     onClick={() => setFilter('')}
                   >
-                    <CloseIcon />
+                    <Icon name="close" />
                   </button>
                 )}
               </div>
@@ -411,7 +408,7 @@ export function MoyuDock(props: MoyuDockProps): ReactNode {
                 onClick={() => setOpenEditorsOpen((value) => !value)}
               >
                 <span className="novel-moyu-open-editors-chevron">
-                  <ChevronDownIcon />
+                  <Icon name="down" />
                 </span>
                 <span>{t('reader.moyu.openEditors')}</span>
               </button>

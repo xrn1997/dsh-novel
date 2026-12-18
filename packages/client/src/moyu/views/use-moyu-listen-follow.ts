@@ -1,3 +1,4 @@
+import { skipKey } from '../../app/util.js'
 import { useEffect } from 'react'
 import type { RefObject } from 'react'
 import { moyuComposerInsetOf, moyuFollowScrollTopOf } from '../geometry.js'
@@ -64,6 +65,7 @@ export function useMoyuListenFollow(input: MoyuListenFollowInput): void {
       if (node !== null && bodyGestureOf(node, event.target, null)) takeOver()
     }
     const onKey = (event: KeyboardEvent): void => {
+      if (skipKey(event)) return
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (!SCROLL_KEYS.has(event.key)) return
       const node = conversationRef.current

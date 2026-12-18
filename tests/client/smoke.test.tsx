@@ -68,7 +68,7 @@ describe('NovelView smoke（renderToString 不炸——数据获取在 effect，
     expect(NOVEL_CSS).toMatch(/\.novel-file-hidden\s*\{[^}]*display:\s*none/) // 隐藏规则住样式层
   })
   it('源列表：状态下拉 + 浏览态纯浏览（复选框/危险区不渲染）；待办箱数据未到不渲染', () => {
-    const html = renderToString(createElement(SettingsSection))
+    const html = renderToString(createElement(SettingsSection, { withStyles: false }))
     expect(html).toContain('data-novel-source-list')
     expect(html).toContain('data-novel-source-filter')
     expect(html).toContain('data-novel-group-filter') // 分组下拉过滤

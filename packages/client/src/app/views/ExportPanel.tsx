@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 import type { CSSProperties, ReactNode } from 'react'
 import { plural, useCopy } from '../../copy/index.js'
 import type { ExportDraft, ExportPreset, RangeParse } from '../export-run.js'
@@ -73,9 +74,7 @@ export function ExportPanel(props: {
           title={t('common.close')}
           onClick={props.onClose}
         >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
+          <Icon name="close" size={12} />
         </button>
       </div>
 
@@ -177,15 +176,13 @@ export function ExportPanel(props: {
 
             {/* 导出面只有文字：图文书的插图在投影里是占位文字（chapterContentToText），必须在确认前说明。 */}
             <div className="novel-export-notice">
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <circle cx="8" cy="8" r="6" />
-                <path d="M8 7v4M8 4.8h.01" />
-              </svg>
+              <Icon name="info" />
               <span>{t('reader.export.textOnly')}</span>
             </div>
 
             <div className="novel-export-actions">
               <button type="button" className="novel-btn primary" disabled={!valid.ok} onClick={props.onConfirm}>
+                <Icon name="download" size={15} />
                 {t('reader.export.download')}
               </button>
               <button type="button" className="novel-btn" onClick={props.onClose}>

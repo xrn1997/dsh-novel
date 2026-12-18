@@ -1,14 +1,14 @@
+import { Icon } from '../ui/icons.js'
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useCopy } from '../copy/index.js'
 import { useStore } from '../app/store.js'
 import { castCapsuleOf, lineOf, listenFaceOf, miniSegmentLabel, rateLabel } from './listen-readout.js'
-import { ChapterSeek, MINI_ICON, RingPlay } from './mini-parts.js'
+import { ChapterSeek, RingPlay } from './mini-parts.js'
 import { useTimerReadout } from './use-timer-readout.js'
 import { pushError } from '../app/transient.js'
 import { skipParagraph, stopListening, ttsPlayer } from './player.js'
 import { listenErrorReporter, runListen } from './listen-actions.js'
-import { SETTINGS_ICON } from './TtsSettings.js'
 import { TtsCastCapsule } from './TtsCastCapsule.js'
 
 /**
@@ -85,7 +85,7 @@ export function TtsMiniPanel({
         >
           <span className="novel-tts-mini-title">{sub}</span>
           <span className="novel-tts-mini-chev" aria-hidden="true">
-            {MINI_ICON.chevDown}
+            <Icon name="down" />
           </span>
         </button>
         {castCapsule !== null && <TtsCastCapsule capsule={castCapsule} compact onClick={onOpenCast} />}
@@ -97,7 +97,7 @@ export function TtsMiniPanel({
           aria-expanded={settingsOpen}
           onClick={onToggleSettings}
         >
-          {SETTINGS_ICON}
+          <Icon name="settings" />
         </button>
       </div>
       <div
@@ -127,7 +127,7 @@ export function TtsMiniPanel({
           title={t('tts.mini.backToReader')}
           onClick={onBackToReader}
         >
-          {MINI_ICON.book}
+          <Icon name="book" />
         </button>
         <button
           type="button"
@@ -138,7 +138,7 @@ export function TtsMiniPanel({
             skip(-1)
           }}
         >
-          {MINI_ICON.prev}
+          <Icon name="previous" />
         </button>
         <RingPlay />
         <button
@@ -150,7 +150,7 @@ export function TtsMiniPanel({
             skip(1)
           }}
         >
-          {MINI_ICON.next}
+          <Icon name="next" />
         </button>
         <button
           type="button"
@@ -159,7 +159,7 @@ export function TtsMiniPanel({
           title={t('tts.stop')}
           onClick={stopListening}
         >
-          {MINI_ICON.stop}
+          <Icon name="stop" />
         </button>
       </div>
       {showFoot ? (

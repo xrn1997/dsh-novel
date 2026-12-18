@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 /** 舞台的纯展示件：全书进度环、复制动作、过程披露行、标签、命中高亮与浮层外壳。
  *  从 `MoyuStage.tsx` 原样搬出，props 与渲染不变。 */
 import type { ReactNode } from 'react'
@@ -5,7 +6,6 @@ import { useEffect, useRef, useState } from 'react'
 import type { Translate } from '../../copy/index.js'
 import { useDialogContract } from '../../ui/dialog.js'
 import type { DurationPart } from '../stage-chrome.js'
-import { CheckIcon, ChevronDownIcon, CopyIcon } from './moyu-icons.js'
 import { MoyuTooltip } from './moyu-tooltip.js'
 
 /** 千/万缩写（带 ~ 的估算读数；「万」档按万进位、k/M 档按百万进位，档位跟着单位符号走）。
@@ -70,7 +70,7 @@ export function CopyActionButton({
           })
         }}
       >
-        {copied ? <CheckIcon /> : <CopyIcon />}
+        {copied ? <Icon name="check" /> : <Icon name="copy" />}
       </button>
     </MoyuTooltip>
   )
@@ -115,7 +115,7 @@ export function ProcessRow({
         <>
           <span className="novel-moyu-disclosure-icon">{icon}</span>
           <span className="novel-moyu-disclosure-chevron">
-            <ChevronDownIcon up={expanded} />
+            <Icon name={expanded ? 'up' : 'down'} />
           </span>
         </>
       ) : (

@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 /** 舞台右缘的通用弹层：更多 / 视图 / 工作区 / 预设 / 访问模式 / 搜索范围 / 加号 / 文件「更多」/ 右键菜单。
  *  从 `MoyuStage.tsx` 原样搬出的 `<MoyuMenu>` 子树，只搬家不改行为：`MoyuMenu` 的
  *  open / trigger / onClose 与每条菜单项的 `setMenu(null)` 时序都保持原样。
@@ -16,16 +17,7 @@ import type { MoyuHostPort, MoyuWorkspaceOption, MoyuWorkspaceState } from '../h
 import { openPluginList } from '../host.js'
 import { MOYU_README_NAME, chapterFileName } from '../stream.js'
 import type { MoyuCtxMenu, MoyuCtxTarget } from './types.js'
-import {
-  AudiobookIcon,
-  CheckIcon,
-  DownloadIcon,
-  InfoIcon,
-  PermissionModeIcon,
-  PinwheelIcon,
-  SearchIcon,
-  SlidersIcon,
-} from './moyu-icons.js'
+import { PermissionModeIcon, PinwheelIcon, SlidersIcon } from './moyu-icons.js'
 import { MoyuMenu } from './moyu-menu.js'
 import type { PreviewTarget } from './types.js'
 
@@ -183,7 +175,7 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
           }}
         >
           <span className="novel-moyu-menu-item-left">
-            <DownloadIcon />
+            <Icon name="download" />
             <span>{t('reader.moyu.menu.export')}</span>
           </span>
         </button>
@@ -198,7 +190,7 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
             }}
           >
             <span className="novel-moyu-menu-item-left">
-              <InfoIcon />
+              <Icon name="info" />
               <span>{t('reader.moyu.menu.importNotes', { n: importNotesCount })}</span>
             </span>
             <span className="novel-moyu-menu-badge">{importNotesCount}</span>
@@ -215,10 +207,15 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
           }}
         >
           <span className="novel-moyu-menu-item-left">
-            <AudiobookIcon />
+            <Icon name="listen" />
             <span>{t('reader.moyu.menu.listen')}</span>
           </span>
-          {listen.showing && <span className="novel-moyu-menu-badge">{t('reader.moyu.menu.ttsOn')}</span>}
+          {listen.showing && (
+            <span className="novel-moyu-menu-badge">
+              <Icon name="check" size={13} />
+              {t('reader.moyu.menu.ttsOn')}
+            </span>
+          )}
         </button>
         <div className="novel-moyu-menu-sep" role="separator" />
         <div className="novel-moyu-menu-group">{t('reader.moyu.menu.styleGroup')}</div>
@@ -243,7 +240,7 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
                     : t('reader.moyu.model.style.clean')}
               </span>
             </span>
-            {prefs.moyuStyle === style && <CheckIcon />}
+            {prefs.moyuStyle === style && <Icon name="check" />}
           </button>
         ))}
         <div className="novel-moyu-menu-sep" role="separator" />
@@ -265,7 +262,7 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
                 {effort === 'stream' ? t('reader.moyu.model.effort.stream') : t('reader.moyu.model.effort.instant')}
               </span>
             </span>
-            {prefs.moyuReveal === effort && <CheckIcon />}
+            {prefs.moyuReveal === effort && <Icon name="check" />}
           </button>
         ))}
       </MoyuMenu>
@@ -342,7 +339,7 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
             <span className="novel-moyu-menu-item-left">
               <span>{option.title}</span>
             </span>
-            {workspace.boundId === option.workspaceId && <CheckIcon />}
+            {workspace.boundId === option.workspaceId && <Icon name="check" />}
           </button>
         ))}
       </MoyuMenu>
@@ -377,7 +374,7 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
                     {text.description ?? t('reader.moyu.launch.presetNoDescription')}
                   </span>
                 </span>
-                {checked && <CheckIcon />}
+                {checked && <Icon name="check" />}
               </button>
             )
           })}
@@ -410,7 +407,7 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
                   <span className="novel-moyu-menu-badge">{t('reader.moyu.launch.permAutoBadge')}</span>
                 )}
               </span>
-              {checked && <CheckIcon />}
+              {checked && <Icon name="check" />}
             </button>
           )
         })}
@@ -436,7 +433,7 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
           <span className="novel-moyu-menu-item-left">
             <span>{t('reader.moyu.search.scopeName')}</span>
           </span>
-          {searchScope === 'name' && <CheckIcon />}
+          {searchScope === 'name' && <Icon name="check" />}
         </button>
         <button
           type="button"
@@ -451,7 +448,7 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
           <span className="novel-moyu-menu-item-left">
             <span>{t('reader.moyu.search.scopeNameBody')}</span>
           </span>
-          {searchScope === 'nameBody' && <CheckIcon />}
+          {searchScope === 'nameBody' && <Icon name="check" />}
         </button>
       </MoyuMenu>
 
@@ -471,7 +468,7 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
           }}
         >
           <span className="novel-moyu-menu-item-left">
-            <SearchIcon />
+            <Icon name="search" />
             <span>{t('reader.moyu.quickOpen')}</span>
           </span>
         </button>

@@ -1,3 +1,4 @@
+import { Icon } from '../ui/icons.js'
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
 import { useCopy } from '../copy/index.js'
 import { useStore } from '../app/store.js'
@@ -7,47 +8,6 @@ import { toggleListenPlayback } from './listen-actions.js'
 
 /** 图标与小件的**呈现层**：判据（能否暂停 / 空章抑制 / 段内进度是否真实）全部住
  *  `listen-readout.ts` 的 `listenFaceOf`，这里只按成品摆形状。 */
-
-/** 浮窗两个形态共用的小件与图标：胶囊只带环，边栏再带定时读数与章内进度条。
- *  图标本身是装饰，可见语义由按钮的 aria-label / title 从 `copy/tts.ts` 取词。 */
-export const MINI_ICON = {
-  play: (
-    <svg aria-hidden="true" viewBox="0 0 16 16">
-      <path d="M5 3.5v9l7-4.5z" />
-    </svg>
-  ),
-  pause: (
-    <svg aria-hidden="true" viewBox="0 0 16 16">
-      <path d="M5.5 3.5v9M10.5 3.5v9" />
-    </svg>
-  ),
-  prev: (
-    <svg aria-hidden="true" viewBox="0 0 16 16">
-      <path d="M4 3v10M12 3.5 5.5 8 12 12.5z" />
-    </svg>
-  ),
-  next: (
-    <svg aria-hidden="true" viewBox="0 0 16 16">
-      <path d="M12 3v10M4 3.5 10.5 8 4 12.5z" />
-    </svg>
-  ),
-  stop: (
-    <svg aria-hidden="true" viewBox="0 0 16 16">
-      <rect x="4" y="4" width="8" height="8" rx="1.5" />
-    </svg>
-  ),
-  book: (
-    <svg aria-hidden="true" viewBox="0 0 16 16">
-      <path d="M2.5 3.5h4a1.5 1.5 0 0 1 1.5 1.5v7.5a1.5 1.5 0 0 0-1.5-1.5h-4z" />
-      <path d="M13.5 3.5h-4A1.5 1.5 0 0 0 8 5v7.5a1.5 1.5 0 0 1 1.5-1.5h4z" />
-    </svg>
-  ),
-  chevDown: (
-    <svg aria-hidden="true" viewBox="0 0 16 16">
-      <path d="M4 6l4 4 4-4" />
-    </svg>
-  ),
-} as const
 
 /** 进度环包播放钮：环 = 本段出声进度（字节型），直出型退化为静态轨道（不摆假进度）。
  *  自己订阅段进度 store：timeupdate 的重渲染圈在这一颗钮里，不连累整块浮窗。
@@ -83,7 +43,7 @@ export function RingPlay(): ReactNode {
           strokeDashoffset={(circumference * (1 - ratio)).toFixed(1)}
         />
       </svg>
-      <span className="novel-tts-ring-core">{busy ? MINI_ICON.pause : MINI_ICON.play}</span>
+      <span className="novel-tts-ring-core">{<Icon name={busy ? 'pause' : 'play'} />}</span>
     </button>
   )
 }

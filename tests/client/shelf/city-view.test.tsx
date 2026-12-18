@@ -8,7 +8,7 @@ import { CopyProvider, enTranslate } from '../../../packages/client/src/copy/ind
 import { CityBookSheet } from '../../../packages/client/src/shelf/views/CityBookSheet.js'
 import { CityView } from '../../../packages/client/src/shelf/views/CityView.js'
 import { panelShelf, resetPanelShelf } from '../../../packages/client/src/shelf/panel-shelf.js'
-import { cityStore } from '../../../packages/client/src/app/store.js'
+import { cityStore, prefsStore, setPref } from '../../../packages/client/src/app/store.js'
 import { ROUTES, paramOps } from '@dsh-novel/shared/wire.js'
 import type { ExploreBook, SearchGroup, SearchJobSnapshot } from '@dsh-novel/shared/wire.js'
 import { makeCoreDeps } from '../fake-deps.js'
@@ -80,9 +80,12 @@ afterEach(() => {
   cityStore.set({ sourceId: null, kind: null })
 })
 
+// 打开详情时还会恢复跨源搜索，不能把书城快照当作搜索任务返给它。
+const jobAt = (path: string): unknown => (path.startsWith('explore/') ? current : null)
+
 const depsOf = (over: DepsOverrides = {}) =>
   makeCoreDeps({
-    apiGet: vi.fn(async (p: string) => (p.includes('kinds') ? sources : { job: current })),
+    apiGet: vi.fn(async (p: string) => (p.includes('kinds') ? sources : { job: jobAt(p) })),
     apiSend: vi.fn(async (target: { method: string; path: string }, body: { sourceId: string; kind: string }) => {
       if (target.path === 'explore/list/more') return { jobId: 'j1' } // 续页：不是提交，也不动 current
       if (target.method === 'PUT') return {} // 入架：写的是书架，与这一轮的读面无关
@@ -90,8 +93,8 @@ const depsOf = (over: DepsOverrides = {}) =>
       current = serve(body.sourceId, body.kind)
       return { jobId: 'j1' }
     }),
-    apiEventStream: vi.fn(async (_p: string, onFrame: (data: string) => void) => {
-      onFrame(JSON.stringify({ job: current }))
+    apiEventStream: vi.fn(async (p: string, onFrame: (data: string) => void) => {
+      onFrame(JSON.stringify({ job: jobAt(p) }))
     }),
     ...over,
   })
@@ -116,6 +119,81 @@ describe('CityView', () => {
     await waitFor(() => expect(submitted).toEqual([['s1', '现代情感']]))
     expect(screen.getByRole('heading', { name: '现代情感' })).toBeTruthy()
     expect(screen.getByText('半夏小说 · 通常书源')).toBeTruthy() // 头行副标题报的是源本身
+  })
+
+  it('窄书城按需展开书源，选分类回到书单，改变面板宽度不重发请求', async () => {
+    let width = 680
+    let resize = (): void => {}
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(onResize: () => void) {
+          resize = onResize
+        }
+        observe(panel: HTMLElement): void {
+          Object.defineProperty(panel, 'clientWidth', { get: () => width })
+          resize()
+        }
+        disconnect(): void {}
+      },
+    )
+    try {
+      render(<CityView deps={depsOf()} />)
+      await screen.findByText('剑起长安')
+      expect(screen.queryByLabelText('搜索书源')).toBeNull()
+      const choose = screen.getByRole('button', { name: /现代情感.*半夏小说/ })
+      choose.focus()
+      fireEvent.click(choose)
+      expect(screen.getByRole('dialog', { name: '源与分类' })).toBeTruthy()
+      expect(document.activeElement).toBe(screen.getByLabelText('搜索书源'))
+      fireEvent.click(screen.getByRole('button', { name: '穿越重生' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(choose)
+      await waitFor(() =>
+        expect(submitted).toEqual([
+          ['s1', '现代情感'],
+          ['s1', '穿越重生'],
+        ]),
+      )
+      fireEvent.click(choose)
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(choose)
+      fireEvent.click(choose)
+      act(() => {
+        width = 1000
+        resize()
+      })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.getByLabelText('搜索书源')).toBeTruthy()
+      act(() => {
+        width = 360
+        resize()
+      })
+      expect(screen.queryByLabelText('搜索书源')).toBeNull()
+      expect(screen.getByRole('button', { name: /穿越重生.*半夏小说/ })).toBeTruthy()
+      expect(submitted).toHaveLength(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('摸鱼模式书单和详情都不创建封面图片，退出后可恢复且不重新取书单', async () => {
+    const initial = prefsStore.get()
+    const cover = 'https://a/cover.png'
+    current = { ...snap, books: snap.books.map((b) => ({ ...b, coverUrl: cover })) }
+    try {
+      setPref({ readingMode: 'moyu' })
+      const { container } = render(<CityView deps={depsOf()} />)
+      fireEvent.click(await screen.findByText('剑起长安'))
+      expect(screen.getByRole('dialog')).toBeTruthy()
+      expect(container.querySelector('img')).toBeNull()
+      act(() => setPref({ readingMode: 'scroll' }))
+      expect(container.querySelectorAll('img')).toHaveLength(2)
+      expect(submitted).toHaveLength(0)
+    } finally {
+      act(() => setPref(initial))
+    }
   })
 
   it('StrictMode 双 effect：自动进入的提交只发一次（one-shot 必须同步可见）', async () => {

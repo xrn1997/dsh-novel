@@ -1,3 +1,4 @@
+import { Icon } from '../ui/icons.js'
 import type { CSSProperties, ReactNode } from 'react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { TtsBookCastView, TtsMode, TtsSourceInfo } from '@dsh-novel/shared/wire.js'
@@ -73,14 +74,6 @@ export function nextTimerChoice(choice: number | 'chapter' | null): TimerChoice 
   return TIMER_MINUTES.find((minutes) => minutes > choice) ?? 'chapter'
 }
 
-/** 设置入口的图示（阅读器条与浮窗共用）：两根滑杆加短竖杆钮——零填实，与播放 / 停止同一套线性语言。
- *  隐喻取「参数可调」不取齿轮：齿轮在 13–14px 下会被读成太阳 / 亮度。 */
-export const SETTINGS_ICON = (
-  <svg aria-hidden="true" viewBox="0 0 16 16">
-    <path d="M2.5 5.5h11M2.5 10.5h11M9 3.8v3.4M6 8.8v3.4" />
-  </svg>
-)
-
 /** 设置卡片：非模态（没有遮罩），但键盘与焦点走 `useDialogContract` 的同一份契约。头行左边是卡名
  *  （`aria-labelledby` 落点），右边是**中性**关闭钮：原来的第一颗是定时档的「关闭」chip，
  *  按 Enter 会静默取消定时；它同时补上非模态卡缺的可见出口。
@@ -125,9 +118,7 @@ export function TtsSettingsPanel({
             title={backLabel ?? t('tts.cast.backToSettings')}
             onClick={onBack}
           >
-            <svg aria-hidden="true" viewBox="0 0 16 16">
-              <path d="M10 3 5 8l5 5" />
-            </svg>
+            <Icon name="left" />
           </button>
         )}
         <span className="novel-tts-panel-title" id={titleId}>
@@ -141,9 +132,7 @@ export function TtsSettingsPanel({
           title={t('tts.settingsClose')}
           onClick={onClose}
         >
-          <svg aria-hidden="true" viewBox="0 0 16 16">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
+          <Icon name="close" />
         </button>
       </div>
       {children}
@@ -569,9 +558,7 @@ export function TtsSettingsRows({
                   )
                 })}
               </select>
-              <svg className="novel-select-chevron" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="m4 6 4 4 4-4" />
-              </svg>
+              <Icon name="down" className="novel-select-chevron" />
             </span>
           </div>
         )}
@@ -638,9 +625,7 @@ export function TtsSettingsRows({
                 )
               })}
             </select>
-            <svg className="novel-select-chevron" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="m4 6 4 4 4-4" />
-            </svg>
+            <Icon name="down" className="novel-select-chevron" />
           </span>
         </div>
         {(binding === undefined || activeChapterNames.length > 0) && (
@@ -667,9 +652,7 @@ export function TtsSettingsRows({
               >
                 {chapterOptions}
               </select>
-              <svg className="novel-select-chevron" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="m4 6 4 4 4-4" />
-              </svg>
+              <Icon name="down" className="novel-select-chevron" />
             </span>
           </div>
         )}
@@ -734,9 +717,7 @@ export function TtsSettingsRows({
               <span className="novel-tts-cast-entry-title">{t('tts.cast.open')}</span>
               <span className="novel-tts-cast-entry-hint">{t('tts.cast.entryHint')}</span>
             </span>
-            <svg className="novel-tts-cast-entry-chev" aria-hidden="true" viewBox="0 0 16 16">
-              <path d="M6 3l5 5-5 5" />
-            </svg>
+            <Icon name="right" className="novel-tts-cast-entry-chev" />
           </button>
         </div>
       )}

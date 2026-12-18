@@ -2,6 +2,8 @@
    .novel-btn.primary 另有环色换色规则（brand 压 brand 等于没有）。
    .novel-section-* 系列规则不在这里——没有对应组件，死代码不留。 */
 .novel-btn:focus-visible,
+.novel-check-toggle:focus-visible,
+.novel-source-search:focus-within,
 .novel-rdr-ctl:focus-visible,
 .novel-rdr-context:focus-visible,
 .novel-input:focus-visible,
@@ -18,10 +20,11 @@
 .novel-city-source:focus-visible,
 .novel-city-kind:focus-visible,
 .novel-city-card:focus-visible,
+.novel-city-choose:focus-visible,
 .novel-city-clear:focus-visible,
 .novel-drawer-item:focus-visible,
 .novel-switch:focus-visible,
-.novel-ai-input:focus-visible,
+.novel-ai-box:has(.novel-ai-input:focus-visible),
 .novel-searchbox:focus-within,
 .novel-rdr-range:focus-visible,
 .novel-color-slider:focus-visible,
@@ -51,13 +54,13 @@
   font-size: var(--novel-fs-md);
   padding: var(--novel-sp-2) var(--novel-sp-3);
   border-radius: var(--novel-r-sm);
-  border: 1px solid var(--novel-border-mid);
+  border: 1px solid var(--novel-border);
   color: var(--novel-text);
-  background: var(--novel-layer-2);
+  background: var(--novel-field);
   outline-offset: 2px;
   transition:
-    border-color var(--novel-dur) var(--novel-ease),
-    box-shadow var(--novel-dur) var(--novel-ease);
+    border-color var(--novel-dur-fast) var(--novel-ease),
+    box-shadow var(--novel-dur-fast) var(--novel-ease);
 }
 .novel-input:focus,
 .novel-textarea:focus {
@@ -138,6 +141,9 @@ select.novel-input optgroup {
   white-space: nowrap;
 }
 .novel-badge[data-status="verified"] {
+  color: var(--novel-text-2);
+}
+.novel-badge[data-status="verified"] > span {
   color: var(--novel-status-verified);
 }
 .novel-badge[data-status="broken"] {
@@ -158,13 +164,16 @@ select.novel-input optgroup {
   border-radius: var(--novel-r-xs);
   margin-right: var(--novel-sp-3);
   font-size: var(--novel-fs-sm);
-  background: var(--novel-err);
-  color: var(--novel-on-solid);
+  background: var(--novel-err-weak);
+  color: var(--novel-err);
 }
 /* 分组徽丸（图标态）：分组列只显示图标（hover 出全名，无图标组回退全名，
    表头「?」有图例）；flex-wrap 兜底——极多组/病态长名折行不撑破列 */
 .novel-grouppill {
   display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0 var(--novel-sp-2);
   border-radius: var(--novel-r-xs);
   font-size: var(--novel-fs-xs);
@@ -182,8 +191,9 @@ select.novel-input optgroup {
    .novel-actions 就在表内，一裁就把菜单锁进表格盒、超出表底的部分点不到。改为首/末行各自带圆角裁自己的背景——浮层归浮层、圆角归圆角
    （「表格自身 overflow」那档同样会裁菜单）。 */
 .novel-table {
-  border: 1px solid var(--novel-border);
+  border: 1px solid var(--novel-border-faint);
   border-radius: var(--novel-r-md);
+  background: var(--novel-bg);
   /* 容器查询锚：源列表按**表格自身宽度**（不是视口宽度）收列——宿主会话列可拖窄，
      视口断点在分栏布局下量不准。inline-size containment 同时把表格的布局影响范围关住。 */
   container-type: inline-size;
@@ -205,8 +215,9 @@ select.novel-input optgroup {
   display: grid;
   gap: var(--novel-sp-3);
   align-items: center;
-  padding: var(--novel-sp-2) var(--novel-sp-4);
+  padding: 8px 12px;
   font-size: var(--novel-fs-md);
+  line-height: 20px;
   border-top: 1px solid var(--novel-border-faint);
 }
 .novel-tr:first-child {
@@ -220,29 +231,69 @@ select.novel-input optgroup {
   font-size: var(--novel-fs-sm);
   color: var(--novel-text-3);
   font-weight: 500;
+  padding: 9px 12px;
 }
 .novel-tr.head:hover {
   background: var(--novel-layer-2);
 }
-/* 源列表七列：列宽唯一住址（表头与每一行共用；不要另写一份字面量）。
-   尾三轨（操作/AI/启停）定宽：行内动作收进「⋯」后各行内容虽已恒定，但表头是文字、
-   表体是控件，每个 .novel-tr 又是独立 grid——auto 轨各按各的内容算宽，表头与表体
-   就会错位。操作与启停右对齐；AI 列是方形勾，表头与勾都居中（74px 按「AI 搜索」
-   四字与 26px 勾留余量）。对齐读数由 tests/browser 的源列表几何门把守。 */
+/* 源列表七列：列宽唯一住址（表头与每一行共用）。
+   尾三轨（操作/AI/启停）定宽：操作与启停右对齐；AI 列是方形勾，表头与勾都居中。 */
 .novel-tr.src {
-  grid-template-columns: minmax(120px, 1.3fr) 68px minmax(0, 1fr) minmax(0, 1.6fr) 42px 74px 44px;
+  grid-template-columns: minmax(120px, 1.3fr) 108px minmax(0, 1fr) minmax(0, 1.6fr) 46px 74px 48px;
 }
 .novel-tr.one {
   grid-template-columns: 1fr;
 }
-/* 窄表收列：地址是「认得出这源」的次要线索，名称/状态/分组/操作才是要害——
-   隐藏列与列轨数必须同时改（少一格配七轨 = 整行错位） */
+/* 窄表收列：地址是识别的次要线索，隐藏列与列轨数必须同时改。 */
 @container (max-width: 620px) {
   .novel-tr.src {
-    grid-template-columns: minmax(120px, 1.4fr) 68px minmax(0, 1fr) 42px 74px 44px;
+    grid-template-columns: minmax(86px, 1.4fr) 108px minmax(0, 1fr) 46px 74px 48px;
   }
   .novel-tr.src > .col-url {
     display: none;
+  }
+}
+/* 双行表：两行卡片式条目。表头只留名称 + 状态一行，其余列头隐藏（AI 勾选自带可见
+   的「AI」label）；名称占两轨、状态占两轨右对齐，次行是分组 + 操作/AI/启停。 */
+@container (max-width: 460px) {
+  .novel-tr.src.head {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 7px 12px;
+  }
+  .novel-tr.src.head > :nth-child(n + 3) {
+    display: none;
+  }
+  .novel-tr.src.head > :nth-child(2) {
+    justify-self: end;
+  }
+  .novel-tr.src:not(.head) {
+    grid-template-columns: minmax(0, 1fr) 44px 48px 48px;
+    gap: 6px 8px;
+    padding: 10px 12px;
+  }
+  .novel-tr.src:not(.head) > :first-child {
+    grid-column: span 2;
+    min-width: 0;
+  }
+  .novel-tr.src:not(.head) > :nth-child(2) {
+    grid-column: span 2;
+    justify-self: end;
+    white-space: nowrap;
+  }
+  .novel-tr.src:not(.head) .novel-td.name strong {
+    font-size: var(--novel-fs-base);
+  }
+  .novel-tr.src:not(.head) > .novel-cell-groups {
+    flex-wrap: nowrap;
+  }
+  .novel-tr.src:not(.head) > .novel-actions {
+    justify-content: center;
+  }
+  .novel-tr.src:not(.head) > .novel-actions > .novel-btn {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
   }
 }
 /* 行级失败锚点（全局状态条的行内装饰层，transient.ts）：文案归条，行内只留红左边标记——
@@ -253,9 +304,8 @@ select.novel-input optgroup {
 /* 停用行：内容变灰、名称去粗体（**启停开关不参与变灰**——把开关一起压暗会读成「控件禁用」，
    而停用态恰恰是最需要能被点回来的东西）。不要把 opacity 行内写在四个格子上。 */
 .novel-tr.off .novel-td,
-.novel-tr.off .novel-badge,
-.novel-tr.off .novel-grouppill {
-  opacity: 0.6;
+.novel-tr.off .novel-badge {
+  color: var(--novel-text-3);
 }
 .novel-tr.off strong {
   font-weight: 400;
@@ -271,11 +321,91 @@ select.novel-input optgroup {
   gap: var(--novel-sp-3);
   min-width: 0;
 }
+.novel-td.name strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .novel-actions {
   display: flex;
   gap: var(--novel-sp-2);
   justify-content: flex-end;
   position: relative;
+}
+.novel-actions > .novel-btn {
+  min-height: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--novel-text-2);
+}
+.novel-actions > .novel-btn:hover {
+  background: var(--novel-hover);
+  border-color: var(--novel-border-faint);
+  color: var(--novel-text);
+}
+.novel-tr.head > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: var(--novel-sp-2);
+  min-width: 0;
+}
+.novel-perm-pane input[type="checkbox"] {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--novel-control-on);
+}
+/* 自绘方框勾选（行内选择 / 全选）：label 是点击面，原生 checkbox 透明收在框内。
+   输入层不吃指针，宿主把 input 最小尺寸拉到 44px 时不会顶开布局或抢走邻居的点击。 */
+.novel-tick {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  cursor: pointer;
+}
+.novel-tick > input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.novel-tick-box {
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  border: 1.5px solid var(--novel-border-strong);
+  background: transparent;
+  transition:
+    background var(--novel-dur-fast) var(--novel-ease),
+    border-color var(--novel-dur-fast) var(--novel-ease);
+}
+.novel-tick:hover .novel-tick-box {
+  border-color: var(--novel-business);
+}
+.novel-tick > input:checked + .novel-tick-box {
+  background: var(--novel-control-on);
+  border-color: var(--novel-control-on);
+}
+.novel-tick > input:checked + .novel-tick-box::after {
+  content: "";
+  width: 8px;
+  height: 4px;
+  border-left: 1.5px solid var(--novel-fg);
+  border-bottom: 1.5px solid var(--novel-fg);
+  transform: translateY(-1px) rotate(-45deg);
+}
+.novel-tick > input:focus-visible + .novel-tick-box {
+  outline: 2px solid var(--novel-ring);
+  outline-offset: 2px;
 }
 /* ── 启停开关（设置区）：状态由 aria-checked 表达；配置页那个开关外面已经有真 checkbox，
    装饰层是 aria-hidden 的 span，状态改写 data-checked（aria-hidden 上挂 aria-checked 不会
@@ -285,39 +415,39 @@ select.novel-input optgroup {
 .novel-switch {
   position: relative;
   flex: none;
-  width: 30px;
-  height: 17px;
+  width: 34px;
+  height: 20px;
   padding: 0;
   border-radius: 999px;
   cursor: pointer;
   background: var(--novel-border-mid);
   border: 1px solid var(--novel-border-strong);
   transition:
-    background var(--novel-dur) var(--novel-ease),
-    border-color var(--novel-dur) var(--novel-ease);
+    background var(--novel-dur-fast) var(--novel-ease),
+    border-color var(--novel-dur-fast) var(--novel-ease);
 }
 .novel-switch[aria-checked="true"],
 .novel-switch[data-checked="true"] {
-  background: var(--novel-ok);
-  border-color: var(--novel-ok);
+  background: var(--novel-control-on);
+  border-color: var(--novel-control-on);
 }
 .novel-switch > i {
   position: absolute;
   top: 1px;
   left: 1px;
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: var(--novel-on-solid);
   box-shadow: var(--novel-shadow-1);
   transition:
-    transform var(--novel-dur) var(--novel-ease),
-    background var(--novel-dur) var(--novel-ease);
+    transform var(--novel-dur-fast) var(--novel-ease),
+    background var(--novel-dur-fast) var(--novel-ease);
 }
 .novel-switch[aria-checked="true"] > i,
 .novel-switch[data-checked="true"] > i {
-  transform: translateX(13px);
-  background: var(--novel-on-solid);
+  transform: translateX(14px);
+  background: var(--novel-fg);
 }
 .novel-switch[data-busy="true"] {
   opacity: 0.55;
@@ -325,53 +455,61 @@ select.novel-input optgroup {
 }
 /* AI 搜索勾选（方形火花勾）：与右侧启停开关同场但不同形——勾 = 集合成员（加入 AI
    搜索集），开关 = 当前状态（源可不可用）。停用但仍标记时勾保留、整格灰化，不用品牌
-   色、不加感叹号/圆点；停用由行本身与灰勾表达，预标记仍可用（启用后生效）。 */
+   色、不加感叹号/圆点；停用由行本身与灰勾表达，预标记仍可用（启用后生效）。
+   方框由 span 画、原生 checkbox 透明收在框内：宿主把 input 拉到 44px 时被拉大的只是
+   透明输入层（被 box 裁掉），视觉与行高都不走样；框旁常驻「AI」短标，窄表藏掉表头后
+   仍认得出这格是什么。 */
 .novel-ai-check {
   position: relative;
-  display: inline-grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 2px;
+  border-radius: calc(var(--novel-r-sm) - 2px);
   cursor: pointer;
 }
 .novel-ai-box {
   position: relative;
+  flex: none;
   display: block;
-  width: 16px;
-  height: 16px;
-}
-.novel-ai-input {
-  appearance: none;
-  -webkit-appearance: none;
-  display: block;
-  margin: 0;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  cursor: pointer;
+  width: 18px;
+  height: 18px;
+  overflow: hidden;
+  border-radius: 5px;
   border: 1.5px solid var(--novel-border-strong);
   background: transparent;
   transition:
-    background var(--novel-dur) var(--novel-ease),
-    border-color var(--novel-dur) var(--novel-ease);
+    background var(--novel-dur-fast) var(--novel-ease),
+    border-color var(--novel-dur-fast) var(--novel-ease);
 }
-.novel-ai-check:hover .novel-ai-input:not(:checked) {
+.novel-ai-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.novel-ai-check:hover .novel-ai-box[data-novel-ai-active="false"] {
   border-color: var(--novel-business);
   background: var(--novel-business-soft);
 }
-.novel-ai-input:checked {
-  background: var(--novel-info-fill);
-  border-color: var(--novel-info-fill);
+.novel-ai-box[data-novel-ai-active="true"] {
+  background: var(--novel-control-on);
+  border-color: var(--novel-control-on);
 }
-.novel-ai-check:hover .novel-ai-input:checked {
-  background: var(--novel-info-hover);
-  border-color: var(--novel-info-hover);
+.novel-ai-check:hover .novel-ai-box[data-novel-ai-active="true"] {
+  background: var(--novel-highlight);
+  border-color: var(--novel-highlight);
 }
-.novel-ai-check.inactive .novel-ai-input {
+.novel-ai-check.inactive .novel-ai-box {
   background: var(--novel-skeleton);
   border-color: var(--novel-border-strong);
 }
-.novel-ai-check.inactive:hover .novel-ai-input {
+.novel-ai-check.inactive:hover .novel-ai-box {
   border-color: var(--novel-business);
   background: var(--novel-skeleton);
 }
@@ -379,9 +517,9 @@ select.novel-input optgroup {
   position: absolute;
   inset: 0;
   margin: auto;
-  width: 10px;
-  height: 10px;
-  color: var(--novel-on-solid);
+  width: 14px;
+  height: 14px;
+  color: var(--novel-fg);
   opacity: 0;
   transform: scale(0.55);
   pointer-events: none;
@@ -389,18 +527,20 @@ select.novel-input optgroup {
     opacity var(--novel-dur) var(--novel-ease),
     transform var(--novel-dur) var(--novel-ease);
 }
-.novel-ai-mark path {
-  fill: currentColor;
-}
-.novel-ai-input:checked + .novel-ai-mark {
+.novel-ai-box[data-novel-ai-active="true"] .novel-ai-mark {
   opacity: 1;
   transform: scale(1);
 }
 .novel-ai-check.inactive .novel-ai-mark {
   color: var(--novel-text-3);
 }
-.novel-ai-input:disabled {
-  cursor: wait;
+.novel-ai-label {
+  font-size: var(--novel-fs-xs);
+  line-height: 1;
+  color: var(--novel-text-3);
+}
+.novel-ai-box[data-novel-ai-active="true"] + .novel-ai-label {
+  color: var(--novel-text-2);
 }
 .novel-ai-check[data-busy="true"] {
   opacity: 0.55;

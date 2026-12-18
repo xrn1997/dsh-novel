@@ -92,7 +92,7 @@ describe('配置收缝', () => {
     expect(volatileOf(cfg, 'ttsCacheMaxBytes')).toBe(DEFAULT_TTS_CACHE_MAX_BYTES)
     expect(volatileOf(cfg, 'ttsPrefetchParagraphs')).toBe(TTS_DEFAULTS.prefetchParagraphs)
   })
-  it('volatile 字段的消费桶恰为现状地图（service-live 十六格 / composition-root 两格）', () => {
+  it('volatile 字段的消费桶恰为现状地图（按消费方式归类）', () => {
     expect(VOLATILE_CONSUMERS).toEqual({
       searchTimeoutMs: 'service-live',
       searchParallel: 'service-live',
@@ -112,6 +112,19 @@ describe('配置收缝', () => {
       ttsDirectorTimeoutMs: 'service-live',
       ttsDirectorMaxFragments: 'service-live',
       agentTools: 'service-live',
+      agentSearch: 'service-live',
+      agentToc: 'service-live',
+      agentRead: 'service-live',
+      agentLocalRead: 'service-live',
+      agentShelfRead: 'service-live',
+      agentShelfWrite: 'service-live',
+      agentShelfRemove: 'service-live',
+      agentSourceRead: 'service-live',
+      agentSourceProbe: 'service-live',
+      agentSourceToggle: 'service-live',
+      agentSourceAiToggle: 'service-live',
+      agentSourceRemove: 'service-live',
+      agentImport: 'service-live',
     })
   })
   it('导演五格缺省：默认关闭 / 模型未选 / 8000ms / 40 片；值域越界在加载期拒绝', () => {
@@ -220,9 +233,20 @@ describe('配置收缝', () => {
     expect(typeof staticOf(cfg, 'apiAllowHosts'), '静态位不该是 ref').not.toBe('function')
     expect(memberOf(staticOf(cfg, 'apiAllowHosts'), 'get')).toBeUndefined()
   })
-  it('agentTools：三档取值 + 缺省按需；非法值加载期拒；它是活值（配置页下拉改完即生效）', () => {
-    expect(resolveConfig({}).agentTools).toBe('on-demand')
-    expect(resolveConfig({ agentTools: null }).agentTools).toBe('on-demand')
+  it('移除、导入与 AI 搜索授权不能免审，探针和本地内容默认询问', () => {
+    expect(resolveConfig({})).toMatchObject({
+      agentSearch: 'allow',
+      agentShelfWrite: 'ask',
+      agentSourceProbe: 'ask',
+      agentLocalRead: 'ask',
+    })
+    for (const name of ['agentImport', 'agentShelfRemove', 'agentSourceRemove', 'agentSourceAiToggle']) {
+      expect(() => resolveConfig({ [name]: 'allow' })).toThrow(/配置非法/)
+    }
+  })
+  it('agentTools：三档取值 + 缺省关闭；非法值加载期拒；它是活值（配置页下拉改完即生效）', () => {
+    expect(resolveConfig({}).agentTools).toBe('off')
+    expect(resolveConfig({ agentTools: null }).agentTools).toBe('off')
     for (const mode of ['always', 'on-demand', 'off'] as const) {
       expect(resolveConfig({ agentTools: mode }).agentTools).toBe(mode)
     }

@@ -4,75 +4,76 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--novel-sp-3) var(--novel-sp-5);
-  padding: var(--novel-sp-6) 0 var(--novel-sp-4);
+  padding: var(--novel-sp-5) 0 var(--novel-sp-3);
 }
 .novel-shelf-title {
-  font-size: var(--novel-fs-xl);
-  font-weight: 600;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
   margin: 0;
-  letter-spacing: 0.02em;
+  font-size: var(--novel-fs-lg);
+  line-height: 24px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   white-space: nowrap;
 }
 .novel-shelf-count {
   color: var(--novel-text-3);
   font-size: var(--novel-fs-md);
-  margin-left: var(--novel-sp-3);
   font-weight: 400;
 }
-/* 书架 tab 顶栏（三行）：行1 内容标题「书架 · N 本」；行2 搜索框独占一行且整簇居中；
-   行3 书架筛选簇（pills + 簇尾排序灰字）。
-   为什么不做「工具组与标题同行」：flex 布局给同行 item 的假设主尺寸只到它的 min-content 量级，
-   小于内容实际所需，搜索框与导入钮会在标题旁折行堆叠（三行形状由守卫钉住）——显式三行后不存在
-   这条折行路径。书架顶栏禁止 margin-left:auto（会把灰字钉到列最右端＝悬浮碎片）。
-   （本文件注释里别写反引号：NOVEL_CSS 是模板字符串，反引号会当场截断它。） */
-/* 行2：搜索框单独一行（聚合搜索 = 找新书入口，与书架筛选不是同一语义组）。
-   form = 搜索框 + 「搜索」提交钮（与搜索页同款 type=submit + primary；可见按钮才是显式入口）。
-   基准 460px、可收缩、不写死宽（守卫钉 flex 0 1 Npx + 无固定 width）。整簇居中（用户拍板）。 */
+/* 宽屏标题与检索同排，窄窗给检索独占一行。 */
 .novel-shelf-search {
-  flex: 1 1 100%;
   display: flex;
+  flex: 1 1 396px;
+  min-width: 0;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
   gap: var(--novel-sp-3);
 }
 .novel-shelf-search form {
   display: flex;
   align-items: center;
-  gap: var(--novel-sp-2);
-  flex: 0 1 460px;
+  gap: var(--novel-sp-3);
+  flex: 0 1 380px;
   min-width: 0;
 }
 .novel-shelf-search .novel-searchbox {
   flex: 1 1 auto;
   min-width: 0;
+  height: 34px;
+  border-radius: var(--novel-r-sm);
 }
 .novel-shelf-search form .novel-btn {
   flex: none;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 var(--novel-sp-5);
+  font-size: var(--novel-fs-base);
 }
 .novel-shelf-search-note {
   color: var(--novel-text-3);
   font-size: var(--novel-fs-sm);
+  line-height: 18px;
+  white-space: nowrap;
 }
-/* 搜索框：放大镜图标 + 无边框输入装进层底圆角容器，focus 描边走强调色；
-   宽度弹性（1 1 180px）而非死宽——宿主会话列可拖窄，死宽会把标题压成一字一行。
-   底色必须读存在的 token：引用不存在的 --novel-layer 会让 background 整条落 unset
-   （空心框）。 */
+/* 搜索框：放大镜图标 + 无边框输入装进层底圆角容器，focus 描边走强调色。 */
 .novel-searchbox {
   display: flex;
   align-items: center;
   gap: var(--novel-sp-3);
-  background: var(--novel-layer-2);
+  background: var(--novel-field);
   border: 1px solid var(--novel-border-mid);
-  border-radius: var(--novel-r-md);
+  border-radius: var(--novel-r-sm);
   padding: var(--novel-sp-2) var(--novel-sp-4);
   flex: 1 1 180px;
   min-width: 0;
   transition:
-    border-color var(--novel-dur) var(--novel-ease),
-    box-shadow var(--novel-dur) var(--novel-ease);
+    border-color var(--novel-dur-fast) var(--novel-ease),
+    box-shadow var(--novel-dur-fast) var(--novel-ease);
 }
 .novel-searchbox:focus-within {
-  border-color: var(--novel-business);
+  border-color: var(--novel-highlight);
   box-shadow: 0 0 0 3px var(--novel-business-ring);
 }
 .novel-searchbox > svg {
@@ -94,123 +95,194 @@
 .novel-searchbox input::placeholder {
   color: var(--novel-text-3);
 }
+/* 单选筛选：低对比分段底，当前段独立表面 + 细边（不是大面积蓝底）。 */
 .novel-seg {
-  display: flex;
-  gap: var(--novel-sp-0);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   background: var(--novel-layer-2);
   border: 1px solid var(--novel-border-faint);
-  border-radius: var(--novel-r-sm);
-  padding: var(--novel-sp-0);
+  border-radius: 9px;
+  padding: 2px;
 }
 .novel-seg button {
-  background: none;
+  height: 30px;
+  background: transparent;
   border: 1px solid transparent;
   color: var(--novel-text-2);
   font-size: var(--novel-fs-md);
-  padding: var(--novel-sp-1) var(--novel-sp-4);
-  border-radius: calc(var(--novel-r-sm) - 2px);
+  padding: 0 14px;
+  border-radius: 7px;
   cursor: pointer;
   font-family: inherit;
   white-space: nowrap;
   transition:
-    background var(--novel-dur) var(--novel-ease),
-    color var(--novel-dur) var(--novel-ease),
-    border-color var(--novel-dur) var(--novel-ease);
+    background var(--novel-dur-fast) var(--novel-ease),
+    color var(--novel-dur-fast) var(--novel-ease),
+    border-color var(--novel-dur-fast) var(--novel-ease);
 }
 .novel-seg button:hover {
   color: var(--novel-text);
-  background: var(--novel-hover);
 }
 .novel-seg button.on {
-  color: var(--novel-business);
-  background: var(--novel-business-soft);
-  border-color: var(--novel-business-line);
-  font-weight: 500;
+  color: var(--novel-text);
+  background: var(--novel-bg);
+  border-color: var(--novel-border-faint);
+  font-weight: 600;
+  box-shadow: var(--novel-seg-thumb-shadow);
 }
-/* 行3：书架筛选簇——pills 是书架自己的筛选项（全部/在读/未读/本地），不与搜索同簇；
-   排序灰字跟在簇尾（不要用 margin-left:auto 推到列最右）。hairline 在簇行下沿：
-   控制区与网格的分隔语义不变。有书才渲染（空架/加载中没有可筛的东西）。 */
+.novel-sep {
+  width: 1px;
+  height: 18px;
+  flex: none;
+  background: var(--novel-border-faint);
+}
+/* 行3：书架筛选簇——筛选、选择与排序说明同簇左对齐；有书才渲染。 */
 .novel-shelf-filter {
   flex: 1 1 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--novel-sp-3) var(--novel-sp-5);
-  padding: var(--novel-sp-4) 0 var(--novel-sp-5);
+  gap: var(--novel-sp-3);
+  padding: var(--novel-sp-2) 0 var(--novel-sp-4);
   border-bottom: 1px solid var(--novel-border-faint);
+}
+.novel-check-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--novel-sp-2);
+  min-height: 30px;
+  padding: 0 var(--novel-sp-2);
+  border: 0;
+  border-radius: calc(var(--novel-r-sm) - 1px);
+  background: transparent;
+  color: var(--novel-text-2);
+  font: inherit;
+  font-size: var(--novel-fs-md);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background var(--novel-dur-fast) var(--novel-ease),
+    color var(--novel-dur-fast) var(--novel-ease);
+}
+.novel-check-toggle:hover {
+  background: var(--novel-hover);
+  color: var(--novel-text);
+}
+.novel-check-toggle svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
 }
 .novel-shelf-sort {
   color: var(--novel-text-3);
   font-size: var(--novel-fs-sm);
+  white-space: nowrap;
 }
+/* 沿用原书架的 116px 列基准。窄面板分列余量很大时，也不给封面额外放大。 */
 .novel-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(116px, 100%), 1fr));
   gap: var(--novel-sp-6) var(--novel-sp-5);
-  padding-top: var(--novel-sp-5);
+  padding-top: var(--novel-sp-4);
 }
-/* 空书架兜底：EmptyState 分支不渲染整网格，导入引导卡以单卡网格居中补位——
-   真零本时导入恰恰是最刚需的操作，入口在此卡（唯一入口）。 */
+.novel-grid > * {
+  width: 100%;
+  max-width: 136px;
+  justify-self: center;
+}
 .novel-grid.solo {
-  max-width: 200px;
+  max-width: 136px;
   margin: 0 auto;
 }
-/* 卡片 = 一格（.novel-cell）里的「打开钮 + 删除钮」两个兄弟按钮：
-   打开钮是原生 <button>（Enter/Space 免费可用、焦点环自然），删除钮浮在封面右上；
-   不要用 div[role=button] 套 button——键盘按不动、读屏念「按钮含按钮」。 */
+/* 卡片 = 一格（.novel-cell）里的「打开钮 + 删除钮」两个兄弟按钮。 */
 .novel-cell {
   position: relative;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  container-type: inline-size;
+  border-radius: var(--novel-r-md);
 }
 .novel-card {
   display: flex;
   flex-direction: column;
+  width: 100%;
   cursor: pointer;
   text-align: left;
   font: inherit;
   color: inherit;
   border: 1px solid transparent;
-  border-radius: var(--novel-r-sm);
+  border-radius: var(--novel-r-md);
   background: none;
-  padding: var(--novel-sp-2) var(--novel-sp-2) var(--novel-sp-3);
+  padding: 6px 6px 8px;
   transition:
-    background var(--novel-dur) var(--novel-ease),
-    transform var(--novel-dur) var(--novel-ease),
-    box-shadow var(--novel-dur) var(--novel-ease);
+    background var(--novel-dur-fast) var(--novel-ease),
+    border-color var(--novel-dur-fast) var(--novel-ease),
+    color var(--novel-dur-fast) var(--novel-ease);
 }
 .novel-card:hover {
   background: var(--novel-hover);
-  transform: translateY(-2px);
-  box-shadow: var(--novel-shadow-2);
 }
 .novel-card:focus-visible {
-  transform: translateY(-2px);
-  box-shadow: var(--novel-shadow-2);
+  outline: 2px solid var(--novel-ring);
+  outline-offset: 2px;
 }
-/* 网格末位常驻引导卡 =「导入本地书籍」：搜索入口由行2搜索框承担，
-   导入职责单一归这张卡；点击触发隐藏 file input。空架兜底见 .novel-grid.solo。 */
-.novel-card-ghost .novel-ghost-cover {
+/* 网格末位常驻引导卡 =「导入本地书籍」：与封面同尺度（2:3）的虚线卡。 */
+.novel-card-ghost {
+  align-self: start;
+  background: none;
+}
+.novel-card-ghost:hover {
+  background: none;
+}
+.novel-ghost-cover {
   aspect-ratio: 2 / 3;
-  display: grid;
-  place-items: center;
-  margin-bottom: var(--novel-sp-3);
-  border: 1px dashed var(--novel-border-strong);
-  border-radius: var(--novel-r-xs);
-  color: var(--novel-text-3);
-  font-size: var(--novel-fs-lg);
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--novel-sp-2);
+  padding: var(--novel-sp-3);
+  border: 1.5px dashed var(--novel-border-mid);
+  border-radius: var(--novel-r-sm);
+  background: transparent;
+  color: var(--novel-text-2);
+  font-size: var(--novel-fs-sm);
+  text-align: center;
   transition:
-    border-color var(--novel-dur) var(--novel-ease),
-    color var(--novel-dur) var(--novel-ease),
-    background var(--novel-dur) var(--novel-ease);
+    border-color var(--novel-dur-fast) var(--novel-ease),
+    color var(--novel-dur-fast) var(--novel-ease),
+    background var(--novel-dur-fast) var(--novel-ease);
+}
+.novel-ghost-plus {
+  font-size: 20px;
+  line-height: 1;
+  color: var(--novel-text-3);
+  transition: color var(--novel-dur-fast) var(--novel-ease);
+}
+.novel-ghost-cover .novel-card-title {
+  white-space: normal;
+  font-size: var(--novel-fs-sm);
+  line-height: 1.35;
+}
+.novel-ghost-cover .novel-card-meta {
+  margin: 0;
+  font-size: var(--novel-fs-xs);
+  white-space: normal;
 }
 .novel-card-ghost:hover .novel-ghost-cover,
 .novel-card-ghost:focus-visible .novel-ghost-cover {
-  border-color: var(--novel-business);
-  color: var(--novel-business);
+  border-color: var(--novel-business-line);
+  color: var(--novel-highlight);
   background: var(--novel-business-soft);
 }
-/* 加载骨架：按网格占位，避免「文字→整屏网格」的一跳布局位移（shimmer 可关，见 overlays.ts 的 prefers-reduced-motion 段） */
+.novel-card-ghost:hover .novel-ghost-plus,
+.novel-card-ghost:focus-visible .novel-ghost-plus {
+  color: var(--novel-highlight);
+}
+/* 加载骨架：按网格占位，避免「文字→整屏网格」的一跳布局位移。 */
 .novel-sk {
   background: var(--novel-skeleton);
   border-radius: var(--novel-r-xs);
@@ -228,15 +300,15 @@
 .novel-sk-cover {
   aspect-ratio: 2 / 3;
   width: 100%;
-  margin-bottom: var(--novel-sp-3);
+  border-radius: var(--novel-r-sm);
 }
 .novel-sk-line {
   height: 10px;
+  margin-top: var(--novel-sp-2);
 }
 .novel-sk-line.sm {
   height: 8px;
   width: 60%;
-  margin-top: var(--novel-sp-2);
 }
 @keyframes novel-shimmer {
   to {
@@ -249,91 +321,71 @@
   object-fit: cover;
   display: block;
   margin-bottom: var(--novel-sp-3);
-  border-radius: var(--novel-r-xs);
+  border-radius: var(--novel-r-sm);
   border: 1px solid var(--novel-border);
   background: var(--novel-skeleton);
   box-shadow: var(--novel-shadow-1);
 }
-/* 首字色块＝真实封面的降级，不是灰色占位符：token 底色 + 顶部渐变高光 + 底部压暗 +
-   衬线大字。浅色宿主下白底页面里一块「有质感的深色封面」正是书架的视觉锚点。 */
+.novel-cover-box {
+  position: relative;
+  display: block;
+  margin-bottom: var(--novel-sp-2);
+}
+.novel-cover-box > .novel-cover,
+.novel-cover-box > .novel-cover-fallback {
+  margin-bottom: 0;
+}
+/* 无封面时只留首字与书脊，底色按当前主题混合。真实封面保持原图。 */
+.novel-cover-t1 {
+  --novel-cover-tone: var(--novel-cover-1);
+}
+.novel-cover-t2 {
+  --novel-cover-tone: var(--novel-cover-2);
+}
+.novel-cover-t3 {
+  --novel-cover-tone: var(--novel-cover-3);
+}
+.novel-cover-t4 {
+  --novel-cover-tone: var(--novel-cover-4);
+}
 .novel-cover-fallback {
   position: relative;
   overflow: hidden;
   aspect-ratio: 2 / 3;
+  width: 100%;
   display: grid;
   place-items: center;
-  margin-bottom: var(--novel-sp-3);
   border-radius: var(--novel-r-xs);
-  border: 1px solid var(--novel-border);
-  background: var(--novel-layer-3);
-  font-family: "Noto Serif SC", "STSong", "SimSun", serif;
-  font-size: 30px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  box-shadow: var(--novel-shadow-1);
+  border: 1px solid var(--novel-border-faint);
+  background: color-mix(in srgb, var(--novel-cover-tone, var(--novel-text-3)) 16%, var(--novel-bg));
+  color: var(--novel-text-2);
+  font-family: var(--novel-font-serif);
 }
-.novel-cover-fallback::after {
+.novel-cover-fallback::before {
   content: "";
   position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(120% 55% at 30% 0%, rgba(255, 255, 255, 0.16), transparent 60%),
-    linear-gradient(180deg, transparent 62%, rgba(0, 0, 0, 0.22));
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  left: 8%;
+  inset-block: 0;
+  width: 1px;
+  background: var(--novel-border);
+}
+.novel-cover-char {
+  font-size: 23cqw;
+  line-height: 1;
+  font-weight: 500;
 }
 .novel-cover-fallback.sm {
-  font-size: var(--novel-fs-base);
-  letter-spacing: 0.2em;
   font-family: inherit;
-  font-weight: 500;
-  color: var(--novel-text-2);
-  background: var(--novel-layer-3);
-  text-shadow: none;
+  font-size: var(--novel-fs-md);
 }
-.novel-cover-fallback.sm::after {
-  background: none;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
-}
-/* 四档色块底：token 底色 + 顶部提亮 155° 渐变（纯色块在浅色主题下像补丁，渐变才是封面感） */
-.novel-cover-t1 {
-  background: linear-gradient(
-    155deg,
-    color-mix(in srgb, var(--novel-cover-1) 74%, var(--novel-on-solid) 13%),
-    var(--novel-cover-1)
-  );
-  color: var(--novel-on-solid);
-}
-.novel-cover-t2 {
-  background: linear-gradient(
-    155deg,
-    color-mix(in srgb, var(--novel-cover-2) 74%, var(--novel-on-solid) 13%),
-    var(--novel-cover-2)
-  );
-  color: var(--novel-on-solid);
-}
-.novel-cover-t3 {
-  background: linear-gradient(
-    155deg,
-    color-mix(in srgb, var(--novel-cover-3) 74%, var(--novel-on-solid) 13%),
-    var(--novel-cover-3)
-  );
-  color: var(--novel-on-solid);
-}
-.novel-cover-t4 {
-  background: linear-gradient(
-    155deg,
-    color-mix(in srgb, var(--novel-cover-4) 74%, var(--novel-on-solid) 13%),
-    var(--novel-cover-4)
-  );
-  color: var(--novel-on-solid);
+.novel-card-head {
+  display: block;
 }
 .novel-card-title {
   display: block;
   font-size: var(--novel-fs-md);
-  font-weight: 600;
-  line-height: 1.35;
+  font-weight: 500;
+  line-height: 20px;
   padding: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -341,76 +393,195 @@
 }
 .novel-card:hover .novel-card-title,
 .novel-card:focus-visible .novel-card-title {
-  color: var(--novel-business);
+  color: var(--novel-highlight);
 }
 .novel-card-meta {
   display: block;
-  font-size: var(--novel-fs-xs);
+  font-size: var(--novel-fs-sm);
+  line-height: 18px;
   color: var(--novel-text-3);
-  margin: var(--novel-sp-0) 0 var(--novel-sp-2);
+  margin: 2px 0 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .novel-card .novel-progress {
-  height: 2px;
-  border-radius: 1px;
-  margin-top: var(--novel-sp-0);
+  height: 3px;
+  border-radius: 2px;
+  margin-top: var(--novel-sp-2);
+  background: var(--novel-border-faint);
 }
-/* 删除钮：hover/焦点显形（鼠标端不吃布局），触屏端无 hover 能力 → 常驻可见
-   （只做 :hover/:focus 两条路会让触屏设备上这个操作不存在）。 */
+.novel-card .novel-progress > i {
+  border-radius: 2px;
+}
+/* 摸鱼模式不创建封面节点，用原卡片与操作展示单列清单。 */
+[data-novel-view="shelf"][data-plain="true"] {
+  .novel-grid {
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: var(--novel-sp-1);
+    gap: 0;
+    max-width: none;
+  }
+  .novel-grid > * {
+    max-width: none;
+  }
+  .novel-cell {
+    border-bottom: 1px solid var(--novel-border-faint);
+    border-radius: 0;
+  }
+  .novel-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 22%) minmax(0, 26%);
+    gap: var(--novel-sp-3);
+    padding: var(--novel-sp-3) 36px var(--novel-sp-3) var(--novel-sp-2);
+    align-items: center;
+    min-height: 40px;
+    border-radius: var(--novel-r-xs);
+  }
+  .novel-card-head {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+  .novel-cover-box {
+    grid-area: 1 / 2;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    margin: 0;
+  }
+  .novel-cover-foot,
+  .novel-card-now {
+    position: static;
+    min-width: 0;
+  }
+  .novel-card-now,
+  .novel-local-tag,
+  .novel-src-tag {
+    padding: 0;
+    color: var(--novel-text-3);
+    background: none;
+    font-size: var(--novel-fs-sm);
+  }
+  .novel-card-now {
+    margin-right: var(--novel-sp-2);
+  }
+  .novel-card-meta {
+    grid-area: 1 / 3;
+    text-align: right;
+    margin: 0;
+  }
+  .novel-progress,
+  .novel-sk-cover,
+  .novel-src-dot {
+    display: none;
+  }
+  .novel-cell.sel .novel-card {
+    padding-left: 32px;
+    padding-right: var(--novel-sp-2);
+  }
+  .novel-check {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .novel-card-x {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .novel-card-x-chip {
+    top: 50%;
+    right: 6px;
+    transform: translateY(-50%);
+  }
+  .novel-card-ghost {
+    display: block;
+    padding: var(--novel-sp-3);
+  }
+  .novel-ghost-cover {
+    flex-direction: row;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    aspect-ratio: auto;
+    border: 0;
+    padding: 0;
+  }
+  .novel-ghost-cover .novel-card-meta {
+    display: none;
+  }
+}
+@container novel-panel (max-width: 700px) {
+  [data-novel-view="shelf"][data-plain="true"] .novel-card:not(.novel-card-ghost) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 46%);
+    row-gap: 2px;
+  }
+  [data-novel-view="shelf"][data-plain="true"] .novel-card-head {
+    grid-column: 1 / -1;
+  }
+  [data-novel-view="shelf"][data-plain="true"] .novel-cover-box {
+    grid-area: 2 / 1;
+  }
+  [data-novel-view="shelf"][data-plain="true"] .novel-card-meta {
+    grid-area: 2 / 2;
+  }
+}
+/* 删除钮：透明大点击面里画一枚 24px 圆形芯片。芯片铆在角的 6px 处（与封面外沿齐），
+   外层按钮尺寸随宿主触控最小尺寸变化时芯片不跟着长成白块。hover / 行内聚焦才显形；
+   触屏端常驻可见。 */
 .novel-card-x {
   position: absolute;
-  top: var(--novel-sp-2);
-  right: var(--novel-sp-2);
+  top: 0;
+  right: 0;
   z-index: 1;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--novel-dur-fast) var(--novel-ease);
+}
+.novel-card-x-chip {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
   width: 24px;
   height: 24px;
-  padding: 0;
-  line-height: 1;
-  border-radius: var(--novel-r-xs);
-  opacity: 0;
-  border: none;
-  background: color-mix(in srgb, var(--novel-bg) 60%, transparent);
-  color: var(--novel-text);
+  border-radius: 50%;
+  border: 1px solid var(--novel-border-faint);
+  background: var(--novel-layer-2);
+  color: var(--novel-text-2);
+  box-shadow: var(--novel-shadow-1);
   transition:
-    opacity var(--novel-dur) var(--novel-ease),
-    background var(--novel-dur) var(--novel-ease);
+    background var(--novel-dur-fast) var(--novel-ease),
+    border-color var(--novel-dur-fast) var(--novel-ease),
+    color var(--novel-dur-fast) var(--novel-ease);
+}
+.novel-card-x svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+.novel-card-x:focus-visible {
+  outline: none;
+}
+.novel-card-x:focus-visible .novel-card-x-chip {
+  outline: 2px solid var(--novel-ring);
+  outline-offset: 2px;
 }
 .novel-cell:hover .novel-card-x,
-.novel-card-x:focus {
+.novel-cell:focus-within .novel-card-x,
+.novel-card-x:focus-visible {
   opacity: 1;
 }
-.novel-card-x:hover {
-  background: var(--novel-err);
+.novel-card-x:hover .novel-card-x-chip {
+  background: var(--novel-err-solid);
+  border-color: var(--novel-err-solid);
   color: var(--novel-on-solid);
 }
-.novel-local-tag {
-  flex: none;
-  font-size: var(--novel-fs-xs);
-  color: var(--novel-text-2);
-  background: color-mix(in srgb, var(--novel-bg) 60%, transparent);
-  border-radius: var(--novel-r-xs);
-  padding: var(--novel-sp-0) var(--novel-sp-2);
-}
-/* ── 封面角标与多选态 ───────────────────────────────────────────────
-   封面的角落各司其职：**顶左**归「此刻在干什么」（「正在听」徽标，见 styles/tts.ts；多选态让位给
-   勾选标记），**底左**归「这本是谁」（在线 = 来源 chip，本地 = 「本地」，由 shelfSourceTag 的判据
-   互斥、同住一个槽位），顶右归删除 ✕（hover 才显形），底右留空。
-   两条都是出流的绝对层：徽标一旦落进书名行或底行的文档流，就按自己的宽度挤走那一行的文字——
-   书名与源名都是要被读的东西，状态字不该拿它们换。
-   色点按 sourceId 派生四档——复用无封面降级那四档 token（hex 仍不出本层），
-   于是「同源同色、异源异色」在整架书上一眼可辨。源名超长省略（全名走 title 提示）。 */
-.novel-cover-box {
-  position: relative;
-  display: block;
-  margin-bottom: var(--novel-sp-3);
-}
-.novel-cover-box > .novel-cover,
-.novel-cover-box > .novel-cover-fallback {
-  margin-bottom: 0;
-}
-/* 底左那一层：不占封面高度，也不占下面任何一行文字的宽度。 */
+/* 封面角标与多选态：顶左 = 正在听（多选让位给勾选）；底左 = 出处/本地；
+   顶右 = 删除；色点按 sourceId 派生四档（同源同色、异源异色）。 */
 .novel-cover-foot {
   position: absolute;
   left: var(--novel-sp-2);
@@ -421,27 +592,29 @@
   align-items: center;
   gap: var(--novel-sp-2);
 }
-.novel-src-tag {
+.novel-src-tag,
+.novel-local-tag {
   flex: 0 1 auto;
   min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--novel-sp-2);
+  display: block;
   max-width: 100%;
   font-size: var(--novel-fs-xs);
-  color: var(--novel-text);
-  background: color-mix(in srgb, var(--novel-bg) 68%, transparent);
+  line-height: 1.2;
+  color: var(--novel-cover-chip-ink);
+  background: var(--novel-cover-chip-bg);
   border-radius: var(--novel-r-xs);
-  padding: var(--novel-sp-0) var(--novel-sp-2);
+  padding: 3px 5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .novel-src-dot {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 5px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  flex: none;
 }
 .novel-src-t1 .novel-src-dot {
   background: var(--novel-cover-1);
@@ -455,38 +628,117 @@
 .novel-src-t4 .novel-src-dot {
   background: var(--novel-cover-4);
 }
-/* 源已被删（服务端 join 不到）：灰字 + 灰点，不冒充一个还活着的来源 */
 .novel-src-tag.gone {
-  color: var(--novel-text-3);
+  color: var(--novel-cover-chip-muted);
 }
 .novel-src-tag.gone .novel-src-dot {
-  background: var(--novel-text-3);
-  opacity: 0.55;
+  background: currentColor;
 }
-/* 多选态：勾选标记占顶左（「正在听」徽标让位，见 tts.ts；「本地」已挪到底左，不再共享这一角），
-   选中卡片描边走强调色 */
+.novel-card-now {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: var(--novel-r-xs);
+  background: var(--novel-cover-badge-bg);
+  color: var(--novel-cover-badge-ink);
+  font-size: var(--novel-fs-xs);
+  line-height: 1;
+  white-space: nowrap;
+}
+.novel-card-now svg {
+  width: 10px;
+  height: 10px;
+  flex: none;
+}
 .novel-check {
   position: absolute;
-  top: var(--novel-sp-2);
-  left: var(--novel-sp-2);
-  z-index: 1;
+  top: 6px;
+  left: 6px;
+  z-index: 2;
   width: 18px;
   height: 18px;
-  border-radius: var(--novel-r-xs);
+  border-radius: 5px;
   display: grid;
   place-items: center;
   line-height: 1;
   font-size: var(--novel-fs-xs);
-  background: color-mix(in srgb, var(--novel-bg) 62%, transparent);
-  border: 1px solid var(--novel-border-strong);
-  color: var(--novel-on-solid);
+  background: var(--novel-layer-2);
+  border: 1.5px solid var(--novel-text-3);
+  color: var(--novel-text);
 }
 .novel-cell.on .novel-check {
-  background: var(--novel-info-fill);
-  border-color: var(--novel-info-fill);
-  color: var(--novel-on-solid);
+  background: var(--novel-control-on);
+  border-color: var(--novel-control-on);
+  color: var(--novel-fg);
 }
 .novel-cell.on .novel-card {
-  border-color: var(--novel-business);
+  border-color: var(--novel-highlight);
   background: var(--novel-business-soft);
+}
+/* 窄面板：页面边距与网格间距都收一档；360 宽仍能排两列。 */
+@container novel-panel (max-width: 820px) {
+  [data-novel-view="shelf"] .novel-wrap {
+    padding: 0 var(--novel-sp-5);
+  }
+  .novel-shelf-head {
+    padding: var(--novel-sp-5) 0 var(--novel-sp-3);
+  }
+  .novel-grid {
+    gap: var(--novel-sp-4);
+  }
+}
+@container novel-panel (max-width: 520px) {
+  .novel-shelf-search {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: var(--novel-sp-1) var(--novel-sp-3);
+  }
+  .novel-shelf-search form {
+    flex: 1 1 100%;
+  }
+  .novel-shelf-search-note {
+    order: 1;
+    white-space: normal;
+  }
+  .novel-shelf-filter {
+    gap: var(--novel-sp-2) var(--novel-sp-3);
+  }
+  .novel-shelf-filter .novel-sep {
+    display: none;
+  }
+  .novel-shelf-filter .novel-seg button {
+    padding-inline: var(--novel-sp-3);
+  }
+  .novel-check-toggle {
+    margin-left: auto;
+  }
+  .novel-shelf-sort {
+    flex: 1 1 100%;
+    white-space: normal;
+  }
+}
+/* 触控端控件统一到 44px：宿主 / 移动壳常以最小 44px 约束按钮和输入，
+   这里把同排的搜索框、按钮、分段筛选一起抬齐，避免一行 34 一行 44 的错位。 */
+@media (pointer: coarse) {
+  [data-novel-view="shelf"] .novel-shelf-search .novel-searchbox,
+  [data-novel-view="shelf"] .novel-shelf-search form .novel-btn {
+    height: 44px;
+    min-height: 44px;
+  }
+  [data-novel-view="shelf"] .novel-seg button {
+    height: 44px;
+    min-height: 44px;
+  }
+  [data-novel-view="shelf"] .novel-check-toggle {
+    min-height: 44px;
+  }
+  [data-novel-view="shelf"] .novel-card-x {
+    width: 44px;
+    height: 44px;
+  }
 }

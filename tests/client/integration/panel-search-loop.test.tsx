@@ -203,6 +203,16 @@ describe('面板级搜索链路（真实 api + job 通道 + 归并派生）', ()
     expect(must(bookRows[1], '多源书行').textContent).toContain('斗罗大陆')
     expect(must(bookRows[1], '多源书行').textContent).toContain('2 家源')
 
+    // 按书展开后，同名结果的两个动作都能靠书源名区分，不必先切到按源视图。
+    const toggle = screen.getByRole('button', { name: /斗罗大陆/, expanded: false })
+    fireEvent.click(toggle)
+    for (const description of ['站点甲', '站点乙']) {
+      expect(screen.getByRole('button', { name: '阅读 斗罗大陆', description })).toBeTruthy()
+      expect(screen.getByRole('button', { name: /加书架/, description })).toBeTruthy()
+    }
+    fireEvent.click(toggle)
+    expect(screen.queryByRole('button', { name: '阅读 斗罗大陆', description: '站点乙' })).toBeNull()
+
     // 相关性折叠：疑似无关不出默认视野，但在按源档里可展开（不是删除）。
     expect(screen.getByText('按源看（3 家 · 折叠）')).toBeTruthy()
     expect(screen.getByText(/另有 1 条疑似无关/)).toBeTruthy()

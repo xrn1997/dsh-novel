@@ -1,4 +1,4 @@
-import { CloseIcon, SearchIcon } from './moyu-icons.js'
+import { Icon } from '../../ui/icons.js'
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useCopy } from '../../copy/index.js'
@@ -279,7 +279,7 @@ export function MoyuTrajectory(props: MoyuTrajectoryProps): ReactNode {
           </div>
           <div className="novel-moyu-traj-search">
             <span className="novel-moyu-traj-search-icon" aria-hidden="true">
-              <SearchIcon />
+              <Icon name="search" />
             </span>
             <input
               type="search"
@@ -611,7 +611,7 @@ export function MoyuTrajectory(props: MoyuTrajectoryProps): ReactNode {
                 aria-label={t('reader.moyu.trajectory.detailClose')}
                 onClick={() => onSelectKey(null)}
               >
-                <CloseIcon />
+                <Icon name="close" />
               </button>
             </div>
             <div className="novel-moyu-traj-detail-tabs" role="tablist">

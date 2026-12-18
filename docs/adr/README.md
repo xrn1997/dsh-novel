@@ -171,7 +171,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0141`](./0141-extraction-token-boundary-and-chapter-stats.md) | 生效中 | 角色抽取与说话人归因为什么改判在词元边界与章内统计上：黑名单为什么修不了吞字与截断、模型为什么被确定性挡在门外（提及性别判据已由 `0168` 接走） |
 | [`0142`](./0142-flat-workbench-surface-hierarchy.md) | 生效中 | 书城、设置与书源管理为什么统一采用两层平铺工作台：结构分隔归发丝线、仅交互叶节点轻抬一层与交互高亮走宿主 business 色 |
 | [`0143`](./0143-engine-oop-core-and-symmetric-encrypt.md) | 生效中 | 书源引擎为什么拆分面向对象内核分层、为什么放开对称加密侧与高命中兼容补齐（取代 `0025` 对称加密拒绝决定） |
-| [`0144`](./0144-agent-tool-exposure.md) | 生效中 | agent 工具为什么分三档暴露：`on-demand` 为什么由内嵌 skill 触发、为什么不能只靠砍描述省上下文（决定2 的「逐 step 判据」已由 `0163` 收窄为按宿主代际投递） |
+| [`0144`](./0144-agent-tool-exposure.md) | 生效中 | agent 工具为什么分三档暴露：`on-demand` 为什么由内嵌 skill 触发、为什么不能只靠砍描述省上下文（决定2 的「逐 step 判据」已由 `0163` 收窄为按宿主代际投递）（0189 调整缺省档） |
 | [`0145`](./0145-rule-frontend-cst-ir.md) | 生效中 | 规则前端为什么分三层（无损 CST → 镜像 IR → Plan）、新旧前端为什么按四档切流（决定 4 的「缺省」读法已由 `0147` 收窄为未设环境变量时；边界「不接前端档位的环境变量」同被 `0147` 收窄；决定 4 的四档与回退通道已由 `0159` 收窄为删旧后的 `git revert`，决定 6 的内部缓存键已由 `0159` 取代） |
 | [`0146`](./0146-source-status-machine.md) | 生效中 | 源状态机为什么分五态：网络类失败进待复核、规则类才判坏，复核为什么退避两轮 |
 | [`0147`](./0147-rule-frontend-env-switch.md) | 被 0159 取代 | 前端档位为什么由 `DSH_RULE_FRONTEND` 在 `compile` 首用处解析、非法值为什么炸（已被 0159 取代） |
@@ -190,7 +190,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0160`](./0160-get-query-charset.md) | 生效中 | GET query 为什么按声明 charset 重编码、又为什么只动 query |
 | [`0161`](./0161-json-string-body-content-type.md) | 生效中 | 字符串 JSON 体为什么与对象体共用同一条 Content-Type 判据 |
 | [`0162`](./0162-url-option-js-hook.md) | 生效中 | UrlOption `js` 钩子为什么只住源请求缝、完成值为什么只认字符串标量 |
-| [`0163`](./0163-tool-delivery-by-host-generation.md) | 生效中 | 工具面为什么按宿主代际分叉投递：旧宿主逐 step 判据、新宿主逐 agent 可见集，注册表构造口为什么必须动态 import |
+| [`0163`](./0163-tool-delivery-by-host-generation.md) | 生效中 | 工具面为什么按宿主代际分叉投递：旧宿主逐 step 判据、新宿主逐 agent 可见集，注册表构造口为什么必须动态 import（0189 按授权过滤注册） |
 | [`0164`](./0164-connection-admission-by-inject.md) | 生效中 | 准入面句柄为什么经注入子作用域取：裸读在新宿主上调解 `admit` 会抛，裸读为什么仍留作旧宿主后备 |
 | [`0165`](./0165-popup-rows-and-selection-owned-locally.md) | 生效中 | 摸鱼输入卡的宿主命令弹窗为什么自己管显示行与选中落点：宿主 search 为什么恒留空、baseIndex 为什么是唯一下标 |
 | [`0166`](./0166-director-gender-correction.md) | 生效中 | 章节导演为什么可写性别修正：回执为什么扩为五类、用户性别锁为什么按实体键优先、取消为什么必须在写盘前生效 |
@@ -200,7 +200,7 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0170`](./0170-egress-gateway-and-header-scope.md) | 生效中 | 书源出站为什么按调用方分策略：source 逐跳判目的地并钉 IP、trusted 只给用户配置的端点 |
 | [`0171`](./0171-source-capability-table.md) | 生效中 | 书源能力表为什么是最小必要默认 + 独立授权写口，WebView 授予为什么走 CDP 请求阶段与 WS 路由 |
 | [`0172`](./0172-cookie-transport-vs-script-face.md) | 生效中 | Cookie 为什么分传输面与脚本面：HttpOnly 只给传输、脚本按同站收窄 |
-| [`0173`](./0173-tool-output-fence-and-write-confirmation.md) | 生效中 | 工具返回为什么加文本围栏与写动作确认门，`/novel-api` 的写授权为什么本轮不动 |
+| [`0173`](./0173-tool-output-fence-and-write-confirmation.md) | 生效中 | 工具返回为什么加文本围栏与写动作确认门，`/novel-api` 的写授权为什么本轮不动（0189 取代写动作确认部分） |
 | [`0174`](./0174-source-operation-worker-reuse.md) | 生效中 | 书源 JS 为什么按「源操作」复用一枚 worker，而不是每次 eval 起一次性 worker |
 | [`0175`](./0175-wire-split-values-routes.md) | 生效中 | wire 契约为什么拆成值形状与路由 / body 两段，纯度门为什么收窄为「wire 家族零外部运行时依赖」 |
 | [`0176`](./0176-moyu-stage-shell-and-hooks.md) | 生效中 | 摸鱼舞台为什么继续拆成「壳 + 行为 hook 组」，文件规模白名单为什么能清零 |
@@ -216,3 +216,4 @@ ADR 记的是**决策当时**的位置：篇目里的路径与符号可能已搬
 | [`0186`](./0186-credential-single-owner.md) | 生效中 | 登录态为什么只有一个持久之家、写入确认与迁移/删除排序（收窄 0185 决定 3/4） |
 | [`0187`](./0187-edit-exclusive-credential-rollback.md) | 生效中 | 注册表编辑为什么串行、凭据写失败为什么可回滚（改写 0181 的写失败边界） |
 | [`0188`](./0188-moyu-listen-follow-paragraph.md) | 生效中 | 摸鱼台听书为什么也跟段：段级推进为什么居中带视口、可见带为什么扣掉吸底输入座、已看见的段为什么不重排、读者滚走为什么即让位（承接 0115 的摸鱼 actuation 与 0128 的让位状态机） |
+| [`0189`](./0189-live-agent-permissions.md) | 生效中 | 小说工具默认关闭，按动作读取权限并在执行时核验一次性审批 |

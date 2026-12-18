@@ -498,7 +498,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
 
   // ══ 4. 导出与资源生命周期 ═════════════════════════════════════════════════
 
-  it('EPUB3：⤓ 下载的字节与 golden 全文一致；删书后封面与插图资源 404', async () => {
+  it('EPUB3：确认下载的字节与 golden 全文一致；删书后封面与插图资源 404', async () => {
     await withHost(async (s, host) => {
       await uploadFixture(s, 'epub3-rich', '图文样本.epub')
       await s.page.waitForSelector('[data-chapter] [data-novel-node]', { timeout: 20_000 })
@@ -511,7 +511,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
         await s.page.textContent('[role="dialog"][aria-label="导出范围"]'),
         '图文书的导出只有文字，这句话必须在下手之前说',
       ).toContain('TXT 文字导出，不包含图片')
-      await s.page.click('[role="dialog"][aria-label="导出范围"] button:has-text("⤓ 下载")')
+      await s.page.click('[role="dialog"][aria-label="导出范围"] button:has-text("确认下载")')
       const file = await download
       const stream = await file.createReadStream()
       const chunks: Buffer[] = []

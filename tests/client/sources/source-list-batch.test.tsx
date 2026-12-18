@@ -5,7 +5,8 @@ import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testin
 import type { ReactNode } from 'react'
 import { CopyProvider, enTranslate } from '../../../packages/client/src/copy/index.js'
 import { useJobPolling } from '../../../packages/client/src/app/jobs.js'
-import { MENU_ITEM_COUNT, SourceList } from '../../../packages/client/src/sources/views/SettingsSourceList.js'
+import { SourceList } from '../../../packages/client/src/sources/views/SettingsSourceList.js'
+import { MENU_ITEM_COUNT } from '../../../packages/client/src/sources/views/SourceRowMenu.js'
 import { makeDeps } from '../fake-deps.js'
 import type { FakeSettingsDeps } from '../fake-deps.js'
 import { resetSourceListUi } from '../../../packages/client/src/sources/source-list.js'
@@ -360,6 +361,19 @@ describe('删除：统一模态二次确认（没有手输口令，也没有危�
     expect(document.activeElement?.textContent).toBe('取消')
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(document.activeElement).toBe(screen.getByLabelText('更多动作 源一'))
+  })
+
+  it('行菜单的方向键移动焦点，Esc 收起并归还到本行', () => {
+    render(view(makeDeps()))
+    const opener = screen.getByRole('button', { name: '更多动作 源一', expanded: false })
+    fireEvent.click(opener)
+    const items = screen.getAllByRole('menuitem')
+    expect(document.activeElement).toBe(items[0])
+    fireEvent.keyDown(must(items[0], '首项'), { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(items.at(-1))
+    fireEvent.keyDown(must(items.at(-1), '末项'), { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(opener)
   })
 
   it('「⋯」菜单：点页面任意处收起（浮层不留悬空）', () => {

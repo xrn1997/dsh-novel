@@ -1,3 +1,4 @@
+import { Icon } from '../../ui/icons.js'
 import type { ReactNode } from 'react'
 import { useEffect, useState } from 'react'
 import { partitionByRelevance } from '@dsh-novel/shared/relevance.js'
@@ -34,12 +35,14 @@ import { firstLineOf } from '@dsh-novel/shared/message.js'
  */
 export function CityBookSheet({
   book,
+  hideCover = false,
   sourceId,
   sourceName,
   deps,
   onClose,
 }: {
   book: ExploreBook
+  hideCover?: boolean
   sourceId: string
   sourceName: string
   deps: JobViewDeps
@@ -81,11 +84,14 @@ export function CityBookSheet({
     <Dialog title={book.name} label={t('city.details', { title: book.name })} variant="drawer" onClose={onClose}>
       <div className="novel-city-bookhead">
         <div className="novel-city-bookhead-top">
-          {book.coverUrl !== null && !coverFailed ? (
+          {hideCover ? null : book.coverUrl !== null && !coverFailed ? (
             <img className="novel-city-sheet-cover" src={book.coverUrl} alt="" onError={() => setCoverFailed(true)} />
           ) : (
-            <span className={`novel-city-sheet-cover ${coverTintClass(book.name)}`} aria-hidden="true">
-              {coverFallbackChar(book.name)}
+            <span
+              className={`novel-city-sheet-cover novel-cover-fallback ${coverTintClass(book.name)}`}
+              aria-hidden="true"
+            >
+              <span className="novel-cover-char">{coverFallbackChar(book.name)}</span>
             </span>
           )}
           <div className="novel-city-bookhead-info">
@@ -112,10 +118,7 @@ export function CityBookSheet({
         <SheetRow row={ownRow(book, sourceId, sourceName)} deps={deps} showLast={false} />
       </div>
       <button className="novel-btn novel-city-cross-btn" onClick={start}>
-        <svg className="novel-city-searchicon" aria-hidden="true" viewBox="0 0 16 16">
-          <circle cx="7" cy="7" r="4.5" />
-          <path d="M10.5 10.5 14 14" />
-        </svg>
+        <Icon name="search" className="novel-city-searchicon" />
         <span>{asked && ownRound?.running === true ? t('city.findElsewhere.running') : t('city.findElsewhere')}</span>
       </button>
       {asked ? (

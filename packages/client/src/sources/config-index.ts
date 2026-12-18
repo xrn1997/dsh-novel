@@ -1,3 +1,4 @@
+import { skipKey } from '../app/util.js'
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { GROUPS, type ConfigGroup, type NavSectionKey } from './config-groups.js'
 import type { FieldState } from './config-draft.js'
@@ -94,7 +95,6 @@ const DEFAULT_SECTION: ConfigSection = GROUPS[0].titleKey
 export interface ConfigIndexOptions {
   t: Translate
   fields: Record<FieldName, FieldState>
-  onSave: () => void
   /** 静态渲染 / 几何门的导航种子：生产不传，落在第一个分区。 */
   initialSection?: ConfigSection
 }
@@ -109,7 +109,7 @@ export interface ConfigIndexOptions {
  * ⌘S 一律拦浏览器默认、是否真写由草稿机判；配置页不是阅读浮层，不接宿主键盘层。
  */
 export function useConfigIndex(options: ConfigIndexOptions): ConfigIndexBinding {
-  const { t, fields, onSave } = options
+  const { t, fields } = options
   const [store] = useState(() =>
     createStore<IndexState>({
       query: '',
@@ -172,6 +172,7 @@ export function useConfigIndex(options: ConfigIndexOptions): ConfigIndexBinding 
   }
 
   const onFilterKey = (event: ReactKeyboardEvent<HTMLInputElement>): void => {
+    if (skipKey(event.nativeEvent)) return
     if (event.key === 'Enter') {
       const first = FIELD_NAMES.find(visibleOf)
       if (first === undefined) return
@@ -195,32 +196,6 @@ export function useConfigIndex(options: ConfigIndexOptions): ConfigIndexBinding 
     target.focus({ preventScroll: true })
     store.set({ pendingJump: null })
   }, [state.pendingJump, store])
-
-  // 快捷键：⌘/Ctrl+K 聚焦筛选、⌘/Ctrl+S 保存。
-  //  · K 是宿主也会用的全局命令（命令面板一类）：焦点不在本卡时一律不接管。
-  //  · S 先 preventDefault 再判条件：只在真保存时拦，浏览器「另存网页」就会在只读 / 非法 /
-  //    无改动这三档里弹出来——那也是用户没要的意外。条件判在草稿机里（它知道此时此刻的脏值）。
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent): void => {
-      const meta = event.metaKey || event.ctrlKey
-      const active = document.activeElement
-      const inCard = cardRef.current !== null && active instanceof HTMLElement && cardRef.current.contains(active)
-      if (meta && event.key.toLowerCase() === 'k') {
-        if (!inCard) return
-        event.preventDefault()
-        filterRef.current?.focus()
-        return
-      }
-      if (meta && event.key.toLowerCase() === 's') {
-        event.preventDefault()
-        onSave()
-      }
-    }
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [store, onSave])
 
   return {
     cardRef,
