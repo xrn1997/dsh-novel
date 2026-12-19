@@ -151,8 +151,7 @@
   --novel-fs-xl: 19px;
   /* 页面主标题档（书架 / 书城 / 设置 / 作品标题）；窄屏回落到 fs-xl。 */
   --novel-fs-2xl: 22px;
-  /* 圆角标度逐档贴宿主 radius 标度（xs 4 / sm 8 / md 12 / lg 16 / xl 20 / panel 28），
-     名字同序对齐——宿主换档时只动这里的 fallback。 */
+  /* 各视图共用宿主标度。直接复制像素值会在宿主调整主题后失去同步，字面值仅供缺少变量时回退。 */
   --novel-r-xs: var(--dsw-radius-xs, 4px);
   --novel-r-sm: var(--dsw-radius-sm, 8px);
   --novel-r-md: var(--dsw-radius-md, 12px);
@@ -222,7 +221,7 @@
   --novel-picker-live: #855532;
   --novel-seg-count: 2;
   --novel-seg-index: 0;
-  /* 听书浮窗展开态尺寸（ADR-0080）：由 miniBarLayout 行内写入解析后的呈现尺寸，样式层只读变量。 */
+  /* 听书浮窗展开态尺寸：由 miniBarLayout 行内写入解析后的呈现尺寸，样式层只读变量。 */
   --novel-tts-panel-w: 320px;
   --novel-tts-panel-h: 200px;
   /* 收起态胶囊尺寸：同样由 miniBarLayout 从 CAPSULE_SIZE 行内写入（两形态尺寸来源对称）；

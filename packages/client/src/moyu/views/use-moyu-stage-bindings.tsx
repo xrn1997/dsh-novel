@@ -79,6 +79,8 @@ export interface MoyuStageProps {
   follow: MoyuFollowPort
 }
 
+/** 揭示进度、菜单层级和滚动位置会影响多个视图。若各子组件分别持有这些状态，
+ *  Esc 和滚动处理就得重新拼出现场。这里汇集行为 hook 的读数和动作，再由舞台分给各视图。 */
 export function useMoyuStageBindings(props: MoyuStageProps) {
   const {
     session,
@@ -111,7 +113,7 @@ export function useMoyuStageBindings(props: MoyuStageProps) {
   const turnProjections = useMoyuTurnProjections(state.chapters, toc, bookKey)
   const currentProjection = turnProjections[currentChapter] ?? EMPTY_PROJECTION
   const totalChars = currentProjection.total
-  /** 正文只留当前章（`ADR-0113`）：不累积历史轮次——从第 6 章跳去第 5 章时，旧模型会把两轮串成
+  /** 正文只留当前章：不累积历史轮次——从第 6 章跳去第 5 章时，旧模型会把两轮串成
    *  「先 6 后 5」的一问一答，与阅读页的心智相反。章还没内容、也没有错误时不入流（避免空轮）。 */
   const turns = useMemo<number[]>(
     () => (toc === null || (currentContent === null && currentLoadError === null) ? [] : [currentChapter]),
@@ -201,7 +203,7 @@ export function useMoyuStageBindings(props: MoyuStageProps) {
   } = overlay
   /** 假时钟（③a）：屏幕上的时刻全从这里出，不读系统真钟——理由见 `clock.ts`。 */
   const clockRef = useRef(new MoyuClock())
-  /** 揭示台账（`ADR-0113`）：按书 × 章记「揭示过没有、上次多少秒」，活在组件之外，
+  /** 揭示台账：按书 × 章记「揭示过没有、上次多少秒」，活在组件之外，
    *  这样 Alt+M 进出或回看已读章都不会把整章重流一遍。 */
   const revealMemory = useMemo(() => moyuRevealMemoryOf(bookKey), [bookKey])
   const { revealed, streaming, elapsed, completeReveal } = useMoyuStreaming({

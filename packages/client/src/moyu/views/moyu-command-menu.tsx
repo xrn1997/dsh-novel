@@ -98,7 +98,7 @@ export function MoyuCommandMenu(props: MoyuCommandMenuProps): ReactNode {
   const menu = useOptionalSnapshot(controller?.menu, CLOSED_MENU)
   const headers = useOptionalSnapshot(controller?.headers, NO_HEADERS)
   const popupState = useOptionalSnapshot(popup?.state, CLOSED_POPUP)
-  // 显示行、行序与高亮归本地（`ADR-0165`）：宿主搜索恒空，两边只交换 baseIndex。
+  // 显示行、行序与高亮归本地：宿主搜索恒空，两边只交换 baseIndex。
   const popupNav = popupNavOf(popup)
   const popupNavState = useStore(popupNav.state)
   const popupRowsShown = popupRows(popupState.options, popupNavState.search)

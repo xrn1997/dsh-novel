@@ -37,7 +37,8 @@ export interface MoyuComposerDockProps {
   setListenPanelOpen: (open: boolean) => void
 }
 
-/** 输入卡外下方的状态坞：四格读者真读数（章节进度 / 剩余 / 全书 / 听书）。 */
+/** 状态坞只展示章节进度、剩余、全书和听书。揭示速度由动画设定，不能推算阅读速度或模型用量。
+ *  听书单独占一格，避免同一按钮既打开统计又控制播放。 */
 export function MoyuComposerDock(props: MoyuComposerDockProps) {
   const {
     t,

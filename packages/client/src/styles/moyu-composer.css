@@ -923,7 +923,7 @@ button.novel-moyu-att-thumb {
   background: var(--novel-ok);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--novel-ok) 20%, transparent);
 }
-/* 连败暂停：坞面听书格留一枚错误点（原因文案在弹层头行，ADR-0129 收窄 ADR-0125 决定 4）。 */
+/* 连败暂停：坞面听书格留一枚错误点（原因文案在弹层头行，异常态留字、不静默）。 */
 .novel-moyu-listen-dot.is-halted {
   background: var(--novel-err);
 }

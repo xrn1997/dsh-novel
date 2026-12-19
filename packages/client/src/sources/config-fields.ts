@@ -248,10 +248,9 @@ export const FIELD_NAMES = Object.keys(FIELDS) as FieldName[]
 type Parsed = { ok: true; op: SettingsPathOp } | { ok: false }
 
 /**
- * 文本框 → 写入操作。**只判类型错**（整数位必须是非负安全整数；小数位必须是非负有限小数；
- * 文本位首尾空白归一，内部空白拒绝），值域由宿主在 `mutate` 时按 schema 裁决——本页不抄
- * schema 的上下界与代理正则，拒绝时原样显示宿主的理由。文本位清空 = `unset`（回出厂值），
- * 而不是写一个空串盖掉用户层；数字位与其他数值位一致，空框按类型错止住保存。
+ * 将字段文本转为写入操作。整数须为非负安全整数，小数须为非负有限数，数字框留空时阻止保存。
+ * 文本清空时用 `unset` 恢复继承，避免空串覆盖上层配置。数值范围和代理地址格式由宿主 schema 校验。
+ * 共享表单的 `mutate` 只返回是否接受写入，`useConfigDraft` 按版本区分冲突与同版本拒绝（ADR-0192）。
  */
 export function parseField(spec: FieldSpec, text: string): Parsed {
   const trimmed = text.trim()
@@ -266,7 +265,7 @@ export function parseField(spec: FieldSpec, text: string): Parsed {
   }
   if (spec.kind === 'text' || spec.kind === 'provider' || spec.kind === 'model') {
     if (trimmed === '') return { ok: true, op: { op: 'unset', path: [spec.name] } }
-    // 代理位只挡「连形状都不像」的输入（含空白）；完整形状归 schema，宿主拒绝时如实显示。
+    // 地址和标识只去掉首尾空白，内部含空白则拒绝，避免拼成另一个值。
     if (/\s/.test(trimmed)) return { ok: false }
     return { ok: true, op: { op: 'set', path: [spec.name], value: trimmed } }
   }

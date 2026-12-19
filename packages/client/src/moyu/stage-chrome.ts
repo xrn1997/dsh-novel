@@ -61,7 +61,8 @@ export interface MoyuEscState {
   filter: string
 }
 
-/** 舞台的「层源」：Esc 用到的原始开关都在这张表里，派生的 detailOpen / previewOpen 不在调用点手算。 */
+/** Esc 只读原始开关。若菜单、详情和预览的可见性在按键处再算一遍，切换标签后
+ *  隐藏的面板也可能先吃掉 Esc。输入框自己维护弹层，按键时再一并判断。 */
 export interface MoyuLayerSource {
   menu: MoyuMenuKey
   ctxOpen: boolean

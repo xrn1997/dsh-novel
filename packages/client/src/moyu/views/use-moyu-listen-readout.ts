@@ -163,7 +163,7 @@ export function useMoyuListenReadout(input: {
       ? t('reader.moyu.tail.pause')
       : t('reader.moyu.tail.resume')
   /* 连败暂停不随弹层一起收起：坞面留一枚错误点，并把停因带进读屏标签（原因文案仍在弹层头行）。
-     这是对 `ADR-0125` 决定 4「异常态留字、不静默」的收窄落点，见 `ADR-0129` 决定 3。 */
+     这是「异常态留字、不静默」的收窄落点。 */
   const listenHalted = listen.showing ? listenFace.failedHint : null
   const listenAria =
     listenHalted === null

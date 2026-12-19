@@ -8,7 +8,7 @@ import { useCopy } from '../copy/index.js'
  * 五处浮层各抄一遍会分化出两种行为。
  *
  * 口径三条，都不许回到调用方：① **入场焦点**缺省落面板内第一颗未禁用钮；表单类模态（编辑抽屉）
- * 在起手元素上标 `data-dialog-initial` 声明那一位，焦点规则仍只住这里（`ADR-0037`）。② **焦点
+ * 在起手元素上标 `data-dialog-initial` 声明那一位，焦点规则仍只住这里（ADR-0037）。② **焦点
  * effect 挂载作用域**（空依赖 + onClose 走 ref）：模态在场期间父层重渲染会把焦点劫回第一颗。
  * ③ **无障碍名默认取可见标题**（`aria-labelledby`），只有名字要与标题不同才用 `label`。
  *
@@ -35,7 +35,7 @@ export interface DialogProps {
 /** 入场焦点的显式初始位：标了 `data-dialog-initial` 的元素**优先**拿焦点——表单类模态必须落第一个输入框，
  *  否则用户填完第一格按回车就把整张表单丢了。 */
 const INITIAL_FOCUS = '[data-dialog-initial]'
-/** 没有显式初始位时的回退：面板内第一颗未禁用钮（口径见 `ADR-0037`） */
+/** 没有显式初始位时的回退：面板内第一颗未禁用钮 */
 const FIRST_BUTTON = 'button:not([disabled])'
 /** Tab 圈认全部可聚焦件：只认 `<button>` 会把拖放区（`role=button` 的 div）与粘贴框排除在键盘外。 */
 const FOCUSABLE =
@@ -50,7 +50,7 @@ function isTabbable(el: HTMLElement): boolean {
   return style.display !== 'none' && style.visibility !== 'hidden'
 }
 
-/** 键盘层序（`ADR-0037` 的「同场 Esc 的归属」）：同场两层各挂一条 document 监听时，一次 Esc 会把两层
+/** 键盘层序（同场 Esc 归属）：同场两层各挂一条 document 监听时，一次 Esc 会把两层
  *  一起收——顶上那层还没表态，底下就已丢了现场。层序只住这一处，认领顺序 = 打开顺序，最上层先吃。 */
 const layers: { stage: boolean }[] = []
 

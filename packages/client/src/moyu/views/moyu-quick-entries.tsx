@@ -5,7 +5,8 @@ import { MOYU_PROJECT_FILES } from '../project-files.js'
 import { MdSheetIcon, ProjectFileIcon, TsBadgeIcon } from './moyu-icons.js'
 import type { PreviewTarget, QuickEntry } from './types.js'
 
-/** 快速打开的名册：根目录（README + 布景文件）按名排序，章节按文件路径列在后面。 */
+/** 加号打开文件选择，直接打开 README 会跳过这一步。布景文件只加入预览候选，
+ *  如果把它们编进章节目录，就会影响章号和阅读进度。 */
 export function useQuickEntries(input: {
   chapterFiles: Array<{ index: number; fileName: string }>
   toc: ChapterEntry[] | null

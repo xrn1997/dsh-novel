@@ -76,7 +76,7 @@ describe.skipIf(!hasLib)('构建产物（先跑 pnpm build 或 pnpm test:pack）
     )
     expect(js).toContain('sidebar.panellist') // 全局面板入口进了 bundle
     expect(js).toContain('@xrn1997/dsh-novel.status') // 常驻状态层注册仍在（id 带插件前缀）
-    // 运行参数已搬进小说面板「设置」tab（ADR-0137），不再注册 `plugins.bundle.config`；
+    // 运行参数已搬进小说面板「设置」tab，不再注册 `plugins.bundle.config`；
     // 断言编译后的槽位调用形态与面板内设置视图，压缩器会把引号统一成反引号，三种都收。
     expect(js).toMatch(/name:\s*["'`]main["'`]/)
     expect(js).toMatch(/name:\s*["'`]shell\.overlay["'`]/)

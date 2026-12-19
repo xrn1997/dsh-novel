@@ -31,7 +31,7 @@ export function useMoyuOverlayController(defaultDockOpen: boolean | undefined) {
   const [trajQuery, setTrajQuery] = useState('')
   const [trajSelected, setTrajSelected] = useState<string | null>(null)
   const [listenPanelOpen, setListenPanelOpen] = useState(false)
-  /** 听书弹层内的视图：控制卡 / 设置 / 演员表——同一张卡切换，ADR-0037 至多一角。 */
+  /** 听书弹层内的视图：控制卡 / 设置 / 演员表——同一张卡切换，至多一角。 */
   const [listenSettingsView, setListenSettingsView] = useState<'settings' | 'cast'>('settings')
   const [listenDraft, setListenDraft] = useState<MoyuListenDraft>({})
   const [showToBottom, setShowToBottom] = useState(false)

@@ -229,9 +229,8 @@ function useStageModel(props: MoyuStageProps) {
     }
   }, [bindings.activeTab, bindings.currentChapter, bindings.uiRef, jump])
 
-  /** 文件树行的主语是**目录项**：点章节文件＝跳到那一章（同样的 `jump` 通路：过在载闸 → 落进度 →
-   *  对话流滚到该轮）。窄屏文件坞是覆盖抽屉，跳完收起它才看得见正文；宽屏保持展开（`ADR-0110`）。
-   *  只读的「查看文件」通道留在 `+` 添加菜单与对话流读取行的 fileLink。 */
+  /** 文件树就是目录，单击章节直接跳章。单击预览、双击跳章会让同一目录项有两个「打开」动作。
+   *  跳章成功后只收起挡住正文的窄屏抽屉。只读预览仍可从添加菜单和对话里的文件链接打开。 */
   const jumpFromTree = useCallback(
     (index: number): void => {
       if (!jump(index)) return
