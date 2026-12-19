@@ -129,10 +129,8 @@ export function useReaderTtsBridge(sourceId: string, bookKey: string, title: str
               },
               bookKey,
             ),
-          saveProgress: (chapterIndex, offsetRatio) => {
-            void deps
-              .apiSend(paramOps.shelfPut.at(bookKey), bodies.shelfProgress(chapterIndex, offsetRatio))
-              .catch(() => undefined)
+          saveProgress: async (chapterIndex, offsetRatio) => {
+            await deps.apiSend(paramOps.shelfPut.at(bookKey), bodies.shelfProgress(chapterIndex, offsetRatio))
           },
           saveTotalChapters: (total) => {
             // 幂等补数据：缺 totalChapters 才回写；patch 只发这一个字段（保值语义在 Shelf.update）

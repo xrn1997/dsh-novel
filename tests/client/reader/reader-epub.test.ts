@@ -3,6 +3,7 @@ import { ReaderSession } from '../../../packages/client/src/reader/reader-sessio
 import type { ReaderSessionDeps } from '../../../packages/client/src/reader/reader-session.js'
 import type { ChapterContent, ChapterEntry, NavigationItem } from '@dsh-novel/shared/wire.js'
 import { fakePort } from './reader-fakes.js'
+import { shelfEntry } from '../../support/shelf-fixture.js'
 import { tick } from '../../support/async.js'
 import { last, pick } from '../../support/fixture.js'
 
@@ -100,7 +101,7 @@ function makeHarness(opts?: { navigation?: NavigationItem[] }): {
       fetched.push(i)
       return docOf(i)
     },
-    fetchShelf: async () => [],
+    fetchShelf: async () => [shelfEntry({ bookKey: 'local:b1' })],
     saveProgress: (i, r) => {
       saves.push([i, r])
     },

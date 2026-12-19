@@ -10,6 +10,7 @@ import type { ChapterAnchor } from '../../../packages/client/src/reader/progress
 import { DEFAULT_PREFS, setPref } from '../../../packages/client/src/app/store.js'
 import type { ChapterContent, ChapterEntry, NavigationItem, ShelfBook } from '@dsh-novel/shared/wire.js'
 import { fakePort } from './reader-fakes.js'
+import { shelfEntry } from '../../support/shelf-fixture.js'
 import { deferred } from '../../support/async.js'
 import { last, must, pick } from '../../support/fixture.js'
 
@@ -102,7 +103,8 @@ function makeSession(opts?: {
     },
     fetchShelf: async () => {
       if (opts?.shelfError) throw new Error('书架拉不到')
-      return opts?.shelf ?? []
+      // 保存策略用例默认使用在架但尚未阅读的书。试读显式传空架。
+      return opts?.shelf ?? [shelfEntry({ bookKey: 'https://s.com/book/1', totalChapters: 3 })]
     },
     saveProgress: (i, r) => {
       saves.push([i, r])
@@ -779,7 +781,7 @@ describe('ReaderSession 默认防抖窗口', () => {
       {
         fetchNavigation: async () => ({ chapters: toc, items: planarNavigation(toc) }),
         fetchChapter: async (_s, _b, i) => text(i),
-        fetchShelf: async () => [],
+        fetchShelf: async () => [shelfEntry({ bookKey: 'https://s.com/book/1' })],
         saveProgress: (i, r) => {
           saves.push([i, r])
         },
@@ -1147,7 +1149,7 @@ describe('ReaderSession 锚点跳转（待定位目标 = 章号 + 锚点 + 节�
           if (i === 3) throw new Error('第 3 章拉取失败')
           return text(i)
         },
-        fetchShelf: async () => [],
+        fetchShelf: async () => [shelfEntry({ bookKey: 'b' })],
         saveProgress: (i, r) => {
           saves.push([i, r])
         },

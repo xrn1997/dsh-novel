@@ -36,6 +36,10 @@ function makeScene(
 ): Harness {
   const session = {
     onShelf: over.onShelf ?? 'off',
+    joinShelf: async (addSeat: () => Promise<void>) => {
+      await addSeat()
+      return true
+    },
     followLink: vi.fn(() => entry),
     closeSupplement: vi.fn(),
     returnTopIs: vi.fn((candidate: VisibleNode | null) => candidate === entry),

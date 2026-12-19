@@ -40,6 +40,7 @@ const sceneState: ReaderSceneState = {
   surface: null,
   note: null,
   askShelf: false,
+  seatAdded: false,
   joinBusy: false,
   joinError: null,
   mask: false,

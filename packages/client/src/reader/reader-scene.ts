@@ -22,6 +22,7 @@ export type ReaderSceneState = ({ joinBusy: true; joinError: null } | { joinBusy
   surface: ReaderSurface | null
   note: { target: SupplementTarget; entry: VisibleNode | null; seq: number } | null
   askShelf: boolean
+  seatAdded: boolean
   /** 纯判据的两枚投影：每次写入按合并后的 surface/askShelf 重算，与状态同一笔通知 */
   mask: boolean
   escOwner: EscOwner
@@ -46,6 +47,7 @@ export class ReaderScene {
     surface: null,
     note: null,
     askShelf: false,
+    seatAdded: false,
     joinBusy: false,
     joinError: null,
     mask: false,
@@ -137,19 +139,29 @@ export class ReaderScene {
   /** 「加入书架并返回」：写成功后才离开（失败把话留在问它的那一层）。书目字段只带阅读器问得到的
    *  那几样，其余一律缺席——缺的整段不出现，比拿猜出的作者/封面填进架子诚实。失败**只**落 `joinError`。 */
   async joinAndBack(): Promise<void> {
+    if (this.state.joinBusy) return
     this.set({ joinBusy: true, joinError: null })
-    const outcome = await this.deps.addSeat({
-      sourceId: this.deps.sourceId,
-      url: this.deps.bookKey,
-      title: this.deps.title,
-      totalChapters: this.deps.tocLength(),
-    })
-    this.set({ joinBusy: false })
-    if (!outcome.ok) {
-      this.set({ joinError: describeError(outcome.error, this.deps.t) })
+    try {
+      const current = await this.deps.session.joinShelf(async () => {
+        if (this.state.seatAdded) return
+        const outcome = await this.deps.addSeat({
+          sourceId: this.deps.sourceId,
+          url: this.deps.bookKey,
+          title: this.deps.title,
+          totalChapters: this.deps.tocLength(),
+        })
+        if (!outcome.ok) throw outcome.error
+        this.set({ seatAdded: true })
+      })
+      if (!current) {
+        this.set({ joinBusy: false, askShelf: false })
+        return
+      }
+    } catch (error) {
+      this.set({ joinBusy: false, joinError: describeError(error, this.deps.t) })
       return
     }
-    this.set({ askShelf: false })
+    this.set({ joinBusy: false, askShelf: false })
     this.deps.pushOk(this.deps.t('reader.join.ok', { title: this.deps.title }))
     this.deps.navigate({ name: 'shelf' })
   }

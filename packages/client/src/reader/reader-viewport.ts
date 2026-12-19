@@ -1,11 +1,9 @@
 import type { Translate } from '../copy/index.js'
-import { locateChapter, ratioWithin } from './progress.js'
-import type { ChapterAnchor } from './progress.js'
+import { locateChapter, ratioWithin, type ChapterAnchor } from './progress.js'
 import { debounce } from '../app/util.js'
 import { clampTopInset } from './viewport-top.js'
 import { nextLoadTarget, prunableChapters, visibleChapters } from './reader-load.js'
-import { createStore, prefsStore } from '../app/store.js'
-import type { ReadingMode } from '../app/store.js'
+import { createStore, prefsStore, type ReadingMode } from '../app/store.js'
 import type { ChapterContent, ChapterEntry, LinkRole, NavigationItem, ReadingTarget } from '@dsh-novel/shared/wire.js'
 import {
   IMMEDIATE_VIEWPORT_FEED,
@@ -19,8 +17,6 @@ import {
   type ReaderPort,
   type RevealMode,
   type ReaderSessionState,
-} from './reader-session-types.js'
-import {
   initialReaderState,
   KEEP_BEHIND,
   KEEP_AHEAD,
@@ -57,19 +53,17 @@ export class ReaderViewport {
   protected inflight: number | null = null
   /** 被单在途槽挡下的相邻章预取：只留最近一个，不排队列（N±1 各一次就够）。 */
   protected pendingPrefetch: number | null = null
-  /** 阅读位置：**唯一真相**（章 + 章内比例）；落盘时机只由 `commit` 判定——
-   *  否则每条时序路径会各自决定何时落盘。 */
+  /** 本次阅读位置。只有 commit 决定何时保存。 */
   protected position = { chapterIndex: 0, offsetRatio: 0 }
-  protected bookKey = ''
-  protected sourceId = ''
+  /** 试读只保留最后一笔主动阅读位置。恢复和听书跟随不生成待写进度。 */
+  protected trialPosition: { chapterIndex: number; offsetRatio: number } | null = null
   protected failedIndex: number | null = null
   /** 正文链接的返回栈（窗口内状态；每次导航前采点，返回时弹一条）。**绝不落盘**。 */
   protected returnStack: VisibleNode[] = []
   /** 会话代际：`open`（换书/重开）与 `dispose` 各自 +1。异步续作（迟到的正文、双帧回调）
    *  只服务它出发时的那一代——不符即作废，不落位不落盘。 */
   protected generation = 0
-  /** 这本书此刻**在不在书架上**（`'unknown'` = 书架没拉到）。读数来自 `open` 里那次已有的
-   *  书架查询；不在架的书进度 PUT 会被判 `NOT_ON_SHELF`，这一屏读到哪儿就此静默消失。 */
+  /** 开书时查询在架状态，试读入架并补写进度后转为 on。unknown 表示未能取得书架。 */
   protected onShelfNow: 'unknown' | 'on' | 'off' = 'unknown'
   /** 渲染后要结的滚动补偿：DOM 提交前量不到新布局（前插一章的高度、裁掉一段后的落点），
    *  统一在 `afterRender` 按实测值补 scrollTop；跳章会清空（落位归 settleJump）。
@@ -129,13 +123,10 @@ export class ReaderViewport {
     this.deps = deps
     this.port = port
     this.t = t
-    const d = debounce((chapterIndex: number, offsetRatio: number): void => {
-      deps.saveProgress(chapterIndex, offsetRatio)
+    this.save = debounce((chapterIndex: number, offsetRatio: number): void => {
+      // 普通后台写不打断阅读；首次入架由 joinShelf 单独等待回执。
+      void deps.saveProgress(chapterIndex, offsetRatio)?.catch(() => undefined)
     }, saveDebounceMs)
-    this.save = Object.assign((i: number, r: number): void => d(i, r), {
-      cancel: () => d.cancel(),
-      flush: () => d.flush(),
-    })
   }
 
   get state(): ReaderSessionState {
@@ -144,9 +135,6 @@ export class ReaderViewport {
   /** 待定位目标（**不是渲染态**：只给诊断与测试回查落位时序）；视图不读它，看 `state.domRevision`。 */
   get pendingJump(): JumpTarget | null {
     return this.pendingJumpNow
-  }
-  get onShelf(): 'unknown' | 'on' | 'off' {
-    return this.onShelfNow
   }
   /** 当前阅读位置快照（翻页模式切入 / 同步进度用；只读副本，不暴露内部可变对象）。 */
   get currentPosition(): { chapterIndex: number; offsetRatio: number } {
@@ -327,13 +315,9 @@ export class ReaderViewport {
     this.publishChapters(next)
   }
 
-  /** 位置修正的**唯一入口**：cause 决定落盘时机——`restore` 站定不写；`jump` / `cross` 是导航
-   *  事件，立即落；`scroll` 是同章连续量，防抖落。两个分支同走一条防抖队列：
-   *  挂起位里永远只剩最新一次读数，迟到的旧值无处可存。 */
+  /** 恢复不写，试读暂存。在架时滚动防抖，导航和跨章立即刷出同一队列里的最新位置。 */
   protected commit(cause: 'restore' | 'jump' | 'cross' | 'scroll', chapterIndex: number, offsetRatio: number): void {
-    // 幽灵写闸（与 `restore` 的「站定不写」同一条口径）：读数与当前位置完全相同时这一笔没有新信息，
-    // 挂载期的第一次视口读数正是这一形态。只闸 `scroll`：`jump`/`cross` 是导航事件，
-    // 「选中即落盘」不因值恰好相同而放弃。
+    // 忽略挂载时重复的视口读数，显式导航即使位置没变也要保存。
     if (
       cause === 'scroll' &&
       chapterIndex === this.position.chapterIndex &&
@@ -347,6 +331,10 @@ export class ReaderViewport {
     }
     this.pruneToViewport()
     if (cause === 'restore') return
+    if (this.onShelfNow === 'off') {
+      this.trialPosition = this.position
+      return
+    }
     this.save(chapterIndex, offsetRatio)
     if (cause !== 'scroll') this.save.flush()
   }

@@ -16,7 +16,7 @@ export interface ReaderSessionDeps {
   fetchChapter(sourceId: string, bookKey: string, index: number): Promise<ChapterContent>
   fetchShelf(): Promise<ShelfBook[]>
   /** 进度落盘（会话负责防抖/强制策略；此处只管真发一次） */
-  saveProgress(chapterIndex: number, offsetRatio: number): void
+  saveProgress(chapterIndex: number, offsetRatio: number): void | Promise<void>
   /** 总章数回写（幂等补数据）；仅书在架且缺 totalChapters 时会话才调 */
   saveTotalChapters(total: number): void
   /** 布局落定后的回调调度 */

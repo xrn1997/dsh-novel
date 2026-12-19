@@ -16,6 +16,13 @@ export type * from './reader-session-types.js'
 const RESTORE_SLOT = -1
 
 export class ReaderSession extends ReaderViewport {
+  private bookKey = ''
+  private sourceId = ''
+
+  get onShelf(): 'unknown' | 'on' | 'off' {
+    return this.onShelfNow
+  }
+
   constructor(deps: ReaderSessionDeps, port: ReaderPort, saveDebounceMs = 2000, t: Translate = zhTranslate) {
     super(deps, port, saveDebounceMs, t, (...args) => this.load(...args))
   }
@@ -38,6 +45,7 @@ export class ReaderSession extends ReaderViewport {
     this.mountedSet.clear()
     this.anchorsNow = []
     this.position = { chapterIndex: 0, offsetRatio: 0 }
+    this.trialPosition = null
     this.inflight = null
     this.pendingPrefetch = null
     this.failedIndex = null
@@ -241,6 +249,23 @@ export class ReaderSession extends ReaderViewport {
       return
     }
     void this.open(this.sourceId, this.bookKey)
+  }
+
+  /** 入架和进度补写只对本次打开生效。换书或退场时，旧场景不得取新书位置或跳回书架。 */
+  async joinShelf(addSeat: () => Promise<void>): Promise<boolean> {
+    const gen = this.generation
+    await addSeat()
+    while (gen === this.generation) {
+      const at = this.trialPosition
+      if (at === null) {
+        this.onShelfNow = 'on'
+        return true
+      }
+      await this.deps.saveProgress(at.chapterIndex, at.offsetRatio)
+      // 写入期间若又翻页，只补写最新一笔。失败保留原位置供重试。
+      if (this.trialPosition === at) this.trialPosition = null
+    }
+    return false
   }
 
   /** 退出阅读器：先作废在途续作（代际 +1），再把防抖窗口里的进度 flush 落盘（flush 不 cancel，

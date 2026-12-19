@@ -21,6 +21,7 @@ import type {
 import { LOCAL_SOURCE_ID, ROUTES } from '@dsh-novel/shared/wire.js'
 import { must, pick } from '../../support/fixture.js'
 import { makeReaderDeps } from '../fake-deps.js'
+import { shelfEntry } from '../../support/shelf-fixture.js'
 import type { DepsOverrides, FakeReaderDeps } from '../fake-deps.js'
 import { attachMoyuHost, refreshMoyuWorkspaces, resetMoyuHostForTests } from '../../../packages/client/src/moyu/host.js'
 import { makeFakeMoyuHost } from '../moyu/fake-moyu-host.js'
@@ -144,7 +145,7 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
       apiGet: readerRouteGetMock({
         chapters: () => chapters,
         chapter: (i) => ({ kind: 'text', text: `第${i + 1}章正文` }),
-        shelf: () => [],
+        shelf: () => [shelfEntry({ totalChapters: 2 })],
       }),
     })
     setPref({ readingMode: 'page' })
@@ -490,6 +491,53 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
     expect(panelShelf.get().landed.has('k1'), '阅读器入架同样并入面板期落架账').toBe(true)
   })
 
+  it('试读第二章后加入成功、进度写失败：保留提示，重试只存位置，收到成功回执才离开', async () => {
+    let added = false
+    let failed = false
+    const apiSend = vi.fn(async (_op: unknown, body: { title?: string; progress?: { chapterIndex: number } }) => {
+      if (body.title !== undefined) added = true
+      if (body.progress) {
+        if (!added) throw new Error('NOT_ON_SHELF')
+        if (!failed) {
+          failed = true
+          throw new Error('读取位置写入中断')
+        }
+      }
+      return {}
+    })
+    const deps = readerDeps({
+      apiSend,
+      saveDebounceMs: 5,
+      apiGet: readerRouteGetMock({
+        chapters: () => [
+          { name: '第一章', url: 'u1' },
+          { name: '第二章', url: 'u2' },
+        ],
+        chapter: (i) => ({ kind: 'text', text: `正文${i}` }),
+        shelf: () => [],
+      }),
+    })
+    setPref({ readingMode: 'page' })
+    try {
+      render(reader(deps))
+      fireEvent.click(await screen.findByRole('button', { name: '目录' }))
+      fireEvent.click(await within(await screen.findByRole('dialog')).findByRole('button', { name: '第二章' }))
+      await screen.findByText('正文1')
+      fireEvent.click(screen.getByRole('button', { name: '书架' }))
+      fireEvent.click(await screen.findByRole('button', { name: '加入书架并返回' }))
+      expect(await screen.findByText(/读取位置写入中断/)).toBeTruthy()
+      expect(deps.pushOk).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByRole('button', { name: '重试保存并返回' }))
+      await waitFor(() => expect(deps.pushOk).toHaveBeenCalledTimes(1))
+      expect(apiSend.mock.calls.filter(([, body]) => body.title)).toHaveLength(1)
+      expect(
+        apiSend.mock.calls.filter(([, body]) => body.progress).map(([, body]) => body.progress?.chapterIndex),
+      ).toEqual([1, 1])
+    } finally {
+      setPref({ readingMode: 'scroll' })
+    }
+  })
+
   it('已在架的书：点「书架」直接走，不多问一句', async () => {
     // 只换「书架」那一支的读数：navigation/chapter 仍走缺省分流（整段复制缺省假实现会与缺省形脱钩）
     const deps = readerDeps({}, [
@@ -817,7 +865,7 @@ describe('ReaderView 图文接线（目录树 / 正文内链返回 / 注释面�
           const index = Number(new URLSearchParams(p.split('?')[1] ?? '').get('index'))
           return index === 1 ? rich1 : index === 2 ? rich2 : rich0
         }
-        return []
+        return p.includes('shelf') ? [shelfEntry({ bookKey: 'local:b1', totalChapters: 3 })] : []
       }),
       ...over,
     })

@@ -1209,6 +1209,7 @@ describe('失败码 → 文案（不渲染裸码）', () => {
 
 describe('定位到正在念的段', () => {
   it('目标章不在已载窗口：点击定位会显式导航到那一章（写进度是这次导航自己的语义）', async () => {
+    shelf = [shelfEntry({ totalChapters: 3 })]
     chapterNames = ['第一章', '第二章', '第三章']
     chapterTexts = [['第一章第一段。'], ['第二章第一段。'], ['第三章第一段。']]
     await startListening({

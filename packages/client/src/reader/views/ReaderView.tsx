@@ -610,7 +610,7 @@ export function ReaderView({
       {/* 离开前那一问：共用模态契约（遮罩 + 居中框 + Tab 圈内、关后还焦）。「先不加入」是**离开**，不再造第二次。 */}
       {sceneState.askShelf && (
         <Dialog
-          title={t('reader.join.title')}
+          title={t(sceneState.seatAdded ? 'reader.join.progressTitle' : 'reader.join.title')}
           onClose={() => {
             scene.dismissAsk()
           }}
@@ -621,7 +621,7 @@ export function ReaderView({
                 onClick={() => navigate({ name: 'shelf' })}
                 disabled={sceneState.joinBusy}
               >
-                {t('reader.join.skip')}
+                {t(sceneState.seatAdded ? 'reader.join.progressSkip' : 'reader.join.skip')}
               </button>
               <button
                 className="novel-btn sm primary"
@@ -630,14 +630,22 @@ export function ReaderView({
                 }}
                 disabled={sceneState.joinBusy}
               >
-                {sceneState.joinBusy ? t('reader.join.joining') : t('reader.join.confirm')}
+                {sceneState.joinBusy
+                  ? t(sceneState.seatAdded ? 'reader.join.saving' : 'reader.join.joining')
+                  : t(sceneState.seatAdded ? 'reader.join.progressRetry' : 'reader.join.confirm')}
               </button>
             </>
           }
         >
-          <div className="novel-modal-body">{t('reader.join.body')}</div>
+          <div className="novel-modal-body">
+            {t(sceneState.seatAdded ? 'reader.join.progressBody' : 'reader.join.body')}
+          </div>
           {sceneState.joinError === null ? null : (
-            <div className="novel-err novel-note-sm">{t('reader.join.failed', { detail: sceneState.joinError })}</div>
+            <div className="novel-err novel-note-sm">
+              {t(sceneState.seatAdded ? 'reader.join.progressFailed' : 'reader.join.failed', {
+                detail: sceneState.joinError,
+              })}
+            </div>
           )}
         </Dialog>
       )}
