@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 
 // 构建产物自检（先 pnpm build 或 pnpm test:pack）——常规集已排除本文件
@@ -107,5 +107,43 @@ describe.skipIf(!hasLib)('构建产物（先跑 pnpm build 或 pnpm test:pack）
     const declared = (manifest.files ?? []).filter((entry) => entry.startsWith('lib/')).sort()
     expect(declared.length, '发布清单没有 lib 条目：上一行过滤条件写错了').toBeGreaterThan(0)
     expect(builtArtifacts().sort()).toEqual(declared)
+  })
+  it('随包文本文件不含 CR 换行（防 npm 与 Release 产物字节分叉）', () => {
+    const BINARY_EXTS = new Set([
+      '.png',
+      '.jpg',
+      '.jpeg',
+      '.gif',
+      '.webp',
+      '.ico',
+      '.bmp',
+      '.woff',
+      '.woff2',
+      '.ttf',
+      '.otf',
+      '.zip',
+      '.gz',
+    ])
+    const expand = (base: string, relPath: string): string[] => {
+      const full = `${base}/${relPath}`
+      if (!existsSync(full)) return []
+      if (!statSync(full).isDirectory()) return [full]
+      return readdirSync(full, { withFileTypes: true }).flatMap((entry) => expand(base, `${relPath}/${entry.name}`))
+    }
+    const manifest = JSON.parse(readFileSync('packages/plugin/package.json', 'utf8')) as { files?: string[] }
+    const targets = [
+      // prepack 把仓根这两份原文复制进包根；全新检出里包根镜像还没生成，扫原文才不落空。
+      'README.md',
+      'LICENSE',
+      ...['package.json', ...(manifest.files ?? [])].flatMap((entry) => expand('packages/plugin', entry)),
+    ]
+    const crFiles: string[] = []
+    for (const file of targets) {
+      const dot = file.lastIndexOf('.')
+      if (dot !== -1 && BINARY_EXTS.has(file.slice(dot).toLowerCase())) continue
+      const text = readFileSync(file, 'utf8')
+      if (text.includes('\r')) crFiles.push(file)
+    }
+    expect(crFiles, `随包文本带 CR：${crFiles.join(', ')}`).toEqual([])
   })
 })

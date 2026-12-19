@@ -143,5 +143,6 @@ pnpm test:e2e                                              # e2e（同会话 env
 - **Windows 沙箱下 node 子进程 spawn 一律 EPERM**：vitest 起 esbuild 服务会撞上，换不受限环境。
 - **只读 home 的沙箱**：打包预检向 npm 缓存目录写临时文件时若 `$HOME` 不可写会报 `EROFS`，把 `npm_config_cache` 指到可写目录即可。
 - **同版本重装**：pnpm 会静默跳过同版本 tarball，真机换包先 `remove` 再 `add`。
+- **随包文本换行**：`.gitattributes` 只约束检出，打包读工作树；随包文本出现 CR 会让 npm 与 Release 产物字节分叉。
 - **冒烟启动宿主时日志里带 token 的 URL 是活凭据**：别留在日志或会话输出里，测完删文件。
 - **`scripts/` 与 lint 配置入口都是 TS**：脚本靠 Node 原生类型剥离直接跑（不能写不可擦除语法）；`eslint.config.ts` 由 `jiti` 加载。
