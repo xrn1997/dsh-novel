@@ -51,7 +51,6 @@
 | [`0020`](./0020-host-contract-boundaries.md) | 生效中 | 前缀、peer 区间、类型镜像为什么都不是口味问题（决定② 的下限收窄到支持工具可见性判据的宿主；决定② 的安装闸已由 `0184` 改到 `engines.dsh`、决定③ 的账本移入 `xrn1997.dshReleases`；决定④ 已由 `0109` 收窄） |
 | [`0021`](./0021-platform-modules-intersection.md) | 生效中 | 平台模块表为什么取交集不取并集 |
 | [`0025`](./0025-legado-surfaces-not-adopted.md) | 生效中 | legado 的哪些面我们**明确不接**，以及为什么这不是欠账（对称加密拒绝决定已由 `0143` 取代） |
-| [`0026`](./0026-dsh-scope-exempt-from-release-cooldown.md) | 生效中 | 宿主依赖包的发布冷却闸为什么整 scope 放行 |
 | [`0027`](./0027-legado-explore-declarative-only.md) | 生效中 | legado 的发现入口接哪几种形态，脚本那档为什么不接 |
 | [`0028`](./0028-city-browse-per-source.md) | 生效中 | 书城按单个源浏览分类，跨源比较交给详情发起的聚合搜索，搜索结果的归并见 `0033` |
 | [`0029`](./0029-chain-step-self-inclusion.md) | 生效中 | 链式选择步的命中集为什么要把当前元素自己算进去 |
@@ -77,24 +76,17 @@
 | [`0053`](./0053-typescript-strict-tiers-and-lint-ownership.md) | 生效中 | TypeScript 严格档位为什么一次开齐、`any` 的归属为什么从 tsc 划给 ESLint |
 | [`0055`](./0055-client-store-self-held.md) | 生效中 | 客户端保留读、写、订阅三个接口，底层改用 `zustand/vanilla` |
 | [`0056`](./0056-epub-html-named-entities.md) | 生效中 | EPUB 先按 HTML 上下文归一化实体，禁用 DTD 展开。解析失败的影响范围由 `0061`、`0063` 按文档职责划分 |
-| [`0057`](./0057-epub-nav-ul-tolerance.md) | 生效中 | EPUB 导航 toc 的 ul 列表为什么按列表读并留告警，而不是当坏目录拒整本 |
 | [`0058`](./0058-local-totalchapters-projection.md) | 生效中 | 本地书的总章数为什么由门面统一投影、旧条目为什么启动时补数 |
 | [`0059`](./0059-sandbox-rejection-guard-scope.md) | 生效中 | 进程级未处理 rejection 防线为什么只收沙箱 realm 的 promise、非沙箱来源为什么交回宿主 |
-| [`0060`](./0060-document-level-anchor.md) | 生效中 | 声明在 body 上的锚点为什么按「该文档开头」落位，而不是报成锚点不存在 |
 | [`0061`](./0061-import-failure-radius-by-subject.md) | 生效中 | 导入失败的半径为什么等于判据的主语：结构文档之外不许整本拒收 |
 | [`0063`](./0063-radius-declared-by-subject.md) | 生效中 | 半径为什么由主语声明、整本拒为什么只留一组具名出口：痕按名字发、名册按处数数、落盘发事实 |
-| [`0064`](./0064-duplicate-anchor-first-in-document-order.md) | 生效中 | 同一份文档里的同名锚点为什么取文档序第一个，而不是整本拒 |
 | [`0065`](./0065-local-import-entry-judgements.md) | 生效中 | 本地导入入口为什么认 UMD 容器头、声明 EPUB 而内容非 ZIP 的字节为什么拒收而不是当 TXT |
 | [`0067`](./0067-config-page-via-settings-remote.md) | 生效中 | 值域由宿主 schema 校验，宿主客户端包只借类型（`0109`）。服务缺席仍保留设置页（`0137`）。`0192` 改用 `configForms` 订阅和保存，取代直接读写 `remote.settings` |
 | [`0068`](./0068-tts-audio-cache-owns-its-capacity.md) | 生效中 | 段音频缓存为什么独立容量账，又为什么与页面缓存共用同一套修剪纪律 |
 | [`0069`](./0069-tts-cache-key-is-the-evaluated-request.md) | 生效中 | 段音频缓存键为什么取求值后的实际请求，而不是原始速率 / 音色参数（支持 `prepareSynthesis` 的服务按配置指纹取快照键已由 `0183` 收窄） |
 | [`0070`](./0070-tts-scope-beyond-minimal-form.md) | 生效中 | 听书为什么超出最小形态：四类引擎源、`speakVoice` 绑定、不做按角色分音色（「不做跟读」一条已不成立，共用消费位置见 `0093`；「不做按角色分音色」一条已由 `0130` 收窄） |
 | [`0072`](./0072-tts-resident-surface-takes-over-by-book-key.md) | 生效中 | 听书会话为什么住模块级常驻播放层，常驻面为什么按书键接管 |
-| [`0075`](./0075-reader-tts-bar-keeps-one-chapter-progress.md) | 生效中 | 阅读器听书条为什么也只留章内一条进度：段内时间滑杆与段内 seek 为什么退场 |
-| [`0076`](./0076-listen-along-highlight-adds-glyph-marker.md) | 生效中 | 跟读高亮为什么在换字色之外补一枚段首小三角：纯换色的可辨度为什么不够 |
 | [`0077`](./0077-tts-engines-failure-radius.md) | 生效中 | 听书面的失败半径为什么等于判据的主语：订阅注册表坏为什么只降订阅那一格 |
-| [`0079`](./0079-tts-float-leads-with-full-paragraph.md) | 生效中 | 听书浮窗展开态为什么改成整段可读：控件为什么加大、收起态为什么退成身份条 |
-| [`0080`](./0080-tts-float-resizable.md) | 生效中 | 听书浮窗展开态尺寸为什么可调：拖边、对边锚定与「现场记意图、呈现才夹取」 |
 | [`0081`](./0081-tts-playback-rate-owns-the-residual.md) | 生效中 | 语速为什么归「引擎做到多少算多少、播放端补差额」：回执为什么带一格补速、侧车为什么存应用量而不是补速 |
 | [`0082`](./0082-tts-synthesis-takes-a-cancel-signal.md) | 生效中 | 听书合成为什么有取消位：断连、跳段、停止为什么都要让上游停下，又为什么不算失败 |
 | [`0083`](./0083-tts-source-readiness-is-a-separate-readout.md) | 生效中 | 未就绪的源为什么仍不进清单，而「为什么不在」为什么单开一份健康读数（多源扩展至 `sourceHealth` 已由 `0183` 收窄） |
@@ -102,9 +94,7 @@
 | [`0085`](./0085-client-job-channel-owns-the-ceremony.md) | 生效中 | 搜索、分类和任务镜像共用观察通道。搜索和分类优先用 SSE，失败转轮询，仅搜索按轮次身份恢复。任务镜像只轮询 |
 | [`0086`](./0086-local-meta-is-a-versioned-read-codec.md) | 生效中 | 本地书落盘元数据为什么是版本化读 codec：旧形状读时归一、认不出的版本为什么具名拒绝 |
 | [`0087`](./0087-playback-branches-own-their-policy.md) | 生效中 | 出声分支的策略为什么归分支实现、静音另一条的时序为什么是「出声那一刻」 |
-| [`0088`](./0088-tts-readout-is-a-projection-of-finished-facts.md) | 生效中 | 听书上屏读数为什么是播放层成品事实的整块投影，判据为什么不再住在各表面 |
 | [`0089`](./0089-reader-position-lines-start-below-the-topbar.md) | 生效中 | 进度、跳转与起播按顶条下方的可见位置换算，存取对称以免反复恢复时漂移 |
-| [`0090`](./0090-engine-list-refetch-shields-with-old.md) | 生效中 | 引擎清单重取为什么用旧清单顶住，失败又为什么不留旧清单 |
 | [`0092`](./0092-tts-playback-stops-with-its-plugin.md) | 生效中 | 听书播放层为什么随插件卸载收口：常驻为什么只跨面板、不跨客户端热替换 / 停用 |
 | [`0093`](./0093-progress-owned-by-reader-when-present.md) | 生效中 | 阅读器在场时消费位置为什么归阅读会话：播放层为什么只写听书细节，不在场时才补 progress |
 | [`0094`](./0094-reader-relocation-reveals-paragraph.md) | 生效中 | 从听书回到阅读器时传章号和段号，精确落位且不写进度。滚动对齐见 `0096`，探针归属见 `0127` |
@@ -120,29 +110,18 @@
 | [`0106`](./0106-viewport-top-gap-attribution-follows-next-item.md) | 生效中 | 进度、正文节点和听书探针共用区间判据。块间空档归下一项，嵌套或并排时先判覆盖 |
 | [`0107`](./0107-moyu-reading-mode.md) | 生效中 | 摸鱼按章推进，文件坞点击章节即跳章，舞台统一处理 Esc。输入框接宿主草稿见 `0112`，切换模式采点见 `0127`，听书跟段见 `0188` |
 | [`0109`](./0109-host-contract-types-borrowed.md) | 生效中 | 宿主契约类型为什么改成 type-only 借：devDependencies 为什么与 `dsh-tools` 同号，`declare module` 为什么只剩一个理由（收窄 `0020` 决定④ 与 `0067` 标题面的「不引宿主 client 包」） |
-| [`0110`](./0110-moyu-tree-jumps-chapters.md) | 生效中 | 文件坞为什么是伪装目录：点章节文件为什么即跳章，只读预览为什么退成「查看文件」通道（取代 `0107` 决定3，其余裁决仍承接 `0107`） |
-| [`0111`](./0111-moyu-dock-gestures.md) | 生效中 | 文件坞的 ＋ 为什么改成打开菜单、右键 / 中键与「已打开」分区为什么补上，布景文件为什么不算书内容 |
 | [`0112`](./0112-moyu-host-composer-draft.md) | 生效中 | 摸鱼输入框绑定宿主会话草稿，复用附件、命令与引用。命令菜单的本地筛选和宿主动作分工见 `0165` |
-| [`0113`](./0113-moyu-single-chapter-flow.md) | 生效中 | 摸鱼台正文为什么只留当前章（不累积历史轮次），揭示为什么按书 × 章记账、重进不再重放（决定4 已由 `0129` 收窄） |
 | [`0114`](./0114-feature-first-directories.md) | 生效中 | 目录为什么按特性重排：client 为什么按特性归堆、services 为什么按子域归堆、测试为什么镜像源码 |
 | [`0115`](./0115-one-follow-classification.md) | 生效中 | 三种阅读模式共用推进分类。`0128` 统一决定 3 的让位状态，摸鱼的段级跟随见 `0188` |
 | [`0116`](./0116-mode-anchor-in-reader-session.md) | 生效中 | 在偏好变更的同步通知里读取旧视图的段落锚，匹配后只消费一次。`0127` 取消决定 1、2、4 的摸鱼例外 |
 | [`0117`](./0117-source-eval-pairs-fetcher-and-budget.md) | 生效中 | 由 `SourceRequest` 配对源级抓取器与当前脚本预算，避免不同入口绕过同一份约束 |
-| [`0118`](./0118-probe-reuses-hit-assembly.md) | 生效中 | 探针的条目判据为什么复用搜索面的 hit assembly |
-| [`0119`](./0119-reading-probe-lives-in-reader.md) | 生效中 | 阅读位置探针与几何为什么住 reader，听书侧只消费 |
-| [`0120`](./0120-epub-package-exposes-path-index.md) | 生效中 | EPUB 包层为什么交出 by-path 视图与归档名册，import 为什么不再重建 |
 | [`0121`](./0121-failure-receipts-keep-full-message.md) | 生效中 | 书源失败回执保留完整 `message`，客户端按需取首行。`0173` 收窄决定 3，工具展示前清洗外部文本并截断超长内容 |
 | [`0122`](./0122-aggregate-search-runner.md) | 生效中 | 聚合搜索的编排为什么收进 `SearchRunner` |
-| [`0123`](./0123-reading-service-assembly-bags.md) | 生效中 | `ReadingService` 总装为什么用共享调参袋与部件袋 |
-| [`0124`](./0124-moyu-esc-layer-source.md) | 生效中 | 摸鱼舞台的 Esc 层源为什么派生一次，props 为什么收窄成动词（决定5 已由 `0169` 收窄） |
-| [`0126`](./0126-visual-scale-mirrors-host.md) | 生效中 | 全站视觉标度为什么按宿主 `--dsw-*` 取档：圆角 / 阴影 / 滚动条 / 焦点环为什么不再各写一套 |
 | [`0127`](./0127-one-reading-position.md) | 生效中 | 探针与几何归阅读器，三种模式各自测量。听书和模式切换只读章段，避免阅读器反向依赖播放层 |
 | [`0128`](./0128-follow-yield-single-home.md) | 生效中 | 三种阅读模式共用跟读的让位和恢复状态，具体落位由各模式处理。取代 `0115` 决定 3 的独立标志 |
-| [`0129`](./0129-moyu-dock-reader-readouts.md) | 生效中 | 摸鱼台状态坞为什么改成读者真读数：伪装统计为什么退场、听书控制器为什么收进第四格 |
 | [`0130`](./0130-tts-capability-tiering-and-fragment-playback.md) | 生效中 | 朗读能力为什么按可读能力位分 T0 / T1 / T2：浏览器与 VoiceDesign 为什么隔离、单片失败为什么只退回旁白、高亮为什么仍按段落 |
 | [`0131`](./0131-tts-cross-source-book-identity.md) | 生效中 | 跨源书身份为什么取归一书名 + 归一作者的哈希：弱身份为什么宁可不合并、删书为什么只清最后一处引用 |
 | [`0132`](./0132-tts-rule-first-casting-and-optional-director.md) | 生效中 | 选角为什么以规则为先、约束为什么每次重放、大模型导演为什么只作默认关闭的后台复核（决定4 已由 `0138` 收窄；决定2 已由 `0140` 收窄） |
-| [`0133`](./0133-tts-mini-settings-card-viewport-centered.md) | 生效中 | 迷你浮窗的设置卡为什么改为宿主视口居中：为什么不跟浮窗走、为什么不再按余量翻转 |
 | [`0134`](./0134-tts-cast-admission-as-projection.md) | 生效中 | 演员表为什么把「够不够格」判在投影层、并把未确认角色单列：旧图谱零迁移与约束精确撤销为什么优先于存储淘汰 |
 | [`0135`](./0135-tts-exclude-entity-constraint.md) | 生效中 | 用户清理误识别角色为什么走 `exclude-entity` 约束、而不是删图谱：append-only 与精确撤销为什么优先（导演剔除边界已由 `0138` 收窄） |
 | [`0136`](./0136-director-model-explicit-selection.md) | 生效中 | 章节导演的模型为什么必须由用户显式选择、启用即必须选齐：注册顺序为什么不能替用户决定，目录读失败为什么不能折叠成空（外送载荷边界已由 `0138` 收窄） |
@@ -151,14 +130,12 @@
 | [`0139`](./0139-search-round-global-mirror.md) | 生效中 | 搜索轮次跨页面保留元数据，在途轮次由常驻层控制，终态从书架回看 |
 | [`0140`](./0140-tts-title-variant-alias-as-derived-rule-edge.md) | 生效中 | 同章 `X` 与 `X+称谓` 为什么按结构派生别名归并、且不写进约束账：称谓后缀为什么可派生、相似度与尾字吞并为什么不采用 |
 | [`0141`](./0141-extraction-token-boundary-and-chapter-stats.md) | 生效中 | 按词元边界和章内证据抽取角色、归属说话人。性别线索的判据由 `0168` 收窄 |
-| [`0142`](./0142-flat-workbench-surface-hierarchy.md) | 生效中 | 书城、设置与书源管理为什么统一采用两层平铺工作台：结构分隔归发丝线、仅交互叶节点轻抬一层与交互高亮走宿主 business 色 |
 | [`0143`](./0143-engine-oop-core-and-symmetric-encrypt.md) | 生效中 | 书源引擎为什么拆分面向对象内核分层、为什么放开对称加密侧与高命中兼容补齐（取代 `0025` 对称加密拒绝决定） |
 | [`0144`](./0144-agent-tool-exposure.md) | 生效中 | agent 工具为什么分三档暴露：`on-demand` 为什么由内嵌 skill 触发、为什么不能只靠砍描述省上下文（决定2 的「逐 step 判据」已由 `0163` 收窄为按宿主代际投递）（0189 调整缺省档；`0191` 改写技能名、来源核验与加载事实源） |
 | [`0145`](./0145-rule-frontend-cst-ir.md) | 生效中 | 规则前端为什么分三层（无损 CST → 镜像 IR → Plan）、新旧前端为什么按四档切流（决定 4 的四档与回退通道已由 `0159` 收窄为删旧后的 `git revert`，决定 6 的内部缓存键已由 `0159` 取代） |
 | [`0146`](./0146-source-status-machine.md) | 生效中 | 源状态机为什么分五态：网络类失败进待复核、规则类才判坏，复核为什么退避两轮 |
 | [`0148`](./0148-rule-exclude-range.md) | 生效中 | 方括号区间排除为什么收进 `ExcludeSpec`：区间条目为什么与取位共用同一个 range 口径、越界为什么钳边界 |
 | [`0149`](./0149-allinone-usage-gate.md) | 生效中 | `:regex` AllInOne 为什么只属 list 用途（value 的前导伪类为什么交选择器读）、多阶段 `&&` 为什么裸切递归、末段为什么取 getElements 口径 |
-| [`0150`](./0150-java-encode-uri-urlencoder.md) | 生效中 | `java.encodeURI` 为什么收 URLEncoder 表单编码语义：空格为什么是 `+`、保留集为什么只有 `A-Za-z0-9-_.*`、未知 charset 为什么仍点名抛 |
 | [`0151`](./0151-js-inline-tail-no-lexing.md) | 生效中 | `@js:` 内联段的 `##` 为什么不做 JS 词法保护：两形的 `##` 为什么都按规则级替换尾切、块形态的词法保护为什么只覆盖块 |
 | [`0152`](./0152-get-terminal-html-all.md) | 生效中 | `@html` 在副本上移除脚本与样式，`@all` 保留原样。仅 `value` 用途的 `first` 组合在逐项替换后拼接非空列表，`list` 用途保留列表 |
 | [`0153`](./0153-combining-mixed-precedence.md) | 生效中 | 混用组合符与算符交错为什么只有一份边界判据：compat 为什么一律拒、extended 的 `&&` 紧于 `\|\|` 为什么是本仓方言 |
@@ -168,23 +145,18 @@
 | [`0157`](./0157-extended-combine-opt-in.md) | 生效中 | extended 组合符前端为什么只做 opt-in：`&&` 为什么紧于 `\|\|`、`%%` 为什么进不了优先级表、compat 为什么逐字节不变 |
 | [`0158`](./0158-extended-lazy-branch.md) | 生效中 | extended 求值树为什么让 `\|\|` 惰性短路、`&&` 逐支求值、延迟错误叶为什么只在被求值到时抛 |
 | [`0159`](./0159-rule-frontend-legacy-retire.md) | 生效中 | 旧规则前端为什么删、删旧三条件各由什么判据承担、删旧后的回退通道为什么只剩 `git revert` |
-| [`0160`](./0160-get-query-charset.md) | 生效中 | GET query 为什么按声明 charset 重编码、又为什么只动 query |
-| [`0161`](./0161-json-string-body-content-type.md) | 生效中 | 字符串 JSON 体为什么与对象体共用同一条 Content-Type 判据 |
 | [`0162`](./0162-url-option-js-hook.md) | 生效中 | URL 选项脚本只在书源请求发出前运行，只有非空字符串完成值能替换地址 |
 | [`0163`](./0163-tool-delivery-by-host-generation.md) | 生效中 | 工具面为什么按宿主代际分叉投递：旧宿主逐 step 判据、新宿主逐 agent 可见集，注册表构造口为什么必须动态 import（0189 按授权过滤注册） |
 | [`0164`](./0164-connection-admission-by-inject.md) | 生效中 | 准入面句柄为什么经注入子作用域取：裸读在新宿主上调解 `admit` 会抛，裸读为什么仍留作旧宿主后备 |
 | [`0165`](./0165-popup-rows-and-selection-owned-locally.md) | 生效中 | 摸鱼命令菜单在本地筛选和排序，用宿主未筛选时的分组下标回传选择 |
 | [`0166`](./0166-director-gender-correction.md) | 生效中 | 章节导演为什么可写性别修正：回执为什么扩为五类、用户性别锁为什么按实体键优先、取消为什么必须在写盘前生效 |
-| [`0167`](./0167-director-json-single-top-level-object.md) | 生效中 | 章节导演回执为什么只收恰好一个顶层 JSON 对象：歧义为什么不猜、为什么拒绝从思考草稿里捞半成品 |
 | [`0168`](./0168-mention-gender-surface-appositive-pronoun.md) | 生效中 | 性别线索优先看称谓，再按共指范围判断代词。决定 2 现同时接受紧邻姓名的前置与后置同位语 |
-| [`0169`](./0169-moyu-stage-split.md) | 生效中 | 摸鱼舞台为什么拆成「状态壳 + 视图叶」：状态 / effect / Esc 装配为什么留舞台，非状态件为什么住特性根 |
 | [`0170`](./0170-egress-gateway-and-header-scope.md) | 生效中 | 书源出站逐跳核对目的地，直连固定 IP，代理只检查地址字面量。trusted 限用户配置的端点，WebView 授权见 `0171` |
 | [`0171`](./0171-source-capability-table.md) | 生效中 | 书源能力表为什么是最小必要默认 + 独立授权写口，WebView 授予为什么走 CDP 请求阶段与 WS 路由 |
 | [`0172`](./0172-cookie-transport-vs-script-face.md) | 生效中 | HttpOnly 仅用于传输。脚本按同站读取，不比端口。书源请求逐跳接收 Cookie，重定向策略见 `0170` |
 | [`0173`](./0173-tool-output-fence-and-write-confirmation.md) | 生效中 | 工具返回为什么加文本围栏与写动作确认门，`/novel-api` 的写授权为什么本轮不动（0189 取代写动作确认部分） |
 | [`0174`](./0174-source-operation-worker-reuse.md) | 生效中 | 书源 JS 为什么按「源操作」复用一枚 worker，而不是每次 eval 起一次性 worker |
 | [`0175`](./0175-wire-split-values-routes.md) | 生效中 | wire 契约为什么拆成值形状与路由 / body 两段，纯度门为什么收窄为「wire 家族零外部运行时依赖」 |
-| [`0176`](./0176-moyu-stage-shell-and-hooks.md) | 生效中 | 摸鱼舞台为什么继续拆成「壳 + 行为 hook 组」，文件规模白名单为什么能清零 |
 | [`0177`](./0177-fetcher-single-path.md) | 生效中 | 两种出站策略共用请求循环，保留逐跳检查、超时和重试的差异。策略边界见 `0170` |
 | [`0178`](./0178-large-txt-import-worker.md) | 生效中 | 大 TXT 由 worker 从磁盘读取、切章并写入元数据，避免在主线程复制正文或反序列化整张章节表 |
 | [`0179`](./0179-four-docs-and-meta-test-retirement.md) | 生效中 | 文档为什么收敛为四份、文档元测试为什么退役 |

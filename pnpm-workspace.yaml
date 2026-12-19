@@ -4,6 +4,8 @@ packages:
 allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:
+  # 宿主编译依赖已逐个锁定版本。这里若再逐版列出，升级漏改一处就会在冷却期内挡住安装和测试。
+  # 仅豁免这组包。若改用范围版本，需重新评估这条例外。
   - "@deepseek-ai/dsh-*"
   # 宿主编译所依的传递依赖：pnpm 按发布冷却闸自动追加，由 frozen lockfile 的
   # supply-chain 校验兜底；满 24h 后可删。
