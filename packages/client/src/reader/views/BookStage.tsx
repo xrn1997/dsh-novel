@@ -27,6 +27,7 @@ export interface BookStageProps {
   chapterName: string
   content: ChapterContent | null
   loading: boolean
+  failed?: boolean
   tocReady?: boolean
   bookKey: string
   fontSize: number
@@ -161,6 +162,7 @@ export function BookStage(props: BookStageProps): ReactNode {
     chapterName,
     content,
     loading,
+    failed = false,
     tocReady = true,
     bookKey,
     fontSize,
@@ -658,7 +660,7 @@ export function BookStage(props: BookStageProps): ReactNode {
             {/* 静态正文裁剪盒：仅裁剪静态多栏轨道，外层 viewport 保持 overflow:visible 避免切掉翻页顶底角 */}
             <div className="novel-book-track-clip" style={{ width: layout.contentWidth, height: pageHeight }}>
               {content === null ? (
-                !tocReady || loading ? (
+                failed && !loading ? null : !tocReady || loading ? (
                   <div className="novel-rdr-loading">{!tocReady ? t('reader.tocLoading') : t('common.loading')}</div>
                 ) : (
                   <div role="status" className="novel-rdr-loading">

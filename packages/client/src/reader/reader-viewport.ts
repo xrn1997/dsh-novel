@@ -285,13 +285,15 @@ export class ReaderViewport {
     let visible: Set<number> | null = null
     const isVisible = (i: number): boolean =>
       (visible ??= visibleChapters(this.port.measureAnchors(), this.port.scrollTop(), this.port.viewHeight())).has(i)
+    // 听书返回时要等 DOM 提交后才移动视口。此前按旧位置裁掉目标，会让加载结束后立即重复请求。
+    const target = this.pendingReveal?.index ?? this.pendingJumpNow?.index
     const dropped = prunableChapters(
       this.mountedSet,
       this.chaptersNow.length,
       at,
       { behind: KEEP_BEHIND, ahead: KEEP_AHEAD },
       isVisible,
-    )
+    ).filter((i) => i !== target)
     if (dropped.length === 0) return
     const behind = dropped.filter((i) => i < at)
     if (!this.paged && behind.length > 0 && this.pendingJumpNow === null) {
@@ -412,6 +414,7 @@ export class ReaderViewport {
       return
     }
     // 定位/跟随是比目录跳章更晚的显式动作：旧导航目标作废，避免两套落位互相拉扯。
+    this.selectChapter(target.index)
     this.modeSwitchScrollLock = null
     this.pendingJumpNow = null
     this.pendingReveal = {
@@ -439,10 +442,10 @@ export class ReaderViewport {
     this.modeSwitchScrollLock = null
     const hadJump = this.pendingJumpNow !== null
     this.pendingJumpNow = null
-    this.pendingPagedJump = null
+    // 到书末继续翻页也会触发接管。无滚动视口的当前章仍要等到货，真正换章由 pagedJumpTo 改目标。
+    if (!this.paged || this.pendingPagedJump !== this.position.chapterIndex) this.pendingPagedJump = null
     this.pendingReveal = null
-    if (!hadJump || this.paged) return
-    if (this.restoring) return
+    if (!hadJump || this.paged || this.restoring) return
     this.recalcAnchors()
     if (this.anchorsNow.length === 0) return
     const at = locateChapter(this.anchorsNow, this.contentTop())
@@ -531,6 +534,13 @@ export class ReaderViewport {
     return best?.id ?? below?.id ?? null
   }
 
+  /** 显式选章允许再取失败章，哪怕这次还要等另一发预取释放在途槽。 */
+  private selectChapter(index: number): void {
+    if (this.failedIndex === null) return
+    if (this.failedIndex === index) this.failedIndex = null
+    if (this.state.error !== null) this.store.set({ error: null })
+  }
+
   /** 无滚动视口跳章：同章已载不动，未载目标记成待办，等当前在途释放后必须补拉。
    * 同章已载不写 0，避免把正在看的页在存档里改成章首。 */
   private pagedJumpTo(index: number, write: boolean): void {
@@ -538,14 +548,11 @@ export class ReaderViewport {
     this.modeSwitchScrollLock = null
     this.pendingJumpNow = null
     this.pendingReveal = null
-    if (this.mounted(index)) {
-      this.pendingPagedJump = null
-      if (index === this.position.chapterIndex) return
-    } else {
-      this.pendingPagedJump = index
-    }
+    this.selectChapter(index)
+    const loaded = this.mounted(index)
+    this.pendingPagedJump = loaded ? null : index
     if (index !== this.position.chapterIndex) this.commit(write ? 'jump' : 'restore', index, 0)
-    if (!this.mounted(index)) void this.requestChapter(index)
+    if (!loaded) void this.requestChapter(index)
   }
 
   private jumpTo(target: JumpTarget): void {
@@ -561,11 +568,10 @@ export class ReaderViewport {
       this.pagedJumpTo(target.index, true)
       return
     }
+    this.selectChapter(target.index)
     this.setPendingJump(target)
     this.commit('jump', target.index, 0)
-    if (!this.mounted(target.index)) {
-      void this.requestChapter(target.index)
-    }
+    if (!this.mounted(target.index)) void this.requestChapter(target.index)
   }
 
   /** 目标章下标是否落在当前目录范围内（目录还没发布 = 无从判断，一律不算有效） */

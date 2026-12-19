@@ -20,6 +20,7 @@ import type {
 } from '@dsh-novel/shared/wire.js'
 import { LOCAL_SOURCE_ID, ROUTES } from '@dsh-novel/shared/wire.js'
 import { must, pick } from '../../support/fixture.js'
+import { deferred } from '../../support/async.js'
 import { makeReaderDeps } from '../fake-deps.js'
 import { shelfEntry } from '../../support/shelf-fixture.js'
 import type { DepsOverrides, FakeReaderDeps } from '../fake-deps.js'
@@ -96,6 +97,43 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
     const enDrawer = await screen.findByRole('dialog', { name: 'Contents' })
     expect(within(enDrawer).getByRole('button', { name: 'Chapter 1' })).toBeTruthy()
     expect(within(enDrawer).getByRole('button', { name: 'Chapter 2' })).toBeTruthy()
+  })
+
+  it.each([false, true])('翻到预取中的第二章后在书末继续按键 %s：失败显示原因，点重试可读到本章', async (atEnd) => {
+    const second = deferred<ChapterContent>()
+    let attempts = 0
+    const deps = readerDeps({
+      apiGet: readerRouteGetMock({
+        chapters: () => [
+          { name: '第一章', url: '1' },
+          { name: '第二章', url: '2' },
+          ...(atEnd ? [] : [{ name: '第三章', url: '3' }]),
+        ],
+        chapter: (index) => {
+          if (index === 1 && ++attempts === 1) return second.promise
+          return { kind: 'text', text: `正文第${index + 1}章` }
+        },
+        shelf: () => [],
+      }),
+    })
+    setPref({ readingMode: 'page' })
+    try {
+      render(reader(deps))
+      await screen.findByText('正文第1章')
+      await waitFor(() => expect(attempts).toBe(1))
+      fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+      if (atEnd) fireEvent.keyDown(document, { key: 'ArrowRight' })
+      await act(async () => second.reject(new Error('第二章连接中断')))
+      expect(await screen.findByText(/第二章连接中断/)).toBeTruthy()
+      expect(screen.queryByText('本章暂无正文')).toBeNull()
+      expect(attempts).toBe(1)
+      fireEvent.click(screen.getByRole('button', { name: '重试' }))
+      await screen.findByText('正文第2章')
+      expect(attempts).toBe(2)
+      expect(screen.queryByText(/第二章连接中断/)).toBeNull()
+    } finally {
+      setPref({ readingMode: 'scroll' })
+    }
   })
 
   it('翻页模式：舞台渲染、预取失败不弹错误条、切回滚动恢复正文列', async () => {

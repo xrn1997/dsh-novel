@@ -68,8 +68,7 @@ export function useReaderTtsBridge(sourceId: string, bookKey: string, title: str
   const wasPagedRef = useRef(sessionPaged)
   /** 用户把视口带走：跟随即让位，挂起的自动定位与在途落位一并作废。
    *  让位状态机住 `follow-controller`（三种阅读方式共用一枚）；这里只调动词，落位动作仍归各模式。
-   *  `takeOver()` 会走 `session.cancelJump()`：paged 下它只清挂起靶（`cancelJump` 的 `this.paged` 分支），
-   *  滚动模式下才按滚动锚点重记位置——所以同一句对三种模式都成立。 */
+   *  `takeOver()` 会走 `session.cancelJump()`：翻页时保留当前章加载，滚动时按锚点重记位置。 */
   const takeOverReading = useCallback((): void => {
     listenFromClearRef.current?.()
     followControllerRef.current?.takeOver()

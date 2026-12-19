@@ -658,6 +658,7 @@ export function ReaderView({
             chapterName={displayChapterTitle(toc?.[currentChapter]?.name, currentChapter, t)}
             content={currentChapterContent}
             loading={loadingIdx !== null}
+            failed={error !== null}
             tocReady={toc !== null}
             bookKey={bookKey}
             fontSize={prefs.fontSize}

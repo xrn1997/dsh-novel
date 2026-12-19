@@ -1784,6 +1784,24 @@ describe('ReaderSession.reveal（按听书段精确落位）', () => {
     h.session.dispose()
   })
 
+  it('听书跳到不相邻章节，首次渲染前保留目标，不在旧视口反复裁掉重拉', async () => {
+    const h = await opened()
+    try {
+      h.session.reveal({ index: 2, paragraphIndex: 1 }, { mode: 'locate', write: false })
+      // 网络立即完成，渲染尚未提交。重复请求会占满微任务队列，所以这里不用定时轮询。
+      await Promise.resolve()
+      expect(h.fetched).toEqual([0, 2])
+      expect(h.session.state.chapters[2]).toEqual(text(2))
+      h.port.anchors.push({ index: 2, start: 1000, height: 1000 })
+      h.port.paragraphOffs.set('2:1', { top: 1200, height: 20 })
+      h.session.afterRender()
+      expect(h.session.currentPosition).toEqual({ chapterIndex: 2, offsetRatio: 0.2 })
+      expect(h.saves).toEqual([])
+    } finally {
+      h.session.dispose()
+    }
+  })
+
   it('回阅读器 write:false：顶对齐到精确段但不写 progress', async () => {
     const h = await opened()
     place(h, 600)
@@ -1835,6 +1853,89 @@ describe('ReaderSession 翻页模式（无滚动视口）', () => {
     samples.sort((a, b) => a - b)
     const p95 = samples[Math.floor(0.95 * (samples.length - 1))] ?? Number.POSITIVE_INFINITY
     expect(p95).toBeLessThan(50)
+  })
+
+  it('预取在途翻到目标后又翻回原章，迟到的失败保持静默', async () => {
+    const h = makeSession({ failChapter: 1 })
+    h.session.setPaged(true)
+    await h.session.open('src', 'https://s.com/book/1')
+    h.session.prefetchChapter(1)
+    h.session.requestJump(1)
+    h.session.requestJump(0)
+    await vi.waitFor(() => expect(h.session.state.loadingIdx).toBeNull())
+    expect(h.session.state.currentChapter).toBe(0)
+    expect(h.session.state.error).toBeNull()
+    expect(h.fetched).toEqual([0, 1])
+  })
+
+  it('预取被前台接管后失败，排队中的另一章不能冲掉重试目标或触发隐式重拉', async () => {
+    const h = makeSession({ failChapter: 1 })
+    h.session.setPaged(true)
+    await h.session.open('src', 'https://s.com/book/1')
+    h.session.prefetchChapter(1)
+    h.session.prefetchChapter(2)
+    h.session.requestJump(1)
+    await vi.waitFor(() => expect(h.session.state.loadingIdx).toBeNull())
+    expect(h.session.state.error?.message).toContain('第 1 章拉取失败')
+    expect(h.fetched.filter((i) => i === 1)).toHaveLength(1)
+    h.session.retry()
+    await vi.waitFor(() => expect(h.session.state.loadingIdx).toBeNull())
+    expect(h.fetched.filter((i) => i === 1)).toHaveLength(2)
+  })
+
+  it('翻页目标仍在排队，书末一次无位移的按键不应取消当前章加载', async () => {
+    const h = makeSession()
+    h.session.setPaged(true)
+    await h.session.open('src', 'https://s.com/book/1')
+    h.session.prefetchChapter(1)
+    h.session.requestJump(2)
+    h.session.cancelJump()
+    await vi.waitFor(() => expect(h.session.state.loadingIdx).toBeNull())
+    expect(h.session.state.currentChapter).toBe(2)
+    expect(h.session.state.chapters[2]).toEqual(text(2))
+  })
+
+  it('切回滚动后听书定位在排队，先前的预取失败也要接着载入定位章', async () => {
+    const h = makeSession({ failChapter: 1 })
+    h.session.setPaged(true)
+    await h.session.open('src', 'https://s.com/book/1')
+    h.session.prefetchChapter(1)
+    h.session.setPaged(false)
+    h.session.reveal({ index: 2, paragraphIndex: 0 }, { mode: 'locate', write: true })
+    await vi.waitFor(() => expect(h.session.state.loadingIdx).toBeNull())
+    expect(h.fetched).toEqual([0, 1, 2])
+    expect(h.session.state.chapters[2]).toEqual(text(2))
+    expect(h.session.state.error).toBeNull()
+  })
+
+  it('重试期间翻回已载章，迟到的失败不在当前章报错', async () => {
+    const h = makeSession({ failChapter: 1 })
+    h.session.setPaged(true)
+    await h.session.open('src', 'https://s.com/book/1')
+    h.session.prefetchChapter(1)
+    h.session.requestJump(1)
+    await vi.waitFor(() => expect(h.session.state.error).not.toBeNull())
+    h.session.retry()
+    h.session.requestJump(0)
+    await vi.waitFor(() => expect(h.session.state.loadingIdx).toBeNull())
+    expect(h.fetched).toEqual([0, 1, 1])
+    expect(h.session.state.currentChapter).toBe(0)
+    expect(h.session.state.error).toBeNull()
+  })
+
+  it.each([true, false])('静默预取失败，另一章在途时显式跳回仍会前台加载（翻页 %s）', async (paged) => {
+    const h = makeSession({ failChapter: 1 })
+    h.session.setPaged(true)
+    await h.session.open('src', 'https://s.com/book/1')
+    await h.session.load(1, 0, { prefetch: true })
+    h.session.prefetchChapter(2)
+    h.session.setPaged(paged)
+    h.session.requestJump(1)
+    await vi.waitFor(() => expect(h.session.state.loadingIdx).toBeNull())
+    expect(h.fetched).toEqual([0, 1, 2, 1])
+    expect(h.session.state.error?.message).toContain('第 1 章拉取失败')
+    h.session.requestJump(0)
+    expect(h.session.state.error).toBeNull()
   })
 
   it('预取失败不写全局 error：用户还没翻到的那章不弹错误条', async () => {

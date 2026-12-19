@@ -139,8 +139,18 @@ export class ReaderSession extends ReaderViewport {
     if (toc === null || index < 0 || index >= toc.length) return
     if (this.inflight !== null) return
     const gen = this.generation
+    // 读者可以在预取途中翻到该章、切换模式或又离开。以回包时尚未结算的意图判定错误归属。
+    const isTarget = (): boolean =>
+      this.pendingPagedJump === index ||
+      this.pendingJumpNow?.index === index ||
+      this.pendingReveal?.index === index ||
+      (this.paged && this.position.chapterIndex === index)
+    // 预取可转为前台，跳章或重试也可能在读者切走后转为后台。
+    const followsTarget = opts?.prefetch === true || isTarget()
+    const isBackground = (): boolean => followsTarget && !isTarget()
     this.inflight = index
     this.store.set({ loadingIdx: index })
+    let failed = false
     try {
       const content = await this.deps.fetchChapter(this.sourceId, this.bookKey, index)
       // 迟到（换书/卸载）的正文什么都不做：不落位、不落盘、不碰新会话的在途槽（finally 同一条闸）
@@ -157,12 +167,13 @@ export class ReaderSession extends ReaderViewport {
       const next = [...this.chaptersNow]
       next[index] = content
       this.mountedSet.add(index)
+      const background = isBackground()
       if (this.pendingPagedJump === index) this.pendingPagedJump = null
-      // 成功即清错：成功 load 必须同时清 error，否则错误条粘屏、重试看似无效
-      this.failedIndex = null
-      // 预取成功不清错误条：用户没翻到的那章不该改写当前画面的错误现场。
-      if (opts?.prefetch === true) this.publishChapters(next)
-      else this.publishChapters(next, { error: null })
+      if (background) this.publishChapters(next)
+      else {
+        this.failedIndex = null
+        this.publishChapters(next, { error: null })
+      }
       this.pruneToViewport() // 跳章目标到货：窗口跟着视口收口（不串章）
       if (opts?.restore === true && this.paged) {
         this.restoring = false // 翻页模式没有滚动落位，首屏归 BookStage 摆
@@ -189,8 +200,14 @@ export class ReaderSession extends ReaderViewport {
       }
     } catch (e) {
       if (gen !== this.generation) return
+      failed = true
       // 恢复章拉取失败：落位不会发生，别把会话钉在「等待落位」里
       if (opts?.restore === true) this.restoring = false
+      if (isBackground()) {
+        // 无人等待的预取失败只挡自动重试，不能覆盖读者正在看的错误与重试目标。
+        if (this.state.error === null) this.failedIndex = index
+        return
+      }
       this.failedIndex = index
       // 跳章失败 → 撤销意图：commit('jump') 已把「读到第 N 章」写进存档，而第 N 章从未渲染——不回退就是拿没见过的章当位置。
       const jump = this.pendingJumpNow
@@ -206,13 +223,13 @@ export class ReaderSession extends ReaderViewport {
           this.commit('cross', at.chapterIndex, at.offsetRatio)
         }
       }
-      if (opts?.prefetch !== true) this.store.set({ error: toErrorInfo(e, this.t) })
+      this.store.set({ error: toErrorInfo(e, this.t) })
     } finally {
       if (gen === this.generation) {
         // 作废的续作不许碰在途槽（那已是新会话的）
         this.inflight = null
         this.store.set({ loadingIdx: null })
-        this.settlePendingLoad()
+        this.settlePendingLoad(failed)
         // 恢复那一趟的 finally 不补载：落位由双帧负责（测试里 afterFrames 可能同步落定）。
         // 成功那趟换了已载表、DOM 还没提交，补载交给 afterRender；这里只兜表没变的失败那趟。
         // 翻页模式没有视口读数，不做滚动回补；预取也不生产回补（否则可能顺带拉上一章）。
@@ -221,17 +238,19 @@ export class ReaderSession extends ReaderViewport {
     }
   }
 
-  /** 在途槽释放后补拉被在途挡下的跳章：滚动路径等 `settleJump`，无滚动视口路径等目标章到货。 */
-  private settlePendingLoad(): void {
-    const jump = this.pendingJumpNow
+  /** 成功后听书定位由 afterRender 处理。失败没有新 DOM 提交，在途槽释放时要补拉。 */
+  private settlePendingLoad(failed: boolean): void {
+    const jump = this.pendingJumpNow ?? (failed ? this.pendingReveal : null)
     if (jump !== null) {
       if (jump.index === this.failedIndex) return
       if (!this.mounted(jump.index)) void this.load(jump.index)
       return
     }
     const pagedIndex = this.pendingPagedJump
-    if (pagedIndex !== null && pagedIndex !== this.failedIndex && !this.mounted(pagedIndex)) {
-      void this.load(pagedIndex)
+    if (pagedIndex !== null && !this.mounted(pagedIndex)) {
+      // 当前章失败时把在途槽留给显式重试。旧页排队的邻章不再有用。
+      if (pagedIndex === this.failedIndex) this.pendingPrefetch = null
+      else void this.load(pagedIndex)
       return
     }
     const prefetch = this.pendingPrefetch
