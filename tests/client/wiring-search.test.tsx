@@ -1349,6 +1349,39 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     expect(screen.getByRole('button', { name: '搜索' })).toBeTruthy() // 再搜是新一轮
   })
 
+  it('首组返回前停止，回看显示已停止，不报没有结果或中断', async () => {
+    const job = snap({ phase: 'failed', total: 3, done: 0, next: 0, added: [], cancelled: true, error: '已取消' })
+    mountSearch(coreDeps({ apiGet: readsOf(job) }))
+    expect(await screen.findByText(/已停止/)).toBeTruthy()
+    expect(screen.queryByText(/没有结果|搜索中断/)).toBeNull()
+  })
+
+  it('首组返回前失败时显示失败原因，不提示没有结果', async () => {
+    const job = snap({ phase: 'failed', total: 3, done: 0, next: 0, added: [], error: '没有权限' })
+    mountSearch(coreDeps({ apiGet: readsOf(job) }))
+    expect(await screen.findByText(/搜索中断：没有权限/)).toBeTruthy()
+    expect(screen.queryByText('没有结果')).toBeNull()
+  })
+
+  it('回看已停止的搜索保留命中，只显示已停止，真实失败仍显示原因', async () => {
+    const base: Partial<SearchJobSnapshot> = {
+      phase: 'failed',
+      total: 3,
+      done: 1,
+      next: 1,
+      added: [hitGroup('停止前命中')],
+    }
+    const first = mountSearch(
+      coreDeps({ apiGet: readsOf(snap({ ...base, cancelled: true, error: '任务已取消：用户停止了搜索' })) }),
+    )
+    await screen.findByText(/已停止 · 本轮搜过/)
+    expect(within(openPerSourceAxis()).getByText('停止前命中')).toBeTruthy()
+    expect(screen.queryByText(/搜索中断/)).toBeNull()
+    first.unmount()
+    mountSearch(coreDeps({ apiGet: readsOf(snap({ ...base, cancelled: false, error: '读取任务失败' })) }))
+    expect(await screen.findByText(/搜索中断：读取任务失败/)).toBeTruthy()
+  })
+
   it('推送可用时读数从帧里来：本轮零次快照轮询，终态帧自己关流', async () => {
     let closed = false
     const frames: Array<(data: string) => void> = []

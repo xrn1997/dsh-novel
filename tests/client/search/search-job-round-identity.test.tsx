@@ -2,11 +2,17 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useSearchJob } from '../../../packages/client/src/search/search-job.js'
+import {
+  useSearchPolling,
+  resetSearchSurface,
+  searchSurface,
+} from '../../../packages/client/src/search/search-surface.js'
 import { SearchJobs } from '@dsh-novel/server/services/sources/search-job.js'
 import type { SearchGroup } from '@dsh-novel/shared/wire.js'
 import { makeCoreDeps } from '../fake-deps.js'
 import type { DepsOverrides } from '../fake-deps.js'
 import { pick } from '../../support/fixture.js'
+import { deferred } from '../../support/async.js'
 
 /**
  * 搜索观察 module 的**轮次身份**测试（身份与游标不可分开）。
@@ -163,6 +169,87 @@ describe('搜索观察 module：轮次身份与游标不可分开（换轮 = 丢
     // 恢复走显式基线重读（挂载一次 + 换轮一次），不是把首帧切片当基线
     expect(apiGet.mock.calls.filter((c) => c[0].includes('since=0')).length).toBeGreaterThanOrEqual(2)
     expect(pick(streams, 0).signal.aborted).toBe(true)
+  })
+
+  it('主动停止的同一轮，从实时帧到重挂载都保留命中和已停止状态，不恢复成错误', async () => {
+    const jobs = makeJobs()
+    startRound(jobs, '甲词', ['A-only'])
+    const { streams, apiEventStream } = captureStreams()
+    const deps = serverDeps(jobs, { apiEventStream })
+    const first = renderHook(() => useSearchJob(deps))
+    await waitFor(() => expect(streams).toHaveLength(1))
+    jobs.cancel('停止')
+    await act(async () => pick(streams, 0).onFrame(JSON.stringify({ job: jobs.snapshot(1) })))
+    expect(first.result.current.error).toBeNull()
+    expect(first.result.current.round?.cancelled).toBe(true)
+    const stopped = first.result.current.round
+    first.unmount()
+    const second = renderHook(() => useSearchJob(deps))
+    await waitFor(() => expect(second.result.current.round).toEqual(stopped))
+    expect(second.result.current.error).toBeNull()
+    expect(streams.filter((s) => !s.signal.aborted)).toHaveLength(0)
+  })
+
+  it('恢复另一轮已停止的基线时不报中断，保留全部分组且无需重连', async () => {
+    const jobs = makeJobs()
+    startRound(jobs, '甲词', ['A'])
+    const { streams, apiEventStream } = captureStreams()
+    const deps = serverDeps(jobs, { apiEventStream })
+    const hook = renderHook(() => useSearchJob(deps))
+    await waitFor(() => expect(streams).toHaveLength(1))
+    startRound(jobs, '乙词', ['B1', 'B2'])
+    jobs.cancel('停止')
+    await act(async () => pick(streams, 0).onFrame(JSON.stringify({ job: jobs.snapshot(1) })))
+    await waitFor(() => expect(groupIds(hook)).toEqual(['B1', 'B2']))
+    expect(hook.result.current.round).toMatchObject({ id: 'B', running: false, cancelled: true })
+    expect(hook.result.current.error).toBeNull()
+    expect(streams.filter((s) => !s.signal.aborted)).toHaveLength(0)
+  })
+
+  it('同轮停止请求迟到的失败不覆盖已经收到的终态', async () => {
+    const jobs = makeJobs()
+    startRound(jobs, '甲词', ['A'])
+    const cancel = deferred<never>()
+    const { streams, apiEventStream } = captureStreams()
+    const deps = serverDeps(jobs, { apiEventStream, apiSend: vi.fn(() => cancel.promise) })
+    const hook = renderHook(() => useSearchJob(deps))
+    await waitFor(() => expect(streams).toHaveLength(1))
+    act(() => hook.result.current.cancel())
+    jobs.cancel('停止')
+    await act(async () => pick(streams, 0).onFrame(JSON.stringify({ job: jobs.snapshot(1) })))
+    await act(async () => cancel.reject(new Error('回执丢失')))
+    expect(hook.result.current.round).toMatchObject({ running: false, cancelled: true })
+    expect(hook.result.current.error).toBeNull()
+  })
+
+  it('提交回执晚于卸载：全局任务面立即恢复，离场的观察者不再开流或查询', async () => {
+    const jobs = makeJobs()
+    resetSearchSurface()
+    const readRound = vi.fn(async () => jobs.snapshot())
+    const global = renderHook(() => useSearchPolling({ readRound, idlePollMs: 60_000 }))
+    const receipt = deferred<{ jobId: string }>()
+    const { streams, apiEventStream } = captureStreams()
+    const deps = serverDeps(jobs, {
+      apiEventStream,
+      apiSend: vi.fn(async () => {
+        startRound(jobs, '甲词', ['A'])
+        return receipt.promise
+      }),
+    })
+    const hook = renderHook(() => useSearchJob(deps))
+    await act(async () => {})
+    const result = hook.result.current.submit('甲词')
+    hook.unmount()
+    await act(async () => {
+      receipt.resolve({ jobId: 'A' })
+      expect(await result).toBeNull()
+    })
+    expect(streams).toHaveLength(0)
+    expect(deps.apiGet).toHaveBeenCalledTimes(1)
+    expect(jobs.snapshot()).toMatchObject({ id: 'A', phase: 'running', cancelled: false })
+    expect(searchSurface.get().round).toMatchObject({ id: 'A', phase: 'running' })
+    global.unmount()
+    resetSearchSurface()
   })
 
   it('resume:false：快照读照做，但不开观察通道；自己提交后观察照常', async () => {

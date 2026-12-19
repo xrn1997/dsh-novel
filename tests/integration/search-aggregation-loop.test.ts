@@ -221,6 +221,34 @@ describe('聚合搜索主链路：多源后台任务 → 相关性分档 → 按
     expect(searchesByHost.get('fail.example')).toBe(beforeFail)
   })
 
+  it('搜索切轮时，已连接的 SSE 直接收到新轮和它的首组，不因旧轮收尾而断开', async () => {
+    const gate = deferred<undefined>()
+    holdB = gate.promise
+    try {
+      const { jobId } = await valueOf<{ jobId: string }>(
+        await api(ROUTES.searchJob.path, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(bodies.searchJob('甲')),
+        }),
+      )
+      await vi.waitFor(() => expect(svc.searchJobSnapshot()).toMatchObject({ id: jobId, done: 2, phase: 'running' }))
+      const stream = await api(ROUTES.searchJobStream.path, { signal: AbortSignal.timeout(5000) })
+      const next = await runSearch('斗罗', [must(sourceIds['A站'], 'A站')])
+      const frames = (await stream.text())
+        .trim()
+        .split('\n\n')
+        .map((line) => (JSON.parse(line.slice('data: '.length)) as JobEnvelope<SearchJobSnapshot>).job)
+      expect(frames[0]).toMatchObject({ id: jobId, phase: 'running', next: 2 })
+      expect(frames[1]).toMatchObject({ id: next.id, phase: 'running', next: 0 })
+      expect(frames.flatMap((job) => (job?.id === next.id ? job.added : []))).toEqual(next.added)
+      expect(frames.at(-1)).toMatchObject({ id: next.id, phase: 'done' })
+    } finally {
+      holdB = undefined
+      gate.resolve(undefined)
+    }
+  })
+
   it('同一关键词的新轮仍在运行，错误或过期的停止请求不生效，同轮停止保留已返回的组', async () => {
     const old = await runSearch('斗罗')
     const gate = deferred<undefined>()

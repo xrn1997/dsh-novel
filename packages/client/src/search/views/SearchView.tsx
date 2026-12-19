@@ -94,7 +94,7 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
           })}
         </>
       )
-    ) : summary === null || summary.searched === 0 || view === null ? null : (
+    ) : summary === null || (summary.searched === 0 && !round?.cancelled) || view === null ? null : (
       <>
         {/* 视野收过一条时收口必须两个数并报：只报 hits 与默认视野对不上号。 */}
         {searchSummarySegments(t, {
@@ -160,6 +160,8 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
         )}
         {view !== null &&
           progress === null &&
+          error === null &&
+          !round?.cancelled &&
           view.parts.length === 0 &&
           (emptyPlan ? (
             <EmptyState title={t('search.empty.noSources.title')} hint={t('search.empty.noSources.hint')} />

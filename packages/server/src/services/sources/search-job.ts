@@ -46,9 +46,6 @@ export class SearchJobs extends RecentJob<Held> {
   /** 提交一轮搜索。**只留最近一轮**：新提交即替换上一轮（在跑的协作式收手），读面立刻指向新一轮，避免两真相同时在场。 */
   start(keyword: string, total: number, run: SearchJobRun): JobStarted {
     const prev = this.current
-    if (prev !== null && prev.phase === 'running') {
-      this.settleEnd(prev, 'killed', '已被新一轮搜索替换', '任务已被新一轮搜索替换')
-    }
     const id = this.newId()
     const held: Held = {
       id,
@@ -69,7 +66,12 @@ export class SearchJobs extends RecentJob<Held> {
       }),
     }
     this.current = held
-    this.signal.notify() // 新一轮开场：旧观察者据此把结果清零换轮
+    // settleEnd 会同步唤醒 SSE。先切槽，避免把旧轮终态当成最后一帧发出去并关流。
+    if (prev?.phase === 'running') {
+      this.settleEnd(prev, 'killed', '已被新一轮搜索替换', '任务已被新一轮搜索替换')
+    } else {
+      this.signal.notify()
+    }
     // 同步起跑：`run` 交出的 emit 必须在本函数返回前就在位，否则调用方紧接着 emit 的第一组会丢（被否的写法：`Promise.resolve().then(() => run(...))`）。
     // 每源答话留一行过程行进尾缓冲（没登记宿主即 `tie` 为 null）：行文把「结果条数」与「源状态」分成两轴——status 是源的验证态、不是
     // 本轮结果；条数用 cap 后实际进快照的数，截断时附原始数。单源失败点名 `error.code`；与 snapshot 分工照 ADR-0018 不变。
