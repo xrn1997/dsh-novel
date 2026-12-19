@@ -80,6 +80,9 @@ export const TEXT_IMPORT_WORKER_MIN_BYTES = 4 * 1024 * 1024
 
 /** 工作线程源码：把生产函数原样序列化进去（同一份实现，不复制第二套解码/切章判据）。
  *
+ *  直接在 worker 内写元数据，只回传编码和章数。回传整张章节表会让主线程在反序列化时
+ *  再次长时间阻塞，抵消切章移出主线程的收益（实测与被否方案见 ADR-0178）。
+ *
  *  `iconv-lite` 不能写成裸 `require`：`eval` worker 的裸 require 从**宿主进程 cwd** 解析，发布包里
  *  的 cwd 没有 `node_modules`，会在启动期直接 `Cannot find module`。用 `createRequire` 锚到本模块
  *  （打包后是 `lib/index.js`），按包位置解析 `package.json` 里声明的运行时依赖；cwd 再换也不影响。 */

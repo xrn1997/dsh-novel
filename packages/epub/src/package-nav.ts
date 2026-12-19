@@ -108,7 +108,8 @@ function parseNavDocument(
   const items = parseNavList(list, navPath, budget, variant)
   if (items.length === 0) rejectBook(`toc 导航里没有条目：${navPath}`)
   if (variant.unordered) {
-    // 规范要求 ol，部分书用 ul：结构语义没有歧义，按列表读并记下「这是变体」；不改走合成目录，否则真标题会被文件名盖掉。
+    // ul 仍有确定的层级和文档顺序。保留原目录并告警，便于追查格式差异。
+    // 改按 spine 合成目录会用文件名盖掉真实章名。这里仅放宽标签，仍要求有列表和条目。
     findings.add('itemNoted', WARN_NAV_UNORDERED, navPath, 'toc 导航使用 ul（规范要求 ol），已按列表读取', navPath)
   }
   return pruneDeadTargets(items, names, navPath, findings)
@@ -184,9 +185,9 @@ function parseNavPoint(point: Element, ncxPath: string, budget: XmlBudget): Epub
 }
 
 /**
- * 剪掉指向读不出的文档的目录条目：**只丢那一条**，子条目上提，父级分组与兄弟照留。目录是展示树，少一条不影响
- * 这本书读不读得动；全部悬空则得到空目录——仍不是坏书（阅读序列另有判据）。声明本身没有条目是另一件事
- * （parseNavDocument / parseNcx 的判空分支，坏目录）：主语是导航文档的结构，这里是有条目但目标指不到，两格不折叠。
+ * 目录只剪掉目标文件缺席的条目，子条目上提，保留父级和兄弟。即使全部悬空也只得到空目录。
+ * 这里不用 xhtmlRejectionOf，否则会因媒体类型不符而误剪仍有目标的条目。正文可读性另判（ADR-0061）。
+ * 导航文档本身没有条目属于结构错误，由 parseNavDocument / parseNcx 判定。
  */
 function pruneDeadTargets(
   items: readonly EpubNavItem[],

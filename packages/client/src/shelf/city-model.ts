@@ -113,7 +113,7 @@ export function cityMeta(book: Pick<ExploreBook, 'author' | 'kind' | 'wordCount'
 }
 
 /** 源行右端那句类数：读数是**这个源自己声明的分类入口数**，不是热度、不是跨源计数。源行只写名字，
- *  **分组不进这一行**（`ADR-0028` 已裁分组撑不起一级浏览轴）；当前源的分组由右区头行说一次。 */
+ *  **分组不进这一行**（分组撑不起一级浏览轴）；当前源的分组由右区头行说一次。 */
 export function kindCountLabel(kindCount: number, t: Translate = zhTranslate): string {
   return plural(t, kindCount, 'city.kinds.one', 'city.kinds.other', { n: kindCount })
 }

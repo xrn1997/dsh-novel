@@ -52,7 +52,8 @@ import { identityOf } from '../tts/book-identity.js'
 
 import type { ValueSource } from '../sources/value-source.js'
 import type { ShelfBook, DirectorModelCatalog } from '@dsh-novel/shared/wire.js'
-/** 生产入口与直装入口共用的调参袋：可选键缺席 = 取装配缺省；可选键显式 undefined 不落回（`exactOptionalPropertyTypes`）。 */
+/** 生产装配创建部件，直装入口接收现成部件。两边共用具名选项，避免位置参数错位，
+ *  也避免一个入口新增了调参项，另一个仍悄悄使用缺省值。缺席的键走装配缺省。 */
 export interface ReadingTuning {
   /** 活配置读数面（production 由组合根给）：缺省走 `resolveConfig(undefined)`，直装缝不另造缺省表。 */
   config?: ResolvedConfig

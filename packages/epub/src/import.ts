@@ -229,7 +229,7 @@ async function orchestrate(
       const cls = classifyHref(link, doc.path)
       if (cls.kind !== 'internal') continue
       const target = manifestByPath.get(cls.href.path)
-      // 与 enqueue 同一条判据（ADR-0120）：这里只为少排一次活队列，后果仍按引用级半径在绑定期给
+      // 与 enqueue 共用包层的可读性判据。这里跳过无效目标，绑定时再逐条报告失效引用。
       if (target === undefined || xhtmlRejectionOf(target, archiveNames) !== null) continue
       await enqueue(cls.href.path, null)
     }
@@ -471,9 +471,8 @@ async function orchestrate(
     if (!docs.has(cls.href.path)) {
       // 书内链接落不到阅读面：取消这一条的可点击性，文字一个字不丢——主语是「这一条引用」（半径表 itemPruned）
       const item = manifestByPath.get(cls.href.path)
-      // 三种来路各说一句（互斥）：不在 manifest 里；在 manifest 且是可读 XHTML → 只剩「归档里没有这一条」
-      // （可读 XHTML 早被 enqueue 收下）；其余 → 类型不符。类型这一问走包层的窄判据（`ADR-0120` 的
-      // 唯一抄本在 `package.ts` 的 `isXhtmlMediaType`），不在这里重抄 `mediaType` 比较式。
+      // enqueue 已收下所有可读的 XHTML。这里先区分未声明与类型不符，类型正确却没入队就只剩归档缺件。
+      // 绑定期按这个次序解释失败，所以单独问 isXhtmlMediaType，不沿用入队时先查路径的顺序。
       const why =
         item === undefined
           ? '不在 manifest 里'

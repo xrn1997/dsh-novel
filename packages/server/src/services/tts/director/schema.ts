@@ -172,8 +172,8 @@ function balancedObjectEnd(text: string, start: number): number | undefined {
 }
 
 /**
- * 宽松收 JSON：允许代码围栏与前后散文，但**恰好一个**顶层平衡对象才收；
- * 多个对象、未闭合对象或未闭合思考块一律 `null`——歧义时宁可整批回退规则版。
+ * 模型可能先给示例对象再给答案，取第一个会把示例写进演员表。允许围栏和散文，
+ * 但只接收一个完整的顶层对象。多个对象、未闭合对象或未闭合思考块都让整批回退到规则结果。
  */
 function parseJsonObjectLenient(rawText: string): unknown {
   const cleaned = stripThinkAndFence(rawText)

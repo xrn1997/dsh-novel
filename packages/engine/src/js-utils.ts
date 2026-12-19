@@ -80,14 +80,12 @@ export function base64EncodeBytes(bytes: number[]): string {
 const URL_ENCODER_UNRESERVED: RegExp = /[A-Za-z0-9\-_.*]/
 
 /**
- * `java.encodeURI(str[, charset])` 宿主实现：URLEncoder 表单编码语义——空格→`+`、保留集 `A-Za-z0-9-_.*`
- * 原样，其余字符按目标 charset 的字节逐字节 `%XX`（大写）。缺省/空/UTF-8 与其余编码名**共用这一条**：
- * 第二参只决定字节编码，不是两套字符表（`~`/`!`/`'`/`(`/`)` 一律百分号转义）。
+ * 脚本调用 `java.encodeURI` 时，查询串和签名要与宿主 URLEncoder 的字节一致（ADR-0003）。
+ * 只把 `encodeURIComponent` 产生的 `%20` 换成 `+` 仍会漏转义 `~!'()`，影响二次编码的结果。
+ * 所有字符集共用上面的保留集。第二参只决定其余字符按哪种编码转成大写 `%XX`，缺省用 UTF-8。
+ * 逐字符交给 iconv 也保留了不可映射字符的替换行为。脚本全局的 `encodeURIComponent` 和请求层各自独立。
  *
- * 统一逐字符走 iconv（不再分 `encodeURIComponent` 一支）：保留字符（`/`、`&`、`=`）必须仍被转义成 `%2F`
- * 一类，逐字符再套同一张保留集正好等价于对每个字符跑一次表单编码；`iconv.encode` 对不可映射字符给替换符，
- * 比 `encodeURIComponent` 抛错更接近宿主行为。认不出的 charset **点名抛**：静默退成 UTF-8 会把关键词编成
- * 站点解不开的字节（矩阵行 `h-java-encode-uri-charset`）。
+ * 未知字符集直接报出名称。退回 UTF-8 可能让站点解不开关键词，照宿主回空串又会把拼写错误伪装成零命中。
  */
 export function uriEncode(s: string, enc?: string | null): string {
   const raw = enc === undefined || enc === null ? '' : enc.trim()

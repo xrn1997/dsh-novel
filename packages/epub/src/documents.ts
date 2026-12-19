@@ -33,8 +33,9 @@ import {
  *   **资源**仍走白名单重建，白名单外的可见元素报错点名资源（见 `resources.ts`）。
  * ④ **被剥离子树里的锚点是一份事实，不是「没有这个锚点」**：`scanXhtml` 记进 `strippedAnchors`（不是
  *   `anchors`），绑定期据此把目标**降级**（导航跳到文档开头、内链降级成纯文本）并记痕，而不是报「不存在」。
- *   拼写错、从未存在的 id 同样按该条降级，两种缺失只差动作句。**第三格**：锚点在源里也在树上，但承载它的是
- *   body——`documentAnchor` 记它，等价于「无片段」，不降级也不该拒。三格少一格就会把真书写法读成坏书。
+ *   拼写错、从未存在的 id 同样按该条降级，两种缺失只差动作句。
+ *   body 的 id 指向整页开头，用 `documentAnchor` 表示。正文树里没有 body 节点，
+ *   给它分配节点 ID 会让目录指向一个客户端无法定位的目标。
  */
 
 /** 图片绑定结果：资源 ID 与**显示**宽高（EXIF 旋转已由资源层折算） */
@@ -240,7 +241,8 @@ export function scanXhtml(root: Element, budget: XmlBudget, nextAnchorId: () => 
       }
       const names = anchorNamesOf(child)
       if (names.length > 0) {
-        // 撞名不是歧义：树上承载它的是**文档序第一个**，后来的同名元素照样读出来；这里记下撞过的名字，由编排层留痕
+        // 出版模板会复用 id。按文档顺序让首个元素承接链接，其余元素仍保留正文。
+        // 每个重名只告警一次。链接目标有歧义，不影响其他章节的可读性。
         const fresh = names.filter((n) => !anchors.has(n))
         // 成员判定用 Set：文档可以有十万个互不相同的 id，`includes` 会把这里拖成 O(n²)
         for (const dupName of names) {

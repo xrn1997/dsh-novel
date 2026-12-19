@@ -11,7 +11,7 @@ import { canonUrl } from '../http/request.js'
  *
  * 为什么另起一个持有者而不扩 `SearchJobs`：那边是**游标增量**，读方自己把帧接成列表；这里续页改写的不只是
  * 新条目，还有 `page` / `hasMore` 这些**整轮**读数，游标装不下「同一轮的读数变了」。本模块不做跨源归并：
- * 一条命中就是一本书（口径见 `ADR-0028`）。累积必须住在这里：续页要跨页记忆（去重与「本页零新增 = 到底」），
+ * 一条命中就是一本书。累积必须住在这里：续页要跨页记忆（去重与「本页零新增 = 到底」），
  * 而浏览器半刻意什么都不握。
  *
  * 与 `search-job` 同口径：宿主登记（kind `novel-explore`）、终态单点 `end`、变了就 `notify`、协作式取消；
@@ -85,7 +85,7 @@ function dedupKeyOf(hit: SearchHit): string {
   return hit.url === null || hit.url === '' ? `${hit.title}\u0000${hit.author ?? ''}` : canonUrl(hit.url)
 }
 
-/** 组里的命中 → 快照里的书。**不做任何合并**：一条命中就是一本书，顺序就是站点给的顺序（口径见 `ADR-0028`）。
+/** 组里的命中 → 快照里的书。**不做任何合并**：一条命中就是一本书，顺序就是站点给的顺序。
  *  可空字段照 `SearchHit` 原样落 `null`，**不折成缺键**；唯一收口是空串封面——`coverUrl: ''` 说的是「没封面」，
  *  让它穿过去会让 `<img src="">` 替用户演一次加载失败。 */
 function booksOf(hits: readonly SearchHit[]): ExploreBook[] {

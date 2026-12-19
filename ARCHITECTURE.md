@@ -175,7 +175,7 @@ packages/client/src/
 - **语音服务**：宿主或社区插件经 cordis 暴露的合成服务，由适配器归一成 `SpeechEngine`；缺席 / 未就绪 / 在场读不出三态不折叠（`ADR-0083`）。
 - **音色作用域**：角色锁与旁白的命名空间，由引擎 id、供应商与模型决定；换供应商即换作用域，旧记录按当前目录迁移。
 - **能力表**：一个源被授予的外部能力：`net` / `cookie` / `webview` / `cpuMs` / `memoryMb` / `filesystem`。
-- **同站 / PSL**：同站 = 同一 eTLD+1；跨站 = 不同 eTLD+1 或端口不同（cookie 无端口维度，见 `ADR-0039`）。
+- **同站 / PSL**：同站按 eTLD+1 判断。转发请求头还要比对端口（`ADR-0170`），脚本读取 Cookie 不比端口（`ADR-0172`）。
 - **配置缝**：`packages/server/src/config.ts` 的默认值、归一与校验；归一后作为服务装配的输入。
 - **组合根**：`packages/plugin/src/index.ts` 的装配与注册入口；服务层不许反向 import 它。
 - **DSH 组件**：`cordis.patch.yml` 的一条 `insert` row：独立 Loader entry / fiber，可单独启停；一个 npm 包可声明多条，不等于 workspace 包。

@@ -31,7 +31,7 @@ import { firstLineOf } from '@dsh-novel/shared/message.js'
  *    不是「搜了没命中」；答了零条不是「没响应」。零命中那句只在真有答复时才说。
  *
  * 浮层是覆盖层：遮罩、Esc、入场焦点、Tab 圈与关后还焦都是**模态契约**的落点（`views/dialog.tsx`）。
- * **一次跨源会换掉搜索面的那一轮**（单槽，`ADR-0046` / `ADR-0028` 的既有裁决，不是缺陷）。
+ * **一次跨源会换掉搜索面的那一轮**（详情发起跨源搜索见 ADR-0028，搜索共用单槽见 ADR-0139）。
  */
 export function CityBookSheet({
   book,
@@ -63,7 +63,7 @@ export function CityBookSheet({
 
   /** 跨源那一次的关键词，本层只在这里向 `sheetKeyword` 取一次；本轮身份认 `ownId`，不是这个串。 */
   const keyword = sheetKeyword(book)
-  /** 本轮身份守卫：服务端只有一个槽、观察者跟随最近一轮（`ADR-0046`），本层只认自己 POST 回来的
+  /** 本轮身份守卫：服务端只有一个槽、观察者跟随最近一轮，本层只认自己 POST 回来的
    *  jobId——关键词相同也不是身份。**不顺手 cancel**：那是别人正在看的轮次。 */
   const round = search.round
   const ownRound = round !== null && ownId !== null && round.id === ownId ? round : null

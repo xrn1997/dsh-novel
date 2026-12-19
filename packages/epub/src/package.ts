@@ -88,7 +88,8 @@ export async function readEpubPackage(archive: EpubArchive, limits: Partial<Epub
     domLimits,
     findings,
   )
-  // 路径索引只建一次：同一路径被两个 id 声明时先声明者胜（与 parseSpine 的 seenPaths 同一条判据）。
+  // spine 按 idref 找声明，链接和资源按路径找第一条声明。混用两种键会干扰重复 id 检查。
+  // 路径索引只在这里建。若导入层另建一份并让后声明者覆盖，同一文件可能被当成两种媒体类型。
   const manifestByPath = new Map<string, EpubManifestItem>()
   for (const item of opf.manifest.values()) if (!manifestByPath.has(item.path)) manifestByPath.set(item.path, item)
 

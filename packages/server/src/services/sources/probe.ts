@@ -60,7 +60,8 @@ export async function probeSource(
       if (page.shape === 'info' || page.contexts.length === 0) continue
       rowsSeen = true
       // 书名规则缺失是搜索面的 RuleMissing（此处为类型收窄）；条目装配一律交 `hitsOfContexts`——
-      // 空书名、坏字段、规则来源档与搜索面同一份判据，探针不再自己读首条标题。
+      // 首行可能没有书名，后面仍有可读条目。只检查首行会把能搜到书的源误判为坏源。
+      // 逐行装配会多跑脚本，但只验书名会计入搜索因其他字段出错而跳过的行。
       if (source.rules.ruleBookName === null) return fail('RuleMissing', '源未声明 ruleBookName', 0)
       const hits = await hitsOfContexts(source, 'search', page.subEval, page.contexts, page.landedUrl)
       // 有行但一行都装配不成书：与 0 条同路，换下一个关键词；全部词都没有书目才 broken。

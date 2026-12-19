@@ -129,6 +129,7 @@ function encodeFormCharset(body: string, charset: string): string {
  * GET 的 query 按声明 charset 重编码（与表单体共用 `encodeFormCharset` 的「转义段解码后重编码」口径）：
  * 只动 `?` 之后、`#` 之前的 query 段，scheme/host/path 与 fragment 一字不改。POST/HEAD 不在此改——
  * 宿主的 `<charset>` GET 口径只覆盖 query，POST 参数在体里，由 `encodeFormCharset` 处理。
+ * 模板插值时还不知道最终方法和字符集。提前编码整条 URL 还会改写路径，导致旧站点找不到资源。
  */
 function encodeQueryCharset(url: string, charset: string): string {
   if (!iconv.encodingExists(charset) || /^utf-?8$/i.test(charset.replace(/_/g, '-'))) return url
@@ -206,7 +207,8 @@ export function assembleRequest(
     ...(option?.js === undefined ? {} : { js: option.js }),
   }
   // 体形状判据只算一次：走 JSON 插值就必须补 JSON 默认头，否则站点把 JSON 当表单解（签名/关键字为空）。
-  // 布尔体（`body:{…}`）由 `jsonBody` 标记、字符串体由 `isJsonBodyText` 认——两者共用同一个字面判据。
+  // 对象体有 `jsonBody` 标记，脚本生成的 JSON 字符串没有。插值与默认头共用同一判据。
+  // 插值前的模板可能含占位符，不能靠 JSON.parse 是否成功决定按哪种格式发送。
   const jsonBody = option?.body !== undefined && isJsonBodyText(option, plan.headers)
   // HEAD 是「只看响应头」的方法，**不发 body**：免得把表单体连同 urlencoded 头一起发出去，把元数据探测变成真的写请求。
   if (option?.body !== undefined && method !== 'HEAD') {

@@ -268,7 +268,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     writeOk(res, service.exploreSources())
   },
   exploreList: async ({ req, res, service }) => {
-    // 分类轮次复用搜索的「提交 + 快照 + SSE」读面。浏览轴是「先点名一个源、逛它自己的分类」（`ADR-0028`）：
+    // 分类轮次复用搜索的「提交 + 快照 + SSE」读面。浏览轴是「先点名一个源、逛它自己的分类」：
     // 缺 body 字段 = 400，源不存在由门面判据抛错。
     const body = await readJsonBody(req)
     const { sourceId, kind } = readBodies.exploreList(body)
