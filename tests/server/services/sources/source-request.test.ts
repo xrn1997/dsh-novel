@@ -47,6 +47,40 @@ describe('SourceRequest', () => {
     expect(seen).toEqual(['https://s.com/x', 'https://s.com/x'])
   })
 
+  it('等待源级限速时取消，不再发起新的 WebView 导航', async () => {
+    let now = 0
+    const ctrl = new AbortController()
+    const limiter = new RateLimiter(
+      { limit: 1, intervalMs: 50 },
+      {
+        now: () => now,
+        sleep: async (ms) => {
+          ctrl.abort()
+          now += ms
+        },
+      },
+    )
+    await limiter.acquire()
+    const fetch = vi.fn(async () => ({
+      html: '迟到',
+      finalUrl: 'https://s.com/w',
+      status: 200,
+      headers: {},
+      cookies: [],
+    }))
+    const sr = createSourceRequest({
+      fetcher: createFetcher({ egress: TRUSTED_EGRESS, fetchImpl: async () => html('h') }),
+      webview: { fetch },
+      cookieJar: new CookieJar(),
+      jsTimeoutMs: () => 1000,
+      rateLimiterFor: () => limiter,
+    })
+    const source = sourceFixture()
+    const plan = { ...assembleRequest('https://s.com/w', {}, source.baseUrl), webView: true }
+    await expect(sr.fetchPage(source, plan, { signal: ctrl.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('webview 分支也过限速', async () => {
     let now = 0
     const sleeps: number[] = []

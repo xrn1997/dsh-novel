@@ -1,5 +1,6 @@
 import { RuleEvalError } from '@dsh-novel/engine/index.js'
 import type { Facet } from '@dsh-novel/engine/index.js'
+import { withSourceRuntime } from '@dsh-novel/engine/source-runtime.js'
 import { detailContextOf, firstValue, itemContextsOf, staticTocUrl, tocUrlFromContext, urlFieldOf } from '../bridge.js'
 import type { Page, SubRuleEval } from '../bridge.js'
 import type { PageCache } from '../cache/cache.js'
@@ -54,6 +55,29 @@ function makeTocMemo(memoKey: string, chapters: ChapterEntry[]): TocMemo {
   return { memoKey, chapters, canonicalUrls: new Set(chapters.map((c) => canonUrl(c.url))) }
 }
 
+interface TocFlight {
+  abort(reason: unknown): void
+  promise: Promise<TocMemo>
+  waiters: number
+}
+
+/** 等待者各自退场；只有结算前最后一个等待者取消才会中止共享抓取。无信号的读者等到结算。 */
+function waitForToc(flight: TocFlight, signal?: AbortSignal): Promise<TocMemo> {
+  flight.waiters++
+  if (signal === undefined) return flight.promise
+  return new Promise((resolve, reject) => {
+    const abort = (): void => {
+      const reason: unknown = signal.reason
+      if (--flight.waiters === 0) flight.abort(reason)
+      reject(reason instanceof Error ? reason : new Error(String(reason)))
+    }
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+    // 等待者全部离开后仍消费上游的迟到失败。
+    void flight.promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
+}
+
 /** 目录内存缓存上限：读面一次只读一本，留几本给换书/返回；超出按最久未用淘汰。 */
 const TOC_MEMO_LIMIT = 8
 
@@ -73,7 +97,7 @@ function redactUrlsIn(text: string): string {
 }
 
 export class OnlineReading {
-  private readonly tocInflight = new Map<string, Promise<TocMemo>>()
+  private readonly tocInflight = new Map<string, TocFlight>()
   private readonly tocMemo = new Map<string, TocMemo>()
   /** refresh 写回即 +1：普通读只在自己起飞后没有 refresh 写回时才允许覆盖内存目录——晚到的旧结果不能把刚刷新的那一份盖回去。 */
   private memoWriteSeq = 0
@@ -85,29 +109,38 @@ export class OnlineReading {
 
   /** 目录：进程内缓存优先（refresh 绕过）+ 磁盘缓存/in-flight 去重（身份见 `tocReadKey`）+ 翻页闸跟进。`async` 只为把源查找的
    *  抛错收成 rejection；在途登记在返回前同步完成——同身份的并发读仍能 join 到同一发。 */
-  async toc(sourceId: string, bookUrl: string, opts?: { refresh?: boolean }): Promise<ChapterEntry[]> {
-    return (await this.tocMemoOf(sourceId, bookUrl, opts)).chapters
+  async toc(sourceId: string, bookUrl: string, opts?: ChapterReadOptions): Promise<ChapterEntry[]> {
+    return (await this.tocMemoOf(sourceId, bookUrl, opts?.signal, opts?.refresh)).chapters
   }
 
   /** 目录 + 规范化地址集一起取：章节正文既要目录知识，也要 stopUrls；两者只算一次。 */
-  private async tocMemoOf(sourceId: string, bookUrl: string, opts?: { refresh?: boolean }): Promise<TocMemo> {
+  private async tocMemoOf(sourceId: string, bookUrl: string, signal?: AbortSignal, refresh = false): Promise<TocMemo> {
+    signal?.throwIfAborted()
     const s = this.requireSource(sourceId)
     // 代际在起飞前算一次，读与写共用同一个值：在途请求写的就是它起飞时的代际，换规则后的读永远看不见。
     const epoch = rulesEpoch(s.rules, s.baseUrl, 'toc')
     const memoKey = tocReadKey(sourceId, bookUrl, epoch, false)
-    if (opts?.refresh !== true) {
+    if (!refresh) {
       const hit = lruTouch(this.tocMemo, memoKey)
       if (hit !== undefined) return hit
     }
-    const key = tocReadKey(sourceId, bookUrl, epoch, opts?.refresh === true)
+    const key = tocReadKey(sourceId, bookUrl, epoch, refresh)
     const inflight = this.tocInflight.get(key)
-    if (inflight !== undefined) return inflight
+    if (inflight !== undefined) return waitForToc(inflight, signal)
+    const ctrl = new AbortController()
+    const forget = (): void => {
+      if (this.tocInflight.get(key) === flight) this.tocInflight.delete(key)
+    }
     const writeSeq = this.memoWriteSeq
-    const p = this.getTocInner(s, bookUrl, epoch, writeSeq, opts)
+    // 可取消的发起方可能先退场。目录脚本的运行时跟随共享任务，不能随首个请求销毁。
+    const promise = withSourceRuntime(() => this.getTocInner(s, bookUrl, epoch, writeSeq, refresh, ctrl.signal), {
+      independent: signal !== undefined,
+    })
       .then((chapters) => {
+        ctrl.signal.throwIfAborted()
         const memo = makeTocMemo(memoKey, chapters)
         // refresh 的结果也写回非 refresh 槽：普通读只有起飞后没发生过 refresh 写回才写——并发时宁少存一次，也不让旧目录盖回新目录。
-        if (opts?.refresh === true) {
+        if (refresh) {
           lruInsert(this.tocMemo, memoKey, memo, TOC_MEMO_LIMIT)
           this.memoWriteSeq += 1
         } else if (this.memoWriteSeq === writeSeq) {
@@ -115,19 +148,25 @@ export class OnlineReading {
         }
         return memo
       })
-      .finally(() => {
-        this.tocInflight.delete(key)
-      })
-    this.tocInflight.set(key, p)
-    return p
+      .finally(forget)
+    const flight: TocFlight = {
+      promise,
+      waiters: 0,
+      abort(reason) {
+        // 网络层可能不响应中止。先腾出位置，让新请求独立进行；旧请求迟到时不能清掉新请求。
+        forget()
+        ctrl.abort(reason)
+      },
+    }
+    this.tocInflight.set(key, flight)
+    return waitForToc(flight, signal)
   }
 
   /** 将正文读取绑定到发起时的目录；刷新后仍可取原地址。替换规则或删除源则中断，不能交给另一代规则解释。 */
   async textSnapshot(sourceId: string, bookKey: string, signal?: AbortSignal): Promise<TextSnapshot> {
     const source = this.requireSource(sourceId)
     const epoch = rulesEpoch(source.rules, source.baseUrl, 'content')
-    signal?.throwIfAborted()
-    const memo = await this.tocMemoOf(sourceId, bookKey)
+    const memo = await this.tocMemoOf(sourceId, bookKey, signal)
     return {
       chapters: memo.chapters,
       read: async (index, signal) => {
@@ -149,7 +188,7 @@ export class OnlineReading {
     const epoch = rulesEpoch(s.rules, s.baseUrl, 'content')
     // 目录上移到缓存读取之前：正文槽位含章名（挡章序位移串配，矩阵 `g-cache-slot-chapter-name`）。代价如实记：热正文缓存不再能
     // 单独服务一章——目录缺失时会真发一次目录抓取（章名只存在于目录里，这是必然代价）。
-    const tocMemo = await this.tocMemoOf(sourceId, bookKey)
+    const tocMemo = await this.tocMemoOf(sourceId, bookKey, opts?.signal)
     return this.readFromMemo(s, bookKey, chIndex, tocMemo, epoch, opts)
   }
 
@@ -322,10 +361,12 @@ export class OnlineReading {
     bookUrl: string,
     epoch: string,
     writeSeq: number,
-    opts?: { refresh?: boolean },
+    refresh: boolean,
+    signal: AbortSignal,
   ): Promise<ChapterEntry[]> {
-    if (opts?.refresh !== true) {
+    if (!refresh) {
       const cached = await this.parts.cache.getToc(s.id, bookUrl, epoch)
+      signal.throwIfAborted()
       if (cached !== null) return cached
     }
     // 目录三规则任一缺失不得降级 `?? ''`——空串规则返回整页文本。列表选择器：对象方言取 ruleChapterList，平铺方言缺它时回退
@@ -354,18 +395,26 @@ export class OnlineReading {
       s.rules.ruleTocUrl,
       s.rules.ruleDetailInit,
       bookUrl,
-      () => fetchSourceText(this.parts.request, s, bookUrl),
+      async () => {
+        signal.throwIfAborted()
+        const html = await fetchSourceText(this.parts.request, s, bookUrl, { signal })
+        signal.throwIfAborted()
+        return html
+      },
       subEval,
     )
+    signal.throwIfAborted()
     const isVipRule = s.rules.ruleChapterIsVip ?? null
     const isVolumeRule = s.rules.ruleChapterIsVolume ?? null
     const isPayRule = s.rules.ruleChapterIsPay ?? null
     const updateTimeRule = s.rules.ruleChapterUpdateTime ?? null
     const extract = async (page: Page): Promise<ChapterEntry[]> => {
+      signal.throwIfAborted()
       const listV = await subEval(listRule, { html: page.body, json: page.json, baseUrl: page.url }, 'toc', 'list')
       const out: ChapterEntry[] = []
       let fellBack = 0
       for (const ctx of itemContextsOf(listV, page.url, page.body)) {
+        signal.throwIfAborted()
         const name = firstValue(await subEval(ruleChapterName, ctx, 'toc', 'value'), 'toc')
         // 章地址是 URL 位（多命中取首项，理由单点在 bridge.urlFieldOf，矩阵行 `b-url-value-first-item`）
         const href = await urlFieldOf(subEval, ruleChapterUrl, ctx, 'toc')
@@ -410,7 +459,7 @@ export class OnlineReading {
     }
     const result = await this.followOrSingle(
       tocUrl,
-      (u) => this.fetchPage(s, u),
+      (u) => this.fetchPage(s, u, signal),
       extract,
       s.rules.nextTocUrl, // null → 短路单页（该源无翻页发现能力，不做 next 跟进）
       (c) => c.url,
@@ -419,7 +468,8 @@ export class OnlineReading {
       subEval,
     )
     const chapters = result.items
-    if (opts?.refresh === true || this.memoWriteSeq === writeSeq) {
+    signal.throwIfAborted()
+    if (refresh || this.memoWriteSeq === writeSeq) {
       await this.parts.cache.setToc(s.id, bookUrl, epoch, chapters)
     }
     return chapters
@@ -452,6 +502,7 @@ export class OnlineReading {
 
   /** 抓取一页：URL 可带 `,{option}` 选项后缀——选项语义走 assembleRequest 单点，charset 声明进解码链；`webView`/`webJs` 选项走真浏览器，浏览器 cookie 回灌 HTTP jar。 */
   private async fetchPage(s: NovelSource, url: string, signal?: AbortSignal): Promise<Page> {
+    signal?.throwIfAborted()
     const plan = assembleRequest(url, {}, s.baseUrl)
     return this.parts.request.fetchPage(s, plan, signal === undefined ? undefined : { signal })
   }

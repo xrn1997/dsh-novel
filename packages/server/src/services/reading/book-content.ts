@@ -36,7 +36,7 @@ export interface ChapterReadOptions {
 
 export interface BookContentOnline {
   textSnapshot(sourceId: string, bookKey: string, signal?: AbortSignal): Promise<TextSnapshot>
-  toc(sourceId: string, bookUrl: string, opts?: { refresh?: boolean }): Promise<ChapterEntry[]>
+  toc(sourceId: string, bookUrl: string, opts?: ChapterReadOptions): Promise<ChapterEntry[]>
   chapterText(sourceId: string, bookKey: string, index: number, opts?: ChapterReadOptions): Promise<string>
 }
 
@@ -56,15 +56,17 @@ export class BookContent {
   /** 目录：本地适配器读持久化目录；在线适配器走缓存/在途去重/翻页那条管线。
    *  三个读动词一律 `async`：分流与「本地书未挂载」的抛错收成 rejection，HTTP 面与工具面
    *  都按 promise 消费，不要求调用方自己 try/catch 同步段。 */
-  async toc(sourceId: string, bookUrl: string, opts?: { refresh?: boolean }): Promise<ChapterEntry[]> {
+  async toc(sourceId: string, bookUrl: string, opts?: ChapterReadOptions): Promise<ChapterEntry[]> {
+    opts?.signal?.throwIfAborted()
     if (this.isLocal(sourceId)) return this.requireLocal().getToc(bookUrl)
     return this.parts.online.toc(sourceId, bookUrl, opts)
   }
 
   /** 目录导航：本地 EPUB 读原生 nav/NCX；其余按线性目录派生平面树（派生单点在 wire）。 */
-  async navigation(sourceId: string, bookUrl: string): Promise<BookNavigation> {
+  async navigation(sourceId: string, bookUrl: string, signal?: AbortSignal): Promise<BookNavigation> {
+    signal?.throwIfAborted()
     if (this.isLocal(sourceId)) return this.requireLocal().getNavigation(bookUrl)
-    const chapters = await this.toc(sourceId, bookUrl)
+    const chapters = await this.toc(sourceId, bookUrl, signal === undefined ? undefined : { signal })
     return { chapters, items: planarNavigation(chapters) }
   }
 

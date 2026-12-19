@@ -18,6 +18,8 @@ export { RuntimeTimeoutError, RuntimeWorkerError } from './worker-session.js'
  */
 
 export interface SourceRuntimeOptions {
+  /** 独立操作可比发起它的调用活得更久（例如多方合并的目录请求），不能借用发起方的帧。 */
+  independent?: boolean
   /** 源能力表的 V8 堆预算（MB）；缺省不设，交宿主默认。只约束堆，不约束 ArrayBuffer。 */
   memoryMb?: number
 }
@@ -85,7 +87,7 @@ export function currentSourceRuntime(): SourceRuntimeFrame | null {
  */
 export function withSourceRuntime<T>(fn: () => Promise<T>, opts: SourceRuntimeOptions = {}): Promise<T> {
   const existing = storage.getStore()
-  if (existing !== undefined && existing.depth === 0) return fn()
+  if (existing !== undefined && existing.depth === 0 && opts.independent !== true) return fn()
   const frame = new SourceRuntimeFrame(opts.memoryMb)
   return storage.run(frame, async () => {
     try {

@@ -44,7 +44,7 @@ function shelfUpdate<T>(apply: () => T): T {
   }
 }
 
-/** 断连闸（TTS 合成 / 组织这类长请求共用）：客户端走了就取消并放弃写响应（否则 `WriteAfterEnd`），
+/** 断连闸（阅读、导出与 TTS 长请求共用）：客户端走了就取消并放弃写响应（否则 `WriteAfterEnd`），
  *  断连那发不算错误——没有读者，错误信封也无处可写。 */
 async function withDisconnectAbort<T>(
   res: ServerResponse,
@@ -63,6 +63,12 @@ async function withDisconnectAbort<T>(
   } finally {
     res.off('close', gone)
   }
+}
+
+/** HTTP 读者和导出可共用同一发目录。断开时每个读者都要让出自己的等待位置。 */
+async function writeReading(res: ServerResponse, read: (signal: AbortSignal) => Promise<unknown>): Promise<void> {
+  const result = await withDisconnectAbort(res, read)
+  if (result !== undefined) writeOk(res, result)
 }
 
 /** SSE 响应头单点（搜索与发现两条流共用）；`x-accel-buffering` 的「攒帧 = 整批迟到」对两条流同等成立。 */
@@ -303,12 +309,14 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   toc: async ({ url, res, service }) => {
     const { sourceId, url: bookUrl } = requireSourceUrl(url)
     // 本地书分流归书内容读面：__local__ 不查注册表，路由层零 LOCAL 知识
-    writeOk(res, await service.getToc(sourceId, bookUrl, { refresh: url.searchParams.get(PARAMS.refresh) === '1' }))
+    await writeReading(res, (signal) =>
+      service.getToc(sourceId, bookUrl, { refresh: url.searchParams.get(PARAMS.refresh) === '1', signal }),
+    )
   },
   navigation: async ({ url, res, service }) => {
     const { sourceId, url: bookUrl } = requireSourceUrl(url)
     // 目录树读面：chapters 线性 + items 展示树（EPUB 原生目录；其他书由 toc 派生平面导航）
-    writeOk(res, await service.getNavigation(sourceId, bookUrl))
+    await writeReading(res, (signal) => service.getNavigation(sourceId, bookUrl, signal))
   },
   chapter: async ({ url, res, service }) => {
     const { sourceId, url: bookUrl } = requireSourceUrl(url)
@@ -317,9 +325,9 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
       throw new ApiError(`缺或非法 query 参数 ${PARAMS.index}（需非负整数）`, 400, 'BadRequest')
     }
     // 正文一律是 ChapterContent（文字支 / 图文支由来源与服务层决定，单一形态、不设形态协商）
-    writeOk(
-      res,
-      await service.getChapterContent(sourceId, bookUrl, Number(indexRaw), {
+    await writeReading(res, (signal) =>
+      service.getChapterContent(sourceId, bookUrl, Number(indexRaw), {
+        signal,
         refresh: url.searchParams.get(PARAMS.refresh) === '1',
       }),
     )
@@ -349,67 +357,57 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     const from = parseEdge(PARAMS.from)
     const to = parseEdge(PARAMS.to)
     const delayMs = opts.exportDelayMs === undefined ? DEFAULT_EXPORT_DELAY_MS : readValue(opts.exportDelayMs)
-    const ctrl = new AbortController()
-    const onClose = (): void => ctrl.abort()
-    res.on('close', onClose) // 浏览器关页/取消 → 停止后续章节
-    // 区间判据与「目录为空」归门面 `exportRange`；本层只翻 outcome 并做传输机械（toc 失败也在写头前抛，走 502 信封）。
-    let out: Awaited<ReturnType<ReadingService['exportRange']>>
-    try {
-      out = await service.exportRange(sourceId, bookUrl, from, to, { title, delayMs, signal: ctrl.signal })
-    } catch (e) {
-      res.off('close', onClose)
-      throw e
-    }
-    if (out.kind === 'empty-toc') {
-      res.off('close', onClose)
-      throw new ApiError('目录为空，无内容可导出', 422, 'EmptyToc')
-    }
-    if (out.kind === 'bad-range') {
-      res.off('close', onClose)
-      throw new ApiError(`导出范围非法：from(${out.from}) > to(${out.to})`, 422, 'BadRange')
-    }
-    const { plan } = out
-    res.writeHead(200, {
-      'content-type': 'text/plain; charset=utf-8',
-      'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(title)}.txt`,
-      'x-novel-total-chapters': String(plan.totalInRange), // 本次范围章数（非全书章数）
-      'x-novel-range': `${plan.from}-${plan.to}`,
-    })
-    try {
-      for await (const chunk of plan.stream) {
-        if (res.writableEnded || res.destroyed || ctrl.signal.aborted) break
-        if (!res.write(chunk)) {
-          // 背压：等 drain 时同步监听 close / error，避免对端断连时 drain 永不触发导致流挂死
-          const resGone = (): boolean => res.destroyed || res.writableEnded
-          if (resGone()) break
-          await new Promise<void>((r) => {
-            const done = (): void => {
-              res.off('drain', done)
-              res.off('close', done)
-              res.off('error', done)
-              r()
-            }
-            res.once('drain', done)
-            res.once('close', done)
-            res.once('error', done)
-            if (resGone()) done()
-          })
-        }
+    await withDisconnectAbort(res, async (signal) => {
+      // 区间判据与「目录为空」归门面 `exportRange`；本层只翻 outcome 并做传输机械（toc 失败也在写头前抛，走 502 信封）。
+      const out = await service.exportRange(sourceId, bookUrl, from, to, { title, delayMs, signal })
+      const resGone = (): boolean => signal.aborted || res.writableEnded || res.destroyed
+      if (resGone()) return
+      if (out.kind === 'empty-toc') {
+        throw new ApiError('目录为空，无内容可导出', 422, 'EmptyToc')
       }
-    } catch (e) {
-      // 200 头已发：不能再走 writeError（二次 writeHead → ERR_HTTP_HEADERS_SENT），就地补中断标记
-      if (!res.headersSent) throw e
+      if (out.kind === 'bad-range') {
+        throw new ApiError(`导出范围非法：from(${out.from}) > to(${out.to})`, 422, 'BadRange')
+      }
+      const { plan } = out
+      res.writeHead(200, {
+        'content-type': 'text/plain; charset=utf-8',
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(title)}.txt`,
+        'x-novel-total-chapters': String(plan.totalInRange), // 本次范围章数（非全书章数）
+        'x-novel-range': `${plan.from}-${plan.to}`,
+      })
       try {
-        if (!res.writableEnded && !res.destroyed) {
-          res.write(`\n[导出中断：${e instanceof Error ? e.message : String(e)}]\n`)
+        for await (const chunk of plan.stream) {
+          if (resGone()) break
+          if (!res.write(chunk)) {
+            // 背压：等 drain 时同步监听 close / error，避免对端断连时 drain 永不触发导致流挂死
+            if (resGone()) break
+            await new Promise<void>((r) => {
+              const done = (): void => {
+                res.off('drain', done)
+                res.off('close', done)
+                res.off('error', done)
+                r()
+              }
+              res.once('drain', done)
+              res.once('close', done)
+              res.once('error', done)
+              if (resGone()) done()
+            })
+          }
         }
-      } catch {
-        /* socket 已死，放弃补写 */
+      } catch (e) {
+        // 200 头已发：不能再走 writeError（二次 writeHead → ERR_HTTP_HEADERS_SENT），就地补中断标记
+        if (!res.headersSent) throw e
+        try {
+          if (!resGone()) {
+            res.write(`\n[导出中断：${e instanceof Error ? e.message : String(e)}]\n`)
+          }
+        } catch {
+          /* socket 已死，放弃补写 */
+        }
       }
-    } finally {
-      res.off('close', onClose)
-    }
-    if (!res.writableEnded && !res.destroyed) res.end()
+      if (!resGone()) res.end()
+    })
   },
   // ── 本地书（TXT / EPUB）面 ────────────────────────────────────────────
   local: async ({ res, service, url }) => {

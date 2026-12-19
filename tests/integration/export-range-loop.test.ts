@@ -1,8 +1,9 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { bodies, queries } from '@dsh-novel/shared/wire.js'
 import type { SourcePublic } from '@dsh-novel/shared/wire.js'
-import { pick } from '../support/fixture.js'
+import { must, pick } from '../support/fixture.js'
+import { deferred } from '../support/async.js'
 import { makeTempDir, trackService } from '../temp-dir.js'
 import { envelopeOf, errorOf, requestUrl, startServer, valueOf, waitImport } from '../server/api/helpers.js'
 
@@ -18,6 +19,11 @@ const BASE = 'https://export.example'
 const FULL_BOOK = `${BASE}/book/full/`
 const EMPTY_BOOK = `${BASE}/book/empty/`
 const FAIL_BOOK = `${BASE}/book/fail/`
+const SLOW_BOOK = `${BASE}/book/slow/`
+function slowRead() {
+  return { signal: deferred<AbortSignal>(), release: deferred<undefined>() }
+}
+const slow = new Map<string, ReturnType<typeof slowRead>>()
 
 const TOC_FULL =
   '<html><body>' +
@@ -72,8 +78,16 @@ beforeAll(async () => {
   svc = trackService(
     await ReadingService.create({
       dir,
-      fetchImpl: async (input: RequestInfo | URL) => {
+      fetchImpl: async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = requestUrl(input)
+        const reader = slow.get(url)
+        if (reader !== undefined) {
+          reader.signal.resolve(
+            must(init?.signal ?? (input instanceof Request ? input.signal : null), '等待目录的信号'),
+          )
+          await reader.release.promise
+          return new Response(TOC_FULL, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+        }
         if (url.includes('/book/full/')) {
           return new Response(TOC_FULL, { headers: { 'content-type': 'text/html; charset=utf-8' } })
         }
@@ -117,6 +131,49 @@ afterAll(async () => {
 })
 
 describe('GET /novel-api/export：范围导出的文件事实与边界', () => {
+  it('真实 HTTP 对端在首包前断开，正在抓取的冷目录收到中止', async () => {
+    const reader = slowRead()
+    slow.set(SLOW_BOOK, reader)
+    const ctrl = new AbortController()
+    const request = api(exportUrl({ url: SLOW_BOOK, title: '取消' }), { signal: ctrl.signal })
+    try {
+      const upstream = await reader.signal.promise
+      ctrl.abort()
+      await expect(request).rejects.toMatchObject({ name: 'AbortError' })
+      await vi.waitFor(() => expect(upstream.aborted).toBe(true))
+    } finally {
+      reader.release.resolve(undefined)
+      slow.delete(SLOW_BOOK)
+    }
+  })
+
+  it.each(['toc', 'navigation', 'chapter'] as const)(
+    '导出取消后由 %s 继续等待，最后一个 HTTP 读者断开才停抓目录',
+    async (route) => {
+      const url = SLOW_BOOK + route
+      const reader = slowRead()
+      slow.set(url, reader)
+      const ctrl = new AbortController()
+      const query =
+        route === 'chapter' ? queries.chapter({ sourceId, url, index: 0 }) : queries[route]({ sourceId, url })
+      const request = api(query, { signal: ctrl.signal })
+      try {
+        const upstream = await reader.signal.promise
+        const exporting = new AbortController()
+        const plan = svc.exportRange(sourceId, url, null, null, { title: '书', delayMs: 0, signal: exporting.signal })
+        exporting.abort()
+        await expect(plan).rejects.toMatchObject({ name: 'AbortError' })
+        expect(upstream.aborted).toBe(false)
+        ctrl.abort()
+        await expect(request).rejects.toMatchObject({ name: 'AbortError' })
+        await vi.waitFor(() => expect(upstream.aborted).toBe(true))
+      } finally {
+        reader.release.resolve(undefined)
+        slow.delete(url)
+      }
+    },
+  )
+
   it('① 全本：BOM 开头，三章按目录序各一段，响应头给出段内章数与 1-N 区间', async () => {
     const res = await fetch(`${base}/novel-api/${exportUrl({ url: FULL_BOOK, title: '范围之书' })}`)
     expect(res.status).toBe(200)

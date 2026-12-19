@@ -109,10 +109,13 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
   }
 
   /** 一次浏览器抓取：限速 + cookie 双向桥。读面与引擎面共用；不要从基础 fetcher 直接取浏览器——那会绕限速。 */
-  const webviewFor = (source: NovelSource): Pick<WebViewRuntime, 'fetch'> => ({
+  const webviewFor = (source: NovelSource, signal?: AbortSignal): Pick<WebViewRuntime, 'fetch'> => ({
     fetch: async (url: string, opts?: WebViewOptions): Promise<WebViewPage> => {
       opts ??= {} // 缺省在体内补：签名上这一格本来就是可选的
+      signal?.throwIfAborted()
       await limiterFor(source).acquire()
+      // 导航本身不能中止，限速排队期间取消的读者不能再启动浏览器。
+      signal?.throwIfAborted()
       // 引擎面裸调 webView 时也得带源静态头与 UA；读面已在 opts 里带齐（动态头 + UA），同名后者优先。
       // 读面再按目标 URL 收窄一次：HTTP 路径在 `initFor` 已剥过跨站鉴权头，这里把静态头/凭据头
       // 重新叠回去会把那次收窄抵消掉（`ADR-0170` 决定 6 的「防误发」）。
@@ -139,7 +142,6 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
 
   /** 内部 raw 执行：限速 + webview/HTTP；不跑 loginCheck（避免自递归），也不解析动态头（`initFor` 求值后带入）。 */
   const rawFetcherFor = (source: NovelSource): Fetcher => {
-    const webview = webviewFor(source)
     return {
       fetchPage: async (url, init) => {
         const merged = { ...init, headers: { ...(init?.headers ?? {}) } }
@@ -150,7 +152,7 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
             throw new Error(`webView 只支持 GET/POST，收到 ${merged.method}：${url}`)
           }
           const { headers, userAgent } = splitUserAgent(merged.headers)
-          const page = await webview.fetch(url, {
+          const page = await webviewFor(source, merged.signal).fetch(url, {
             headers,
             cookies: browserCookiesOf(deps.cookieJar, source.baseUrl),
             ...(webviewMethod === 'POST' ? { method: 'POST' as const } : {}),
@@ -169,11 +171,13 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
             headers: page.headers,
           }
         }
+        merged.signal?.throwIfAborted()
         await limiterFor(source).acquire()
+        merged.signal?.throwIfAborted()
         return deps.fetcher.fetchPage(url, { ...merged, egress: egressFor(source) })
       },
       // 引擎脚本（@webjs:/java.webView）也从这层取浏览器：同一令牌桶、同一 cookie 桥
-      webview,
+      webview: webviewFor(source),
       ...(deps.fetcher.deviceId === undefined ? {} : { deviceId: deps.fetcher.deviceId }),
       ...(deps.fetcher.sourceSession === undefined ? {} : { sourceSession: deps.fetcher.sourceSession }),
       // 交给脚本的 adapter 也保留关出站 dispatcher 的能力位

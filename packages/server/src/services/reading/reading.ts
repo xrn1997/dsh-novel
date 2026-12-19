@@ -709,14 +709,14 @@ export class ReadingService {
   // ── 目录 ─────────────────────────────────────────────────────────────
 
   /** 目录：本地与在线的分流归 `BookContent`（缓存优先、在途去重、翻页闸与错误语义都在那条缝里）。 */
-  async getToc(sourceId: string, bookUrl: string, opts?: { refresh?: boolean }): Promise<ChapterEntry[]> {
+  async getToc(sourceId: string, bookUrl: string, opts?: ChapterReadOptions): Promise<ChapterEntry[]> {
     return withSourceRuntime(() => this.content.toc(sourceId, bookUrl, opts))
   }
 
   /** 目录导航：`chapters` 是线性阅读序列（与 getToc 同一份），`items` 是展示用树。
    *  本地书读持久化导航，其他书按目录派生平面导航——派生单点是 wire 的 `planarNavigation`，门面只委托。 */
-  async getNavigation(sourceId: string, bookUrl: string): Promise<BookNavigation> {
-    return withSourceRuntime(() => this.content.navigation(sourceId, bookUrl))
+  async getNavigation(sourceId: string, bookUrl: string, signal?: AbortSignal): Promise<BookNavigation> {
+    return withSourceRuntime(() => this.content.navigation(sourceId, bookUrl, signal))
   }
 
   // ── 正文 ─────────────────────────────────────────────────────────────
@@ -755,7 +755,7 @@ export class ReadingService {
     to: number | null,
     opts: { title: string; delayMs: number; signal: AbortSignal },
   ): Promise<ExportOutcome> {
-    const book = await withSourceRuntime(() => this.content.textSnapshot(sourceId, bookUrl, opts.signal))
+    const book = await this.content.textSnapshot(sourceId, bookUrl, opts.signal)
     opts.signal.throwIfAborted()
     // 流在本次调用返回后才消费，每章单独持有求值环境；章间节流时不占用 worker。
     return planExportRange(
