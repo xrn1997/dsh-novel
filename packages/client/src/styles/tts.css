@@ -540,7 +540,7 @@
   line-height: 1.5;
   padding-top: 6px;
 }
-/* ── 说话人胶囊 / 演员表（设置卡内的视图；不新增角落浮层，ADR-0037）────────── */
+/* ── 说话人胶囊 / 演员表（设置卡内的视图；不新增角落浮层）────────── */
 .novel-tts-cast {
   display: flex;
   flex-direction: column;
@@ -932,7 +932,7 @@
 .novel-tts-mini-panel > .novel-tts-fail {
   flex: none;
 }
-/* ── 听书进度（条上只有章内段滑杆，ADR-0075）───────────────────────────── */
+/* ── 听书进度（条上只有章内段滑杆）───────────────────────────── */
 /* 章内段滑杆独占一整行（flex-basis 100% 换行）：拖到任意段即起播。 */
 .novel-tts-chapter-seek {
   flex-basis: 100%;
@@ -1053,7 +1053,7 @@
 .novel-tts-mini-dock[data-dragging="true"] {
   user-select: none;
 }
-/* resize 命中带（ADR-0080）：只给左 / 右 / 下三条边 + 右下角；顶边是移动 / 收起面，不做把手。
+/* resize 命中带：只给左 / 右 / 下三条边 + 右下角；顶边是移动 / 收起面，不做把手。
    带子画在面板 padding 圈里（左右 12 / 底 10 ≥ 8），任何尺寸下都不与控件重叠，贴边时也不会被屏幕裁掉。 */
 .novel-tts-mini-edge {
   position: absolute;
@@ -1120,7 +1120,7 @@
   cursor: nwse-resize;
 }
 
-/* 收起态：完整身份条（ADR-0079）：环 + 书名与段号 + 底部一条章内进度细线；尺寸值槽由 miniBarLayout 给。 */
+/* 收起态：完整身份条：环 + 书名与段号 + 底部一条章内进度细线；尺寸值槽由 miniBarLayout 给。 */
 .novel-tts-mini-capsule {
   position: relative;
   display: flex;
@@ -1226,7 +1226,7 @@
   background: var(--novel-brand);
 }
 
-/* 展开态：缺省 320×200，可拖到 260–520 / 162–420（ADR-0080；尺寸走 miniBarLayout 值槽）。 */
+/* 展开态：缺省 320×200，可拖到 260–520 / 162–420（尺寸走 miniBarLayout 值槽）。 */
 .novel-tts-mini-panel {
   position: relative;
   display: flex;
@@ -1251,7 +1251,7 @@
   border-radius: 0 14px 14px 0;
   border-left: 0;
 }
-/* 顶行 28：身份钮（点收起 / 拖移动）+ 设置钮，两颗兄弟按钮，不嵌套（ADR-0079） */
+/* 顶行 28：身份钮（点收起 / 拖移动）+ 设置钮，两颗兄弟按钮，不嵌套 */
 .novel-tts-mini-head {
   display: flex;
   align-items: center;
@@ -1334,7 +1334,7 @@
 }
 
 /* 图标钮与手柄：边栏里是 32×32（顶行设置钮 sm 28）；运输行五件 ≥32、播放环 44 的命中档
-   归 ADR-0079，样式层不再自造一条「20px 下限」的抄本。 */
+   样式层不再自造一条「20px 下限」的抄本。 */
 .novel-tts-ictl {
   display: inline-flex;
   align-items: center;
@@ -1466,7 +1466,7 @@
   color: var(--novel-brand-strong);
   background: var(--novel-brand-tint);
 }
-/* 章内进度：浮窗唯一的进度条（ADR-0079 / ADR-0080）——拖动即跳到目标段。 */
+/* 章内进度：浮窗唯一的进度条——拖动即跳到目标段。 */
 .novel-tts-mini-chapseek {
   position: relative;
   flex: none;

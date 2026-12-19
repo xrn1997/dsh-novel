@@ -26,11 +26,11 @@ import type { Translate } from '../copy/index.js'
 /**
  * 演员表与纠错抽屉：**设置卡内的一个视图**，不是第二只角落浮层。
  *
- * 边界（`ADR-0037`）：
+ * 边界：
  * - 容器（`TtsBar` / 迷你条 / 摸鱼台）始终只挂一张卡；本组件不渲染遮罩、不 `claimKeyLayer`，
  *   Esc 与焦点归卡自己的 `useDialogContract`——切到本视图时 Esc / 返回箭头先退回设置主视图，
  *   顶栏关闭钮收整张卡。
- * - `ADR-0075`：这里不出现任何片段级 seek / 时间滑杆；播放进度仍只有既有的唯一章内进度条。
+ * - 这里不出现任何片段级 seek / 时间滑杆；播放进度仍只有既有的唯一章内进度条。
  *
  * 三件事都走既有读口：视图 `GET /tts/cast`，偏好/音色锁 `PUT /tts/cast`，纠错
  * `POST /tts/cast/constraint`；试听复用 `ttsSynthesize` + `ttsAudioUrl`（不另开合成链）。

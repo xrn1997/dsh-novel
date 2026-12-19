@@ -100,7 +100,7 @@ export function createFollowController(deps: FollowControllerDeps): FollowContro
       const pending = relocation
       relocation = null
       if (pending !== null) {
-        // 回阅读器：落到点击那一刻的段，且这一跳不写 progress（ADR-0094）。
+        // 回阅读器：落到点击那一刻的段，且这一跳不写 progress。
         placed = pending
         deps.reveal(pending, { mode: 'locate', write: false, bottomInset })
         return

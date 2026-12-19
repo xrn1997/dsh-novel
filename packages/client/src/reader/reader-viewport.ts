@@ -90,7 +90,7 @@ export class ReaderViewport {
    *  直到用户/视口真正滚动离开该像素或发起导航。 */
   protected modeSwitchScrollLock: number | null = null
   /** 视口顶的固定遮挡高度（顶条）：见 `ReaderSessionDeps.topInset`。每次现量（条高随排版变），
-   *  非负夹取的判据住 `client/reader/viewport-top.ts` 的 `clampTopInset`（`ADR-0089`）。 */
+   *  非负夹取的判据住 `client/reader/viewport-top.ts` 的 `clampTopInset`。 */
   protected get topInset(): number {
     return clampTopInset(this.deps.topInset?.())
   }
@@ -108,8 +108,8 @@ export class ReaderViewport {
    *  排版复位用它算落点，复位后重采。换书/退出即清。 */
   protected lastVisibleBeforePrefs: VisibleNode | null = null
   protected prefsUnsub: (() => void) | null = null
-  /** 模式切换前采下的精确位置（← 旧模式的活 DOM / 页内探针）。BookStage 或切回滚动的
-   *  `scrollToSavedPosition` 取走即清；Moyu 期间刻意不清（`ADR-0116` 的「前模式锚点」语义）。 */
+  /** 切换前从旧模式的探针采下章号和段号。翻页或滚动恢复时消费一次（ADR-0116）。
+   *  从摸鱼切出也重新采点，不能沿用进入摸鱼前的位置（ADR-0127）。 */
   protected modeAnchor: ReaderRevealTarget | null = null
   protected lastReadingMode: ReadingMode = prefsStore.get().readingMode
   protected readonly save: DebouncedSave
@@ -412,8 +412,8 @@ export class ReaderViewport {
     this.jumpTo({ index, anchorId, offsetWithinNode: 0 })
   }
 
-  /** 按听书段精确落位：目标章可未载，落位等 DOM 提交后由 `settleReveal` 收口（`ADR-0094`）。
-   *  `locate` 无条件顶对齐；`follow` 只在翻页时顶对齐。`write` = 这一跳算不算一次阅读动作。
+  /** 按听书段精确落位：目标章可未载，落位等 DOM 提交后由 `settleReveal` 收口。
+   *  `locate` 无条件顶对齐；`follow` 只在翻页时顶对齐（ADR-0096）。`write` = 这一跳算不算一次阅读动作。
    *  **不经过段数比例**：段号直接映射到 `[data-pidx]` 块；找不到段落时退该章章首，
    *  不让一次落位把 `pendingReveal` 永久挂住（那会挡住后续所有视口读数）。 */
   reveal(target: ReaderRevealTarget, opts: { mode: RevealMode; write: boolean; bottomInset?: number }): void {
@@ -635,7 +635,7 @@ export class ReaderViewport {
 
   /** 听书段落的落位：目标章挂载后量 `[data-pidx]` 块的视口偏移并顶对齐；与 `settleJump` 同一套
    *  「先挂载再测量」硬次序。`write` 决定走 `jump`（落盘 + flush）还是 `restore`（只站定不写），
-   *  后者让「回阅读器」保持 `ADR-0078` 的零进度写语义。 */
+   *  后者让「回阅读器」保持 `ADR-0094` 的零进度写语义。 */
   private settleReveal(): void {
     const target = this.pendingReveal
     if (target === null) return

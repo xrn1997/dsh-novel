@@ -286,7 +286,7 @@ describe('迷你条的在场条件', () => {
     expect(bar.textContent).toContain('第 2 章')
     expect(bar.textContent).toContain('2/3')
     expect(bar.querySelector('.novel-tts-mini-body')?.textContent).toBe('第二章第二段。')
-    // 身份让位：浮窗不再渲染封面位（ADR-0074）
+    // 身份让位：浮窗不再渲染封面位
     expect(bar.querySelector('.novel-tts-mini-cover')).toBeNull()
     // 未在放时不渲染
     await act(async () => {
@@ -297,7 +297,7 @@ describe('迷你条的在场条件', () => {
 
   it('在放 + route=reader + 阅读器未挂载（宿主切走面板）→ 仍渲染', async () => {
     // 宿主切走「小说」面板时中央呈现座位卸载面板子树，而 routeStore 仍停在 reader（永不复位）：
-    // 按路由判在场会把迷你条藏在最该出现的那一格（ADR-0022）。
+    // 按路由判在场会把迷你条藏在最该出现的那一格（中央呈现座位切走即卸载面板子树，路由仍停在 reader）。
     navigate({ name: 'reader', sourceId: 's1', bookKey: 'k1', title: '书一' })
     const focusPanel = vi.fn()
     render(createElement(TtsMiniBar, { focusPanel }))
@@ -880,7 +880,7 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
   })
 })
 
-describe('两态浮窗：收起胶囊 / 展开边栏（位置与形态规则现归 ADR-0100）', () => {
+describe('两态浮窗：收起胶囊 / 展开边栏（自由落位与可变尺寸）', () => {
   async function listening(): Promise<HTMLElement> {
     render(createElement(TtsMiniBar, { focusPanel: vi.fn() }))
     await act(async () => {
@@ -889,7 +889,7 @@ describe('两态浮窗：收起胶囊 / 展开边栏（位置与形态规则现�
     return must(document.querySelector<HTMLElement>('[data-novel-tts-mini]'), '迷你条')
   }
 
-  /** 贴边形态跟着「真的贴上」走，不跟呈现方向走（ADR-0073 放开自由落位后的分工，现归 `ADR-0100`）：
+  /** 贴边形态跟着「真的贴上」走，不跟呈现方向走（自由落位后的分工）：
    *  块悬在屏内时 dock 必须报 data-flush='none'，样式层才会在四条边上都画描边。 */
   it('data-flush：缺省贴右、吸附贴左、自由落位为 none（side 不能代答）', async () => {
     const bar = await listening()
@@ -921,7 +921,7 @@ describe('两态浮窗：收起胶囊 / 展开边栏（位置与形态规则现�
     expect(capsule.querySelector('.novel-tts-mini-title')?.textContent).toBe('书一')
     expect(capsule.querySelector('.novel-tts-mini-badge')?.textContent).toBe('2/3')
     expect(capsule.querySelector('.novel-tts-mini-cap-line')).not.toBeNull()
-    // 收起态不给半截句子（ADR-0079），也不再渲染封面位
+    // 收起态不给半截句子，也不再渲染封面位
     expect(capsule.querySelector('.novel-tts-mini-line')).toBeNull()
     expect(capsule.querySelector('.novel-tts-mini-cover')).toBeNull()
     expect(screen.queryByRole('button', { name: '下一段' })).toBeNull()
@@ -1415,7 +1415,7 @@ describe('回阅读器：一次性重定位 + 恢复不写进度', () => {
     // （播放层自己的位置落盘会写 progress，那是另一条节拍，不在此断言其条数）。
     expect(progressBodies(deps.apiSend)).toEqual([])
 
-    // 播放层自己也在写共用 progress（`ADR-0078`）：2s 防抖若在本用例的慢环境里落地，第二次开书
+    // 播放层自己也在写共用 progress（`ADR-0093`）：2s 防抖若在本用例的慢环境里落地，第二次开书
     // 会读到听书位置而不是存档位置——本用例要证的是「重定位现场只消费一次」，先把播放层现场与
     // 面板投影收掉，让第二次开书走「重新取服务端存档」（夹具里仍是第 0 章）。
     act(() => {

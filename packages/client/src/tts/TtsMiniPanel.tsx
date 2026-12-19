@@ -12,12 +12,12 @@ import { listenErrorReporter, runListen } from './listen-actions.js'
 import { TtsCastCapsule } from './TtsCastCapsule.js'
 
 /**
- * 展开形态：顶行身份钮 + 设置钮 / 正文区 / 运输行 / 底行读数（`ADR-0079` / `ADR-0080`）。
+ * 展开形态：顶行身份钮 + 设置钮 / 正文区 / 运输行 / 底行读数。
  *
  * 身份钮同时是**移动拖面**与**收起钮**：位移 ≥ 8px 算拖动，否则算点击；正文区也是拖面但点击无动作
  * （避免误收起）。设置钮、正文里的「看全文」、章内进度条都是真控件，从它们起手不拖也不 resize。
  * 高度由现场值槽给（`--novel-tts-panel-h`），正文区吃掉剩余高度、装不下的那一截挂「看全文 →」；
- * 浮窗仍不滚动、不翻页（`ADR-0079` 的边界）。
+ * 浮窗仍不滚动、不翻页。
  */
 export interface TtsMiniPanelProps {
   /** 设置卡（设置主视图 / 演员表）是否开着：只决定设置钮的回显，卡片本身由浮窗根层居中渲染。 */

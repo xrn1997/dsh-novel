@@ -283,8 +283,7 @@ export function ReaderView({
     return () => session.dispose()
   }, [follow, session, sourceId, bookKey, chapterRefs, relocationRef])
 
-  /** DOM 侧接线：滚动模式下由 binding 接管监听、探针与帧拍点；翻页模式下由 BookStage 接管进度与
-   *  当前页段号探针。探针只回答位置；接回跟读归主动起播 / 定位（`ADR-0119`）。 */
+  /** 滚动由 binding 注册探针，翻页和摸鱼在这里注册各自的测量方法。播放层只读章段，不区分模式（ADR-0127）。 */
   useEffect(() => {
     if (!isScrollView) {
       wasPagedRef.current = true
@@ -300,8 +299,7 @@ export function ReaderView({
         }
       }
       if (isMoyu) {
-        // 摸鱼：量法由舞台提供（只有它持有舞台滚动区），探针槽仍只在这里注册——三种阅读方式都是
-        // 「阅读器回答此刻在哪一章哪一段」，播放层不按模式分支（`ADR-0119`）。
+        // 只有舞台持有滚动区，正文未挂载时不能拿上一次的段号代替。
         setReadingProbe(() => {
           const measure = moyuProbePositionRef.current
           return measure === null ? null : measure()

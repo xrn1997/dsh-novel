@@ -39,7 +39,7 @@ import type { ReaderRevealTarget } from '../reader/reader-session.js'
  *
  * 为什么平台在这：会话只经 `ListenPlatform` 缝触达外界，缝的生产实现必须**惰性**——`Audio` /
  * `speechSynthesis` 在调用时取、api 在调用时发，模块初始化时捕获会让测试的行为网全红。
- * 位置单轨与常驻生命周期见 `ADR-0072` / `ADR-0078`。
+ * 位置单轨与常驻生命周期见 `ADR-0072` / `ADR-0093`。
  */
 
 export { TTS_MAX_CONSECUTIVE_FAILURES, TtsPlayerError, voiceTableOf } from './listen-session.js'

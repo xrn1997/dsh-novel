@@ -57,7 +57,7 @@ describe('浮窗现场：中心坐标 + 派生边', () => {
     expect(JSON.parse(ls.getItem(MINI_BAR_KEY) ?? '{}')).toMatchObject({ cx: null, cy: null })
   })
 
-  /** 贴边读数（data-flush）与呈现方向（data-side）分家：ADR-0073（现归 ADR-0100）放开自由落位之后，
+  /** 贴边读数（data-flush）与呈现方向（data-side）分家：自由落位之后，
    *  块停在右半屏的中间时 side 仍是 'right'，但它两侧都没碰上屏幕——样式层必须收到 'none'，
    *  否则展开态会在一条悬空的边上少一条边框、带两个直角（用户读作「样式坏了」）。 */
   it('flush 只认真贴上的那条竖边；缺省落位算贴右', () => {

@@ -48,7 +48,7 @@ export function RingPlay(): ReactNode {
   )
 }
 
-/** 胶囊底边的章内进度细线（`ADR-0079`）：收起态唯一的进度读数。
+/** 胶囊底边的章内进度细线：收起态唯一的进度读数。
  *  自订阅段进度 store——timeupdate 的高频重渲染圈在这一条线上，不连累整颗胶囊。 */
 export function MiniProgressLine(): ReactNode {
   const t = useCopy()
@@ -62,9 +62,9 @@ export function MiniProgressLine(): ReactNode {
   )
 }
 
-/** 章内进度：浮窗唯一的进度条（`ADR-0079` / `ADR-0080`）——读数按段号 + 段内比例推进，拖动即跳到目标段。
+/** 章内进度：浮窗唯一的进度条——读数按段号 + 段内比例推进，拖动即跳到目标段。
  *  算式住 `listen-readout.ts` 的 `chapterProgressOf`：与听书条的段粒度滑杆吃同一个 value
- *  （条取整到段、这里连续填充）。段内时间滑杆已从界面退场（ADR-0075）；空章不渲染
+ *  （条取整到段、这里连续填充）。段内时间滑杆已从界面退场；空章不渲染
  *  （没有可落的段，摆一条 max=0 的滑杆是假控件）。
  *  原生 range 用连续刻度（整条 = 本章，落点 floor 到所在段），自绘轨道与拖点才能和命中位置对齐；
  *  方向键按段走，不受连续刻度影响。 */

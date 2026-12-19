@@ -29,7 +29,7 @@ import { useTtsSources } from './use-tts-sources.js'
  * （`TtsSettings.tsx`，与全局迷你条同一份行清单与浮层契约）。条上只管当前段与常用动作——
  * 「从阅读位置起播」只在这里出现：它读的探针量的是当前打开的书，闸门由挂载条件给出。
  *
- * 进度面只有一条：末行整宽的章内段滑杆（段内时间滑杆不上条，`ADR-0075`——落盘与导航粒度本来就是段）。
+ * 章内滑杆按段跳转，与落盘粒度一致。段内计时只表示播放进度，混到同一根滑杆上会让拖动的单位不明确。
  * 文案全走 `useCopy()`；播放失败码在这里翻成人话，裸码不上屏。
  */
 export interface TtsBarProps {
@@ -40,7 +40,7 @@ export interface TtsBarProps {
   pushError: (message: string) => void
   /** 「定位到正在念的段」：滚动归阅读器视图（它才持滚动容器与章块 ref），条只发意图 */
   onLocate: () => void
-  /** 「从阅读位置起播」：接回跟读与落位的决定归阅读器视图（探针只回答位置，`ADR-0119`） */
+  /** 「从阅读位置起播」只发出起播意图，阅读器负责接回跟读和落位。 */
   onStartFromReading: () => void
   /** 条根 ref：跟读自动跟随要量它的高度，作为「正文看得见的底界」（条贴视口底，目标段不许藏它下面） */
   rootRef?: Ref<HTMLDivElement>
@@ -62,7 +62,7 @@ export function TtsBar({
   // 整块上屏投影（能否暂停 / 连败停的读数 / 空章抑制）：判据全住 `listen-readout.ts`，这里不重算。
   const face = listenFaceOf(st)
   const [panelOpen, setPanelOpen] = useState(false)
-  /** 设置卡内的视图：演员表只是同一个角落容器里的一个视图（ADR-0037：至多一角）。 */
+  /** 设置卡内的视图：演员表只是同一个角落容器里的一个视图（至多一角）。 */
   const [panelView, setPanelView] = useState<'settings' | 'cast'>('settings')
   const sources = useTtsSources(panelOpen, apiGet, pushError)
 

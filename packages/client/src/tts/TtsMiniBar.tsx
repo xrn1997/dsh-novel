@@ -32,10 +32,12 @@ import { useTtsSources } from './use-tts-sources.js'
 import { keyLayerActive } from '../ui/dialog.js'
 
 /**
- * 全局听书浮窗：宿主 `shell.overlay` 常驻层上的两个**完整**形态，位置自由落位（`ADR-0100`）。
+ * 全局听书浮窗：宿主 `shell.overlay` 常驻层上的两个**完整**形态，位置自由落位。
  * 缺省是贴边的 208×44 身份条（进度环 / 书名与段号），点击展开为整段边栏（缺省 320×200，
- * 宽高可拖，`ADR-0080`）。不做 idle 半隐、不做同一颗胶囊藏一半的 hover 抽屉；设置面与阅读器条
+ * 宽高可拖）。不做 idle 半隐、不做同一颗胶囊藏一半的 hover 抽屉；设置面与阅读器条
  * 共读 `TtsSettings.tsx` 同一份行清单。
+ * 收起时用书名和段号识别播放位置，展开后再读整段。固定截成两行仍会漏掉正在念的部分，
+ * 直出引擎又没有逐句时间，不能靠播放进度猜该显示哪一句。
  *
  * 现场 = 块中心 + 收起态：拖动跟手，松手时离视口边 ≤ 24px 才贴齐；方向键四向移动（Shift 三档）、
  * Home 复位；位置与收起态落 localStorage，视口变化后贴着的边继续贴、自由位置只夹不漂。
@@ -80,7 +82,7 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
     [controller],
   )
   const [settingsOpen, setSettingsOpen] = useState(false)
-  /** 弹层内的视图：设置 / 演员表（同一张卡里切换，ADR-0037 至多一角）。 */
+  /** 弹层内的视图：设置 / 演员表（同一张卡里切换，至多一角）。 */
   const [settingsView, setSettingsView] = useState<'settings' | 'cast'>('settings')
   const sources = useTtsSources(settingsOpen, apiGet, pushError)
 
@@ -298,7 +300,7 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
             title={`${st.title} · ${position}${line === null ? '' : ` · ${line}`}${failed ? ` · ${failedHint}` : ''}`}
           >
             <RingPlay />
-            {/* 身份区既是展开钮也是移动拖面（ADR-0080）：拖过阈值算移动，点击才算展开。 */}
+            {/* 身份区既是展开钮也是移动拖面：拖过阈值算移动，点击才算展开。 */}
             <button
               type="button"
               className="novel-tts-mini-expand"

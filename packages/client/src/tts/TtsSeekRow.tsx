@@ -8,7 +8,7 @@ import type { TtsPlayerState } from './player.js'
 
 /**
  * 章内段滑杆的**唯一呈现**：只在阅读器内条上用（摸鱼台没有可拖滑杆，播放控制收在状态坞
- * 第四格的弹层里，`ADR-0129`）。
+ * 第四格的弹层里）。
  * 只让这一小块订阅 `ttsProgress`——timeupdate 约每秒四发，由表面订阅会让整条连同设置卡重渲。
  * `chapterProgressOf` 的算式仍只住 `listen-readout.ts`，这里只取成品。
  */

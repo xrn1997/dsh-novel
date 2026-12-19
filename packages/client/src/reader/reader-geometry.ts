@@ -172,7 +172,7 @@ export function isFlowNovelNode({ tagName, className, inTableCell }: NovelNodeSh
 }
 
 /** 视口顶所在的正文节点：先按章块过 `crossedIndex` 判章，再在同一章内判节点（与进度锚点、听书探针
- *  同口径，含空档归下一项，`ADR-0106`）；图文章按 `data-novel-node` 并过滤短语与单元格子元素，
+ *  同口径，含空档归下一项）；图文章按 `data-novel-node` 并过滤短语与单元格子元素，
  *  文字章按章标题与 `data-pidx`（带 `pidx:` 前缀）；两者都没有 → null。 */
 export function currentNodeOf(blocks: ReadonlyArray<HTMLElement | null>, viewTop: number): VisibleNode | null {
   const chapterIndex = crossedIndex(blocks, (block) => {
@@ -220,15 +220,15 @@ export function currentNodeOf(blocks: ReadonlyArray<HTMLElement | null>, viewTop
 
 /**
  * DOM 几何 → 阅读位置：章块按 `chapterRefs` 顺序排（洞 = 该章还没渲染），当前章按 `crossedIndex`
- * 的覆盖项规则判（含块间空档归下一项，`ADR-0106`）；章内取同样的判据在**所有带 `data-pidx`
+ * 的覆盖项规则判（含块间空档归下一项）；章内取同样的判据在**所有带 `data-pidx`
  * 的起行块**上，视口还在首块之上就落首块。
  * 洞的两种形态（`null` 与**缺席下标**）都按「该章还没渲染」跳过——对 `undefined` 调
  * `getBoundingClientRect` 会抛，抛点又被播放层当「量不到」吞掉，位置就静默退回比例估算。
  * 从元素上量而不是从会话状态读：`currentChapter` 是跨章读数，给不出段级位置（`data-pidx` 口径归 `ChapterBody`）。
  */
 export function readingPositionAt(blocks: readonly (Element | null)[], viewTop: number): ReadingPosition | null {
-  // 章与段吃同一条判据（`client/reader/viewport-top.ts` 的 `crossedIndex`，含空档归下一项）：
-  // 本函数只负责把块矩形换成区间喂进去。缝里读数因此与进度侧同口径——不许在此另立归章例外。
+  // 矩形和 data-pidx 只在这里读，让 viewport-top 保持纯区间计算。
+  // 章与段都用 crossedIndex，块间空档与进度一样归下一项（ADR-0106）。
   const chapterIndex = crossedIndex(blocks, (block) => {
     const rect = block.getBoundingClientRect()
     return spanRelativeTo(rect.top, rect.bottom, viewTop)

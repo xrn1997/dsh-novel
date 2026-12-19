@@ -17,7 +17,7 @@ import { fakePort } from './reader-fakes.js'
  * 差 0.125px）。纯阅读器同样暴露：该书排版几何把既有判据缺陷钉成了确定复现。
  *
  * 判据修法：章块之间的空档是后一章的「引导页」——读数严格越过本章块尾且未到下一章块顶时，归下一章
- * @0。规则住在视口顶落项判据本身（`client/reader/viewport-top.ts` 的 `crossedIndex` 吃块区间，`ADR-0106`），
+ * @0。规则住在视口顶落项判据本身（`client/reader/viewport-top.ts` 的 `crossedIndex` 吃块区间），
  * 进度锚点 / 正文节点 / 听书块三条数据路同吃，跨路等价由 `viewport-top.test.ts` 的带缝页钉住；
  * 连续锚点（下一章块顶 == 本章块尾）不受影响。
  *

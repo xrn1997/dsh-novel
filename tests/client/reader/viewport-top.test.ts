@@ -151,7 +151,7 @@ describe('crossedIndex（视口顶判据的唯一一份）', () => {
     expect(crossedIndex(sparse, point)).toBe(2)
   })
 
-  it('空档归下一项：已落项块尾严格在上线之上、下一项起点在下 → 线落空档，归下一项（ADR-0106）', () => {
+  it('空档归下一项：已落项块尾严格在上线之上、下一项起点在下 → 线落空档，归下一项', () => {
     const gapItems = [
       { start: -200, end: -100 },
       { start: 50, end: 250 },
@@ -321,7 +321,7 @@ describe('readingPositionAt（章内段间空档同口径）', () => {
   })
 })
 
-describe('clampTopInset（顶条遮挡的夹取只有一份，ADR-0089）', () => {
+describe('clampTopInset（顶条遮挡的夹取只有一份）', () => {
   it('负值与缺席都归零；正当读数原样过', () => {
     expect(clampTopInset(-12)).toBe(0)
     expect(clampTopInset(undefined)).toBe(0)
@@ -349,7 +349,7 @@ describe('三条数据路边界一致（锚点 / 节点 rect / 听书块 rect）
     }
   })
 
-  it('章间空档：同一缝位三条路同归下一章（缝不许只归进度侧，ADR-0106）', () => {
+  it('章间空档：同一缝位三条路同归下一章（缝不许只归进度侧）', () => {
     const cases: Array<{ top: number; chapter: number; why: string }> = [
       { top: 1000, chapter: 0, why: '缝口 = 块尾正压线，仍归上一章 @1' },
       { top: 1000.5, chapter: 1, why: '刚进缝（亚像素）：归下一章，进度侧回弹链在节点/探针侧同样不许成立' },

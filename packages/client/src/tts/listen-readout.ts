@@ -147,7 +147,7 @@ export function chapterProgressOf(
   const ratio = progress.duration > 0 ? Math.min(1, progress.position / progress.duration) : 0
   const value = Math.min(count, st.paragraphIndex + ratio)
   // 分片模式：按章内字数加权（已完成片 + 当前片 × 片内比例）/ 总字数。MP3 流式没有总时长时，
-  // 段号均分会在片间跳变；字数权重让唯一那根章内进度条连续走（ADR-0075：不新增第二条滑杆）。
+  // 段号均分会在片间跳变；字数权重让唯一那根章内进度条连续走（不新增第二条滑杆）。
   const totalChars = st.totalChars ?? 0
   const weighted =
     totalChars > 0

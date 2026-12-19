@@ -3,12 +3,12 @@ import { clampTopInset } from '../reader/viewport-top.js'
 import { ls } from '../app/util.js'
 
 /**
- * 浮窗现场（`ADR-0100`，展开态尺寸 `ADR-0080`）：两个形态共享同一块位置，位置是**块中心坐标**
+ * 浮窗现场：两个形态共享同一块位置，位置是**块中心坐标**
  * （`cx`/`cy`，null = 缺省）。记中心而不记左上角，同一锚点切换形态时视觉中心不跳；`side` 按 `cx`
  * 与视口宽派生。拖动两轴跟手，松手时离**可达区**边 ≤ 24px 才贴齐；落在正文中间是允许的。
  *
- * 可达区 = 视口减宿主窗控带（顶部那条固定遮挡，读数 `frameTopInsetOf`）：窗控带是**不可达区**
- * ——浮窗整块（连拖面一起）不得越进带里，否则抓不出来。
+ * 桌面端整条窗控带都能拖动宿主窗口。只避开右上角按钮，吸附仍会把浮窗拖柄送进抓不到的区域。
+ * 因此拖动、贴边和窗口变化后重新定位都要扣掉整条带的高度。
  *
  * 落位几何判据住这里：`miniBarCenterOf` 是缺省轴解析的唯一住址，`miniBarLayout` 一次给全
  * 行内落位样式与 `side`/`flush`；视图只消费读数。
@@ -37,7 +37,7 @@ interface Center {
 export interface MiniBarState {
   cx: number | null
   cy: number | null
-  /** 展开态宽高（`ADR-0080`）：null = 没调过，用缺省。盘上记**意图**，呈现时才夹取。 */
+  /** 展开态宽高：null = 没调过，用缺省。盘上记**意图**，呈现时才夹取。 */
   w: number | null
   h: number | null
   collapsed: boolean
@@ -46,7 +46,7 @@ export interface MiniBarState {
 /** 两个形态的固定尺寸：量不到实际几何（jsdom / 无布局宿主）时用它，夹取与吸附不靠真排版。 */
 export const CAPSULE_SIZE: Size = { width: 208, height: 44 }
 
-/** 展开态的缺省与可调范围（`ADR-0080`）：最小高 162 = 骨架 + 恰好一行正文。 */
+/** 展开态的缺省与可调范围：最小高 162 = 骨架 + 恰好一行正文。 */
 export const DEFAULT_MINI_BAR_SIZE: Size = { width: 320, height: 200 }
 export const MIN_MINI_BAR_SIZE: Size = { width: 260, height: 162 }
 export const MAX_MINI_BAR_SIZE: Size = { width: 520, height: 420 }
@@ -54,7 +54,7 @@ export const MAX_MINI_BAR_SIZE: Size = { width: 520, height: 420 }
 /** 视口与浮窗之间留的边距：呈现尺寸最多占到「视口 − 这一条」。 */
 const VIEWPORT_MARGIN = 16
 
-/** 设置弹层里的三档（`ADR-0080`）：不拖边的人也能到同样的三个位置，复位也有落点。 */
+/** 设置弹层里的三档：不拖边的人也能到同样的三个位置，复位也有落点。 */
 export const SIZE_PRESETS = [
   { id: 'small', width: MIN_MINI_BAR_SIZE.width, height: MIN_MINI_BAR_SIZE.height },
   { id: 'medium', width: DEFAULT_MINI_BAR_SIZE.width, height: DEFAULT_MINI_BAR_SIZE.height },
@@ -179,7 +179,7 @@ export function miniBarLayout(state: MiniBarState, view: Viewport, size: Size): 
       top: `${center.y}px`,
       '--novel-tts-panel-w': `${size.width}px`,
       '--novel-tts-panel-h': `${size.height}px`,
-      // 收起态尺寸也走值槽：胶囊与边栏的尺寸来源对称，样式层不写死第二份抄本（`ADR-0080`）。
+      // 收起态尺寸也走值槽：胶囊与边栏的尺寸来源对称，样式层不写死第二份抄本。
       '--novel-tts-capsule-w': `${CAPSULE_SIZE.width}px`,
       '--novel-tts-capsule-h': `${CAPSULE_SIZE.height}px`,
     },
@@ -209,6 +209,7 @@ function resolveAxis(value: number | null, fallback: number, min: number, max: n
 }
 
 /** 展开态的**呈现**尺寸：盘上记的是意图（可超范围），这里夹成实际可画的一版；不回写现场。
+ *  若把窄窗口里临时压缩的宽高写回，窗口放大后就恢复不了用户选的尺寸。
  *  两轴都吃可达段的长度：窗控带那条不进尺寸上限。 */
 export function resolvedMiniBarSize(state: MiniBarState, view: Viewport): Size {
   return {
@@ -312,7 +313,7 @@ export function persistMiniBarState(): void {
 
 /**
  * 可达轴：一条轴上「够得着」的那一段——起点（纵轴 = 安全顶，横轴 = 0）与长度。
- * 顶界从这里发出去，调用点就不再各自记「这一轴要减窗控带」（`ADR-0100`）。
+ * 顶界从这里发出去，调用点就不再各自记「这一轴要减窗控带」。
  */
 interface ReachableAxis {
   start: number
@@ -356,7 +357,7 @@ function clampTo(value: number, { low, high }: AxisEdges): number {
  * 拖动起手、键盘移动、吸附、夹取、落位样式与弹层翻转都从这里取实际中心。
  *
  * 读取即夹取：可达性是硬约束，不是只在写入时守一次的偏好——落盘里若存着落进宿主窗控带的旧现场，
- * 首帧布局读到这里就会被捞回可达区，不必等一次 resize 或一次换形态（`ADR-0100`）。
+ * 首帧布局读到这里就会被捞回可达区，不必等一次 resize 或一次换形态。
  */
 export function miniBarCenterOf(state: MiniBarState, size: Size, view: Viewport): Center {
   const x = axisX(view)
@@ -399,7 +400,7 @@ function commitCenter(center: Center, size: Size, view: Viewport, state: MiniBar
 
 /** 松手吸附：可达区四边各自算 gap，≤ 24px 就贴齐那条边；两轴独立，所以能落在边角。
  *  端点与 gap 都从 `reachableEdges` 取：「贴顶」= 贴安全顶（窗控带下沿）而不是贴视口顶，
- *  可达区比块还矮时端点也停在安全顶——吸附永远不许把浮窗送进不可达区（`ADR-0100`）。 */
+ *  可达区比块还矮时端点也停在安全顶——吸附永远不许把浮窗送进不可达区。 */
 export function snapMiniBarToEdge(size: Size, view: Viewport): void {
   const state = miniBarStore.get()
   const center = miniBarCenterOf(state, size, view)
@@ -702,7 +703,7 @@ export function createMiniBarController(): MiniBarController {
       syncViewport()
       win.addEventListener('resize', syncViewport)
       // 窗控带标记的出现 / 消失不保证伴随 resize（桌面启动时序里标记常晚于首读落位）；
-      // 只在尺寸事件上等读数，安全顶就会永远停在 0，吸附会把浮窗亲手送进带里（`ADR-0100`）。
+      // 只在尺寸事件上等读数，安全顶就会永远停在 0，吸附会把浮窗亲手送进带里。
       // 观察根节点的窗控带标记属性，标记一变就重读一次窗口读数。
       const frameRoot = hostDocument(win)?.documentElement ?? null
       if (frameRoot !== null && typeof MutationObserver !== 'undefined') {

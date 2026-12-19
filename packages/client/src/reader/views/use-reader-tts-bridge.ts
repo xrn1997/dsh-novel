@@ -196,7 +196,7 @@ export function useReaderTtsBridge(sourceId: string, bookKey: string, title: str
   // 模式切换的 prefs 回调可能在 React 重渲染前发生：章号走 ref，段号由探针 / 活 DOM 当场量。
 
   /** 听书起播的唯一入口：位置与起播前预设由调用方给，未给时回退链归播放层。
-   *  位置来源恒为 `position`：`archive` 档是会话侧留给显式续听的入口（`ADR-0078`），视图不透传。 */
+   *  位置来源恒为 `position`：`archive` 档是会话侧留给显式续听的入口（`ADR-0094`），视图不透传。 */
   const startListeningAt = useCallback(
     (
       target?: { chapterIndex: number; paragraphIndex: number },
@@ -222,7 +222,7 @@ export function useReaderTtsBridge(sourceId: string, bookKey: string, title: str
     },
     [startListeningAt],
   )
-  /** 听书条上的「从阅读位置起播」：接回跟读的决定归主动起播（探针只读位置，`ADR-0119`）。 */
+  /** 主动起播和定位会接回跟读（ADR-0128）。若读取探针就接回，切换模式时也会打断手动浏览。 */
   const onStartFromReading = useCallback((): void => {
     startListeningAt()
   }, [startListeningAt])
@@ -281,7 +281,7 @@ export function useReaderTtsBridge(sourceId: string, bookKey: string, title: str
   }, [follow, listen.showing, bookKey])
 
   /** 阅读器子树在场信号（迷你条的可见性判据）：挂载记一笔、卸载撤一笔。不看路由——宿主切走
-   *  面板时路由仍停在 `reader`（`ADR-0022`），那正是迷你条要回到常驻层的场合。 */
+   *  面板时路由仍停在 `reader`（中央呈现座位切走即卸载面板子树），那正是迷你条要回到常驻层的场合。 */
   useEffect(() => enterReader(bookKey), [bookKey])
 
   return {

@@ -420,7 +420,7 @@ describe('听书条与迷你条的进度面', () => {
     })
     expect(ttsPlayer.get().paragraphIndex).toBe(2)
 
-    // 字节型计时到场也不摆第二条进度（ADR-0075）：条上只有章内这一条
+    // 字节型计时到场也不摆第二条进度：条上只有章内这一条
     const active = must(FakeAudio.instances[0], '活槽')
     act(() => {
       active.duration = 20
@@ -494,7 +494,7 @@ describe('听书条与迷你条的进度面', () => {
     })
     expect(ttsPlayer.get().paragraphIndex, '方向键按段走').toBe(1)
 
-    // 字节型计时到场也不在浮窗上摆段内滑杆（浮窗与条同口径，ADR-0074 / ADR-0075）
+    // 字节型计时到场也不在浮窗上摆段内滑杆（浮窗与条同口径）
     const active = must(FakeAudio.instances[0], '活槽')
     act(() => {
       active.duration = 8
@@ -645,7 +645,7 @@ describe('跟读高亮：只标记不写位置', () => {
     })
     const live = must(container.querySelector<HTMLElement>('.novel-tts-live'), '命中段')
     expect(live.classList.contains('novel-tts-live')).toBe(true)
-    // 字节型计时到场也不长出第二条进度（ADR-0076：段内没有逐字时间戳，不画进度）
+    // 字节型计时到场也不长出第二条进度（段内没有逐字时间戳，不画进度）
     const active = must(FakeAudio.instances[0], '活槽')
     act(() => {
       active.duration = 10
@@ -653,7 +653,7 @@ describe('跟读高亮：只标记不写位置', () => {
       active.ontimeupdate?.()
     })
     // 正向读数：高亮段内没有子元素——段内进度线若回来必是子元素，这条当场红
-    expect(live.querySelectorAll('*'), '命中段内不塞进度节点（ADR-0076）').toHaveLength(0)
+    expect(live.querySelectorAll('*'), '命中段内不塞进度节点').toHaveLength(0)
 
     // 直出型没有计时介质，同样标记（标记不依赖任何进度读数）
     vi.stubGlobal('speechSynthesis', directSpeech())
@@ -740,7 +740,7 @@ describe('跟读高亮：只标记不写位置', () => {
     })
     const live = must(container.querySelector('.novel-tts-live'), '图文高亮块')
     expect(live.getAttribute('data-novel-node')).toBe('n2')
-    // 表行是第三个播放单元：高亮进表，但不往任何块里塞进度节点（ADR-0076）
+    // 表行是第三个播放单元：高亮进表，但不往任何块里塞进度节点
     await act(async () => {
       seekParagraph(2)
     })
@@ -767,7 +767,7 @@ describe('跟读高亮：只标记不写位置', () => {
     }
   })
 
-  it('跟读标记 = 换字色 + 段首小三角（纯换色在部分纸色下认不出，ADR-0076）', () => {
+  it('跟读标记 = 换字色 + 段首小三角（纯换色在部分纸色下认不出）', () => {
     // jsdom 不做样式级联与排版，量不到三角画没画——这里钉 CSS 契约本身：
     // 命中段带 ::before 字形标记（currentColor 跟着 --novel-live-ink 走），且只许浮在框外。
     // 先剥注释：样式注释里写着 `.novel-tts-live::before` 这类选择器名，照扫即误配。
@@ -812,7 +812,7 @@ describe('跟读高亮：只标记不写位置', () => {
     expect(scrollport.scrollTop).toBe(500)
 
     // jsdom 的程序化 scrollTop 写入不派发 scroll 事件，所以这里量不到随后的进度落盘。
-    // 与 ADR-0096 一致：定位是用户主动导航，落进度是它自己的语义——那份证据由 tts-bar 的
+    // 定位是用户主动导航，落进度是它自己的语义——那份证据由 tts-bar 的
     // 未载章用例（requestJump 当场写 progress）承担；本文件不断言「定位不写进度」。
   })
 

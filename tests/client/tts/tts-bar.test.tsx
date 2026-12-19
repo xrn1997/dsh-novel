@@ -291,7 +291,7 @@ describe('设置面板', () => {
     expect(screen.getByRole('button', { name: '上一章' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '下一章' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '从阅读位置起播' })).toBeTruthy()
-    // 浮窗尺寸是浮窗自己的现场，不投影给阅读器条（ADR-0080）
+    // 浮窗尺寸是浮窗自己的现场，不投影给阅读器条
     expect(screen.queryByText('浮窗大小')).toBeNull()
     const slider = screen.getByLabelText('语速')
     fireEvent.change(slider, { target: { value: '1.5' } })

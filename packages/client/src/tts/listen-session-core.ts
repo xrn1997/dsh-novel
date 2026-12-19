@@ -533,7 +533,7 @@ export abstract class ListenSessionCore {
    *
    * 为什么不是跳章：`requestJump`/`settleJump` 会把「读到第 N 章」立即写进存档，把定位动作记成
    * 一次阅读；恢复路径（cause `restore`）只站定不写。现场一次性、**按书键**：取走即空。
-   * target 直接是章 + 段号（`ADR-0094`）：阅读器按 `[data-pidx]` 找块，段高不等时比例换算不是视觉落点。
+   * target 直接是章 + 段号：阅读器按 `[data-pidx]` 找块，段高不等时比例换算不是视觉落点。
    * 两键不匹配既**不消费也不应用**——现场留给它真正的主人，别的书照常回自己的存档 progress。
    */
   requestReaderRelocation(sourceId: string, bookKey: string, chapterIndex: number, paragraphIndex: number): void {

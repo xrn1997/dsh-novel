@@ -49,7 +49,7 @@ export const IMMEDIATE_VIEWPORT_FEED: ReaderViewportFeed = {
 }
 
 /** 当前位置锚：视口顶所在的正文节点（章 + 节点 + 节点内偏移；判据线落进节点上方空档时归下一节点，
- *  偏移相应为负——见 `ADR-0106`）。正文链接返回采点与排版复位共用它；只活在窗口内，绝不落盘。 */
+ *  偏移相应为负）。正文链接返回采点与排版复位共用它；只活在窗口内，绝不落盘。 */
 export interface VisibleNode {
   index: number
   nodeId: string
@@ -65,14 +65,14 @@ export interface JumpTarget {
 }
 
 /** 开书恢复目标：章号 + 章内比例。存档 progress 与「回阅读器」的章级站定共用形状，
- *  两者都只走恢复（站定不写），不记成一次阅读（`ADR-0094`）。 */
+ *  两者都只走恢复（站定不写），不记成一次阅读。 */
 export interface ReaderRestoreTarget {
   chapterIndex: number
   offsetRatio: number
 }
 
 /** 听书段 → 阅读器的精确落点：章号 + 播放单元号（0 基）。不经过比例——阅读器按 DOM 里的
- *  `[data-pidx]` 找块，不拿段数比例猜像素（`ADR-0094`）。 */
+ *  `[data-pidx]` 找块，不拿段数比例猜像素。 */
 export interface ReaderRevealTarget {
   index: number
   paragraphIndex: number
@@ -100,7 +100,7 @@ export interface ReaderPort {
   targetOffsetOfParagraph?(index: number, paragraphIndex: number): { top: number; height: number } | null
 }
 
-/** 一次精确落位的现场：目标 + 落点策略。`write` 决定这一跳算不算阅读动作（`ADR-0078`）；
+/** 一次精确落位的现场：目标 + 落点策略。`write` 决定这一跳算不算阅读动作（`ADR-0094`）；
  *  `locate` 无条件顶对齐，`follow` 只在目标成为可见最后一段且落在下半部时翻页。 */
 export type RevealMode = 'locate' | 'follow'
 

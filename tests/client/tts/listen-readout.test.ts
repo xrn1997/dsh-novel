@@ -4,7 +4,7 @@ import { chapterProgressOf } from '../../../packages/client/src/tts/listen-reado
 import type { ListenReadoutState } from '../../../packages/client/src/tts/listen-readout.js'
 
 /**
- * 章内进度的字数加权：唯一那根章内进度条不变（ADR-0075），只把 `pct` 的算法从
+ * 章内进度的字数加权：唯一那根章内进度条不变，只把 `pct` 的算法从
  * 「段号均分」换成「已完成片字数 + 当前片字数 × 片内比例」；没有分片原料时退回旧算式。
  */
 

@@ -12,7 +12,7 @@ import { must } from '../../support/fixture.js'
 
 /**
  * 演员表与纠错抽屉：读 `/tts/cast`、写偏好/音色锁/用户约束；试听走现有 ttsSynthesize 且
- * 先让主播放让位。它只是设置卡内的一个视图——ADR-0037 的「至多一角」由容器（TtsBar / 迷你条）
+ * 先让主播放让位。它只是设置卡内的一个视图——「至多一角」由容器（TtsBar / 迷你条）
  * 保证，抽屉自己不挂第二个遮罩。
  */
 
@@ -507,7 +507,7 @@ describe('TtsCastDrawer · 一键纠错与撤销', () => {
   })
 })
 
-describe('TtsCastDrawer · 返回与浮层契约（ADR-0037：同一张卡内切换）', () => {
+describe('TtsCastDrawer · 返回与浮层契约（同一张卡内切换）', () => {
   it('返回钮切回设置主视图，hideBackButton=true 时不渲染重复返回头', async () => {
     const { onBack } = renderDrawer()
     await findCard('苏晴')

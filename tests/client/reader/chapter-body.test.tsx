@@ -455,7 +455,7 @@ describe('段号与播放单元同一口径（富文本行清单）', () => {
   })
 
   it('跟读标记落在命中的块上：换字色 + 段首三角同一元素，别处零残留', () => {
-    // 类在场是结构钉子；三角画没画、动不动布局归 styles 契约与浏览器几何门（ADR-0076）
+    // 类在场是结构钉子；三角画没画、动不动布局归 styles 契约与浏览器几何门
     const { container } = render(
       <ChapterBody content={richChapter()} bookKey={bookKey} onNavigate={() => {}} listenParagraph={2} />,
     )

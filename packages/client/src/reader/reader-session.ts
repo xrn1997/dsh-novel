@@ -21,7 +21,7 @@ export class ReaderSession extends ReaderViewport {
   }
   /** 进入一本书：目录 → 存档恢复；无存档/书架拉不到 → 从头。`relocation` = 「回阅读器」的
    *  章级站定（可选）：替代存档 progress 当恢复目标，恢复路径只站定不写，精确段由随后的
-   *  `reveal` 落位（`ADR-0094`）。越界章夹回目录范围。 */
+   *  `reveal` 落位。越界章夹回目录范围。 */
   async open(sourceId: string, bookKey: string, relocation: ReaderRestoreTarget | null = null): Promise<void> {
     const gen = ++this.generation // 换书/重开：上一代的一切在途续作自此作废
     this.cancelPendingFrame() // 上一代的挂起视口帧同样作废

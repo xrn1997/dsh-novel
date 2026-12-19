@@ -251,7 +251,7 @@ const NO_PARAGRAPH_IDS: ReadonlyMap<string, number> = new Map()
  * 起行的正文块带 `data-pidx`（0 基段号）：阅读探针与「从本段听」都按它把 DOM 几何换成听书位置。
  * 两种形态的段号都与播放层 `splitParagraphs(chapterContentToText(content))` 同一口径。
  * 选区与「从本段听」浮钮**不在本组件**（`views/listen-from-selection.ts`）。`listenParagraph` 给定时
- * 只标记跟读高亮、不写位置；视口跟随归阅读器（`ADR-0091`）。
+ * 只标记跟读高亮、不写位置；视口跟随归阅读器。
  */
 export function ChapterBody({
   content,

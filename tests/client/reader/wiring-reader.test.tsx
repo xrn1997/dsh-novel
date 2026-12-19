@@ -467,7 +467,7 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
     expect(navs()[1], '重开那一发问的必须是新源').toContain('sourceId=s2')
   })
 
-  // 从书城「读这本」进来的书不在架上（那一层刻意把入架与阅读分成两个动作，`ADR-0028`），
+  // 从书城「读这本」进来的书不在架上（那一层刻意把入架与阅读分成两个动作），
   // 而不在架的书进度 PUT 会被服务端判 `NOT_ON_SHELF` 并咽掉。离开那一跳因此先问一句。
   it('不在架的书：点「书架」先问要不要加入，确认后 PUT 的是这本书的架位并带上总章数', async () => {
     const pushOk = vi.fn()
@@ -1009,7 +1009,7 @@ describe('ReaderView 图文接线（目录树 / 正文内链返回 / 注释面�
       }
       // 只有 p1/p2 给出有意义的矩形；其余（链接等）排在视口之下就不会被当成「可见节点」。
       // p1 必须带真实块高（判据线落在矩形内 = 首行被顶条切着、下面还有可见行）：零高假矩形按
-      // 空档判据「整条离线」会翻给下一项——那是 viewport-top 自己的事（`ADR-0106`），本页钉的是接线。
+      // 空档判据「整条离线」会翻给下一项——那是 viewport-top 自己的事，本页钉的是接线。
       const top = node === 'p1' ? (++p1Reads === 1 ? -50 : -20) : node === 'p2' ? 300 : 400
       const height = node === 'p1' ? 200 : 20
       return { top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) }

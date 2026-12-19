@@ -206,7 +206,7 @@ export class ListenPlayback {
     )
   }
 
-  /** 字数加权进度的原料：总字数 / 已完成片字数 / 当前片字数；只喂现有唯一章内进度条（ADR-0075）。 */
+  /** 字数加权进度的原料：总字数 / 已完成片字数 / 当前片字数；只喂现有唯一章内进度条。 */
   private updateFragmentChars(run: PlayerRun, fragmentIndex: number): void {
     const fragments = run.fragments
     if (fragments === null) return

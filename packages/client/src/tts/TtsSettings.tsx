@@ -42,7 +42,7 @@ import {
 } from './player.js'
 import type { DirectVoice } from './player.js'
 
-/** 听书设置面的共享件（`ADR-0100`）：阅读器内条与全局迷你条共读同一份行清单与浮层契约——
+/** 听书设置面的共享件：阅读器内条与全局迷你条共读同一份行清单与浮层契约——
  *  离开阅读器不该把语速 / 定时 / 引擎 / 音色 / 音量 / 起播章一起丢掉。行序归 `README.md`「听书与有声剧」。
  *  「从阅读位置起播」与上一章 / 下一章动作行仍归 `TtsBar` 自己拼（它读的探针量的是当前打开的书）。
  */
@@ -208,12 +208,12 @@ export function TtsSettingsRows({
   onOpenCast,
 }: {
   sources: TtsSourceInfo[] | null
-  /** 哪一份设置面在摆这张卡：浮窗尺寸是浮窗自己的现场，只投影给 `float`（`ADR-0080`）。 */
+  /** 哪一份设置面在摆这张卡：浮窗尺寸是浮窗自己的现场，只投影给 `float`。 */
   surface: 'float' | 'bar'
   binding?: TtsSettingsBinding
   /** 当前书键：供在设置首页就地切换朗读模式（缺席时读取正在播的 `ttsPlayer.bookKey`）。 */
   bookKey?: string | null
-  /** 切到卡内的演员表视图（同一个角落容器；`ADR-0037` 不许另开第二角）。 */
+  /** 切到卡内的演员表视图（同一个角落容器；不许另开第二角）。 */
   onOpenCast?: () => void
 }): ReactNode {
   const t = useCopy()

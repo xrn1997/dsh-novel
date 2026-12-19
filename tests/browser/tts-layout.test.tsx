@@ -50,7 +50,7 @@ interface Read {
   edges: Array<Rect & { edge: string }>
   buttons: Rect[]
   inputs: Rect[]
-  /** 浮窗里的进度滑杆条数：ADR-0075 之后只该有章内这一条 */
+  /** 浮窗里的进度滑杆条数：只该有章内这一条 */
   miniRanges: number
   chapterBar: Rect | null
   chapterInput: Rect | null
@@ -516,7 +516,7 @@ describe.skipIf(!ENABLED)('浏览器几何：听书条 / 迷你条 / 跟读高�
   it('听书条只留一条进度：章内滑杆吃满整行，本段滑杆不再渲染', async () => {
     const r = await measure()
     expect(must(r.chapterRange, '章内滑杆').width, '章内滑杆独占整行').toBeGreaterThan(r.bar.width - 48)
-    expect(r.ranges, '条上只剩章内一条进度滑杆（ADR-0075）').toBe(1)
+    expect(r.ranges, '条上只剩章内一条进度滑杆').toBe(1)
   })
 
   it('条底与听书选中态跟行内纸色：深纸下同源，换纸后立即跟随', async () => {
@@ -564,7 +564,7 @@ describe.skipIf(!ENABLED)('浏览器几何：听书条 / 迷你条 / 跟读高�
 
   it('跟读高亮：换命中块字色 + 段首三角（无底色、无进度线），不改布局；滚动条走宿主档', async () => {
     const r = await measure()
-    expect(r.liveColor, '命中段与素段的字色不同（ADR-0076）').not.toBe(r.plainColor)
+    expect(r.liveColor, '命中段与素段的字色不同').not.toBe(r.plainColor)
     expect(r.liveBackground, '不加底色').toBe(r.plainBackground)
     expect(r.liveDescendants, '高亮段内不画进度线（0 个子元素）').toBe(0)
     // 纯换色在「正文与高亮同侧且都够读」的纸上感知差太小——字形标记是第二条腿，必须真画出来
@@ -573,7 +573,7 @@ describe.skipIf(!ENABLED)('浏览器几何：听书条 / 迷你条 / 跟读高�
       '三角有宽',
     ).toBeGreaterThan(0)
     expect(r.markerColor, '三角跟着 currentColor 走（与 --novel-live-ink 同源）').toBe(r.liveColor)
-    // 关掉高亮再量一遍：逐段几何必须一致——只换颜色 + 框外伪元素，不动盒模型（ADR-0076）
+    // 关掉高亮再量一遍：逐段几何必须一致——只换颜色 + 框外伪元素，不动盒模型
     const off = await measure(false)
     expect(r.paragraphs, '高亮进出不改布局').toEqual(off.paragraphs)
     expect(off.marker, '不在听的段没有三角').toBeNull()

@@ -126,7 +126,7 @@ export interface TtsPlayerState {
   chapterNames: string[]
   /** 最近一次单片降级（非致命黄标）：供界面显示，**不**参与连败计数。 */
   degraded?: TtsDegradedReceipt | null
-  /** 分片模式的章内字数加权进度原料：只喂现有唯一章内进度条（ADR-0075）。 */
+  /** 分片模式的章内字数加权进度原料：只喂现有唯一章内进度条。 */
   totalChars?: number
   completedChars?: number
   activeFragmentChars?: number

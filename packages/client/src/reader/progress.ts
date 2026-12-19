@@ -2,7 +2,7 @@
  * 章内位置 codec：章号 + 章内比例 ⇄ 像素 / 段号。纯函数，两个 adapter 同住一处。
  * - **measured（像素）**：跨度是**该章自己的渲染高度**，存与取用同一个跨度、两者互逆；别在调用点换跨度。
  * - **uniform（段数）**：把段数当等距，只在没有几何时用；它与像素口径**不是同一个数**。
- * 两个 adapter 不互相冒充：阅读器在场时 progress 归阅读会话（ADR-0093）；回阅读器按段号精确落位（ADR-0094）。
+ * 两个 adapter 不互相冒充：阅读器在场时 progress 归阅读会话（ADR-0093）；回阅读器按段号精确落位。
  */
 import { crossedIndex, spanRelativeTo } from './viewport-top.js'
 
