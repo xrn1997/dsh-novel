@@ -10,7 +10,7 @@ import type { NovelSource } from '../types.js'
  *
  * 规则只住这里：后台导入任务（import-job.runImport）与同步 importOne（工具面）
  * 都必须经本模块去重；任一路自己入库会让同一 baseUrl 重复入库，入库规则只剩半套。
- * 批 = 一个 SourceIntake 实例的生命周期：库内快照在构造时冻结，批内新键实时并入。
+ * 批 = 一个 SourceIntake 实例的生命周期：批次只记已接纳的地址，库内现状由每条串行编辑裁定。
  */
 
 /** 去重键：trim + 去尾部斜杠——不改大小写（站点地址区分路径大小写，魔改会误判） */
@@ -32,20 +32,12 @@ export type IntakeDecision =
     }
 
 export class SourceIntake {
-  /** 地址索引快照：批开始时的库内容（O(1) 查重；批内新键实时并入） */
-  private readonly byKey = new Map<string, NovelSource[]>()
   /** 批内已落键：批内重复留首条（不与「库内已有」的替换语义混用） */
   private readonly batchKeys = new Set<string>()
   private readonly registry: SourceRegistry
 
   constructor(registry: SourceRegistry) {
     this.registry = registry
-    for (const s of registry.list()) {
-      const k = dedupKey(s.baseUrl)
-      const arr = this.byKey.get(k)
-      if (arr === undefined) this.byKey.set(k, [s])
-      else arr.push(s)
-    }
   }
 
   /** 单条入库：裁决 + 落库一步完成（failed/skipped 不动库；added/replaced 经 registry.edit 合并落盘） */
@@ -57,40 +49,30 @@ export class SourceIntake {
     }
     const name = source.name
     const key = dedupKey(source.baseUrl)
-    if (this.batchKeys.has(key)) {
-      return {
-        kind: 'skipped',
-        reason: 'batch',
-        name,
-        existing: this.byKey.get(key)?.[0] ?? null,
-        warnings: result.warnings,
-      }
-    }
-    const existing = this.byKey.get(key)
-    // 表头那一条也是「同址已有源」的候选：取不到（空桶）与查不到同路，都落到下面的新增分支
-    const head = existing?.[0]
-    if (existing !== undefined && head !== undefined) {
-      const preferred = existing.find((s) => s.status === 'verified') ?? head
-      if (preferred.status === 'verified') {
-        this.batchKeys.add(key) // verified 跳过也占批内键（两条导入路径同口径）
-        return { kind: 'skipped', reason: 'verified', name, existing: preferred, warnings: result.warnings }
-      }
-      // 无可用者：新条替换 preferred（新导出的规则通常更新），顺带清掉其余同键条目（历史脏数据收敛到一条）
-      const rest = existing.filter((s) => s.id !== preferred.id).map((s) => s.id)
-      const src = await this.registry.edit((tx) => {
-        const replaced =
-          this.registry.get(preferred.id) !== undefined ? tx.replace(preferred.id, result) : tx.add(result)
+    const warnings = result.warnings
+    return this.registry.edit<IntakeDecision>(
+      (tx) => {
+        const existing = tx.atAddress(source.baseUrl)
+        const head = existing[0]
+        const verified = existing.find((s) => s.status === 'verified')
+        if (this.batchKeys.has(key)) {
+          return { kind: 'skipped', reason: 'batch', name, existing: verified ?? head ?? null, warnings }
+        }
+        if (head === undefined) return { kind: 'added', source: tx.add(result), warnings }
+        if (verified !== undefined) return { kind: 'skipped', reason: 'verified', name, existing: verified, warnings }
+        const replaced = tx.replace(head.id, result)
+        const rest = existing.slice(1).map((s) => s.id)
         if (rest.length > 0) tx.removeAll(rest)
-        return replaced
-      })
-      this.byKey.set(key, [src])
-      this.batchKeys.add(key)
-      return { kind: 'replaced', source: src, clearedRest: rest.length, warnings: result.warnings }
-    }
-    const src = await this.registry.edit((tx) => tx.add(result))
-    this.byKey.set(key, [src])
-    this.batchKeys.add(key)
-    return { kind: 'added', source: src, warnings: result.warnings }
+        return { kind: 'replaced', source: replaced, clearedRest: rest.length, warnings }
+      },
+      {
+        skipUnchanged: true,
+        // 只在接纳后占键，验证通过的已有源也算。下一条同址可能已经排队，不能等 edit 返回后再登记。
+        onCommit: () => {
+          this.batchKeys.add(key)
+        },
+      },
+    )
   }
 }
 

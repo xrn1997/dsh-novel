@@ -6,6 +6,7 @@ import path from 'node:path'
 import type { NovelSource, ProbeReview, SourceAuth, SourceStatus } from '../types.js'
 import type { NormalizeResult } from './normalize.js'
 import { rehydrateStoredSource } from './normalize.js'
+import { dedupKey } from './intake.js'
 import { applyCapabilityPatch, capabilitiesOf, DEFAULT_CAPABILITIES, normalizeCapabilities } from './capabilities.js'
 import type { SourceCapabilities, SourceCapabilityPatch } from './capabilities.js'
 import {
@@ -30,6 +31,8 @@ import type { LoginUiField, LoginUiText, SourcePublic } from '@dsh-novel/shared/
 
 /** edit 的变更句柄：注册表的 mutator 只有这一套；它们只在 edit 的 recipe 内可用——变更与落盘不可分。 */
 export interface SourceEdit {
+  /** 配方内按地址查当前活体，历史重复项沿清单顺序返回。 */
+  atAddress(baseUrl: string): readonly NovelSource[]
   add(result: NormalizeResult): NovelSource
   replace(id: string, result: NormalizeResult): NovelSource
   remove(id: string): boolean
@@ -138,7 +141,8 @@ async function readQuarantinedRows(file: string): Promise<unknown[]> {
 export class SourceRegistry {
   /** 落盘调度只住 writer：注册表只排写（调用 schedule）与等 flush，不另持 timer/chain。 */
   private readonly writer: ReturnType<typeof createDebouncedWriter>
-  private readonly byId = new Map<string, NovelSource>()
+  private readonly byId = new Map<string, number>()
+  private readonly byAddress = new Map<string, number[]>()
   private readonly dir: string
   private readonly sources: NovelSource[]
   /** 凭据层：投影与消费方仍读内存里的 `auth`，只有落盘位置变了。缺席 = 旧口径（凭据内嵌 sources.json）。 */
@@ -163,7 +167,31 @@ export class SourceRegistry {
       mode: 0o600,
       dirMode: 0o700,
     })
-    for (const source of sources) this.byId.set(source.id, source)
+    this.reindex()
+  }
+
+  /** 两张索引都指向清单位置。追加只登记新行，同址替换原位生效；批删、改址、回滚才重建。 */
+  private indexSource(source: NovelSource, index: number): void {
+    this.byId.set(source.id, index)
+    const key = dedupKey(source.baseUrl)
+    const positions = this.byAddress.get(key)
+    if (positions === undefined) this.byAddress.set(key, [index])
+    else positions.push(index)
+  }
+
+  private reindex(): void {
+    this.byId.clear()
+    this.byAddress.clear()
+    this.sources.forEach((row, i) => this.indexSource(row, i))
+  }
+
+  private atAddress(baseUrl: string): NovelSource[] {
+    const positions = this.byAddress.get(dedupKey(baseUrl)) ?? []
+    return positions.map((index) => {
+      const source = this.sources[index]
+      if (source === undefined) throw new Error('书源地址索引越界')
+      return source
+    })
   }
 
   /** dir = novel 根；sources.json **缺失** → 空表（首启常态）；**结构损坏**（非 JSON / 非数组）→ CorruptJsonError 响亮失败
@@ -330,7 +358,7 @@ export class SourceRegistry {
    * 提交（凭据 sync / 删除的业务写）异步，撤销只在锁内发生。只有凭据提交失败（或 legacy 登出的
    * 强制业务写失败）回滚内存；实体删除的业务写一旦成功就是提交点，之后孤儿清理失败只告警。
    */
-  async edit<T>(recipe: (tx: SourceEdit) => T): Promise<T> {
+  async edit<T>(recipe: (tx: SourceEdit) => T, opts?: { skipUnchanged?: boolean; onCommit?: () => void }): Promise<T> {
     return this.exclusive(async () => {
       // 仅记录本次写过的行。更新只替换顶层字段，逆序撤销时保留列表和行的活体身份。
       const undo: (() => void)[] = []
@@ -357,8 +385,7 @@ export class SourceRegistry {
       }
       const rollback = (): void => {
         for (const revert of undo.reverse()) revert()
-        this.byId.clear()
-        for (const source of this.sources) this.byId.set(source.id, source)
+        this.reindex()
       }
       /** 凭据写入的唯一入口：规范形落内存，并按「值变了 / 是 legacy 登出」记提交要求。 */
       const applyAuth = (id: string, nextRaw: unknown): boolean => {
@@ -383,6 +410,7 @@ export class SourceRegistry {
       let result: T
       try {
         result = recipe({
+          atAddress: (baseUrl) => this.atAddress(baseUrl),
           add: (r) => {
             const row = this.add(r)
             undo.push(() => {
@@ -417,6 +445,13 @@ export class SourceRegistry {
         throw error
       }
 
+      // 提交确认在释放串行锁前同步完成；只读裁决也要确认。防抖写仍由 flush 确认落盘。
+      const committed = (): T => {
+        opts?.onCommit?.()
+        return result
+      }
+      // 导入批内重复、保留已验证书源仅查表，不为每条跳过的记录同步凭据或消耗落盘阈值。
+      if (opts?.skipUnchanged === true && undo.length === 0 && removalCount === 0) return committed()
       // 两种提交点不能同批：一个已提交、另一个失败时无法用一次撤销同时保证。
       if (removalCount > 0 && (requiredWrites.size > 0 || legacyDeletions.size > 0)) {
         rollback()
@@ -479,7 +514,7 @@ export class SourceRegistry {
         }
       }
       if (removalCount === 0 && legacyDeletions.size === 0) await this.scheduleWrite()
-      return result
+      return committed()
     })
   }
 
@@ -546,18 +581,19 @@ export class SourceRegistry {
 
   // ── 只读面 ───────────────────────────────────────────────────────────
 
-  /** 内部全量（service 内部用；对外走 toPublic）。活体引用：import-job 的地址索引依赖其做状态判定 */
+  /** 内部全量（service 内部用；对外走 toPublic）。活体引用，只读。 */
   list(): NovelSource[] {
     return this.sources
   }
 
   get(id: string): NovelSource | undefined {
-    return this.byId.get(id)
+    const index = this.byId.get(id)
+    return index === undefined ? undefined : this.sources[index]
   }
 
   /** 按 id 取脚本侧会话键（baseUrl）：活源优先；隔离行在修复或显式删除前同样给出自己的 baseUrl。 */
   baseUrlOf(id: string): string | undefined {
-    const live = this.byId.get(id)
+    const live = this.get(id)
     if (live !== undefined) return live.baseUrl
     for (const row of this.quarantined) {
       if (quarantineRowId(row) !== id) continue
@@ -609,7 +645,7 @@ export class SourceRegistry {
       ...result.source,
     }
     this.sources.push(src)
-    this.byId.set(src.id, src)
+    this.indexSource(src, this.sources.length - 1)
     return src
   }
 
@@ -617,8 +653,8 @@ export class SourceRegistry {
    *  替换规则不等于撤销用户对 AI 搜索的选择。 */
   private replace(id: string, result: NormalizeResult): NovelSource {
     if (!result.ok || !result.source) throw new Error('replace 只收 ok 的 normalize 产物')
-    const i = this.sources.findIndex((s) => s.id === id)
-    if (i < 0) throw new Error(`replace: 源不存在 ${id}`)
+    const i = this.byId.get(id)
+    if (i === undefined) throw new Error(`replace: 源不存在 ${id}`)
     const prev = this.sources[i]
     const importedAt = Math.max(Date.now(), (prev?.importedAt ?? 0) + 1)
     const src: NovelSource = {
@@ -633,7 +669,7 @@ export class SourceRegistry {
       capabilities: normalizeCapabilities(prev?.capabilities),
     }
     this.sources[i] = src
-    this.byId.set(src.id, src)
+    if (prev === undefined || dedupKey(prev.baseUrl) !== dedupKey(src.baseUrl)) this.reindex()
     return src
   }
 
@@ -647,7 +683,6 @@ export class SourceRegistry {
       const victim = this.sources[i]
       if (victim !== undefined && doomed.has(victim.id)) {
         this.sources.splice(i, 1)
-        this.byId.delete(victim.id)
         removed.add(victim.id)
         undo.push(() => {
           this.sources.splice(i, 0, victim)
@@ -660,6 +695,7 @@ export class SourceRegistry {
         }
       }
     }
+    if (removed.size > 0) this.reindex()
     for (let i = this.quarantined.length - 1; i >= 0; i--) {
       const row = this.quarantined[i]
       const id = quarantineRowId(row)

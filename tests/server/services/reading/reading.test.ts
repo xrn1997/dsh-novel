@@ -1176,7 +1176,7 @@ describe('js 沙箱预算走配置出口（jsTimeoutMs）', () => {
 
 describe('同步导入走 intake 入库规则（同步口与任务口共用同一去重主人，同址不重复入库）', () => {
   // 组合根 seam：测试自持 registry 部件（setStatus 播种是测试关注点，不为它开门面洞）
-  const mk = async (): Promise<{ svc: ReadingService; registry: SourceRegistry }> => {
+  const mk = async (): Promise<{ svc: ReadingService; registry: SourceRegistry; dir: string }> => {
     const dir = await makeTempDir('novel-rd-')
     const registry = await SourceRegistry.load(dir)
     const jar = new CookieJar()
@@ -1189,8 +1189,23 @@ describe('同步导入走 intake 入库规则（同步口与任务口共用同�
         cookieJar: jar,
       }),
     )
-    return { svc, registry }
+    return { svc, registry, dir }
   }
+
+  it('后台和工具同一拍导入同址源，后者复用前一条的 id，落盘重开也只有一条', async () => {
+    const { svc, registry, dir } = await mk()
+    const { jobId } = svc.startImportJob([
+      { name: 'source.json', text: JSON.stringify([rawSource, { bookSourceName: '' }, rawSource]) },
+    ])
+    const imported = await svc.importOne({ ...rawSource, bookSourceName: '工具导入', bookSourceUrl: BASE + '/' })
+    await vi.waitFor(() =>
+      expect(svc.jobStatus()).toMatchObject({ id: jobId, phase: 'done', counts: { ok: 1, failed: 1, dupSkipped: 1 } }),
+    )
+    expect(imported).toMatchObject({ ok: true, sourceId: pick(registry.list(), 0).id })
+    await registry.flush()
+    const reopened = await SourceRegistry.load(dir)
+    expect(reopened.list()).toMatchObject([{ id: imported.sourceId, name: '工具导入' }])
+  })
 
   it('importOne 同址二次导入（已有 verified）：dupSkipped=true，库不增，sourceId=已有可用条目', async () => {
     const { svc, registry } = await mk()
