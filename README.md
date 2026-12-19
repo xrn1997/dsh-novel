@@ -44,9 +44,7 @@ dsh plugin --profile <profile> add @xrn1997/dsh-novel
 三种安装渠道：
 
 - **npm 安装**（推荐）：使用预构建产物，无需构建工具链。
-- **GitHub Release 预构建包**：发版工作流在 `V*` tag 上产出自带 `lib/` 的 tarball，不碰 npm registry：
-  - 最新版：`dsh plugin --profile <profile> add https://github.com/xrn1997/dsh-novel/releases/latest/download/dsh-novel.tgz`
-  - 指定版本：`dsh plugin --profile <profile> add https://github.com/xrn1997/dsh-novel/releases/download/V<版本>/xrn1997-dsh-novel-<版本>.tgz`
+- **GitHub Release 预构建包**：发版工作流在 `V*` tag 上产出自带 `lib/` 的 tarball，下载后按本地文件安装：`dsh plugin --profile <profile> add ./xrn1997-dsh-novel-<版本>.tgz`（[Release 页](https://github.com/xrn1997/dsh-novel/releases)；直接把 URL 传给 `add` 在桌面 `0.2.2-rc.3` 实测会因 bundled pnpm 拉取失败）。
 - **从源码安装**：本包没有 `prepare`，直接安装远端源码（`github:` / `git:`）不会自动构建，缺 `lib/` 会被宿主拒绝挂载。请先克隆仓库执行 `pnpm install && pnpm build`，再用 `dsh plugin --profile <profile> add link:<克隆目录>/packages/plugin` 挂载。
 
 卸载：

@@ -2,7 +2,7 @@ name: Release
 
 # 发版资产：`V*` tag push 时把 `pnpm pack` 的 tarball 挂到 GitHub Release，给不想构建的
 # 用户一条免构建的安装路径（`lib/` 仍不入库，仓库 URL 的 github:/git: 直装依旧不支持）。
-# 决策与被否方案见 `ADR-0049`；安装 URL 与发版步骤住 `README.md`「安装」与
+# 决策与被否方案见 `ADR-0049`；安装步骤住 `README.md`「安装」，发版步骤住
 # `AGENTS.md`「发版」。
 
 on:
@@ -65,12 +65,12 @@ jobs:
           pkg=$(node -p "require('./packages/plugin/package.json').name")
           expected="${pkg#@}"
           expected="${expected/\//-}-${version}.tgz"
-          # 钉版本 URL 写的就是这个文件名（README「安装」）；pnpm 改名时这里先红。
+          # 文件名与 README「安装」里的本地装法示例一致；pnpm 改名时这里先红。
           test "$(basename "$tgz")" = "$expected" || {
             echo "unexpected tarball name: $(basename "$tgz") (expected $expected)"
             exit 1
           }
-          # 稳定别名给 releases/latest/download 用，README 里的 URL 不随版本腐烂。
+          # 稳定别名给 releases/latest/download 用，不随版本腐烂。
           cp "$tgz" dist/dsh-novel.tgz
           echo "TGZ=$tgz" >> "$GITHUB_ENV"
 

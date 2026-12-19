@@ -207,7 +207,7 @@ function buildNotes({
     `dsh plugin --profile <profile> add ./${tarball}`,
     '```',
     '',
-    `装完重启宿主；其余装法（Release URL / 从源码装）与兼容说明见 [README「安装」](${repoUrl}#安装)。`,
+    `装完重启宿主；其余装法（从源码装）与兼容说明见 [README「安装」](${repoUrl}#安装)。`,
   )
   if (section.previous) {
     lines.push(
