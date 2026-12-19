@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -66,7 +66,7 @@ function makeTempDir(prefix: string): string {
   return dir
 }
 
-/** 合成一个最小仓根：正文只认 package.json / CHANGELOG / docs/adr 三个事实源。 */
+/** 合成最小仓根。重建旧版的用例另建本地标签。 */
 function fixture(files: Record<string, string>): string {
   const root = makeTempDir('release-notes-')
   for (const [path, content] of Object.entries(files)) {
@@ -115,7 +115,7 @@ describe('release-notes：Release 正文从 CHANGELOG 与 package.json 投影', 
     expect(notes).toContain('[README「安装」](https://github.com/acme/demo#安装)')
     expect(notes).toContain('[V0.1.0...V0.2.0](https://github.com/acme/demo/compare/V0.1.0...V0.2.0)')
     expect(notes).toContain(
-      '[ADR-0049](https://github.com/acme/demo/blob/main/docs/adr/0049-release-artifact-channel.md)',
+      '[ADR-0049](https://github.com/acme/demo/blob/V0.2.0/docs/adr/0049-release-artifact-channel.md)',
     )
     expect(notes).toContain('未建档引用保持原样（ADR-0050）')
     expect(notes).not.toContain('[ADR-0050](')
@@ -180,6 +180,36 @@ describe('release-notes：Release 正文从 CHANGELOG 与 package.json 投影', 
     expect(stable.status).toBe(0)
     expect(stable.notes).toContain('- 正式版条目。')
     expect(stable.notes).not.toContain('完整变更记录')
+  })
+
+  it('重建旧版只链接当时标签中的 ADR，保留后来删除的篇目并排除后来新增的篇目', () => {
+    const root = fixture({
+      'package.json': JSON.stringify(BASE_PKG),
+      'CHANGELOG.md': '## [0.1.0] - 2026-01-01\n\n- ADR-0001 与 ADR-0002。\n',
+      'docs/adr/0001-old.md': '# old\n',
+    })
+    // 只给临时目录的文件树打标签，无须提交或配置 Git 用户。
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+    git('init', '--quiet')
+    git('-c', 'core.autocrlf=false', 'add', '--', 'docs/adr')
+    git('update-ref', 'refs/tags/V0.1.0', git('write-tree'))
+    renameSync(join(root, 'docs/adr/0001-old.md'), join(root, 'docs/adr/0002-new.md'))
+
+    const { status, notes } = generate(root, '0.1.0')
+    expect(status).toBe(0)
+    expect(notes).toContain('[ADR-0001](https://github.com/acme/demo/blob/V0.1.0/docs/adr/0001-old.md) 与 ADR-0002。')
+  })
+
+  it('旧版标签缺席时提示并保留原文，不能拿当前目录猜链接', () => {
+    const root = fixture({
+      'package.json': JSON.stringify(BASE_PKG),
+      'CHANGELOG.md': '## [0.1.0] - 2026-01-01\n\n- ADR-0001。\n',
+      'docs/adr/0001-current.md': '# current\n',
+    })
+    const { status, notes, stderr } = generate(root, '0.1.0')
+    expect(status).toBe(0)
+    expect(stderr).toContain('refs/tags/V0.1.0')
+    expect(notes).toContain('- ADR-0001。')
   })
 
   it('首个版本没有上一版：省略 compare 段，不编造链接', () => {

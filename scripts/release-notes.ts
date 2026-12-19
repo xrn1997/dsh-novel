@@ -6,14 +6,16 @@
  * 为什么不用 `--generate-notes`：它只列 PR / commit 标题，读者看不到「这一版改了什么、
  * 兼容窗口是什么、升级需要注意什么」。各事实只认各自唯一的主人，本脚本只做投影：
  * - 📋 版本与兼容 ← `package.json`（`name` / `version` / `engines.dsh` / `engines.node` / `xrn1997.dshReleases`）
- * - ✨ 更新内容 ← `CHANGELOG.md` 该版条目原文；文中的 `ADR-NNNN` 补成 GitHub 可点链接
+ * - ✨ 更新内容 ← `CHANGELOG.md` 该版条目原文；文中的 `ADR-NNNN` 链接到本次发版标签，避免后续移除篇目导致旧版链接失效
  * - ✅ 发布验证 ← 发版工作流实跑项；门链从 `scripts.gates` 原样投影，不抄第二份清单
  * - 📦 安装 ← 由 `name` / `version` 派生的安装命令；compare 链接的上一版取 `CHANGELOG.md` 的上一条目
  *
  * `CHANGELOG.md` 查不到当前版本条目或条目为空就直接退出，不编造正文。
  *
+ * 指定 --version 重建时按本地标签查找 ADR。找不到旧版标签时只保留原文，避免生成失效链接。
  * 用法：node scripts/release-notes.ts [--root <仓根>] [--version <版本>] <输出文件>
  */
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -114,30 +116,45 @@ function repoWebUrl(repository: PackageFacts['repository']): string {
     .replace(/\/+$/, '')
 }
 
-/** 读取 ADR 篇号 → 相对仓根路径；ADR 全量住 `docs/adr/`。 */
-function adrFileMap(root: string): Map<string, string> {
-  const map = new Map<string, string>()
-  try {
-    for (const name of readdirSync(join(root, 'docs/adr'))) {
-      const number = /^(\d{4})-.+\.md$/.exec(name)?.[1]
-      if (number !== undefined) map.set(number, `docs/adr/${name}`)
+const tag = (version: string): string => `V${version}`
+
+/** 重建旧版时，今天的目录可能少了旧篇，也可能多了当时还不存在的新篇。 */
+function adrPaths({ root, version }: Options, currentVersion: PackageFacts['version']): string[] {
+  if (version !== undefined) {
+    const ref = `refs/tags/${tag(version)}`
+    const tree = spawnSync('git', ['ls-tree', '-r', '-z', '--name-only', ref, '--', 'docs/adr'], {
+      cwd: root,
+      encoding: 'utf8',
+    })
+    if (tree.status === 0) return tree.stdout.split('\0')
+    if (version !== currentVersion) {
+      console.warn(`无法读取本地标签 ${ref}，保留 ADR 编号原文。请在有该标签的仓库中重建链接。`)
+      return []
     }
-  } catch {
-    // 目录缺席：没有可补的链接。
   }
-  return map
+
+  // 日常发版与未打标签的同版预览都从检出目录读取，无须完整 Git 历史。
+  try {
+    return readdirSync(join(root, 'docs/adr')).map((name) => `docs/adr/${name}`)
+  } catch {
+    return []
+  }
 }
 
-/** 将正文中的 `ADR-NNNN` 补成 GitHub 可点链接；完整 Markdown 链接与行内代码原样保留。 */
-function linkifyAdr(text: string, root: string, repoUrl: string): string {
-  const files = adrFileMap(root)
+/** 只补正文中的裸编号。完整 Markdown 链接与行内代码原样保留。 */
+function linkifyAdr(text: string, paths: readonly string[], blobUrl: string): string {
+  const files = new Map<string, string>()
+  for (const path of paths) {
+    const number = /^docs\/adr\/(\d{4})-[^/]+\.md$/.exec(path)?.[1]
+    if (number !== undefined) files.set(number, path)
+  }
   if (files.size === 0) return text
   return text.replace(
     /(`+[^`]*`+|\[[^\]]*\]\([^)]*\))|(?<![[`])\bADR-(\d{4})\b/g,
     (whole: string, protectedSpan: string | undefined, num: string): string => {
       if (protectedSpan !== undefined) return whole
       const file = files.get(num)
-      return file === undefined ? whole : `[${whole}](${repoUrl}/blob/main/${file})`
+      return file === undefined ? whole : `[${whole}](${blobUrl}/${file})`
     },
   )
 }
@@ -146,12 +163,12 @@ function buildNotes({
   pkg,
   version,
   section,
-  root,
+  adrFiles,
 }: {
   pkg: PackageFacts
   version: string
   section: Section
-  root: string
+  adrFiles: readonly string[]
 }): string {
   if (!pkg.name) fail('package.json 缺 name：包名没处可指')
   const packageName = pkg.name
@@ -168,7 +185,6 @@ function buildNotes({
     .filter(([, status]) => status === 'compatible')
     .map(([ver]) => ver)
   const tarball = `${packageName.replace(/^@/, '').replace('/', '-')}-${version}.tgz`
-  const tag = (ver: string): string => `V${ver}`
 
   const lines = [
     '## 📋 版本与兼容',
@@ -186,7 +202,7 @@ function buildNotes({
     '',
     '## ✨ 更新内容',
     '',
-    linkifyAdr(section.body, root, repoUrl),
+    linkifyAdr(section.body, adrFiles, `${repoUrl}/blob/${tag(version)}`),
     '',
     '## ✅ 发布验证',
     '',
@@ -236,7 +252,7 @@ const changelog = readFileSync(join(options.root, 'CHANGELOG.md'), 'utf8')
 const section = changelogSection(changelog, version)
 if (!section) fail(`CHANGELOG.md 里没有 ${version} 的条目；按发版流程先写发布记录再发。`)
 
-const notes = buildNotes({ pkg, version, section, root: options.root })
+const notes = buildNotes({ pkg, version, section, adrFiles: adrPaths(options, pkg.version) })
 const out = resolve(options.out)
 mkdirSync(dirname(out), { recursive: true })
 writeFileSync(out, notes, 'utf8')
