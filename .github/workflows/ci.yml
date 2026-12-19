@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   offline-gates:
-    name: Offline gates (${{ matrix.os }})
+    name: Offline gates (${{ matrix.os }}, node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -31,11 +31,13 @@ jobs:
         # 文档与调试命令按 Windows 口径写（PowerShell / `C:/…` 路径）。只在 Linux 上跑会
         # 放过路径分隔符、换行与 rename EPERM 一类只在 Windows 现形的回归；真链路门仍不进 CI。
         os: [ubuntu-latest, windows-latest]
+        # `engines.node` 是 `>=24`：24 与 26 都实跑一遍，避免单代绿灯掩盖跨代行为差异。
+        node: [24, 26]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # pnpm 版本住 package.json 的 packageManager；Node 版本在本文件与 release.yml 各写一次，升级时一起改。
+      # pnpm 版本住 package.json 的 packageManager；Node 版本在本文件（24 / 26 矩阵）与 release.yml（24）分写，升级时一起改。
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
         with:
@@ -44,7 +46,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
           cache: pnpm
 
       - name: Install dependencies

@@ -31,7 +31,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # 与 ci.yml 相同：pnpm 版本住 packageManager，Node 版本两处各写一次。
+      # 与 ci.yml 相同：pnpm 版本住 packageManager；Node 版本在 ci.yml（24 / 26 矩阵）与本文件（24）分写，升级时一起改。
       - name: Set up pnpm
         uses: pnpm/action-setup@v6
         with:
@@ -43,14 +43,14 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # 先验 tag 再跑门：版本对不上时立刻红，不必烧完整套离线门。
+      # 先验 tag 再装依赖与跑门：版本对不上时立刻红，不必烧安装与整套离线门。
       - name: Verify tag matches package version
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           node -e "const v=require('./packages/plugin/package.json').version; if (process.env.GITHUB_REF_NAME !== 'V'+v) { console.error('tag ' + process.env.GITHUB_REF_NAME + ' does not match package version V' + v); process.exit(1) }"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
       # 与 ci.yml 共用 package.json 的 gates 清单；tag 不保证落在 main 上，产物必须自证。
       - name: Offline gates
