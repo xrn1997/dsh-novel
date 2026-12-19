@@ -3,7 +3,7 @@ import { detailFieldsOf, detailReadOf, hitsOfContexts } from '../bridge.js'
 import { exploreEpoch } from '../cache/cache-epoch.js'
 import { chapterContentToText, PLAY_UNIT_MAX } from '@dsh-novel/shared/chapter-text.js'
 import { InvalidRequestError, SourceNotFoundError } from '../http/errors.js'
-import { BookContent } from './book-content.js'
+import { BookContent, type ChapterReadOptions } from './book-content.js'
 import { WebViewRuntime } from '../http/webview.js'
 import type { Fetcher } from '../http/fetcher.js'
 import { log } from '../http/log.js'
@@ -722,12 +722,7 @@ export class ReadingService {
   // ── 正文 ─────────────────────────────────────────────────────────────
 
   /** 章节正文（**文字面**）：经**唯一**投影 `chapterContentToText`（TXT 与在线文本同过一条行规约，幂等）。 */
-  async getChapter(
-    sourceId: string,
-    bookKey: string,
-    chIndex: number,
-    opts?: { refresh?: boolean; signal?: AbortSignal },
-  ): Promise<string> {
+  async getChapter(sourceId: string, bookKey: string, chIndex: number, opts?: ChapterReadOptions): Promise<string> {
     return chapterContentToText(await this.getChapterContent(sourceId, bookKey, chIndex, opts))
   }
 
@@ -739,7 +734,7 @@ export class ReadingService {
     sourceId: string,
     bookKey: string,
     chIndex: number,
-    opts?: { refresh?: boolean; signal?: AbortSignal },
+    opts?: ChapterReadOptions,
   ): Promise<ChapterContent> {
     return withSourceRuntime(() => this.content.chapterContent(sourceId, bookKey, chIndex, opts))
   }
@@ -760,13 +755,14 @@ export class ReadingService {
     to: number | null,
     opts: { title: string; delayMs: number; signal: AbortSignal },
   ): Promise<ExportOutcome> {
+    const book = await withSourceRuntime(() => this.content.textSnapshot(sourceId, bookUrl, opts.signal))
+    opts.signal.throwIfAborted()
+    // 流在本次调用返回后才消费，每章单独持有求值环境；章间节流时不占用 worker。
     return planExportRange(
       {
-        getToc: (s, b) => this.getToc(s, b),
-        getChapter: (s, b, i, signal) => this.getChapter(s, b, i, signal === undefined ? undefined : { signal }),
+        chapters: book.chapters,
+        read: (index, signal) => withSourceRuntime(() => book.read(index, signal)),
       },
-      sourceId,
-      bookUrl,
       from,
       to,
       opts,

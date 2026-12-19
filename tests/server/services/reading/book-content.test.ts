@@ -31,6 +31,10 @@ function fakes(
     },
   }
   const online = {
+    textSnapshot: async (sourceId: string, bookKey: string) => ({
+      chapters: await online.toc(sourceId, bookKey),
+      read: (index: number) => online.chapterText(sourceId, bookKey, index),
+    }),
     toc: async (sourceId: string, bookUrl: string, opts?: { refresh?: boolean }): Promise<ChapterEntry[]> => {
       calls.push(`online:toc:${sourceId}:${bookUrl}:${String(opts?.refresh)}`)
       return entries

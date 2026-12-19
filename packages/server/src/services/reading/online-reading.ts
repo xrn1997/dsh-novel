@@ -6,6 +6,7 @@ import type { PageCache } from '../cache/cache.js'
 import { contentSlot, rulesEpoch } from '../cache/cache-epoch.js'
 import { normalizeChapterText } from '@dsh-novel/shared/chapter-text.js'
 import { contentToText } from './content.js'
+import type { ChapterReadOptions, TextSnapshot } from './book-content.js'
 import { ChapterNotFoundError, RuleMissingError, SourceNotFoundError } from '../http/errors.js'
 import { lruInsert, lruTouch } from '@dsh-novel/shared/lru.js'
 import { log } from '../http/log.js'
@@ -43,9 +44,14 @@ function tocReadKey(sourceId: string, bookUrl: string, epoch: string, refresh: b
 
 /** 目录内存条目：规范化地址集合与目录同生共死。两份值都是**共享**的，消费方不得原地改——要改先复制。 */
 interface TocMemo {
+  memoKey: string
   chapters: ChapterEntry[]
   /** 全目录的 `canonUrl` 结果：串章闸的 stopUrls，避免每章重规范化整本目录。 */
   canonicalUrls: Set<string>
+}
+
+function makeTocMemo(memoKey: string, chapters: ChapterEntry[]): TocMemo {
+  return { memoKey, chapters, canonicalUrls: new Set(chapters.map((c) => canonUrl(c.url))) }
 }
 
 /** 目录内存缓存上限：读面一次只读一本，留几本给换书/返回；超出按最久未用淘汰。 */
@@ -99,10 +105,7 @@ export class OnlineReading {
     const writeSeq = this.memoWriteSeq
     const p = this.getTocInner(s, bookUrl, epoch, writeSeq, opts)
       .then((chapters) => {
-        const memo: TocMemo = {
-          chapters,
-          canonicalUrls: new Set(chapters.map((c) => canonUrl(c.url))),
-        }
+        const memo = makeTocMemo(memoKey, chapters)
         // refresh 的结果也写回非 refresh 槽：普通读只有起飞后没发生过 refresh 写回才写——并发时宁少存一次，也不让旧目录盖回新目录。
         if (opts?.refresh === true) {
           lruInsert(this.tocMemo, memoKey, memo, TOC_MEMO_LIMIT)
@@ -119,28 +122,71 @@ export class OnlineReading {
     return p
   }
 
+  /** 将正文读取绑定到发起时的目录；刷新后仍可取原地址。替换规则或删除源则中断，不能交给另一代规则解释。 */
+  async textSnapshot(sourceId: string, bookKey: string, signal?: AbortSignal): Promise<TextSnapshot> {
+    const source = this.requireSource(sourceId)
+    const epoch = rulesEpoch(source.rules, source.baseUrl, 'content')
+    signal?.throwIfAborted()
+    const memo = await this.tocMemoOf(sourceId, bookKey)
+    return {
+      chapters: memo.chapters,
+      read: async (index, signal) => {
+        signal?.throwIfAborted()
+        const current = this.requireSource(sourceId)
+        if (rulesEpoch(current.rules, current.baseUrl, 'content') !== epoch) {
+          throw new Error('书源规则已变更，请重新获取目录')
+        }
+        return this.readFromMemo(current, bookKey, index, memo, epoch, signal === undefined ? undefined : { signal })
+      },
+    }
+  }
+
   /** 章节正文（**文字面**）：缓存优先（refresh 跳过）；目录缺章报错；多页串接；**首屏**的 Miss 与零命中抛 RuleEvalError
    *  不吞（续页取空按到底收手）。本地书不走这里。 */
-  async chapterText(
-    sourceId: string,
-    bookKey: string,
-    chIndex: number,
-    opts?: { refresh?: boolean; signal?: AbortSignal },
-  ): Promise<string> {
+  async chapterText(sourceId: string, bookKey: string, chIndex: number, opts?: ChapterReadOptions): Promise<string> {
     opts?.signal?.throwIfAborted()
     const s = this.requireSource(sourceId)
     const epoch = rulesEpoch(s.rules, s.baseUrl, 'content')
     // 目录上移到缓存读取之前：正文槽位含章名（挡章序位移串配，矩阵 `g-cache-slot-chapter-name`）。代价如实记：热正文缓存不再能
     // 单独服务一章——目录缺失时会真发一次目录抓取（章名只存在于目录里，这是必然代价）。
     const tocMemo = await this.tocMemoOf(sourceId, bookKey)
+    return this.readFromMemo(s, bookKey, chIndex, tocMemo, epoch, opts)
+  }
+
+  private async readFromMemo(
+    s: NovelSource,
+    bookKey: string,
+    chIndex: number,
+    tocMemo: TocMemo,
+    epoch: string,
+    opts?: ChapterReadOptions,
+  ): Promise<string> {
+    opts?.signal?.throwIfAborted()
+    const sourceId = s.id
     const toc = tocMemo.chapters
     // 双边守卫合并在取位处：负数与越上界同样取不到，取位失败按 404 那一类交回；HTTP 面有 /^\d+$/ 而工具面无下限，守卫须盖住两面。
     const target = toc[chIndex]
     if (target === undefined) throw new ChapterNotFoundError(chIndex, toc.length)
     const slot = contentSlot(epoch, target.name)
-    if (opts?.refresh !== true) {
+    // 导出可能活得比内存目录久。淘汰后只从盘上重建一次，绝不为核对缓存再发目录请求。
+    const key = tocMemo.memoKey
+    if (!this.tocMemo.has(key)) {
+      const seq = this.memoWriteSeq
+      const disk = await this.parts.cache.getToc(sourceId, bookKey, rulesEpoch(s.rules, s.baseUrl, 'toc'))
+      opts?.signal?.throwIfAborted()
+      if (disk !== null && seq === this.memoWriteSeq && !this.tocMemo.has(key)) {
+        lruInsert(this.tocMemo, key, makeTocMemo(key, disk), TOC_MEMO_LIMIT)
+      }
+    }
+    // 只允许与当前目录同一章的快照读写章号槽。地址只作快照比对，不改变长期缓存键。
+    const isCurrent = (): boolean => {
+      const current = this.tocMemo.get(key)?.chapters[chIndex]
+      return current === target || (current?.name === target.name && current.url === target.url)
+    }
+    if (opts?.refresh !== true && isCurrent()) {
       const cached = await this.parts.cache.getContent(sourceId, bookKey, chIndex, slot)
-      if (cached !== null) {
+      opts?.signal?.throwIfAborted()
+      if (cached !== null && isCurrent()) {
         // 代际只覆盖规则、不覆盖代码版本：升级后仍会读到旧提取代码写下的条目——出边界再收一次口（contentToText 幂等）。
         const text = contentToText(cached)
         // 空正文一律当未命中：0 字节缓存会永远吐空（不要静默写入），借此失效重取
@@ -265,7 +311,8 @@ export class OnlineReading {
         if (plainSub.trim() !== '') text += '\n' + plainSub
       }
     }
-    if (!subFetchFailed) await this.parts.cache.setContent(sourceId, bookKey, chIndex, slot, text)
+    opts?.signal?.throwIfAborted()
+    if (!subFetchFailed && isCurrent()) await this.parts.cache.setContent(sourceId, bookKey, chIndex, slot, text)
     return text
   }
 

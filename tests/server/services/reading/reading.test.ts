@@ -1400,6 +1400,84 @@ describe('exportRange outcome（区间判据归门面：缺省、裁剪与两条
     expect(text).not.toContain('《测试书》· 第5章')
   })
 
+  it('导出途中其他书挤掉内存目录，仍能离线读取本书已缓存的正文', async () => {
+    let offline = false
+    const misses: string[] = []
+    const { svc, registry } = await makeService((url) => {
+      if (offline) {
+        misses.push(url)
+        return null
+      }
+      if (url.includes('/book/')) return TOC5_HTML
+      return '<div id="content">缓存的正文</div>'
+    })
+    const id = pick(registry.list(), 0).id
+    for (const i of [0, 1, 2]) await svc.readChapter(id, BOOK, i)
+    const out = await svc.exportRange(id, BOOK, 1, 3, { title: '原书', delayMs: 0, signal: signal() })
+    if (out.kind !== 'plan') throw new Error('未生成导出计划')
+    const chunks: string[] = []
+    for await (const chunk of out.plan.stream) {
+      chunks.push(chunk)
+      if (chunks.length === 2) {
+        for (let i = 2; i <= 10; i++) await svc.getToc(id, `${BASE}/book/${i}/`, { refresh: i === 10 })
+        offline = true
+      }
+    }
+    expect(misses).toEqual([])
+    expect(chunks.slice(1)).toEqual([1, 2, 3].map((i) => `《原书》· 第${i}章\n\n缓存的正文\n\n`))
+  })
+
+  it('首章送出后前插新章并刷新，余下章节仍按原目录的标题和地址导出', async () => {
+    const fetched: string[] = []
+    let order = ['一', '二', '三']
+    const { svc, registry } = await makeService((url) => {
+      if (url === BOOK) return order.map((n) => `<div class="b"><a href="/c/${n}">第${n}章</a></div>`).join('')
+      const name = decodeURIComponent(new URL(url).pathname.slice(3))
+      fetched.push(name)
+      return `<div id="content">正文${name}</div>`
+    })
+    const id = pick(registry.list(), 0).id
+    const out = await svc.exportRange(id, BOOK, null, null, { title: '原书', delayMs: 0, signal: signal() })
+    if (out.kind !== 'plan') throw new Error('未生成导出计划')
+    const chunks: string[] = []
+    for await (const chunk of out.plan.stream) {
+      chunks.push(chunk)
+      if (chunks.length === 2) {
+        order = ['序', ...order]
+        expect((await svc.getToc(id, BOOK, { refresh: true })).map((c) => c.name)).toEqual([
+          '第序章',
+          '第一章',
+          '第二章',
+          '第三章',
+        ])
+      }
+    }
+    expect(chunks.slice(1)).toEqual(['一', '二', '三'].map((n) => `《原书》· 第${n}章\n\n正文${n}\n\n`))
+    expect(fetched).toEqual(['一', '二', '三'])
+    expect(await svc.readChapter(id, BOOK, 1)).toEqual({ name: '第一章', text: '正文一' })
+  })
+
+  it('同址重导改了正文规则时，在混用两代之前明确标出中断章', async () => {
+    const { svc, registry } = await serviceOf(TOC5_HTML)
+    const id = pick(registry.list(), 0).id
+    const out = await svc.exportRange(id, BOOK, 1, 3, { title: '换源', delayMs: 0, signal: signal() })
+    if (out.kind !== 'plan') throw new Error('未生成导出计划')
+    const chunks: string[] = []
+    for await (const chunk of out.plan.stream) {
+      chunks.push(chunk)
+      if (chunks.length === 2) await svc.importOne({ ...rawSource, ruleContent: '@css:#content@text' })
+    }
+    expect(chunks.join('')).toContain('[导出中断于第 2 章《第2章》：书源规则已变更')
+    expect(chunks).toHaveLength(3)
+  })
+
+  it('目录抓取失败在交回流之前抛错，路由仍能在首包前交付错误信封', async () => {
+    const { svc, registry } = await makeService(() => null)
+    await expect(
+      svc.exportRange(pick(registry.list(), 0).id, BOOK, null, null, { title: '书', delayMs: 0, signal: signal() }),
+    ).rejects.toThrow(/404/)
+  })
+
   it('空目录 → {kind:"empty-toc"}（路由翻 422 EmptyToc）', async () => {
     const { svc, registry } = await serviceOf('<html><body><p>无章节</p></body></html>')
     expect(

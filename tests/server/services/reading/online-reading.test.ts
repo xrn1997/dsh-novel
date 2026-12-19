@@ -593,6 +593,24 @@ describe('OnlineReading', () => {
     expect(await rig.online.chapterText('i', bookKey, 0)).toContain('正文二')
   })
 
+  it('旧快照在目录被淘汰后也不能误读或覆盖刷新后同名同序号的新正文', async () => {
+    let path = 'old'
+    const rig = await makeRig({
+      htmlOf: (url) =>
+        url.includes('/book/')
+          ? `<div class="b"><a href="/${path}">同名</a></div>`
+          : `<div id="content">${new URL(url).pathname}</div>`,
+    })
+    const old = await rig.online.textSnapshot('i', BOOK)
+    path = 'new'
+    await rig.online.toc('i', BOOK, { refresh: true })
+    expect(await rig.online.chapterText('i', BOOK, 0, { refresh: true })).toBe('/new')
+    for (let i = 2; i <= 10; i++) await rig.online.toc('i', `${BASE}/book/${i}/`)
+    expect(await old.read(0)).toBe('/old')
+    rig.setHtml(() => null)
+    expect(await rig.reopen().chapterText('i', BOOK, 0)).toBe('/new')
+  })
+
   it('目录并发：refresh 不被先到的非 refresh 并掉', async () => {
     let served = 0
     let calls = 0

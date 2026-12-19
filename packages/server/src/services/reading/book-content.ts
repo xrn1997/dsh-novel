@@ -23,14 +23,21 @@ export interface BookContentLocal {
   getChapterContent(bookKey: string, index: number): Promise<ChapterContent>
 }
 
+/** 章号只在这份目录内有意义。单章读和范围导出都从同一份目录取标题、地址和翻页边界。 */
+export interface TextSnapshot {
+  readonly chapters: readonly ChapterEntry[]
+  read(index: number, signal?: AbortSignal): Promise<string>
+}
+
+export interface ChapterReadOptions {
+  refresh?: boolean
+  signal?: AbortSignal
+}
+
 export interface BookContentOnline {
+  textSnapshot(sourceId: string, bookKey: string, signal?: AbortSignal): Promise<TextSnapshot>
   toc(sourceId: string, bookUrl: string, opts?: { refresh?: boolean }): Promise<ChapterEntry[]>
-  chapterText(
-    sourceId: string,
-    bookKey: string,
-    index: number,
-    opts?: { refresh?: boolean; signal?: AbortSignal },
-  ): Promise<string>
+  chapterText(sourceId: string, bookKey: string, index: number, opts?: ChapterReadOptions): Promise<string>
 }
 
 export interface BookContentParts {
@@ -67,7 +74,7 @@ export class BookContent {
     sourceId: string,
     bookKey: string,
     index: number,
-    opts?: { refresh?: boolean; signal?: AbortSignal },
+    opts?: ChapterReadOptions,
   ): Promise<ChapterContent> {
     opts?.signal?.throwIfAborted()
     if (this.isLocal(sourceId)) {
@@ -75,6 +82,27 @@ export class BookContent {
     }
     const text = await this.parts.online.chapterText(sourceId, bookKey, index, opts)
     return normalizeText({ kind: 'text', text })
+  }
+
+  async textSnapshot(sourceId: string, bookKey: string, signal?: AbortSignal): Promise<TextSnapshot> {
+    signal?.throwIfAborted()
+    if (this.isLocal(sourceId)) {
+      // 本地书按内容寻址，同一本的章序固定。rich 仍从统一文字投影导出。
+      const local = this.requireLocal()
+      return {
+        chapters: await local.getToc(bookKey),
+        read: async (index, signal) => {
+          signal?.throwIfAborted()
+          return chapterContentToText(normalizeText(await local.getChapterContent(bookKey, index)))
+        },
+      }
+    }
+    const online = await this.parts.online.textSnapshot(sourceId, bookKey, signal)
+    return {
+      chapters: online.chapters,
+      read: async (index, signal) =>
+        chapterContentToText(normalizeText({ kind: 'text', text: await online.read(index, signal) })),
+    }
   }
 
   /** 一章的**文字面读**（章名与正文一起要的调用面的唯一入口，如 `dshnovel_read`）：
@@ -87,13 +115,13 @@ export class BookContent {
    *
    *  文字面经**唯一投影** `chapterContentToText`：text 与 rich 两个分支都在它手里，不写第二份。 */
   async readChapter(sourceId: string, bookKey: string, chapterIndex: number): Promise<{ name: string; text: string }> {
-    const chapters = await this.toc(sourceId, bookKey)
-    const content = await this.chapterContent(sourceId, bookKey, chapterIndex)
-    const chapter = chapters[chapterIndex]
+    const book = await this.textSnapshot(sourceId, bookKey)
+    const text = await book.read(chapterIndex)
+    const chapter = book.chapters[chapterIndex]
     // 正文取到即章号在同一份目录的界内（越界先前已由适配器抛分类错误，见上）；这里只让编译器跟上
     // 这条证明，取不到仍归 404 那一类，不造默认章名。
-    if (chapter === undefined) throw new ChapterNotFoundError(chapterIndex, chapters.length)
-    return { name: chapter.name, text: chapterContentToText(content) }
+    if (chapter === undefined) throw new ChapterNotFoundError(chapterIndex, book.chapters.length)
+    return { name: chapter.name, text }
   }
 
   private isLocal(sourceId: string): boolean {
