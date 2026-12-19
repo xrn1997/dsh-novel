@@ -92,7 +92,7 @@ describe.skipIf(!hasLib)('构建产物（先跑 pnpm build 或 pnpm test:pack）
     // 这份清单是**独立抄本**（不 import tsdown.config.ts 的 PLATFORM_MODULES），否则「配置写宽了」
     // 会连同测试一起变宽，守卫退化成回声。判据取**集合相等**而不是「白名单外为空」：白名单只约束
     // 「没多要」，集合相等把「没少记」也钉住——多一条 require 与漏记一条都会红。
-    // 宿主 client 包一条都不许出现在这里：配置页走 `ctx.remote.settings`（ADR-0067），不引原语。
+    // 宿主 client 包一条都不许出现在这里：配置页走 `configForms`（ADR-0192），不引原语。
     expect([...new Set(required)].sort()).toEqual(['react', 'react/jsx-runtime'])
   })
   it('dts 存在且导出入口签名', () => {

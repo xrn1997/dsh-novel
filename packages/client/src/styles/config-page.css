@@ -466,6 +466,10 @@
   font-weight: 600;
   line-height: 20px;
 }
+.novel-cfg-permissions[data-disabled="true"] .novel-cfg-label-text,
+.novel-cfg-permissions[data-disabled="true"] .novel-cfg-meaning {
+  color: var(--novel-text-3);
+}
 /* 短值靠右成列，预设、地址和模型名按内容放宽。侧栏展开时给说明保留至少半行。 */
 .novel-cfg-row {
   --novel-cfg-control-size: 204px;
@@ -680,6 +684,8 @@
   opacity: 0.5;
 }
 .novel-cfg-blocked {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--novel-fs-xs);
   color: var(--novel-err);
 }

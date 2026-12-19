@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { existsSync, promises as fs } from 'node:fs'
 import http from 'node:http'
+import { NOVEL_TOOL_SKILL, NOVEL_TOOL_SKILL_PROVIDER } from '@dsh-novel/server/tools/exposure.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
 import { Config, apply, inject, name } from '../../packages/plugin/src/index.js'
@@ -56,6 +57,7 @@ interface FakeCtx {
     register(tool: FakeTool, options?: { when?: (context: FakeWhenContext) => boolean }): () => void
     /** 新宿主的分面包含口；缺席 = 旧宿主（`ADR-0163` 的代际判据）。 */
     include?(registry: object): () => void
+    guard(guard: (exec: unknown) => string | undefined): () => void
   }
   jobs: { attachController(name: string): () => void; start(spec: { kind: string }): string }
 }
@@ -196,6 +198,8 @@ function fakeCtx(
   const agents: Array<{ session: { id: string } }> = []
   /** 新宿主上被 `ctx.tools.include` 收下的分面注册表。 */
   const includedRegistries: object[] = []
+  /** 宿主 `ctx.tools.guard` 登记的单调守卫。 */
+  const guards: Array<(exec: unknown) => string | undefined> = []
   /** inject 的待命清单：cordis 的语义是「依赖齐了挂上、少了就摘」。用例中途接上 / 摘掉服务时必须重算，
    *  否则「准入面中途卸装 → 回到仅同源 fence」这条腿在假面上根本走不到。 */
   const waiters: Array<{
@@ -286,6 +290,13 @@ function fakeCtx(
         calls.push(gate?.when === undefined ? { kind: 'tool', tool } : { kind: 'tool', tool, when: gate.when })
         return () => calls.push({ kind: 'off-tool' })
       },
+      guard: (guard: (exec: unknown) => string | undefined) => {
+        guards.push(guard)
+        return () => {
+          const at = guards.indexOf(guard)
+          if (at !== -1) guards.splice(at, 1)
+        }
+      },
       ...(options.generationTools === true
         ? {
             include: (registry: object) => {
@@ -320,6 +331,41 @@ function fakeCtx(
     includedRegistries: (): readonly object[] => includedRegistries,
     /** 假 `ctx.agents` 目录（用例可推进活 agent；`agent/created` 经 `emit` 推）。 */
     agents,
+    /** 模拟一次宿主调用：同一个 exec 对象穿过 pre-execute 与审批后的 guard（与宿主 pipeline 同身份）。 */
+    runPolicy: async (
+      exec: Record<string, unknown>,
+    ): Promise<{
+      call: Record<string, unknown>
+      decision: { kind: string; reason?: string; info?: unknown; displayReason?: { zh?: string } }
+      guard: () => string | undefined
+    }> => {
+      const list = handlers
+        .filter((handler) => handler.event === 'tools/pre-execute')
+        .map((handler) => handler.listener as (current: unknown, next: () => Promise<unknown>) => Promise<unknown>)
+      const call = { callId: 'call-1', token: Symbol('exec'), signal: new AbortController().signal, ...exec }
+      const step = async (index: number): Promise<unknown> => {
+        const listener = list[index]
+        if (listener === undefined) return { kind: 'allow' }
+        return await listener(call, async () => step(index + 1))
+      }
+      const decision = (await step(0)) as {
+        kind: string
+        reason?: string
+        info?: unknown
+        displayReason?: { zh?: string }
+      }
+      return {
+        call,
+        decision,
+        guard: (): string | undefined => {
+          for (const guard of guards) {
+            const reason = guard(call)
+            if (reason !== undefined) return reason
+          }
+          return undefined
+        },
+      }
+    },
     /** 裸读准入面被调解的次数：本仓应当恒为 0（只走注入门禁那条路）。 */
     bareAdmitCalls: (): number => bareAdmitCalls,
     /** 接上 / 摘掉准入面：等价于宿主里连接服务挂载与卸装（会重算 inject 的挂载状态）。 */
@@ -341,6 +387,72 @@ function fakeCtx(
 }
 
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms))
+
+/** 宿主 `renderSkillContent` 的同形文本：会话日志只留这份模型可见内容。 */
+function renderedNovelSkill(): string {
+  return [
+    `<skill_content name="${NOVEL_TOOL_SKILL.name}">`,
+    '<skill_resources>',
+    `Resources for this skill are managed by provider "${NOVEL_TOOL_SKILL_PROVIDER}".`,
+    'Load referenced resources only as needed.',
+    '</skill_resources>',
+    '',
+    '<skill_instructions>',
+    NOVEL_TOOL_SKILL.content,
+    '</skill_instructions>',
+    '</skill_content>',
+  ].join('\n')
+}
+
+function fakeSession(events: unknown[] = [], id = 's-1') {
+  const list = [...events]
+  return {
+    id,
+    events: list,
+    get seq() {
+      return list.length
+    },
+    readEvents: async () => [...list],
+    snapshotEvents: () => [...list],
+    push: (event: unknown) => {
+      list.push(event)
+    },
+  }
+}
+
+function skillLoadEvents(callId = 'c1'): unknown[] {
+  return [
+    {
+      type: 'tool/call',
+      data: { turn: 1, step: 1, callId, name: 'skill', arguments: JSON.stringify({ name: NOVEL_TOOL_SKILL.name }) },
+    },
+    {
+      type: 'tool/result',
+      data: {
+        turn: 1,
+        step: 1,
+        message: {
+          role: 'tool',
+          toolCallId: callId,
+          source: { kind: 'tool', callId },
+          content: [{ type: 'text', text: renderedNovelSkill() }],
+          isError: false,
+        },
+      },
+    },
+  ]
+}
+
+function userSkillInvocationEvent(): unknown {
+  return {
+    type: 'user/message',
+    data: {
+      role: 'user',
+      source: { kind: 'skill-invocation', name: NOVEL_TOOL_SKILL.name, form: 'instructions' },
+      content: [{ type: 'text', text: renderedNovelSkill() }],
+    },
+  }
+}
 
 /** 断言过长度的取项：取不到即本用例自身失效——响亮抛，不用 ?. 把缺席读成 undefined */
 function mustAt<T>(items: readonly T[], i: number): T {
@@ -441,9 +553,9 @@ describe('Cordis 插件入口', () => {
     }
     expect(off).toHaveBeenCalledTimes(2)
   })
-  it('缺省关闭，不挂工具或 skill；热开启后按动作复核，撤销时旧引用失效', async () => {
+  it('缺省关闭，不挂工具或 skill；热开启后走宿主策略面，撤销权限后新调用被拒', async () => {
     const dir = await makeTempDir('novel-tools-off-')
-    const { ctx, calls, skillCalls, emit, disposeAll } = fakeCtx()
+    const { ctx, calls, skillCalls, emit, runPolicy, disposeAll } = fakeCtx()
     const mode = ref<'always' | 'on-demand' | 'off'>('off')
     const access = ref<'deny' | 'ask' | 'allow'>('allow')
     try {
@@ -454,16 +566,33 @@ describe('Cordis 插件入口', () => {
       mode[VOLATILE_WRITE]('always')
       emit('loader/volatile-update', [['agentTools']])
       await waitFor(() => calls.filter(isTool).length === 6)
-      const shelf = must(
-        calls.filter(isTool).find((c) => c.tool.name === 'dshnovel_shelf'),
-        'shelf',
-      ).tool
-      const exec = { agent: { id: 'caller' }, callId: '1', signal: new AbortController().signal } as never
-      await expect(shelf.execute({ action: 'list' }, exec)).resolves.toMatchObject({ books: [] })
-      await expect(shelf.execute({ action: 'remove', bookKey: 'k' }, exec)).rejects.toThrow(/审批/)
+      const agent = { session: fakeSession([], 'caller') }
+      const base = { agent, callId: '1', signal: new AbortController().signal }
+      const listCall = await runPolicy({
+        ...base,
+        name: 'dshnovel_shelf',
+        arguments: { action: 'list' },
+      })
+      expect(listCall.decision).toMatchObject({ kind: 'allow' })
+      expect(listCall.guard()).toBeUndefined()
+      const removeCall = await runPolicy({
+        ...base,
+        name: 'dshnovel_shelf',
+        arguments: { action: 'remove', bookKey: 'k' },
+      })
+      expect(removeCall.decision.kind).toBe('ask')
+      expect(removeCall.decision.displayReason?.zh).toContain('dshnovel_shelf')
+      expect(removeCall.guard(), '审批后同一 exec 命中 pre-execute 记录，权限未变放行').toBeUndefined()
       access[VOLATILE_WRITE]('deny')
-      emit('loader/volatile-update', [['agentShelfRead']])
-      await expect(shelf.execute({ action: 'list' }, exec)).rejects.toThrow()
+      emit('loader/volatile-update', [['agentTools']])
+      expect(listCall.guard(), '同一 exec 的 guard 复核当前权限，撤权后拒绝').toContain('未授权')
+      const deniedCall = await runPolicy({
+        ...base,
+        name: 'dshnovel_shelf',
+        arguments: { action: 'list' },
+      })
+      expect(deniedCall.decision).toMatchObject({ kind: 'deny' })
+      expect(deniedCall.guard()).toContain('未授权')
       mode[VOLATILE_WRITE]('off')
       emit('loader/volatile-update', [['agentTools']])
       expect(calls.filter((c) => c.kind === 'off-tool')).toHaveLength(6)
@@ -496,31 +625,29 @@ describe('Cordis 插件入口', () => {
     try {
       mount(ctx, { dataDir: dir, agentTools: 'on-demand' })
       await waitFor(() => calls.filter(isTool).length === 6)
-      expect(skillCalls.map((s) => s.name)).toEqual(['novel-reading'])
+      expect(skillCalls.map((s) => s.name)).toEqual(['dshnovel-reading'])
       const gated = calls.filter(isTool)
       const when = must(mustAt(gated, 0).when, '第一枚工具的 when')
-      const agent = {}
+      const session = fakeSession([], 'session-1')
+      const agent = { session }
       expect(when({ agent })).toBe(false)
-      emit('tools/result', { name: 'skill', agent, arguments: { name: 'novel-reading' } }, { isError: false })
+      for (const event of skillLoadEvents()) emit('session/event', session, event)
       expect(when({ agent })).toBe(true)
     } finally {
       disposeAll()
     }
   })
-  it('用户直调 `/novel-reading`：同会话的 agent 看不到「加载前」的 `when` 也放行了', async () => {
+  it('用户直调 `/dshnovel-reading`：同会话的 agent 在加载事件落日志后放行', async () => {
     const dir = await makeTempDir('novel-tools-user-invoke-')
     const { ctx, calls, emit, disposeAll } = fakeCtx()
     try {
       mount(ctx, { dataDir: dir, agentTools: 'on-demand' })
       await waitFor(() => calls.filter(isTool).length === 6)
       const when = must(mustAt(calls.filter(isTool), 0).when, '第一枚工具的 when')
-      const session = { id: 'session-1' }
+      const session = fakeSession([], 'session-1')
       const agent = { session }
       expect(when({ agent })).toBe(false)
-      emit('session/event', session, {
-        type: 'user/message',
-        data: { source: { kind: 'skill-invocation', name: 'novel-reading' } },
-      })
+      emit('session/event', session, userSkillInvocationEvent())
       expect(when({ agent })).toBe(true)
     } finally {
       disposeAll()
@@ -544,10 +671,11 @@ describe('Cordis 插件入口', () => {
       expect(
         skillCalls.map((s) => s.name),
         '切到按需后 skill 没挂上',
-      ).toEqual(['novel-reading'])
-      expect(when({ agent: {} })).toBe(false)
-      const agent = {}
-      emit('tools/result', { name: 'skill', agent, arguments: { name: 'novel-reading' } }, { isError: false })
+      ).toEqual(['dshnovel-reading'])
+      const session = fakeSession([], 'session-1')
+      const agent = { session }
+      expect(when({ agent })).toBe(false)
+      for (const event of skillLoadEvents()) emit('session/event', session, event)
       expect(when({ agent })).toBe(true)
       mode[VOLATILE_WRITE]('always')
       emit('loader/volatile-update', [['agentTools']])
@@ -558,10 +686,12 @@ describe('Cordis 插件入口', () => {
       disposeAll()
     }
   })
-  it('新宿主（有 include）：工具进分面注册表并按 agent 定可见集，打标当场重算，卸载撤销包含', async () => {
+  it('新宿主（有 include）：工具进分面注册表并按 agent 定可见集，加载日志落档后当场重算，卸载撤销包含', async () => {
     const dir = await makeTempDir('novel-tools-generation-')
     const { ctx, calls, emit, agents, includedRegistries, disposeAll } = fakeCtx({ generationTools: true })
-    agents.push({ session: { id: 's-existing' } })
+    agents.push({ session: fakeSession([], 's-existing') })
+    const loadedExisting = { session: fakeSession(skillLoadEvents(), 's-loaded') }
+    agents.push(loadedExisting)
     try {
       mount(ctx, { dataDir: dir, agentTools: 'on-demand' })
       await waitFor(() => includedRegistries().length === 1)
@@ -573,16 +703,21 @@ describe('Cordis 插件入口', () => {
       // 未定值的目录视图列全部（限制与目录可以点名），带 agent 的行一格都没有。
       expect(registry.getAll()).toHaveLength(6)
       const existing = mustAt(agents, 0)
-      expect(registry.getAll(existing), '未打标的既有 agent 看不见').toEqual([])
+      expect(registry.getAll(existing), '未加载 skill 的既有 agent 看不见').toEqual([])
+      expect(
+        registry.getAll(loadedExisting).map((tool) => tool.name),
+        '重启 / 热挂载后从会话日志恢复已加载状态',
+      ).toHaveLength(6)
 
-      // 新 agent 到场即定值（当前档不让看 = 空集）
-      const fresh = { session: { id: 's-fresh' } }
+      // 新 agent 到场即定值（维护期从日志恢复：空日志 = 不可见）
+      const fresh = { session: fakeSession([], 's-fresh') }
       agents.push(fresh)
       emit('agent/created', { agent: fresh })
+      await tick()
       expect(registry.getAll(fresh)).toEqual([])
 
-      // skill 成功加载 = 给这一行打标：当场重算，其余行不受影响
-      emit('tools/result', { name: 'skill', agent: fresh, arguments: { name: 'novel-reading' } }, { isError: false })
+      // skill 加载事件落日志 = 让这一行可见：当场重算，其余行不受影响
+      for (const event of skillLoadEvents()) emit('session/event', fresh.session, event)
       expect(registry.getAll(fresh).map((tool) => tool.name)).toHaveLength(6)
       expect(registry.getAll(fresh).map((tool) => tool.name)).toContain('dshnovel_search')
       expect(registry.getAll(existing), '只重算那一格').toEqual([])

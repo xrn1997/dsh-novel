@@ -29,9 +29,10 @@ import { failedSources, truncationNotice } from './search-value.js'
 /** defineTool 产物；registerTools 的 ctxLike 镜像 Cordis ToolRuntime。 */
 export type ToolDefinition = ReturnType<typeof defineTool>
 
-/** action 相关的必填项不在宿主的静态 schema 中。验证函数仅供本插件使用，不交给注册表。 */
+/** action 必填项不在静态 schema 中；策略目标交给宿主策略层（`tools/pre-execute` / `tools.guard`）。 */
 export type CheckAction = (args: Record<string, unknown>) => void
-type ProtectTool = (tool: ToolDefinition, checkAction: CheckAction) => ToolDefinition
+export type ToolPolicyTarget = { name: string; parameters: Record<string, unknown>; checkAction: CheckAction }
+export type ToolPolicySink = (target: ToolPolicyTarget) => void
 
 /** 逐 step 激活判据（宿主 `register(def, { when })` 的窄镜像）：false 时工具既不进声明也不可调用。
  *  档位语义不在这里——`on-demand` 的判据由 `tools/exposure.ts` 生成，本层只认形状。 */
@@ -50,6 +51,14 @@ const requireArgs = (action: string, present: object, needs: readonly string[]):
   const missing = needs.filter((k) => values[k] === undefined || values[k] === null)
   if (missing.length > 0) throw new ToolArgsError([`dshnovel_${action} 缺少参数：${missing.join('、')}`])
 }
+
+const checkActionOf =
+  (rows: Record<string, { needs: readonly string[] }> | undefined, toolName: string): CheckAction =>
+  (args) => {
+    if (rows === undefined) return
+    if (typeof args.action !== 'string') throw new ToolArgsError(['缺少参数：action'])
+    requireArgs(args.action, args, rowOf<{ needs: readonly string[] }>(rows, args.action, toolName).needs)
+  }
 
 /** 必填实参取用：`requireArgs` 已按 `needs` 验过，取不到是不可能状态，仍按同一错误通道炸。 */
 const needArg = <T>(value: T | undefined, name: string): T => {
@@ -107,17 +116,11 @@ const needsDoc = (rows: Record<string, { needs: readonly string[] }>, key: strin
 const ACTION_FIELD = { type: 'string', required: true, description: '回显所执行的 action' } as const
 
 /**
- * agent 六工具：与 HTTP 面共用 ReadingService，返回值一律规范 JSON
- * （凭据红线同 HTTP——分组/书目/源清单全经服务层投影）；render 只做文本投影，规范值全文保留。
- *
- * 名字全部锁 `dshnovel_` 前缀（tests/server/tools/tools.test.ts 断言名字集合）：宿主对工具重名直接抛
- * `already registered`，前缀是与生态其他插件的硬边界——`novel_` 前缀属于写作类插件，
- * 阅读域的新词（toc/source）不能保证不被占用，插件专属前缀才是根治。
- *
- * 形状取「工具少 + action 枚举」而非每动词一工具：弱模型对 6 个工具名的辨识远好于 11+，
- * action 的合法取值、描述与缺参清单从 action 行派生，渲染纯函数住 `tools/render.ts`。
+ * agent 六工具：与 HTTP 面共用 ReadingService，返回值一律规范 JSON；render 只做文本投影，规范值全文保留。
+ * 名字锁 `dshnovel_` 前缀（tests/server/tools/tools.test.ts 断言名字集合）——宿主重名直接抛，前缀是与生态的硬边界。
+ * 形状取「工具少 + action 枚举」：action 的合法取值、描述与缺参清单从 action 行派生，渲染纯函数住 `tools/render.ts`。
  */
-export function buildTools(service: ReadingService, protect?: ProtectTool): ToolDefinition[] {
+export function buildTools(service: ReadingService, policy?: ToolPolicySink): ToolDefinition[] {
   const text = (s: string): Array<{ type: 'text'; text: string }> => [{ type: 'text', text: s }]
 
   const searchBooks = defineTool({
@@ -762,23 +765,21 @@ export function buildTools(service: ReadingService, protect?: ProtectTool): Tool
   })
 
   const definitions = [searchBooks, readChapter, tocTool, shelf, sourceTool, addSource]
-  if (!protect) return definitions
-  return definitions.map((tool) =>
-    protect(tool, (args) => {
-      const rows = tool === shelf ? shelfRows : tool === sourceTool ? sourceRows : undefined
-      if (!rows) return
-      if (typeof args.action !== 'string') throw new ToolArgsError(['缺少参数：action'])
-      requireArgs(args.action, args, rowOf<{ needs: readonly string[] }>(rows, args.action, tool.name).needs)
-    }),
-  )
+  if (policy === undefined) return definitions
+  const hardened = definitions.map((tool) => ({
+    ...tool,
+    parameters: { ...tool.parameters, additionalProperties: false },
+  }))
+  for (const tool of hardened) {
+    const rows = tool.name === 'dshnovel_shelf' ? shelfRows : tool.name === 'dshnovel_source' ? sourceRows : undefined
+    policy({ name: tool.name, parameters: tool.parameters, checkAction: checkActionOf(rows, tool.name) })
+  }
+  return hardened
 }
 
 /** 按定义表注册并返回聚合 disposer：新旧两条投递路径共用的注册形状。
- *
- *  暴露判据由调用方交（`ADR-0144`）：有 `when` 就逐工具挂上，档位语义在 `tools/exposure.ts`；
- *  本层只认形状，不交 `when` 就常驻（直装 / 离线夹具的最小面）。
- *  三档都不在注册期取舍——逐 step 判据路径上 `off` 由判据恒 false 实现（新宿主的逐 agent 可见集
- *  用空集表达，见 `tools/agent-surface.ts`），允许配置页热切档而不用重挂工具。 */
+ *  暴露判据由调用方交（`ADR-0144`），档位语义在 `tools/exposure.ts`；不交 `when` 就常驻。
+ *  三档都不在注册期取舍——`off` 在逐 step 路径由判据恒 false 表达，新宿主用空可见集（`tools/agent-surface.ts`）。 */
 export function registerToolDefinitions(
   ctxLike: ToolsCtxLike,
   definitions: readonly ToolDefinition[],

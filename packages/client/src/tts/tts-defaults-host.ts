@@ -52,7 +52,7 @@ function readingOfRefs(record: Record<string, unknown>): Partial<Record<keyof Tt
   return out
 }
 
-/** 设置面侧的翻译：装的是生效值原数（describe / mutate 回读），按名透出、不判形状。 */
+/** 设置面侧的翻译：装的是生效值原数（configForms 快照），按名透出、不判形状。 */
 function readingOfValues(record: Record<string, unknown>): Partial<Record<keyof TtsDefaults, unknown>> {
   const out: Partial<Record<keyof TtsDefaults, unknown>> = {}
   for (const [field, hostName] of ENTRIES) {
@@ -100,17 +100,12 @@ export function createLiveRefSource(config: unknown): TtsDefaultsSource | null {
   }
 }
 
-/** adapter 2 的面：来源 + `refresh`（配置页每次读到生效值喂一发；宿主设置面没有变更订阅）。
- *  `refresh` 声明为函数属性（非方法）：它要被单独传给配置页当回调，不带 `this` 语义。 */
+/** 设置服务在场期间随共享表单的快照更新。 */
 export interface SettingsSnapshotSource extends TtsDefaultsSource {
   /** 喂一份生效值记录（描述回读 / mutate 回执）：整源换新并叫一声信号。 */
   refresh: (value: Record<string, unknown>) => void
 }
 
-/**
- * adapter 2：宿主设置面快照。生效值经 `refresh` 喂进来（首屏 describe 一次 + 配置页每次读到
- * 生效值）；未喂过 = 整源缺席，链子落下一来源。
- */
 export function createSettingsSnapshotSource(): SettingsSnapshotSource {
   let cache: Record<string, unknown> | null = null
   const listeners = new Set<() => void>()

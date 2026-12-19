@@ -3,7 +3,7 @@ import { Icon } from '../ui/icons.js'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { dirtyCountOf, useConfigDraft, type FieldState } from './config-draft.js'
 import { FIELDS, type FieldName } from './config-fields.js'
-import type { RemoteSettingsLike } from './config-settings.js'
+import type { SettingsSurface } from './config-settings.js'
 import { useConfigIndex, CONFIG_PAGES, type ConfigPage } from './config-index.js'
 import { AGENT_SECTIONS, TTS_DIRECTOR_GROUP, type NavSectionKey } from './config-groups.js'
 import {
@@ -18,7 +18,6 @@ import { CopyProvider, plural, useCopy, zhTranslate, type CopyKey, type Translat
 import { NovelStyles } from '../styles.js'
 import { EngineManager } from '../tts/EngineManager.js'
 import { ConfigRow, NavIcon, type ConfigRowSelect } from './config-page-row.js'
-import { ENTRY_ID, type OnEffectiveValue } from './config-page-types.js'
 
 function Unavailable({ reason, withStyles = true }: { reason?: string | undefined; withStyles?: boolean }) {
   const t = useCopy()
@@ -154,28 +153,16 @@ function GroupHead({ groupKey }: { groupKey: NavSectionKey }): ReactNode {
   )
 }
 
-/**
- * 表单本体。所有写操作都走宿主设置面：
- *  · 保存 = 一次 `mutate`（脏字段合成一条原子写，带读到的 revision）；
- *  · 恢复默认 = 单字段 `unset`（撤的是用户层覆盖，不是把出厂值抄回去）。
- * 宿主拒绝（值域/冲突/未挂载）时返回 `{ ok: false }`，页面保留草稿并显示它给的理由。
- */
+/** 设置表单只负责草稿，保存时一次提交所有 set 和 unset。 */
 function NovelConfigCardBody({
-  remote,
-  onEffectiveValue,
+  surface,
   withStyles = true,
 }: {
-  remote: RemoteSettingsLike
-  onEffectiveValue: OnEffectiveValue
+  surface: SettingsSurface
   withStyles?: boolean
 }): ReactNode {
   const t = useCopy()
-  const { state, edit, reset, save, discard } = useConfigDraft({
-    ns: ENTRY_ID,
-    remote,
-    translate: t,
-    onEffectiveValue,
-  })
+  const state = useConfigDraft(surface, t)
 
   if (state.status === 'loading') {
     return (
@@ -199,10 +186,11 @@ function NovelConfigCardBody({
       saving={state.saving}
       failure={state.failure}
       blocked={state.blocked}
-      onEdit={edit}
-      onReset={reset}
-      onSave={save}
-      onDiscard={discard}
+      onEdit={state.edit}
+      onReset={state.reset}
+      onSave={state.save}
+      onOverwrite={state.overwrite}
+      onDiscard={state.discard}
       engineManager={<EngineManager writable={state.writable} showTitle={false} />}
       {...(withStyles ? {} : { withStyles: false })}
     />
@@ -222,6 +210,7 @@ export interface ConfigPageViewProps {
   onEdit: (name: FieldName, text: string) => void
   onReset: (name: FieldName) => void
   onSave: () => void
+  onOverwrite?: (() => void) | undefined
   onDiscard: () => void
   /** 听书组的对象数据管理区（引擎清单）。静态渲染（几何门）不传：那一层不取数。 */
   engineManager?: ReactNode
@@ -307,12 +296,14 @@ export function NovelConfigPageView({
   onEdit,
   onReset,
   onSave,
+  onOverwrite,
   onDiscard,
   engineManager,
   initialSection,
   withStyles = true,
 }: ConfigPageViewProps): ReactNode {
   const disabled = !writable || saving
+  const agentToolsActive = fields.agentTools.text === 'always' || fields.agentTools.text === 'on-demand'
   const index = useConfigIndex({
     t,
     fields,
@@ -390,14 +381,14 @@ export function NovelConfigPageView({
     }
     return undefined
   }
-  const row = (name: FieldName): ReactNode => {
+  const row = (name: FieldName, rowDisabled = false): ReactNode => {
     const select = selectOf(name)
     return (
       <ConfigRow
         key={name}
         spec={FIELDS[name]}
         field={fields[name]}
-        disabled={disabled}
+        disabled={disabled || rowDisabled}
         onEdit={(text) => {
           onEdit(name, text)
           // 换服务商时，旧模型若不在新服务商的目录里就一并清掉：落盘一对不存在的组合比空着更难查。
@@ -415,21 +406,30 @@ export function NovelConfigPageView({
   }
   const pageRows = ({ key, names }: ConfigPage): ReactNode => {
     if (key !== 'config.group.agent') {
-      return <div className="novel-cfg-rows">{names.filter(index.visibleOf).map(row)}</div>
+      return <div className="novel-cfg-rows">{names.filter(index.visibleOf).map((name) => row(name))}</div>
     }
+    const permissionSections = AGENT_SECTIONS.map((section) => ({
+      section,
+      visible: section.names.filter(index.visibleOf),
+    })).filter(({ visible }) => visible.length > 0)
     return (
       <div className="novel-cfg-rows">
         {index.visibleOf('agentTools') && row('agentTools')}
-        {AGENT_SECTIONS.map((section) => {
-          const visible = section.names.filter(index.visibleOf)
-          if (visible.length === 0) return null
-          return (
-            <fieldset className="novel-cfg-permissions" key={section.titleKey}>
-              <legend>{t(section.titleKey)}</legend>
-              {visible.map(row)}
-            </fieldset>
-          )
-        })}
+        {!agentToolsActive && permissionSections.length > 0 ? (
+          <p className="novel-cfg-note" data-novel-cfg-agent-off>
+            {t('config.agent.offNote')}
+          </p>
+        ) : null}
+        {permissionSections.map(({ section, visible }) => (
+          <fieldset
+            className="novel-cfg-permissions"
+            key={section.titleKey}
+            data-disabled={agentToolsActive ? undefined : 'true'}
+          >
+            <legend>{t(section.titleKey)}</legend>
+            {visible.map((name) => row(name, !agentToolsActive))}
+          </fieldset>
+        ))}
       </div>
     )
   }
@@ -552,12 +552,6 @@ export function NovelConfigPageView({
             {index.anyVisible || page?.manager === true ? null : (
               <p className="novel-cfg-note novel-cfg-empty">{t('config.filter.noMatch')}</p>
             )}
-            {failure === null ? null : (
-              <p className="novel-cfg-note" role="alert">
-                {t('config.saveFailed')}
-                <span className="novel-cfg-mono">{failure}</span>
-              </p>
-            )}
           </div>
           <div className={`novel-cfg-savebar${changed > 0 ? ' is-dirty' : ''}`} ref={savebarRef}>
             <span className="novel-cfg-savedot" aria-hidden="true" />
@@ -566,23 +560,33 @@ export function NovelConfigPageView({
                 ? plural(t, changed, 'config.filter.changed.one', 'config.filter.changed.other')
                 : t('config.filter.noChanges')}
             </span>
+            {failure && (
+              <span className="novel-cfg-blocked" role="alert">
+                {t('config.saveFailed')} <span className="novel-cfg-mono">{failure}</span>
+              </span>
+            )}
+            {onOverwrite && !blocked && (
+              <span className="novel-cfg-blocked" role="alert">
+                {t('config.conflict')}
+              </span>
+            )}
             {blocked === null || blocked === undefined ? null : (
               <span className="novel-cfg-blocked" role="alert">
                 {t(blocked)}
               </span>
             )}
             <span className="novel-cfg-grow" />
-            {saveKey && <kbd className="novel-cfg-kbd">{saveKey.text}</kbd>}
+            {saveKey && !onOverwrite && <kbd className="novel-cfg-kbd">{saveKey.text}</kbd>}
             <button
               type="button"
               className="novel-btn primary"
               disabled={disabled || !dirty || invalid}
-              onClick={onSave}
-              aria-keyshortcuts={saveKey?.aria}
+              onClick={onOverwrite ?? onSave}
+              aria-keyshortcuts={onOverwrite ? undefined : saveKey?.aria}
             >
-              {saving ? t('config.saving') : t('config.save')}
+              {saving ? t('config.saving') : t(onOverwrite ? 'config.overwrite' : 'config.save')}
             </button>
-            <button type="button" className="novel-btn" disabled={disabled || !dirty} onClick={onDiscard}>
+            <button type="button" className="novel-btn" disabled={saving || !dirty} onClick={onDiscard}>
               {t('config.discard')}
             </button>
           </div>
@@ -592,29 +596,18 @@ export function NovelConfigPageView({
   )
 }
 
-/** 表单入口：`t`、远程设置面与生效值回调由调用方给（`remote` 或 `onEffectiveValue` 缺席时页面报不可用）。 */
 export function NovelConfigCard({
   t = zhTranslate,
-  remote,
-  onEffectiveValue,
+  surface,
   withStyles = true,
 }: {
   t?: Translate
-  remote?: RemoteSettingsLike
-  onEffectiveValue?: OnEffectiveValue
-  /** 面板根已注入样式层时传 false，避免同一棵树里两份 NOVEL_CSS。 */
+  surface: SettingsSurface
   withStyles?: boolean
 }): ReactNode {
-  if (remote === undefined || onEffectiveValue === undefined) {
-    return (
-      <CopyProvider value={t}>
-        <Unavailable withStyles={withStyles} />
-      </CopyProvider>
-    )
-  }
   return (
     <CopyProvider value={t}>
-      <NovelConfigCardBody remote={remote} onEffectiveValue={onEffectiveValue} withStyles={withStyles} />
+      <NovelConfigCardBody surface={surface} withStyles={withStyles} />
     </CopyProvider>
   )
 }

@@ -28,7 +28,7 @@ import { AGENT_CAPABILITIES, AGENT_KEYS, type AgentCapability } from '../../../p
 import { NovelConfigCard, NovelConfigPageView } from '../../../packages/client/src/sources/config-page.js'
 import { zhTranslate } from '../../../packages/client/src/copy/index.js'
 import { must, pick } from '../../support/fixture.js'
-import { fakeRemoteSettings } from '../fake-host.js'
+import { fakeConfigForms } from '../fake-host.js'
 
 /**
  * 配置卡「引擎管理」区：源清单四kind、导入两路（一次只走一条）、导出剥凭据、
@@ -796,12 +796,11 @@ describe('模态契约与只读部署', () => {
   })
 
   it('只读部署：配置页把 writable 传进管理区，编辑 / 删除 / 导入禁用，导出照常', async () => {
-    const settings = fakeRemoteSettings({ writable: false })
+    const settings = fakeConfigForms({ writable: false })
     const view = render(
       createElement(NovelConfigCard, {
         t: zhTranslate,
-        remote: settings,
-        onEffectiveValue: () => {},
+        surface: { form: settings.get('dsh-novel'), mirror: settings.describe() },
       }),
     )
     // 引擎管理是导航上的一页：切过去才挂载（引擎清单是网络读面）

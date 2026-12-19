@@ -9,29 +9,20 @@ import { useSettingsSurface } from '../settings-surface.js'
  * 两个口径：
  * ① **一份表单**：不复制字段表 / 草稿机 / 版式，直接挂 `NovelConfigCard`；`withStyles={false}`
  *    让面板根（`NovelView` 的 `NovelStyles`）成为唯一样式层。
- * ② **设置面可选**：`remote.settings` 由 `apply` 的可选 inject 递到 `settings-surface`；缺席时
+ * ② **设置面可选**：`configForms` 由 `apply` 的可选 inject 递到 `settings-surface`；缺席时
  *    tab 仍在（IA 固定），页内报「宿主没有提供设置服务」，不把整页吞掉。
  */
 export function SettingsView(): ReactNode {
   const t = useCopy()
-  const surfaceState = useSettingsSurface()
+  const surface = useSettingsSurface()
   return (
     <div className="novel-view" data-novel-view="settings">
-      {surfaceState.status === 'pending' ? (
-        <p className="novel-cfg-note" role="status" data-settings-surface="pending">
-          {t('config.settingsPending')}
-        </p>
-      ) : surfaceState.status === 'absent' ? (
+      {surface === null ? (
         <p className="novel-cfg-note" role="status" data-settings-surface="absent">
           {t('config.settingsUnavailable')}
         </p>
       ) : (
-        <NovelConfigCard
-          t={t}
-          remote={surfaceState.surface.remote}
-          onEffectiveValue={surfaceState.surface.refresh}
-          withStyles={false}
-        />
+        <NovelConfigCard t={t} surface={surface} withStyles={false} />
       )}
     </div>
   )

@@ -2,28 +2,36 @@
  *  写协议与值域仍归宿主 schema；这里只给表单面一个可替换的类型缝。 */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }
 
-export interface SettingsNamespaceView {
-  ns: string
-  value: JsonValue
-  base?: JsonValue
-  user?: JsonValue
-  revision: number
-}
-
-export interface SettingsDescribeValue {
-  writable: boolean
-  namespaces: SettingsNamespaceView[]
-}
-
 export type SettingsPathOp = { op: 'set'; path: string[]; value: JsonValue } | { op: 'unset'; path: string[] }
 
-export type RemoteResult<T> = { ok: true; value: T } | { ok: false; error: { message: string; code?: string } }
+/** ui-settings 的共享表单只返回写入是否被接受。初读失败由同一面镜像报告。 */
+export interface ConfigFormSnapshot {
+  status: 'loading' | 'ready' | 'unavailable'
+  value: unknown
+  base: unknown
+  user: unknown
+  writable: boolean
+  revision: number | undefined
+}
 
-export interface RemoteSettingsLike {
-  describe(): Promise<RemoteResult<SettingsDescribeValue>>
-  mutate(
-    ns: string,
-    ops: readonly SettingsPathOp[],
-    expectedRevision?: number,
-  ): Promise<RemoteResult<SettingsNamespaceView>>
+export interface SettingsSurface {
+  form: {
+    getSnapshot(): ConfigFormSnapshot
+    subscribe(listener: () => void): () => void
+    mutate(ops: readonly SettingsPathOp[], expectedRevision: number): Promise<boolean>
+  }
+  mirror: {
+    getSnapshot(): { error: string | null }
+    subscribe(listener: () => void): () => void
+    ensure(): Promise<void>
+  }
+}
+
+export interface ConfigForms {
+  get(entryId: string): SettingsSurface['form']
+  describe(): SettingsSurface['mirror']
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }

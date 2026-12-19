@@ -29,7 +29,7 @@ export const DEFAULT_SEARCH_PARALLEL = 5
 
 /**
  * AI 工具暴露档的合法取值（`agentTools`）：`always` 已授权工具常驻；`on-demand` 由内嵌 skill
- * `novel-reading` 触发，加载前不进工具表；`off` 撤下工具与技能，已缓存的调用也会被拒绝。
+ * `dshnovel-reading` 触发，加载前不进工具表；`off` 撤下工具与技能，已缓存的调用也会被拒绝。
  * 取值表是唯一清单：schema 与类型由它派生；三档判据在 `tools/exposure.ts` 按档实现（新增一档要同批改判据），
  * 配置页候选在浏览器半镜像（`client/sources/config-fields.ts`），由 `tests/client/sources/config-fields.test.ts` 对读
  * （浏览器半不 import Node 半配置，`ADR-0144`）。
@@ -83,7 +83,7 @@ export const CONFIG_FIELDS = {
   ttsDirectorTimeoutMs: numberField(DEFAULT_TTS_DIRECTOR_TIMEOUT_MS, 2000, 120000),
   /** 单批送审片段上限：只截低置信度窗口，避免整章文本与 token 成本。 */
   ttsDirectorMaxFragments: numberField(DEFAULT_TTS_DIRECTOR_MAX_FRAGMENTS, 1, 100),
-  /** AI 工具暴露档：活值——判据读当前档，配置页下拉改完即生效；新宿主在打标 / 档位变化后
+  /** AI 工具暴露档：活值——判据读当前档，配置页下拉改完即生效；新宿主在技能加载 / 档位变化后
    *  重算逐 agent 可见集。缺省关闭，显式设置沿用已有档位（`ADR-0144`、`ADR-0163`）。 */
   agentTools: choiceField('off', AGENT_TOOLS_MODES),
   agentSearch: capabilityField('agentSearch'),

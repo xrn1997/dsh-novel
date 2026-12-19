@@ -61,7 +61,7 @@ function fakeHost(
   const registered: Array<{ name: string; when?: unknown }> = []
   const disposed: string[] = []
   const included: object[] = []
-  const listeners: Array<{ event: string; listener: (payload: unknown) => void; off: () => void }> = []
+  const listeners: Array<{ event: string; listener: (payload: unknown) => unknown; off: () => void }> = []
   const host: AgentSurfaceHost = {
     tools: {
       register: (tool, registerOptions) => {
@@ -174,6 +174,65 @@ describe('installAgentToolSurface：新宿主（AgentToolRegistry）', () => {
     expect(host.included).toEqual([expect.anything()])
     expect(host.registered, '新路径不经 ctx.tools.register').toEqual([])
     expect(registry.sets).toEqual([{ agent: alice, names }])
+    surface.dispose()
+  })
+
+  it('安装前等待既有 agent 的日志水合，再按恢复后的可见性定值', async () => {
+    const registry = fakeRegistry()
+    const existing = { id: 'existing' }
+    const host = fakeHost({ agents: [existing] })
+    const hydrated: object[] = []
+    let release = (): void => {
+      throw new Error('水合闸未就绪')
+    }
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const installPromise = installAgentToolSurface(
+      host.host,
+      definitions,
+      {
+        ...fakeExposure((agent) => agent === existing),
+        hydrate: async (agent) => {
+          hydrated.push(agent as object)
+          await gate
+        },
+      },
+      async () => registry.ctor,
+    )
+    for (let i = 0; i < 20 && hydrated.length === 0; i += 1) await Promise.resolve()
+    expect(hydrated).toEqual([existing])
+    expect(registry.sets, '水合未完成前不定可见集').toEqual([])
+    release()
+    const surface = await installPromise
+    expect(registry.sets).toEqual([{ agent: existing, names }])
+    surface.dispose()
+  })
+
+  it('agent/created 水合失败留痕并按当前判据定值，不把宿主 serial 监听带崩', async () => {
+    const registry = fakeRegistry()
+    const host = fakeHost()
+    const warns: unknown[][] = []
+    const surface = await installAgentToolSurface(
+      host.host,
+      definitions,
+      {
+        ...fakeExposure(() => false),
+        hydrate: async () => {
+          throw new Error('日志读不出')
+        },
+      },
+      async () => registry.ctor,
+      (...args) => warns.push(args),
+    )
+    const fresh = { id: 'fresh' }
+    const listener = must(
+      host.listeners.find((entry) => entry.event === 'agent/created'),
+      'agent/created 监听',
+    )
+    await listener.listener({ agent: fresh })
+    expect(registry.sets.at(-1)).toEqual({ agent: fresh, names: [] })
+    expect(warns.some((args) => args.some((arg) => String(arg).includes('水合失败')))).toBe(true)
     surface.dispose()
   })
 

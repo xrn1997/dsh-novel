@@ -45,10 +45,10 @@ export interface AgentSurfaceHost {
   /** 可选服务读口：只有 `agents` 一个用处（热挂载时补齐既有的活 agent）。 */
   get(name: string): unknown
   /** 事件订阅口：只订 `agent/created`（新 agent 到了要给它的可见集定值）。 */
-  on(event: 'agent/created', listener: (payload: unknown) => void): () => unknown
+  on(event: 'agent/created', listener: (payload: unknown) => unknown): () => unknown
 }
 
-/** 已装好的投递面：`reapply` 供暴露面在打标 / 档位变化后重算可见集；`dispose` 收口。 */
+/** 已装好的投递面：`reapply` 供暴露面在技能加载 / 档位变化后重算可见集；`dispose` 收口。 */
 export interface AgentToolSurface {
   /** 重算一格：`agent` 直给、`session` 先解析成它绑定的活 agent、都不给 = 全部活 agent。 */
   reapply(change?: ExposureChange): void
@@ -208,12 +208,33 @@ export async function installAgentToolSurface(
   }
 
   // 先订新 agent、再补既有目录：两段之间建立的 agent 会被目录看到（可能重算两次，无副作用）。
+  // 新 agent 的会话日志先恢复为可见性缓存，再定值（宿主 serial 会等待异步监听完成）。
   let offCreated: (() => unknown) | null = null
   try {
+    const hydrate = exposure.hydrate
+    const hydrateSafely = async (agent: object): Promise<void> => {
+      if (hydrate === undefined) return
+      try {
+        await hydrate(agent)
+      } catch (error) {
+        warn('agent 会话日志水合失败（这一行按未加载处理）：', error)
+      }
+    }
     offCreated = host.on('agent/created', (payload) => {
       const agent = (payload as { agent?: unknown } | null | undefined)?.agent
-      if (isObject(agent)) apply(agent)
+      if (!isObject(agent)) return
+      if (hydrate === undefined) {
+        apply(agent)
+        return
+      }
+      return hydrateSafely(agent).then(() => {
+        apply(agent)
+      })
     })
+    if (hydrate !== undefined) {
+      const existing = agentsNow()?.list() ?? []
+      await Promise.all(existing.map((agent) => hydrateSafely(agent)))
+    }
     reapply()
   } catch (e) {
     // 装到一半失败：先把自己挂上去的东西摘干净，别在调用作用域里留一份可见集全空的注册表。

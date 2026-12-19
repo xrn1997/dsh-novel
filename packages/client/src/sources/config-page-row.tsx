@@ -135,7 +135,12 @@ export function ConfigRow({
   const current = numeric && field.text.trim() !== '' ? Number(field.text) : NaN
   const unitKey = current === 1 && spec.unitOneKey !== undefined ? spec.unitOneKey : spec.unitKey
   const presets = spec.presets
-  const describedBy = [`${id}-meaning`, unitKey === undefined ? null : `${id}-unit`, field.invalid ? `${id}-err` : null]
+  const describedBy = [
+    `${id}-meaning`,
+    unitKey === undefined ? null : `${id}-unit`,
+    field.invalid ? `${id}-err` : null,
+    field.stalePermission ? `${id}-stale` : null,
+  ]
     .filter(Boolean)
     .join(' ')
   return (
@@ -158,12 +163,23 @@ export function ConfigRow({
           {field.dirty ? (
             <span className="novel-cfg-dot" role="img" title={t('config.dirty')} aria-label={t('config.dirty')} />
           ) : null}
-          {field.overridden ? (
-            <button type="button" className="novel-cfg-reset" onClick={onReset} disabled={disabled}>
+          {field.overridden || field.dirty ? (
+            <button
+              type="button"
+              className="novel-cfg-reset"
+              aria-label={t('config.inheritField', { field: t(spec.labelKey) })}
+              onClick={onReset}
+              disabled={disabled}
+            >
               {t('config.reset')}
             </button>
           ) : null}
         </div>
+        {field.stalePermission && (
+          <p className="novel-cfg-err" id={`${id}-stale`}>
+            {t('config.reselect')}
+          </p>
+        )}
         <p className="novel-cfg-meaning" id={`${id}-meaning`}>
           {t(spec.meaningKey)}
         </p>
@@ -186,6 +202,8 @@ export function ConfigRow({
                 id={id}
                 className="novel-cfg-bool-input"
                 type="checkbox"
+                role="switch"
+                aria-checked={field.text === 'true'}
                 checked={field.text === 'true'}
                 disabled={disabled}
                 aria-invalid={field.invalid ? 'true' : undefined}
@@ -305,7 +323,7 @@ export function ConfigRow({
           </div>
         )}
         {field.invalid ? (
-          <p className="novel-cfg-err" id={`${id}-err`}>
+          <p role="alert" className="novel-cfg-err" id={`${id}-err`}>
             {t(spec.invalidKey)}
           </p>
         ) : null}

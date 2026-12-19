@@ -19,7 +19,7 @@ packages/client/src            ────────────────�
 
 - **契约单点**：路由名、方法、值形状与写路由 body **构造器**只住 `packages/shared/src/wire.ts` 与同目录 `wire-*` 模块；`wire.ts` 是唯一值形状入口（barrel），Node 半与浏览器半消费同一份。body **读口**（`zod`）住 `body-readers.ts`，只被 Node 半 import。
 - **响应面**：常规 JSON 路由统一信封 `{ ok, value | error }`；`GET /export`、SSE、`/local/resource`、`/tts/audio` 与整章导出音频直接返回流式或二进制响应，不套信封。
-- **前缀**：路由、工具名、locale 命名空间与 DOM 标记一律带插件专属前缀（`/novel-api`、`dshnovel_`）。
+- **前缀**：路由、工具名、技能名、locale 命名空间与 DOM 标记一律带插件专属前缀（`/novel-api`、`dshnovel_`、`dshnovel-reading`）。
 - **半隔离**：两半只在 `packages/shared/src` 相交；浏览器半零宿主客户端包的**值** import，宿主契约类型只许 `import type` 借。
 - **契约升级**：两半同包发货，契约变化必须同批改两端；`wire` 家族保持零**外部**运行时依赖。
 
@@ -67,7 +67,7 @@ packages/plugin/src/index.ts  组合根：配置解析 → 部件装配 → 三�
 - **方向只向下**：`engine` 不认识服务与界面；`services` 不 import `api` / `tools` / 组合根；`api` 与 `tools` 互不 import，各自只消费服务门面。类型面反边同样算方向违例——「只是类型」不是绕过这张表的理由。
 - **规则前端**：`packages/engine/src/rule/*` 是编译前端区，只许按 `ENGINE_FRONTEND` 登记表取兄弟与判据单点（`packages/engine/src/grammar.ts` / `mode.ts`）；前端区之外只许经 `packages/engine/src/compiler.ts` 取用。
 - **两个投影面**：`packages/server/src/api/dispatch.ts` 只做传输关注点，路由身份与 body 形状从 wire 派生；`tools` 只 `import type` 门面，拥有工具声明、render、搜索结果派生与缺键投影。
-- **工具授权** 由 `packages/shared/src/config-names.ts` 的 `AGENT_CAPABILITIES` 定义工具、动作、权限与默认值。`packages/server/src/tools/agent-surface.ts` 按授权注册，`packages/server/src/tools/write-gate.ts` 在审批前校验参数快照和动作必填项，批准后复核授权，执行同一快照。`agentTools` 关闭或全部拒绝时撤下工具与技能。设置页由插件自绘，宿主设置服务可用时按插件实例退出自动建页，保留配置读写。
+- **工具授权** 由 `packages/shared/src/config-names.ts` 的 `AGENT_CAPABILITIES` 定义工具、动作、权限与默认值。`packages/server/src/tools/agent-surface.ts` 按授权注册；`packages/server/src/tools/write-gate.ts` 在宿主 `tools/pre-execute` 校验参数快照与动作必填项并给出 allow/deny/ask，`ctx.tools.guard` 在审批后复核当前权限与可见性。`packages/server/src/tools/exposure.ts` 以会话日志为技能加载事实源并按正文标记核验技能来源。`agentTools` 关闭或全部拒绝时撤下工具与技能。设置页由插件自绘，宿主设置服务可用时按插件实例退出自动建页，保留配置读写。
 - **错误**：认不出的规则语法在解析期抛 `UnsupportedRuleError`，带段级定位（`packages/engine/src/errors.ts`）；服务层只做投影，不吞错。
 - **校验**：配置 schema 由宿主 `schemastery` 提供（Cordis 装配契约）；HTTP body 由 `packages/shared` 的构造器与 `body-readers.ts` 成对保证。
 - **取值规约**：取位失败 → Miss、解析到空集合 → 空 List，两种值绝不折叠；唯一实现 `packages/engine/src/select.ts` 的 `reducePicked`。
@@ -85,7 +85,7 @@ packages/client/src/
   app/        管线与会话外壳（HTTP 客户端、store、任务通道、工具函数）
   reader/     阅读器（连续滚动 / 翻页 / 摸鱼舞台与阅读会话）
   shelf/      书架、书城与本地导入入口
-  sources/    书源管理与设置表单
+  sources/    书源管理与设置表单（与听书共用宿主 configForms 快照，按编辑版本提交草稿）
   search/     聚合搜索与作品视图
   tts/        听书播放层、演员表与章节导演设置
   moyu/       摸鱼模式的伪装工作台
@@ -135,7 +135,7 @@ packages/client/src/
 4. **I4 失败半径等于判据的主语**：一份文档 / 一条声明 / 一处资源读不出，后果只能作用在那一格，**每格都留痕**；判据只住 `FINDING_RADII`，整本拒收只走 `rejectBook` / `bookError` 两个具名出口。
 5. **I5 取值规约**：取位失败 → Miss、解析到空集合 → 空 List，两种值绝不折叠；唯一实现 `reducePicked`。
 6. **I6 两半隔离与纯度**：浏览器半运行时 import 只认平台模块表与构建期内联依赖；宿主契约类型只许 `import type`；读宿主可选服务只经 `ctx.get`；两半只在 `packages/shared/src` 相交。
-7. **I7 前缀**：对外注册名一律带插件专属前缀（路由前缀 / 工具名 / locale 命名空间 / DOM 标记）；工具名字集合由 `tests/server/tools/tools.test.ts` 钉住。
+7. **I7 前缀**：对外注册名一律带插件专属前缀（路由前缀 / 工具名 / 技能名 / locale 命名空间 / DOM 标记）；工具名字集合由 `tests/server/tools/tools.test.ts` 钉住。
 8. **I8 兼容性事实单源**：安装闸 `engines.dsh`、同窗回退的 `@deepseek-ai/dsh-tools` peer 与实测名单的事实源是 `packages/plugin/package.json`；README 与徽章是投影，由 `tests/packaging.test.ts` 与评审核对。
 9. **I9 客户端文案与样式单源**：可见文案只住 `copy/**`；样式只住 `styles/*.css`，`styles.tsx` 不写规则。
 10. **I10 落盘纪律**：源清单、书架与凭据文件是内存活体 + 按文件名排队的原子写；「不存在」与「损坏」不折叠；凭据以 `secrets.json` 为唯一持久之家，写入 resolve = 已落盘，迁移期内嵌只作种子、store 有值即权威，业务清单按条剥 auth；缓存有效性靠指纹入名，不做删除式失效；本地副本发布与入架之间不建跨文件事务。

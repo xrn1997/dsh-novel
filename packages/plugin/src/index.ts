@@ -21,6 +21,7 @@ import { NOVEL_API_PREFIX, type DirectorModelCatalog } from '@dsh-novel/shared/w
 import { installExposure } from '@dsh-novel/server/tools/exposure.js'
 import { createAgentGate } from '@dsh-novel/server/tools/write-gate.js'
 import type { InstalledExposure } from '@dsh-novel/server/tools/exposure.js'
+import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import {
   installAgentToolSurface,
   type AgentSurfaceHost,
@@ -58,6 +59,7 @@ interface WebServerLike {
 interface ToolsRuntimeLike {
   register(tool: unknown, options?: { when?: ToolWhen }): () => void
   include?(registry: object): () => void
+  guard(guard: (execution: ToolExecution) => string | undefined): () => void
 }
 interface JobsRuntimeLike extends JobHost {
   /** 准入闸：`start` 要求有已挂载 controller 服务该 owner；非 scoped 上下文挂的 controller 进 global layer，
@@ -216,11 +218,6 @@ export function apply(ctx: Context, config?: NovelConfig): void {
   const c = ctx as unknown as NovelContext
   /** 暴露面句柄：档位热更要重挂 / 摘掉内嵌 skill（工具判据本就读活值，不用重挂）。 */
   let exposureRef: InstalledExposure | null = null
-  const gate = createAgentGate(
-    resolved,
-    () => ctx.get('approval') as unknown,
-    (message) => log.warn(message),
-  )
 
   // 日志 = console + ctx.logger 双腿：ctx.logger 只进 ring buffer 且缺省闸吞 warn/debug，只走它会让 warn 进不了
   // 宿主面、本机 stdout 也暗。console 腿保本机可见性；Error 原样进 stderr 才保住栈形，logger 腿才成形。
@@ -261,7 +258,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
   const unknownKeys = Object.keys(config ?? {}).filter((key) => !Object.hasOwn(CONFIG_FIELDS, key))
   if (unknownKeys.length) log.warn('忽略未知配置项：' + unknownKeys.join(', '))
   // volatile 热更只留痕、不重建（消费方用时读当前值）；代理需重算一次，因为 fallback 启动期只取一次；
-  // 工具权限改变时，撤回待审批请求并按当前权限更新注册和可见集。
+  // 工具权限改变时按当前权限更新注册和可见集；审批后的 guard 复核当前值，使旧审批不能落地。
   // 日志过 redactProxyUrl：地址可能带 userinfo 密码。
   let proxyFor: (() => string | null) | null = null
   // 载荷照 unknown 收：事件面形状不由本仓钉死，按窄镜像硬吃会把观测变成运行期 throw。
@@ -273,7 +270,6 @@ export function apply(ctx: Context, config?: NovelConfig): void {
       const changed = readVolatilePaths(payload)
       log.info(`配置热更: ${changed.text}`)
       if (changed.agentTools) {
-        gate.invalidate()
         exposureRef?.sync()
       }
       if (proxyFor !== null && changed.proxyUrl) {
@@ -472,12 +468,14 @@ export function apply(ctx: Context, config?: NovelConfig): void {
   // `ctx.inject` 的公开生命周期：晚挂 / 卸装 / 换实例时回调自己卸载重跑，不在这里读服务；判据
   // 读活值档位，配置页热切不用重挂（ADR-0144）。
   // 投递路径按宿主代际二选一（`tools/agent-surface.ts`）：新宿主逐 agent 集合、旧宿主逐 step 判据；
-  // 两条都用 `exposure.visible` 这一份答案。打标 / 档位变化经第四个实参（`onChange`）回到投递面重算。
+  // 两条都用 `exposure.visible` 这一份答案。技能加载 / 档位变化经第四个实参（`onChange`）回到投递面重算。
   afterReady(
     ready,
     (r) => {
       let surface: AgentToolSurface | null = null
-      const exposure = installExposure(
+      let exposure: InstalledExposure | null = null
+      const gate = createAgentGate(resolved, (agent) => exposure?.visible(agent) ?? false)
+      exposure = installExposure(
         ctx,
         gate.mode,
         (...a) => log.warn(...a),
@@ -496,9 +494,16 @@ export function apply(ctx: Context, config?: NovelConfig): void {
             }
           ).on(event, listener),
       }
-      const definitions = buildTools(r.service, (tool, checkAction) =>
-        gate.protect(tool, (agent) => exposure.visible(agent), checkAction),
-      )
+      const definitions = buildTools(r.service, (target) => gate.bind(target))
+      // 授权归宿主策略管线：pre-execute 负责校验 / 拒绝 / 询问，guard 在审批后做单调复核。
+      const policyEvents = ctx as unknown as {
+        on(
+          event: 'tools/pre-execute',
+          listener: (exec: ToolExecution, next: () => Promise<PreToolDecision>) => Promise<PreToolDecision>,
+        ): () => boolean
+      }
+      const offPreExecute = policyEvents.on('tools/pre-execute', gate.preExecute)
+      const offGuard = c.tools.guard((exec) => gate.guard(exec))
       void installAgentToolSurface(host, definitions, { ...exposure, permitted: gate.permitted }, undefined, (...a) =>
         log.warn(...a),
       )
@@ -515,7 +520,8 @@ export function apply(ctx: Context, config?: NovelConfig): void {
         })
       return () => {
         cancelled = true
-        gate.dispose()
+        offPreExecute()
+        offGuard()
         surface?.dispose()
         surface = null
         exposureRef = null

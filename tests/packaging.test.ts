@@ -97,7 +97,7 @@ describe('包形态声明', () => {
     // 按序到达；服务本身由 locale 包的 immediately 在正常组合里先提供——apply 时读一次，
     // 晚到/缺席退回内置中文（ADR-0038），不炸。
     // client bundle 的 require 集合只有宿主静态模块表里的 react 两条（ADR-0067）：配置页走
-    // `ctx.remote.settings`，不引任何宿主 client 包，因此没有其它到达依赖可声明。
+    // `configForms`，不引任何宿主 client 包，因此没有其它到达依赖可声明。
     expect(stringsAt(pkg, 'dsh', 'client', 'inject')).toEqual(['@deepseek-ai/dsh-client-locale'])
     // 「对话区 tab 已撤 / 单一归属」由 tests/client/panel-registration.test.tsx 钉（座位集合），
     // 本文件不重复那条读数，只钉包声明面。

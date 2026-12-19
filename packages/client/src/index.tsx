@@ -2,9 +2,8 @@ import { installShortcuts } from './ui/shortcuts.js'
 import { speechHost } from './tts/SpeechPlugins.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ReactNode } from 'react'
-import { ENTRY_ID } from './sources/config-page.js'
-import { beginSettingsSurfaceWait, markSettingsSurfaceAbsent, setSettingsSurface } from './app/settings-surface.js'
-import type { RemoteResult, RemoteSettingsLike, SettingsDescribeValue } from './sources/config-settings.js'
+import { setSettingsSurface } from './app/settings-surface.js'
+import type { ConfigForms } from './sources/config-settings.js'
 import { CopyProvider, createTranslate, zhTranslate, type Translate } from './copy/index.js'
 import { NOVEL_GLYPH_PATH, NOVEL_GLYPH_VIEWBOX } from './app/novel-glyph.js'
 import {
@@ -18,7 +17,6 @@ import { watchMoyuDraftLifecycle } from './moyu/draft.js'
 import { TtsMiniBar } from './tts/TtsMiniBar.js'
 import { disposeTtsPlayer, installTtsDefaults, watchDirectVoices } from './tts/player.js'
 import { createLiveRefSource, createSettingsSnapshotSource } from './tts/tts-defaults-host.js'
-import type { SettingsSnapshotSource } from './tts/tts-defaults-host.js'
 import { NovelStatusOverlay } from './app/views/NovelStatusOverlay.js'
 import { NovelView } from './app/views/NovelView.js'
 
@@ -64,58 +62,6 @@ function NovelPanel({ t = zhTranslate }: { t?: Translate }): ReactNode {
       <NovelView />
     </CopyProvider>
   )
-}
-
-/**
- * 浏览器半没有 served 配置路由：听书缺省的生效值经 `tts-defaults.ts` 的来源链读时求值——
- * 来源顺序 = 优先级（宿主同步配置的 live ref > 设置面快照 > wire 的 `TTS_DEFAULTS`），谁赢由
- * 链子声明、与到达顺序无关。两条来源都是可选能力：缺席 / 读失败就落下一来源，不阻断面板。
- * 设置面快照的首屏值从 `describe` 读一发（宿主设置面没有变更订阅）；之后配置页每次读到生效值
- * （初始 / 保存 / 恢复默认 / 冲突重读）经 `refresh` 推进同一份快照。
- */
-function pushSettingsSnapshot(ctx: Context, settings: SettingsSnapshotSource): void {
-  const remote = (
-    ctx as unknown as {
-      remote?: { settings?: { describe(): Promise<RemoteResult<SettingsDescribeValue>> } }
-    }
-  ).remote?.settings
-  if (remote === undefined || typeof remote.describe !== 'function') return
-  let cancelled = false
-  let superseded = false
-  let stopWatching = (): void => {
-    /* 尚未挂监听或已摘除 */
-  }
-  const off = settings.watch?.(() => {
-    superseded = true
-    stopWatching()
-  })
-  stopWatching = () => {
-    off?.()
-    stopWatching = () => {
-      /* 幂等摘除 */
-    }
-  }
-  ctx.effect(
-    () => () => {
-      cancelled = true
-      stopWatching()
-    },
-    'dsh-novel: tts defaults snapshot',
-  )
-  try {
-    void remote
-      .describe()
-      .then((result) => {
-        if (cancelled || superseded || !result.ok) return
-        const value = result.value.namespaces.find((ns) => ns.ns === ENTRY_ID)?.value
-        if (value === null || typeof value !== 'object' || Array.isArray(value)) return
-        settings.refresh(value)
-      })
-      .catch(() => undefined)
-      .finally(stopWatching)
-  } catch {
-    stopWatching()
-  }
 }
 
 export function apply(ctx: Context, config?: unknown): void {
@@ -231,7 +177,6 @@ export function apply(ctx: Context, config?: unknown): void {
   const liveSource = createLiveRefSource(config)
   const sources = liveSource === null ? [settingsSource] : [liveSource, settingsSource]
   ctx.effect(() => installTtsDefaults(sources), 'dsh-novel: tts defaults chain')
-  ctx.effect(() => beginSettingsSurfaceWait(), 'dsh-novel: settings surface wait')
   ctx.inject(['remote', 'remote.pluginManager'], (child) => {
     const manager = (child as unknown as { remote?: { pluginManager?: ReturnType<typeof speechHost.get>['manager'] } })
       .remote?.pluginManager
@@ -251,21 +196,10 @@ export function apply(ctx: Context, config?: unknown): void {
       return () => speechHost.set({ navigation: undefined })
     }, 'dsh-novel: speech plugin navigation')
   })
-  ctx.inject(['remote', 'remote.settings'], (child) => {
-    // 设置页住小说面板的「设置」tab；面板注册得比这一发 inject 早，故经 settings-surface 交接。
-    // 宿主没有设置面时超时或收到空面后落成 absent，设置 tab 仍常驻并在页内报不可用。
-    const remote = (
-      child as unknown as {
-        remote?: { settings?: RemoteSettingsLike }
-      }
-    ).remote?.settings
-    if (remote !== undefined && typeof remote.describe === 'function' && typeof remote.mutate === 'function') {
-      const dispose = setSettingsSurface({ remote, refresh: settingsSource.refresh })
-      child.effect(() => dispose, 'dsh-novel: settings surface')
-    } else {
-      markSettingsSurfaceAbsent()
-    }
-    pushSettingsSnapshot(child, settingsSource)
+  ctx.inject(['configForms'], (child) => {
+    const forms = (child as unknown as { get(name: string): ConfigForms | undefined }).get('configForms')
+    if (typeof forms?.get !== 'function' || typeof forms.describe !== 'function') return
+    child.effect(() => setSettingsSurface(forms, settingsSource.refresh), 'dsh-novel: settings surface')
   })
 }
 

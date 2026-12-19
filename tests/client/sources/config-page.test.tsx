@@ -10,16 +10,13 @@ const SLOW_PAGE = 30_000
 import { apply } from '../../../packages/client/src/index.js'
 import { enTranslate } from '../../../packages/client/src/copy/index.js'
 import { navigate } from '../../../packages/client/src/app/store.js'
-import {
-  resetSettingsSurfaceForTests,
-  setSettingsSurface,
-  SETTINGS_SURFACE_WAIT_MS,
-} from '../../../packages/client/src/app/settings-surface.js'
+import { resetSettingsSurfaceForTests } from '../../../packages/client/src/app/settings-surface.js'
 import { resetTtsPlayerForTests, ttsPlayer } from '../../../packages/client/src/tts/player.js'
 import { resetTransient, transientEntries } from '../../../packages/client/src/app/transient.js'
+import { AGENT_KEYS } from '@dsh-novel/shared/config-names.js'
 import { BROWSER_TTS_ENGINE_ID, TTS_DEFAULTS } from '@dsh-novel/shared/wire.js'
 import type { Registration } from '../fake-host.js'
-import { fakeCtx, fakeHost, fakeRemoteSettings, fiberCleanupOf, type FakeRemoteSettings } from '../fake-host.js'
+import { fakeCtx, fakeHost, fakeConfigForms, fiberCleanupOf, type FakeConfigForms } from '../fake-host.js'
 import { must } from '../../support/fixture.js'
 
 /**
@@ -27,8 +24,8 @@ import { must } from '../../support/fixture.js'
  *
  * 钉两件事：
  *
- * **接线**——设置面经 `settings-surface` 可选交接；没有 `remote.settings` 时 tab 仍常驻、页内报不可用；
- * 有设置面时保存 = 一次 `mutate(条目 id, ops, revision)`，恢复默认 = `unset`（撤用户层覆盖）。
+ * **接线**——设置面经 `settings-surface` 可选交接；没有 `configForms` 时 tab 仍常驻、页内报不可用；
+ * 有设置面时保存 = 一次 `mutate(ops, revision)`，恢复默认 = `unset`（撤用户层覆盖）。
  * 页面自己持有草稿与脏标记，写协议仍归宿主。
  *
  * **呈现**——行组件是本仓自绘的（每一行要带单位与人话换算），所以单位、人话回读、预设档、分区与
@@ -120,8 +117,8 @@ function renderSettingsPanel(h: ReturnType<typeof fakeHost>, t?: typeof enTransl
   return render(createElement(reg.component as never, t === undefined ? props : { ...props, t }))
 }
 
-async function mountConfigPage(settings: FakeRemoteSettings = fakeRemoteSettings(), t?: typeof enTranslate) {
-  const h = fakeHost({ remoteSettings: settings })
+async function mountConfigPage(settings: FakeConfigForms = fakeConfigForms(), t?: typeof enTranslate) {
+  const h = fakeHost({ forms: settings })
   apply(fakeCtx(h) as never)
   const reg = registration(h)
   const view = renderSettingsPanel(h, t)
@@ -131,48 +128,32 @@ async function mountConfigPage(settings: FakeRemoteSettings = fakeRemoteSettings
 }
 
 describe('面板设置页', { timeout: SLOW_PAGE }, () => {
-  it('无 remote.settings：设置 tab 照常注册，首帧先显示等待就绪、超期才报设置服务不可用', () => {
-    vi.useFakeTimers()
-    resetSettingsSurfaceForTests()
+  it('无 configForms 时设置 tab 常驻，服务迟到后可以编辑，卸载后恢复文件指引', () => {
     const h = fakeHost()
-    apply(fakeCtx(h) as never)
+    const ctx = fakeCtx(h)
+    const dispose = fiberCleanupOf(ctx)
+    let attach: (child: unknown) => void = () => {
+      throw new Error('未等待设置服务')
+    }
+    const host = ctx as { inject: (deps: string[], callback: typeof attach) => void }
+    const inject = host.inject
+    host.inject = (deps, callback) => {
+      if (deps.includes('configForms')) attach = callback
+      else inject(deps, callback)
+    }
+    apply(ctx as never)
     expect(h.registrations.some((r) => r.name === 'plugins.bundle.config')).toBe(false)
-    expect(h.registrations.some((r) => r.name === 'main')).toBe(true)
-    expect(h.registrations.some((r) => r.name === 'sidebar.panellist')).toBe(true)
     renderSettingsPanel(h)
-    expect(screen.getByText('正在等待宿主设置服务就绪…')).toBeTruthy()
-    expect(screen.queryByText(/宿主没有提供设置服务.*cordis\.patch\.yml/)).toBeNull()
-
-    act(() => {
-      vi.advanceTimersByTime(SETTINGS_SURFACE_WAIT_MS)
-    })
     expect(screen.getByText(/宿主没有提供设置服务.*cordis\.patch\.yml/)).toBeTruthy()
-  })
-
-  it('晚到 remote.settings：等待期内到达直接切到表单，首帧与过渡期都不闪「不可用」', async () => {
-    vi.useFakeTimers()
-    resetSettingsSurfaceForTests()
-    const h = fakeHost()
-    apply(fakeCtx(h) as never)
-    renderSettingsPanel(h)
-    expect(screen.getByText('正在等待宿主设置服务就绪…')).toBeTruthy()
-    expect(screen.queryByText(/宿主没有提供设置服务/)).toBeNull()
-
-    const settings = fakeRemoteSettings({ value: { searchParallel: 5 } })
-    act(() => {
-      setSettingsSurface({ remote: settings, refresh: () => undefined })
-    })
-    expect(screen.queryByText('正在等待宿主设置服务就绪…')).toBeNull()
-    expect(screen.queryByText(/宿主没有提供设置服务/)).toBeNull()
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    const forms = fakeConfigForms()
+    act(() => attach({ ...host, get: () => forms }))
     expect(screen.getByLabelText('搜索并发源数')).toBeTruthy()
+    act(dispose)
+    expect(screen.getByText(/宿主没有提供设置服务/)).toBeTruthy()
   })
 
   it('有设置面：挂进小说面板的「设置」tab；各字段各归其页、单位在框内不单独占行', async () => {
-    const { reg, view } = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 5, proxyUrl: '' } }))
+    const { reg, view } = await mountConfigPage(fakeConfigForms({ value: { searchParallel: 5, proxyUrl: '' } }))
     expect(reg.options.key).toBe('@xrn1997/dsh-novel.panel')
     expect(screen.getByRole('button', { name: '设置' }).getAttribute('aria-pressed')).toBe('true')
     // 一次只放当前页：逐页切过去点名字段，别的页的行不在这屏里。
@@ -219,11 +200,10 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     expect(unit(view.container, 'ttsDirectorMaxFragments')).toBe('片')
   })
 
-  it('读的是本插件的条目：describe 被调用，写入带同一个条目 id', async () => {
-    const settings = fakeRemoteSettings({ value: { searchParallel: 5 } })
+  it('读的是本插件的条目：表单和播放层共享条目，写入带同一个条目 id', async () => {
+    const settings = fakeConfigForms({ value: { searchParallel: 5 } })
     await mountConfigPage(settings)
-    // 两发：播放层的听书缺省快照（apply 时读一次）+ 页面自己的编目
-    expect(settings.describeCalls).toBe(2)
+    expect(settings.entries.filter((id) => id === 'dsh-novel')).toEqual(['dsh-novel'])
     fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
@@ -232,7 +212,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
 
   it('裸字节数 / 毫秒都配人话回读：209715200 → 200 MB，15000 → 15 秒，300 → 300 毫秒', async () => {
     const { view } = await mountConfigPage(
-      fakeRemoteSettings({
+      fakeConfigForms({
         value: { cacheMaxBytes: 209715200, localImportMaxBytes: 73400320, searchTimeoutMs: 15000, exportDelayMs: 300 },
       }),
     )
@@ -245,7 +225,9 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
   })
 
   it('移出书架只可禁止或逐次审批，单独保存这一项', async () => {
-    const { view, settings } = await mountConfigPage(fakeRemoteSettings({ value: { agentShelfRemove: 'ask' } }))
+    const { view, settings } = await mountConfigPage(
+      fakeConfigForms({ value: { agentTools: 'always', agentShelfRemove: 'ask' } }),
+    )
     gotoSection(view.container, 'config.group.agent')
     const select = screen.getByLabelText<HTMLSelectElement>('移出书架')
     expect([...select.options].map((option) => option.value)).toEqual(['deny', 'ask'])
@@ -256,7 +238,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
   })
 
   it('枚举位是下拉：三档、回显当前值、选完保存写 set', async () => {
-    const { view, settings } = await mountConfigPage(fakeRemoteSettings({ value: { agentTools: 'always' } }))
+    const { view, settings } = await mountConfigPage(fakeConfigForms({ value: { agentTools: 'always' } }))
     const agentNav = must(view.container.querySelector('[data-novel-cfg-nav="config.group.agent"]'), 'AI 工具导航项')
     expect(agentNav.querySelector('svg path'), 'AI 工具导航项应有专用图标而非默认圆点').not.toBeNull()
     expect(agentNav.querySelector('svg circle')).toBeNull()
@@ -276,7 +258,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
   })
 
   it('枚举位的宿主值不在候选里 / 还没设置：先把现状摆出来，不静默改成第一档', async () => {
-    const unsetView = await mountConfigPage(fakeRemoteSettings({ value: { agentTools: '' } }))
+    const unsetView = await mountConfigPage(fakeConfigForms({ value: { agentTools: '' } }))
     gotoSection(unsetView.view.container, 'config.group.agent')
     const unset = screen.getByLabelText<HTMLSelectElement>('AI 工具暴露')
     expect(unset.value).toBe('')
@@ -285,7 +267,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     expect(placeholder.textContent).toBe('（未设置）')
     expect(unset.getAttribute('aria-invalid'), '没设置不是合法候选值：页面如实标红').toBe('true')
     cleanup()
-    const unknownView = await mountConfigPage(fakeRemoteSettings({ value: { agentTools: 'legacy' } }))
+    const unknownView = await mountConfigPage(fakeConfigForms({ value: { agentTools: 'legacy' } }))
     gotoSection(unknownView.view.container, 'config.group.agent')
     const unknown = screen.getByLabelText<HTMLSelectElement>('AI 工具暴露')
     expect(unknown.value).toBe('legacy')
@@ -295,7 +277,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
   })
 
   it('点预设档写入整字节数，省掉手敲九位', async () => {
-    const { view, settings } = await mountConfigPage(fakeRemoteSettings({ value: { cacheMaxBytes: 209715200 } }))
+    const { view, settings } = await mountConfigPage(fakeConfigForms({ value: { cacheMaxBytes: 209715200 } }))
     gotoSection(view.container, 'config.group.storage')
     pickPreset(view, 'cacheMaxBytes', '500 MB')
     expect(screen.getByLabelText<HTMLInputElement>('磁盘缓存上限').value).toBe('524288000')
@@ -307,14 +289,14 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
 
   it('启用章节导演但没选模型：保存被禁用并给出原因，一次 mutate 都不发', async () => {
     stubModelCatalog()
-    const { view, settings } = await mountConfigPage(fakeRemoteSettings())
+    const { view, settings } = await mountConfigPage(fakeConfigForms())
     gotoSection(view.container, 'config.group.ttsDirector')
     const row = must(
       view.container.querySelector<HTMLElement>('[data-novel-cfg-row="ttsDirectorEnabled"]'),
       '章节导演行',
     )
     const box = screen.getByLabelText<HTMLInputElement>('启用章节导演')
-    expect(box.type).toBe('checkbox')
+    expect(screen.getByRole('switch')).toBe(box)
     expect(box.checked).toBe(false)
     expect(within(row).getByText('已关闭')).toBeTruthy()
     fireEvent.click(box)
@@ -330,7 +312,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
 
   it('选好服务商与模型后启用：一次 mutate 带齐三格', async () => {
     stubModelCatalog()
-    const { view, settings } = await mountConfigPage(fakeRemoteSettings())
+    const { view, settings } = await mountConfigPage(fakeConfigForms())
     gotoSection(view.container, 'config.group.ttsDirector')
 
     const provider = screen.getByLabelText<HTMLSelectElement>('模型服务商')
@@ -353,23 +335,26 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     ])
   })
 
-  it('改动过的字段标出「已覆盖」', async () => {
-    const { view } = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 5 } }))
+  it('未保存草稿与用户层覆盖分别标注', async () => {
+    const { view } = await mountConfigPage(fakeConfigForms({ value: { searchParallel: 5 } }))
     expect(overridden(view.container, 'searchParallel')).toBe(false)
     fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
-    expect(overridden(view.container, 'searchParallel')).toBe(true)
+    expect(overridden(view.container, 'searchParallel')).toBe(false)
   })
 
-  it('已覆盖的字段一键恢复默认：发 unset，不把缺省值抄回去', async () => {
+  it('已覆盖字段先预览继承值，保存才发 unset', async () => {
     const { view, settings } = await mountConfigPage(
-      fakeRemoteSettings({
+      fakeConfigForms({
         value: { searchParallel: 5 },
         defaults: { searchParallel: 3 },
         user: { searchParallel: 5 },
       }),
     )
     expect(overridden(view.container, 'searchParallel')).toBe(true)
-    fireEvent.click(view.getByRole('button', { name: '恢复默认' }))
+    fireEvent.click(view.getByRole('button', { name: /恢复继承/ }))
+    expect(settings.mutateCalls).toHaveLength(0)
+    expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('3')
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
     // 恢复默认走 unset 而非「把缺省值抄回去」：出厂值的主人始终是 schema，不是这一页。
     expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'unset', path: ['searchParallel'] }])
@@ -378,7 +363,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
   })
 
   it('编辑并保存：mutate 收到 set 操作，成功后输入框回读新值', async () => {
-    const { settings } = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 5 } }))
+    const { settings } = await mountConfigPage(fakeConfigForms({ value: { searchParallel: 5 } }))
     fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
@@ -388,7 +373,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
 
   it('多个脏字段合成一条原子写：一笔 mutate 带全部 set', async () => {
     const { settings } = await mountConfigPage(
-      fakeRemoteSettings({
+      fakeConfigForms({
         value: { searchParallel: 5, searchTimeoutMs: 15000 },
       }),
     )
@@ -403,7 +388,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
   })
 
   it('只读部署：文案在、字段仍在但整体禁用、保存不可点', async () => {
-    await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 5 }, writable: false }))
+    await mountConfigPage(fakeConfigForms({ value: { searchParallel: 5 }, writable: false }))
     expect(screen.getByText('本部署的配置为只读。')).toBeTruthy()
     const field = screen.getByLabelText<HTMLInputElement>('搜索并发源数')
     expect(field.disabled).toBe(true)
@@ -411,22 +396,22 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
   })
 
   it('条目不可用：显示不可用文案，表单字段不出现', async () => {
-    await mountConfigPage(fakeRemoteSettings({ missing: true }))
+    await mountConfigPage(fakeConfigForms({ missing: true }))
     expect(screen.getByText(/宿主未提供此插件的设置.*cordis\.patch\.yml/)).toBeTruthy()
     expect(screen.queryByLabelText('搜索并发源数')).toBeNull()
     expect(screen.queryByRole('button', { name: '保存' })).toBeNull()
   })
 
-  it('宿主拒绝写入：显示宿主给的理由，草稿保留供修改', async () => {
+  it('宿主拒绝写入：报告失败，草稿保留供修改', async () => {
     const { settings } = await mountConfigPage(
-      fakeRemoteSettings({
+      fakeConfigForms({
         value: { searchParallel: 5 },
-        mutateFailure: 'setting rejected: out of range',
+        mutateFailure: true,
       }),
     )
     fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '0' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await screen.findByText(/setting rejected: out of range/)
+    await screen.findByText(/保存没有成功/)
     expect(screen.getByText(/保存没有成功/)).toBeTruthy()
     expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('0')
     expect(screen.getByRole('button', { name: '保存' })).toBeTruthy()
@@ -434,13 +419,13 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
   })
 
   it('设置面读失败：报读失败而不是「插件未加载」，错误原文仍在', async () => {
-    await mountConfigPage(fakeRemoteSettings({ describeFailure: 'settings provider not mounted' }))
+    await mountConfigPage(fakeConfigForms({ describeFailure: 'settings provider not mounted' }))
     expect(screen.getByText('读取运行参数失败，设置服务暂时不可用。')).toBeTruthy()
     expect(screen.getByText('settings provider not mounted')).toBeTruthy()
   })
 
   it('连续保存：第二笔写带上一笔成功后的新修订号', async () => {
-    const { settings } = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 5 } }))
+    const { settings } = await mountConfigPage(fakeConfigForms({ value: { searchParallel: 5 } }))
     fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
@@ -452,14 +437,14 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
   })
 
   it('恢复工具档位先显示继承值，保存后才会开启', async () => {
-    const settings = fakeRemoteSettings({
+    const settings = fakeConfigForms({
       defaults: { agentTools: 'always' },
       value: { agentTools: 'off' },
       user: { agentTools: 'off' },
     })
     const { view } = await mountConfigPage(settings)
     gotoSection(view.container, 'config.group.agent')
-    fireEvent.click(screen.getByRole('button', { name: '恢复默认' }))
+    fireEvent.click(screen.getByRole('button', { name: /恢复继承/ }))
     expect(settings.mutateCalls).toHaveLength(0)
     expect(screen.getByLabelText<HTMLSelectElement>('AI 工具暴露').value).toBe('always')
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
@@ -467,64 +452,101 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'unset', path: ['agentTools'] }])
   })
 
-  it('并发撤权后展示旧草稿，不能直接拿新版本号写回授权', async () => {
-    const settings = fakeRemoteSettings({ value: { agentRead: 'ask' } })
+  it('AI 工具关闭时权限下拉禁用并常显说明；把暴露档改开即可编辑', async () => {
+    const { view } = await mountConfigPage(fakeConfigForms({ value: { agentTools: 'off', agentRead: 'ask' } }))
+    gotoSection(view.container, 'config.group.agent')
+    const permissionSelect = (name: (typeof AGENT_KEYS)[number]): HTMLSelectElement =>
+      must<HTMLSelectElement>(
+        view.container.querySelector<HTMLSelectElement>(`#novel-config-${name}`),
+        `权限控件 ${name}`,
+      )
+    const read = screen.getByLabelText<HTMLSelectElement>('读取在线正文')
+    for (const name of AGENT_KEYS) expect(permissionSelect(name).disabled, name).toBe(true)
+    expect(read.disabled, '总开关关闭时权限下拉不能看起来像已授权').toBe(true)
+    expect(screen.getByText(/AI 工具当前为关闭状态/)).toBeTruthy()
+    expect(view.container.querySelectorAll('[data-novel-cfg-agent-off]')).toHaveLength(1)
+
+    fireEvent.change(screen.getByLabelText('AI 工具暴露'), { target: { value: 'on-demand' } })
+    for (const name of AGENT_KEYS) expect(permissionSelect(name).disabled, name).toBe(false)
+    expect(read.disabled, '草稿选定开启后权限恢复可编辑').toBe(false)
+    expect(screen.queryByText(/AI 工具当前为关闭状态/)).toBeNull()
+
+    fireEvent.change(screen.getByLabelText('AI 工具暴露'), { target: { value: 'off' } })
+    for (const name of AGENT_KEYS) expect(permissionSelect(name).disabled, name).toBe(true)
+    expect(read.disabled).toBe(true)
+    expect(screen.getByText(/AI 工具当前为关闭状态/)).toBeTruthy()
+  })
+
+  it('保存时发现并发撤权，保留旧草稿，禁止直接写回授权', async () => {
+    const settings = fakeConfigForms({ value: { agentTools: 'always', agentRead: 'ask' } })
     const { view } = await mountConfigPage(settings)
     gotoSection(view.container, 'config.group.agent')
-    await settings.mutate('dsh-novel', [{ op: 'set', path: ['agentRead'], value: 'deny' }], 0)
     const select = screen.getByLabelText<HTMLSelectElement>('读取在线正文')
     fireEvent.change(select, { target: { value: 'allow' } })
+    settings.update({ agentRead: 'deny' }, true, false)
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await screen.findByText(/revision changed/)
+    await screen.findByText(/重新选择 AI 工具权限/)
     expect(select.value).toBe('allow')
-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存' }).disabled).toBe(true))
+    expect(screen.getByText('请重新选择此项')).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存' }).disabled).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: '放弃修改' }))
     expect(select.value).toBe('deny')
-    expect(settings.mutateCalls).toHaveLength(2)
+    expect(settings.mutateCalls).toHaveLength(1)
   })
 
-  it('外部改动造成冲突：保留草稿，重读修订号后再次保存成功', async () => {
-    const settings = fakeRemoteSettings({ value: { searchParallel: 5 } })
-    await mountConfigPage(settings)
-    // 页面读完后外部写入一笔，页面手里的 revision 0 因此过期。
-    await settings.mutate('dsh-novel', [{ op: 'set', path: ['searchParallel'], value: 6 }], 0)
-    fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await screen.findByText(/revision changed/)
-    expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('8')
-    await waitFor(() => expect(settings.describeCalls).toBe(3))
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(3))
-    expect(settings.mutateCalls[1]?.revision).toBe(0)
-    expect(settings.mutateCalls[2]?.revision).toBe(1)
-    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('8'))
+  it('外部更新自动回填干净字段，脏字段须明确覆盖，快捷键不会覆盖', async () => {
+    const { settings } = await mountConfigPage()
+    const input = screen.getByLabelText<HTMLInputElement>('搜索并发源数')
+    act(() => settings.update({ searchParallel: 6 }))
+    expect(input.value).toBe('6')
+    fireEvent.change(input, { target: { value: '8' } })
+    act(() => settings.update({ searchParallel: 7, searchTimeoutMs: 10000 }, false))
+    expect(input.disabled).toBe(true)
+    expect(input.value).toBe('8')
+    expect(screen.getByLabelText<HTMLInputElement>('单源搜索超时').value).toBe('10000')
+    act(() => settings.update({}, true))
+    fireEvent.keyDown(input, { key: 's', ctrlKey: true })
+    expect(settings.mutateCalls).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: '覆盖保存' }))
+    await waitFor(() =>
+      expect(settings.mutateCalls).toEqual([
+        {
+          ns: 'dsh-novel',
+          ops: [{ op: 'set', path: ['searchParallel'], value: 8 }],
+          revision: 2,
+        },
+      ]),
+    )
   })
 
-  it('恢复默认失败：显示宿主理由且保留草稿', async () => {
-    const settings = fakeRemoteSettings({
+  it('恢复继承被拒后保留草稿，可放弃修改', async () => {
+    const settings = fakeConfigForms({
       value: { searchParallel: 5 },
       defaults: { searchParallel: 3 },
       user: { searchParallel: 5 },
-      mutateFailure: 'setting rejected: locked',
+      mutateFailure: true,
     })
     await mountConfigPage(settings)
     fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
-    fireEvent.click(screen.getByRole('button', { name: '恢复默认' }))
-    await screen.findByText(/setting rejected: locked/)
-    expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('8')
+    fireEvent.click(screen.getByRole('button', { name: /恢复继承/ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    await screen.findByText(/保存没有成功/)
+    expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('3')
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }))
+    expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('5')
   })
 
-  it('只有本地草稿时，恢复默认只撤草稿、不触远程', async () => {
-    const settings = fakeRemoteSettings({ value: { searchParallel: 5 } })
+  it('只有本地草稿时，恢复继承只撤草稿、不触远程', async () => {
+    const settings = fakeConfigForms({ value: { searchParallel: 5 } })
     await mountConfigPage(settings)
     fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
-    fireEvent.click(screen.getByRole('button', { name: '恢复默认' }))
+    fireEvent.click(screen.getByRole('button', { name: /恢复继承/ }))
     expect(settings.mutateCalls).toHaveLength(0)
     expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('5')
   })
 
   it('文本位清空：发 unset 而不是写空串', async () => {
-    const settings = fakeRemoteSettings({
+    const settings = fakeConfigForms({
       value: { proxyUrl: 'http://127.0.0.1:7897' },
       user: { proxyUrl: 'http://127.0.0.1:7897' },
     })
@@ -537,7 +559,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
   })
 
   it('放弃修改：草稿清空，保存回到不可点', async () => {
-    const settings = fakeRemoteSettings({ value: { searchParallel: 5 } })
+    const settings = fakeConfigForms({ value: { searchParallel: 5 } })
     await mountConfigPage(settings)
     fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
     fireEvent.click(screen.getByRole('button', { name: '放弃修改' }))
@@ -550,7 +572,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
 describe('配置页的非法值呈现', { timeout: SLOW_PAGE }, () => {
   it('非法字段就地报原文、标 aria-invalid；没有换算可给时回读位留空而不是编一个数', async () => {
     const { view, settings } = await mountConfigPage(
-      fakeRemoteSettings({
+      fakeConfigForms({
         value: { cacheMaxBytes: 209715200, proxyUrl: 'http://127.0.0.1:7897' },
       }),
     )
@@ -558,7 +580,8 @@ describe('配置页的非法值呈现', { timeout: SLOW_PAGE }, () => {
     const numeric = screen.getByLabelText('磁盘缓存上限')
     fireEvent.change(numeric, { target: { value: 'abc' } })
     expect(numeric.getAttribute('aria-invalid')).toBe('true')
-    expect(screen.getByText('请填数字')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('请填数字')
+    expect(numeric.getAttribute('aria-describedby')).toContain(screen.getByRole('alert').id)
     expect((numeric as HTMLInputElement).value).toBe('abc')
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存' }).disabled).toBe(true)
     // 没有换算可给就不编数：回读位留空
@@ -581,7 +604,7 @@ describe('配置页的非法值呈现', { timeout: SLOW_PAGE }, () => {
 
 describe('配置页的小数位（语速 / 音量）', { timeout: SLOW_PAGE }, () => {
   it('0.8 合法：保存写 number，不写字符串', async () => {
-    const { view, settings } = await mountConfigPage(fakeRemoteSettings({ value: { ttsDefaultRate: 1 } }))
+    const { view, settings } = await mountConfigPage(fakeConfigForms({ value: { ttsDefaultRate: 1 } }))
     gotoSection(view.container, 'config.group.tts')
     const input = screen.getByLabelText<HTMLInputElement>('默认语速')
     fireEvent.change(input, { target: { value: '0.8' } })
@@ -593,7 +616,7 @@ describe('配置页的小数位（语速 / 音量）', { timeout: SLOW_PAGE }, (
   })
 
   it('abc / 负数 / 多个小数点都拒绝：原地报错、草稿保留、保存不可点', async () => {
-    const { view, settings } = await mountConfigPage(fakeRemoteSettings({ value: { ttsDefaultVolume: 0.8 } }))
+    const { view, settings } = await mountConfigPage(fakeConfigForms({ value: { ttsDefaultVolume: 0.8 } }))
     gotoSection(view.container, 'config.group.tts')
     const input = screen.getByLabelText<HTMLInputElement>('默认音量')
     for (const bad of ['abc', '-0.5', '1.2.3']) {
@@ -608,7 +631,7 @@ describe('配置页的小数位（语速 / 音量）', { timeout: SLOW_PAGE }, (
 
   it('小数位回读走一位小数：1.2 显示 1.2，整数不带小数点', async () => {
     const { view } = await mountConfigPage(
-      fakeRemoteSettings({
+      fakeConfigForms({
         value: { ttsDefaultRate: 1.2, ttsDefaultVolume: 1 },
       }),
     )
@@ -618,7 +641,7 @@ describe('配置页的小数位（语速 / 音量）', { timeout: SLOW_PAGE }, (
   })
 
   it('语速预设档写小数倍率', async () => {
-    const { view, settings } = await mountConfigPage(fakeRemoteSettings({ value: { ttsDefaultRate: 1 } }))
+    const { view, settings } = await mountConfigPage(fakeConfigForms({ value: { ttsDefaultRate: 1 } }))
     gotoSection(view.container, 'config.group.tts')
     pickPreset(view, 'ttsDefaultRate', '1.2')
     expect(screen.getByLabelText<HTMLInputElement>('默认语速').value).toBe('1.2')
@@ -628,7 +651,7 @@ describe('配置页的小数位（语速 / 音量）', { timeout: SLOW_PAGE }, (
   })
 
   it('朗读缓存上限的预设档也写整字节数', async () => {
-    const { view, settings } = await mountConfigPage(fakeRemoteSettings({ value: { ttsCacheMaxBytes: 134217728 } }))
+    const { view, settings } = await mountConfigPage(fakeConfigForms({ value: { ttsCacheMaxBytes: 134217728 } }))
     gotoSection(view.container, 'config.group.tts')
     pickPreset(view, 'ttsCacheMaxBytes', '256 MB')
     expect(screen.getByLabelText<HTMLInputElement>('朗读音频缓存上限').value).toBe('268435456')
@@ -640,10 +663,7 @@ describe('配置页的小数位（语速 / 音量）', { timeout: SLOW_PAGE }, (
 
 describe('英文渲染：配置页', { timeout: SLOW_PAGE }, () => {
   it('英文：标题 / 字段 / 分区 / 代理说明，量词随框内数值变单数（中文同字）', async () => {
-    const en = await mountConfigPage(
-      fakeRemoteSettings({ value: { searchParallel: 1, cacheMaxBytes: 1 } }),
-      enTranslate,
-    )
+    const en = await mountConfigPage(fakeConfigForms({ value: { searchParallel: 1, cacheMaxBytes: 1 } }), enTranslate)
     expect(screen.getByLabelText('Search timeout')).toBeTruthy()
     // 分区名在导航与当前分区标题各出现一次
     expect(screen.getAllByText('Search').length).toBeGreaterThan(0)
@@ -656,7 +676,7 @@ describe('英文渲染：配置页', { timeout: SLOW_PAGE }, () => {
     expect(screen.getByText(/enter the proxy here explicitly/)).toBeTruthy()
     // 中文同字：量词不随数值变形
     cleanup()
-    const zh = await mountConfigPage(fakeRemoteSettings({ value: { searchParallel: 1 } }))
+    const zh = await mountConfigPage(fakeConfigForms({ value: { searchParallel: 1 } }))
     expect(unit(zh.view.container, 'searchParallel')).toBe('个源')
   })
 })
@@ -719,18 +739,20 @@ function makeSyncedConfig(initial: Record<string, unknown>) {
 }
 
 describe('接入层读听书缺省', { timeout: SLOW_PAGE }, () => {
-  /** 只走接线这一发：`apply` 注入 `remote.settings` ⇒ describe 一次 ⇒ 播放层回退链换值。 */
-  async function applyWithSettings(settings: FakeRemoteSettings): Promise<ReturnType<typeof fakeHost>> {
+  /** 只走接线这一发：`apply` 注入 `configForms` ⇒ describe 一次 ⇒ 播放层回退链换值。 */
+  async function applyWithSettings(settings: FakeConfigForms): Promise<ReturnType<typeof fakeHost>> {
     resetTtsPlayerForTests()
-    const h = fakeHost({ remoteSettings: settings })
+    const h = fakeHost({ forms: settings })
     apply(fakeCtx(h) as never)
-    await waitFor(() => expect(settings.describeCalls, '接入层没读过设置面').toBeGreaterThan(0))
+    await waitFor(() =>
+      expect(settings.entries.filter((id) => id === 'dsh-novel').length, '接入层没读过设置面').toBeGreaterThan(0),
+    )
     return h
   }
 
   it('设置面交回的听书缺省推进播放层：引擎 / 语速 / 音量与出声分支跟着换', async () => {
     await applyWithSettings(
-      fakeRemoteSettings({
+      fakeConfigForms({
         value: { ttsDefaultEngine: BROWSER_TTS_ENGINE_ID, ttsDefaultRate: 1.4, ttsDefaultVolume: 0.3 },
       }),
     )
@@ -743,7 +765,7 @@ describe('接入层读听书缺省', { timeout: SLOW_PAGE }, () => {
   })
 
   it('读失败：播放层保持 wire 缺省，其余座位照常注册', async () => {
-    const h = await applyWithSettings(fakeRemoteSettings({ describeFailure: '设置面读不出' }))
+    const h = await applyWithSettings(fakeConfigForms({ describeFailure: '设置面读不出' }))
     expect(ttsPlayer.get()).toMatchObject({
       engineId: TTS_DEFAULTS.engineId,
       rate: TTS_DEFAULTS.rate,
@@ -754,8 +776,8 @@ describe('接入层读听书缺省', { timeout: SLOW_PAGE }, () => {
 
   it('同步配置 ref：逐格胜设置面快照，热更实时推进播放层且卸载后退订', async () => {
     resetTtsPlayerForTests()
-    const settings = fakeRemoteSettings({ value: { ttsDefaultRate: 0.7 } })
-    const h = fakeHost({ remoteSettings: settings })
+    const settings = fakeConfigForms({ value: { ttsDefaultRate: 0.7 } })
+    const h = fakeHost({ forms: settings })
     const ctx = fakeCtx(h)
     const dispose = fiberCleanupOf(ctx)
     const synced = makeSyncedConfig({
@@ -766,7 +788,9 @@ describe('接入层读听书缺省', { timeout: SLOW_PAGE }, () => {
     })
     try {
       apply(ctx as never, synced.config)
-      await waitFor(() => expect(settings.describeCalls, '设置面快照照旧读一发').toBeGreaterThan(0))
+      await waitFor(() =>
+        expect(settings.entries.filter((id) => id === 'dsh-novel').length, '设置面快照照旧读一发').toBeGreaterThan(0),
+      )
       // 生效值逐格由链子裁决：live ref 在场的格胜过设置面快照的 0.7
       expect(ttsPlayer.get()).toMatchObject({
         engineId: BROWSER_TTS_ENGINE_ID,
@@ -796,16 +820,16 @@ describe('接入层读听书缺省', { timeout: SLOW_PAGE }, () => {
     expect(ttsPlayer.get().rate, '卸载后外部再改同步配置不应再写播放层').toBe(afterDispose)
   })
 
-  it('同步配置初值为空：回退 remote.settings.describe() 补首屏快照，后续同步热更仍生效', async () => {
+  it('同步配置初值为空：回退共享表单的首屏快照，后续同步热更仍生效', async () => {
     resetTtsPlayerForTests()
-    const settings = fakeRemoteSettings({ value: { ttsDefaultRate: 1.3, ttsDefaultVolume: 0.5 } })
-    const h = fakeHost({ remoteSettings: settings })
+    const settings = fakeConfigForms({ value: { ttsDefaultRate: 1.3, ttsDefaultVolume: 0.5 } })
+    const h = fakeHost({ forms: settings })
     const ctx = fakeCtx(h)
     const dispose = fiberCleanupOf(ctx)
     const synced = makeSyncedConfig({})
     try {
       apply(ctx as never, synced.config)
-      await waitFor(() => expect(settings.describeCalls).toBe(1))
+      await waitFor(() => expect(settings.entries.filter((id) => id === 'dsh-novel').length).toBe(1))
       await waitFor(() => expect(ttsPlayer.get()).toMatchObject({ rate: 1.3, volume: 0.5 }))
 
       synced.update({ ttsDefaultRate: 2.1 })
@@ -817,7 +841,7 @@ describe('接入层读听书缺省', { timeout: SLOW_PAGE }, () => {
 
   it('配置页保存后的有效值也推进播放层：下一次起播不必等面板重载', async () => {
     resetTtsPlayerForTests()
-    const { view } = await mountConfigPage(fakeRemoteSettings({ value: { ttsDefaultRate: 1.6 } }))
+    const { view } = await mountConfigPage(fakeConfigForms({ value: { ttsDefaultRate: 1.6 } }))
     expect(ttsPlayer.get().rate, '页面读到的有效值先落一次').toBe(1.6)
     gotoSection(view.container, 'config.group.tts')
     fireEvent.change(screen.getByLabelText('默认语速'), { target: { value: '2' } })
@@ -828,8 +852,8 @@ describe('接入层读听书缺省', { timeout: SLOW_PAGE }, () => {
 
   it('半到场同步配置 + 配置页保存另一格 + live ref 热更：配置页保存的格不被盖回旧值', async () => {
     resetTtsPlayerForTests()
-    const settings = fakeRemoteSettings({ value: { ttsDefaultEngine: TTS_DEFAULTS.engineId, ttsDefaultRate: 1.2 } })
-    const h = fakeHost({ remoteSettings: settings })
+    const settings = fakeConfigForms({ value: { ttsDefaultEngine: TTS_DEFAULTS.engineId, ttsDefaultRate: 1.2 } })
+    const h = fakeHost({ forms: settings })
     const ctx = fakeCtx(h)
     const dispose = fiberCleanupOf(ctx)
     // 只有 ttsDefaultEngine 到场为同步配置（半到场），rate 归设置面快照管
@@ -858,92 +882,17 @@ describe('接入层读听书缺省', { timeout: SLOW_PAGE }, () => {
     }
   })
 
-  it('首屏 describe 迟到与卸载后返回：不回滚已保存的新值，卸载后不再写入', async () => {
+  it('不打开设置也订阅听书缺省，宿主拆除后不再接受快照', () => {
     resetTtsPlayerForTests()
-    const inner = fakeRemoteSettings({ value: { ttsDefaultRate: 1.1 } })
-    let releaseFirstDescribe = (): void => {
-      throw new Error('首屏 describe 闸未就绪')
-    }
-    let callIndex = 0
-    const gatedSettings: FakeRemoteSettings = {
-      get describeCalls() {
-        return inner.describeCalls
-      },
-      get mutateCalls() {
-        return inner.mutateCalls
-      },
-      describe: async () => {
-        callIndex += 1
-        const currentCall = callIndex
-        const res = await inner.describe()
-        // 第 1 发来自 pushSettingsSnapshot（首屏快照），挂起让配置页先读并保存
-        if (currentCall === 1) {
-          await new Promise<void>((resolve) => {
-            releaseFirstDescribe = resolve
-          })
-        }
-        return res
-      },
-      mutate: (ns, ops, revision) => inner.mutate(ns, ops, revision),
-    }
-
-    const h = fakeHost({ remoteSettings: gatedSettings })
-    const ctx = fakeCtx(h)
+    const forms = fakeConfigForms()
+    const ctx = fakeCtx(fakeHost({ forms }))
     const dispose = fiberCleanupOf(ctx)
-    try {
-      apply(ctx as never)
-      const view = renderSettingsPanel(h)
-      await waitFor(() => expect(screen.queryByText('加载中…')).toBeNull())
-
-      gotoSection(view.container, 'config.group.tts')
-      fireEvent.change(screen.getByLabelText('默认语速'), { target: { value: '2.2' } })
-      fireEvent.click(screen.getByRole('button', { name: '保存' }))
-      await waitFor(() => expect(ttsPlayer.get().rate).toBe(2.2), { timeout: 5_000 })
-
-      // 迟到的首屏旧快照（1.1）现在才返回：已被新快照取代，不得把 2.2 盖回 1.1
-      releaseFirstDescribe()
-      await Promise.resolve()
-      await Promise.resolve()
-      expect(ttsPlayer.get().rate).toBe(2.2)
-    } finally {
-      dispose()
-    }
-
-    // 第二段：卸载时首屏 describe 尚未回来，卸载后回来也不写值
-    resetTtsPlayerForTests()
-    let releaseAfterUnmount = (): void => {
-      throw new Error('卸载 describe 闸未就绪')
-    }
-    let describeSettled = false
-    const slowInner = fakeRemoteSettings({ value: { ttsDefaultRate: 1.7 } })
-    const slowSettings: FakeRemoteSettings = {
-      get describeCalls() {
-        return slowInner.describeCalls
-      },
-      get mutateCalls() {
-        return slowInner.mutateCalls
-      },
-      describe: async () => {
-        await new Promise<void>((resolve) => {
-          releaseAfterUnmount = resolve
-        })
-        try {
-          return await slowInner.describe()
-        } finally {
-          describeSettled = true
-        }
-      },
-      mutate: (ns, ops, revision) => slowInner.mutate(ns, ops, revision),
-    }
-    const h2 = fakeHost({ remoteSettings: slowSettings })
-    const ctx2 = fakeCtx(h2)
-    const dispose2 = fiberCleanupOf(ctx2)
-    apply(ctx2 as never)
-    dispose2()
-    releaseAfterUnmount()
-    await waitFor(() => expect(describeSettled).toBe(true))
-    await Promise.resolve()
-    expect(ttsPlayer.get().rate).toBe(TTS_DEFAULTS.rate)
+    apply(ctx as never)
+    forms.update({ ttsDefaultRate: 1.7 })
+    expect(ttsPlayer.get().rate).toBe(1.7)
+    dispose()
+    forms.update({ ttsDefaultRate: 2.2 })
+    expect(ttsPlayer.get().rate).not.toBe(2.2)
   })
 })
 
@@ -1086,7 +1035,7 @@ describe('配置页的导航 / 搜索 / 仅看已改', { timeout: SLOW_PAGE }, (
   })
 
   it('按权限键搜索时，只保留命中项所属的分组', async () => {
-    const { view } = await mountConfigPage(fakeRemoteSettings())
+    const { view } = await mountConfigPage(fakeConfigForms())
     fireEvent.change(filterBox(view.container), { target: { value: 'agentShelfRemove' } })
     const shelf = screen.getByRole('group', { name: '书架与进度' })
     expect(within(shelf).getByLabelText('移出书架')).toBeTruthy()
@@ -1155,8 +1104,8 @@ describe('配置页的导航 / 搜索 / 仅看已改', { timeout: SLOW_PAGE }, (
 
 describe('配置页的快捷键与离开提示', { timeout: SLOW_PAGE }, () => {
   it('快捷键服务迟到后接管设置，跟随改键、冲突与解绑，卸载时释放命令', async () => {
-    const settings = fakeRemoteSettings()
-    const host = fakeHost({ remoteSettings: settings })
+    const settings = fakeConfigForms()
+    const host = fakeHost({ forms: settings })
     const ctx = fakeCtx(host) as {
       get(name: string): unknown
       inject(names: string[], fn: (child: unknown) => void): void
@@ -1296,7 +1245,7 @@ describe('配置页的快捷键与离开提示', { timeout: SLOW_PAGE }, () => {
   })
 
   it('只读部署的 ⌘/Ctrl+S 同样先拦默认，且一笔都不写', async () => {
-    const { settings } = await mountConfigPage(fakeRemoteSettings({ writable: false }))
+    const { settings } = await mountConfigPage(fakeConfigForms({ writable: false }))
     expect(fireEvent.keyDown(document, { key: 's', ctrlKey: true })).toBe(false)
     expect(settings.mutateCalls).toHaveLength(0)
   })
@@ -1310,6 +1259,14 @@ describe('配置页的快捷键与离开提示', { timeout: SLOW_PAGE }, () => {
     expect(entries[0]?.kind).toBe('error')
     expect(entries[0]?.label).toContain('1 项未保存的修改')
     expect(entries[0]?.label).toContain('丢弃')
+  })
+
+  it('保存尚未返回时离开，宿主拒绝后仍能看到通知', async () => {
+    const { view } = await mountConfigPage(fakeConfigForms({ mutateFailure: true }))
+    fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    view.unmount()
+    await waitFor(() => expect(transientEntries()[0]?.label).toContain('未保存'))
   })
 
   it('没有脏字段离开：不留痕', async () => {
