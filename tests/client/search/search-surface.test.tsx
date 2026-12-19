@@ -138,15 +138,18 @@ describe('cancelSearchRound：停止动作唯一客户端入口', () => {
   it('成功发 ROUTES.searchJobCancel 并刷镜像；失败只回错误文案且不刷镜像', async () => {
     const refresh = vi.fn()
     const okSend = vi.fn(async () => ({ cancelled: true })) as unknown as typeof apiSend
-    await expect(cancelSearchRound({ apiSend: okSend, refresh })).resolves.toEqual({ ok: true })
-    expect(okSend).toHaveBeenCalledWith(ROUTES.searchJobCancel, {})
+    await expect(cancelSearchRound({ apiSend: okSend, refresh }, 'source-round')).resolves.toEqual({
+      ok: true,
+      cancelled: true,
+    })
+    expect(okSend).toHaveBeenCalledWith(ROUTES.searchJobCancel, { jobId: 'source-round' })
     expect(refresh).toHaveBeenCalledTimes(1)
 
     const refreshOnFail = vi.fn()
     const failSend = vi.fn(async () => {
       throw new Error('boom')
     }) as unknown as typeof apiSend
-    const res = await cancelSearchRound({ apiSend: failSend, refresh: refreshOnFail })
+    const res = await cancelSearchRound({ apiSend: failSend, refresh: refreshOnFail }, 'source-round')
     expect(res.ok).toBe(false)
     if (!res.ok) expect(res.message).toContain('boom')
     expect(refreshOnFail).not.toHaveBeenCalled()

@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { mergeBooks } from '@dsh-novel/shared/merge-by-book.js'
 import { summarizeRound } from '@dsh-novel/shared/round-summary.js'
 import { bodies, ROUTES } from '@dsh-novel/shared/wire.js'
 import type { JobEnvelope, SearchGroup, SearchJobSnapshot, SearchPlan, SourcePublic } from '@dsh-novel/shared/wire.js'
 import { must, pick } from '../support/fixture.js'
+import { deferred } from '../support/async.js'
 import { makeTempDir, trackService } from '../temp-dir.js'
 import { requestUrl, startServer, valueOf, waitImport } from '../server/api/helpers.js'
 
@@ -55,6 +56,7 @@ let close: () => Promise<void>
 const sourceIds: Record<string, string> = {}
 /** 每站被真正发出的搜索请求数：用来证明「拒绝 / 收窄」发生在出站之前。 */
 const searchesByHost = new Map<string, number>()
+let holdB: Promise<void> | undefined
 
 const api = (path: string, init?: RequestInit): Promise<Response> => fetch(`${base}/novel-api/${path}`, init)
 
@@ -99,6 +101,7 @@ beforeAll(async () => {
           return new Response(SEARCH_A, { headers: { 'content-type': 'text/html; charset=utf-8' } })
         }
         if (url.host === 'b.example') {
+          if (holdB !== undefined) await holdB
           return new Response(SEARCH_B, { headers: { 'content-type': 'text/html; charset=utf-8' } })
         }
         if (url.host === 'fail.example') {
@@ -216,6 +219,30 @@ describe('聚合搜索主链路：多源后台任务 → 相关性分档 → 按
     expect(searchesByHost.get('a.example')).toBe(beforeA + 1)
     expect(searchesByHost.get('b.example')).toBe(beforeB)
     expect(searchesByHost.get('fail.example')).toBe(beforeFail)
+  })
+
+  it('同一关键词的新轮仍在运行，错误或过期的停止请求不生效，同轮停止保留已返回的组', async () => {
+    const old = await runSearch('斗罗')
+    const gate = deferred<undefined>()
+    holdB = gate.promise
+    try {
+      const post = (path: string, body: unknown) =>
+        api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      const stop = (id: string) => post(ROUTES.searchJobCancel.path, bodies.searchJobCancel(id))
+      const status = async () =>
+        must((await valueOf<JobEnvelope<SearchJobSnapshot>>(await api(ROUTES.searchJobStatus.path))).job, '搜索快照')
+      const { jobId } = await valueOf<{ jobId: string }>(await post(ROUTES.searchJob.path, bodies.searchJob('斗罗')))
+      await vi.waitFor(async () => expect(await status()).toMatchObject({ id: jobId, done: 2, phase: 'running' }))
+      expect((await post(ROUTES.searchJobCancel.path, {})).status).toBe(400)
+      expect(await valueOf(await stop(old.id))).toEqual({ cancelled: false })
+      const before = await status()
+      expect(before).toMatchObject({ id: jobId, phase: 'running', cancelled: false })
+      expect(await valueOf(await stop(jobId))).toEqual({ cancelled: true })
+      expect(await status()).toMatchObject({ id: jobId, done: 2, cancelled: true, added: before.added })
+    } finally {
+      holdB = undefined
+      gate.resolve(undefined)
+    }
   })
 
   it('⑥ 点名的源全不在参与集：total=0 且零请求，不落回「空即全部」', async () => {

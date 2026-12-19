@@ -205,7 +205,7 @@ const readableMode = (value: string | undefined): TtsMode | undefined => {
   return value
 }
 
-/** 读口面与旧实现逐键一致：19 个键，构造器/读口成对往返由 wire-builders 测试钉住。 */
+/** 构造器与读口成对往返由 wire-builders 测试钉住。 */
 export const readBodies = {
   import: (body: Record<string, unknown> | null): { files: ImportFileBody[] } => ({
     files: parse(importBody, body, 'body 需为非空 files 数组')[BODY.files],
@@ -243,6 +243,9 @@ export const readBodies = {
       ...(sourceIds === undefined ? {} : { sourceIds }),
     }
   },
+  searchJobCancel: (body: Record<string, unknown> | null): { jobId: string } => ({
+    jobId: readRequiredText(body, BODY.jobId),
+  }),
   exploreList: (body: Record<string, unknown> | null): { sourceId: string; kind: string } => ({
     sourceId: readRequiredText(body, PARAMS.sourceId),
     kind: readRequiredText(body, PARAMS.kind),

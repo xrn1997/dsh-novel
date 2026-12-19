@@ -64,6 +64,28 @@ const groupIds = (hook: { result: { current: ReturnType<typeof useSearchJob> } }
   hook.result.current.round?.groups.map((g) => g.sourceId)
 
 describe('搜索观察 module：轮次身份与游标不可分开（换轮 = 丢旧累积 + 恢复新基线）', () => {
+  it('换轮帧尚未送到：停止只针对看到的旧轮，刷新后才能停止新轮', async () => {
+    const jobs = makeJobs()
+    startRound(jobs, '同词', ['A-only'])
+    const { streams, apiEventStream } = captureStreams()
+    const apiSend = vi.fn(async (_route: unknown, body: { jobId: string }) => ({
+      cancelled: jobs.cancelRound(body.jobId),
+    }))
+    const deps = serverDeps(jobs, { apiEventStream, apiSend })
+    const hook = renderHook(() => useSearchJob(deps))
+    await waitFor(() => expect(groupIds(hook)).toEqual(['A-only']))
+    startRound(jobs, '同词', ['B-first', 'B-second'])
+    await act(async () => hook.result.current.cancel())
+    expect(apiSend.mock.calls[0]?.[1]).toEqual({ jobId: 'A' })
+    expect(jobs.snapshot()).toMatchObject({ id: 'B', phase: 'running', cancelled: false })
+    await waitFor(() => expect(groupIds(hook)).toEqual(['B-first', 'B-second']))
+    expect(pick(streams, 0).signal.aborted).toBe(true)
+    expect(streams.filter((s) => !s.signal.aborted)).toHaveLength(1)
+    await act(async () => hook.result.current.cancel())
+    expect(apiSend.mock.calls[1]?.[1]).toEqual({ jobId: 'B' })
+    expect(jobs.snapshot()).toMatchObject({ id: 'B', cancelled: true, done: 2 })
+  })
+
   it('另一观察者换轮（SSE 帧）：旧连接收到新轮切片 → 不混轮不缺组，从 since=0 恢复乙轮完整基线', async () => {
     const jobs = makeJobs()
     startRound(jobs, '甲词', ['A-result'])

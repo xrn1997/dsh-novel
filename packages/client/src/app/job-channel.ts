@@ -40,6 +40,8 @@ export interface JobChannelSpec<Job, Round> {
 export interface JobChannel<Round> {
   /** 盯住这一轮（可换轮）：先撤旧通道（timer 与流一起），再按有没有订阅开流或立刻读一拍。 */
   start: (round: Round) => void
+  /** 写回执发现身份过期时，复用与换轮帧相同的恢复过程。已撤销或正在恢复的通道忽略重复通知。 */
+  regain: (round: Round) => void
   /** 收手：撤通道并代际作废在途那一发；此后调用方的回调不再被触达。 */
   stop: () => void
 }
@@ -111,6 +113,7 @@ export function createJobChannel<Job, Round>(
 
   /** 身份不符：先撤通道（旧连接属旧轮），再问调用方的恢复策略；代际已变则以那一次为准。 */
   async function recover(round: Round): Promise<void> {
+    current = null
     drop()
     const g = gen
     const regain = spec.regain
@@ -168,5 +171,11 @@ export function createJobChannel<Job, Round>(
     current = null
   }
 
-  return { start, stop }
+  return {
+    start,
+    stop,
+    regain(round) {
+      if (current !== null && current.round === round && spec.regain !== undefined) void recover(round)
+    },
+  }
 }

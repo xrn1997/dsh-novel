@@ -101,7 +101,7 @@ export const ROUTES = {
   searchJob: route('POST', SEG.search, SEG.job),
   searchJobStatus: route('GET', SEG.search, SEG.jobStatus),
   searchJobStream: route('GET', SEG.search, SEG.jobStream),
-  /** 停止本轮聚合搜索：只停「还要去搜的源」，已搜出的命中一律保留（读面照旧可读） */
+  /** 只停止用户看到的 jobId，已搜出的命中保留；换轮或已结束返回 cancelled=false。 */
   searchJobCancel: route('POST', SEG.search, SEG.jobCancel),
   /** 按源列出的分类入口清单（本地派生，零网络请求，只出标题） */
   exploreKinds: route('GET', SEG.explore, SEG.kinds),

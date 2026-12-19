@@ -24,6 +24,7 @@ const TTS_ENGINE_TEXT_BODY = Object.fromEntries(TTS_ENGINE_TEXT_FIELDS.map((fiel
 export const BODY = {
   ...TTS_ENGINE_TEXT_BODY,
   files: 'files',
+  jobId: 'jobId',
   text: 'text',
   ids: 'ids',
   keys: 'keys',

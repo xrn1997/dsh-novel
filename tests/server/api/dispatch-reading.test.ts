@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
-import { queries, ROUTES } from '@dsh-novel/shared/wire.js'
+import { bodies, queries, ROUTES } from '@dsh-novel/shared/wire.js'
 import type {
   ApiEnvelope,
   BookDetail,
@@ -496,11 +496,14 @@ describe('search/job 面（后台搜索任务的提交与快照读取）', () =>
     return must(job, '搜索任务快照')
   }
   /** 轮询到本轮收尾（在途 vs 终态的判据就是 phase，UI 也用这一个） */
-  const apiSendOf = async (path: string): Promise<{ status: number; body: ApiEnvelope<{ cancelled: boolean }> }> => {
+  const apiSendOf = async (
+    path: string,
+    body: unknown,
+  ): Promise<{ status: number; body: ApiEnvelope<{ cancelled: boolean }> }> => {
     const r = await fetch(`${base}/novel-api/${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: '{}',
+      body: JSON.stringify(body),
     })
     return { status: r.status, body: await envelopeOf<{ cancelled: boolean }>(r) }
   }
@@ -569,12 +572,15 @@ describe('search/job 面（后台搜索任务的提交与快照读取）', () =>
   it('POST search/job-cancel → {cancelled}；取消不改读面形状（快照仍可整轮翻）', async () => {
     const { json } = await post({ keyword: '斗罗' })
     await settle() // 假 fetch 秒回：本轮通常早已终态
-    const r = await apiSendOf(ROUTES.searchJobCancel.path)
+    expect((await apiSendOf(ROUTES.searchJobCancel.path, {})).status).toBe(400)
+    expect((await apiSendOf(ROUTES.searchJobCancel.path, { jobId: ' ' })).status).toBe(400)
+    const body = bodies.searchJobCancel(must(json.value, 'jobId').jobId)
+    const r = await apiSendOf(ROUTES.searchJobCancel.path, body)
     expect(r.status).toBe(200)
     const cancelled = must(r.body.value, 'cancelled')
     expect(typeof cancelled.cancelled).toBe('boolean') // true=真停在半路；false=空钮（本轮已收尾）
     expect(cancelled.cancelled).toBe(false) // settle() 已等到终态 → 只能是空钮
-    const twice = await apiSendOf(ROUTES.searchJobCancel.path)
+    const twice = await apiSendOf(ROUTES.searchJobCancel.path, body)
     expect(must(twice.body.value, 'cancelled').cancelled).toBe(false) // 再点还是空钮，不会二次结算
     const after = await get(0)
     expect(after.id).toBe(must(json.value, 'jobId').jobId) // 取消不许抹掉本轮结果

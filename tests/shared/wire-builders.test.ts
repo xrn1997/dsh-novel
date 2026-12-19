@@ -467,9 +467,9 @@ describe('漂移守卫', () => {
 })
 
 describe('写路由 body：构造器与读口同源（wire 单点承诺的另一半）', () => {
-  it('body 构造器计数钉死：25 个构造器对 19 条 shape（书架四形态共一条判别读口），加路由必须加一对', () => {
-    expect(Object.keys(bodies)).toHaveLength(25)
-    expect(Object.keys(readBodies)).toHaveLength(19)
+  it('body 构造器与读口计数钉死（书架四形态共一条判别读口），加路由必须加一对', () => {
+    expect(Object.keys(bodies)).toHaveLength(26)
+    expect(Object.keys(readBodies)).toHaveLength(20)
   })
 
   it('每条 shape 都能 round-trip：构造器产的东西，读口原样收回来', () => {
@@ -491,6 +491,9 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
     expect(readBodies.batchAiSearch(bodies.batchAiSearch(ids, false))).toEqual({ ids, aiSearch: false })
     expect(readBodies.searchJob(bodies.searchJob('三体'))).toEqual({ keyword: '三体' })
     expect(readBodies.searchJob(bodies.searchJob('三体', ids))).toEqual({ keyword: '三体', sourceIds: ids })
+    expect(readBodies.searchJobCancel(bodies.searchJobCancel('A'))).toEqual({ jobId: 'A' })
+    for (const bad of [null, {}, { jobId: '   ' }, { jobId: 42 }])
+      expect(() => readBodies.searchJobCancel(bad)).toThrow(/jobId/)
     expect(readBodies.exploreList(bodies.exploreList('s1', '玄幻'))).toEqual({ sourceId: 's1', kind: '玄幻' })
     expect(readBodies.auth(bodies.runLogin())).toEqual({ mode: 'run-login' })
     expect(readBodies.auth(bodies.loginAction('打开'))).toEqual({ mode: 'login-action', name: '打开' })

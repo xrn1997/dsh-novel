@@ -1294,7 +1294,9 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
   it('停止搜索：跑着才有钮、点它只发 job-cancel、已搜出的命中留着且不报红条', async () => {
     const frames: Array<(data: string) => void> = []
     const deps = coreDeps({
-      apiSend: vi.fn(async () => ({ jobId: 'j1' })),
+      apiSend: vi.fn(async (target: { path: string }) =>
+        target.path === ROUTES.searchJobCancel.path ? { cancelled: true } : { jobId: 'j1' },
+      ),
       apiGet: vi.fn(async (path: string) => (path === ROUTES.shelf.path ? [] : { job: null })),
       apiEventStream: vi.fn(async (_p: string, onFrame: (d: string) => void) => {
         frames.push(onFrame)
@@ -1318,7 +1320,7 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     )
     await waitFor(() => expect(within(openPerSourceAxis()).getByText('斗罗先回来的书')).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: '停止搜索' }))
-    expect(deps.apiSend).toHaveBeenLastCalledWith(ROUTES.searchJobCancel, {})
+    expect(deps.apiSend).toHaveBeenLastCalledWith(ROUTES.searchJobCancel, { jobId: 'j1' })
     pick(
       frames,
       0,

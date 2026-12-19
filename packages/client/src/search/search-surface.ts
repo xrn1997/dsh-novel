@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { queries, ROUTES } from '@dsh-novel/shared/wire.js'
-import type { JobEnvelope, SearchJobSnapshot } from '@dsh-novel/shared/wire.js'
+import { bodies, queries, ROUTES } from '@dsh-novel/shared/wire.js'
+import type { CancelReceipt, JobEnvelope, SearchJobSnapshot } from '@dsh-novel/shared/wire.js'
 import { apiGet, apiSend, describeError } from '../app/api.js'
 import { createJobChannel } from '../app/job-channel.js'
 import { createStore, useStore } from '../app/store.js'
@@ -110,12 +110,13 @@ export interface CancelSearchDeps {
 
 export async function cancelSearchRound(
   deps: CancelSearchDeps,
+  jobId: string,
   t: Translate = zhTranslate,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+): Promise<{ ok: true; cancelled: boolean } | { ok: false; message: string }> {
   try {
-    await deps.apiSend(ROUTES.searchJobCancel, {})
+    const { cancelled } = await deps.apiSend<CancelReceipt>(ROUTES.searchJobCancel, bodies.searchJobCancel(jobId))
     ;(deps.refresh ?? refreshSearchSurface)()
-    return { ok: true }
+    return { ok: true, cancelled }
   } catch (e) {
     return { ok: false, message: t('search.job.cancelFailed', { detail: describeError(e, t) }) }
   }

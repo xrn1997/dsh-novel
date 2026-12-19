@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
-import { SEARCH_JOB_RETENTION_MS } from '@dsh-novel/shared/wire.js'
+import { bodies, ROUTES, SEARCH_JOB_RETENTION_MS } from '@dsh-novel/shared/wire.js'
 import type {
   ApiEnvelope,
   CancelReceipt,
@@ -176,8 +176,15 @@ describe('任务契约：提交 → 终态；取消 / 过期后读口如实作�
       const running = must(await snapshots(), '在途快照')
       expect(running).toMatchObject({ id: jobId, phase: 'running', cancelled: false })
 
-      const cancelled = await valueOf<CancelReceipt>(await api('search/job-cancel', { method: 'POST' }))
-      expect(cancelled).toEqual({ cancelled: true })
+      const cancel = async () =>
+        valueOf<CancelReceipt>(
+          await api(ROUTES.searchJobCancel.path, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(bodies.searchJobCancel(jobId)),
+          }),
+        )
+      expect(await cancel()).toEqual({ cancelled: true })
 
       const settled = must(await snapshots(), '取消后的快照')
       expect(settled).toMatchObject({ id: jobId, phase: 'failed', cancelled: true })
@@ -185,9 +192,7 @@ describe('任务契约：提交 → 终态；取消 / 过期后读口如实作�
       expect(settled.finishedAt).toBeTypeOf('number')
 
       // 再点一次是空操作，不是第二次结算
-      expect(await valueOf<CancelReceipt>(await api('search/job-cancel', { method: 'POST' }))).toEqual({
-        cancelled: false,
-      })
+      expect(await cancel()).toEqual({ cancelled: false })
     } finally {
       // 放行在途抓取，取消后的终态不许被「回来的一发」复活
       const held = must(gate, '取消用例的门控')

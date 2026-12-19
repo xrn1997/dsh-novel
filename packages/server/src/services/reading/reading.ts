@@ -554,8 +554,8 @@ export class ReadingService {
 
   /** 停止本轮搜索：只停「还要去搜的源」，已搜出的命中留在读面；在途的最多 `searchParallel` 条不撤回，回来照旧计入。
    *  返回 false = 本轮早已收尾（不是错误）。 */
-  cancelSearchJob(): CancelReceipt {
-    return { cancelled: this.searchJobs.cancel('用户停止了搜索') }
+  cancelSearchJob(jobId: string): CancelReceipt {
+    return { cancelled: this.searchJobs.cancelRound(jobId, '用户停止了搜索') }
   }
 
   /** 搜索任务读面：`since` = 客户端已收到的组数（完成序游标）；null = 无任务或已过保留期 */

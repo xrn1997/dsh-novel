@@ -270,9 +270,11 @@ export function useSearchJob(
 
   const cancel = (): void => {
     const a = acc.current
-    if (a === null) return // 视图只在「还在跑」时给这个钮，这里只挡「压根没提交过」
-    void cancelSearchRound(deps, t).then((res) => {
-      if (!res.ok && acc.current === a && aliveNow()) setError(res.message)
+    if (a === null || !round?.running || round.id !== a.id) return
+    void cancelSearchRound(deps, round.id, t).then((res) => {
+      if (acc.current !== a || !aliveNow()) return
+      if (!res.ok) setError(res.message)
+      else if (!res.cancelled) channel.regain(a)
     })
   }
 

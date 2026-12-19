@@ -227,9 +227,10 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     const { keyword, sourceIds } = readBodies.searchJob(body)
     writeOk(res, service.startSearchJob(keyword, sourceIds === undefined ? undefined : { sourceIds }))
   },
-  searchJobCancel: ({ res, service }) => {
+  searchJobCancel: async ({ req, res, service }) => {
     // 停止 ≠ 放弃：本轮立即进终态（不再开新的源），已搜出的分组仍留在读面可翻
-    writeOk(res, service.cancelSearchJob())
+    const { jobId } = readBodies.searchJobCancel(await readJsonBody(req))
+    writeOk(res, service.cancelSearchJob(jobId))
   },
   searchJobStream: ({ url, res, service }) => {
     // SSE 加速器：首帧 = 带 `since` 的基线快照，此后每次状态变化补一帧，终态关流；断线重连带已收到的游标重起。

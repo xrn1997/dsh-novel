@@ -34,6 +34,7 @@ export const bodies = {
     [PARAMS.keyword]: keyword,
     ...(sourceIds === undefined ? {} : { [PARAMS.sourceIds]: sourceIds }),
   }),
+  searchJobCancel: (jobId: string): Record<string, unknown> => ({ [BODY.jobId]: jobId }),
   exploreList: (sourceId: string, kind: string): Record<string, unknown> => ({
     [PARAMS.sourceId]: sourceId,
     [PARAMS.kind]: kind,

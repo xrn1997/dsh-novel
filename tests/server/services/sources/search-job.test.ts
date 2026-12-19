@@ -102,6 +102,23 @@ describe('SearchJobs 读面快照', () => {
     expect(jobs.snapshot(0)).toBeNull()
   })
 
+  it('换轮后旧页面和旧宿主句柄都不能停止新轮，同轮停止只结算一次且保留分组', async () => {
+    const h = jobHostDouble()
+    const jobs = new SearchJobs({ host: h.host })
+    const first = jobs.start('同词', 1, manualRun().run)
+    const old = h.last()
+    const second = manualRun()
+    const current = jobs.start('同词', 2, second.run)
+    second.emit(group('命中', 1))
+    old.cancel('旧宿主迟到')
+    expect(jobs.snapshot()).toMatchObject({ id: current.jobId, phase: 'running' })
+    expect(jobs.cancelRound(first.jobId)).toBe(false)
+    expect(jobs.snapshot()?.cancelled).toBe(false)
+    expect(jobs.cancelRound(current.jobId)).toBe(true)
+    expect(jobs.cancelRound(current.jobId)).toBe(false)
+    expect(jobs.snapshot()).toMatchObject({ id: current.jobId, cancelled: true, added: [{ sourceId: '命中' }] })
+  })
+
   it('停止（cancel）：标 cancelled、已 emit 的分组照旧可读、宿主仍结算 killed', async () => {
     const h = jobHostDouble()
     const jobs = new SearchJobs({ host: h.host })

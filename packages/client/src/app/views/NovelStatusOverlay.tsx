@@ -6,9 +6,14 @@ import { requestJobOpen, useJobPolling, useJobSurface } from '../jobs.js'
 import { useCopy } from '../../copy/index.js'
 import { navigate, routeStore, useStore } from '../store.js'
 import { usePanelMounted } from '../panel-presence.js'
-import { cancelSearchRound, useSearchPolling, useSearchSurface } from '../../search/search-surface.js'
+import {
+  cancelSearchRound,
+  createSearchRoundReader,
+  searchSurface,
+  useSearchPolling,
+  useSearchSurface,
+} from '../../search/search-surface.js'
 import type { SearchPollDeps } from '../../search/search-surface.js'
-import { createSearchRoundReader } from '../../search/search-surface.js'
 import { SearchLane } from '../../search/views/SearchLane.js'
 import { NovelStyles } from '../../styles.js'
 import { GlobalStatusBar } from '../../sources/views/SettingsStatusBar.js'
@@ -71,9 +76,11 @@ export function NovelStatusOverlay({
     focusPanel()
   }
   const onStopSearch = (): void => {
+    if (searchRound === null) return
     // 停止不是失败（终态仍留结果）：失败只报「没停成」这一句，不把本轮结果也一并清掉
-    void cancelSearchRound(deps, t).then((res) => {
-      if (!res.ok) deps.pushError(res.message)
+    void cancelSearchRound(deps, searchRound.id, t).then((res) => {
+      const current = searchSurface.get().round
+      if (!res.ok && current?.id === searchRound.id && current.phase === 'running') deps.pushError(res.message)
     })
   }
   // 已经站在搜索页就不摆：那一页自己就是现场，两块读数和两颗「停止」会互相打架。

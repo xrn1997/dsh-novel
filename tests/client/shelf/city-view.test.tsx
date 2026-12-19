@@ -710,9 +710,10 @@ function depsWithGroups(groups: SearchGroup[], job: Partial<SearchJobSnapshot> =
     job: { ...snap, added: snap.added.slice(sinceOf(path)) },
   })
   return makeCoreDeps({
-    apiSend: vi.fn(async (target: { path: string }) =>
-      target.path === ROUTES.searchJob.path ? { jobId: snap.id } : {},
-    ),
+    apiSend: vi.fn(async (target: { path: string }) => {
+      if (target.path === ROUTES.searchJobCancel.path) return { cancelled: true }
+      return target.path === ROUTES.searchJob.path ? { jobId: snap.id } : {}
+    }),
     apiGet: vi.fn(async (path: string) => payload(path)),
     apiEventStream: vi.fn(async (path: string, onFrame: (data: string) => void) => {
       onFrame(JSON.stringify(payload(path)))
@@ -1017,7 +1018,7 @@ describe('CityBookSheet（书籍详情浮层：本源两动作 + 跨源那一次
     fireEvent.click(screen.getByRole('button', { name: /在其他源找这本/ }))
     await waitFor(() => expect(screen.getByText(/已问到 3 \/ 142 家/)).toBeTruthy(), { timeout: 2500 })
     fireEvent.click(screen.getByRole('button', { name: '停止' }))
-    expect(deps.apiSend).toHaveBeenLastCalledWith(ROUTES.searchJobCancel, {})
+    expect(deps.apiSend).toHaveBeenLastCalledWith(ROUTES.searchJobCancel, { jobId: 'sj1' })
     expect(screen.queryByText(/失败/)).toBeNull()
     expect(document.querySelector('.novel-err')).toBeNull()
   })

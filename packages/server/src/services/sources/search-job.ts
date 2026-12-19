@@ -38,14 +38,20 @@ function capHits(group: SearchGroup): SearchGroup {
 }
 
 export class SearchJobs extends RecentJob<Held> {
+  /** 页面与宿主的停止动作都属于指定轮次。验证和结算同步完成，旧动作不得影响替换后的新轮。 */
+  cancelRound(jobId: string, reason?: string): boolean {
+    return this.current?.id === jobId && this.cancel(reason)
+  }
+
   /** 提交一轮搜索。**只留最近一轮**：新提交即替换上一轮（在跑的协作式收手），读面立刻指向新一轮，避免两真相同时在场。 */
   start(keyword: string, total: number, run: SearchJobRun): JobStarted {
     const prev = this.current
     if (prev !== null && prev.phase === 'running') {
       this.settleEnd(prev, 'killed', '已被新一轮搜索替换', '任务已被新一轮搜索替换')
     }
+    const id = this.newId()
     const held: Held = {
-      id: this.newId(),
+      id,
       keyword,
       total,
       startedAt: this.now(),
@@ -58,7 +64,7 @@ export class SearchJobs extends RecentJob<Held> {
         label: `聚合搜索「${keyword}」（${total} 家书源）`,
         // 宿主请求收手即整轮进终态：搜索是读，没有半途写脏的顾虑（理由同 `cancel`）
         onCancel: (reason): void => {
-          this.cancel(reason)
+          this.cancelRound(id, reason)
         },
       }),
     }

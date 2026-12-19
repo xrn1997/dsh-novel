@@ -14,6 +14,7 @@ import { resetPanelPresenceForTests, setPanelMounted } from '../../../packages/c
 import { apply } from '../../../packages/client/src/index.js'
 import { fakeCtx, fakeHost } from '../fake-host.js'
 import { makeDeps } from '../fake-deps.js'
+import { deferred } from '../../support/async.js'
 import { NOVEL_CSS } from '../../../packages/client/src/styles.js'
 import { DEFAULT_CAPABILITIES } from '@dsh-novel/server/services/sources/capabilities.js'
 import { ROUTES } from '@dsh-novel/shared/wire.js'
@@ -163,12 +164,29 @@ describe('常驻层的搜索泳道：任何界面都能看见「还在搜」并�
   it('泳道上的「停止」发 cancel、不把用户带走（停止 ≠ 离开）', async () => {
     navigate({ name: 'shelf' })
     const deps = depsWith(null)
+    deps.apiSend.mockResolvedValue({ cancelled: true })
     const focusPanel = vi.fn()
     render(<NovelStatusOverlay deps={deps} searchDeps={searchDepsOf(runningSearch())} focusPanel={focusPanel} />)
     fireEvent.click(await screen.findByRole('button', { name: '停止' }))
-    await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.searchJobCancel, {}))
+    await waitFor(() => expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.searchJobCancel, { jobId: 's1' }))
     expect(routeStore.get().route.name, '按停止不等于离开现场').toBe('shelf')
     expect(focusPanel).not.toHaveBeenCalled()
+  })
+
+  it('泳道换轮后，不把上一轮停止回执的错误报给新轮', async () => {
+    navigate({ name: 'shelf' })
+    const deps = depsWith(null)
+    const receipt = deferred<never>()
+    deps.apiSend.mockReturnValue(receipt.promise)
+    let current = runningSearch()
+    const searchDeps = { readRound: async () => current, pollMs: 20 }
+    render(<NovelStatusOverlay deps={deps} searchDeps={searchDeps} focusPanel={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: '停止' }))
+    expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.searchJobCancel, { jobId: 's1' })
+    current = runningSearch({ id: 's2' })
+    await waitFor(() => expect(searchSurface.get().round?.id).toBe('s2'))
+    await act(async () => receipt.reject(new Error('旧轮回执丢失')))
+    expect(deps.pushError).not.toHaveBeenCalled()
   })
 
   it('已经站在搜索页 → 不摆搜索泳道（那一页自己就是现场，两块读数会互相打架）', async () => {
