@@ -66,7 +66,7 @@ pnpm test:e2e                                              # e2e（同会话 env
 - **改通道先改契约** `[人工]`：增改 HTTP 段先改共享契约（段名、值形状、body 构造器，I1），再改两端；body 读口只被 Node 半 import，不进浏览器 bundle（落点见 `ARCHITECTURE.md` 的 I1）。
 - **浏览器半激活** `[人工]`：读宿主可选服务只经 `ctx.get(名字)`；迟到服务走 `ctx.inject([...])`；`ctx.<service>` 对未 inject 的服务会抛并带走整个 client fiber。
 - **注册落点** `[门]`：槽位注册只在组合根一处（落点见 `ARCHITECTURE.md`「浏览器半」）；只挂官方已声明的槽位，不碰宿主私有 DOM。
-- **宿主类型边界** `[门]`：宿主契约类型只许 `import type` 借；`declare module` 只在 `ADR-0109` 给的理由下使用，不装宿主类型包。
+- **宿主类型边界** `[门]`：宿主契约类型只许在 `devDependencies` 精确钉版并以 `import type` 借（禁值 import，禁进 `dependencies` / `peerDependencies`）；`declare module` 只在 `ADR-0109` 给的理由下使用，没有类型包的面继续本地窄镜像。
 - **前缀与名单** `[门]`：对外注册名带插件专属前缀；工具名字集合由门钉住（I7）。
 - **书目字段集** `[人工]`：加 / 改书架元数据字段时同批更新字段集、取值投影与工具面投影，并让工具面显式选择或排除；别在各处写逐字段 `typeof` 筛键的抄本（I2）。
 - **宁炸不猜** `[人工]`：认不出的规则语法在解析期抛 `UnsupportedRuleError`，带段级定位；空结果冒充失败是最高罪。判「不适用」必须写理由（I3）。
@@ -141,5 +141,7 @@ pnpm test:e2e                                              # e2e（同会话 env
 - **`tests/replay/report.md` 是跑门产物**：`pnpm test:compat` 每次覆盖写，已 gitignore；分母是 fixture，不是站点可用率。
 - **测试环境的 Node 下限比插件高**：`jsdom@31` 的 engines 不含 23.x / 25.x；仓里跑 `pnpm test` 要走 24 线 ≥24.15、22 线 ≥22.22.2 或 26+。不要为一条 devDependency 抬高插件的 `engines`。
 - **Windows 沙箱下 node 子进程 spawn 一律 EPERM**：vitest 起 esbuild 服务会撞上，换不受限环境。
+- **只读 home 的沙箱**：打包预检向 npm 缓存目录写临时文件时若 `$HOME` 不可写会报 `EROFS`，把 `npm_config_cache` 指到可写目录即可。
+- **同版本重装**：pnpm 会静默跳过同版本 tarball，真机换包先 `remove` 再 `add`。
 - **冒烟启动宿主时日志里带 token 的 URL 是活凭据**：别留在日志或会话输出里，测完删文件。
 - **`scripts/` 与 lint 配置入口都是 TS**：脚本靠 Node 原生类型剥离直接跑（不能写不可擦除语法）；`eslint.config.ts` 由 `jiti` 加载。
