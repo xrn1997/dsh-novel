@@ -10,15 +10,9 @@ import type { ValueSource } from '../sources/value-source.js'
  *  也引它，别在配置表里再写一遍字面量（两份会被改岔）。 */
 export const DEFAULT_CACHE_MAX_BYTES = 200 * 1024 * 1024
 
-/**
- * 文件名安全键：`encodeURIComponent(bookKey)`；结果 >100 字符时改为
- * 前 60 字符 + '~' + sha1(bookKey) 前 10 位（确定性，规避文件名长度上限）。
- */
+/** 全地址参与标识，大小写不敏感的卷也能区分两本书。@ 不会出现在旧编码键中，旧文件随容量淘汰。 */
 export function safeKey(bookKey: string): string {
-  const enc = encodeURIComponent(bookKey)
-  if (enc.length <= 100) return enc
-  const hash = createHash('sha1').update(bookKey).digest('hex').slice(0, 10)
-  return `${enc.slice(0, 60)}~${hash}`
+  return `v2@${createHash('sha256').update(bookKey).digest('hex')}`
 }
 
 /**

@@ -166,6 +166,32 @@ async function makeRig(
 }
 
 describe('OnlineReading', () => {
+  it('同源地址只差大小写，章名相同，重开仍分别从磁盘读回对应的目录和正文', async () => {
+    const rig = await makeRig({
+      over: { ruleTocUrl: undefined },
+      htmlOf: (url) => {
+        for (const letter of ['A', 'a']) {
+          if (url === `${BASE}/book/${letter}`) return `<div class="b"><a href="/c/${letter}">同名章</a></div>`
+          if (url === `${BASE}/c/${letter}`) return `<div id="content">正文${letter}</div>`
+        }
+        return null
+      },
+    })
+    const check = async (online: OnlineReading, letter: string) => {
+      const key = `${BASE}/book/${letter}`
+      expect(await online.toc('i', key)).toMatchObject([{ name: '同名章', url: `${BASE}/c/${letter}` }])
+      expect(await online.chapterText('i', key, 0)).toBe(`正文${letter}`)
+    }
+    await check(rig.online, 'A')
+    await check(rig.online, 'a')
+    expect(rig.fetches).toHaveLength(4)
+    rig.setHtml(() => null)
+    const reopened = rig.reopen()
+    await check(reopened, 'a')
+    await check(reopened, 'A')
+    expect(rig.fetches).toHaveLength(4)
+  })
+
   it('follows the toc next link and caches the result', async () => {
     const rig = await makeRig()
     const toc = await rig.online.toc('i', BOOK)

@@ -15,6 +15,18 @@ afterEach(() => {
 })
 
 describe('PageCache', () => {
+  it('旧的大小写不安全文件不会被回读，仍参与容量淘汰', async () => {
+    const dir = await tmp()
+    const content = path.join(dir, 'cache', 'content')
+    await fs.mkdir(content, { recursive: true })
+    const legacy = path.join(content, 's-old-0-e.txt')
+    await fs.writeFile(legacy, '旧正文')
+    const cache = new PageCache(dir, 1)
+    expect(await cache.getContent('s', 'old', 0, 'e')).toBeNull()
+    expect(await fs.readFile(legacy, 'utf8')).toBe('旧正文')
+    await cache.prune()
+    expect(await fs.readdir(content)).not.toContain('s-old-0-e.txt')
+  })
   // epoch/slot 对 PageCache 是不透明串（有效性算式归 cache-epoch.ts）——测试传字面量即可
   it('toc set/get 往返；miss → null', async () => {
     const c = new PageCache(await tmp())
@@ -47,7 +59,7 @@ describe('PageCache', () => {
     await c.setContent('s', 'old', 0, 'e', 'x'.repeat(150))
     // mtime 用 utimes 显式拉开确定值（sleep 20ms 在慢 CI 上不足以保证顺序）
     // 布局钉死：cache/content/<sourceId>-<safeKey>-<chIndex>-<slot>.txt
-    const oldFile = path.join(dir, 'cache', 'content', 's-old-0-e.txt')
+    const oldFile = path.join(dir, 'cache', 'content', `s-${safeKey('old')}-0-e.txt`)
     const oldT = new Date(Date.now() - 10_000)
     await fs.utimes(oldFile, oldT, oldT)
     await c.setContent('s', 'new', 0, 'e', 'y'.repeat(150))
@@ -60,7 +72,7 @@ describe('PageCache', () => {
     let max = 400
     const c = new PageCache(dir, () => max)
     await c.setContent('s', 'old', 0, 'e', 'x'.repeat(150))
-    const oldFile = path.join(dir, 'cache', 'content', 's-old-0-e.txt')
+    const oldFile = path.join(dir, 'cache', 'content', `s-${safeKey('old')}-0-e.txt`)
     const oldT = new Date(Date.now() - 10_000)
     await fs.utimes(oldFile, oldT, oldT)
     await c.setContent('s', 'new', 0, 'e', 'y'.repeat(150))
@@ -144,10 +156,13 @@ describe('PageCache', () => {
 })
 
 describe('safeKey', () => {
-  it('短 URL 保留可读，文件系统安全', () => {
+  it('即使文件系统折叠大小写，短 URL 路径和查询参数中的大小写仍区分架位', () => {
+    for (const key of ['https://a.com/book/A', 'https://a.com/book?a=B', 'https://a.com/' + 'x'.repeat(200) + 'C']) {
+      expect(safeKey(key).toLowerCase()).not.toBe(safeKey(key.toLowerCase()).toLowerCase())
+    }
     expect(safeKey('https://a.com/book/1')).not.toMatch(/[\\/:*?"<>|]/)
   })
-  it('长 URL 走 sha1 混合且确定性', () => {
+  it('长 URL 键长有界且确定', () => {
     const long = 'https://a.com/' + 'x'.repeat(300)
     expect(safeKey(long)).toBe(safeKey(long))
     expect(safeKey(long).length).toBeLessThanOrEqual(72)
