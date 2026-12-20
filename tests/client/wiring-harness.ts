@@ -139,7 +139,7 @@ export const openBookFold = (): void => {
     if (main.getAttribute('aria-expanded') !== 'true') fireEvent.click(main)
   }
 }
-/** 按书那一档「行上」那一个书名：同一本书在行首与它的展开区各写一次，取行首那份才是在说「一行」 */
+/** 只按作品行头定位，展开后的逐源行可能另列书源提供的书名。 */
 export const bookRow = (title: string): HTMLElement => {
   const row = [...document.querySelectorAll('[data-novel-books] [data-novel-book]')].find(
     (r) => r.querySelector('.novel-book-main strong')?.textContent === title,

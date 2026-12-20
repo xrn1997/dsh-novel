@@ -11,9 +11,11 @@ import { coverFallbackChar, searchPct } from '../../packages/client/src/ui/bits.
 import { LOCAL_SOURCE_ID } from '@dsh-novel/shared/wire.js'
 import { must, pick } from '../support/fixture.js'
 
-describe('首页封面降级', () => {
+describe('封面首字', () => {
   it('取首字；空/全空白标题回退「书」', () => {
     expect(coverFallbackChar('斗破苍穹')).toBe('斗')
+    expect(coverFallbackChar('  𠮷祥如意')).toBe('𠮷')
+    expect(coverFallbackChar('📚夜航')).toBe('📚')
     expect(coverFallbackChar('')).toBe('书')
     expect(coverFallbackChar('  ')).toBe('书')
   })

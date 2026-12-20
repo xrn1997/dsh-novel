@@ -1,7 +1,7 @@
 import { useSearchShortcut } from '../../ui/shortcuts.js'
 import { Icon } from '../../ui/icons.js'
 import type { ReactNode } from 'react'
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { SEARCH_BOOKS_CAP } from '@dsh-novel/shared/wire.js'
 import { firstLineOf } from '@dsh-novel/shared/message.js'
 import { describeError } from '../../app/api.js'
@@ -14,13 +14,12 @@ import { ensurePanelShelf } from '../../shelf/panel-shelf.js'
 import { useSearchJob } from '../search-job.js'
 import { useSearchLanding } from '../search-landing.js'
 import type { SearchLanding } from '../search-landing.js'
-import { bookRowKey, deriveRound, shortAuthor } from '../search-view-model.js'
-import type { BookView, GroupView, RowRef, RoundView } from '../search-view-model.js'
+import { bookRowKey, deriveRound } from '../search-view-model.js'
+import type { GroupView, RoundView } from '../search-view-model.js'
 import { addShelfSeat } from '../../shelf/shelf-model.js'
-import type { ShelfAddOutcome } from '../../shelf/shelf-model.js'
-import { navigate, routeStore, useStore } from '../../app/store.js'
+import { navigate, prefsStore, routeStore, useStore, useStoreValue } from '../../app/store.js'
 import { EmptyState, ProgressBar, searchPct, StatusBadge } from '../../ui/bits.js'
-import type { MergedBook, SearchHit } from '@dsh-novel/shared/wire.js'
+import { BookRow, HitRow } from './SearchRows.js'
 
 /** 搜索：提交一轮**后台任务** + 按游标轮询增量渲染 + 默认按书一行、逐源那一档降级成页尾折叠。
  *  两条轴都要在：整库逐源铺开翻不完，而「源好坏各自可见」是这条链路的排查轴——降级不是删除。
@@ -32,6 +31,7 @@ import type { MergedBook, SearchHit } from '@dsh-novel/shared/wire.js'
 export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): ReactNode {
   const t = useCopy()
   const shortcut = useSearchShortcut()
+  const plain = useStoreValue(prefsStore, (p) => p.readingMode === 'moyu')
   const { route } = useStore(routeStore)
   const initialKeyword = route.name === 'search' ? (route.keyword ?? '') : ''
   const [perSource, setPerSource] = useState(false)
@@ -109,7 +109,7 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
       </>
     )
   return (
-    <div ref={shortcut.root} data-novel-view="search" className="novel-view">
+    <div ref={shortcut.root} data-novel-view="search" data-plain={plain} className="novel-view">
       <div className="novel-wrap">
         <div className="novel-search-bar">
           <button className="novel-link-btn muted novel-search-back" onClick={() => navigate({ name: 'shelf' })}>
@@ -169,7 +169,21 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
             <EmptyState title={t('search.empty.noHits.title')} hint={t('search.empty.noHits.hint')} />
           ))}
         {/* 按书在前：一本一行；整轮都被判 suspect 时这一档是空的。 */}
-        {view !== null && renderBooks(view.bookViews, view.merged.total, deps, landing, t)}
+        {view !== null && view.bookViews.length > 0 && (
+          <ul data-novel-books>
+            {view.bookViews.map((item) => (
+              <BookRow key={bookRowKey(item.book)} item={item} plain={plain} deps={deps} landing={landing} />
+            ))}
+          </ul>
+        )}
+        {view !== null && view.merged.total > view.bookViews.length && (
+          <div className="novel-note-sm">
+            {plural(t, view.merged.total, 'search.books.capped.one', 'search.books.capped.other', {
+              n: view.merged.total,
+              cap: SEARCH_BOOKS_CAP,
+            })}
+          </div>
+        )}
         {/* 逐源那一档不删、降级到页尾折叠：各家给了几条、哪一家未响应，仍是排查轴 */}
         {view !== null && view.parts.length !== 0 && (
           <details
@@ -178,6 +192,7 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
             onToggle={(event) => setPerSource(event.currentTarget.open)}
           >
             <summary>
+              <Icon name="sources" />
               {perSource
                 ? plural(
                     t,
@@ -191,90 +206,13 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
                 : plural(t, view.parts.length, 'search.perSource.summary.one', 'search.perSource.summary.other', {
                     n: view.parts.length,
                   })}
+              <Icon name="down" className="novel-book-chev" />
             </summary>
             {(perSource || view.summary.hits + view.parts.length <= 40) &&
               renderGroups(view.groupViews, deps, landing, t)}
           </details>
         )}
       </div>
-    </div>
-  )
-}
-
-/** 命中行：行内双动作——主按钮 = 加架并直接阅读；「＋ 加书架」只加架。结构：容器 .novel-row +
- *  主钮 .novel-row-main + 兄弟动作钮（**不嵌套**）。入架态由 `landing` 给（账在行之上，行会随折叠
- *  卸载）。url 为 null 渲染不可点行（空串产不出来）。 */
-function HitRow({
-  sourceId,
-  sourceName,
-  hit,
-  deps,
-  landing,
-}: {
-  sourceId: string
-  /** 展开后的逐源行就近显示来源名；按源轴每组已有组头，不重复显示。 */
-  sourceName?: string
-  hit: SearchHit
-  deps: RowActionDeps
-  landing: SearchLanding
-}): ReactNode {
-  const t = useCopy()
-  const sub = `${hit.author ?? ''}${hit.lastChapterName === null || hit.lastChapterName === '' ? '' : ` · ${hit.lastChapterName}`}`
-  const sourceLabelId = useId()
-  const sourceLabel =
-    sourceName === undefined || sourceName === '' ? null : (
-      <span className="novel-hit-source" id={sourceLabelId} title={sourceName}>
-        {sourceName}
-      </span>
-    )
-  if (hit.url === null) {
-    // 无 url：这条既进不了阅读器也加不了架——如实呈现为一行文字，不给假的可点态
-    return (
-      <div className="novel-row novel-row-dead">
-        {sourceLabel}
-        <span className="novel-hit-title">{hit.title}</span>
-        <span className="novel-hit-sub">{sub}</span>
-      </div>
-    )
-  }
-  const url = hit.url
-  /** 单行加架：落架记账归 `landing`，失败上报留在行上；两种结局都交回调用方。失败不静默。 */
-  const add = async (): Promise<ShelfAddOutcome> => {
-    const outcome = await landing.add({ sourceId, hit })
-    if (!outcome.ok) deps.pushError(t('search.shelf.addFailed', { detail: describeError(outcome.error, t) }))
-    return outcome
-  }
-  /** 点行直接阅读：先加架（进度保存依赖书架条目）再进阅读器。导航是两种结局的收尾——
-   *  `add` 不抛，它的记账/上报回调可能抛；不接住，导航就被一条回调挡在门外。 */
-  const read = (): void => {
-    const goRead = (): void => {
-      navigate({ name: 'reader', sourceId, bookKey: url, title: hit.title })
-    }
-    void add().then(goRead, goRead)
-  }
-  return (
-    <div className="novel-row">
-      {sourceLabel}
-      <button
-        className="novel-row-main"
-        onClick={read}
-        aria-label={t('search.hit.read', { title: hit.title })}
-        aria-describedby={sourceLabel === null ? undefined : sourceLabelId}
-      >
-        <span className="novel-hit-title">{hit.title}</span>
-        <span className="novel-hit-sub">{sub}</span>
-      </button>
-      {/* 兄弟入口没有后续动作：回执回调抛错时就地咽掉（add 的失败已上报过）。 */}
-      <button
-        className="novel-btn sm"
-        aria-describedby={sourceLabel === null ? undefined : sourceLabelId}
-        disabled={landing.isLanded(hit)}
-        onClick={() => {
-          void add().catch(() => undefined)
-        }}
-      >
-        {landing.isLanded(hit) ? t('search.shelf.added') : t('search.shelf.add')}
-      </button>
     </div>
   )
 }
@@ -306,7 +244,7 @@ function renderGroups(groupViews: GroupView[], deps: RowActionDeps, landing: Sea
             </header>
             <div className="novel-list">
               {gv.keptRows.map((r, i) => (
-                <HitRow key={gv.keptKeys[i]} sourceId={r.sourceId} hit={r.hit} deps={deps} landing={landing} />
+                <HitRow key={gv.keptKeys[i]} row={r} deps={deps} landing={landing} />
               ))}
             </div>
             {suspect.length === 0 ? null : (
@@ -318,7 +256,7 @@ function renderGroups(groupViews: GroupView[], deps: RowActionDeps, landing: Sea
                 </summary>
                 <div className="novel-list novel-fail-list">
                   {gv.suspectRows.map((r, i) => (
-                    <HitRow key={gv.suspectKeys[i]} sourceId={r.sourceId} hit={r.hit} deps={deps} landing={landing} />
+                    <HitRow key={gv.suspectKeys[i]} row={r} deps={deps} landing={landing} />
                   ))}
                 </div>
               </details>
@@ -350,152 +288,6 @@ function renderGroups(groupViews: GroupView[], deps: RowActionDeps, landing: Sea
           </div>
         </details>
       )}
-    </div>
-  )
-}
-
-/** 按书默认视图：一本一行；逐源那一档不删、降级到页尾折叠（见 `renderGroups`）。现场是页面
- *  顶层 memo 的那一份（`RoundView.bookViews`），渲染路径不重算。空视图**不接管说话权**：整轮
- *  都被判 suspect 时这里一物不摆；两条轴的数天生不等（这档数**本**，按源档数**条**）。
- *  超限那行报出全量本数（`total`）——只列前 SEARCH_BOOKS_CAP 会把「还有更多」读成「到此为止」。 */
-function renderBooks(
-  bookViews: BookView[],
-  total: number,
-  deps: RowActionDeps,
-  landing: SearchLanding,
-  t: Translate,
-): ReactNode {
-  if (bookViews.length === 0) return null
-  return (
-    <div className="novel-groups" data-novel-books>
-      {bookViews.map((bv) => (
-        <BookRow
-          key={bookRowKey(bv.book)}
-          book={bv.book}
-          rows={bv.rows}
-          keys={bv.keys}
-          seats={bv.seats}
-          deps={deps}
-          landing={landing}
-        />
-      ))}
-      {total > bookViews.length ? (
-        <div className="novel-note-sm">
-          {plural(t, total, 'search.books.capped.one', 'search.books.capped.other', {
-            n: total,
-            cap: SEARCH_BOOKS_CAP,
-          })}
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-/** 按书视图的一行：行头主钮（书名 + 「N 家源」 + 「展开 N 条」）+ 兄弟「都加架」，展开区是第二块。
- *  不用 `<details>`：它收起时不渲染非 summary 子元素，动作钮只能占行宽，展开区还得先渲染再藏。
- *  改为主钮 + `aria-expanded`；行形状沿用命中行口径（容器 + 主钮 + 兄弟动作钮，钮里不套钮）。
- *  刻意不给「读这本」：本仓没有能判源好坏的读数，书行替用户选一家就是把猜测写进界面。
- *  无障碍名走内容拼接（不写 aria-label），改可见字时名字跟着变，不立第二个主人。 */
-function BookRow({
-  book,
-  rows,
-  keys,
-  seats,
-  deps,
-  landing,
-}: {
-  book: MergedBook
-  rows: RowRef[]
-  keys: string[]
-  seats: Set<string>
-  deps: RowActionDeps
-  landing: SearchLanding
-}): ReactNode {
-  const t = useCopy()
-  const [open, setOpen] = useState(false)
-  // 这一本的架位全集与「全落过了」的读数：钮的三态由后者决定（架位由轮级派生给）。
-  const allLanded = seats.size > 0 && [...seats].every((id) => landing.landed.has(id))
-  const adding = landing.adding.has(bookRowKey(book))
-  /** 只发**有地址**且**这一轮还没落过架**的行：无 url 的不给动作，已落过的不重复写。选行、排队与
-   *  在途读数住 `search-landing`，三笔回执账住 `search-view-model.addAllReceipt`；这里只接线与选通道。 */
-  const addAll = (): void => {
-    void (async () => {
-      const receipt = await landing.addAll(bookRowKey(book), rows)
-      // 零加成不许走成功通道：没发生的写入不报喜，没加成的交代由下面两条错误回执各说各的。
-      if (receipt.newly.length > 0) {
-        deps.pushOk(
-          plural(t, receipt.newly.length, 'search.book.added.one', 'search.book.added.other', {
-            n: receipt.newly.length,
-            title: book.title,
-          }),
-        )
-      }
-      if (receipt.stillMissing > 0) {
-        deps.pushError(
-          plural(t, receipt.stillMissing, 'search.book.addFailed.one', 'search.book.addFailed.other', {
-            n: receipt.stillMissing,
-            total: seats.size,
-          }),
-        )
-      }
-      if (receipt.noAddress > 0) {
-        deps.pushError(
-          plural(t, receipt.noAddress, 'search.book.noAddress.one', 'search.book.noAddress.other', {
-            n: receipt.noAddress,
-          }),
-        )
-      }
-    })()
-  }
-  return (
-    <div className="novel-book-row" data-novel-book>
-      <button
-        className="novel-row-main novel-book-main"
-        aria-expanded={open}
-        onClick={() => {
-          setOpen((v) => !v)
-        }}
-      >
-        <strong title={book.title}>{book.title}</strong>
-        {/* 「N 家源」读 sourceCount（去重后的源），不是行数。 */}
-        <span className="novel-muted novel-book-author" title={book.author ?? undefined}>
-          {shortAuthor(book.author ?? t('search.book.unknownAuthor'), t)}
-        </span>
-        <span className="novel-muted novel-book-sources">
-          {plural(t, book.sourceCount, 'search.book.sources.one', 'search.book.sources.other', { n: book.sourceCount })}
-        </span>
-        {/* 尾巴承诺的是**行**（条），不是家：这里摊开的就是一行一条，一家给两条同键写法就是两条；
-            家数那笔账由行头读数报一次（行与家是两条读数，单位律的住址见 `ARCHITECTURE.md`「作品视图」）。 */}
-        <span className="novel-book-tail">
-          <span className="novel-book-tail-label">
-            {open
-              ? plural(t, rows.length, 'search.book.collapse.one', 'search.book.collapse.other', { n: rows.length })
-              : plural(t, rows.length, 'search.book.expand.one', 'search.book.expand.other', { n: rows.length })}
-          </span>
-          <span className="novel-book-chev" aria-hidden="true">
-            <Icon name="down" size={14} />
-          </span>
-        </span>
-      </button>
-      {/* 动作钮三态：都加架 → 加架中…（在途禁点）→ 都在架（这一本的架位全落过，再点也无一发可发）。
-          终态不是装饰：加完了界面什么都不变，用户就只能再点一次拿重复写当反馈。 */}
-      <button className="novel-btn sm" disabled={adding || allLanded} onClick={addAll}>
-        {adding ? t('search.book.adding') : allLanded ? t('search.book.allAdded') : t('search.book.addAll')}
-      </button>
-      {open ? (
-        <div className="novel-list">
-          {rows.map((r, i) => (
-            <HitRow
-              key={keys[i]}
-              sourceId={r.sourceId}
-              {...(r.sourceName === undefined ? {} : { sourceName: r.sourceName })}
-              hit={r.hit}
-              deps={deps}
-              landing={landing}
-            />
-          ))}
-        </div>
-      ) : null}
     </div>
   )
 }

@@ -65,8 +65,8 @@ export function EmptyState({ title, hint, actions }: { title: string; hint?: str
 
 /** 封面降级首字（无封面/加载失败 → 书名首字色块）；空标题回退「书」 */
 export function coverFallbackChar(title: string): string {
-  const t = title.trim()
-  return t === '' ? '书' : t.slice(0, 1)
+  const first = title.trimStart().codePointAt(0)
+  return first === undefined ? '书' : String.fromCodePoint(first)
 }
 
 // ── 后台任务呈现（运行卡双胞胎 + 迷你进度条同源）─────────────────────

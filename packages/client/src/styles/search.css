@@ -47,7 +47,7 @@
 }
 /* 搜索收尾后保留实际进度，退至分隔线的色阶。 */
 .novel-search-prog[data-running="false"] .novel-progress > i {
-  background: var(--novel-border-mid);
+  background: var(--novel-border-faint);
 }
 .novel-status-bar .novel-progress {
   height: 4px;
@@ -57,10 +57,15 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--novel-sp-2) var(--novel-sp-4);
-  padding-top: var(--novel-sp-2);
+  padding: var(--novel-sp-1) 0 var(--novel-sp-4);
   font-size: var(--novel-fs-md);
   line-height: 20px;
   color: var(--novel-text-2);
+}
+.novel-prog-text > span {
+  text-wrap: balance;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 .novel-prog-text b {
   color: var(--novel-text);
@@ -86,107 +91,227 @@
   font-size: var(--novel-fs-base);
   font-weight: 600;
 }
-/* 命中行：行 = 容器 + 主按钮（标题/副行）+ 兄弟动作钮（不嵌套按钮）。
-   展开后的逐源行在具体命中前多一列源名（来源是增量信息，只在按书展开后出现）。 */
-.novel-row {
+/* 一行一本。书名和作者各有一行，长作者只占来源数以外的空间。 */
+[data-novel-books] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--novel-sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.novel-book-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--novel-sp-3);
+  border: 1px solid var(--novel-border-faint);
+  border-radius: var(--novel-r-sm);
+}
+.novel-row-main {
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  border: 0;
+  background: transparent;
+  border-radius: var(--novel-r-sm);
+}
+button.novel-row-main {
+  cursor: pointer;
+}
+.novel-row-main:focus-visible {
+  outline-offset: -2px;
+}
+.novel-book-main {
   display: flex;
   align-items: center;
   gap: var(--novel-sp-4);
-  border-bottom: 1px solid var(--novel-border-faint);
-  padding: 0;
-  transition: background var(--novel-dur-fast) var(--novel-ease);
+  padding: var(--novel-sp-3) var(--novel-sp-4);
 }
-.novel-row:last-child {
-  border-bottom: none;
-}
-.novel-row:hover {
-  background: var(--novel-hover);
-}
-.novel-hit-source {
+.novel-book-main .novel-cover-fallback {
   flex: none;
-  width: 108px;
+  width: 32px;
+}
+.novel-book-main .novel-cover-char {
+  font-size: var(--novel-fs-lg);
+}
+.novel-book-info {
+  flex: 1;
   min-width: 0;
-  font-size: var(--novel-fs-sm);
-  color: var(--novel-text-3);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--novel-sp-0) var(--novel-sp-4);
+}
+.novel-book-info strong {
+  font-size: var(--novel-fs-base);
+  line-height: 21px;
+  font-weight: 600;
+}
+/* 书源可能把整段正文当成书名或章名。限制行高占用，完整原文仍留在文本和 title 里。 */
+.novel-book-info strong,
+.novel-hit-source,
+.novel-hit-title,
+.novel-hit-chapter {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
   overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.novel-book-meta,
+.novel-book-tail,
+.novel-hit-meta,
+.novel-hit-read {
+  display: flex;
+  align-items: center;
+  gap: var(--novel-sp-2);
+  font-size: var(--novel-fs-sm);
+  line-height: 18px;
+  color: var(--novel-text-2);
+}
+.novel-book-author,
+.novel-hit-sub {
+  overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
+}
+.novel-book-sources,
+.novel-book-tail {
+  flex: none;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.novel-row-main {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: baseline;
-  gap: var(--novel-sp-2) var(--novel-sp-4);
-  text-align: left;
-  cursor: pointer;
-  background: none;
-  border: none;
-  color: inherit;
-  font: inherit;
-  padding: var(--novel-sp-4) var(--novel-sp-3);
-  border-radius: var(--novel-r-sm);
+.novel-book-tail {
+  grid-area: 1 / 2 / 3;
+  gap: var(--novel-sp-1);
+  font-size: var(--novel-fs-md);
 }
-.novel-row-main:hover .novel-hit-title,
-.novel-row-main:focus-visible .novel-hit-title {
+.novel-book-chev {
+  flex: none;
+  transition: transform var(--novel-dur-fast) var(--novel-ease);
+}
+.novel-book-main[aria-expanded="true"] .novel-book-chev,
+[data-novel-per-source][open] > summary .novel-book-chev {
+  transform: rotate(180deg);
+}
+.novel-book-row:has(> .novel-book-main:is(:hover, :focus-visible)) {
+  background: var(--novel-hover);
+}
+.novel-book-main:is(:hover, :focus-visible) strong,
+.novel-book-main:is(:hover, :focus-visible, [aria-expanded="true"]) .novel-book-tail {
+  color: var(--novel-highlight);
+}
+.novel-book-row > .novel-btn {
+  min-width: 6.25em;
+  margin-inline-end: var(--novel-sp-4);
+}
+.novel-book-row > .novel-list {
+  grid-column: 1 / -1;
+  gap: 0;
+  border-top: 1px solid var(--novel-border-faint);
+  border-radius: 0 0 var(--novel-r-sm) var(--novel-r-sm);
+  background: var(--novel-field);
+}
+/* 摸鱼模式同书架、书城，改用细线分隔的文字列表。 */
+[data-novel-view="search"][data-plain="true"] {
+  [data-novel-books] {
+    gap: 0;
+  }
+  .novel-book-row {
+    border-width: 0 0 1px;
+    border-radius: 0;
+  }
+  .novel-book-main {
+    padding-inline-start: var(--novel-sp-2);
+  }
+}
+
+/* 作品展开与页尾按源共用命中行。来源、章节和阅读入口都属于同一个阅读按钮。 */
+.novel-row {
+  display: flex;
+  align-items: center;
+  gap: var(--novel-sp-3);
+  padding-inline-end: var(--novel-sp-4);
+  transition: background var(--novel-dur-fast) var(--novel-ease);
+}
+.novel-row + .novel-row {
+  border-top: 1px solid var(--novel-border-faint);
+}
+.novel-row:not(.novel-row-dead):hover {
+  background: var(--novel-hover);
+}
+.novel-row .novel-row-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--novel-sp-0) var(--novel-sp-4);
+  min-height: 44px;
+  padding: var(--novel-sp-3) var(--novel-sp-4);
+}
+.novel-hit-info {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--novel-sp-0);
+  grid-template-columns: minmax(0, 1fr);
+}
+.novel-hit-source,
+.novel-hit-meta:only-child .novel-hit-title {
+  font-size: var(--novel-fs-md);
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--novel-text);
+}
+.novel-hit-source + .novel-hit-meta {
+  flex-wrap: wrap;
+  row-gap: var(--novel-sp-0);
+  padding-inline-start: var(--novel-sp-4);
+}
+.novel-hit-sub:empty {
+  display: none;
+}
+.novel-hit-sub {
+  color: var(--novel-text-3);
+}
+.novel-hit-meta:only-child {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--novel-sp-0);
+}
+.novel-hit-chapter {
+  flex: 1.5;
+  -webkit-line-clamp: 1;
+  font-size: var(--novel-fs-sm);
+  line-height: 18px;
+  color: var(--novel-text-2);
+}
+.novel-hit-read {
+  flex: none;
+  gap: var(--novel-sp-1);
+  color: var(--novel-highlight);
+  white-space: nowrap;
+}
+button.novel-row-main:is(:hover, :focus-visible) :is(.novel-hit-source, .novel-hit-meta:only-child .novel-hit-title) {
   color: var(--novel-highlight);
 }
 .novel-row > .novel-btn,
-.novel-row-dead > .novel-btn {
+.novel-row-dead > .novel-muted {
   flex: none;
+  min-width: 6em;
+  text-align: center;
 }
-/* 无 url 的命中：既不能读也不能加架——竖排两行、不给可点态（hover 不改字色） */
-.novel-row-dead {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0;
-  padding: var(--novel-sp-4) var(--novel-sp-3);
-  cursor: default;
-}
-.novel-row-dead:hover {
-  background: none;
-}
-.novel-row-dead:hover .novel-hit-title {
-  color: inherit;
-}
-.novel-fail-list {
-  margin-top: var(--novel-sp-2);
-  line-height: 1.6;
-}
-.novel-group .novel-list {
-  gap: 0;
-}
-.novel-hit-title {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-  font-size: var(--novel-fs-base);
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.novel-row:hover .novel-hit-title {
-  color: var(--novel-highlight);
-}
-.novel-hit-sub {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: block;
-  font-size: var(--novel-fs-sm);
+:is(.novel-book-row, .novel-row) > .novel-btn:disabled {
+  opacity: 1;
+  border-color: transparent;
   color: var(--novel-text-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.novel-row .novel-btn:hover {
-  border-color: var(--novel-business-line);
-  color: var(--novel-highlight);
-  background: var(--novel-business-soft);
+  background: transparent;
 }
 .novel-fail {
   border-top: 1px solid var(--novel-border-faint);
-  padding: var(--novel-sp-4) 0 var(--novel-sp-1);
+  padding: var(--novel-sp-3) 0;
   font-size: var(--novel-fs-sm);
   color: var(--novel-text-3);
 }
@@ -199,126 +324,35 @@
 .novel-fail summary:hover {
   color: var(--novel-text);
 }
+.novel-fail-list {
+  margin-top: var(--novel-sp-2);
+  line-height: 1.6;
+}
+.novel-group .novel-list {
+  gap: 0;
+}
 /* 按源那一档（页尾折叠）保留正字：源好坏各自可见，不能灰上加灰。 */
 [data-novel-per-source].novel-fail {
   color: var(--novel-text);
+  border-top: 0;
 }
-/* 按书那一行：一行一本，行头主钮（只展开/收起）+ 兄弟「都加架」。 */
-[data-novel-books].novel-groups {
-  gap: 0;
-}
-.novel-book-row {
+/* 按源看与作品行使用同一套展开指示，疑似无关和未响应继续各自折叠。 */
+[data-novel-per-source] > summary {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--novel-sp-4);
-  border-bottom: 1px solid var(--novel-border-faint);
-  padding: var(--novel-sp-2) 0;
-  container-type: inline-size;
-}
-.novel-book-row:last-child {
-  border-bottom: none;
-}
-.novel-book-row > .novel-btn {
-  flex: 0 0 auto;
-}
-/* 主钮复用 .novel-row-main（焦点环与键盘可达归它），这里只换行内排版。 */
-.novel-row-main.novel-book-main {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: baseline;
-  gap: var(--novel-sp-1) var(--novel-sp-4);
-  flex: 1 1 0;
-  min-width: 0;
-  padding: var(--novel-sp-2) var(--novel-sp-3) var(--novel-sp-2) 0;
-}
-.novel-book-main strong,
-.novel-book-author {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.novel-book-main strong {
-  font-size: var(--novel-fs-base);
-  line-height: 22px;
-  font-weight: 500;
-}
-.novel-book-author,
-.novel-book-sources {
-  font-size: var(--novel-fs-md);
-}
-.novel-book-main:hover {
-  background: transparent;
-}
-.novel-book-main:hover strong {
-  color: var(--novel-highlight);
-}
-.novel-book-sources,
-.novel-book-tail {
-  flex: 0 0 auto;
-}
-.novel-book-tail {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
   gap: var(--novel-sp-2);
-  font-size: var(--novel-fs-md);
-  color: var(--novel-text-3);
-  white-space: nowrap;
-}
-.novel-book-main:hover .novel-book-tail-label {
-  color: var(--novel-highlight);
-}
-.novel-book-main:hover .novel-book-tail {
-  color: var(--novel-text-2);
-}
-.novel-book-chev {
-  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 15px;
-  height: 15px;
-  color: var(--novel-text-3);
-  transition: transform var(--novel-dur-fast) var(--novel-ease);
+  padding: var(--novel-sp-3) var(--novel-sp-4);
+  border-radius: var(--novel-r-sm);
 }
-.novel-book-chev svg {
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+[data-novel-per-source] > summary:hover {
+  background: var(--novel-hover);
 }
-.novel-book-main[aria-expanded="true"] .novel-book-chev {
-  transform: rotate(180deg);
+[data-novel-per-source] > summary .novel-book-chev {
+  margin-inline-start: auto;
 }
-/* 展开区：逐源行收在缩进的层二面板里，与行头区分。 */
-.novel-book-row > .novel-list {
-  flex: none;
-  width: calc(100% - 26px);
-  margin: var(--novel-sp-2) 0 var(--novel-sp-2) 26px;
-  padding: 0 var(--novel-sp-4);
-  gap: 0;
-  border-radius: var(--novel-r-md);
-  background: var(--novel-layer-2);
-  overflow: hidden;
-}
-.novel-book-row > .novel-list .novel-row {
-  border-bottom: 1px solid var(--novel-border-faint);
-}
-.novel-book-row > .novel-list .novel-row:last-child {
-  border-bottom: none;
-}
-@container (max-width: 400px) {
-  .novel-book-tail-label {
-    display: none;
-  }
-  .novel-book-main strong {
-    font-size: var(--novel-fs-lg);
-  }
+[data-novel-per-source] .novel-groups {
+  margin-top: var(--novel-sp-4);
+  overflow-wrap: anywhere;
 }
 /* ── 书架头的「本轮搜索」条（终态可回看）── */
 .novel-search-round {
@@ -422,6 +456,7 @@
 }
 [data-novel-view="search"] .novel-wrap {
   --novel-wrap-max: 1100px;
+  padding-block-end: var(--novel-sp-6);
 }
 /* 级别 chip（阅读偏好面板用；设置区 chips 继续走 .novel-btn sm，互不影响） */
 .novel-chip {
@@ -447,48 +482,66 @@
   border-color: var(--novel-business-line);
   background: var(--novel-business-soft);
 }
-/* 搜索页窄档：返回与检索框折行，逐源行的源名收窄，展开区不再缩进。 */
+/* 窄面板给书名和来源独占一列，展开条数移到作者下方。 */
+@container novel-panel (max-width: 820px) {
+  [data-novel-view="search"] .novel-wrap {
+    padding-inline: var(--novel-sp-5);
+  }
+}
+@container novel-panel (max-width: 620px) {
+  .novel-row .novel-row-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-inline: var(--novel-sp-3);
+    column-gap: var(--novel-sp-3);
+  }
+  .novel-hit-read {
+    grid-area: 1 / 2 / 3;
+  }
+  .novel-hit-chapter {
+    grid-column: 1;
+    -webkit-line-clamp: 3;
+  }
+  .novel-book-row .novel-hit-chapter {
+    padding-inline-start: var(--novel-sp-4);
+  }
+}
 @container novel-panel (max-width: 520px) {
   .novel-search-bar {
-    padding: var(--novel-sp-5) 0 var(--novel-sp-3);
     gap: var(--novel-sp-2) var(--novel-sp-3);
   }
   .novel-search-form {
-    flex: 1 1 100%;
+    flex-basis: 242px;
     gap: var(--novel-sp-3);
   }
-  .novel-search-form .novel-btn {
-    height: 34px;
-    min-height: 34px;
+  .novel-book-main {
+    gap: var(--novel-sp-3);
+    padding: var(--novel-sp-3);
   }
-  .novel-search-form .novel-searchbox {
-    height: 34px;
-  }
-  .novel-book-row > .novel-list {
-    width: 100%;
-    margin-left: 0;
-  }
-  /* 来源和书目占左列，按钮始终靠右，长标题不会把操作挤到下一行。 */
-  .novel-book-row > .novel-list .novel-row:not(.novel-row-dead) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--novel-sp-1) var(--novel-sp-3);
-    padding-block: var(--novel-sp-3);
-  }
-  .novel-book-row .novel-hit-source {
-    width: 100%;
-    color: var(--novel-text-2);
-  }
-  .novel-book-row .novel-row > .novel-btn {
-    grid-column: 2;
-    grid-row: 1 / 3;
-  }
-  .novel-row .novel-row-main {
-    display: grid;
+  .novel-book-info {
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--novel-sp-0);
   }
-  .novel-book-row .novel-row-main:not(.novel-book-main) {
-    padding: 0;
+  .novel-book-tail {
+    grid-area: auto;
+    font-size: var(--novel-fs-sm);
+    color: var(--novel-highlight);
+  }
+  .novel-row,
+  .novel-book-row {
+    column-gap: var(--novel-sp-1);
+  }
+  .novel-book-row > .novel-btn {
+    margin-inline-end: var(--novel-sp-3);
+  }
+  .novel-row {
+    padding-inline-end: var(--novel-sp-3);
+  }
+  .novel-hit-read svg {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  [data-novel-view="search"] :is(.novel-btn, .novel-search-back, .novel-searchbox, summary) {
+    min-height: 44px;
   }
 }
