@@ -1,9 +1,8 @@
 import type { ExploreBook, ExploreSnapshot, JobStarted, SearchGroup, SearchHit } from '@dsh-novel/shared/wire.js'
-import { expiredAfter, HostTie, snapshotProgress } from '../jobs/job-holder.js'
+import { expiredAfter, snapshotProgress } from '../jobs/job-holder.js'
+import type { JobOutcomeStatus } from '../jobs/job-holder.js'
 import { RecentJob } from '../jobs/recent-job.js'
 import type { RecentHeld } from '../jobs/recent-job.js'
-import type { JobOutcome } from '../jobs/job-holder.js'
-import { DEFAULT_JOB_OUTPUT_BYTES, JobTail } from '../jobs/job-tail.js'
 import { canonUrl } from '../http/request.js'
 
 /**
@@ -14,17 +13,17 @@ import { canonUrl } from '../http/request.js'
  * 一条命中就是一本书。累积必须住在这里：续页要跨页记忆（去重与「本页零新增 = 到底」），
  * 而浏览器半刻意什么都不握。
  *
- * 与 `search-job` 同口径：宿主登记（kind `novel-explore`）、终态单点 `end`、变了就 `notify`、协作式取消；
+ * 与 `search-job` 同口径：终态单点 `settleEnd`、变了就 `notify`、取消立即结算终态，**不登记宿主 `ctx.jobs`**；
  * 与 `SourceJobs`（导入/批量验证）**分槽**——写任务不该挡住读动作。读面形状见 `ExploreSnapshot`。
+ * 每批只抓一页：`emit` 只并入、不通知，并入与随后的结算合成一次可见变化（首帧与终态各一帧）。
  */
 
 /** 运行器契约：门面（`ReadingService`）把「单源跑一页」包进来——持有者不认识门面，也不认识站点。返回值一律
- *  `unknown`：那一页经 `emit` 收。**页码由持有者交给运行器**：「这一批打第几页」必须有唯一主人——按读面页号
- *  自行 +1 会把「已占到第几页」与「下一个该打第几页」焊成同一个数，而失败的那一批不该占号。 */
+ *  `unknown`：那一页经 `emit` 收（执行体从不抛错，抓取失败是以带 `error` 的组交回来的；抓取前抛错是整批失败）。
+ *  **页码由持有者交给运行器**：「这一批打第几页」必须有唯一主人——按读面页号自行 +1 会把「已占到第几页」
+ *  与「下一个该打第几页」焊成同一个数，而失败的那一批不该占号。取消归持有者（代际点穴），运行器不查停止位。 */
 export type ExploreJobRun = (
   emit: (group: SearchGroup) => void,
-  /** 协作式取消：运行器每取一步查一次；在途请求不撤回 */
-  shouldStop: () => boolean,
   /** 这一批要打的那一页（`Held.attempted`） */
   page: number,
 ) => Promise<unknown>
@@ -66,17 +65,13 @@ interface Held extends RecentHeld {
   page: number
   /** **这一批在打第几页**：`start` 交 1、`advance` 交 `page + 1`；成功并入的一刻由 `absorb` 转成 `page`。 */
   attempted: number
-  /** 有一批正握着这一轮在跑（`launch` 置位、终态单点清位）。**它不是 `phase` 的替身**：`cancel` 会立刻把
-   *  `phase` 落终态，而在途请求不撤回，此后 `phase` 已不再描述「还有没有一批在跑」。续页的守卫只看这个标记。 */
-  inflight: boolean
-  /** 批次代际（`launch` 每次 +1）：陈旧批次不得 emit、不得在自己的收尾里结算这一轮（否则「第 2 页还没回来就显示 done」）。 */
+  /** 批次代际（`launch` 每次 +1、终态再收一代）：既是陈旧批次的点穴，也是快照对外发布的 `batch`——
+   *  停止动作按它认领归属（重试沿用同一轮 id，批次号才分得开新旧批）。 */
   generation: number
   finishedAt?: number | undefined
   /** 这一轮的**一条**失败泳道：整轮级失败由 `end` 写，「这一页没问到」由 `absorb` 写、下一批成功的一页清掉。
    *  执行体从不抛错，抓取失败是以带 `error` 的组交回来的——少了后半条，「没问到」就会与「真的没货」折成同一帧。 */
   error?: string | undefined
-  /** 过程行的有界尾缓冲：**一轮一份**（续页复用同一轮 ⇒ 同一份），仅在登记给宿主时存在。 */
-  tail?: JobTail
 }
 
 /** 命中在本源内的去重键：有地址按地址的规范形（`,{option}` 与主机书写差异都不算新书），没地址退到「书名 + NUL +
@@ -102,12 +97,12 @@ function booksOf(hits: readonly SearchHit[]): ExploreBook[] {
 }
 
 export class ExploreJobs extends RecentJob<Held> {
-  /** 提交一轮分类浏览：**一个源、一个类、从第 1 页起**。**只留最近一轮**：新提交即替换上一轮（在跑的协作式
-   *  收手），读面立刻指向新一轮。换源与换类都走这一条：新一轮是**另一个对象**，旧批写的东西读面再也看不到。 */
+  /** 提交一轮分类浏览：**一个源、一个类、从第 1 页起**。**只留最近一轮**：新提交即替换上一轮（在跑那轮
+   *  立即结算、旧批代际点穴），读面立刻指向新一轮。换源与换类都走这一条：新一轮是**另一个对象**，旧批写的东西读面再也看不到。 */
   start(sourceId: string, kind: string, run: ExploreJobRun): JobStarted {
     const prev = this.current
     if (prev !== null && prev.phase === 'running') {
-      this.settleEnd(prev, 'killed', '已被新一次分类浏览替换', '任务已被新一次分类浏览替换')
+      this.settleEnd(prev, 'killed', '任务已被新一次分类浏览替换')
     }
     const held: Held = {
       id: this.newId(),
@@ -118,27 +113,36 @@ export class ExploreJobs extends RecentJob<Held> {
       accum: { hits: [], lastNew: 0 },
       page: 1,
       attempted: 1,
-      inflight: false,
       generation: 0,
       phase: 'running',
       cancelled: false,
-      tie: null,
     }
     this.current = held
     return this.launch(held, run)
   }
 
+  /** 停止当前这一轮：只受理读面正在展示的那一轮；带 `batch` 时还须是当前在跑的批次（重试沿用同一轮 id，
+   *  批次号才分得开新旧批——旧批的迟到停止不落到重试上）。与 `SearchJobs` 同口径**立即结算终态**而不等
+   *  运行器收手：读没有半途写脏的顾虑，读方要确定答复；停止不是失败。结算同时**收回在途那一批的所有权**：
+   *  运行器还会自己收手，但之后它只是一段没有轮次的在途请求，不挡下一次续页。 */
+  cancelRound(jobId: string, batch?: number, reason?: string): boolean {
+    const h = this.current
+    if (h === null || h.id !== jobId) return false
+    if (batch !== undefined && h.generation !== batch) return false
+    return this.cancel(reason)
+  }
+
   /** 续第 `page + 1` 页：**同一轮、同一 id**，已收到的累积原样留着，新一页并进去——换 id 会让浏览器半的
    *  「零累积、整帧替换」读模型清空重来。
-   *  三种「续不动」如实抛错：没有轮次；在途那一批还没收手；分类对不上。在途那一种尤其不能放行——两个批次
+   *  三种「续不动」如实抛错：没有轮次；上一批还没收手；分类对不上。在途那一种尤其不能放行——两个批次
    *  同时写同一份累积得不偿失，而旧批的收尾会把刚点亮的新批一并结算。
-   *  守卫看**在途标记**而不是 `phase`：`cancel` 会让 `phase` 先行落终态，拿它当判据就会误放行。
-   *  取消是**收回了在途那一批的所有权**，因此取消后还能再点一次续页；被收回的那批由代际点穴。 */
+   *  守卫看 `phase`：`cancel` 立即落终态并收回所有权（代际点穴在途批），所以取消/失败后还能再点一次续页。
+   *  运行中的轮次 `hasMore` 本就是 false，路由层到不了这里；这一句是持有者自己的最后一道门。 */
   advance(kind: string, run: ExploreJobRun): JobStarted {
     const h = this.current
     if (h === null) throw new Error('没有可续页的分类轮次')
     if (h.kind !== kind) throw new Error(`轮次分类不符：当前「${h.kind}」，请求「${kind}」`)
-    if (h.inflight) throw new Error(`分类轮次「${kind}」这一批还在抓，不能同时续页`)
+    if (h.phase === 'running') throw new Error(`分类轮次「${kind}」这一批还在抓，不能同时续页`)
     // 页号在这里**不落**，只记这一批要打第几页：占号是成功并入那一拍的事——上一批失败时这里算出的仍是同一页，续页既是往前也是重试。
     h.attempted = h.page + 1
     h.phase = 'running'
@@ -149,47 +153,21 @@ export class ExploreJobs extends RecentJob<Held> {
     return this.launch(h, run)
   }
 
-  /** 起跑一段（`start` 首批与 `advance` 每批共用）：宿主登记 + 变了就 `notify` + 同步起跑 + 终态单点收口。
-   *  一批起跑即领一代：交给运行器的 `emit` / `shouldStop` 与这批的收尾都认这一代；代际被盖过后旧批三件事同时
-   *  失效——不再吐组、不再接着跑、收尾不结算。少了任何一件，旧批都能伸手改一轮它已经不再拥有的轮次。 */
+  /** 起跑一段（`start` 首批与 `advance` 每批共用）：首帧就 `notify` + 同步起跑 + 终态单点收口。
+   *  一批起跑即领一代：交给运行器的 `emit` 与这批的收尾都认这一代；代际被盖过后旧批两件事同时
+   *  失效——不再并入组、收尾不结算。`emit` 只并入不通知：每批只抓一页，并入与结算合成一次可见变化，
+   *  观察者收到的是首帧（在跑）与终态帧（含本页书单与页号），不再收到一份重复书单。 */
   private launch(h: Held, run: ExploreJobRun): JobStarted {
     const gen = ++h.generation
-    h.inflight = true
-    const host = this.deps.host
-    if (host !== undefined) {
-      // 尾缓冲一轮一份（续页复用同一轮）：没宿主就不建。每批各自向宿主登记，拉源认的是**同一份**缓冲——按字节
-      // 偏移读、每个读者各持游标，早页的读者不会把后页刚 push 的行拉走；过程行本来就不按批次分页归属。
-      if (h.tail === undefined) h.tail = new JobTail(DEFAULT_JOB_OUTPUT_BYTES)
-      // 页码段的 label **不报源数**：一轮就是一个源，那个数恒为 1；跨源编排才有「本轮问了几家」这种读数。
-      h.tie = HostTie.open(host, {
-        kind: 'novel-explore',
-        label: `书城分类「${h.kind}」第 ${h.attempted} 页`,
-        tail: h.tail,
-        // 宿主请求收手即整轮进终态：与 search 面同口径（读，没有半途写脏的顾虑）
-        onCancel: (reason): void => {
-          this.cancel(reason)
-        },
-      })
-    }
-    this.signal.notify() // 开场 / 续页起跑：观察者据此把读面当成在跑
+    this.signal.notify() // 首帧（开场 / 续页起跑）：观察者据此把读面当成在跑
     const emit = (group: SearchGroup): void => {
       if (h.generation !== gen) return // 陈旧批次迟到的组：这一轮已不归它
       this.absorb(h, group)
-      // 每翻一页留一行过程行进尾缓冲：行文把「本轮条数」与「源状态」分成两轴——status 是源的验证态、不是这一页
-      // 的结果；整轮结果（snapshot）分工照 ADR-0018 不变。
-      h.tail?.push(
-        group.error !== undefined
-          ? `${group.sourceName}：第 ${h.attempted} 页失败（${group.error.code}）`
-          : `${group.sourceName}：第 ${h.attempted} 页 ${group.hits.length} 条（源 ${group.status}）`,
-      )
-      this.signal.notify()
     }
-    const shouldStop = (): boolean => h.generation !== gen || h.phase !== 'running'
-    // 同步起跑（照 search-job 的口径）：`run` 交出的 emit 必须在本函数返回前就在位，否则调用方紧接着 emit 的
-    // 第一组会丢（被否的写法：`Promise.resolve().then(() => run(...))`）。这是调用方的契约。
+    // 同步起跑（照 search-job 的口径）：`run` 必须在返回前接住这一批；这是调用方的契约。
     let running: Promise<unknown>
     try {
-      running = Promise.resolve(run(emit, shouldStop, h.attempted))
+      running = Promise.resolve(run(emit, h.attempted))
     } catch (e) {
       this.finish(h, gen, 'failed', e instanceof Error ? e.message : String(e))
       return { jobId: h.id }
@@ -206,9 +184,9 @@ export class ExploreJobs extends RecentJob<Held> {
   }
 
   /** 一批的收尾：**只有还握着这一轮的批次才能结算**。代际对不上即陈旧批次，它无权动这一轮。 */
-  private finish(h: Held, gen: number, status: JobOutcome['status'], error?: string): void {
+  private finish(h: Held, gen: number, status: JobOutcomeStatus, error?: string): void {
     if (h.generation !== gen) return
-    this.settleEnd(h, status, undefined, error)
+    this.settleEnd(h, status, error)
   }
 
   /** 一个源的结果落进本轮：第 1 页原样收下，此后每页**并进同一份累积**；`lastNew` 记本页真正新增的条数。
@@ -260,6 +238,7 @@ export class ExploreJobs extends RecentJob<Held> {
     if (expiredAfter(h, RETAIN_MS, this.now())) return null
     return {
       id: h.id,
+      batch: h.generation,
       sourceId: h.sourceId,
       sourceName: h.sourceName,
       kind: h.kind,
@@ -274,14 +253,10 @@ export class ExploreJobs extends RecentJob<Held> {
     }
   }
 
-  /** 取消当前这轮。返回是否真有个在跑的轮次。**只有宿主可达**（书城没有「停止浏览」钮，wire 未开发现面 cancel 端）。
-   *  与 `SearchJobs` 同口径**立即结算终态**而不等运行器收手：读没有半途写脏的顾虑，读方要确定答复；停止不是失败。
-   *  结算同时**收回在途那一批的所有权**：运行器还会自己收手，但之后它只是一段没有轮次的在途请求，不挡下一次续页。 */
-  /** explore 的终态额外收回在途批次：`inflight` 归本轮，清它之后谁都不能再拿「还在跑」拦续页。 */
-  protected override settleEnd(h: Held, status: JobOutcome['status'], detail?: string, error?: string): void {
-    super.settleEnd(h, status, detail, error, (held) => {
+  /** explore 的终态额外给批次收一代：旧批的迟到 `emit` / 收尾在代际上对不上，改不动这一轮。 */
+  protected override settleEnd(h: Held, status: JobOutcomeStatus, error?: string): void {
+    super.settleEnd(h, status, error, (held) => {
       held.generation += 1
-      held.inflight = false
     })
   }
 }

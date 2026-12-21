@@ -256,7 +256,7 @@ describe('聚合搜索主链路：多源后台任务 → 相关性分档 → 按
     try {
       const post = (path: string, body: unknown) =>
         api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
-      const stop = (id: string) => post(ROUTES.searchJobCancel.path, bodies.searchJobCancel(id))
+      const stop = (id: string) => post(ROUTES.searchJobCancel.path, bodies.jobCancel(id))
       const status = async () =>
         must((await valueOf<JobEnvelope<SearchJobSnapshot>>(await api(ROUTES.searchJobStatus.path))).job, '搜索快照')
       const { jobId } = await valueOf<{ jobId: string }>(await post(ROUTES.searchJob.path, bodies.searchJob('斗罗')))

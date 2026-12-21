@@ -19,7 +19,7 @@ import { makeTempDir } from '../../../temp-dir.js'
  * ② 编解码/采样率不一致显式结构化失败，绝不把 MP3 字节硬拼进 WAV；
  * ③ MP3 去 ID3 头尾拼裸 MPEG 帧；
  * ④ `VoiceDesign` 提示词只由 `profile.hasVoiceDesign` 的整章导出构造，且可重现；
- * ⑤ 导出任务遵守不变量 7（降级记告警）与 HostTie 取消。
+ * ⑤ 导出任务遵守不变量 7（降级记告警）与取消路由落到 cancelled。
  */
 
 function wavOf(pcm: readonly number[], opts: { sampleRate?: number; channels?: number; bits?: number } = {}): Buffer {
@@ -362,7 +362,7 @@ describe('planDramaSegments · VoiceDesign 只在整章导出构造', () => {
   })
 })
 
-describe('DramaExporter · HostTie 生命周期与不变量 7', () => {
+describe('DramaExporter · 生命周期与不变量 7', () => {
   function segment(index: number, over: Partial<DramaSegment> = {}): DramaSegment {
     return {
       fragmentId: `ch0:p${index}:f0`,
@@ -385,22 +385,8 @@ describe('DramaExporter · HostTie 生命周期与不变量 7', () => {
 
   function exporterOf(segments: readonly DramaSegment[], opts: ExporterOptions = {}) {
     const calls: number[] = []
-    let hostHandle: { cancel(reason?: string): void; done: Promise<unknown> } | null = null
-    const host = {
-      start: (spec: unknown): string => {
-        const runnable = spec as {
-          run: (job: { updateProgress(line: string): void }) => {
-            cancel(reason?: string): void
-            done: Promise<unknown>
-          }
-        }
-        hostHandle = runnable.run({ updateProgress: () => undefined })
-        return 'host-job'
-      },
-    }
     const exporter = new DramaExporter({
       dir: null,
-      host,
       uuid: () => 'export-1',
       now: () => 1000,
       synthesize: async (request, synthOpts) => {
@@ -444,7 +430,7 @@ describe('DramaExporter · HostTie 生命周期与不变量 7', () => {
       narratorVoice: '冰糖',
       segments,
     }
-    return { exporter, start, calls, handle: (): typeof hostHandle => hostHandle }
+    return { exporter, start, calls }
   }
 
   it('按片合成并在完成后给出可下载音频；降级回执写进导出告警', async () => {
@@ -463,15 +449,52 @@ describe('DramaExporter · HostTie 生命周期与不变量 7', () => {
     expect(await exporter.read('missing')).toBeNull()
   })
 
-  it('运行中重复提交 → DramaExportBusyError；HostTie 取消落到 cancelled', async () => {
-    const { exporter, start, handle } = exporterOf([segment(0)], { pending: true })
+  it('运行中重复提交 → DramaExportBusyError；插件取消落到 cancelled', async () => {
+    const { exporter, start } = exporterOf([segment(0)], { pending: true })
     exporter.start(start)
     expect(() => exporter.start(start)).toThrow(DramaExportBusyError)
-    handle()?.cancel('测试取消')
+    expect(exporter.cancel('测试取消')).toBe(true)
     await exporter.flush()
     expect(exporter.status()?.phase).toBe('cancelled')
     expect(exporter.status()?.downloadKey, '取消不产出下载键').toBeUndefined()
     expect(exporter.cancel()).toBe(false)
+  })
+
+  it('按任务身份停止：A 完成后启动 B，A 的迟到取消被拒，B 照常完成并产下载', async () => {
+    let run = 0
+    let markSecond: () => void = () => {}
+    const secondStarted = new Promise<void>((res) => {
+      markSecond = res
+    })
+    let releaseSecond: () => void = () => {}
+    const secondGate = new Promise<void>((res) => {
+      releaseSecond = res
+    })
+    const exporter = new DramaExporter({
+      dir: null,
+      uuid: () => `export-${++run}`,
+      synthesize: async () => {
+        if (run === 2) {
+          markSecond()
+          await secondGate
+        }
+        return { key: `k-${run}`, playbackRate: 1 }
+      },
+      loadAudio: async () => ({ bytes: wavOf([1]), mediaType: 'audio/wav' }),
+    })
+    const start = { bookKey: 'book', chapterIndex: 0, engineId: 'e', segments: [segment(0)] }
+    exporter.start(start) // A = export-1
+    await exporter.flush()
+    expect(exporter.status()).toMatchObject({ id: 'export-1', phase: 'done' })
+    exporter.start(start) // B = export-2：A 已完成，槽已让出
+    await secondStarted
+    expect(exporter.cancelJob('export-1', '旧窗口的迟到取消')).toBe(false) // 身份对不上：不停 B
+    expect(exporter.status()).toMatchObject({ id: 'export-2', phase: 'running' })
+    releaseSecond()
+    await exporter.flush()
+    expect(exporter.status()).toMatchObject({ id: 'export-2', phase: 'done', downloadKey: 'export-2' })
+    expect(await exporter.read('export-2')).not.toBeNull() // B 仍能下载
+    expect(exporter.cancelJob('export-2')).toBe(false) // 已完成的任务不可再取消（幂等 no-op）
   })
 
   it('取消后不再为剩余片段发合成请求', async () => {

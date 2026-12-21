@@ -114,7 +114,7 @@ export async function cancelSearchRound(
   t: Translate = zhTranslate,
 ): Promise<{ ok: true; cancelled: boolean } | { ok: false; message: string }> {
   try {
-    const { cancelled } = await deps.apiSend<CancelReceipt>(ROUTES.searchJobCancel, bodies.searchJobCancel(jobId))
+    const { cancelled } = await deps.apiSend<CancelReceipt>(ROUTES.searchJobCancel, bodies.jobCancel(jobId))
     ;(deps.refresh ?? refreshSearchSurface)()
     return { ok: true, cancelled }
   } catch (e) {

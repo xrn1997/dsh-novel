@@ -35,7 +35,7 @@ export interface RemoveReceipt {
   removed: boolean
 }
 
-/** 停止回执：这次停止有没有落到运行中的搜索任务上（没任务可停 = `false`，不是故障）。 */
+/** 停止回执：这次停止有没有落到运行中的任务上（没任务可停 = `false`，不是故障）。 */
 export interface CancelReceipt {
   cancelled: boolean
 }

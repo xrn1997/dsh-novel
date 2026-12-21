@@ -34,11 +34,21 @@ export const bodies = {
     [PARAMS.keyword]: keyword,
     ...(sourceIds === undefined ? {} : { [PARAMS.sourceIds]: sourceIds }),
   }),
-  searchJobCancel: (jobId: string): Record<string, unknown> => ({ [BODY.jobId]: jobId }),
+  /** 停止指定任务：搜索 / 书城 / 书源任务的取消路由共用这一个体形状。 */
+  jobCancel: (jobId: string): Record<string, unknown> => ({ [BODY.jobId]: jobId }),
   exploreList: (sourceId: string, kind: string): Record<string, unknown> => ({
     [PARAMS.sourceId]: sourceId,
     [PARAMS.kind]: kind,
   }),
+  /** 分类轮次续页：指明续的是哪一轮——换轮后迟到的续页不得推进新轮。 */
+  exploreMore: (jobId: string): Record<string, unknown> => ({ [BODY.jobId]: jobId }),
+  /** 停止分类轮次指定的那一批：`batch` 是快照里的批次号，重试沿用同一轮 id，只有它分得开新旧批。 */
+  exploreCancel: (jobId: string, batch: number): Record<string, unknown> => ({
+    [BODY.jobId]: jobId,
+    [BODY.batch]: batch,
+  }),
+  /** 取消整章导出：带 `jobId` 只取消那一份；缺席 = 取消当前那份（兼容旧调用方）。 */
+  dramaExportCancel: (jobId?: string): Record<string, unknown> => (jobId === undefined ? {} : { [BODY.jobId]: jobId }),
   runLogin: (): Record<string, unknown> => ({ [BODY.runLogin]: true }),
   loginAction: (name: string): Record<string, unknown> => ({ [BODY.loginAction]: name }),
   authCookies: (

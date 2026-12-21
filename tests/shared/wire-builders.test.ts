@@ -54,6 +54,7 @@ const ROUTE_IDENTITIES = {
   sources: { method: 'GET', path: 'sources' },
   sourcesImport: { method: 'POST', path: 'sources/import' },
   sourcesJobStatus: { method: 'GET', path: 'sources/job-status' },
+  sourcesJobCancel: { method: 'POST', path: 'sources/job-cancel' },
   sourcesBatchProbe: { method: 'POST', path: 'sources/batch-probe' },
   sourcesBatchEnabled: { method: 'POST', path: 'sources/batch-enabled' },
   sourcesBatchAiSearch: { method: 'POST', path: 'sources/batch-ai-search' },
@@ -69,6 +70,7 @@ const ROUTE_IDENTITIES = {
   exploreListMore: { method: 'POST', path: 'explore/list/more' },
   exploreListStatus: { method: 'GET', path: 'explore/list/job-status' },
   exploreListStream: { method: 'GET', path: 'explore/list/job-stream' },
+  exploreListCancel: { method: 'POST', path: 'explore/list/job-cancel' },
   book: { method: 'GET', path: 'book' },
   toc: { method: 'GET', path: 'toc' },
   chapter: { method: 'GET', path: 'chapter' },
@@ -115,8 +117,8 @@ const PARAM_IDENTITIES = {
 } as const
 
 describe('路由表计数钉死（总数只有一个家，别处不许手写）', () => {
-  it('静态路由 46 条、参数操作 10 条', () => {
-    expect(Object.keys(ROUTES)).toHaveLength(46)
+  it('静态路由 48 条、参数操作 10 条', () => {
+    expect(Object.keys(ROUTES)).toHaveLength(48)
     expect(Object.keys(paramOps)).toHaveLength(10)
   })
 
@@ -468,8 +470,8 @@ describe('漂移守卫', () => {
 
 describe('写路由 body：构造器与读口同源（wire 单点承诺的另一半）', () => {
   it('body 构造器与读口计数钉死（书架四形态共一条判别读口），加路由必须加一对', () => {
-    expect(Object.keys(bodies)).toHaveLength(26)
-    expect(Object.keys(readBodies)).toHaveLength(20)
+    expect(Object.keys(bodies)).toHaveLength(29)
+    expect(Object.keys(readBodies)).toHaveLength(23)
   })
 
   it('每条 shape 都能 round-trip：构造器产的东西，读口原样收回来', () => {
@@ -491,10 +493,30 @@ describe('写路由 body：构造器与读口同源（wire 单点承诺的另一
     expect(readBodies.batchAiSearch(bodies.batchAiSearch(ids, false))).toEqual({ ids, aiSearch: false })
     expect(readBodies.searchJob(bodies.searchJob('三体'))).toEqual({ keyword: '三体' })
     expect(readBodies.searchJob(bodies.searchJob('三体', ids))).toEqual({ keyword: '三体', sourceIds: ids })
-    expect(readBodies.searchJobCancel(bodies.searchJobCancel('A'))).toEqual({ jobId: 'A' })
+    expect(readBodies.jobCancel(bodies.jobCancel('A'))).toEqual({ jobId: 'A' })
     for (const bad of [null, {}, { jobId: '   ' }, { jobId: 42 }])
-      expect(() => readBodies.searchJobCancel(bad)).toThrow(/jobId/)
+      expect(() => readBodies.jobCancel(bad)).toThrow(/jobId/)
     expect(readBodies.exploreList(bodies.exploreList('s1', '玄幻'))).toEqual({ sourceId: 's1', kind: '玄幻' })
+    // 续页 / 整章导出取消：jobId 可选（旧调用方不带 body = 旧口径）；带了必须是非空串
+    expect(readBodies.exploreMore(bodies.exploreMore('j1'))).toEqual({ jobId: 'j1' })
+    expect(readBodies.exploreMore(null)).toEqual({})
+    expect(readBodies.exploreMore({})).toEqual({})
+    expect(() => readBodies.exploreMore({ jobId: ' ' })).toThrow(/jobId/)
+    expect(readBodies.dramaExportCancel(bodies.dramaExportCancel('exp-1'))).toEqual({ jobId: 'exp-1' })
+    expect(readBodies.dramaExportCancel(bodies.dramaExportCancel())).toEqual({})
+    expect(readBodies.dramaExportCancel(null)).toEqual({})
+    expect(() => readBodies.dramaExportCancel({ jobId: 42 })).toThrow(/jobId/)
+    // 分类轮次停止：jobId 与批次号都必填——重试沿用同一轮 id，批次号才分得开新旧批
+    expect(readBodies.exploreCancel(bodies.exploreCancel('j1', 3))).toEqual({ jobId: 'j1', batch: 3 })
+    for (const bad of [
+      null,
+      {},
+      { jobId: 'j1' },
+      { jobId: 'j1', batch: 0 },
+      { jobId: 'j1', batch: 1.5 },
+      { jobId: 'j1', batch: '1' },
+    ])
+      expect(() => readBodies.exploreCancel(bad), JSON.stringify(bad)).toThrow(/jobId|batch/)
     expect(readBodies.auth(bodies.runLogin())).toEqual({ mode: 'run-login' })
     expect(readBodies.auth(bodies.loginAction('打开'))).toEqual({ mode: 'login-action', name: '打开' })
     const cookies = { token: 'abc' }

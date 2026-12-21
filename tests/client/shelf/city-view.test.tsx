@@ -47,6 +47,7 @@ const sources = {
  *  `page`/`hasMore` 取「跑完、且没有更多」——续页那组用例各自覆写。 */
 const snap = {
   id: 'j1',
+  batch: 1,
   sourceId: 's1',
   sourceName: '半夏小说',
   kind: '现代情感',
@@ -113,6 +114,28 @@ const pushable = (): { over: DepsOverrides; frame: (job: unknown) => void } => {
   }
 }
 
+function mockCityWidth(initial: number): (width: number) => void {
+  let width = initial
+  let resize = (): void => {}
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(onResize: () => void) {
+        resize = onResize
+      }
+      observe(panel: HTMLElement): void {
+        Object.defineProperty(panel, 'clientWidth', { get: () => width })
+        resize()
+      }
+      disconnect(): void {}
+    },
+  )
+  return (next) => {
+    width = next
+    resize()
+  }
+}
+
 describe('CityView', () => {
   it('进入书城：默认选中第一个可选源与它的第一个分类，并提交这一轮', async () => {
     render(<CityView deps={depsOf()} />)
@@ -122,21 +145,7 @@ describe('CityView', () => {
   })
 
   it('窄书城按需展开书源，选分类回到书单，改变面板宽度不重发请求', async () => {
-    let width = 680
-    let resize = (): void => {}
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        constructor(onResize: () => void) {
-          resize = onResize
-        }
-        observe(panel: HTMLElement): void {
-          Object.defineProperty(panel, 'clientWidth', { get: () => width })
-          resize()
-        }
-        disconnect(): void {}
-      },
-    )
+    const resize = mockCityWidth(680)
     try {
       render(<CityView deps={depsOf()} />)
       await screen.findByText('剑起长安')
@@ -160,19 +169,35 @@ describe('CityView', () => {
       expect(screen.queryByRole('dialog')).toBeNull()
       expect(document.activeElement).toBe(choose)
       fireEvent.click(choose)
-      act(() => {
-        width = 1000
-        resize()
-      })
+      act(() => resize(1000))
       expect(screen.queryByRole('dialog')).toBeNull()
       expect(screen.getByLabelText('搜索书源')).toBeTruthy()
-      act(() => {
-        width = 360
-        resize()
-      })
+      act(() => resize(360))
       expect(screen.queryByLabelText('搜索书源')).toBeNull()
       expect(screen.getByRole('button', { name: /穿越重生.*半夏小说/ })).toBeTruthy()
       expect(submitted).toHaveLength(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('窄书城只有一个分类：首批停止后可重选同类重试，成功后再选不重发', async () => {
+    mockCityWidth(680)
+    try {
+      const only = { sources: [{ ...sources.sources[0], kinds: [snap.kind] }] }
+      current = { ...snap, phase: 'failed', cancelled: true, books: [] }
+      const deps = depsOf({ apiGet: vi.fn(async (p: string) => (p.includes('kinds') ? only : { job: jobAt(p) })) })
+      render(<CityView deps={deps} />)
+      await screen.findByText('已停止')
+      const choose = await screen.findByRole('button', { name: /现代情感.*半夏小说/ })
+      const reselect = (): void => {
+        fireEvent.click(choose)
+        fireEvent.click(screen.getByRole('button', { name: '现代情感' }))
+      }
+      reselect()
+      expect(await screen.findByText('剑起长安')).toBeTruthy()
+      reselect()
+      expect(submitted).toEqual([['s1', '现代情感']])
     } finally {
       vi.unstubAllGlobals()
     }
@@ -451,6 +476,25 @@ describe('CityView', () => {
       expect(container.querySelectorAll('.novel-city-sk')).toHaveLength(0)
     })
     expect(screen.getByText('剑起长安')).toBeTruthy() // 撤的是骨架，不是内容
+  })
+
+  it('在途轮次可停止：按钮向本轮 id 与批次号发 explore/list/job-cancel', async () => {
+    current = { ...snap, phase: 'running', hasMore: false }
+    const apiSend = vi.fn(async (target: { path: string }) => {
+      if (target.path === ROUTES.exploreListCancel.path) return { cancelled: true }
+      return { jobId: 'j1' }
+    })
+    render(<CityView deps={depsOf({ apiSend })} />)
+    const stop = await screen.findByRole('button', { name: '停止' })
+    fireEvent.click(stop)
+    await waitFor(() => expect(apiSend).toHaveBeenCalledWith(ROUTES.exploreListCancel, { jobId: 'j1', batch: 1 }))
+  })
+
+  it('批次号未知（旧快照 / 乐观启动中）不亮停止钮：服务端说清在跑哪一批才给停', async () => {
+    current = { ...snap, phase: 'running', hasMore: false, batch: undefined }
+    render(<CityView deps={depsOf()} />)
+    await screen.findByText('剑起长安')
+    expect(screen.queryByRole('button', { name: '停止' })).toBeNull()
   })
 
   it('封面失败的键按行身份（地址优先）：同名同作者而地址不同的两条不互相拖累，也不撞 React key', async () => {

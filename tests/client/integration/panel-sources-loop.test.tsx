@@ -44,6 +44,8 @@ const baseSource = (over: Partial<SourcePublic> & { id: string; name: string }):
 const baseJob = (over: Partial<JobState> & Pick<JobState, 'id' | 'kind' | 'phase'>): JobState => ({
   total: 1,
   done: 1,
+  stopRequested: false,
+  cancelled: false,
   counts: { ok: 1, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
   issues: [],
   fileErrors: [],
@@ -287,6 +289,35 @@ describe('面板级书源链路（真实 api 层 + fetch 边界）', () => {
     await waitFor(() => expect(document.querySelector('[data-novel-source-row="s-new"]')).toBeNull())
     expect(server.deleteWrites).toEqual([['s-new']])
     expect(await screen.findByText(/已删除 1 个源/)).toBeTruthy()
+  })
+
+  it('漏掉导入终帧：历史缓存只留终态，陈旧的运行帧不挡住新导入', async () => {
+    const server = installServer()
+    renderPanel()
+    fireEvent.click(await screen.findByRole('button', { name: '书源管理' }))
+    await screen.findByText('老源')
+    fireEvent.click(screen.getByRole('button', { name: '＋ 导入书源' }))
+    // 弹层开着时导入起跑：常驻轮询把运行帧送进来，弹层里变成运行卡（带停止钮）
+    server.job = baseJob({ id: 'imp-old', kind: 'import', phase: 'running', total: 5, done: 1 })
+    await screen.findByRole('button', { name: '停止任务' }, { timeout: 4000 })
+
+    // 两次轮询之间导入结束、任务槽又被验证结果顶掉：客户端的下一拍只读到「验证已完成」
+    server.job = baseJob({ id: 'prb-new', kind: 'batch-probe', phase: 'done', total: 1, done: 1 })
+    await waitFor(
+      () => {
+        expect(screen.queryByRole('button', { name: '停止任务' }), '陈旧的运行卡应撤掉').toBeNull()
+      },
+      { timeout: 4000 },
+    )
+    expect(await screen.findByText(/选择或拖入 legado 书源文件/)).toBeTruthy() // 拖放区回来：新导入不被堵
+
+    // 可以立刻发起新导入
+    const input = must(document.querySelector('input[type="file"]'), '导入弹层的文件输入')
+    const file = new File(['[{"bookSourceName":"再导入","bookSourceUrl":"https://again.example"}]'], 'again.json', {
+      type: 'application/json',
+    })
+    fireEvent.change(input, { target: { files: [file] } })
+    await waitFor(() => expect(server.importNames).toEqual(['again.json']))
   })
 
   it('源列表读面失败：显式说失败，不折成「还没有书源」的空态，导入入口照样可达', async () => {

@@ -7,6 +7,7 @@ import { ImportPane } from '../../../packages/client/src/sources/views/SettingsI
 import { makeDeps } from '../fake-deps.js'
 import type { SettingsDeps } from '../../../packages/client/src/app/deps.js'
 import type { JobState } from '@dsh-novel/shared/wire.js'
+import { ROUTES } from '@dsh-novel/shared/wire.js'
 import { pick } from '../../support/fixture.js'
 
 /**
@@ -38,6 +39,8 @@ const runningImport: JobState = {
   phase: 'running',
   total: 10,
   done: 4,
+  stopRequested: false,
+  cancelled: false,
   counts: { ok: 3, failed: 1, dupSkipped: 1, replaced: 0, review: 0 },
   issues: [],
   fileErrors: [],
@@ -138,6 +141,52 @@ describe('ImportPane 接线（deps seam 驱动）', () => {
     expect(screen.queryByText('选择或拖入 legado 书源文件（.json，可多选）')).toBeNull()
   })
 
+  it('导入运行中可停止：点停止发 sources/job-cancel（带任务 id）', async () => {
+    const apiSend = vi.fn(async () => ({ cancelled: true }))
+    const deps = makeDeps({ apiSend })
+    render(pane(deps, { job: runningImport }))
+    fireEvent.click(screen.getByRole('button', { name: '停止任务' }))
+    await waitFor(() => expect(apiSend).toHaveBeenCalledWith(ROUTES.sourcesJobCancel, { jobId: 'imp1' }))
+  })
+
+  it('停止已受理（stopRequested）：运行卡说「正在停止…」并收起停止钮（不重复发停止）', async () => {
+    const deps = makeDeps()
+    render(pane(deps, { job: { ...runningImport, stopRequested: true } }))
+    expect(screen.getByText('正在停止…')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '停止任务' })).toBeNull()
+  })
+
+  it('用户停止的终态：说「导入已停止」、保留计数，不挂红条也不说「导入中断」', async () => {
+    const stopped: JobState = {
+      ...runningImport,
+      phase: 'failed',
+      finishedAt: 2,
+      stopRequested: true,
+      cancelled: true,
+      error: '任务已取消：用户取消了任务',
+    }
+    render(pane(makeDeps(), { job: stopped }))
+    expect(screen.getByText('导入已停止')).toBeTruthy()
+    expect(screen.getByText(/新增 3/)).toBeTruthy() // 保留计数
+    expect(screen.queryByText('导入中断')).toBeNull()
+    expect(screen.queryByText(/ImportInterrupted/)).toBeNull()
+  })
+
+  it('真实失败（未带 cancelled 位）：仍是红色「导入中断」+ ImportInterrupted 错误横幅', async () => {
+    const failed: JobState = {
+      ...runningImport,
+      phase: 'failed',
+      finishedAt: 2,
+      stopRequested: false,
+      cancelled: false,
+      error: '磁盘写失败',
+    }
+    render(pane(makeDeps(), { job: failed }))
+    expect(screen.getByText('导入中断')).toBeTruthy()
+    expect(screen.getByText(/ImportInterrupted/)).toBeTruthy()
+    expect(screen.queryByText('导入已停止')).toBeNull()
+  })
+
   it('onSubmitted（弹层口径）：提交成功即回调——壳层据此关闭弹层，任务在服务端继续', async () => {
     const deps = makeDeps()
     const onSubmitted = vi.fn()
@@ -188,6 +237,8 @@ describe('ImportPane 接线（deps seam 驱动）', () => {
       finishedAt: 2,
       total: 2,
       done: 2,
+      stopRequested: false,
+      cancelled: false,
       counts: { ok: 1, failed: 1, dupSkipped: 0, replaced: 0, review: 0 },
       issues: [{ kind: 'failed', name: '源甲', detail: '缺少 ruleSearch' }],
       fileErrors: [{ file: 'bad.json', error: '不是 JSON' }],

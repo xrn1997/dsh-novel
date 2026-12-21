@@ -1,10 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { ExploreJobs, MAX_EXPLORE_PAGES } from '@dsh-novel/server/services/sources/explore-job.js'
-import { DEFAULT_JOB_OUTPUT_BYTES } from '@dsh-novel/server/services/jobs/job-tail.js'
 import type { SearchGroup, SearchHit } from '@dsh-novel/shared/wire.js'
 import { tick } from '../../../support/async.js'
 import { must, pick } from '../../../support/fixture.js'
-import { jobHostDouble } from '../../../support/job-host.js'
 
 /** 单源分类轮次的持有者：一轮 = **一个源 + 一个类**，跨页累积与「零新增即到底」的记忆都住在这里
  *  （浏览器半刻意什么都不握，读面是整帧替换的全量快照）。
@@ -109,18 +107,18 @@ describe('ExploreJobs 单源轮次：跨页累积与到底判据', () => {
   it('页号交给运行器：失败那一批之后，下一次交出的仍是同一页', async () => {
     const jobs = new ExploreJobs({ now: () => 1000, uuid: () => 'j3c' })
     const handed: number[] = []
-    jobs.start('s1', '玄幻', async (emit, _shouldStop, page) => {
+    jobs.start('s1', '玄幻', async (emit, page) => {
       handed.push(page)
       emit(group([hit('a')]))
     })
     await tick(5)
-    jobs.advance('玄幻', async (emit, _shouldStop, page) => {
+    jobs.advance('玄幻', async (emit, page) => {
       handed.push(page)
       emit({ ...blankGroup, error: { code: 'Timeout', message: '第 2 页超时' } })
     })
     await tick(5)
     expect(must(jobs.snapshot(), '轮次快照').page).toBe(1)
-    jobs.advance('玄幻', async (emit, _shouldStop, page) => {
+    jobs.advance('玄幻', async (emit, page) => {
       handed.push(page)
       emit(group([hit('b')]))
     })
@@ -317,21 +315,9 @@ describe('ExploreJobs 读面与生命周期', () => {
     expect(jobs.snapshot()).toMatchObject({ phase: 'failed', error: '抓取失败' })
   })
 
-  it('取消：phase=failed 且 cancelled=true（停止不是失败）', async () => {
+  it('取消：phase=failed 且 cancelled=true（停止不是失败）', () => {
     const jobs = new ExploreJobs()
-    jobs.start(
-      's1',
-      '玄幻',
-      (_emit, shouldStop) =>
-        new Promise((res) => {
-          const timer = setInterval(() => {
-            if (shouldStop()) {
-              clearInterval(timer)
-              res(null)
-            }
-          }, 1)
-        }),
-    )
+    jobs.start('s1', '玄幻', () => new Promise<void>(() => {})) // 运行器不查停止位：取消归持有者
     expect(jobs.cancel('用户停止')).toBe(true)
     const s = jobs.snapshot()
     expect(s?.phase).toBe('failed')
@@ -374,11 +360,9 @@ describe('ExploreJobs 同轮续页的守卫', () => {
   it('取消在途那一批后再续页：陈旧批次既不能接着吐组、也不能结算它已不再拥有的新一轮', async () => {
     const jobs = new ExploreJobs()
     let staleEmit: (g: SearchGroup) => void = () => {}
-    let staleStop: () => boolean = () => true
     let staleFinish: () => void = () => {}
-    jobs.start('s1', '玄幻', (emit, shouldStop) => {
+    jobs.start('s1', '玄幻', (emit) => {
       staleEmit = emit
-      staleStop = shouldStop
       return new Promise<void>((res) => {
         staleFinish = res
       }) // 挂在途：只有测试放行才收手
@@ -394,7 +378,6 @@ describe('ExploreJobs 同轮续页的守卫', () => {
     })
     expect(jobs.snapshot()).toMatchObject({ phase: 'running', page: 2 })
 
-    expect(staleStop()).toBe(true) // 它已不再拥有这一轮：顺着 shouldStop 不会再跑
     staleEmit(group([hit('幽灵书')])) // 迟到的组不许落进新一轮
     staleFinish() // 它的收尾也不许替新批次结算
     await tick(5)
@@ -405,6 +388,53 @@ describe('ExploreJobs 同轮续页的守卫', () => {
     await tick(5)
     expect(jobs.snapshot()).toMatchObject({ phase: 'done', page: 2 })
     expect(jobs.snapshot()?.books.map((b) => b.name)).toEqual(['新书一'])
+  })
+
+  it('同轮同页重试：旧批次号送到的停止被忽略，重试仍打同一页；按新批次号才能停', async () => {
+    const jobs = new ExploreJobs()
+    const handed: number[] = []
+    jobs.start('s1', '玄幻', async (emit, page) => {
+      handed.push(page)
+      emit(group([hit('a')]))
+    })
+    await tick(5)
+    expect(must(jobs.snapshot(), '第 1 页终态快照')).toMatchObject({ page: 1, hasMore: true })
+
+    let finishSecond: () => void = () => {}
+    jobs.advance('玄幻', (_emit, page) => {
+      handed.push(page)
+      return new Promise<void>((res) => {
+        finishSecond = res
+      })
+    })
+    const second = must(jobs.snapshot(), '第 2 页在途快照')
+    expect(second).toMatchObject({ phase: 'running', page: 1, batch: 3 })
+    // 上一批（第 1 页，终态收一代后是 2）送来的停止对不上在跑批
+    expect(jobs.cancelRound(second.id, second.batch - 1, '旧批次的停止')).toBe(false)
+    expect(jobs.snapshot()).toMatchObject({ phase: 'running' })
+    expect(jobs.cancelRound(second.id, second.batch, '停止第 2 页')).toBe(true)
+    expect(jobs.snapshot()).toMatchObject({ phase: 'failed', cancelled: true, page: 1 })
+    finishSecond() // 被收回的在途批收手：代际对不上，不再结算
+    await tick(5)
+
+    // 重试同一页：同一轮 id、新批次号（终态收一代 4 → 新批领 5），交出的仍是第 2 页
+    jobs.advance('玄幻', (_emit, page) => {
+      handed.push(page)
+      return new Promise<void>(() => {})
+    })
+    const retry = must(jobs.snapshot(), '重试快照')
+    expect(retry.id).toBe(second.id)
+    expect(retry.batch).toBe(5)
+    expect(retry).toMatchObject({ phase: 'running', cancelled: false })
+    expect(handed).toEqual([1, 2, 2])
+
+    // 旧批次的停止（迟到 / 连点第二发）落在重试上：批次号对不上 → 忽略
+    expect(jobs.cancelRound(retry.id, second.batch, '迟到的旧停止')).toBe(false)
+    expect(jobs.snapshot()).toMatchObject({ phase: 'running' })
+
+    // 当前批次的停止照常受理
+    expect(jobs.cancelRound(retry.id, retry.batch, '停止重试')).toBe(true)
+    expect(jobs.snapshot()).toMatchObject({ phase: 'failed', cancelled: true, error: '任务已取消：停止重试' })
   })
 })
 
@@ -466,97 +496,27 @@ describe('ExploreJobs 终态之后迟到的批次', () => {
   })
 })
 
-describe('ExploreJobs 登记给宿主 ctx.jobs', () => {
-  it('kind novel-explore、label 带分类名与页码；自然收尾 completed、被取消 killed', async () => {
-    const h = jobHostDouble()
-    const jobs = new ExploreJobs({ host: h.host })
-    jobs.start('s1', '玄幻', async () => null)
-    expect(h.kinds).toEqual(['novel-explore'])
-    expect(h.labels[0]).toContain('玄幻')
-    expect(h.labels[0]).toContain('第 1 页')
-    expect(h.labels[0]).not.toContain('家书源') // 单源下那是个恒为 1 的常数，报它不携带信息
-    await tick(5)
-    expect(h.settled).toEqual(['completed'])
-    jobs.start('s1', '都市', () => new Promise<void>(() => {})) // 只能被取消收手
-    expect(jobs.cancel('不看了')).toBe(true)
-    await tick(5)
-    expect(h.settled).toEqual(['completed', 'killed'])
-  })
-
-  it('每一批各领一次登记，页码跟着批次走', async () => {
-    const h = jobHostDouble()
-    const jobs = new ExploreJobs({ host: h.host })
-    jobs.start('s1', '玄幻', async (emit) => {
-      emit(group([hit('a')]))
-    })
-    await tick(5)
-    jobs.advance('玄幻', async (emit) => {
-      emit(group([hit('b')]))
-    })
-    await tick(5)
-    expect(h.labels).toEqual(['书城分类「玄幻」第 1 页', '书城分类「玄幻」第 2 页'])
-    expect(h.settled).toEqual(['completed', 'completed'])
-  })
-
-  // 与 search-job 的拉源钉子同形：分类这一路的过程行也得真的交得出（那边只靠 tsc 与
-  // 同形推断的话，宿主 `job_output` 拉到的空面没人报）。
-  it('每一页一行留在 output 拉源里，偏移游标不重复交付', async () => {
-    const h = jobHostDouble()
-    const jobs = new ExploreJobs({ host: h.host })
-    jobs.start('s1', '玄幻', async (emit) => {
-      emit(group([hit('a')]))
-    })
-    await tick(5)
-    const line = h.last().read()
-    expect(line).toContain('s1') // 行文带源名（组的自我报名）
-    expect(line).toContain('第 1 页')
-    expect(line).toContain('源 verified') // 源状态与结果分成两轴
-    expect(h.last().read()).toBe('') // 游标已推进：只给增量
-    expect(must(h.last().spec, '任务 spec').outputLimitBytes).toBe(DEFAULT_JOB_OUTPUT_BYTES)
-  })
-
-  it('续页复用同一轮尾缓冲：两个读者各持游标，互不吃掉对方的行', async () => {
-    const h = jobHostDouble()
-    const jobs = new ExploreJobs({ host: h.host })
-    jobs.start('s1', '玄幻', async (emit) => {
-      emit(group([hit('a')]))
-    })
-    await tick(5)
-    const first = must(h.captures[0], '第一页的登记')
-    expect(first.read()).toContain('第 1 页') // 第一个读者先读完第一页
-    jobs.advance('玄幻', async (emit) => {
-      emit({ ...group([hit('b')]), status: 'unverified' })
-    })
-    await tick(5)
-    const second = must(h.captures[1], '第二页的登记')
-    // 共享同一份缓冲：第二个读者从 0 读，看得到两页（它自己的游标，与第一个读者无关）
-    expect(second.readFrom(0).text).toContain('第 1 页')
-    expect(second.readFrom(0).text).toContain('第 2 页 1 条（源 unverified）')
-    // 第一个读者继续读：只拿到后页新增的那一行，不重放也不吃别人的
-    expect(first.read()).toContain('第 2 页 1 条（源 unverified）')
-    expect(first.read()).toBe('')
-  })
-
-  it('新一轮替换在跑的那轮：旧轮以 killed 结算给宿主，不留两条在途任务', async () => {
-    const h = jobHostDouble()
-    const jobs = new ExploreJobs({ host: h.host })
-    jobs.start('s1', '玄幻', () => new Promise<void>(() => {}))
-    jobs.start('s2', '都市', async () => null)
-    await tick(5)
-    expect(h.settled).toEqual(['killed', 'completed'])
+describe('ExploreJobs 取消与替换（插件内持有者）', () => {
+  it('新一轮替换在跑的那轮：旧轮回执不能停新轮，读面只有新一轮', async () => {
+    const jobs = new ExploreJobs()
+    const first = jobs.start('s1', '玄幻', () => new Promise<void>(() => {}))
+    const second = jobs.start('s2', '都市', async () => null)
+    expect(jobs.cancelRound(first.jobId)).toBe(false)
     expect(jobs.snapshot()).toMatchObject({ sourceId: 's2', kind: '都市' })
+    expect(jobs.cancelRound(second.jobId, undefined, '用户停止')).toBe(true)
+    expect(jobs.snapshot()).toMatchObject({ cancelled: true })
   })
 })
 
-/** SSE 通道（`GET explore/list/job-stream`）的地基：持有者只发「变了」信号，快照由订阅者自取 */
 describe('ExploreJobs.subscribe', () => {
-  it('新一轮 / 每次 emit / 终态各响一次；退订后新的一轮不再打扰', async () => {
+  it('一批只响两次：首帧（在跑）与终态帧（含并入书单）；退订后新的一轮不再打扰', async () => {
     const jobs = new ExploreJobs()
     let emit: (g: SearchGroup) => void = () => {}
     let finish: () => void = () => {}
-    const seen: number[] = []
+    const seen: Array<{ books: number; phase: string }> = []
     const off = jobs.signal.subscribe(() => {
-      seen.push(jobs.snapshot()?.books.length ?? -1)
+      const s = jobs.snapshot()
+      seen.push({ books: s?.books.length ?? -1, phase: s?.phase ?? 'none' })
     })
     jobs.start('s1', '玄幻', (e) => {
       emit = e
@@ -564,12 +524,38 @@ describe('ExploreJobs.subscribe', () => {
         finish = res
       })
     })
-    emit(group([hit('a')]))
+    emit(group([hit('a')])) // 只并入、不通知：并入与结算合成一次可见变化
+    expect(seen).toEqual([{ books: 0, phase: 'running' }]) // 中间不响
     finish()
     await tick(5)
-    expect(seen).toEqual([0, 1, 1]) // 开场 + 新条目 + 终态那一次必须响（SSE 据此收尾关流）
+    expect(seen).toEqual([
+      { books: 0, phase: 'running' }, // 首帧
+      { books: 1, phase: 'done' }, // 终态帧带着这一页并入的书单（SSE 据此收尾关流）
+    ])
     off()
     jobs.start('s1', '都市', async () => null)
-    expect(seen).toHaveLength(3)
+    expect(seen).toHaveLength(2)
+  })
+
+  it('续页同样只响两次：起跑首帧与终态帧（不再有一份重复书单的中间帧）', async () => {
+    const jobs = new ExploreJobs()
+    jobs.start('s1', '玄幻', async (emit) => {
+      emit(group([hit('a')]))
+    })
+    await tick(5)
+    const seen: Array<{ books: number; page: number; phase: string }> = []
+    const off = jobs.signal.subscribe(() => {
+      const s = jobs.snapshot()
+      seen.push({ books: s?.books.length ?? -1, page: s?.page ?? -1, phase: s?.phase ?? 'none' })
+    })
+    jobs.advance('玄幻', async (emit) => {
+      emit(group([hit('b')]))
+    })
+    await tick(5)
+    expect(seen).toEqual([
+      { books: 1, page: 1, phase: 'running' }, // 起跑首帧：基线仍是第 1 页
+      { books: 2, page: 2, phase: 'done' }, // 终态帧：并入与页码一步到位
+    ])
+    off()
   })
 })

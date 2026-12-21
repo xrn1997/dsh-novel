@@ -188,4 +188,67 @@ describe('门面：按源提交分类轮次', () => {
     svc.startExploreJob(id2, '都市')
     expect(svc.exploreJobSnapshot()).toMatchObject({ sourceId: id2, kind: '都市' })
   })
+
+  it('cancelExploreJob：只停指定的那一批，已到的书单保留；重复停止返回 false', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const dir = await makeTempDir('novel-explore-cancel-')
+    const svc = trackService(
+      await ReadingService.create({
+        dir,
+        fetchImpl: async () => {
+          await gate
+          return new Response(LIST_HTML, HTML)
+        },
+      }),
+    )
+    await svc.importOne(LEGADO)
+    const id = pick(svc.listPublicSources(), 0).id
+    const { jobId } = svc.startExploreJob(id, '玄幻')
+    await new Promise((r) => setTimeout(r, 5))
+    const running = must(svc.exploreJobSnapshot(), '分类轮次快照')
+    expect(running).toMatchObject({ id: jobId, phase: 'running', batch: 1 })
+    expect(svc.cancelExploreJob('another-round', running.batch)).toEqual({ cancelled: false })
+    expect(svc.cancelExploreJob(jobId, running.batch + 1)).toEqual({ cancelled: false }) // 批次号对不上：旧停止不停这一批
+    expect(svc.cancelExploreJob(jobId, running.batch)).toEqual({ cancelled: true })
+    expect(svc.exploreJobSnapshot()).toMatchObject({ id: jobId, cancelled: true, phase: 'failed' })
+    expect(svc.cancelExploreJob(jobId, running.batch)).toEqual({ cancelled: false })
+    release()
+    await new Promise((r) => setTimeout(r, 5))
+  })
+
+  it('loadMoreExploreJob：带 jobId 续的是点名那一轮；换轮后迟到的续页返回 null（不推进新轮）', async () => {
+    const dir = await makeTempDir('novel-explore-more-owner-')
+    const svc = trackService(
+      await ReadingService.create({
+        dir,
+        fetchImpl: async () => new Response(LIST_HTML, HTML),
+      }),
+    )
+    await svc.importOne(LEGADO)
+    await svc.importOne({ ...LEGADO, bookSourceName: '站点乙', bookSourceUrl: 'https://t.com' })
+    const [first, second] = svc.listPublicSources()
+    const firstId = must(first, '第一源').id
+    const secondId = must(second, '第二源').id
+
+    const roundA = svc.startExploreJob(firstId, '玄幻')
+    await settleExploreRound(svc)
+    expect(must(svc.exploreJobSnapshot(), '轮次快照').hasMore).toBe(true)
+
+    const roundB = svc.startExploreJob(secondId, '都市')
+    await settleExploreRound(svc)
+    const snapB = must(svc.exploreJobSnapshot(), '轮次快照')
+    expect(snapB.id).toBe(roundB.jobId)
+    expect(snapB.hasMore).toBe(true)
+    // 换轮后 A 的迟到续页（带 A 的 id）：当前读面已是另一轮 → 没得可加载，也不推进当前轮
+    expect(svc.loadMoreExploreJob(roundA.jobId)).toBeNull()
+    expect(svc.loadMoreExploreJob('no-such-round')).toBeNull()
+    expect(svc.exploreJobSnapshot()).toMatchObject({ id: roundB.jobId, page: 1, phase: 'done' })
+    // 带着当前轮 id 续页才放行
+    expect(svc.loadMoreExploreJob(snapB.id)?.jobId).toBe(roundB.jobId)
+    await settleExploreRound(svc)
+    expect(svc.exploreJobSnapshot()).toMatchObject({ id: roundB.jobId, page: 2 })
+  })
 })

@@ -181,7 +181,7 @@ describe('任务契约：提交 → 终态；取消 / 过期后读口如实作�
           await api(ROUTES.searchJobCancel.path, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(bodies.searchJobCancel(jobId)),
+            body: JSON.stringify(bodies.jobCancel(jobId)),
           }),
         )
       expect(await cancel()).toEqual({ cancelled: true })

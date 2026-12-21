@@ -53,6 +53,8 @@ const runningProbe: JobState = {
   phase: 'running',
   total: 3,
   done: 1,
+  stopRequested: false,
+  cancelled: false,
   counts: { ok: 1, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
   issues: [],
   fileErrors: [],

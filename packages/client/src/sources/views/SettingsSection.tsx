@@ -6,7 +6,14 @@ import { describeError } from '../../app/api.js'
 import { plural, useCopy, type CopyKey } from '../../copy/index.js'
 import { prodDeps } from '../../app/deps.js'
 import type { ClientCoreDeps, SettingsDeps } from '../../app/deps.js'
-import { refreshJob, startSourceVerification, takeJobOpen, useJobOpenRequest, useJobSurface } from '../../app/jobs.js'
+import {
+  refreshJob,
+  startSourceVerification,
+  stopSourceTask,
+  takeJobOpen,
+  useJobOpenRequest,
+  useJobSurface,
+} from '../../app/jobs.js'
 import { inboxCards, inboxIds, sourceInbox, visibleInboxCards } from '../source-inbox.js'
 import type { InboxKind, SourceInbox } from '../source-inbox.js'
 import { inboxUi, muteInboxCard, pruneInboxMuted, unmuteAllInboxCards } from '../source-inbox-ui.js'
@@ -106,6 +113,10 @@ export function SettingsSection({
   const verifyIds = (ids: string[]): void => {
     void startSourceVerification(ids, deps, t)
   }
+  const stopProbe = (): void => {
+    if (job === null) return
+    void stopSourceTask({ apiSend: deps.apiSend, pushError: deps.pushError }, job.id, t)
+  }
 
   if (sub.name === 'probe') {
     return (
@@ -128,7 +139,7 @@ export function SettingsSection({
       {/* 任务槽：验证类任务的运行卡归位于此（导入任务的运行卡在导入弹层内——kind 分家） */}
       {job !== null && job.kind !== 'import' && job.phase === 'running' && (
         <div data-novel-job-slot>
-          <ProbeRunCard job={job} />
+          <ProbeRunCard job={job} onCancel={stopProbe} />
         </div>
       )}
       {/* 源列表（资产清单）：过滤/编辑/批量/删除模态/行内动作全在其内 */}

@@ -65,8 +65,7 @@ export interface SettingsDeps extends ClientCoreDeps {
   startImportJob: typeof startImportJob
   startBatchProbeJob: typeof startBatchProbeJob
   lastImportJob: () => ReturnType<typeof getLastImportJob>
-  /** 任务状态拉取（已接线：常驻状态层 `NovelStatusOverlay` 把整个 deps 交给 `jobs.ts` 的
-   *  `useJobPolling`，轮询经它取数并写 `jobSurface`——测试可换确定性时钟） */
+  /** 常驻状态层 `NovelStatusOverlay` 经 `useJobPolling` 取数并写 `jobSurface`。 */
   fetchJobStatus: typeof fetchJobStatus
 }
 

@@ -145,12 +145,6 @@ function createHost(): Host {
       },
     },
     tools: { register: () => () => undefined },
-    jobs: {
-      attachController: () => () => undefined,
-      start: () => {
-        throw new Error('审计不启动后台任务')
-      },
-    },
   }
   return {
     ctx,

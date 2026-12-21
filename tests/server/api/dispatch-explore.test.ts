@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
-import { PARAMS, ROUTES } from '@dsh-novel/shared/wire.js'
+import { bodies, PARAMS, ROUTES } from '@dsh-novel/shared/wire.js'
 import type { ExploreSnapshot, ExploreSources } from '@dsh-novel/shared/wire.js'
 import { must } from '../../support/fixture.js'
 import { makeTempDir, trackService } from '../../temp-dir.js'
@@ -62,6 +62,24 @@ async function expectBadRequestOn(r: Response, field: string): Promise<void> {
 }
 
 describe('书城发现面', () => {
+  it('POST explore/list/job-cancel：缺 jobId / batch → 400；没有可停的轮次 → cancelled=false', async () => {
+    const url = `${base}/novel-api/${ROUTES.exploreListCancel.path}`
+    expect((await fetch(url, { method: 'POST' })).status).toBe(400)
+    const noBatch = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.jobCancel('no-such-round')),
+    })
+    expect(noBatch.status).toBe(400)
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.exploreCancel('no-such-round', 1)),
+    })
+    expect(r.status).toBe(200)
+    expect(await valueOf<{ cancelled: boolean }>(r)).toEqual({ cancelled: false })
+  })
+
   /** **不提交任何轮次**（只问「还有没有更多」）：为下面的入场态用例保住「还没有任何一轮」这个前提 */
   it('POST explore/list/more 没有可续的轮次 → 409（如实说没有更多，不假装又开了一轮）', async () => {
     const r = await fetch(`${base}/novel-api/${ROUTES.exploreListMore.path}`, { method: 'POST' })
@@ -161,7 +179,11 @@ describe('书城发现面', () => {
     expect(first.page).toBe(1)
     expect(first.hasMore).toBe(true) // 第 1 页带回新书：按钮该在
 
-    const more = await fetch(`${base}/novel-api/${ROUTES.exploreListMore.path}`, { method: 'POST' })
+    const more = await fetch(`${base}/novel-api/${ROUTES.exploreListMore.path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.exploreMore(jobId)),
+    })
     expect(more.status).toBe(200)
     expect((await valueOf<{ jobId: string }>(more)).jobId).toBe(jobId) // **同一轮**：不换 id（客户端整帧替换照旧）
 
@@ -220,6 +242,86 @@ describe('书城续页：一批在途时再点 → 409（不是 500）', () => {
       gate = null
       expect((await settleAt(b)).hasMore).toBe(false) // 这一页还是那本书 ⇒ 零新增 ⇒ 到底
     } finally {
+      await c()
+    }
+  })
+})
+
+describe('书城停止：按批次受理，旧批次号的停止不落到重试上', () => {
+  it('第 2 页在途：旧批次号 cancel=false，当前批次号 cancel=true；重试后旧停止被忽略', async () => {
+    let gate: Promise<void> | null = null
+    let open: () => void = () => {}
+    const dir = await makeTempDir('novel-api-explore-cancel-batch-')
+    const s = trackService(
+      await ReadingService.create({
+        dir,
+        fetchImpl: async () => {
+          if (gate !== null) await gate
+          return new Response(LIST_HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+        },
+      }),
+    )
+    await s.importOne(NATIVE)
+    const imported = s.listPublicSources()[0]
+    if (imported === undefined) throw new Error('importOne 之后书源清单为空')
+    const id = imported.id
+    const { base: b, close: c } = await startServer(s)
+    const post = (path: string, body?: unknown): Promise<Response> =>
+      fetch(`${b}/novel-api/${path}`, {
+        method: 'POST',
+        ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      })
+    const status = async (): Promise<ExploreSnapshot | null> =>
+      (await valueOf<{ job: ExploreSnapshot | null }>(await fetch(`${b}/novel-api/${ROUTES.exploreListStatus.path}`)))
+        .job
+    try {
+      const { jobId } = await valueOf<{ jobId: string }>(
+        await post(ROUTES.exploreList.path, { [PARAMS.sourceId]: id, [PARAMS.kind]: '玄幻' }),
+      )
+      expect((await settleAt(b)).hasMore).toBe(true) // 第 1 页带回新书：还能再点
+
+      gate = new Promise<void>((res) => {
+        open = res
+      })
+      expect((await post(ROUTES.exploreListMore.path, bodies.exploreMore(jobId))).status).toBe(200)
+      const running = await (async () => {
+        for (let i = 0; i < 100; i++) {
+          const snap = await status()
+          if (snap?.phase === 'running') return snap
+          await new Promise((r) => setTimeout(r, 5))
+        }
+        throw new Error('第 2 页未进入在途')
+      })()
+      expect(running.id).toBe(jobId)
+      const firstBatch = running.batch - 1 // 第 1 页的那一批（终态收一代后就是 2）
+
+      // 旧批次号（第 1 页那批）送来的停止：对不上当前在跑批 → 不受理
+      expect(
+        await valueOf<{ cancelled: boolean }>(
+          await post(ROUTES.exploreListCancel.path, bodies.exploreCancel(jobId, firstBatch)),
+        ),
+      ).toEqual({ cancelled: false })
+      // 当前批次号：受理，立即落终态；在途那一页不撤回
+      expect(
+        await valueOf<{ cancelled: boolean }>(
+          await post(ROUTES.exploreListCancel.path, bodies.exploreCancel(jobId, running.batch)),
+        ),
+      ).toEqual({ cancelled: true })
+      expect(await status()).toMatchObject({ id: jobId, phase: 'failed', cancelled: true })
+
+      open()
+      gate = null
+      // 被收回的在途批返回：代际对不上，不改写取消终态
+      await new Promise((r) => setTimeout(r, 20))
+      expect(await status()).toMatchObject({ id: jobId, phase: 'failed', cancelled: true, page: 1 })
+
+      // 重试第 2 页：同轮新批（批次号前进）；上一批的迟到停止对不上，不误伤重试
+      const retried = await post(ROUTES.exploreListMore.path, bodies.exploreMore(jobId))
+      expect(retried.status).toBe(200)
+      const after = await settleAt(b)
+      expect(after).toMatchObject({ id: jobId, page: 2, phase: 'done', cancelled: false })
+    } finally {
+      open()
       await c()
     }
   })

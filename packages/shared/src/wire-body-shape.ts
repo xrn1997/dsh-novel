@@ -25,6 +25,8 @@ export const BODY = {
   ...TTS_ENGINE_TEXT_BODY,
   files: 'files',
   jobId: 'jobId',
+  /** 分类轮次的批次号：重试沿用同一轮 id，停止请求只有带它才分得开新旧批。 */
+  batch: 'batch',
   text: 'text',
   ids: 'ids',
   keys: 'keys',

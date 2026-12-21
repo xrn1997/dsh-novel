@@ -949,3 +949,24 @@ describe('能力表持久化（最小必要默认 + 授权跨重导入保留）'
     expect(pick(onDisk, 0).capabilities).toEqual(DEFAULT_CAPABILITIES)
   })
 })
+
+describe('SourceRegistry 卸载闸（同目录交接）', () => {
+  it('dispose 等齐封闸前最后一笔落盘；封闸后 edit 拒绝、不再写盘', async () => {
+    const { dir, reg } = await fresh()
+    await reg.edit((tx) => tx.add(normalizeSource(raw)))
+    await reg.dispose() // 封闸：封闸前已排程的防抖写在 dispose 里落盘
+    const sealed = await SourceRegistry.load(dir)
+    expect(sealed.list().map((s) => s.name)).toEqual(['A'])
+
+    // 封闸后的任何写入（迟到探针 / 管理编辑 / 导入）一律拒绝
+    await expect(reg.edit((tx) => tx.setEnabled(must(sealed.list()[0], 'A 行').id, false))).rejects.toThrow(/写闸/)
+    await expect(
+      reg.edit((tx) => tx.add(normalizeSource({ ...raw, bookSourceName: 'B', bookSourceUrl: 'https://b.com' }))),
+    ).rejects.toThrow(/写闸/)
+    // 过了防抖窗口磁盘仍是封闸那一刻的那份：迟到改的内存快照没有被写回
+    await new Promise((r) => setTimeout(r, 200))
+    const after = await SourceRegistry.load(dir)
+    expect(after.list().map((s) => s.name)).toEqual(['A'])
+    await reg.flush() // 封闸后的 flush 照常可用（无挂起写）
+  })
+})

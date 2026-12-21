@@ -67,8 +67,15 @@ function jobOf(payload: unknown): TtsDramaExportView | null {
   return isExportView(job) ? job : null
 }
 
+/** 快照属于这一格（书 + 章 + 引擎）：同章同引擎的新导出也是当前该展示的那一份（重取状态时展示的是服务端当前槽）。
+ *  取消动作本身按导出 id 归责（`cancel` 带 `view.id`），两件事各用各的键。 */
 function belongsTo(view: TtsDramaExportView, bookKey: string, chapterIndex: number, engineId: string): boolean {
   return view.bookKey === bookKey && view.chapterIndex === chapterIndex && view.engineId === engineId
+}
+
+/** 取消回执口径：只认 `{ cancelled: true }`；形状不认与 `false` 同路（取消未生效）。 */
+function cancelConfirmed(receipt: unknown): boolean {
+  return typeof receipt === 'object' && receipt !== null && (receipt as { cancelled?: unknown }).cancelled === true
 }
 
 function baseExportView(view: TtsDramaExportView) {
@@ -102,6 +109,8 @@ export function TtsDramaExport({
   const [pollTick, setPollTick] = useState(0)
   /** 代际：卸载 / 切章 / 换引擎 / 重新导出后，迟到的启动或状态回执不许盖掉新现场。 */
   const generation = useRef(0)
+  /** 同一章内，取消后的立即查询和定时轮询都只能由最新发出的那一读更新界面。 */
+  const statusSeq = useRef(0)
   /** 连续轮询失败计数：成功即清零，超过上限按「任务不在」收口。 */
   const pollFailures = useRef(0)
 
@@ -115,6 +124,19 @@ export function TtsDramaExport({
             finishedAt: current.finishedAt ?? Date.now(),
             errorCode: 'export-lost',
             error: t('tts.export.lost'),
+          },
+    )
+  }, [t])
+
+  const markCancelled = useCallback((): void => {
+    setView((current) =>
+      current === null
+        ? current
+        : {
+            ...baseExportView(current),
+            phase: 'cancelled',
+            finishedAt: Date.now(),
+            error: t('tts.export.cancelled'),
           },
     )
   }, [t])
@@ -148,37 +170,56 @@ export function TtsDramaExport({
     }
   }, [bookKey, chapterIndex, engineId, mode, voice, t])
 
+  const refreshStatus = useCallback(
+    async (opts?: { fallbackCancelled?: boolean }): Promise<void> => {
+      const run = generation.current
+      const seq = ++statusSeq.current
+      const stale = (): boolean => generation.current !== run || statusSeq.current !== seq
+      try {
+        const job = jobOf(await apiGet<unknown>(ROUTES.ttsDramaExportStatus.path))
+        if (stale()) return
+        if (job === null || !belongsTo(job, bookKey, chapterIndex, engineId)) {
+          // 取消已确认生效、但状态槽已被别章/别引擎的导出顶替（或服务端重启后为空）：
+          // 按已取消收口，不把「槽位换人」误报成导出失败。
+          if (opts?.fallbackCancelled === true) {
+            setError(null)
+            markCancelled()
+          } else markLost()
+          return
+        }
+        pollFailures.current = 0
+        setError(null)
+        setView(job)
+      } catch (e) {
+        if (stale()) return
+        pollFailures.current += 1
+        if (pollFailures.current >= MAX_POLL_FAILURES) {
+          markLost()
+          return
+        }
+        // 读失败不代表导出失败，保留上次进度并继续轮询。
+        setError(t('tts.export.failed', { detail: messageOf(e) }))
+        setPollTick((tick) => tick + 1)
+      }
+    },
+    [bookKey, chapterIndex, engineId, markCancelled, markLost, t],
+  )
+
   const cancel = useCallback(async (): Promise<void> => {
     const run = generation.current
+    const targetId = view?.id
+    if (targetId === undefined) return
     try {
-      const receipt = await apiSend<unknown>(ROUTES.ttsDramaExportCancel)
+      // 取消带目标身份：只停眼前这一份（旧窗口的迟到取消不落到后来启动的另一份上）
+      const receipt = await apiSend<unknown>(ROUTES.ttsDramaExportCancel, bodies.dramaExportCancel(targetId))
       if (generation.current !== run) return
-      const cancelled =
-        typeof receipt === 'object' && receipt !== null && (receipt as Record<string, unknown>).cancelled === true
-      if (!cancelled) {
-        // 取消晚于任务完成：服务说「没有可取消的」，就别把已完成的下载键盖成「已取消」。
-        const job = jobOf(await apiGet<unknown>(ROUTES.ttsDramaExportStatus.path))
-        if (generation.current !== run) return
-        if (job !== null && belongsTo(job, bookKey, chapterIndex, engineId)) setView(job)
-        else markLost()
-        return
-      }
-      // 取消成功：作废在途轮询的迟到快照，别把刚收口的「已取消」又改回「运行中」
-      generation.current += 1
-      setView((current) =>
-        current === null
-          ? current
-          : {
-              ...baseExportView(current),
-              phase: 'cancelled',
-              finishedAt: Date.now(),
-              error: t('tts.export.cancelled'),
-            },
-      )
+      // 同章的新导出可能已在别处启动，以当前快照为准；回执确认取消生效而快照已换人时，
+      // 由 fallbackCancelled 落成本地已取消终态，而不是误报任务丢失。
+      await refreshStatus({ fallbackCancelled: cancelConfirmed(receipt) })
     } catch (e) {
       if (generation.current === run) setError(t('tts.export.failed', { detail: messageOf(e) }))
     }
-  }, [bookKey, chapterIndex, engineId, markLost, t])
+  }, [refreshStatus, t, view])
 
   // 设置卡切章 / 换引擎 / 重挂：先清旧现场，再接回同书同章同引擎的后台任务（运行中→继续轮询，完成→给下载）。
   useEffect(() => {
@@ -206,39 +247,11 @@ export function TtsDramaExport({
   const running = view?.phase === 'running'
   useEffect(() => {
     if (!running) return
-    const run = generation.current
-    let disposed = false
     const timer = setTimeout(() => {
-      void (async () => {
-        try {
-          const job = jobOf(await apiGet<unknown>(ROUTES.ttsDramaExportStatus.path))
-          if (disposed || generation.current !== run) return
-          if (job !== null && belongsTo(job, bookKey, chapterIndex, engineId)) {
-            pollFailures.current = 0
-            setError(null)
-            setView(job)
-            return
-          }
-          // 任务消失 / 换成了别的书：服务端不会再给出这份快照，停止轮询并给出可行动原因
-          markLost()
-        } catch (e) {
-          if (disposed || generation.current !== run) return
-          pollFailures.current += 1
-          if (pollFailures.current >= MAX_POLL_FAILURES) {
-            markLost()
-            return
-          }
-          // 轮询是读数不是写：一次失败不把整张卡判死，留一句原因并继续等下一拍。
-          setError(t('tts.export.failed', { detail: messageOf(e) }))
-          setPollTick((tick) => tick + 1)
-        }
-      })()
+      void refreshStatus()
     }, pollIntervalMs ?? DEFAULT_POLL_MS)
-    return () => {
-      disposed = true
-      clearTimeout(timer)
-    }
-  }, [running, view, pollTick, pollIntervalMs, bookKey, chapterIndex, engineId, markLost, t])
+    return () => clearTimeout(timer)
+  }, [running, view, pollTick, pollIntervalMs, refreshStatus])
 
   if (engineId === BROWSER_TTS_ENGINE_ID) return null
 

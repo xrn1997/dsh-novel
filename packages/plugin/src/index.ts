@@ -5,7 +5,6 @@ import { ApiError, writeError } from '@dsh-novel/server/api/wire.js'
 import { AGENT_KEYS } from '@dsh-novel/shared/config-names.js'
 import { CONFIG_FIELDS, resolveConfig, type NovelConfig } from '@dsh-novel/server/config.js'
 import { acquireRejectionGuard } from '@dsh-novel/engine/rejection-guard.js'
-import type { JobHost } from '@dsh-novel/server/services/jobs/job-holder.js'
 import { log, setLogSink } from '@dsh-novel/server/services/http/log.js'
 import { readSystemProxy, redactProxyUrl, resolveProxyUrl } from '@dsh-novel/server/services/http/proxy.js'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
@@ -32,10 +31,9 @@ import { buildTools, type ToolWhen } from '@dsh-novel/server/tools/tools.js'
 // 配置口径全住 config.js；入口只 re-export 门面符号，cordis 装载期仍从这里取 `Config`（tests/packaging-build.test.ts 钉 dts）。
 export { Config, type NovelConfig, type ResolvedConfig } from '@dsh-novel/server/config.js'
 
-/** 结构镜像：webServer / tools / jobs 的 module 增强来自未安装的宿主包（完整签名以宿主发布物为准）；
- *  不能 extends Context——dsh-tools 已对 tools 做更宽增强，会冲突。`jobs` 只镜像 `start` 与 `attachController`；
- *  `start` 的 spec 形状归 `services/jobs/job-holder.ts` 的 `JobHostSpec`。kind 一律非空、带 `novel-` 前缀。
- */
+/** 结构镜像：webServer / tools 的 module 增强来自未安装的宿主包（完整签名以宿主发布物为准）；
+ *  不能 extends Context——dsh-tools 已对 tools 做更宽增强，会冲突。任务不登记宿主 `ctx.jobs`，
+ *  所以这里不镜像 jobs。 */
 /** 宿主准入面的窄镜像（`ADR-0020`）：`ctx.connection.admit` 把「这次请求带着谁的凭据」翻成对端身份。
  *  两条宿主线都有这扇门；缺席只说明这套组合没挂准入面，不说明调用者可信。返回值按 `unknown` 收——
  *  它是宿主的事，形状是 `PeerAdmission` 的两态（`{ peer }` / `{ rejection }`），由 `identityVerdict` 判。 */
@@ -61,21 +59,15 @@ interface ToolsRuntimeLike {
   include?(registry: object): () => void
   guard(guard: (execution: ToolExecution) => string | undefined): () => void
 }
-interface JobsRuntimeLike extends JobHost {
-  /** 准入闸：`start` 要求有已挂载 controller 服务该 owner；非 scoped 上下文挂的 controller 进 global layer，
-   *  对所有 owner 有效——所以这句必须由我们挂。 */
-  attachController(name: string): () => void
-}
 interface NovelContext {
   webServer: WebServerLike
   tools: ToolsRuntimeLike
-  jobs: JobsRuntimeLike
 }
 
 export const name = '@xrn1997/dsh-novel'
-/** 挂载前必须就绪的服务；名字集合由 `tests/plugin/index.test.ts` 钉住（宿主 base 补丁以 `jobs` 注册任务注册表，
- *  与 webServer 同档硬依赖）。 */
-export const inject = ['webServer', 'tools', 'jobs']
+/** 挂载前必须就绪的服务；名字集合由 `tests/plugin/index.test.ts` 钉住。任务态只在本仓持有者，
+ *  不依赖宿主的 `jobs` 注册表。 */
+export const inject = ['webServer', 'tools']
 
 /** 双重启用防御：双启用时重复注册 /novel-api 会崩宿主进程。语义是「当前有一份实例已注册」——dispose 复位，
  *  热替换与 HMR 后新实例仍能注册。只拦注册，不接管配置；第二份 config 不生效，所以留痕必须是 error
@@ -347,9 +339,9 @@ export function apply(ctx: Context, config?: NovelConfig): void {
     }
   }, 'dsh-novel: unhandledRejection guard')
 
-  // 宿主任务注册表 controller：start 的准入闸要求有已挂载 controller 服务该 owner，不挂这句我们的 start 会被拒。
-  // 非 scoped 上下文 → global layer，对所有 owner 有效。
-  ctx.effect(() => c.jobs.attachController('dsh-novel'), 'dsh-novel: job controller')
+  // 卸载信号：创建期的异步步骤（readSystemProxy / ReadingService.create 的磁盘 I/O）也要能当场中止，
+  // 不留半初始化实例；create 成功后该信号仍绑定到 service，abort 同步触发 shutdown。
+  const lifecycle = new AbortController()
 
   // ready 失败收敛为 null、日志留痕，不炸整树；派生 then 链必须带 catch，否则往进程顶层丢 unhandled rejection。
   // LocalBooks 初始化失败同样收进这条 catch。
@@ -358,6 +350,8 @@ export function apply(ctx: Context, config?: NovelConfig): void {
     // undici 不读系统代理，有代理才通的站点直连会被重置；fallback（环境变量 > Windows 系统代理）启动期只取一次，
     // 显式配置覆盖它。优先级见 `resolveProxyUrl`。
     const fallbackProxy = resolveProxyUrl({ env: process.env, systemProxy: await readSystemProxy() })
+    // 等系统代理期间已卸载：不建服务、不碰数据目录，也不按初始化故障留 error。
+    if (lifecycle.signal.aborted) return null
     const proxyUrl = (): string | null => {
       const explicit = resolved.proxyUrl?.trim()
       return explicit === undefined || explicit === ''
@@ -373,8 +367,8 @@ export function apply(ctx: Context, config?: NovelConfig): void {
       config: resolved,
       // 代理走独立的 proxyUrl 源而非 config.proxyUrl：只传 config 的直装调用方不该因此被接上网关。
       proxyUrl,
-      // 任务生命周期交宿主注册表；本仓 JobState 仍是计数与明细的唯一载体，单任务槽互斥不变。
-      jobHost: c.jobs,
+      // 创建期也能响应卸载：中止尚未完成的初始化，并在装配完成后同步触发收尾。
+      signal: lifecycle.signal,
       // 听书面：`ctx.get` 每次用时重查（社区服务可选、可能中途卸装——缺席即除名 / TTS_ENGINE_MISSING）。
       // 适配器类型只 type-only import（运行时零依赖）；合成服务与注册表由 create 用同一个 fetcher 装配。
       tts: {
@@ -394,38 +388,39 @@ export function apply(ctx: Context, config?: NovelConfig): void {
     })
     return { service }
   })().catch((e: unknown) => {
+    // 卸载取消不是初始化故障（create 内部已收尾并释放交接占位）：静默收敛为 null。
+    if (lifecycle.signal.aborted && e === lifecycle.signal.reason) return null
     log.error('service init failed（路由/工具未挂载）:', e)
     return null
   })
 
-  // 卸载时把防抖写落地：宿主重启（SIGINT → fiber 卸载）会丢掉窗口里的最后一条写，而进度是高频写。
-  // 注册得早 ⇒ 拆得晚。顺手关掉出站 dispatcher（代理连接池不该活过插件实例）。
+  // 卸载收尾：书源写任务等在途工作落盘并封注册表写闸、其余防抖写落地、关出站 dispatcher——
+  // `shutdown()` 一处编排（同数据根重建由 `ReadingService.create` 等这次交接完成）。注册得早 ⇒ 拆得晚。
   ctx.effect(() => {
     let service: ReadingService | null = null
     let disposed = false
+    const close = (s: ReadingService): void => {
+      void s.shutdown().catch((e: unknown) => {
+        log.error('卸载收尾失败：', e)
+      })
+    }
     void ready.then((r) => {
-      if (disposed) {
-        if (r !== null) {
-          void r.service.flush().catch((e: unknown) => {
-            log.error('卸载前落盘失败：', e)
-          })
-          r.service.dispose()
-        }
-        return
-      }
-      service = r?.service ?? null
+      if (r === null) return
+      if (disposed) close(r.service)
+      else service = r.service
     })
     return () => {
       disposed = true
       applied = false
+      // 先发卸载信号：创建期的旧实例经监听同步 shutdown 并登记交接，已完成的对 service 走同一条收尾（幂等）。
+      lifecycle.abort()
       if (service !== null) {
-        void service.flush().catch((e: unknown) => {
-          log.error('卸载前落盘失败：', e)
-        })
-        service.dispose()
+        const s = service
+        service = null
+        close(s)
       }
     }
-  }, 'dsh-novel: flush shelf + close fetcher')
+  }, 'dsh-novel: shutdown service')
 
   afterReady(
     ready,

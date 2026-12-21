@@ -5,7 +5,6 @@ import path from 'node:path'
 import type { SynthesisRequest, TtsDramaExportView } from '@dsh-novel/shared/wire.js'
 import { writeFileAtomicBytes } from '../cache/storage.js'
 import { log } from '../http/log.js'
-import { HostTie } from '../jobs/job-holder.js'
 import { DramaExportBusyError, DramaExportError } from './drama-types.js'
 import type {
   DramaAudioPart,
@@ -35,7 +34,6 @@ interface InternalJob {
   view: TtsDramaExportView
   input: DramaExportStart
   ctrl: AbortController
-  tie: HostTie | null
   done: Promise<void>
 }
 
@@ -54,7 +52,7 @@ function cloneView(view: TtsDramaExportView): TtsDramaExportView {
 
 /**
  * 整章导出持有者：一次只跑一份（重复提交响抛 `DramaExportBusyError`），
- * `HostTie` 的取消键与 HTTP 取消路由都落到 `cancel`；完成后音频进下载表。
+ * HTTP 取消路由落到 `cancel`；完成后音频进下载表。任务不登记宿主 `ctx.jobs`。
  */
 export class DramaExporter {
   private readonly deps: DramaExporterDeps
@@ -117,7 +115,7 @@ export class DramaExporter {
     return this.deps.now?.() ?? Date.now()
   }
 
-  /** 启动导出：同步登记宿主任务并返回首帧快照；合成在后台继续。 */
+  /** 启动导出：返回首帧快照；合成在后台继续。 */
   start(input: DramaExportStart): TtsDramaExportView {
     if (this.current?.view.phase === 'running') throw new DramaExportBusyError()
     const id = this.deps.uuid?.() ?? randomUUID()
@@ -133,18 +131,10 @@ export class DramaExporter {
       startedAt: this.now(),
     }
     const ctrl = new AbortController()
-    const tie = HostTie.open(this.deps.host, {
-      kind: 'novel-drama-export',
-      label: `整章有声剧导出 · 第 ${input.chapterIndex + 1} 章`,
-      onCancel: (reason): void => {
-        this.cancel(reason)
-      },
-    })
     const job: InternalJob = {
       view,
       input: { ...input, segments: [...input.segments] },
       ctrl,
-      tie,
       done: Promise.resolve(),
     }
     this.current = job
@@ -153,7 +143,6 @@ export class DramaExporter {
     })
     job.done = done
     this.unsettled.add(done)
-    tie?.note(`开始导出：${input.segments.length} 片（${input.engineId}）`)
     return cloneView(view)
   }
 
@@ -162,11 +151,22 @@ export class DramaExporter {
     return this.current === null ? null : cloneView(this.current.view)
   }
 
-  /** 取消运行中的导出：在途合成经 AbortSignal 立即停，取消后不产下载键。返回是否真取消了一份。 */
+  /** 取消运行中的导出（卸载 / 旧调用方：取消当前那份）：在途合成经 AbortSignal 立即停，取消后不产下载键。
+   *  返回是否真取消了一份。 */
   cancel(reason?: string): boolean {
+    return this.abortCurrent(this.current, reason ?? '用户取消')
+  }
+
+  /** 按任务身份停止：只受理 id 相同的在跑导出——旧窗口的迟到取消不落到后来启动的另一份上。 */
+  cancelJob(jobId: string, reason?: string): boolean {
     const job = this.current
+    if (job === null || job.view.id !== jobId) return false
+    return this.abortCurrent(job, reason ?? '用户取消')
+  }
+
+  private abortCurrent(job: InternalJob | null, reason: string): boolean {
     if (job === null || job.view.phase !== 'running') return false
-    this.settleCancelled(job, reason ?? '用户取消')
+    this.settleCancelled(job, reason)
     job.ctrl.abort(new Error('drama-export-cancelled'))
     return true
   }
@@ -218,11 +218,6 @@ export class DramaExporter {
       job.view = { ...job.view, phase: 'done', finishedAt: this.now(), downloadKey: job.view.id }
       job.view.done = job.view.total
       job.view.warnings = [...job.view.warnings, ...assembled.warnings]
-      job.tie?.note(`导出完成：${assembled.bytes.length} 字节（${assembled.codec.toUpperCase()}）`)
-      job.tie?.settle({
-        status: 'completed',
-        detail: `第 ${job.view.chapterIndex + 1} 章 · ${assembled.bytes.length} 字节`,
-      })
     } catch (e) {
       if (isAborted(job.ctrl)) {
         this.settleCancelled(job)
@@ -266,7 +261,6 @@ export class DramaExporter {
         if (receipt.degraded !== undefined) {
           const warning = `第 ${index + 1} 片降级为旁白音色：${receipt.degraded.reason}`
           job.view.warnings.push(warning)
-          job.tie?.note(warning)
         }
         const audio = await this.deps.loadAudio(receipt.key)
         if (audio === null) {
@@ -278,7 +272,6 @@ export class DramaExporter {
           pauseAfterMs: segment.pauseAfterMs,
         }
         job.view.done += 1
-        job.tie?.note(`合成进度 ${job.view.done}/${total}`)
       }
     }
     const concurrency = Math.max(1, Math.min(this.deps.concurrency ?? 2, total))
@@ -332,8 +325,6 @@ export class DramaExporter {
     this.dropResult(job.view.id)
     if (job.view.phase !== 'running') return
     job.view = { ...job.view, phase: 'cancelled', finishedAt: this.now(), error: reason }
-    job.tie?.note(`已取消：${reason}`)
-    job.tie?.settle({ status: 'killed', detail: reason })
   }
 
   /** 从下载表撤掉一份完成品（内存字节直接丢，磁盘文件尽力删除）。 */
@@ -353,7 +344,5 @@ export class DramaExporter {
   private fail(job: InternalJob, code: string, message: string): void {
     if (job.view.phase !== 'running') return
     job.view = { ...job.view, phase: 'failed', finishedAt: this.now(), error: message, errorCode: code }
-    job.tie?.note(`导出失败（${code}）：${message}`)
-    job.tie?.settle({ status: 'failed', detail: `${code}: ${message}` })
   }
 }

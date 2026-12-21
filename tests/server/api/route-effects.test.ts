@@ -21,6 +21,7 @@ const ROUTE_EFFECTS: Record<RouteName, Effect> = {
   sources: 'read',
   sourcesImport: 'write',
   sourcesJobStatus: 'read',
+  sourcesJobCancel: 'task',
   sourcesBatchProbe: 'write',
   sourcesBatchEnabled: 'write',
   sourcesBatchAiSearch: 'write',
@@ -36,6 +37,7 @@ const ROUTE_EFFECTS: Record<RouteName, Effect> = {
   exploreListMore: 'task',
   exploreListStatus: 'read',
   exploreListStream: 'read',
+  exploreListCancel: 'task',
   book: 'read',
   toc: 'read',
   chapter: 'read',
@@ -108,6 +110,6 @@ describe('/novel-api 副作用表（读写面各归各档）', () => {
       staticWrite: count(ROUTE_EFFECTS, 'write'),
       staticTask: count(ROUTE_EFFECTS, 'task'),
       paramWrite: count(PARAM_EFFECTS, 'write'),
-    }).toEqual({ staticRead: 27, staticWrite: 12, staticTask: 7, paramWrite: 10 })
+    }).toEqual({ staticRead: 27, staticWrite: 12, staticTask: 9, paramWrite: 10 })
   })
 })

@@ -119,10 +119,12 @@ export interface ExploreBook {
  */
 export type ExploreSnapshot = JobProgress & {
   id: string
+  /** 当前批次号：每批起跑 +1、终态再收一代。停止动作只认这一批——重试沿用同一轮 id，批次号才分得开新旧批。 */
+  batch: number
   sourceId: string
   sourceName: string
   kind: string
-  /** 这一轮被取消（`phase='failed'` 而非失败）：UI 据此不报红条。发现面只有宿主侧取消可达 */
+  /** 这一轮被取消（`phase='failed'` 而非失败）：UI 据此不报红条。服务端取消入口见 `explore/list/job-cancel`。 */
   cancelled: boolean
   /** 本轮占到的页号：第 1 页由提交带来，此后只有成功并入的那页才占号；失败/停止不算（写主 `Held.page`）。 */
   page: number

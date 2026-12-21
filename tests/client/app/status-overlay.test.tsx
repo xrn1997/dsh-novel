@@ -5,7 +5,8 @@ import { createElement } from 'react'
 import type { ReactNode } from 'react'
 import { NovelStatusOverlay } from '../../../packages/client/src/app/views/NovelStatusOverlay.js'
 import { SettingsSection } from '../../../packages/client/src/sources/views/SettingsSection.js'
-import { requestJobOpen, resetJobSurface, takeJobOpen } from '../../../packages/client/src/app/jobs.js'
+import { refreshJob, requestJobOpen, resetJobSurface, takeJobOpen } from '../../../packages/client/src/app/jobs.js'
+import { pushError, resetTransient } from '../../../packages/client/src/app/transient.js'
 import { resetSearchSurface, searchSurface } from '../../../packages/client/src/search/search-surface.js'
 import type { SearchRoundBrief } from '../../../packages/client/src/search/search-surface.js'
 import { createStore, navigate, routeStore, useStore } from '../../../packages/client/src/app/store.js'
@@ -35,6 +36,8 @@ const runningImport: JobState = {
   phase: 'running',
   total: 642,
   done: 100,
+  stopRequested: false,
+  cancelled: false,
   counts: { ok: 90, failed: 5, dupSkipped: 4, replaced: 1, review: 0 },
   issues: [],
   fileErrors: [],
@@ -81,6 +84,7 @@ const searchDepsOf = (round: SearchRoundBrief | null, pollMs = 60) => ({ readRou
 afterEach(() => {
   cleanup()
   resetJobSurface()
+  resetTransient()
   resetSearchSurface()
   resetPanelPresenceForTests()
   navigate({ name: 'shelf' })
@@ -92,6 +96,22 @@ afterEach(() => {
 const barRule = (): string => (NOVEL_CSS.match(/^\.novel-status-bar \{[\s\S]*?\}/m) ?? [''])[0]
 
 describe('NovelStatusOverlay（视图环之外的常驻状态层）', () => {
+  it('停止验证后收尾失败：切走书源面板仍能看到原因，忽略后轮询不重复提示，正常停止不报错', async () => {
+    let job: JobState = runningProbe
+    const deps = makeDeps({ fetchJobStatus: async () => job, pushError })
+    render(<NovelStatusOverlay deps={deps} focusPanel={() => {}} />)
+    await screen.findByText('验证中…')
+    job = { ...runningProbe, phase: 'failed', finishedAt: 2, stopRequested: true, error: '磁盘写失败' }
+    await act(async () => refreshJob())
+    expect(await screen.findByText(/磁盘写失败/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '忽略此错误' }))
+    await act(async () => refreshJob())
+    expect(screen.queryByText(/磁盘写失败/)).toBeNull()
+    job = { ...job, id: 'prb2', cancelled: true, error: '用户停止' }
+    await act(async () => refreshJob())
+    expect(screen.queryByRole('button', { name: '忽略此错误' })).toBeNull()
+  })
+
   it('条身锚右下且非通栏：overlay 层铺满整个 frame，顶部通栏会压住宿主会话顶栏并吃掉那一带的点击', () => {
     const css = barRule()
     expect(css).toContain('bottom:')

@@ -17,6 +17,7 @@ const snap = (over: Partial<ExploreSnapshot> = {}): ExploreSnapshot => {
   const { phase = 'running', finishedAt, error, ...fields } = over
   return {
     id: 'j1',
+    batch: 1,
     sourceId: 's9',
     sourceName: '站点甲',
     kind: '玄幻',
@@ -96,7 +97,7 @@ describe('useExploreJob', () => {
     expect(seen?.round?.books).toEqual([])
   })
 
-  it('取消不是完成：快照说 cancelled 时视图态照实带出（宿主侧取消到得了这里，UI 才分得开两件事）', async () => {
+  it('取消不是完成：快照说 cancelled 时视图态照实带出（服务端取消到得了这里，UI 才分得开两件事）', async () => {
     const deps = depsOf([snap({ phase: 'failed', cancelled: true })])
     render(<Probe deps={deps} />)
     await waitFor(() => {
@@ -304,6 +305,7 @@ describe('useExploreJob', () => {
   it('toRound 是快照到视图态的唯一投影：源身份原样带出，跨源读数不在形状里', () => {
     const job: ExploreSnapshot = {
       id: 'j1',
+      batch: 3,
       sourceId: 's9',
       sourceName: '站点甲',
       kind: '玄幻',
@@ -317,8 +319,13 @@ describe('useExploreJob', () => {
       error: '超时',
     }
     const round = toRound(job)
-    expect(round).toMatchObject({ sourceId: 's9', sourceName: '站点甲', running: false, hasMore: false })
+    expect(round).toMatchObject({ batch: 3, sourceId: 's9', sourceName: '站点甲', running: false, hasMore: false })
     expect(Object.keys(round).filter((k) => ['total', 'done', 'failures'].includes(k))).toEqual([])
+  })
+
+  it('toRound：旧 Node 半的快照缺 batch 键时按 null（不给停止入口），不编批次号', () => {
+    const legacy = { ...snap({ phase: 'done' }), batch: undefined } as unknown as ExploreSnapshot
+    expect(toRound(legacy).batch).toBeNull()
   })
 })
 
@@ -336,9 +343,12 @@ describe('useExploreJob · 续页（loadMore）', () => {
       expect(seen?.round?.running).toBe(true)
     })
     expect(deps.apiSend).toHaveBeenCalledTimes(1)
-    expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.exploreListMore)
+    expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.exploreListMore, { jobId: 'j1' })
     // 页码归服务端的下一个快照：本地自己加一，就是把「已 N 页」提前念成还没发生的事
     expect(seen?.round?.page).toBe(1)
+    // 乐观态里批次号置空：停止钮要等新批的批次号从快照回来才亮
+    expect(seen?.round?.running).toBe(true)
+    expect(seen?.round?.batch).toBeNull()
   })
 
   it('409 = 「现在没得可加载」：把钮收掉，但不报红（没得加载不是故障）', async () => {
@@ -378,5 +388,251 @@ describe('useExploreJob · 续页（loadMore）', () => {
       expect(seen?.error).toContain('续页失败')
     })
     expect(seen?.round?.hasMore).toBe(true) // 既没成功也没「没得加载」：不许替用户把路堵上
+    expect(seen?.round?.batch).toBe(1) // 失败回滚还原点击前的批次号（停止入口随之回来）
+  })
+
+  it('换轮后迟到的续页 409：不把新分类的 running / hasMore 改掉，也不挂红条', async () => {
+    let rejectMore: ((e: Error) => void) | null = null
+    let roundId = 'j1'
+    const deps = makeCoreDeps({
+      apiGet: vi.fn(async () => ({
+        job:
+          roundId === 'j1'
+            ? snap({ id: 'j1', phase: 'done', page: 1, hasMore: true })
+            : snap({ id: 'j2', sourceId: 's8', sourceName: '站点乙', kind: '都市', phase: 'running' }),
+      })),
+      apiSend: vi.fn((target: { path: string }) => {
+        if (target.path === ROUTES.exploreListMore.path) {
+          return new Promise<never>((_res, rej) => {
+            rejectMore = rej
+          })
+        }
+        roundId = 'j2'
+        return Promise.resolve({ jobId: 'j2' })
+      }),
+    })
+    const { result } = renderHook(() => useExploreJob(deps))
+    await waitFor(() => expect(result.current.round?.hasMore).toBe(true))
+    act(() => result.current.loadMore())
+    act(() => result.current.submit('s8', '都市'))
+    await waitFor(() => expect(result.current.round?.id).toBe('j2'))
+    act(() => {
+      rejectMore?.(new ApiClientError('Conflict', 409, '没有更多了'))
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(result.current.round).toMatchObject({ id: 'j2', running: true })
+    expect(result.current.error).toBeNull()
+  })
+})
+
+describe('useExploreJob · 停止', () => {
+  it('cancel：向指定轮次发 explore/list/job-cancel，成功后刷新到终态 cancelled', async () => {
+    let stopped = false
+    const apiGet = vi.fn(async () => ({
+      job: stopped
+        ? snap({ phase: 'failed', cancelled: true, error: '任务已取消：用户停止了分类浏览' })
+        : snap({ phase: 'running' }),
+    }))
+    const apiSend = vi.fn(async () => {
+      stopped = true
+      return { cancelled: true }
+    })
+    const deps = makeCoreDeps({ apiGet, apiSend })
+    const { result } = renderHook(() => useExploreJob(deps))
+    await waitFor(() => expect(result.current.round?.running).toBe(true))
+    act(() => result.current.cancel())
+    await waitFor(() => expect(apiSend).toHaveBeenCalledWith(ROUTES.exploreListCancel, { jobId: 'j1', batch: 1 }))
+    await waitFor(() => expect(result.current.round).toMatchObject({ id: 'j1', running: false, cancelled: true }))
+    expect(result.current.error).toBeNull()
+  })
+
+  it('cancel：批次号未知（旧 Node 快照）时不发停止请求', async () => {
+    const legacy = { ...snap({ phase: 'running' }), batch: undefined } as unknown as ExploreSnapshot
+    const deps = depsOf([legacy])
+    const { result } = renderHook(() => useExploreJob(deps))
+    await waitFor(() => expect(result.current.round?.running).toBe(true))
+    expect(result.current.round?.batch).toBeNull()
+    act(() => result.current.cancel())
+    await new Promise((r) => setTimeout(r, 20))
+    expect(deps.apiSend).not.toHaveBeenCalled()
+  })
+
+  it('cancel：同轮重试换了批次后，旧批次的迟到停止回执作废，不动新批的通道与错误泳道', async () => {
+    let pushFrame: ((data: string) => void) | null = null
+    let rejectOldCancel: ((e: Error) => void) | null = null
+    const apiEventStream = vi.fn(async (_path: string, onFrame: (data: string) => void, signal: AbortSignal) => {
+      pushFrame = onFrame
+      await new Promise<void>((r) => {
+        if (signal.aborted) r()
+        else signal.addEventListener('abort', () => r(), { once: true })
+      })
+    })
+    const deps = makeCoreDeps({
+      apiGet: vi.fn(async () => ({ job: snap({ id: 'j1', batch: 1, phase: 'running' }) })),
+      apiEventStream,
+      apiSend: vi.fn((target: { path: string }) =>
+        target.path === ROUTES.exploreListCancel.path
+          ? new Promise<never>((_res, rej) => {
+              rejectOldCancel = rej
+            })
+          : Promise.resolve({ jobId: 'j1' }),
+      ),
+    })
+    const { result } = renderHook(() => useExploreJob(deps))
+    await waitFor(() => expect(result.current.round).toMatchObject({ id: 'j1', batch: 1, running: true }))
+    act(() => result.current.cancel())
+    // 同轮重试：新一批（batch 3）已在跑，SSE 推来新帧
+    act(() => {
+      pushFrame?.(JSON.stringify({ job: snap({ id: 'j1', batch: 3, phase: 'running' }) }))
+    })
+    await waitFor(() => expect(result.current.round?.batch).toBe(3))
+    const streamsBefore = apiEventStream.mock.calls.length
+    act(() => {
+      rejectOldCancel?.(new Error('network down'))
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(result.current.round).toMatchObject({ id: 'j1', batch: 3, running: true })
+    expect(result.current.error).toBeNull()
+    expect(apiEventStream).toHaveBeenCalledTimes(streamsBefore)
+  })
+
+  it('submit：两次提交重叠时只认最后一次点击的回执，先发后到的旧回执作废', async () => {
+    let resolveFirst: ((v: { jobId: string }) => void) | null = null
+    const apiSend = vi.fn((target: { path: string }) =>
+      target.path === ROUTES.exploreList.path
+        ? new Promise<{ jobId: string }>((res) => {
+            if (resolveFirst === null) resolveFirst = res
+            else res({ jobId: 'j2' })
+          })
+        : Promise.resolve({ jobId: 'j2' }),
+    )
+    const deps = makeCoreDeps({
+      apiSend,
+      apiGet: vi.fn(async () => ({ job: snap({ id: 'j2', kind: '都市', phase: 'running' }) })),
+    })
+    const { result } = renderHook(() => useExploreJob(deps))
+    act(() => result.current.submit('s9', '玄幻'))
+    act(() => result.current.submit('s9', '都市'))
+    await waitFor(() => expect(result.current.round?.id).toBe('j2'))
+    act(() => resolveFirst?.({ jobId: 'j-old' }))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(result.current.round?.id).toBe('j2') // 旧提交的回执不再盖掉新轮
+    expect(result.current.round?.kind).toBe('都市')
+  })
+
+  it('cancel：SSE 已先推来终态后，迟到的取消回执不再重开观察流', async () => {
+    let pushFrame: ((data: string) => void) | null = null
+    let resolveCancel: ((v: { cancelled: boolean }) => void) | null = null
+    const apiEventStream = vi.fn(async (_path: string, onFrame: (data: string) => void, signal: AbortSignal) => {
+      pushFrame = onFrame
+      await new Promise<void>((r) => {
+        if (signal.aborted) r()
+        else signal.addEventListener('abort', () => r(), { once: true })
+      })
+    })
+    const deps = makeCoreDeps({
+      apiGet: vi.fn(async () => ({ job: snap({ phase: 'running' }) })),
+      apiEventStream,
+      apiSend: vi.fn(
+        () =>
+          new Promise<{ cancelled: boolean }>((r) => {
+            resolveCancel = r
+          }),
+      ),
+    })
+    const { result } = renderHook(() => useExploreJob(deps))
+    await waitFor(() => expect(apiEventStream).toHaveBeenCalledTimes(1))
+    act(() => result.current.cancel())
+    act(() => {
+      pushFrame?.(JSON.stringify({ job: snap({ phase: 'failed', cancelled: true }) }))
+    })
+    await waitFor(() => expect(result.current.round).toMatchObject({ running: false, cancelled: true }))
+    act(() => {
+      resolveCancel?.({ cancelled: true })
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(apiEventStream).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancel：换轮后旧轮的取消失败或成功回执不污染新轮，也不打断新轮通道', async () => {
+    let rejectOldCancel: ((e: Error) => void) | null = null
+    let resolveOldCancel: ((v: { cancelled: boolean }) => void) | null = null
+    let pushFrame: ((data: string) => void) | null = null
+    const apiEventStream = vi.fn(async (_path: string, onFrame: (data: string) => void, signal: AbortSignal) => {
+      pushFrame = onFrame
+      await new Promise<void>((r) => {
+        if (signal.aborted) r()
+        else signal.addEventListener('abort', () => r(), { once: true })
+      })
+    })
+    let cancelCalls = 0
+    const apiSend = vi.fn(async (target: { path: string }) => {
+      if (target.path === ROUTES.exploreListCancel.path) {
+        cancelCalls += 1
+        if (cancelCalls === 1) {
+          return new Promise<{ cancelled: boolean }>((_res, rej) => {
+            rejectOldCancel = rej
+          })
+        }
+        return new Promise<{ cancelled: boolean }>((res) => {
+          resolveOldCancel = res
+        })
+      }
+      return { jobId: cancelCalls === 1 ? 'j2' : 'j3' }
+    })
+    const deps = makeCoreDeps({
+      apiGet: vi.fn(async () => ({ job: snap({ id: 'j1', batch: 1, phase: 'running' }) })),
+      apiEventStream,
+      apiSend,
+    })
+    const { result } = renderHook(() => useExploreJob(deps))
+    await waitFor(() => expect(result.current.round).toMatchObject({ id: 'j1', batch: 1, running: true }))
+
+    // 1) 旧轮 j1 取消在途时切到 j2；旧轮取消失败不得污染 j2 的错误泳道
+    act(() => result.current.cancel())
+    act(() => result.current.submit('s9', '都市'))
+    await waitFor(() => expect(result.current.round?.id).toBe('j2'))
+    act(() => {
+      pushFrame?.(JSON.stringify({ job: snap({ id: 'j2', batch: 1, phase: 'running' }) }))
+    })
+    await waitFor(() => expect(result.current.round).toMatchObject({ id: 'j2', batch: 1, running: true }))
+    const streamsAfterJ2 = apiEventStream.mock.calls.length
+    act(() => {
+      rejectOldCancel?.(new Error('network down'))
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(result.current.round).toMatchObject({ id: 'j2', running: true })
+    expect(result.current.error).toBeNull()
+    expect(apiEventStream).toHaveBeenCalledTimes(streamsAfterJ2)
+
+    // 2) j2 取消在途时切到 j3；旧轮取消成功不得重开 j3 的 SSE
+    act(() => result.current.cancel())
+    act(() => result.current.submit('s9', '科幻'))
+    await waitFor(() => expect(result.current.round?.id).toBe('j3'))
+    act(() => {
+      pushFrame?.(JSON.stringify({ job: snap({ id: 'j3', batch: 1, phase: 'running' }) }))
+    })
+    await waitFor(() => expect(result.current.round).toMatchObject({ id: 'j3', batch: 1, running: true }))
+    const streamsAfterJ3 = apiEventStream.mock.calls.length
+    act(() => {
+      resolveOldCancel?.({ cancelled: false })
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(result.current.round).toMatchObject({ id: 'j3', running: true })
+    expect(apiEventStream).toHaveBeenCalledTimes(streamsAfterJ3)
+  })
+
+  it('cancel 失败只报停止失败，不清掉在跑的这一轮', async () => {
+    const deps = makeCoreDeps({
+      apiGet: vi.fn(async () => ({ job: snap({ phase: 'running' }) })),
+      apiSend: vi.fn(async () => {
+        throw new Error('boom')
+      }),
+    })
+    const { result } = renderHook(() => useExploreJob(deps))
+    await waitFor(() => expect(result.current.round?.running).toBe(true))
+    act(() => result.current.cancel())
+    await waitFor(() => expect(result.current.error).toContain('停止分类浏览失败'))
+    expect(result.current.round?.running).toBe(true)
   })
 })

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { JobRunningError } from '../http/errors.js'
 import { SourceIntake } from '../sources/intake.js'
-import { HostTie, settleTerminal } from '../jobs/job-holder.js'
-import type { JobHost, JobOutcome } from '../jobs/job-holder.js'
+import { settleTerminal } from '../jobs/job-holder.js'
+import type { JobOutcomeStatus } from '../jobs/job-holder.js'
 import { abortProbe, applyProbeResult, beginProbe, reviewDueOf } from '../sources/probe.js'
 import type { ProbeOutcome, ProbeResult } from '../sources/probe.js'
 import type { SourceRegistry } from '../sources/sources.js'
@@ -10,7 +10,8 @@ import type { NovelSource } from '../types.js'
 
 /**
  * 书源后台任务：导入/批量验证跑在服务端进程内，单任务槽——运行中互斥、结束后结果保留。任务态只在内存：DSH 重启即丢，但源已按批
- * 落盘不丢数据——导入幂等可重跑，不做任务持久化。与宿主之间那段登记机械住 `job-holder.ts`；这里只拥有导入与批量验证的计数与明细。
+ * 落盘不丢数据——导入幂等可重跑，不做任务持久化。任务不登记宿主 `ctx.jobs`：它们由插件 UI 触发、没有会话归属；
+ * 状态、取消与终态都只在本持有者（`job-holder.ts` 只提供终态机械）。
  */
 /** JobState/JobIssue 定义在 wire 契约（packages/shared/src/wire.ts）；此处 re-export 保持 import 路径可用 */
 export type { JobState, JobIssue } from '@dsh-novel/shared/wire.js'
@@ -33,12 +34,13 @@ const PROBE_CONCURRENCY = 5
 
 export class SourceJobs {
   private current: JobState | null = null
-  private readonly ties = new WeakMap<JobState, HostTie>()
+  /** 已请求停止的任务 id 与原因：协作式收手在下一个检查点生效；只对当前任务有效，换任务即清。 */
+  private cancelState: { id: string; reason: string } | null = null
+  /** 保留运行器原始 promise，卸载收尾可以观察到落盘失败。 */
+  private running: Promise<void> = Promise.resolve()
   private readonly deps: {
     registry: SourceRegistry
     probe(source: NovelSource): Promise<ProbeResult>
-    /** 宿主 `ctx.jobs` 的窄面；缺省即不登记（任务照跑） */
-    host?: JobHost
     now?: () => number
     uuid?: () => string
   }
@@ -46,8 +48,6 @@ export class SourceJobs {
   constructor(deps: {
     registry: SourceRegistry
     probe(source: NovelSource): Promise<ProbeResult>
-    /** 宿主 `ctx.jobs` 的窄面；缺省即不登记（任务照跑） */
-    host?: JobHost
     now?: () => number
     uuid?: () => string
   }) {
@@ -59,17 +59,19 @@ export class SourceJobs {
   }
 
   startImport(files: ImportFile[]): JobStarted {
-    const state = this.begin('import', `导入书源 ${files.length} 个文件`)
-    void this.runImport(state, files).catch((e: unknown) => {
-      this.fail(state, e instanceof Error ? e.message : String(e))
-    })
-    return { jobId: state.id }
+    const state = this.begin('import')
+    return this.track(state, this.runImport(state, files))
   }
 
   startBatchProbe(ids: string[]): JobStarted {
-    const state = this.begin('batch-probe', `批量验证书源 ${ids.length} 家`)
+    const state = this.begin('batch-probe')
     state.total = ids.length
-    void this.runBatchProbe(state, ids).catch((e: unknown) => {
+    return this.track(state, this.runBatchProbe(state, ids))
+  }
+
+  private track(state: JobState, running: Promise<void>): JobStarted {
+    this.running = running
+    void running.catch((e: unknown) => {
       this.fail(state, e instanceof Error ? e.message : String(e))
     })
     return { jobId: state.id }
@@ -79,56 +81,76 @@ export class SourceJobs {
     return this.deps.now?.() ?? Date.now()
   }
 
-  /** 收尾的三处写口（done / fail / cancel）集中在这里：终态与宿主结算都经 `job-holder` 的 `settleTerminal`。 */
-  private settle(state: JobState, status: JobOutcome['status'], detail: string, error?: string): void {
-    settleTerminal(state, this.ties.get(state), { status, detail, error }, this.now())
+  /** 停止当前任务（不看 id，供卸载用）：返回是否真有个在跑且尚未请求停止的轮次；实际收手发生在下一个检查点。 */
+  cancel(reason = '已取消'): boolean {
+    const state = this.current
+    if (state === null || state.phase !== 'running' || this.cancelled(state)) return false
+    state.stopRequested = true
+    this.cancelState = { id: state.id, reason }
+    return true
+  }
+
+  /** 按 id 停止：只受理读面正在展示且尚未请求停止的那一任务；换任务后的迟到回执不误伤新任务。 */
+  cancelRound(jobId: string, reason = '用户取消了任务'): boolean {
+    const state = this.current
+    if (state === null || state.phase !== 'running' || state.id !== jobId || this.cancelled(state)) return false
+    state.stopRequested = true
+    this.cancelState = { id: jobId, reason }
+    return true
+  }
+
+  /** 只等调用时在途的任务，收尾失败向卸载方报告，空闲不重报历史失败。 */
+  async drain(): Promise<void> {
+    if (this.current?.phase === 'running') await this.running
+  }
+
+  /** 收尾的三处写口（done / fail / cancel）集中在这里：终态经 `job-holder` 的 `settleTerminal`。 */
+  private settle(state: JobState, status: JobOutcomeStatus, error?: string): void {
+    settleTerminal(state, { status, ...(error === undefined ? {} : { error }) }, this.now())
   }
 
   private fail(state: JobState, error: string): void {
-    this.settle(state, 'failed', error, error)
+    this.settle(state, 'failed', error)
   }
 
-  /** 宿主是否已请求收手（协作式：在途网络请求不打断，只拦下一条）。 */
+  /** 是否已请求收手（协作式：在途网络请求不打断，只拦下一条）。 */
   private cancelled(state: JobState): boolean {
-    return this.ties.get(state)?.requested === true
+    return this.cancelState?.id === state.id
   }
 
-  /** 取消落地点：已入库/已验证的结果一律保留，只等齐落盘后收工。wire 的 `phase` 不设 'killed'——两个终态对本插件的 UI 判据没有区别，
-   *  加一态要动 wire + 三处 UI 判据，收益为零。 */
+  /** 取消结算：已落盘后再把终态记成取消（保留首次取消原因）。wire 的 `phase` 不设 'killed'（`ADR-0018` 否过）：
+   *  终态仍是 `failed`，取消另走 `cancelled` 位——界面据此说「已停止」而不是报错。 */
+  private settleCancelled(state: JobState): void {
+    const reason = this.cancelState?.id === state.id ? this.cancelState.reason : '已取消'
+    state.cancelled = true
+    this.settle(state, 'killed', `任务已取消：${reason}`)
+  }
+
+  /** 取消落地点：已入库/已验证的结果一律保留，只等齐落盘后收工。 */
   private cancelledOut(state: JobState): Promise<void> {
-    const reason = this.ties.get(state)?.reason ?? '已取消'
     return this.deps.registry.flush().then(() => {
-      this.settle(state, 'killed', `任务已取消：${reason}`, `任务已取消：${reason}`)
+      this.settleCancelled(state)
     })
   }
 
-  private begin(kind: JobKind, label: string): JobState {
+  private begin(kind: JobKind): JobState {
     if (this.current !== null && this.current.phase === 'running') throw new JobRunningError(this.current)
+    this.cancelState = null
     const state: JobState = {
       id: (this.deps.uuid ?? randomUUID)(),
       kind,
       phase: 'running',
       total: 0,
       done: 0,
+      stopRequested: false,
+      cancelled: false,
       counts: { ok: 0, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
       issues: [],
       fileErrors: [],
       startedAt: this.now(),
     }
     this.current = state
-    // 宿主登记：身份/生命周期归 ctx.jobs，本插件的 JobState 继续是计数与明细的唯一载体。kind 用 novel-* 前缀与 bash/subagent 分 namespace。
-    // 协作式取消只需记账（取下一条前查 `cancelled`），故不给 onCancel 落点。
-    const tie = HostTie.open(this.deps.host, {
-      kind: kind === 'import' ? 'novel-import' : 'novel-probe',
-      label,
-    })
-    if (tie !== null) this.ties.set(state, tie)
     return state
-  }
-
-  /** 过程行落进宿主那条任务的尾缓冲（缺席即没有挂点，不写）；行文只用既有任务词汇（源名、状态词、`error.code`），不复述 issues 明细。 */
-  private note(state: JobState, line: string): void {
-    this.ties.get(state)?.note(line)
   }
 
   private issue(state: JobState, kind: JobIssue['kind'], name: string, detail: string): void {
@@ -147,7 +169,6 @@ export class SourceJobs {
         parsed = JSON.parse(stripBom(f.text))
       } catch {
         state.fileErrors.push({ file: f.name, error: 'JSON 解析失败' })
-        this.note(state, `${f.name}：JSON 解析失败`)
         continue
       }
       if (isUnknownArray(parsed)) items.push(...parsed)
@@ -192,11 +213,11 @@ export class SourceJobs {
           )
           break
       }
-      this.note(state, `${d.kind === 'added' || d.kind === 'replaced' ? d.source.name : d.name}：${d.kind}`)
       state.done++
     }
-    await this.deps.registry.flush() // 任务完成 ⇒ 结果已落盘（落盘先于终态）
-    this.settle(state, 'completed', '')
+    await this.deps.registry.flush() // 任务完成 / 取消 ⇒ 结果已落盘（落盘先于终态）
+    if (this.cancelled(state)) this.settleCancelled(state)
+    else this.settle(state, 'completed')
   }
 
   /**
@@ -211,7 +232,6 @@ export class SourceJobs {
       seen.add(id)
       if (this.deps.registry.get(id) === undefined) {
         this.issue(state, 'failed', id, '源不存在（已跳过）')
-        this.note(state, `${id}：源不存在`)
       } else valid.push(id)
     }
     state.total = valid.length
@@ -227,7 +247,6 @@ export class SourceJobs {
         const s = this.deps.registry.get(id)
         if (s === undefined) {
           this.issue(state, 'failed', id, '源不存在（运行中被删除，已跳过）')
-          this.note(state, `${id}：源不存在`)
           state.done++
           continue
         }
@@ -237,7 +256,6 @@ export class SourceJobs {
           const halted = s.probeReview?.nextAt === null
           const why = halted ? '复核两轮未成，已停自动排期（用单源显式探针恢复）' : '复核退避未到，本轮跳过'
           this.issue(state, 'warning', s.name, why)
-          this.note(state, `${s.name}：${why}`)
           state.counts.review++ // 跳过那格也进 review 槽：本轮就没复核成
           state.done++
           continue
@@ -253,8 +271,6 @@ export class SourceJobs {
           await abortProbe(this.deps.registry, id, prev)
           state.counts.failed++
           this.issue(state, 'failed', s.name, e instanceof Error ? e.message : String(e))
-          // 过程行说「回退到哪」而不是写死 broken：abort 已把状态退回上次结论，再写 broken 会与源状态矛盾。
-          this.note(state, `${s.name}：回退为 ${this.deps.registry.get(id)?.status ?? 'unverified'}（${errCode(e)}）`)
           state.done++
           continue
         }
@@ -276,7 +292,6 @@ export class SourceJobs {
         // 跳过计数与状态类读数，只留一条任务 warning——旧 verdict 不属于新规则，不许冒充它的结论。
         if (outcome?.skipped === 'source-replaced') {
           this.issue(state, 'warning', s.name, '源已被替换（同址重导入），这一发探针不适用')
-          this.note(state, `${s.name}：源已被替换，跳过落定`)
           state.done++
           continue
         }
@@ -299,18 +314,13 @@ export class SourceJobs {
             this.issue(state, 'warning', s.name, `探针未落定（${code}）：${message}`)
           }
         }
-        // 过程行按 outcome 的落定状态写；写回失败时 finalStatus 已从内存取到同一判定。
-        this.note(
-          state,
-          r.ok ? `${s.name}：${finalStatus}` : `${s.name}：${finalStatus}（${r.error?.code ?? 'Error'}）`,
-        )
         state.done++
       }
     }
     await Promise.all(Array.from({ length: Math.min(PROBE_CONCURRENCY, Math.max(valid.length, 1)) }, worker))
-    if (this.cancelled(state)) return this.cancelledOut(state) // 已写回的状态不抹除，只等落盘收工
-    await this.deps.registry.flush() // 任务完成 ⇒ 结果已落盘（落盘先于终态）
-    this.settle(state, 'completed', '')
+    await this.deps.registry.flush() // 任务完成 / 取消 ⇒ 结果已落盘（落盘先于终态）
+    if (this.cancelled(state)) this.settleCancelled(state)
+    else this.settle(state, 'completed')
   }
 }
 

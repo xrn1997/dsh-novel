@@ -134,6 +134,10 @@ export type JobState = JobProgress & {
   kind: 'import' | 'batch-probe'
   total: number
   done: number
+  /** 已受理停止（协作式）：在跑的那一格走完并落盘后结算；运行卡据此说「正在停止」并收起停止钮。 */
+  stopRequested: boolean
+  /** 终态由用户停止（停止不是失败）：`phase='failed'` 但界面说「已停止」而非报错。 */
+  cancelled: boolean
   /** 本轮处置读数（wire 单点，客户端直接读、不从明细数）：`review` 只由「落定状态 = review」与
    *  「复核退避未到/已停排期而跳过」两格累加；`verified` 沿用结论与源不存在不进 `review`，留在
    *  `done − ok − failed − review` 的未归类余量里；探针抛错（abort 回退）按既有口径计 `failed`。 */

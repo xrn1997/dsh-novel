@@ -43,6 +43,8 @@ const RUNNING_JOB: JobState = {
   phase: 'running',
   total: 0,
   done: 0,
+  stopRequested: false,
+  cancelled: false,
   counts: { ok: 0, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
   issues: [],
   fileErrors: [],

@@ -8,12 +8,13 @@ import { BookGraphStore, storageKeyOf } from '@dsh-novel/server/services/tts/gra
 import { CORDIS_TTS_ENGINE_ID } from '@dsh-novel/shared/wire.js'
 import type { TtsSourceProfile } from '@dsh-novel/shared/wire.js'
 import { makeTempDir, trackService } from '../../../temp-dir.js'
+import { deferred } from '../../../support/async.js'
 import { must } from '../../../support/fixture.js'
 import { requestUrl } from '../../api/helpers.js'
 
 /**
- * 插件卸载时的导出收口：`ReadingService.dispose` 必须先取消在途导出、`flush` 等它落定。
- * 否则后台合成会越过插件生命周期继续跑（宿主任务条永远停在 running，还可能写盘）。
+ * 插件卸载时的导出收口：`ReadingService.shutdown` 必须先取消在途导出、`flush` 等它落定。
+ * 否则后台合成会越过插件生命周期继续跑（还可能写盘）。
  */
 
 const BASE = 'https://shutdown.example'
@@ -51,7 +52,9 @@ const voiceDesignProfile: TtsSourceProfile = {
 }
 
 describe('ReadingService 生命周期 × 整章导出', () => {
-  it('dispose 取消在途导出并等它收口：任务翻 cancelled，合成不再继续', async () => {
+  it('卸载立刻取消在途导出，不等阻塞中的书源验证返回', async () => {
+    const probing = deferred<undefined>()
+    const release = deferred<undefined>()
     let synthCalls = 0
     let aborted = false
     const speech: NormalizedSpeechSynthesis = {
@@ -75,11 +78,23 @@ describe('ReadingService 生命周期 × 整章导出', () => {
     const svc = trackService(
       await ReadingService.create({
         dir,
-        fetchImpl,
+        fetchImpl: async (input) => {
+          if (requestUrl(input).includes('/search')) {
+            probing.resolve(undefined)
+            await release.promise
+          }
+          return fetchImpl(input)
+        },
         tts: { speechSynthesis: () => speech },
       }),
     )
-    const imported = await svc.importOne(rawSource)
+    const imported = await svc.importOne({
+      ...rawSource,
+      searchUrl: `${BASE}/search?q={{key}}`,
+      ruleBookList: '@css:.b',
+      ruleBookName: 'tag.a@text',
+      ruleBookUrl: 'tag.a@href',
+    })
     svc.shelfAdd(BOOK_URL, { sourceId: must(imported.sourceId, '导入源 id'), title: '卸载之书', author: '某作者' })
 
     const started = await svc.ttsDramaExportStart({
@@ -94,12 +109,49 @@ describe('ReadingService 生命周期 × 整章导出', () => {
     }
     expect(synthCalls, '导出已进入合成阶段').toBeGreaterThan(0)
 
-    svc.dispose()
-    await svc.flush()
-
-    expect(aborted, '在途合成收到取消位').toBe(true)
+    svc.startBatchProbeJob([must(imported.sourceId, '导入源 id')])
+    await probing.promise
+    const closing = svc.shutdown()
+    try {
+      expect(aborted, '在途合成收到取消位').toBe(true)
+    } finally {
+      release.resolve(undefined)
+      await closing
+    }
     expect(svc.ttsDramaExportStatus()?.phase, '卸载后任务不许停在 running').toBe('cancelled')
     expect(synthCalls).toBeGreaterThan(0)
+  })
+
+  it('准备导出时卸载：迟到的章节不能再启动合成', async () => {
+    const reading = deferred<undefined>()
+    const release = deferred<undefined>()
+    const synthesize = vi.fn(async () => {
+      throw new Error('不应启动合成')
+    })
+    const svc = trackService(
+      await ReadingService.create({
+        dir: await makeTempDir('novel-drama-prepare-'),
+        fetchImpl: async (input) => {
+          if (requestUrl(input).includes('/c/1.html')) {
+            reading.resolve(undefined)
+            await release.promise
+          }
+          return fetchImpl(input)
+        },
+        tts: { speechSynthesis: () => ({ profile: voiceDesignProfile, ready: true, synthesize }) },
+      }),
+    )
+    const { sourceId } = await svc.importOne(rawSource)
+    svc.shelfAdd(BOOK_URL, { sourceId: must(sourceId, '导入源 id'), title: '卸载之书' })
+    const params = { bookKey: BOOK_URL, chapterIndex: 0, engineId: CORDIS_TTS_ENGINE_ID }
+    const pending = svc.ttsDramaExportStart(params)
+    await reading.promise
+    await svc.shutdown()
+    release.resolve(undefined)
+    await expect(pending).rejects.toThrow(/卸载/)
+    await expect(svc.ttsDramaExportStart(params)).rejects.toThrow(/卸载/)
+    expect(svc.ttsDramaExportStatus()).toBeNull()
+    expect(synthesize).not.toHaveBeenCalled()
   })
 
   it('prepareDrama 经过 loadCasting 读取图谱：迁移写盘失败时仍沿用认领到的旧版旁白音色', async () => {
@@ -180,8 +232,7 @@ describe('ReadingService 生命周期 × 整章导出', () => {
       )
     } finally {
       persistSpy.mockRestore()
-      svc.dispose()
-      await svc.flush()
+      await svc.shutdown()
     }
   })
 })

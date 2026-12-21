@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
+import { bodies, ROUTES } from '@dsh-novel/shared/wire.js'
 import type { ImportFileBody, JobState, SourceProbeReply, SourcePublic } from '@dsh-novel/shared/wire.js'
 import { must, pick } from '../../support/fixture.js'
 import { makeTempDir, trackService } from '../../temp-dir.js'
@@ -51,6 +52,87 @@ async function pollDone(b: string): Promise<JobState> {
 }
 
 describe('sources 面（后台任务版）', () => {
+  it('POST /sources/job-cancel：缺 jobId → 400；没有在跑的任务 → cancelled=false', async () => {
+    const url = `${base}/novel-api/${ROUTES.sourcesJobCancel.path}`
+    expect((await fetch(url, { method: 'POST' })).status).toBe(400)
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.jobCancel('no-such-job')),
+    })
+    expect(r.status).toBe(200)
+    expect(await valueOf<{ cancelled: boolean }>(r)).toEqual({ cancelled: false })
+  })
+  it('POST /sources/job-cancel：停止运行中的批量验证任务 → 首次 true、重复 false，终态落为取消并保留已跑结果', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const dir = await makeTempDir('novel-api-cancel-')
+    const localSvc = trackService(
+      await ReadingService.create({
+        dir,
+        fetchImpl: async () => {
+          await gate
+          return new Response(SEARCH_HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+        },
+      }),
+    )
+    const srv = await startServer(localSvc)
+    try {
+      const batch = Array.from({ length: 6 }, (_, i) => ({
+        ...rawSource,
+        bookSourceName: `C${i}`,
+        bookSourceUrl: `https://c${i}.example`,
+        searchUrl: `https://c${i}.example/search?q={{key}}`,
+      }))
+      const imp = await fetch(`${srv.base}/novel-api/${ROUTES.sourcesImport.path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ files: [{ name: 'c.json', text: JSON.stringify(batch) }] }),
+      })
+      expect(imp.status).toBe(200)
+      await pollDone(srv.base)
+      const ids = (await valueOf<SourcePublic[]>(await fetch(`${srv.base}/novel-api/${ROUTES.sources.path}`))).map(
+        (s) => s.id,
+      )
+      const started = await valueOf<{ jobId: string }>(
+        await fetch(`${srv.base}/novel-api/${ROUTES.sourcesBatchProbe.path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(bodies.ids(ids)),
+        }),
+      )
+      await new Promise((r) => setTimeout(r, 10))
+      const postCancel = async (id: string) =>
+        valueOf<{ cancelled: boolean }>(
+          await fetch(`${srv.base}/novel-api/${ROUTES.sourcesJobCancel.path}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(bodies.jobCancel(id)),
+          }),
+        )
+      expect(await postCancel('wrong-job-id')).toEqual({ cancelled: false })
+      expect(await postCancel(started.jobId)).toEqual({ cancelled: true })
+      expect(await postCancel(started.jobId)).toEqual({ cancelled: false })
+      // 受理后、在途探针还没回来：读面是 running + stopRequested（界面据此说「正在停止」并收起停止钮）
+      const inFlight = await valueOf<{ job: JobState | null }>(
+        await fetch(`${srv.base}/novel-api/${ROUTES.sourcesJobStatus.path}`),
+      )
+      expect(inFlight.job).toMatchObject({ id: started.jobId, phase: 'running', stopRequested: true, cancelled: false })
+      release()
+      const settled = await pollDone(srv.base)
+      expect(settled.phase).toBe('failed')
+      expect(settled.cancelled).toBe(true) // 停止不是失败：界面说「已停止」而非「导入中断」
+      expect(settled.stopRequested).toBe(true)
+      expect(settled.error ?? '').toContain('已取消')
+      expect(settled.done).toBeLessThan(settled.total)
+    } finally {
+      release()
+      await localSvc.flush()
+      await srv.close()
+    }
+  })
   it('POST /sources/import → jobId；轮询 job-status 至 done；GET /sources 可见且新源 unverified（不探针钉死）', async () => {
     const r1 = await fetch(`${base}/novel-api/sources/import`, {
       method: 'POST',

@@ -51,7 +51,7 @@ const sourceSub = (s: ExploreSources['sources'][number]): string =>
 export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): ReactNode {
   const t = useCopy()
   const plain = useStoreValue(prefsStore, (p) => p.readingMode === 'moyu')
-  const { round, error, submit, restored, loadMore } = useExploreJob(deps, t)
+  const { round, error, submit, restored, loadMore, cancel } = useExploreJob(deps, t)
   /** 可选源清单（`null` = 还在读）：**空清单**是「库里没有源提供分类浏览」，与读面失败不是一件事 */
   const [sources, setSources] = useState<ExploreSources['sources'] | null>(null)
   const [sourcesError, setSourcesError] = useState<string | null>(null)
@@ -239,7 +239,9 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
                       onClick={() => {
                         if (navigation === 'open') {
                           setNavigation('closed')
-                          if (k === kind && error === null) return
+                          // 首批停止后没有续页入口，允许重选同类。续页停止则保留已到手的书单。
+                          const retryFirstPage = round?.cancelled && round.books.length === 0
+                          if (k === kind && error === null && !retryFirstPage) return
                         }
                         pick(s.id, k)
                       }}
@@ -363,10 +365,16 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
                 <EmptyState title={empty.title} hint={empty.hint} />
               )}
               {/* 尾行按**有没有轮次**渲染；`disabled` 只认**本地按下之后**那一段——服务端在途时
-                  `hasMore` 本已是 false。 */}
+                  `hasMore` 本已是 false。在跑那一批可以停（要带批次号）：服务端立即落终态，已到手的书单保留；
+                  批次号未知（刚提交 / 刚续页的首帧未到 / 旧 Node 快照）不亮停止钮。 */}
               {round === null ? null : (
                 <div className="novel-city-foot">
                   <span>{roundReadout(round, t)}</span>
+                  {round.running && round.batch !== null ? (
+                    <button type="button" className="novel-btn sm" onClick={cancel}>
+                      {t('city.stop')}
+                    </button>
+                  ) : null}
                   {round.hasMore ? (
                     <button className="novel-btn sm" disabled={round.running} onClick={loadMore}>
                       {plural(t, round.page, 'city.loadMore.one', 'city.loadMore.other', { n: round.page })}

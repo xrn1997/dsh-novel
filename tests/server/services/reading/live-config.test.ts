@@ -27,8 +27,7 @@ describe('ReadingService 活配置', () => {
     expect(svc.localImportMaxBytes).toBe(1024)
     flip(max, 2048)
     expect(svc.localImportMaxBytes).toBe(2048)
-    svc.dispose()
-    await svc.flush()
+    await svc.shutdown()
   })
 
   it('ttsCacheMaxBytes 是活值：写入按当前上限淘汰最旧的，翻大后新条目留存', async () => {
@@ -55,8 +54,7 @@ describe('ReadingService 活配置', () => {
     const third = await svc.ttsSynthesize({ engineId: 'builtin:baidu', text: '第三段', rate: 1 })
     const hit = must(await svc.ttsOpenAudio(third.key), '翻大上限后的第三段缓存')
     hit.stream.destroy()
-    svc.dispose()
-    await svc.flush()
+    await svc.shutdown()
   })
 })
 

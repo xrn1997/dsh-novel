@@ -19,7 +19,7 @@
 | 助手工具 / 技能 / 授权 | [`0144`](./0144-agent-tool-exposure.md)（暴露档位）、[`0163`](./0163-tool-delivery-by-host-generation.md)（代际投递）、[`0191`](./0191-skill-load-from-session-log.md)（技能加载）、[`0189`](./0189-live-agent-permissions.md)（动作权限）、[`0190`](./0190-agent-policy-via-host-hooks.md)（审批与复核） |
 | 契约 / 路由 / body | [`0009`](./0009-wire-single-owner.md)（wire 单点）、[`0051`](./0051-dispatch-derived-matching.md)（路由表派生）、[`0175`](./0175-wire-split-values-routes.md)（wire 拆两段） |
 | 浏览器半 / 面板 / 状态 | [`0046`](./0046-panel-shelf-projection.md)（面板期投影与可丢弃投影）、[`0114`](./0114-feature-first-directories.md)（feature-first 目录）、[`0085`](./0085-client-job-channel-owns-the-ceremony.md)（任务观察通道）、[`0137`](./0137-settings-tab-in-novel-panel.md)（设置入口）、[`0037`](./0037-modal-contract-and-single-reader-surface.md)（浮层与焦点）、[`0045`](./0045-reader-scene-controller.md)（阅读场景） |
-| 宿主 / 打包 / 发布 | [`0020`](./0020-host-contract-boundaries.md)（前缀 / peer / 类型镜像）、[`0021`](./0021-platform-modules-intersection.md)（平台模块交集）、[`0049`](./0049-release-artifact-channel.md)（Release tarball）、[`0109`](./0109-host-contract-types-borrowed.md)（type-only 借）、[`0184`](./0184-install-gate-in-engines-dsh.md)（安装闸 / 真机账本）、[`0034`](./0034-host-observability-legs.md)（宿主日志和任务输出） |
+| 宿主 / 打包 / 发布 | [`0020`](./0020-host-contract-boundaries.md)（前缀 / peer / 类型镜像）、[`0021`](./0021-platform-modules-intersection.md)（平台模块交集）、[`0049`](./0049-release-artifact-channel.md)（Release tarball）、[`0109`](./0109-host-contract-types-borrowed.md)（type-only 借）、[`0184`](./0184-install-gate-in-engines-dsh.md)（安装闸 / 真机账本）、[`0034`](./0034-host-observability-legs.md)（宿主日志与控制台） |
 | 文档与门 | [`0053`](./0053-typescript-strict-tiers-and-lint-ownership.md)（严格档位与 lint 归属）、[`0179`](./0179-four-docs-and-meta-test-retirement.md)（四份文档与元测试退役）、[`0099`](./0099-compat-gates-two-piece.md)（书源兼容判据） |
 | 本地导入 / EPUB | [`0056`](./0056-epub-html-named-entities.md)（XML 实体处理）、[`0061`](./0061-import-failure-radius-by-subject.md)（失败范围）、[`0063`](./0063-radius-declared-by-subject.md)（拒收与留痕）、[`0178`](./0178-large-txt-import-worker.md)（大 TXT 导入） |
 | 阅读位置 / 跟读 | [`0089`](./0089-reader-position-lines-start-below-the-topbar.md)（顶条遮挡）、[`0106`](./0106-viewport-top-gap-attribution-follows-next-item.md)（块间空档）、[`0094`](./0094-reader-relocation-reveals-paragraph.md)（回到阅读器）、[`0116`](./0116-mode-anchor-in-reader-session.md)（切换模式）、[`0128`](./0128-follow-yield-single-home.md)（用户接管）、[`0188`](./0188-moyu-listen-follow-paragraph.md)（摸鱼跟段） |
@@ -46,9 +46,9 @@
 | [`0015`](./0015-one-door-for-request-and-outbound.md) | 生效中 | 请求组装与出站为什么各只有一个门口，URL 为什么要带选项 |
 | [`0016`](./0016-error-two-tier-and-origin-fence.md) | 生效中 | 错误到 HTTP 为什么是两分法，fence 为什么放行无 Referer、又为什么要钉 Host 名单（含别名逃生口的代价） |
 | [`0017`](./0017-degrade-with-boundary.md) | 生效中 | 哪些失败允许降级留痕，哪些必须炸（这条边界在哪）（「零命中不得静默」的适用面已由 `0031` 收窄到首屏） |
-| [`0018`](./0018-server-side-jobs-and-progress.md) | 生效中 | 在途工作为什么归服务端，停止为什么不等于失败 |
+| [`0018`](./0018-server-side-jobs-and-progress.md) | 生效中 | 在途工作为什么归服务端，停止为什么不等于失败（任务登记宿主 `ctx.jobs` 与宿主侧取消一条已撤：任务没有会话归属，改由插件自己的取消路由） |
 | [`0019`](./0019-tool-surface-vs-wire-contracts.md) | 生效中 | 工具面与 HTTP 面为什么共用门面、两套可空口径为什么不冲突 |
-| [`0020`](./0020-host-contract-boundaries.md) | 生效中 | 前缀、peer 区间、类型镜像为什么都不是口味问题（决定② 的下限收窄到支持工具可见性判据的宿主；决定② 的安装闸已由 `0184` 改到 `engines.dsh`、决定③ 的账本移入 `xrn1997.dshReleases`；决定④ 已由 `0109` 收窄） |
+| [`0020`](./0020-host-contract-boundaries.md) | 生效中 | 前缀、peer 区间、类型镜像为什么都不是口味问题（决定② 的下限收窄到支持工具可见性判据的宿主；决定② 的安装闸已由 `0184` 改到 `engines.dsh`、决定③ 的账本移入 `xrn1997.dshReleases`；决定④ 已由 `0109` 收窄；决定⑤ 的 `jobs` 硬依赖已撤——插件不再登记宿主任务） |
 | [`0021`](./0021-platform-modules-intersection.md) | 生效中 | 平台模块表为什么取交集不取并集 |
 | [`0025`](./0025-legado-surfaces-not-adopted.md) | 生效中 | legado 的哪些面我们**明确不接**，以及为什么这不是欠账（对称加密拒绝决定已由 `0143` 取代） |
 | [`0027`](./0027-legado-explore-declarative-only.md) | 生效中 | legado 的发现入口接哪几种形态，脚本那档为什么不接 |
@@ -58,9 +58,9 @@
 | [`0031`](./0031-content-empty-is-per-chapter.md) | 生效中 | 「空正文必炸」为什么只管首屏、不管跟进链上的续页 |
 | [`0032`](./0032-search-relevance-partition.md) | 生效中 | 搜索结果为什么按相关性分三档折叠，而不是对不匹配的条目直接丢弃 |
 | [`0033`](./0033-search-book-view.md) | 生效中 | 搜索结果的默认轴为什么从按源换成按书，而归并只进呈现层、不碰架位 |
-| [`0034`](./0034-host-observability-legs.md) | 生效中 | 宿主日志与控制台互补。任务输出按字节游标拉取，完整结果由任务快照提供 |
+| [`0034`](./0034-host-observability-legs.md) | 生效中 | 宿主日志与控制台互补（任务过程行经宿主 output 拉源输出一条已随宿主任务注册撤除） |
 | [`0035`](./0035-plugin-config-page-live-refs.md) | 生效中 | 运行参数使用活配置，保存后无需重载插件。入口迁到小说面板见 `0137`，表单读写见 `0192` |
-| [`0036`](./0036-extract-mechanics-not-forwarding-shells.md) | 生效中 | 收口为什么只抽机械（挂点、信号、装配）而不抽转发壳（route 注册壳、任务运行器泛型） |
+| [`0036`](./0036-extract-mechanics-not-forwarding-shells.md) | 生效中 | 收口为什么只抽机械（挂点、信号、装配）而不抽转发壳（route 注册壳、任务运行器泛型）；宿主任务登记挂点已随 `ctx.jobs` 接线撤除 |
 | [`0037`](./0037-modal-contract-and-single-reader-surface.md) | 生效中 | 遮罩模态共用焦点和键盘契约，阅读浮层互斥，Esc 一次只关闭最上层 |
 | [`0038`](./0038-client-copy-host-locale.md) | 生效中 | 客户端文案为什么归宿主 locale、字典为什么是 TS 模块、locale 缺席时为什么回退中文 |
 | [`0039`](./0039-cookie-jar-cross-source.md) | 生效中 | HTTP Cookie 按域和路径跨源复用登录态。公共后缀校验和脚本可见范围见 `0172` |

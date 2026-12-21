@@ -574,7 +574,7 @@ describe('search/job 面（后台搜索任务的提交与快照读取）', () =>
     await settle() // 假 fetch 秒回：本轮通常早已终态
     expect((await apiSendOf(ROUTES.searchJobCancel.path, {})).status).toBe(400)
     expect((await apiSendOf(ROUTES.searchJobCancel.path, { jobId: ' ' })).status).toBe(400)
-    const body = bodies.searchJobCancel(must(json.value, 'jobId').jobId)
+    const body = bodies.jobCancel(must(json.value, 'jobId').jobId)
     const r = await apiSendOf(ROUTES.searchJobCancel.path, body)
     expect(r.status).toBe(200)
     const cancelled = must(r.body.value, 'cancelled')

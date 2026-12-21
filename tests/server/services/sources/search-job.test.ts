@@ -3,10 +3,8 @@ import { SearchJobs } from '@dsh-novel/server/services/sources/search-job.js'
 import type { SearchJobRun } from '@dsh-novel/server/services/sources/search-job.js'
 import { SEARCH_HITS_CAP_PER_SOURCE, SEARCH_JOB_RETENTION_MS } from '@dsh-novel/shared/wire.js'
 import type { SearchGroup, SearchHit } from '@dsh-novel/shared/wire.js'
-import { DEFAULT_JOB_OUTPUT_BYTES } from '@dsh-novel/server/services/jobs/job-tail.js'
 import { tick } from '../../../support/async.js'
 import { must, pick } from '../../../support/fixture.js'
-import { jobHostDouble } from '../../../support/job-host.js'
 
 /** 搜索后台任务的持有者：整轮结果住服务端，读面给游标增量。为什么必须在服务端——
  *  浏览器半自持在途循环时，切界面即丢结果。 */
@@ -102,15 +100,12 @@ describe('SearchJobs 读面快照', () => {
     expect(jobs.snapshot(0)).toBeNull()
   })
 
-  it('换轮后旧页面和旧宿主句柄都不能停止新轮，同轮停止只结算一次且保留分组', async () => {
-    const h = jobHostDouble()
-    const jobs = new SearchJobs({ host: h.host })
+  it('换轮后旧页面的停止回执不能停止新轮，同轮停止只结算一次且保留分组', async () => {
+    const jobs = new SearchJobs()
     const first = jobs.start('同词', 1, manualRun().run)
-    const old = h.last()
     const second = manualRun()
     const current = jobs.start('同词', 2, second.run)
     second.emit(group('命中', 1))
-    old.cancel('旧宿主迟到')
     expect(jobs.snapshot()).toMatchObject({ id: current.jobId, phase: 'running' })
     expect(jobs.cancelRound(first.jobId)).toBe(false)
     expect(jobs.snapshot()?.cancelled).toBe(false)
@@ -119,9 +114,8 @@ describe('SearchJobs 读面快照', () => {
     expect(jobs.snapshot()).toMatchObject({ id: current.jobId, cancelled: true, added: [{ sourceId: '命中' }] })
   })
 
-  it('停止（cancel）：标 cancelled、已 emit 的分组照旧可读、宿主仍结算 killed', async () => {
-    const h = jobHostDouble()
-    const jobs = new SearchJobs({ host: h.host })
+  it('停止（cancel）：标 cancelled、已 emit 的分组照旧可读', async () => {
+    const jobs = new SearchJobs()
     const m = manualRun()
     jobs.start('斗罗', 3, m.run)
     m.emit(group('a', 1))
@@ -132,7 +126,6 @@ describe('SearchJobs 读面快照', () => {
     expect(s?.error).toContain('用户停止了搜索')
     expect(s?.added.map((g) => g.sourceId)).toEqual(['a']) // 停止 ≠ 放弃：已经搜出来的还在
     await tick(5)
-    expect(h.settled).toEqual(['killed']) // 宿主侧口径不变
     expect(jobs.cancel()).toBe(false) // 再点一次是空操作，不是第二次终态
   })
 
@@ -158,57 +151,6 @@ describe('SearchJobs 读面快照', () => {
   })
 })
 
-describe('SearchJobs 登记给宿主 ctx.jobs（与写任务同一口径）', () => {
-  it('kind novel-search、label 带关键词；自然收尾 completed、被取消 killed', async () => {
-    const h = jobHostDouble()
-    const jobs = new SearchJobs({ host: h.host })
-    const m = manualRun()
-    jobs.start('斗罗', 1, m.run)
-    expect(h.kinds).toEqual(['novel-search'])
-    expect(h.labels[0]).toContain('斗罗')
-    expect(jobs.snapshot()?.cancelled).toBe(false) // 没停过就是 false：字段恒在，不靠缺键表达「否」
-    m.emit(group('a', 1))
-    m.finish()
-    await tick(5)
-    expect(h.settled).toEqual(['completed'])
-    const never: SearchJobRun = () => new Promise<void>(() => {}) // 只能被取消收手
-    jobs.start('斗罗2', 1, never)
-    expect(jobs.cancel('换关键词了')).toBe(true)
-    await tick(5)
-    expect(h.settled).toEqual(['completed', 'killed'])
-  })
-
-  it('每源答话一行留在 output 拉源里，偏移游标不重复交付', async () => {
-    const h = jobHostDouble()
-    const m = manualRun()
-    const jobs = new SearchJobs({ uuid: () => 'sj-readout', host: h.host })
-    jobs.start('斗罗', 3, m.run)
-    m.emit(group('a', 1))
-    m.finish()
-    expect(h.last().read()).toContain('a')
-    expect(h.last().read()).toBe('') // 游标已推进：只给增量
-    expect(must(h.last().spec, '任务 spec').outputLimitBytes).toBe(DEFAULT_JOB_OUTPUT_BYTES)
-  })
-
-  it('过程行把源状态与截断分轴：条数用 cap 后值，截断时附原始数', () => {
-    const h = jobHostDouble()
-    const m = manualRun()
-    const jobs = new SearchJobs({ uuid: () => 'sj-readout-cap', host: h.host })
-    jobs.start('斗罗', 1, m.run)
-    const raw = SEARCH_HITS_CAP_PER_SOURCE + 5
-    m.emit({ ...group('a', raw), status: 'unverified' })
-    m.emit({ ...group('b', 0), error: { code: 'Timeout', message: '慢' } })
-    m.finish()
-    const out = h.last().read()
-    expect(out).toContain(`${SEARCH_HITS_CAP_PER_SOURCE} 条`)
-    expect(out).toContain(`原始 ${raw}`)
-    expect(out).toContain('源 unverified')
-    expect(out).toContain('b：失败（Timeout）')
-  })
-})
-
-/** SSE 通道（`GET search/job-stream`）的地基：持有者只发「变了」信号，游标归每条连接。
- *  信号不带数据是刻意的——多观察者各带各的游标读同一份持有物，谁都不替别人决定进度。 */
 describe('SearchJobs.subscribe（推送加速器的事件口）', () => {
   it('新一轮 / 每次 emit / 终态各响一次；退订后静默', async () => {
     const jobs = new SearchJobs()

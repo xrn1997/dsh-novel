@@ -7,7 +7,6 @@ import type { NovelSource } from '@dsh-novel/server/services/types.js'
 import { JobRunningError, SourceJobs } from '@dsh-novel/server/services/local/import-job.js'
 import type { JobState } from '@dsh-novel/server/services/local/import-job.js'
 import { SourceIntake } from '@dsh-novel/server/services/sources/intake.js'
-import { DEFAULT_JOB_OUTPUT_BYTES } from '@dsh-novel/server/services/jobs/job-tail.js'
 import { makeTempDir } from '../../../temp-dir.js'
 import { must, pick } from '../../../support/fixture.js'
 
@@ -493,8 +492,7 @@ describe('批量验证任务', () => {
     expect(j.issues.some((i) => i.detail.includes('TypeError'))).toBe(false)
   })
 })
-// ── 宿主后台任务注册表（ctx.jobs）接线：生命周期归宿主，counts 与单槽仍归本插件 ──
-import { jobHostDouble } from '../../../support/job-host.js'
+// ── 任务生命周期：插件内持有者自己取消，不登记宿主 ctx.jobs ──
 
 const filesOf = (n: number) => [
   {
@@ -503,30 +501,17 @@ const filesOf = (n: number) => [
   },
 ]
 
-describe('任务生命周期归 ctx.jobs（生产方接线 + 协作式取消）', () => {
-  it('导入任务在宿主登记：kind novel-import、label 说清条数，收尾兑现 completed', async () => {
-    const dir = await makeTempDir('novel-job-h1-')
-    const registry = await SourceRegistry.load(dir)
-    const h = jobHostDouble()
-    const jobs = new SourceJobs({ registry, probe: async () => okProbe, host: h.host })
-    jobs.startImport([
-      { name: 'a.json', text: JSON.stringify([raw('A', 'https://a.com')]) },
-      { name: 'b.json', text: JSON.stringify([raw('B', 'https://b.com')]) },
-    ])
-    expect(h.captures).toHaveLength(1)
-    const tie = must(h.captures[0], '宿主登记')
-    expect(tie.spec.kind).toBe('novel-import')
-    expect(tie.spec.label).toContain('2') // 宿主/模型看得见这活有多大
-    const j = await waitDone(jobs)
-    expect(j.phase).toBe('done') // 自有 JobState 语义一字未改
-    await expect(tie.done).resolves.toMatchObject({ status: 'completed' })
+describe('任务生命周期（插件内持有者 + 协作式取消）', () => {
+  it('导入任务在插件内完成，不依赖宿主任务注册表', async () => {
+    const { jobs } = await mkJobs()
+    jobs.startImport(filesOf(1))
+    expect((await waitDone(jobs)).phase).toBe('done')
   })
 
-  it('批量验证登记为 novel-probe；宿主 cancel 后在取下一条前收手，跑过的不抹除', async () => {
+  it('批量验证：cancelRound 后在取下一条前收手，跑过的不抹除', async () => {
     const dir = await makeTempDir('novel-job-h2-')
     const registry = await SourceRegistry.load(dir)
-    const h = jobHostDouble()
-    const seeder = new SourceJobs({ registry, probe: async () => okProbe, host: h.host })
+    const seeder = new SourceJobs({ registry, probe: async () => okProbe })
     seeder.startImport(filesOf(8)) // 8 源 > PROBE_CONCURRENCY 5
     await waitDone(seeder)
     const ids = registry.list().map((s) => s.id)
@@ -540,61 +525,180 @@ describe('任务生命周期归 ctx.jobs（生产方接线 + 协作式取消）'
         await gate
         return okProbe
       },
-      host: h.host,
     })
-    jobs.startBatchProbe(ids)
-    const tie = must(h.captures.at(-1), '宿主登记')
-    expect(tie.spec.kind).toBe('novel-probe')
+    const { jobId } = jobs.startBatchProbe(ids)
     await new Promise((r) => setTimeout(r, 5))
-    tie.cancel('用户从宿主取消') // 在途 5 发探针不打断，只拦后续取条目
+    expect(jobs.cancelRound('another-job')).toBe(false) // 别的任务 id 不停这一轮
+    expect(jobs.status()).toMatchObject({ stopRequested: false, cancelled: false })
+    expect(jobs.cancelRound(jobId, '用户取消')).toBe(true) // 在途 5 发探针不打断，只拦后续取条目
+    expect(jobs.status()?.stopRequested).toBe(true) // 已受理停止：运行卡据此说「正在停止」
+    expect(jobs.cancelRound(jobId, '重复原因')).toBe(false) // 重复停止幂等且不覆盖首次原因
     release()
     const j = await waitDone(jobs)
     expect(j.phase).toBe('failed')
+    expect(j.cancelled).toBe(true) // 停止不是失败：界面据 cancelled 说「已停止」而非「导入中断」
     expect(j.error ?? '').toContain('已取消')
-    expect(j.error ?? '').toContain('用户从宿主取消')
+    expect(j.error ?? '').toContain('用户取消')
+    expect(j.error ?? '').not.toContain('重复原因')
     expect(j.done).toBeLessThan(j.total) // 确实没跑完全部
-    await expect(tie.done).resolves.toMatchObject({ status: 'killed' })
     expect(registry.list().some((s) => s.status === 'verified')).toBe(true) // 跑过的那批保留
   })
 
-  it('宿主缺席（单测直构 / 无 jobs 的组合）→ 任务照跑，不因缺注册表而炸', async () => {
+  it('停止时落盘失败：终态落为真实失败（带原因），不冒充已停止', async () => {
+    const dir = await makeTempDir('novel-job-cancel-flush-fail-')
+    const registry = await SourceRegistry.load(dir)
+    const seeder = new SourceJobs({ registry, probe: async () => okProbe })
+    seeder.startImport(filesOf(6))
+    await waitDone(seeder)
+    const ids = registry.list().map((s) => s.id)
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const jobs = new SourceJobs({
+      registry,
+      probe: async () => {
+        await gate
+        return okProbe
+      },
+    })
+    const { jobId } = jobs.startBatchProbe(ids)
+    await new Promise((r) => setTimeout(r, 5))
+    expect(jobs.cancelRound(jobId, '用户取消')).toBe(true)
+    vi.spyOn(registry, 'flush').mockRejectedValueOnce(new Error('磁盘写失败'))
+    release()
+    const j = await waitDone(jobs)
+    expect(j.phase).toBe('failed')
+    expect(j.cancelled).toBe(false) // 真实失败，不是已停止
+    expect(j.error).toContain('磁盘写失败')
+  })
+
+  it('导入任务：cancelRound 协作式收手保留已入库源；末条/flush 期间取消仍落为取消态', async () => {
+    const dir = await makeTempDir('novel-job-import-cancel-')
+    const registry = await SourceRegistry.load(dir)
+    const origEdit = registry.edit.bind(registry)
+    let releaseFirst: () => void = () => {}
+    const firstGate = new Promise<void>((r) => {
+      releaseFirst = r
+    })
+    let edits = 0
+    vi.spyOn(registry, 'edit').mockImplementation(async (recipe) => {
+      edits += 1
+      if (edits === 1) await firstGate
+      return origEdit(recipe)
+    })
+    const jobs = new SourceJobs({ registry, probe: async () => okProbe })
+    const { jobId } = jobs.startImport(filesOf(3))
+    await new Promise((r) => setTimeout(r, 5))
+    expect(jobs.cancelRound(jobId, '停止导入')).toBe(true)
+    expect(jobs.cancelRound(jobId, '二次停止')).toBe(false)
+    releaseFirst()
+    const mid = await waitDone(jobs)
+    expect(mid.phase).toBe('failed')
+    expect(mid.cancelled).toBe(true)
+    expect(mid.error).toBe('任务已取消：停止导入')
+    expect(mid.done).toBe(1) // 首条已入库保留，后两条未继续
+    expect(registry.list()).toHaveLength(1)
+
+    // 末条完成进入 flush 期间收到取消：回执为 true，终态同样是取消而非 done
+    vi.restoreAllMocks()
+    const origFlush = registry.flush.bind(registry)
+    let releaseFlush: () => void = () => {}
+    const flushGate = new Promise<void>((r) => {
+      releaseFlush = r
+    })
+    vi.spyOn(registry, 'flush').mockImplementation(async () => {
+      await flushGate
+      return origFlush()
+    })
+    const second = jobs.startImport([{ name: 'tail.json', text: JSON.stringify([raw('Tail', 'https://tail.com')]) }])
+    await new Promise((r) => setTimeout(r, 5))
+    expect(jobs.cancelRound(second.jobId, '落盘前取消')).toBe(true)
+    releaseFlush()
+    const tail = await waitDone(jobs)
+    expect(tail.phase).toBe('failed')
+    expect(tail.cancelled).toBe(true)
+    expect(tail.error).toBe('任务已取消：落盘前取消')
+  })
+
+  it('cancel()（卸载路径）：不看 id 停止当前在跑任务，空闲或重复调用返回 false', async () => {
+    const dir = await makeTempDir('novel-job-unload-')
+    const registry = await SourceRegistry.load(dir)
+    const seeder = new SourceJobs({ registry, probe: async () => okProbe })
+    seeder.startImport(filesOf(6))
+    await waitDone(seeder)
+    const ids = registry.list().map((s) => s.id)
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const jobs = new SourceJobs({
+      registry,
+      probe: async () => {
+        await gate
+        return okProbe
+      },
+    })
+    expect(jobs.cancel('插件已卸载')).toBe(false) // 空闲无任务
+    jobs.startBatchProbe(ids)
+    await new Promise((r) => setTimeout(r, 5))
+    expect(jobs.cancel('插件已卸载')).toBe(true)
+    expect(jobs.cancel('重复卸载')).toBe(false)
+    release()
+    const j = await waitDone(jobs)
+    expect(j.phase).toBe('failed')
+    expect(j.cancelled).toBe(true)
+    expect(j.error).toBe('任务已取消：插件已卸载')
+  })
+
+  it('drain：等在途任务收尾（含落盘）后才 resolve；空闲立即完成', async () => {
+    const { jobs, registry } = await mkJobs()
+    await jobs.drain() // 空闲：立即完成
+    const seeder = new SourceJobs({ registry, probe: async () => okProbe })
+    seeder.startImport(filesOf(1))
+    await waitDone(seeder)
+    const id = must(registry.list()[0], '种子源').id
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const gated = new SourceJobs({
+      registry,
+      probe: async () => {
+        await gate
+        return okProbe
+      },
+    })
+    gated.startBatchProbe([id])
+    let drained = false
+    const waiting = gated.drain().then(() => {
+      drained = true
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(drained).toBe(false) // 任务还在跑（探针挂在闸上）
+    release()
+    await waiting
+    expect(drained).toBe(true)
+    expect(gated.status()?.phase).not.toBe('running')
+  })
+
+  it('取消只作用于当前任务：换任务后的迟到 jobId 不误伤新任务', async () => {
     const { jobs } = await mkJobs()
-    jobs.startImport(filesOf(1))
-    expect((await waitDone(jobs)).phase).toBe('done')
+    const first = jobs.startImport([{ name: 'a.json', text: JSON.stringify([raw('A', 'https://a.com')]) }])
+    await waitDone(jobs)
+    const second = jobs.startImport([{ name: 'b.json', text: JSON.stringify([raw('B', 'https://b.com')]) }])
+    expect(jobs.cancelRound(first.jobId)).toBe(false)
+    expect(jobs.status()?.id).toBe(second.jobId)
+    await waitDone(jobs)
   })
 
-  it('过程行留在 output 拉源里供宿主 job_output 拉（面板无文本面）', async () => {
-    const dir = await makeTempDir('novel-job-readout-')
-    const registry = await SourceRegistry.load(dir)
-    const h = jobHostDouble()
-    const jobs = new SourceJobs({ registry, probe: async () => okProbe, uuid: () => 'job-readout', host: h.host })
-    jobs.startImport([{ name: 'a.json', text: JSON.stringify([raw('A', 'https://a.com')]) }])
-    await waitDone(jobs)
-    expect(h.last().read()).toContain('A') // 每单元收尾一行，行文含源名
-    expect(must(h.last().spec, '任务 spec').outputLimitBytes).toBe(DEFAULT_JOB_OUTPUT_BYTES)
-  })
-
-  it('过程行也覆盖文件级解析失败与预筛无效 id', async () => {
-    const dir = await makeTempDir('novel-job-readout-err-')
-    const registry = await SourceRegistry.load(dir)
-    const h = jobHostDouble()
-    const jobs = new SourceJobs({ registry, probe: async () => okProbe, uuid: () => 'job-readout-err', host: h.host })
-    jobs.startImport([{ name: 'bad.json', text: '{' }])
-    await waitDone(jobs)
-    expect(h.last().read()).toContain('bad.json：JSON 解析失败')
-    jobs.startBatchProbe(['nope'])
-    await waitDone(jobs)
-    expect(h.last().read()).toContain('nope：源不存在')
-  })
-
-  it('探针抛错时过程行点名异常上的 error.code', async () => {
+  it('探针抛错时源退回上次结论', async () => {
     const dir = await makeTempDir('novel-job-readout-throw-')
     const registry = await SourceRegistry.load(dir)
-    const seeder = new SourceJobs({ registry, probe: async () => okProbe, uuid: () => 'seed' })
+    const seeder = new SourceJobs({ registry, probe: async () => okProbe })
     seeder.startImport([{ name: 'a.json', text: JSON.stringify([raw('A', 'https://a.com')]) }])
     await waitDone(seeder)
     const id = pick(registry.list(), 0).id
-    const h = jobHostDouble()
     const boom = new Error('boom') as Error & { code?: string }
     boom.code = 'ECONNRESET'
     const jobs = new SourceJobs({
@@ -603,12 +707,9 @@ describe('任务生命周期归 ctx.jobs（生产方接线 + 协作式取消）'
         throw boom
       },
       uuid: () => 'probe',
-      host: h.host,
     })
     jobs.startBatchProbe([id])
     await waitDone(jobs)
-    // 探针抛错 → abort 已把源退回上次结论；过程行写「回退到哪」而不是写死 broken。
-    expect(h.last().read()).toContain('回退为 unverified（ECONNRESET）')
     expect(registry.get(id)?.status).toBe('unverified')
   })
 

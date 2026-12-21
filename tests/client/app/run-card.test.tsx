@@ -23,6 +23,8 @@ const job = (over: Partial<JobState> = {}): JobState => {
 
     total: 10,
     done: 4,
+    stopRequested: false,
+    cancelled: false,
     counts: { ok: 3, failed: 1, dupSkipped: 2, replaced: 0, review: 0 },
     issues: [],
     fileErrors: [],
@@ -103,6 +105,26 @@ describe('RunCard 公共外壳（抽共）', () => {
   it('total=0 防除零：pct 归 0（不是 NaN）', () => {
     render(<ProbeRunCard job={job({ total: 0, done: 0 })} />)
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('0')
+  })
+
+  it('停止已受理（stopRequested）：两卡都显示「正在停止…」并收起停止钮', () => {
+    const onCancel = vi.fn()
+    render(<ProbeRunCard job={job({ stopRequested: true })} onCancel={onCancel} />)
+    expect(screen.getByText('正在停止…')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '停止任务' })).toBeNull()
+    cleanup()
+    render(<ImportRunCard job={job({ kind: 'import', stopRequested: true })} onCancel={onCancel} />)
+    expect(screen.getByText('正在停止…')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '停止任务' })).toBeNull()
+  })
+
+  it('running 且未请求停止：有 onCancel 才亮「停止任务」', () => {
+    const onCancel = vi.fn()
+    render(<ProbeRunCard job={job()} onCancel={onCancel} />)
+    expect(screen.getByRole('button', { name: '停止任务' })).toBeTruthy()
+    cleanup()
+    render(<ProbeRunCard job={job()} />)
+    expect(screen.queryByRole('button', { name: '停止任务' })).toBeNull()
   })
 
   it('ImportRunCard：已新增 + dupSkipped/failed 条件行渲染', () => {

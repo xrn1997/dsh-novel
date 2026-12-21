@@ -58,7 +58,11 @@ export function NovelStatusOverlay({
   focusPanel: () => void
 }): ReactNode {
   const t = useCopy()
-  useJobPolling(deps)
+  useJobPolling({
+    fetchJobStatus: deps.fetchJobStatus,
+    onProbeFailed: (detail) =>
+      deps.pushError(t('sources.verify.failed', { detail: detail ?? t('common.unknownError') })),
+  })
   // 读面按 deps.apiGet 现造一次：reader 自带游标，每个 render 新建就等于每秒重拉全量
   const searchPoll = useMemo<SearchPollDeps>(
     () => searchDeps ?? { readRound: createSearchRoundReader({ apiGet: deps.apiGet }) },

@@ -1,6 +1,5 @@
 /** 整章有声剧导出的共享类型与具名错误。 */
 import type { SynthesisReceipt, SynthesisRequest } from '@dsh-novel/shared/wire.js'
-import type { JobHost } from '../jobs/job-holder.js'
 import type { EntityAgeHint } from './planner/types.js'
 
 // ── 类型 ────────────────────────────────────────────────────────────────
@@ -96,7 +95,6 @@ export interface DramaExporterDeps {
   dir: string | null
   synthesize(request: SynthesisRequest, opts?: { signal?: AbortSignal }): Promise<SynthesisReceipt>
   loadAudio(key: string): Promise<{ bytes: Buffer; mediaType: string } | null>
-  host?: JobHost
   now?: () => number
   uuid?: () => string
   concurrency?: number

@@ -174,7 +174,7 @@ type HandlerCtx = {
   params: readonly string[]
 }
 
-/** 46 条静态路由的穷尽分发表：漏接/多接 tsc 红；传输机械已下沉（`pipeBinary` / `openJobStream`），
+/** 48 条静态路由的穷尽分发表：漏接/多接 tsc 红；传输机械已下沉（`pipeBinary` / `openJobStream`），
  *  臂体只留分流与错误落点。臂体可回 Promise，分派点一律 await。 */
 const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } = {
   health: ({ res }) => {
@@ -193,6 +193,8 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     // 任务结束后结果保留到下一个任务开始——关设置/刷新页面后重挂载即可恢复展示
     writeOk(res, { job: service.jobStatus() } satisfies JobEnvelope<JobState>)
   },
+  sourcesJobCancel: async ({ req, res, service }) =>
+    writeOk(res, service.cancelSourceJob(readBodies.jobCancel(await readJsonBody(req)).jobId)),
   sourcesBatchProbe: async ({ req, res, service }) => {
     const body = await readJsonBody(req)
     writeOk(res, service.startBatchProbeJob(readBodies.ids(body)))
@@ -233,18 +235,14 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     const { keyword, sourceIds } = readBodies.searchJob(body)
     writeOk(res, service.startSearchJob(keyword, sourceIds === undefined ? undefined : { sourceIds }))
   },
-  searchJobCancel: async ({ req, res, service }) => {
-    // 停止 ≠ 放弃：本轮立即进终态（不再开新的源），已搜出的分组仍留在读面可翻
-    const { jobId } = readBodies.searchJobCancel(await readJsonBody(req))
-    writeOk(res, service.cancelSearchJob(jobId))
-  },
+  searchJobCancel: async ({ req, res, service }) =>
+    writeOk(res, service.cancelSearchJob(readBodies.jobCancel(await readJsonBody(req)).jobId)),
   searchJobStream: ({ url, res, service }) => {
     // SSE 加速器：首帧 = 带 `since` 的基线快照，此后每次状态变化补一帧，终态关流；断线重连带已收到的游标重起。
     // 推送不 replay、显式 query 才是真相（since 语义与兜底由 dispatch-reading 测试钉住），客户端合并代码只有一份。
     const raw = Number(url.searchParams.get(PARAMS.since) ?? '0')
-    let cursor = Number.isInteger(raw) && raw > 0 ? raw : 0
+    let cursor = Number.isInteger(raw) && raw > 0 ? raw : 0 // 游标只在这一面推进（frame 闭包私有状态；机械不认识）
     let seenId: string | null = null
-    // 游标只在这一面推进：它是 `frame` 闭包私有状态，机械不认识。
     openJobStream<SearchJobSnapshot>(
       res,
       (notify) => service.subscribeSearchJob(notify),
@@ -270,20 +268,18 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   },
   // ── 书城发现面（按源列出的分类入口：清单 / 分类书单）──────────────────
   exploreKinds: ({ res, service }) => {
-    // 清单本地派生（主人 `services/sources/explore.ts` 的 `deriveExploreSources`），零网络请求。
-    // 只出标题、不出入口地址：两方言地址语义不同，不外泄到跨半契约。
+    // 清单本地派生（`deriveExploreSources`），零网络请求；只出标题、不出入口地址（两方言地址语义不同，不外泄到跨半契约）
     writeOk(res, service.exploreSources())
   },
   exploreList: async ({ req, res, service }) => {
-    // 分类轮次复用搜索的「提交 + 快照 + SSE」读面。浏览轴是「先点名一个源、逛它自己的分类」：
-    // 缺 body 字段 = 400，源不存在由门面判据抛错。
+    // 分类轮次复用搜索的「提交 + 快照 + SSE」读面（先点名一个源、逛它自己的分类）；缺 body 字段 = 400，源不存在由门面抛错
     const body = await readJsonBody(req)
     const { sourceId, kind } = readBodies.exploreList(body)
     writeOk(res, service.startExploreJob(sourceId, kind))
   },
-  exploreListMore: ({ res, service }) => {
-    // 续页：同一轮再要一页。门面说没得发就是没有更多——409 而不是静默成功，客户端据此收按钮。
-    const r = service.loadMoreExploreJob()
+  exploreListMore: async ({ req, res, service }) => {
+    // 续页带 `{jobId}` 指明续哪一轮（缺席 = 旧调用方续当前轮）；没得发（含换轮后的迟到续页）回 409
+    const r = service.loadMoreExploreJob(readBodies.exploreMore(await readJsonBody(req)).jobId)
     if (r === null) throw new ApiError('没有更多了', 409, 'Conflict')
     writeOk(res, r)
   },
@@ -301,6 +297,10 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
         return { job, done: job !== null && job.phase !== 'running' }
       },
     )
+  },
+  exploreListCancel: async ({ req, res, service }) => {
+    const { jobId, batch } = readBodies.exploreCancel(await readJsonBody(req)) // 只停这批：重试沿用同轮 id，旧停止不落到新批
+    writeOk(res, service.cancelExploreJob(jobId, batch))
   },
   book: async ({ url, res, service }) => {
     const { sourceId, url: bookUrl } = requireSourceUrl(url)
@@ -534,8 +534,9 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     // 任务信封与搜索/发现同形：`{ job: view | null }`；null = 从未提交过，不是「失败」。
     writeOk(res, { job: service.ttsDramaExportStatus() } satisfies JobEnvelope<TtsDramaExportView>)
   },
-  ttsDramaExportCancel: ({ res, service }) => {
-    writeOk(res, service.ttsDramaExportCancel())
+  ttsDramaExportCancel: async ({ req, res, service }) => {
+    const { jobId } = readBodies.dramaExportCancel(await readJsonBody(req)) // 带 jobId 只停那一份；缺席 = 旧调用方停当前那份
+    writeOk(res, service.ttsDramaExportCancel(jobId))
   },
   ttsDramaExportAudio: async ({ res, service, url }) => {
     const key = requireQuery(url, PARAMS.key)

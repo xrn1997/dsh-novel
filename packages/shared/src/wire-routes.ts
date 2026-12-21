@@ -88,6 +88,8 @@ export const ROUTES = {
   sources: route('GET', SEG.sources),
   sourcesImport: route('POST', SEG.sources, SEG.import),
   sourcesJobStatus: route('GET', SEG.sources, SEG.jobStatus),
+  /** 停止当前导入 / 批量验证任务：body `{jobId}`，只停止指定任务，已入库 / 已验证的结果保留。 */
+  sourcesJobCancel: route('POST', SEG.sources, SEG.jobCancel),
   sourcesBatchProbe: route('POST', SEG.sources, SEG.batchProbe),
   sourcesBatchEnabled: route('POST', SEG.sources, SEG.batchEnabled),
   /** AI 搜索属主的批量写口：`{ ids, aiSearch }` */
@@ -107,12 +109,14 @@ export const ROUTES = {
   exploreKinds: route('GET', SEG.explore, SEG.kinds),
   /** 提交一轮分类抓取 */
   exploreList: route('POST', SEG.explore, SEG.list),
-  /** 续页：把当前这一轮再打一页（同一轮 id）；没有源还能再要时回 409，「加载更多」钮据此收掉。 */
+  /** 续页：把指定的那一轮再打一页（同一轮 id；body 可带 `{jobId}` 指明续哪一轮，缺席 = 续当前轮）；没有源还能再要时回 409，「加载更多」钮据此收掉。 */
   exploreListMore: route('POST', SEG.explore, SEG.list, SEG.more),
   /** 分类轮次的全量快照（无游标——快照形状见 ExploreSnapshot 的注释） */
   exploreListStatus: route('GET', SEG.explore, SEG.list, SEG.jobStatus),
   /** 分类轮次的状态信号流（SSE，每帧一份全量快照） */
   exploreListStream: route('GET', SEG.explore, SEG.list, SEG.jobStream),
+  /** 停止分类轮次指定的那一批：body `{jobId, batch}`（batch = 快照里的批次号），已抓到的书单保留，在途那一页不撤回。 */
+  exploreListCancel: route('POST', SEG.explore, SEG.list, SEG.jobCancel),
   book: route('GET', SEG.book),
   toc: route('GET', SEG.toc),
   chapter: route('GET', SEG.chapter),
@@ -158,7 +162,7 @@ export const ROUTES = {
   ttsDramaExport: route('POST', SEG.tts, SEG.dramaExport),
   /** 导出任务快照（`TtsDramaExportView | null`，任务信封） */
   ttsDramaExportStatus: route('GET', SEG.tts, SEG.dramaExport),
-  /** 取消运行中的导出：在途合成经 AbortSignal 立即停，取消后不产下载键。 */
+  /** 取消运行中的导出：在途合成经 AbortSignal 立即停，取消后不产下载键。body 可带 `{jobId}` 只取消那一份；缺席 = 取消当前那份。 */
   ttsDramaExportCancel: route('POST', SEG.tts, SEG.dramaExport, SEG.cancel),
   /** 完成品下载：query 键 `key`（= 任务 id）；未知/过期 key 在发头前 404。 */
   ttsDramaExportAudio: route('GET', SEG.tts, SEG.dramaExport, SEG.audio),

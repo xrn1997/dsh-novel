@@ -1,22 +1,18 @@
 import { type ResolvedConfig } from '../../config.js'
 import { detailFieldsOf, detailReadOf, hitsOfContexts } from '../bridge.js'
-import { exploreEpoch } from '../cache/cache-epoch.js'
 import { chapterContentToText, PLAY_UNIT_MAX } from '@dsh-novel/shared/chapter-text.js'
 import { InvalidRequestError, SourceNotFoundError } from '../http/errors.js'
+import { log } from '../http/log.js'
 import { BookContent, type ChapterReadOptions } from './book-content.js'
 import { WebViewRuntime } from '../http/webview.js'
 import type { Fetcher } from '../http/fetcher.js'
-import { log } from '../http/log.js'
-import { KindCache } from '../sources/explore-cache.js'
 import { ExploreJobs } from '../sources/explore-job.js'
-import { deriveExploreSources, fetchExploreGroup } from '../sources/explore.js'
 import { planExportRange, type ExportOutcome } from './export.js'
 import { SourceJobs } from '../local/import-job.js'
 import { SearchJobs } from '../sources/search-job.js'
 import type { ImportFile, JobState } from '../local/import-job.js'
 import type { LocalResource } from '../local/localbooks.js'
 import { LocalLifecycle } from '../local/local-lifecycle.js'
-import { exploreParticipates } from '../sources/participation.js'
 import { SearchRunner } from './search-run.js'
 import type { ProbeOutcome } from '../sources/probe.js'
 import { fetchSearchPage } from '../sources/search-face.js'
@@ -29,6 +25,7 @@ import { SourceRegistry } from '../sources/sources.js'
 import { withSourceRuntime } from '@dsh-novel/engine/source-runtime.js'
 import { SourceAdmin } from './source-admin.js'
 import type { ImportOutcome, LoginOutcome } from './source-admin.js'
+import { ExploreFace } from './explore-face.js'
 import { ShelfOps } from './shelf-ops.js'
 import { TtsAdmin } from './tts-admin.js'
 import type { TtsParts } from './tts-admin.js'
@@ -102,6 +99,10 @@ import {
   loadReadingParts,
   assembleReading,
   requireParallelStep,
+  enterReadingDir,
+  registerDirHandover,
+  runReadingShutdown,
+  settleDirHandover,
   type ReadingServiceInternals,
   type ReadingServiceOptions,
   type ReadingServiceParts,
@@ -113,13 +114,6 @@ export type { TtsParts } from './tts-admin.js'
 export type { ImportOutcome, LoginOutcome } from './source-admin.js'
 
 export type { ExportOutcome, ExportPlan } from './export.js'
-/** 一次点名解析出来的那一**条**分类入口：执行体要的三样（打哪个源、拿什么地址、按哪份代际存快照）。
- *  `pickEntry` 交出它、`runExplorePage` 收下它，两处各写一遍匿名形状就是让这条契约没有名字。 */
-interface ExploreEntry {
-  source: NovelSource
-  kindUrl: string
-  epoch: string
-}
 
 /**
  * 阅读链路门面：HTTP API / agent 工具 / UI 三个面的**唯一**业务入口。
@@ -148,8 +142,8 @@ export class ReadingService {
   private readonly searchJobs: SearchJobs
   /** 分类浏览的后台持有者（与 `searchJobs` 同一档：读任务，与写的 `jobs` 分槽——理由同 services/sources/explore-job.ts） */
   private readonly exploreJobs: ExploreJobs
-  /** 逐源分类快照：**一份实例**服务全部轮次与全部调用方，否则「重复进同一分类」永远打站点 */
-  private readonly exploreCache: KindCache
+  /** 分类浏览的门面动词（入口解析 / 单页抓取 / 停止归责）：判据住 `explore-face.ts`，门面只委托。 */
+  private readonly exploreFace: ExploreFace
   /** 本地书生命周期（副本 ⇄ 架位的联合不变量）：门面构造期持有，外部三面拿不到 */
   private readonly localBooks: LocalLifecycle
   private readonly webview: WebViewRuntime
@@ -166,7 +160,7 @@ export class ReadingService {
   private readonly graphStore: BookGraphStore
   /** 可选章节导演：只在 `ttsPlanChapter` 里 fire-and-forget，起播路径不 await 它。 */
   private readonly director: ChapterDirectorPlugin
-  /** 整章导出持有者（一次一份；HostTie 取消 + 完成品下载表）。 */
+  /** 整章导出持有者（一次一份；插件取消路由 + 完成品下载表）。 */
   private readonly dramaExporter: DramaExporter
   /** 跨章连续性（ADR-0132）：按图谱存储键记录上一章的 `nextCarry`，只接相邻章；跳章自然冷启动。 */
   private readonly chapterCarry = new Map<string, ChapterCarryState>()
@@ -174,9 +168,16 @@ export class ReadingService {
   private readonly pendingIdentityMigrations = new Set<Promise<void>>()
   /** 聚合搜索的编排缝（参与集 / 收窄 / 批循环）；`searchOne` 仍归门面，runner 只调用。 */
   private readonly searchRunner: SearchRunner
+  /** 同目录交接键（数据根规范路径）；`null` = 直装缝没给数据根，不参与交接。 */
+  private readonly handoverKey: string | null
+  /** 卸载收尾的幂等 promise：并发 / 重复调用拿同一份。 */
+  private closing: Promise<void> | null = null
+  /** 创建期挂上的卸载信号摘除口：`shutdown()` 第一件事摘除，监听不活过实例。 */
+  private detachAbortListener: (() => void) | null = null
 
   private constructor(parts: ReadingServiceInternals) {
     this.live = parts.live
+    this.handoverKey = parts.storageDir
     this.registry = parts.registry
     this.shelf = parts.shelf
     this.fetcher = parts.fetcher
@@ -191,7 +192,13 @@ export class ReadingService {
     this.jobs = parts.jobs
     this.searchJobs = parts.searchJobs
     this.exploreJobs = parts.exploreJobs
-    this.exploreCache = parts.exploreCache
+    this.exploreFace = new ExploreFace({
+      registry: parts.registry,
+      sourceRequest: parts.sourceRequest,
+      exploreCache: parts.exploreCache,
+      exploreJobs: parts.exploreJobs,
+      live: parts.live,
+    })
     this.localBooks = parts.localBooks
     this.webview = parts.webview
     this.tts = parts.tts
@@ -208,6 +215,7 @@ export class ReadingService {
       tts: parts.tts,
       director: parts.director,
       dramaExporter: parts.dramaExporter,
+      assertCanStart: () => this.assertCanStart(),
       chapterCarry: this.chapterCarry,
       getChapterContent: (sourceId, bookKey, chIndex, opts) => this.getChapterContent(sourceId, bookKey, chIndex, opts),
     })
@@ -236,35 +244,61 @@ export class ReadingService {
     return this.live.localImportMaxBytes
   }
 
-  /** 关掉出站 dispatcher（代理连接池）；卸载时组合根调用，之后再抓取会按当前 proxyUrl 重建。 */
-  dispose(): void {
-    this.searchJobs.cancel('插件已卸载')
-    this.exploreJobs.cancel('插件已卸载')
-    // 后台导出先取消再放 fetcher：它自己的在途合成挂在这条出站链上，取消后才会停，
-    // 否则插件卸载后任务还在合成 / 写盘，宿主任务条永远停在 running。
-    this.dramaExporter.cancel('插件已卸载')
-    void this.dramaExporter.flush().catch((e: unknown) => {
-      log.warn('卸载时等待导出任务收尾失败（不影响其它落盘）：', e)
-    })
-    // 导演是默认关闭的可选后台复核：卸载时先封写回闸，再等它收口（最多一个超时窗口）。
-    this.director.dispose()
-    void this.director.settle().catch((e: unknown) => {
-      log.warn('卸载时等待章节导演收尾失败（不影响其它落盘）：', e)
-    })
-    this.chapterCarry.clear()
-    this.fetcher.dispose?.()
-    this.fetcher.sourceSession?.flush?.()
-    // 图谱的后台社团划分可能还在途：卸载时先封闸，避免旧实例回写覆盖同数据根的新实例
-    this.graphStore.dispose()
-    // 章计划的磁盘写 / 删同根：卸载后旧实例不该再动重建实例的目录
-    this.planStore.dispose()
-    void this.webview.dispose()
+  /** 卸载收尾（可 await；重复调用返回同一份 promise）：编排归 `reading-assembly.ts` 的 `runReadingShutdown`；
+   *  同数据根重建的新实例经 `create` 等这次交接完成（在途书源写落盘并封闸之后才读盘）。 */
+  shutdown(): Promise<void> {
+    this.detachAbortListener?.()
+    this.detachAbortListener = null
+    if (this.closing !== null) return this.closing
+    const key = this.handoverKey
+    // 先登记并拒绝新任务，再发取消信号。同步的取消监听器也可能重入门面。
+    const { promise, resolve, reject }: PromiseWithResolvers<void> = Promise.withResolvers()
+    const done = promise.finally(() => settleDirHandover(key, done))
+    this.closing = done
+    registerDirHandover(key, done)
+    void runReadingShutdown({
+      jobs: this.jobs,
+      searchJobs: this.searchJobs,
+      exploreJobs: this.exploreJobs,
+      dramaExporter: this.dramaExporter,
+      director: this.director,
+      chapterCarry: this.chapterCarry,
+      registry: this.registry,
+      fetcher: this.fetcher,
+      graphStore: this.graphStore,
+      planStore: this.planStore,
+      webview: this.webview,
+      flush: () => this.flush(),
+    }).then(resolve, reject)
+    return done
+  }
+
+  private assertCanStart(): void {
+    if (this.closing !== null) throw new Error('插件已卸载，无法启动任务')
+  }
+
+  /** 创建期绑定卸载信号：abort 时同步 `shutdown()`（它第一时间登记交接）；监听由 `shutdown()` 摘除。 */
+  private bindShutdownSignal(signal: AbortSignal): void {
+    const onAbort = (): void => void this.shutdown().catch((e: unknown) => log.error('卸载收尾失败：', e))
+    signal.addEventListener('abort', onAbort, { once: true })
+    this.detachAbortListener = () => signal.removeEventListener('abort', onAbort)
   }
 
   static async create(opts: ReadingServiceOptions): Promise<ReadingService> {
-    const service = await ReadingService.from(await loadReadingParts(opts))
-    await service.localBooks.backfillChapterCounts()
-    return service
+    const { signal } = opts
+    const { storageDir, release } = await enterReadingDir(opts.dir, signal)
+    try {
+      const service = await ReadingService.from(await loadReadingParts(opts, storageDir))
+      // 装配前或补数期间收到卸载信号：收尾并拒绝（同目录后来者经交接等旧实例收口）。
+      if (signal?.aborted === true) await service.shutdown()
+      signal?.throwIfAborted()
+      if (signal !== undefined) service.bindShutdownSignal(signal)
+      await service.localBooks.backfillChapterCounts(signal)
+      signal?.throwIfAborted()
+      return service
+    } finally {
+      release()
+    }
   }
 
   // eslint-disable-next-line @typescript-eslint/require-await -- 装配全程同步；async 是契约：构造失败必须以 rejection 交付，不能同步抛。
@@ -332,6 +366,7 @@ export class ReadingService {
   }
 
   async probe(id: string, opts?: { signal?: AbortSignal }): Promise<ProbeOutcome> {
+    this.assertCanStart()
     return this.admin.probe(id, opts)
   }
 
@@ -379,11 +414,13 @@ export class ReadingService {
 
   /** 提交导入任务（运行中互斥由单任务槽裁决——JobRunningError 上抛，路由映射 409） */
   startImportJob(files: ImportFile[]): JobStarted {
+    this.assertCanStart()
     return this.jobs.startImport(files)
   }
 
   /** 提交批量验证任务 */
   startBatchProbeJob(ids: string[]): JobStarted {
+    this.assertCanStart()
     return this.jobs.startBatchProbe(ids)
   }
 
@@ -392,6 +429,9 @@ export class ReadingService {
     return this.jobs.status()
   }
 
+  cancelSourceJob(jobId: string): CancelReceipt {
+    return { cancelled: this.jobs.cancelRound(jobId, '用户取消了任务') }
+  }
   // ── 本地书动词 ──
 
   /** 本地导入（TXT / EPUB 按**内容**分流）+ 自动上架：导入即落架与入架失败的回收归本地书生命周期，
@@ -445,8 +485,8 @@ export class ReadingService {
     return this.ttsPlan.dramaStatus()
   }
 
-  ttsDramaExportCancel(): CancelReceipt {
-    return this.ttsPlan.dramaCancel()
+  ttsDramaExportCancel(jobId?: string): CancelReceipt {
+    return this.ttsPlan.dramaCancel(jobId)
   }
 
   ttsDramaExportAudio(key: string): Promise<DramaAudioResource | null> {
@@ -531,6 +571,7 @@ export class ReadingService {
 
   /** 提交一轮**后台**搜索：参与集判定与 `total` 同源；运行体是 `SearchRunner.run` 的同一份循环。 */
   startSearchJob(keyword: string, opts?: { sourceIds?: string[] }): JobStarted {
+    this.assertCanStart()
     const want = opts?.sourceIds
     const plan = this.searchRunner.plan().sourceIds
     const ids = want === undefined || want.length === 0 ? plan : plan.filter((id) => want.includes(id))
@@ -568,72 +609,37 @@ export class ReadingService {
     return this.searchJobs.signal.subscribe(listener)
   }
 
-  // ── 分类浏览（书城）──────────────────────────────────────────────────
+  // ── 分类浏览（书城）：实现在 explore-face.ts ──────────────────────────────
 
-  /** 发现面的**按源**清单（本地派生，**零网络请求**）：书城左栏两级的同一份材料。
-   *  参与集判据与 `searchPlan` 同源（`exploreParticipates` = 启停 invariant + 声明了分类入口）。
-   *  派生本身归 `explore.ts` 的 `deriveExploreSources`（纯函数），本方法只套 wire 信封。 */
+  /** 发现面的按源分类清单（本地派生，零网络请求） */
   exploreSources(): ExploreSources {
-    return { sources: deriveExploreSources(this.registry.list()) }
+    return this.exploreFace.sources()
   }
 
-  /** 提交一轮分类浏览：**一个源、一个类、从第 1 页起**。点名不在可选集里的源一律抛错而不是给空轮次
-   *  （空轮次会被读成「这一类没有书」）。抛 `InvalidRequestError`：值域判据归门面，HTTP 面经
-   *  `errors.classify` 映射成 400。命中进程内快照即零请求。 */
   startExploreJob(sourceId: string, kind: string): JobStarted {
-    const entry = this.pickEntry(sourceId, kind)
-    if (entry === null) throw new InvalidRequestError(`该源没有可用的分类入口：${sourceId} · ${kind}`)
-    return this.exploreJobs.start(sourceId, kind, (emit, _shouldStop, page) => this.runExplorePage(entry, page, emit))
+    this.assertCanStart()
+    return this.exploreFace.start(sourceId, kind)
   }
 
-  /** 续下一页（**同一轮**，不换 id）。页码由持有者算（`ExploreJobRun` 的页码位），本层不再按快照页号 +1：
-   *  失败的一页没占到，按它 +1 等于把失败页消费掉、永不再打。没得发就如实 null，路由回 409。
-   *  判据只有 `hasMore` 一条（在途时它自己就是 false），再判一次就是给同一条读数立第二个主人。
-   *  **入口解析不出（源刚被删 / 类改名）也按「没得发」走 null**，不跟 `startExploreJob` 共用抛错：
-   *  那是用户点名点不到，这里是轮次仍在界面上的下一页——拿注册表变动算用户操作失误，还会让红错误盖掉已有书单。 */
-  loadMoreExploreJob(): JobStarted | null {
-    const snap = this.exploreJobs.snapshot()
-    if (snap === null || !snap.hasMore) return null
-    const entry = this.pickEntry(snap.sourceId, snap.kind)
-    if (entry === null) return null
-    return this.exploreJobs.advance(snap.kind, (emit, _shouldStop, page) => this.runExplorePage(entry, page, emit))
-  }
-
-  /** 源与类都要现查：入口地址与代际在这里一次算好交给执行体。「点不到」的三种情形合成一条判据
-   *  （参与判据仍归 `exploreParticipates` 一处）。拿不到就返回 null、**不在此替调用方定后果**：
-   *  提交时点不到是用户点名失败（抛，落 400），续页时点不到是没得可加载（null，落 409）。
-   *  代际用 `exploreEpoch` 而非 `rulesEpoch`：后者把 ruleExplore* 一族全归 'none'，作者改了发现规则
-   *  而入口地址不动时，陈旧书目会一直撑到 TTL 结束。 */
-  private pickEntry(sourceId: string, kind: string): ExploreEntry | null {
-    const s = this.registry.list().find((x) => x.id === sourceId)
-    const hit = s?.rules.ruleExploreKinds.find((k) => k.title === kind)
-    if (s === undefined || hit === undefined || !exploreParticipates(s)) return null
-    return { source: s, kindUrl: hit.url, epoch: exploreEpoch(s.rules, s.baseUrl) }
-  }
-
-  /** 一轮里的一页：交给执行体的东西全部现成；运行器契约的 `shouldStop` 在这里用不上——取消归持有者。 */
-  private async runExplorePage(entry: ExploreEntry, page: number, emit: (g: SearchGroup) => void): Promise<void> {
-    emit(
-      await withSourceRuntime(() =>
-        fetchExploreGroup(entry.source, entry.kindUrl, this.sourceRequest, {
-          timeoutMs: this.live.searchTimeoutMs,
-          jsTimeoutMs: this.live.jsTimeoutMs,
-          page,
-          cache: this.exploreCache,
-          epoch: entry.epoch,
-        }),
-      ),
-    )
+  /** 续同一轮的下一页；带 `jobId` 时只续读面点名的那一轮（换轮后迟到的续页不推进新轮） */
+  loadMoreExploreJob(jobId?: string): JobStarted | null {
+    this.assertCanStart()
+    return this.exploreFace.loadMore(jobId)
   }
 
   /** 分类轮次读面：**全量**快照（跨页累积住服务端持有者）；null = 从未提交过或已过保留期。 */
   exploreJobSnapshot(): ExploreSnapshot | null {
-    return this.exploreJobs.snapshot()
+    return this.exploreFace.snapshot()
+  }
+
+  /** 只停读面点名的那一批（`jobId + batch`）：立即落终态，已抓到的书单保留 */
+  cancelExploreJob(jobId: string, batch: number): CancelReceipt {
+    return this.exploreFace.cancel(jobId, batch)
   }
 
   /** 分类轮次的「变了」信号口（SSE 路由用它拉全量帧；信号不带数据）。返回退订口。 */
   subscribeExploreJob(listener: () => void): () => void {
-    return this.exploreJobs.signal.subscribe(listener)
+    return this.exploreFace.subscribe(listener)
   }
 
   private searchOne(s: NovelSource, keyword: string, signal?: AbortSignal): Promise<SearchGroup> {

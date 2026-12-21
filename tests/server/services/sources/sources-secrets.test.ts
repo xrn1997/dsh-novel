@@ -9,6 +9,7 @@ import { normalizeSource } from '@dsh-novel/server/services/sources/normalize.js
 import { SourceAdmin } from '@dsh-novel/server/services/reading/source-admin.js'
 import type { SourceAuth } from '@dsh-novel/server/services/types.js'
 import { makeTempDir } from '../../../temp-dir.js'
+import { deferred } from '../../../support/async.js'
 import { must } from '../../../support/fixture.js'
 
 const raw = {
@@ -92,6 +93,33 @@ function quarantineFileOf(dir: string): string {
 }
 
 describe('书源凭据拆层（secrets.json）', () => {
+  it('卸载等已受理的编辑提交完，凭据写在途时也不能漏写同笔元数据', async () => {
+    const dir = await makeTempDir('novel-edit-dispose-')
+    const writing = deferred<undefined>()
+    const release = deferred<undefined>()
+    const vault = await SecretVault.load(dir, {
+      writer: async (file, data, opts) => {
+        writing.resolve(undefined)
+        await release.promise
+        await writeJsonAtomic(file, data, opts)
+      },
+    })
+    const reg = await SourceRegistry.load(dir, vault)
+    const { id } = await reg.edit((tx) => tx.add(normalizeSource(raw)))
+    await reg.flush()
+    const edit = reg.edit((tx) => {
+      tx.setAuth(id, S1)
+      return tx.setEnabled(id, false)
+    })
+    await writing.promise
+    const closing = reg.dispose()
+    release.resolve(undefined)
+    await closing
+    expect(await edit).toBe(true)
+    const reloaded = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(reloaded.get(id)).toMatchObject({ auth: S1, enabled: false })
+  })
+
   it('加载旧数据根时一次性迁移：内存仍有 auth、业务 JSON 剥掉、凭据文件接管', async () => {
     const { dir, id } = await seedLegacy()
     expect((await rowsOf(dir))[0]?.auth).toBeTruthy()

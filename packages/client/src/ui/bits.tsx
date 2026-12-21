@@ -111,6 +111,8 @@ export function RunCard({
   meta,
   pct,
   counts,
+  onCancel,
+  stopping,
 }: {
   /** 现场分桶：导入卡与验证卡可同时在场（见 `run-card.ts` 文件头） */
   kind: RunCardKind
@@ -121,6 +123,10 @@ export function RunCard({
   pct: number
   /** 尾行 counts（已新增/已验证/未通过/重复跳过……）——两卡形态不同，插槽化 */
   counts: ReactNode
+  /** 在跑任务的停止动作；缺省 = 这一格没有停止入口。 */
+  onCancel?: (() => void) | undefined
+  /** 停止已受理、等在途那一格与落盘收尾：显示「正在停止」并收起停止钮。 */
+  stopping?: boolean | undefined
 }): ReactNode {
   const t = useCopy()
   /** ref 身份钉在 kind 上：内联回调每轮渲染换身份，React 会以 null 重调旧 ref——在途的去现场意图可能撞上这个空窗。 */
@@ -136,6 +142,13 @@ export function RunCard({
         <strong>{label}</strong>
         <span className="novel-muted">{meta}</span>
         <span className="novel-grow" />
+        {stopping === true ? (
+          <span className="novel-muted">{t('job.stopping')}</span>
+        ) : onCancel === undefined ? null : (
+          <button type="button" className="novel-btn sm" onClick={onCancel}>
+            {t('job.cancel')}
+          </button>
+        )}
         <span className="novel-muted">{t('sources.run.canClose')}</span>
       </div>
       <ProgressBar pct={pct} label={label} />

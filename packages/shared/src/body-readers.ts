@@ -73,6 +73,12 @@ const readRequiredText = (body: Record<string, unknown> | null, field: string): 
   return result.data
 }
 
+/** 可选 jobId 位（续页 / 取消整章导出）：不带 body 或空对象 = 缺省（走旧口径）；带了就必须是非空串。 */
+const optionalJobId = (body: Record<string, unknown> | null): { jobId?: string } => {
+  const b = recordOf(body)
+  return Object.hasOwn(b, BODY.jobId) ? { jobId: readRequiredText(b, BODY.jobId) } : {}
+}
+
 type CapabilityKey = (typeof CAPABILITY_PATCH_KEYS)[number]
 type CapabilityPatchShape = {
   [K in CapabilityKey]: z.ZodOptional<z.ZodType<NonNullable<SourceCapabilityPatch[K]>>>
@@ -243,13 +249,24 @@ export const readBodies = {
       ...(sourceIds === undefined ? {} : { sourceIds }),
     }
   },
-  searchJobCancel: (body: Record<string, unknown> | null): { jobId: string } => ({
+  jobCancel: (body: Record<string, unknown> | null): { jobId: string } => ({
     jobId: readRequiredText(body, BODY.jobId),
   }),
   exploreList: (body: Record<string, unknown> | null): { sourceId: string; kind: string } => ({
     sourceId: readRequiredText(body, PARAMS.sourceId),
     kind: readRequiredText(body, PARAMS.kind),
   }),
+  /** 分类轮次续页：旧调用方不带 body（或空对象）= 续当前这一轮；带了 jobId 就必须是非空串。 */
+  exploreMore: (body: Record<string, unknown> | null): { jobId?: string } => optionalJobId(body),
+  /** 停止分类轮次指定的那一批：jobId 与 batch（正整数）都必填。 */
+  exploreCancel: (body: Record<string, unknown> | null): { jobId: string; batch: number } => {
+    const jobId = readRequiredText(body, BODY.jobId)
+    const result = z.number().int().positive().safeParse(recordOf(body)[BODY.batch])
+    if (!result.success) bodyBad(`body.${BODY.batch} 需为正整数`)
+    return { jobId, batch: result.data }
+  },
+  /** 取消整章导出：旧调用方不带 body（或空对象）= 取消当前那份；带 jobId 时只取消那一份。 */
+  dramaExportCancel: (body: Record<string, unknown> | null): { jobId?: string } => optionalJobId(body),
   auth: (
     body: Record<string, unknown> | null,
   ):

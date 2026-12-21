@@ -22,10 +22,7 @@ import { CredentialStoreReadOnlyError, parseAuth } from '../cache/vault.js'
 import type { SecretVault } from '../cache/vault.js'
 import { log } from '../http/log.js'
 
-/**
- * 书源对外视图：**绝不含 raw / rules / auth**——凭据与原文只落盘，不出现在服务层对外返回值。hasHeader/hasAuth/authExpired 只给
- * 布尔状态位；形状定义在 wire 契约，此处 re-export 保持 import 路径可用。
- */
+/** 书源对外视图：**绝不含 raw / rules / auth**——凭据与原文只落盘；hasHeader/hasAuth/authExpired 只给布尔状态位，形状定义在 wire 契约。 */
 export type { SourcePublic } from '@dsh-novel/shared/wire.js'
 import type { LoginUiField, LoginUiText, SourcePublic } from '@dsh-novel/shared/wire.js'
 
@@ -51,9 +48,7 @@ export interface SourceEdit {
 /** 合并落盘阈值：累计 N 次变更强制写一次（计数跨定时器/flush 写累计，阈值触发才复位）。export 只为测试按它对齐第 N 次变更。 */
 export const PERSIST_EVERY = 20
 
-/**
- * 书源注册表：加载 / 变更（edit 原子入口）/ 只读投影 / 合并落盘。落盘是内部事务，不是调用方的纪律——interface 上没有 persist。
- */
+/** 书源注册表：加载 / 变更（edit 原子入口）/ 只读投影 / 合并落盘；落盘是内部事务，interface 上没有 persist。 */
 /** loginUi 的可渲染子集：JSON 数组里的 text/password/button 行；`@js:` 生成形态与字面 `webView` 行不投影，UI 回退 cookie 录入。
  *  button 只收有非空 action 的行。**内部行带 action**：服务端按同名行查脚本；`toPublic` 只投影 name/type。`name` 同时是 loginInfo 的键与标签。 */
 export interface LoginUiActionRow {
@@ -114,8 +109,7 @@ function sameAuth(a: SourceAuth, b: SourceAuth): boolean {
 }
 
 function sameAuthOrUndefined(a: SourceAuth | undefined, b: SourceAuth | undefined): boolean {
-  if (a === undefined || b === undefined) return a === b
-  return sameAuth(a, b)
+  return a === undefined || b === undefined ? a === b : sameAuth(a, b)
 }
 
 /** 隔离行（`.invalid.json` 条目）里可用的 id：行本身读不出，但凭据属主仍算它的，直到修复或明确删除。 */
@@ -155,6 +149,7 @@ export class SourceRegistry {
   private readonly quarantined: unknown[]
   /** 注册表级串行：配方同步跑，提交异步；撤销只在锁内发生。 */
   private editTail: Promise<unknown> = Promise.resolve()
+  private disposed = false // 只拒绝新编辑，已入队的编辑仍须完整提交
 
   private constructor(dir: string, sources: NovelSource[], vault?: SecretVault, quarantined: unknown[] = []) {
     this.dir = dir
@@ -359,6 +354,7 @@ export class SourceRegistry {
    * 强制业务写失败）回滚内存；实体删除的业务写一旦成功就是提交点，之后孤儿清理失败只告警。
    */
   async edit<T>(recipe: (tx: SourceEdit) => T, opts?: { skipUnchanged?: boolean; onCommit?: () => void }): Promise<T> {
+    if (this.disposed) throw new Error('书源写闸已关闭（插件已卸载）：拒绝写入')
     return this.exclusive(async () => {
       // 仅记录本次写过的行。更新只替换顶层字段，逆序撤销时保留列表和行的活体身份。
       const undo: (() => void)[] = []
@@ -526,6 +522,12 @@ export class SourceRegistry {
       () => undefined,
     )
     return next
+  }
+
+  /** 先拒绝新编辑，再通过 flush 等齐已入队编辑（含凭据同步）及其清单写入。 */
+  async dispose(): Promise<void> {
+    this.disposed = true
+    await this.flush()
   }
 
   /** 强制把当前内存快照落盘（删除/legacy 登出的提交点）。 */

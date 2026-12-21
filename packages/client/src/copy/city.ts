@@ -21,6 +21,7 @@ export const CITY_ZH = {
   'city.empty.title': '这一类还没有书',
   'city.empty.hint': '这个源在这一类没给出书——空结果不是失败，换个分类或换个源看看。',
   'city.stopped': '已停止',
+  'city.stop': '停止',
   'city.starting': '正在启动分类抓取…',
   'city.page.first.one': '第 1 页 · 这一页 1 本',
   'city.page.first.other': '第 1 页 · 这一页 {n} 本',
@@ -52,6 +53,7 @@ export const CITY_ZH = {
   'city.job.readFailed': '分类结果读取失败：{detail}',
   'city.job.submitFailed': '分类提交失败：{detail}',
   'city.job.moreFailed': '续页失败：{detail}',
+  'city.job.cancelFailed': '停止分类浏览失败：{detail}',
 } as const
 
 export const CITY_EN: Record<keyof typeof CITY_ZH, string> = {
@@ -76,6 +78,7 @@ export const CITY_EN: Record<keyof typeof CITY_ZH, string> = {
   'city.empty.hint':
     'This source returned no books in this category — an empty result is not a failure; try another category or another source.',
   'city.stopped': 'Stopped',
+  'city.stop': 'Stop',
   'city.starting': 'Starting category fetch…',
   'city.page.first.one': 'Page 1 · 1 book on this page',
   'city.page.first.other': 'Page 1 · {n} books on this page',
@@ -110,4 +113,5 @@ export const CITY_EN: Record<keyof typeof CITY_ZH, string> = {
   'city.job.readFailed': 'Failed to read category results: {detail}',
   'city.job.submitFailed': 'Failed to submit the category request: {detail}',
   'city.job.moreFailed': 'Failed to load the next page: {detail}',
+  'city.job.cancelFailed': 'Failed to stop category browsing: {detail}',
 }

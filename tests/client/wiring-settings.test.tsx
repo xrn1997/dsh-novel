@@ -67,6 +67,8 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     finishedAt: 2,
     total: 1,
     done: 1,
+    stopRequested: false,
+    cancelled: false,
     counts: { ok: 1, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
     issues: [],
     fileErrors: [],
@@ -317,6 +319,8 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
       finishedAt: 2,
       total: 2,
       done: 2,
+      stopRequested: false,
+      cancelled: false,
       counts: { ok: 2, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
       issues: [],
       fileErrors: [],
@@ -349,6 +353,8 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
       phase: 'running',
       total: 2,
       done: 0,
+      stopRequested: false,
+      cancelled: false,
       counts: { ok: 0, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
       issues: [],
       fileErrors: [],
@@ -360,6 +366,29 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     renderHook(() => useJobPolling({ fetchJobStatus }))
     const btn = await screen.findByRole<HTMLButtonElement>('button', { name: '＋ 导入书源' })
     await waitFor(() => expect(btn.disabled).toBe(true))
+  })
+
+  it('批量验证在跑：任务卡的「停止任务」向指定 jobId 发 sources/job-cancel', async () => {
+    const running: JobState = {
+      id: 'p-run-stop',
+      kind: 'batch-probe',
+      phase: 'running',
+      total: 2,
+      done: 0,
+      stopRequested: false,
+      cancelled: false,
+      counts: { ok: 0, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
+      issues: [],
+      fileErrors: [],
+      startedAt: 0,
+    }
+    const fetchJobStatus = vi.fn(async () => running)
+    const apiSend = vi.fn(async () => ({ cancelled: true }))
+    const deps = settingsDeps({ fetchJobStatus, apiSend })
+    render(createElement(SettingsSection, { deps }))
+    renderHook(() => useJobPolling({ fetchJobStatus }))
+    fireEvent.click(await screen.findByRole('button', { name: '停止任务' }))
+    await waitFor(() => expect(apiSend).toHaveBeenCalledWith(ROUTES.sourcesJobCancel, { jobId: 'p-run-stop' }))
   })
 
   it('导入完成态「去验证」：弹层内回调 → startBatchProbeJob(未验证 ids) + 弹层收起（闭环）', async () => {

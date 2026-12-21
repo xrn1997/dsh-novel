@@ -215,10 +215,23 @@ describe('POST /tts/drama-export → GET 状态 → 下载', () => {
     expect((await errorOf(notOnShelf)).message).toContain('书架')
   })
 
-  it('取消端在无任务时如实回 cancelled:false（不把「没有」报成失败）', async () => {
-    const res = await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsDramaExportCancel.path}`, { method: 'POST' })
+  it('取消端在无任务时如实回 cancelled:false（不把「没有」报成失败）；带 jobId 同口径；坏形状 → 400', async () => {
+    const url = `${base}${NOVEL_API_PREFIX}/${ROUTES.ttsDramaExportCancel.path}`
+    const res = await fetch(url, { method: 'POST' })
     const receipt = await valueOf<{ cancelled: boolean }>(res)
     expect(receipt.cancelled).toBe(false)
+    const withId = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(bodies.dramaExportCancel('export-x')),
+    })
+    expect(await valueOf<{ cancelled: boolean }>(withId)).toEqual({ cancelled: false })
+    const bad = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jobId: 42 }),
+    })
+    expect(bad.status).toBe(400)
   })
 })
 

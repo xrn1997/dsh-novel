@@ -153,6 +153,7 @@ export interface TtsPlanDeps {
   tts: TtsParts | null
   director: ChapterDirectorPlugin
   dramaExporter: DramaExporter
+  assertCanStart(): void
   chapterCarry: Map<string, ChapterCarryState>
   getChapterContent: (
     sourceId: string,
@@ -391,11 +392,13 @@ export class TtsPlan {
 
   /** 启动整章导出：先按章计划排好分片（VoiceDesign 引擎用 T1 规划剖面切角色块），再交后台持有者。 */
   async dramaStart(p: TtsDramaExportStartBody): Promise<TtsDramaExportView> {
+    this.deps.assertCanStart()
     // 先判在跑：重复提交不该再花一次拉章 + 规划的代价才被告知「已有任务」。
     if (this.deps.dramaExporter.status()?.phase === 'running') {
       throw new InvalidRequestError(new DramaExportBusyError().message)
     }
     const prepared = await this.prepareDrama(p)
+    this.deps.assertCanStart() // 拉章和规划期间可能已卸载，不能再占用导出槽
     try {
       return this.deps.dramaExporter.start(prepared)
     } catch (e) {
@@ -410,9 +413,12 @@ export class TtsPlan {
     return this.deps.dramaExporter.status()
   }
 
-  /** 取消运行中的导出：在途合成经 AbortSignal 立即停，完成后不产下载键。 */
-  dramaCancel(): CancelReceipt {
-    return { cancelled: this.deps.dramaExporter.cancel() }
+  /** 取消运行中的导出：带 `jobId` 只取消那一份（旧窗口的迟到取消不落到后来者）；缺席 = 取消当前那份（旧调用方兼容）。
+   *  在途合成经 AbortSignal 立即停，完成后不产下载键。 */
+  dramaCancel(jobId?: string): CancelReceipt {
+    return {
+      cancelled: jobId === undefined ? this.deps.dramaExporter.cancel() : this.deps.dramaExporter.cancelJob(jobId),
+    }
   }
 
   /** 完成品下载读口：未知/过期键 → null（路由在发头前落 404，不是空文件）。 */

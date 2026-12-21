@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useCopy } from '../../copy/index.js'
-import { jobKindLabel } from '../../app/jobs.js'
+import { jobKindLabel, jobStopping } from '../../app/jobs.js'
 import { jobPct, RunCard } from '../../ui/bits.js'
 import type { JobState } from '@dsh-novel/shared/wire.js'
 
@@ -12,7 +12,7 @@ function reviewCountOf(counts: JobState['counts']): number {
 
 /** 批量验证运行卡：kind 分家的「验证」侧——渲染在壳层任务槽（待办箱下方）。
  * 外壳归 bits.RunCard（与 ImportRunCard 共用同一外壳），此处只供文案与 counts。 */
-export function ProbeRunCard({ job }: { job: JobState }): ReactNode {
+export function ProbeRunCard({ job, onCancel }: { job: JobState; onCancel?: (() => void) | undefined }): ReactNode {
   const t = useCopy()
   const pct = jobPct(job)
   /** 「待复核」读数：只渲染 ok/failed 会把「一批源全进待复核」说成「通过 0 · 失败 0」——卡上必须看得见。
@@ -32,6 +32,8 @@ export function ProbeRunCard({ job }: { job: JobState }): ReactNode {
         </>
       }
       pct={pct}
+      onCancel={onCancel}
+      stopping={jobStopping(job)}
       counts={
         <>
           <span className="novel-ok">{t('sources.probe.ok', { n: job.counts.ok })}</span>

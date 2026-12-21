@@ -5,6 +5,7 @@ import { createStore, useStore } from './store.js'
 import {
   bodies,
   ROUTES,
+  type CancelReceipt,
   type JobEnvelope,
   type JobIssue,
   type JobStarted,
@@ -32,6 +33,34 @@ export async function startImportJob(files: Array<{ name: string; text: string }
 
 export async function startBatchProbeJob(ids: string[]): Promise<JobStarted> {
   return apiSend<JobStarted>(ROUTES.sourcesBatchProbe, bodies.ids(ids))
+}
+
+/** 停止书源任务的客户端写口依赖（运行卡里的「停止」钮与测试共用一条路径）。 */
+export interface CancelSourceDeps {
+  apiSend: typeof apiSend
+  refresh?: () => void
+  pushError: (msg: string) => void
+}
+
+/** 停止书源任务的完整动作：导入与验证的运行卡共用这一条（发起停止 + 失败进瞬态错误层）。 */
+export async function stopSourceTask(deps: CancelSourceDeps, jobId: string, t: Translate = zhTranslate): Promise<void> {
+  try {
+    await deps.apiSend<CancelReceipt>(ROUTES.sourcesJobCancel, bodies.jobCancel(jobId))
+    ;(deps.refresh ?? refreshJob)()
+  } catch (e) {
+    deps.pushError(t('job.cancelFailed', { detail: describeError(e, t) }))
+  }
+}
+
+/** 旧 Node 半的任务快照可能缺 `cancelled` / `stopRequested` 键：读成 unknown 再判形，缺席按 false。 */
+export function jobCancelled(job: JobState): boolean {
+  const raw: unknown = job.cancelled
+  return raw === true
+}
+
+export function jobStopping(job: JobState): boolean {
+  const raw: unknown = job.stopRequested
+  return raw === true
 }
 
 /** 书源验证提交的依赖面（窄接口：三入口的 SettingsDeps 都结构满足；测试注入假实现） */
@@ -64,7 +93,8 @@ export async function fetchJobStatus(): Promise<JobState | null> {
   return (await apiGet<JobEnvelope<JobState>>(ROUTES.sourcesJobStatus.path)).job
 }
 
-/** 最近一次导入任务的模块级缓存：服务端单任务槽被 probe 覆盖后，导入汇总条仍要可看；设置区卸载也不丢。 */
+/** 最近一次**已结束**的导入任务：服务端单任务槽被 probe 覆盖后，导入汇总条仍要可看；设置区卸载也不丢。
+ *  只存终态帧——运行帧照旧只看常驻镜像，漏读终帧时陈旧历史不得挡在运行卡位置堵住新导入。 */
 let lastImportJob: JobState | null = null
 export function getLastImportJob(): JobState | null {
   return lastImportJob
@@ -74,6 +104,7 @@ export function getLastImportJob(): JobState | null {
  *  本地声明而不引 deps.ts 的类型：避免值环。节拍不作为注入格：它的家只有 `STATUS_POLL_MS` 一个。 */
 export interface JobStatusDeps {
   fetchJobStatus: () => Promise<JobState | null>
+  onProbeFailed?: (detail: string | undefined) => void
 }
 
 /** 生产取数依赖：模块级真实现打包——hook 缺省即它，接线零变化 */
@@ -113,6 +144,7 @@ export function resetJobSurface(): void {
   jobSurface.set({ job: null, stale: false })
   jobTick.set({ n: 0 })
   jobOpen.set({ pending: null })
+  lastImportJob = null
 }
 
 /** 唯一轮询驱动：挂载即拉 + `STATUS_POLL_MS` 节拍 + `refreshJob()` 立刻重拉；结果写 `jobSurface`。
@@ -132,8 +164,18 @@ export function useJobPolling(deps: JobStatusDeps = prodJobStatusDeps): void {
       {
         read: async () => depsRef.current.fetchJobStatus(), // 读面：注入 deps 的取数
         apply: (_round, job) => {
-          if (job !== null && job.kind === 'import') lastImportJob = job // 顺带喂缓存（probe 任务不覆盖）
+          // 顺带喂历史缓存：只收已结束的导入（运行帧归常驻镜像，不进历史）
+          if (job !== null && job.kind === 'import' && job.phase !== 'running') lastImportJob = job
           const prev = jobSurface.get()
+          // 验证没有导入那样的历史回执。只在首次读到这次失败时提示，避免每拍把已忽略的错误弹回来。
+          if (
+            job?.kind === 'batch-probe' &&
+            job.phase === 'failed' &&
+            !jobCancelled(job) &&
+            (prev.job?.id !== job.id || prev.job.phase !== 'failed')
+          ) {
+            depsRef.current.onProbeFailed?.(job.error)
+          }
           if (prev.stale || JSON.stringify(prev.job) !== JSON.stringify(job)) jobSurface.set({ job, stale: false })
           idleTicks = job?.phase === 'running' || prev.job?.id !== job?.id ? 0 : idleTicks + 1
           delay = nextDelay()

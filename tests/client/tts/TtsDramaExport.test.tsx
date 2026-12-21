@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement } from 'react'
 import { ROUTES, ttsDramaExportAudioUrl } from '@dsh-novel/shared/wire.js'
 import type { TtsDramaExportView, TtsMode } from '@dsh-novel/shared/wire.js'
 import { apiGet, apiSend } from '../../../packages/client/src/app/api.js'
 import { TtsDramaExport } from '../../../packages/client/src/tts/TtsDramaExport.js'
+import { deferred } from '../../support/async.js'
 
 /**
  * 整章有声剧导出的设置卡入口：启动 / 进度 / 取消 / 下载四态。文案只出 `tts.export.*`，
@@ -29,6 +30,7 @@ function viewOf(
       | { phase?: 'running' }
       | { phase: 'done'; downloadKey: string }
       | { phase: 'failed'; error: string; errorCode: string }
+      | { phase: 'cancelled'; error?: string }
     ) = {},
 ): TtsDramaExportView {
   const base = {
@@ -47,6 +49,9 @@ function viewOf(
   if (patch.phase === 'done') return { ...base, phase: 'done', finishedAt: 2, downloadKey: patch.downloadKey }
   if (patch.phase === 'failed') {
     return { ...base, phase: 'failed', finishedAt: 2, error: patch.error, errorCode: patch.errorCode }
+  }
+  if (patch.phase === 'cancelled') {
+    return { ...base, phase: 'cancelled', finishedAt: 2, error: patch.error ?? '导出已取消' }
   }
   return { ...base, phase: 'running' }
 }
@@ -109,17 +114,22 @@ describe('TtsDramaExport · 启动与进度', () => {
     expect(apiSendMock.mock.calls[0]?.[1]).toMatchObject({ mode: 'single' })
   })
 
-  it('运行中会持续轮询；取消成功后确实停止轮询', async () => {
+  it('运行中会持续轮询；取消带目标 id 发出，重取状态给出已取消后不再轮询', async () => {
     apiSendMock.mockResolvedValueOnce(viewOf()).mockResolvedValueOnce({ cancelled: true })
-    // 轮询拿到的始终是同一份运行中快照：这样才能证明「取消前在轮询、取消后不再轮询」
-    apiGetMock.mockResolvedValue({ job: viewOf({ done: 1 }) })
+    // 取消前状态读面一直是运行中；取消落地后改回已取消快照（客户端以服务端状态为准，不本地拼终态）
+    let cancelled = false
+    apiGetMock.mockImplementation(async () => ({
+      job: cancelled ? viewOf({ phase: 'cancelled' }) : viewOf({ done: 1 }),
+    }))
     renderExport({ pollIntervalMs: 5 })
     fireEvent.click(screen.getByRole('button', { name: '导出本章有声剧' }))
     const cancel = await screen.findByRole('button', { name: '取消导出' })
     await waitFor(() => expect(apiGetMock.mock.calls.length, '取消前至少轮询过一次').toBeGreaterThanOrEqual(2))
+    cancelled = true
     fireEvent.click(cancel)
     await waitFor(() => expect(apiSendMock).toHaveBeenCalledTimes(2))
     expect(apiSendMock.mock.calls[1]?.[0]).toEqual(ROUTES.ttsDramaExportCancel)
+    expect(apiSendMock.mock.calls[1]?.[1]).toEqual({ jobId: 'export-1' })
     expect(await screen.findByText('已取消导出')).toBeTruthy()
 
     const calls = apiGetMock.mock.calls.length
@@ -224,6 +234,85 @@ describe('TtsDramaExport · 启动与进度', () => {
     const link = await screen.findByRole('link', { name: '下载音频' })
     expect(link.getAttribute('href')).toBe(ttsDramaExportAudioUrl('export-race'))
     expect(screen.queryByText('已取消导出')).toBeNull()
+    expect(apiSendMock.mock.calls[1]?.[1]).toEqual({ jobId: 'export-race' })
+  })
+
+  it('取消已确认（cancelled:true）但状态槽已换成别章的导出 → 按已取消收口，不误报任务丢失', async () => {
+    apiSendMock.mockResolvedValueOnce({ cancelled: true })
+    apiGetMock
+      .mockResolvedValueOnce({ job: viewOf({ id: 'export-1', done: 1 }) })
+      .mockResolvedValueOnce({ job: viewOf({ id: 'export-other', chapterIndex: 9, done: 1 }) })
+    renderExport({ pollIntervalMs: 10_000 })
+    const cancel = await screen.findByRole('button', { name: '取消导出' })
+    fireEvent.click(cancel)
+    expect(await screen.findByText('已取消导出')).toBeTruthy()
+    expect(screen.queryByText(/服务端已没有这次导出任务/)).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('取消已确认（cancelled:true）但服务端快照已空 → 按已取消收口，不误报任务丢失', async () => {
+    apiSendMock.mockResolvedValueOnce({ cancelled: true })
+    apiGetMock.mockResolvedValueOnce({ job: viewOf({ id: 'export-1', done: 1 }) }).mockResolvedValueOnce({ job: null })
+    renderExport({ pollIntervalMs: 10_000 })
+    const cancel = await screen.findByRole('button', { name: '取消导出' })
+    fireEvent.click(cancel)
+    expect(await screen.findByText('已取消导出')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('取消未确认（cancelled:false）且状态槽已换成别章 → 仍按任务丢失收口，不冒充已取消', async () => {
+    apiSendMock.mockResolvedValueOnce({ cancelled: false })
+    apiGetMock
+      .mockResolvedValueOnce({ job: viewOf({ id: 'export-1', done: 1 }) })
+      .mockResolvedValueOnce({ job: viewOf({ id: 'export-other', chapterIndex: 9, done: 1 }) })
+    renderExport({ pollIntervalMs: 10_000 })
+    const cancel = await screen.findByRole('button', { name: '取消导出' })
+    fireEvent.click(cancel)
+    expect(await screen.findByText(/服务端已没有这次导出任务/)).toBeTruthy()
+    expect(screen.queryByText('已取消导出')).toBeNull()
+  })
+
+  it('旧窗口的 A 被取消时，服务端已在跑同章的新导出 B：不把 A 标成已取消，重新核对状态显示 B', async () => {
+    apiSendMock.mockResolvedValueOnce(viewOf({ id: 'export-a' })).mockResolvedValueOnce({ cancelled: false })
+    apiGetMock
+      .mockResolvedValueOnce({ job: viewOf({ id: 'export-a', done: 0 }) })
+      .mockResolvedValueOnce({ job: viewOf({ id: 'export-b', done: 1, total: 3 }) })
+    renderExport({ pollIntervalMs: 10_000 })
+    fireEvent.click(screen.getByRole('button', { name: '导出本章有声剧' }))
+    const cancel = await screen.findByRole('button', { name: '取消导出' })
+    fireEvent.click(cancel)
+    expect(await screen.findByText('已合成 1/3 片')).toBeTruthy() // 重取状态给的是 B 的进度
+    expect(screen.queryByText('已取消导出')).toBeNull()
+    expect(apiSendMock.mock.calls[1]?.[1]).toEqual({ jobId: 'export-a' }) // 取消带的是 A 的身份，不落到 B
+  })
+
+  it('取消 A 后的状态回包迟于轮询：不能盖掉同章新导出 B 的进度或停掉轮询', async () => {
+    vi.useFakeTimers()
+    try {
+      const late = deferred<{ job: TtsDramaExportView }>()
+      apiSendMock.mockResolvedValueOnce({ cancelled: true })
+      apiGetMock
+        .mockResolvedValueOnce({ job: viewOf({ id: 'a' }) })
+        .mockReturnValueOnce(late.promise)
+        .mockResolvedValueOnce({ job: viewOf({ id: 'b', done: 2 }) })
+        .mockResolvedValueOnce({ job: viewOf({ id: 'b', done: 3, phase: 'done', downloadKey: 'b' }) })
+      await act(async () => renderExport({ pollIntervalMs: 100 }))
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: '取消导出' }))
+      })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100)
+      })
+      expect(screen.getByText('已合成 2/3 片')).toBeTruthy()
+      await act(async () => late.resolve({ job: viewOf({ id: 'a', phase: 'cancelled' }) }))
+      expect(screen.queryByText('已取消导出')).toBeNull()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100)
+      })
+      expect(screen.getByRole('link', { name: '下载音频' }).getAttribute('href')).toBe(ttsDramaExportAudioUrl('b'))
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('browser:local 兜底引擎不渲染导出入口，也不轮询后端状态', () => {

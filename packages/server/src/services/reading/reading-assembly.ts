@@ -18,7 +18,6 @@ import { ExploreJobs } from '../sources/explore-job.js'
 
 import { SourceJobs } from '../local/import-job.js'
 import { SearchJobs } from '../sources/search-job.js'
-import type { JobHost } from '../jobs/job-holder.js'
 
 import { LocalBooks } from '../local/localbooks.js'
 
@@ -35,6 +34,7 @@ import type { SourceRequest } from '../sources/source-request.js'
 import { SourceRegistry } from '../sources/sources.js'
 
 import type { TtsParts } from './tts-admin.js'
+import type { ChapterCarryState } from '../tts/planner/types.js'
 
 import { TtsAudioCache } from '../tts/tts-cache.js'
 
@@ -59,12 +59,12 @@ export interface ReadingTuning {
   config?: ResolvedConfig
   tocMaxPages?: number // 默认 200
   contentMaxPages?: number // 默认 50
-  /** 宿主 `ctx.jobs` 窄面：任务身份与生命周期交它（见 job-holder.ts 的 JobHost），缺省不登记 */
-  jobHost?: JobHost
 }
 
 export interface ReadingServiceOptions extends ReadingTuning {
   dir: string // novel 根目录（测试注入 mkdtemp）
+  /** 创建期取消信号：abort 时中止尚未完成初始化的创建，不留半初始化实例（组合根卸载时触发）。 */
+  signal?: AbortSignal
   fetchImpl?: typeof globalThis.fetch
   /** 出站代理（Node 的 fetch 不读系统代理）；null/缺省 = 直连。getter 形态供配置页热改，读值时机归 fetcher。 */
   proxyUrl?: ValueSource<string | null>
@@ -81,7 +81,6 @@ export interface ReadingServiceOptions extends ReadingTuning {
 function tuningOf(opts: ReadingTuning): ReadingTuning {
   return {
     ...(opts.config === undefined ? {} : { config: opts.config }),
-    ...(opts.jobHost === undefined ? {} : { jobHost: opts.jobHost }),
     ...(opts.tocMaxPages === undefined ? {} : { tocMaxPages: opts.tocMaxPages }),
     ...(opts.contentMaxPages === undefined ? {} : { contentMaxPages: opts.contentMaxPages }),
   }
@@ -129,6 +128,8 @@ export interface ReadingServiceParts extends ReadingTuning {
  *  唯一用点是本类的私有构造，外部三面拿不到；装配形状由 `create` / `from` 两个出口带走。 */
 export interface ReadingServiceInternals {
   live: ResolvedConfig
+  /** 数据根（`null` = 直装缝没给数据根）：同目录卸载交接与磁盘存储的选址凭它认。 */
+  storageDir: string | null
   registry: SourceRegistry
   shelf: Shelf
   fetcher: Fetcher
@@ -154,11 +155,10 @@ export interface ReadingServiceInternals {
 }
 
 /**
- * 生产快捷方式：建目录 + 从磁盘装配部件，再交 from() 总装；本地书也在装配期持有（联合不变量归 local-lifecycle）。
+ * 生产快捷方式：数据根经 `enterReadingDir` 取得交接后，从磁盘装配部件再交 from() 总装；
+ * 本地书也在装配期持有（联合不变量归 local-lifecycle）。
  */
-export async function loadReadingParts(opts: ReadingServiceOptions): Promise<ReadingServiceParts> {
-  // 主动建数据目录：保证存在 + 快速失败（dir 指向文件时 mkdir 抛错——ready 拒绝，入口层零注册）
-  await fs.mkdir(opts.dir, { recursive: true, mode: 0o700 })
+export async function loadReadingParts(opts: ReadingServiceOptions, storageDir: string): Promise<ReadingServiceParts> {
   // 权限纠偏必须早于任何读：否则损坏备份会按旧 0644 复制，`.bak` 就成了绕过 0600 的后门。
   await hardenDataDir(opts.dir)
   // 凭据层先于两个注册表加载：迁移要「先确认凭据文件写成，再让业务 JSON 剥 auth」。
@@ -197,7 +197,7 @@ export async function loadReadingParts(opts: ReadingServiceOptions): Promise<Rea
     shelf: await Shelf.load(opts.dir),
     cache: new PageCache(opts.dir, () => live.cacheMaxBytes),
     local: await LocalBooks.create(opts.dir, { maxImportBytes: () => live.localImportMaxBytes }),
-    storageDir: opts.dir,
+    storageDir,
     ...tuningOf({ ...opts, config: live }),
     tts,
     ...(opts.directorLlm === undefined ? {} : { directorLlm: opts.directorLlm }),
@@ -250,7 +250,7 @@ export function assembleReading(parts: ReadingServiceParts): ReadingServiceInter
     graphStore,
     ...(parts.directorLlm === undefined ? {} : { llm: parts.directorLlm }),
   })
-  // 整章导出：合成与字节读口都接在同一份听书服务上（不另造合成链）；取消走宿主任务，
+  // 整章导出：合成与字节读口都接在同一份听书服务上（不另造合成链）；取消走插件自己的取消路由，
   // 完成品落 `<dataDir>/drama-export/`（无数据根时只在内存保留最近两份）。
   const ttsParts = parts.tts ?? null
   const dramaExporter = new DramaExporter({
@@ -260,10 +260,10 @@ export function assembleReading(parts: ReadingServiceParts): ReadingServiceInter
       return ttsParts.service.synthesize(request, opts)
     },
     loadAudio: (key) => (ttsParts === null ? Promise.resolve(null) : ttsParts.service.readAudio(key)),
-    ...(parts.jobHost === undefined ? {} : { host: parts.jobHost }),
   })
   return {
     live,
+    storageDir: storageDir ?? null,
     registry: parts.registry,
     shelf: parts.shelf,
     fetcher: parts.fetcher,
@@ -272,10 +272,9 @@ export function assembleReading(parts: ReadingServiceParts): ReadingServiceInter
     jobs: new SourceJobs({
       registry: parts.registry,
       probe: (s) => probeSource(s, sourceRequest, { timeoutMs: live.searchTimeoutMs, jsTimeoutMs: live.jsTimeoutMs }),
-      ...(parts.jobHost === undefined ? {} : { host: parts.jobHost }),
     }),
-    searchJobs: new SearchJobs(parts.jobHost === undefined ? {} : { host: parts.jobHost }),
-    exploreJobs: new ExploreJobs(parts.jobHost === undefined ? {} : { host: parts.jobHost }),
+    searchJobs: new SearchJobs(),
+    exploreJobs: new ExploreJobs(),
     exploreCache: new KindCache(),
     localBooks: new LocalLifecycle({
       copies: parts.local ?? null,
@@ -351,4 +350,105 @@ function createFetcherWith(
     ...(cookieJar === undefined ? {} : { cookieJar }),
     ...runtime,
   })
+}
+
+// ── 同目录卸载交接与收尾编排 ─────────────────────────────────────────────
+
+/** 模块重载会丢掉模块级 Map。同一 Node 环境只共享在途收尾的 promise，交接结束即删除。 */
+const HANDOVERS = Symbol.for('dsh-novel.reading.handovers')
+const shared = globalThis as { [HANDOVERS]?: Map<string, Promise<void>> }
+const handovers = shared[HANDOVERS] ?? new Map<string, Promise<void>>()
+shared[HANDOVERS] = handovers
+
+async function awaitDirHandover(key: string): Promise<void> {
+  for (;;) {
+    const pending = handovers.get(key)
+    if (pending === undefined) return
+    await pending.catch(() => undefined)
+  }
+}
+
+export function registerDirHandover(key: string | null, done: Promise<void>): void {
+  if (key !== null) handovers.set(key, done)
+}
+
+export function settleDirHandover(key: string | null, done: Promise<void>): void {
+  if (key !== null && handovers.get(key) === done) handovers.delete(key)
+}
+
+/** 进入数据根：建目录 → 解析真实路径 → 等同目录上一份交接完成 → 判取消 → 登记本次初始化的占位。
+ *  `release` 在初始化彻底收尾（成功 / 失败 / 取消收尾）时调用，同目录后来者才继续读盘。 */
+export async function enterReadingDir(
+  dir: string,
+  signal?: AbortSignal,
+): Promise<{ storageDir: string; release: () => void }> {
+  // 主动建数据目录：保证存在 + 快速失败（dir 指向文件时 mkdir 抛错——ready 拒绝，入口层零注册）
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 })
+  // 目录已存在才能解析真实路径。别名、Windows 大小写变体都用同一把交接键。
+  const storageDir = await fs.realpath(dir)
+  await awaitDirHandover(storageDir)
+  // 尚未碰任何数据文件：此前已取消就直接退出，不读盘也不登记占位。
+  signal?.throwIfAborted()
+  const init: PromiseWithResolvers<void> = Promise.withResolvers()
+  registerDirHandover(storageDir, init.promise)
+  let released = false
+  return {
+    storageDir,
+    release: () => {
+      if (released) return
+      released = true
+      init.resolve()
+      settleDirHandover(storageDir, init.promise)
+    },
+  }
+}
+
+/** 卸载时同步通知全部任务停止，再等在途书源写与其余落盘，最后释放共享资源。 */
+export interface ShutdownDeps {
+  jobs: SourceJobs
+  searchJobs: SearchJobs
+  exploreJobs: ExploreJobs
+  dramaExporter: DramaExporter
+  director: ChapterDirectorPlugin
+  chapterCarry: Map<string, ChapterCarryState>
+  registry: SourceRegistry
+  fetcher: Fetcher
+  graphStore: BookGraphStore
+  planStore: PlanStore
+  webview: WebViewRuntime
+  flush(): Promise<void>
+}
+
+export async function runReadingShutdown(d: ShutdownDeps): Promise<void> {
+  d.jobs.cancel('插件已卸载')
+  d.searchJobs.cancel('插件已卸载')
+  d.exploreJobs.cancel('插件已卸载')
+  // 后台导出先取消再放 fetcher：在途合成挂在出站链上，取消后才会停。
+  d.dramaExporter.cancel('插件已卸载')
+  // 导演是默认关闭的可选后台复核：卸载时先封写回闸，再等它收口（最多一个超时窗口）。
+  d.director.dispose()
+  d.chapterCarry.clear()
+  // 在途探针 / 导入走完当前一格并写回。运行器自己的 flush 失败不会在下一次 flush 重报。
+  await d.jobs.drain().catch((e: unknown) => {
+    log.error('卸载前落盘失败（书源任务收尾）：', e)
+  })
+  try {
+    await d.flush()
+  } catch (e) {
+    log.error('卸载前落盘失败：', e)
+  }
+  // 拒绝新编辑，等齐封闸前已入队的编辑与写入
+  await d.registry.dispose().catch((e: unknown) => {
+    log.error('卸载前书源封闸失败：', e)
+  })
+  d.fetcher.dispose?.()
+  d.fetcher.sourceSession?.flush?.()
+  // 图谱的后台社团划分可能还在途：卸载时先封闸，避免旧实例回写覆盖同数据根的新实例
+  d.graphStore.dispose()
+  // 章计划的磁盘写 / 删同根：卸载后旧实例不该再动重建实例的目录
+  d.planStore.dispose()
+  void d.director.settle().catch((e: unknown) => {
+    log.warn('卸载时等待章节导演收尾失败（不影响其它落盘）：', e)
+  })
+  void d.webview.dispose()
 }

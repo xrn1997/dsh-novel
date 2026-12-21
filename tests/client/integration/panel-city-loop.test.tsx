@@ -99,6 +99,7 @@ function installServer(options: { kindsFailure?: string } = {}): CityServer {
       server.submitted.push({ sourceId, kind })
       server.round = {
         id: 'e1',
+        batch: 1,
         sourceId,
         sourceName: '半夏小说',
         kind,

@@ -151,7 +151,7 @@ export class LocalLifecycle {
    * 读并行（meta 读口自带在途去重、无共享写），落账串行——书架的写路径按条排队，不并发落盘。
    * 并发度即缺字段条目数：只在启动跑这一轮，不设闸。
    */
-  async backfillChapterCounts(): Promise<void> {
+  async backfillChapterCounts(signal?: AbortSignal): Promise<void> {
     const copies = this.parts.copies
     if (copies === null) return
     const missing = this.parts.shelf
@@ -160,6 +160,8 @@ export class LocalLifecycle {
     const pairs = await Promise.all(
       missing.map(async (book) => ({ book, count: await copies.chapterCount(book.bookKey).catch(() => null) })),
     )
+    // 等待期间已取消（卸载）：读回的数不再写回，避免旧实例在 shutdown 落盘后再排一笔防抖写。
+    if (signal?.aborted === true) return
     for (const { book, count } of pairs) {
       if (count !== null) this.parts.shelf.update(book.bookKey, { totalChapters: count })
     }

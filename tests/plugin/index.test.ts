@@ -8,7 +8,7 @@ import { Config, apply, inject, name } from '../../packages/plugin/src/index.js'
 import type { NovelConfig } from '../../packages/plugin/src/index.js'
 import { DEFAULT_TIMEOUT_MS } from '@dsh-novel/server/services/http/fetcher.js'
 import { log, setLogSink } from '@dsh-novel/server/services/http/log.js'
-import { ROUTES } from '@dsh-novel/shared/wire.js'
+import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { must } from '../support/fixture.js'
 import { makeTempDir } from '../temp-dir.js'
 
@@ -59,24 +59,19 @@ interface FakeCtx {
     include?(registry: object): () => void
     guard(guard: (exec: unknown) => string | undefined): () => void
   }
-  jobs: { attachController(name: string): () => void; start(spec: { kind: string }): string }
 }
 
 /** 一次宿主调用：kind 是判别键，载荷跟着 kind 走（filter 之后读到的就是那一支的形状） */
 type Recorded =
   | { kind: 'off'; label?: string }
-  | { kind: 'off-route' | 'off-tool' | 'off-attach' }
-  | { kind: 'attach'; label: string }
+  | { kind: 'off-route' | 'off-tool' }
   | { kind: 'route'; route: FakeRoute }
   | { kind: 'tool'; tool: FakeTool; when?: (context: FakeWhenContext) => boolean }
-  | { kind: 'job-start'; route: { kind: string } }
 
 /** 判别键收窄：find/filter 的谓词显式写成类型守卫，取到的就是那一支的形状 */
 type CallOf<K extends Recorded['kind']> = Extract<Recorded, { kind: K }>
-const isAttach = (c: Recorded): c is CallOf<'attach'> => c.kind === 'attach'
 const isRoute = (c: Recorded): c is CallOf<'route'> => c.kind === 'route'
 const isTool = (c: Recorded): c is CallOf<'tool'> => c.kind === 'tool'
-const isJobStart = (c: Recorded): c is CallOf<'job-start'> => c.kind === 'job-start'
 
 /** 落盘读数：`shelf.json` 的首项 progress 位（形状不符就抛，不静默断言过） */
 function firstProgressOf(json: unknown): unknown {
@@ -85,18 +80,6 @@ function firstProgressOf(json: unknown): unknown {
   if (typeof first !== 'object' || first === null || !('progress' in first))
     throw new Error('shelf.json 首项缺 progress')
   return first.progress
-}
-
-/** 状态读口的 job 位：null = 没有在跑的任务（`value.job` 的契约形状） */
-function jobOf(body: unknown): { phase?: unknown } | null {
-  if (typeof body !== 'object' || body === null || !('value' in body))
-    throw new Error(`状态读口不是 { value }：${JSON.stringify(body)}`)
-  const value = body.value
-  if (typeof value !== 'object' || value === null || !('job' in value)) throw new Error('状态读口缺 value.job')
-  const job = value.job
-  if (job === null) return null
-  if (typeof job !== 'object') throw new Error('状态读口的 job 既不是 null 也不是对象')
-  return job
 }
 
 /** 宿主 Loader 写活值的符号口：热切用例经它改档位，走的是与配置页同一条 ref 语义。 */
@@ -309,18 +292,6 @@ function fakeCtx(
           }
         : {}),
     },
-    /** 宿主 ctx.jobs 的假面：本入口只碰 attachController（准入闸）与 start（由 SourceJobs 经
-     *  ReadingService 调，走同一个 host 对象，故这里也记下以便钉「任务登记到了宿主」）。 */
-    jobs: {
-      attachController: (n: string) => {
-        calls.push({ kind: 'attach', label: n })
-        return () => calls.push({ kind: 'off-attach' })
-      },
-      start: (spec: { kind: string }) => {
-        calls.push({ kind: 'job-start', route: spec })
-        return `${spec.kind}-1`
-      },
-    },
   }
   return {
     ctx,
@@ -494,7 +465,7 @@ describe('Cordis 插件入口', () => {
   // 调用形态按库实际 API 适配。
   it('身份与 Config（schemastery：默认值与值域都住 schema，外层 default({}) 兜 cordis 缺省行）', () => {
     expect(name).toBe('@xrn1997/dsh-novel')
-    expect(inject).toEqual(['webServer', 'tools', 'jobs'])
+    expect(inject).toEqual(['webServer', 'tools'])
     // `Config` 的调用结果在 schemastery 里是 `Dict`（索引签名 any）：按 ref / 纯值判形读一次
     const cfg = Config({})
     expect(refOf(cfg, 'searchTimeoutMs')).toBe(DEFAULT_TIMEOUT_MS)
@@ -513,9 +484,6 @@ describe('Cordis 插件入口', () => {
     const { ctx, calls, disposeAll } = fakeCtx()
     try {
       mount(ctx, { dataDir: dir, agentTools: 'on-demand' })
-      // 任务准入闸：`start` 拒绝「没有已挂载 controller 服务该 owner」的工作，而宿主自带的
-      // tool-jobs 在本机 web profile 里是 disabled → controller 必须由本插件自己挂。
-      expect(calls.filter(isAttach).map((c) => c.label)).toEqual(['dsh-novel'])
       await waitFor(() => calls.some((c) => c.kind === 'route'))
       const routes = calls.filter(isRoute)
       expect(routes).toHaveLength(1)
@@ -527,7 +495,6 @@ describe('Cordis 插件入口', () => {
       disposeAll()
       expect(calls.filter((c) => c.kind === 'off-route')).toHaveLength(1)
       expect(calls.filter((c) => c.kind === 'off-tool')).toHaveLength(6)
-      expect(calls.some((c) => c.kind === 'off-attach')).toBe(true) // controller 随 fiber 摘掉
     } finally {
       disposeAll()
     } // 断言失败也要复位 applied 守卫，别污染后续用例（目录归 setup.ts 登记簿）
@@ -762,14 +729,28 @@ describe('Cordis 插件入口', () => {
       disposeAll()
     }
   })
-  it('ready 前 disposer：不注册也不漏', async () => {
+  it('ready 前 disposer：不建服务、不注册也不漏，不把卸载取消当真故障', async () => {
     const dir = await makeTempDir('novel-entry2-')
     const { ctx, calls, disposeAll } = fakeCtx()
-    mount(ctx, { dataDir: dir })
-    disposeAll() // ready 未到就卸载
-    await tick(200) // 等过 ready 窗口，确认之后也不会补注册
-    expect(calls.filter((c) => c.kind === 'route')).toHaveLength(0)
-    expect(calls.filter((c) => c.kind === 'tool')).toHaveLength(0)
+    const create = vi.spyOn(ReadingService, 'create').mockRejectedValue(new Error('unexpected create'))
+    const errors: unknown[][] = []
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args)
+    })
+    try {
+      mount(ctx, { dataDir: dir })
+      disposeAll() // ready 未到就卸载（readSystemProxy / 创建期 IO 窗口）
+      await tick(300) // 等过 ready 窗口，确认之后也不会补注册
+      expect(calls.filter((c) => c.kind === 'route')).toHaveLength(0)
+      expect(calls.filter((c) => c.kind === 'tool')).toHaveLength(0)
+      expect(create, '卸载已取消创建，不该再进入 ReadingService.create').not.toHaveBeenCalled()
+      expect(errors, '卸载取消按正常收尾处理，不打错误日志').toEqual([])
+      expect(await fs.readdir(dir), '卸载取消后不碰数据目录').toEqual([])
+    } finally {
+      create.mockRestore()
+      errorSpy.mockRestore()
+      disposeAll()
+    }
   })
   it('loader/volatile-update：变更路径进日志', async () => {
     const dir = await makeTempDir('novel-volatile-')
@@ -1049,65 +1030,6 @@ describe('Cordis 插件入口', () => {
       expect(good.calls.filter((c) => c.kind === 'route')).toHaveLength(1)
     } finally {
       good.disposeAll()
-    }
-  })
-
-  /** 目标①的落点钉子：三种 kind 都要真的抵达宿主 `ctx.jobs`。
-   *  走的是**组合根**——`apply` → `ReadingService.create({ jobHost: c.jobs })` → `from()` →
-   *  `SourceJobs` / `SearchJobs` 各持 host。这条链上任何一跳丢了参数，其余测试仍然全绿
-   *  （`search-job`/`import-job` 的单测直构持有者、门面测试不传 host），而真机上没有一条任务
-   *  会出现在宿主注册表里。故这里用假宿主 + 真 http 口端到端钉一次。 */
-  it('apply：novel-import / novel-probe / novel-search 三类任务都登记给宿主 ctx.jobs', async () => {
-    const dir = await makeTempDir('novel-entry-jobs-')
-    const { ctx, calls, disposeAll } = fakeCtx()
-    let server: http.Server | null = null
-    try {
-      mount(ctx, { dataDir: dir })
-      await waitFor(() => calls.some((c) => c.kind === 'route'))
-      const handler = must(calls.find(isRoute), '/novel-api 路由注册').route.handler
-      const srv = http.createServer((req, res) => {
-        void Promise.resolve(handler(req, res)).catch(() => {
-          /* handler 内部已兜底 */
-        })
-      })
-      server = srv
-      await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r))
-      const address = srv.address()
-      if (address === null || typeof address === 'string') throw new Error('测试服务器没有取到监听地址')
-      const base = `http://127.0.0.1:${address.port}/novel-api/`
-      const post = async (path: string, body: unknown): Promise<void> => {
-        const r = await fetch(base + path, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(body),
-        })
-        expect(r.status, path).toBe(200)
-      }
-      /** 两个写任务共用一槽：不等上一条收尾，下一条就是 409 */
-      const settleWrite = async (): Promise<void> => {
-        for (let i = 0; i < 500; i++) {
-          const j = jobOf(await (await fetch(base + ROUTES.sourcesJobStatus.path)).json())
-          if (j === null || j.phase !== 'running') return
-          await tick(5)
-        }
-        throw new Error('写任务未在限时内收尾')
-      }
-
-      await post(ROUTES.sourcesImport.path, { files: [{ name: 'a.json', text: '[]' }] })
-      await settleWrite()
-      await post(ROUTES.sourcesBatchProbe.path, { ids: ['nope'] })
-      await settleWrite()
-      await post(ROUTES.searchJob.path, { keyword: '斗罗' }) // 空库：零源零请求，不碰外网
-
-      expect(calls.filter(isJobStart).map((c) => c.route.kind)).toEqual(['novel-import', 'novel-probe', 'novel-search'])
-    } finally {
-      if (server !== null) {
-        const srv = server
-        await new Promise<void>((r) => {
-          srv.close(() => r())
-        })
-      }
-      disposeAll()
     }
   })
 

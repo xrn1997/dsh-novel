@@ -2,7 +2,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { refreshJob, resetJobSurface, useJobPolling, useJobSurface } from '../../../packages/client/src/app/jobs.js'
+import {
+  getLastImportJob,
+  refreshJob,
+  resetJobSurface,
+  useJobPolling,
+  useJobSurface,
+} from '../../../packages/client/src/app/jobs.js'
 import type { JobStatusDeps } from '../../../packages/client/src/app/jobs.js'
 import type { JobState } from '@dsh-novel/shared/wire.js'
 
@@ -20,6 +26,8 @@ const probeJob = (done: number): JobState => ({
   phase: 'running',
   total: 10,
   done,
+  stopRequested: false,
+  cancelled: false,
   counts: { ok: done, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
   issues: [],
   fileErrors: [],
@@ -133,5 +141,30 @@ describe('任务轮询驱动 useJobPolling（deps seam 驱动，结果进 jobSur
       if (desc === undefined) Reflect.deleteProperty(document, 'visibilityState')
       else Object.defineProperty(document, 'visibilityState', desc)
     }
+  })
+
+  it('导入历史缓存只留已结束的导入：运行帧不进 lastImportJob，终态落地才记', async () => {
+    const runningImport: JobState = {
+      id: 'imp-r',
+      kind: 'import',
+      phase: 'running',
+      total: 2,
+      done: 1,
+      stopRequested: false,
+      cancelled: false,
+      counts: { ok: 1, failed: 0, dupSkipped: 0, replaced: 0, review: 0 },
+      issues: [],
+      fileErrors: [],
+      startedAt: 0,
+    }
+    const fetchJobStatus = vi.fn<() => Promise<JobState | null>>(async () => runningImport)
+    render(<Harness deps={{ fetchJobStatus }} />)
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('1/2'))
+    expect(getLastImportJob(), '运行帧不得进历史缓存（否则陈旧的运行卡会堵在导入区）').toBeNull()
+
+    const done: JobState = { ...runningImport, id: 'imp-d', phase: 'done', finishedAt: 2, done: 2 }
+    fetchJobStatus.mockImplementation(async () => done)
+    fireEvent.click(screen.getByText('刷新'))
+    await waitFor(() => expect(getLastImportJob()?.id).toBe('imp-d'))
   })
 })

@@ -4,7 +4,7 @@ import { describeError } from '../../app/api.js'
 import { validateSourceJson } from '../importer.js'
 import type { ItemCheck } from '../importer.js'
 import { plural, useCopy } from '../../copy/index.js'
-import { jobIssueLabel, jobKindLabel } from '../../app/jobs.js'
+import { jobCancelled, jobStopping, jobIssueLabel, jobKindLabel, stopSourceTask } from '../../app/jobs.js'
 import { prodDeps } from '../../app/deps.js'
 import type { SettingsDeps } from '../../app/deps.js'
 import { debounce } from '../../app/util.js'
@@ -24,7 +24,7 @@ const BIG_PASTE_BYTES = 200 * 1024
 
 /** 导入弹层的依赖面：提交一次导入任务 + 读最近一次导入回执 + 失败上报。
  *  任务读面（`job` / `refresh`）由壳层从常驻镜像传下来，这里不再持一条轮询口。 */
-type ImportPaneDeps = Pick<SettingsDeps, 'startImportJob' | 'lastImportJob' | 'pushError'>
+type ImportPaneDeps = Pick<SettingsDeps, 'startImportJob' | 'lastImportJob' | 'pushError' | 'apiSend'>
 
 export function ImportPane({
   job,
@@ -106,6 +106,10 @@ export function ImportPane({
         setSubmitting(false)
       }
     })()
+  }
+  const stopImport = (): void => {
+    if (importJob === null) return
+    void stopSourceTask({ apiSend: deps.apiSend, refresh, pushError: deps.pushError }, importJob.id, t)
   }
   const dropzone = (
     <div
@@ -204,46 +208,20 @@ export function ImportPane({
       />
       {/* 运行态：拖放区替换为运行卡 */}
       {importJob !== null && importJob.phase === 'running' ? (
-        <ImportRunCard job={importJob} />
+        <ImportRunCard job={importJob} onCancel={stopImport} />
       ) : (
         <>
-          {/* 完成态：左侧竖条说成败 + 「去验证」直达 */}
+          {/* 完成态：左侧竖条说成败 + 「去验证」直达；用户停止不是失败，不挂红条也不说「中断」 */}
           {importJob !== null && (
-            <div className={`novel-panel novel-result${importJob.phase === 'failed' ? ' err' : ''}`}>
-              <div className="novel-toolbar">
-                <strong className={importJob.phase === 'failed' ? 'novel-err' : 'novel-ok'}>
-                  {importJob.phase === 'failed' ? t('import.failed') : t('import.done')}
-                </strong>
-                <span className="novel-note-md">
-                  {t('import.summary.added', { n: importJob.counts.ok })}
-                  {importJob.counts.replaced > 0 && t('import.summary.replaced', { n: importJob.counts.replaced })}
-                  {importJob.counts.dupSkipped > 0 && t('import.summary.dup', { n: importJob.counts.dupSkipped })}
-                  {importJob.counts.failed > 0 && t('import.summary.failed', { n: importJob.counts.failed })}
-                </span>
-                <button className="novel-btn sm" onClick={() => setShowDetail(!showDetail)}>
-                  {t('import.detail')}
-                </button>
-                <span className="novel-grow" />
-                {unverifiedCount > 0 && (
-                  <button
-                    className="novel-btn sm primary"
-                    disabled={busy}
-                    onClick={() => {
-                      onVerifyUnverified()
-                      refresh()
-                    }}
-                  >
-                    {plural(t, unverifiedCount, 'import.verifyUnverified.one', 'import.verifyUnverified.other')}
-                  </button>
-                )}
-              </div>
-              {importJob.phase === 'failed' && (
-                <ErrorBanner
-                  error={{ code: 'ImportInterrupted', message: importJob.error ?? t('common.unknownError') }}
-                />
-              )}
-              {showDetail && <ImportIssues job={importJob} />}
-            </div>
+            <ImportResultPanel
+              job={importJob}
+              unverifiedCount={unverifiedCount}
+              busy={busy}
+              onVerify={onVerifyUnverified}
+              refresh={refresh}
+              showDetail={showDetail}
+              onToggleDetail={() => setShowDetail(!showDetail)}
+            />
           )}
           {dropzone}
           {pasteArea}
@@ -254,9 +232,66 @@ export function ImportPane({
   )
 }
 
+/** 导入结果条（完成 / 失败 / 已停止）：三态同一处呈现。用户停止不是失败——不挂红条、不说「导入中断」；
+ *  只有真实失败（`phase='failed'` 且未带 `cancelled` 位）才亮红竖条与错误横幅。 */
+function ImportResultPanel({
+  job,
+  unverifiedCount,
+  busy,
+  onVerify,
+  refresh,
+  showDetail,
+  onToggleDetail,
+}: {
+  job: JobState
+  unverifiedCount: number
+  busy: boolean
+  onVerify: () => void
+  refresh: () => void
+  showDetail: boolean
+  onToggleDetail: () => void
+}): ReactNode {
+  const t = useCopy()
+  const stopped = jobCancelled(job)
+  const failed = job.phase === 'failed' && !stopped
+  return (
+    <div className={`novel-panel novel-result${failed ? ' err' : ''}`}>
+      <div className="novel-toolbar">
+        <strong className={failed ? 'novel-err' : 'novel-ok'}>
+          {stopped ? t('import.stopped') : failed ? t('import.failed') : t('import.done')}
+        </strong>
+        <span className="novel-note-md">
+          {t('import.summary.added', { n: job.counts.ok })}
+          {job.counts.replaced > 0 && t('import.summary.replaced', { n: job.counts.replaced })}
+          {job.counts.dupSkipped > 0 && t('import.summary.dup', { n: job.counts.dupSkipped })}
+          {job.counts.failed > 0 && t('import.summary.failed', { n: job.counts.failed })}
+        </span>
+        <button className="novel-btn sm" onClick={onToggleDetail}>
+          {t('import.detail')}
+        </button>
+        <span className="novel-grow" />
+        {unverifiedCount > 0 && (
+          <button
+            className="novel-btn sm primary"
+            disabled={busy}
+            onClick={() => {
+              onVerify()
+              refresh()
+            }}
+          >
+            {plural(t, unverifiedCount, 'import.verifyUnverified.one', 'import.verifyUnverified.other')}
+          </button>
+        )}
+      </div>
+      {failed && <ErrorBanner error={{ code: 'ImportInterrupted', message: job.error ?? t('common.unknownError') }} />}
+      {showDetail && <ImportIssues job={job} />}
+    </div>
+  )
+}
+
 /** 导入运行卡：kind 分家的「导入」侧——显示在导入区。
  * 外壳归 bits.RunCard（与 ProbeRunCard 共用同一外壳），此处只供文案与 counts。 */
-export function ImportRunCard({ job }: { job: JobState }): ReactNode {
+export function ImportRunCard({ job, onCancel }: { job: JobState; onCancel?: (() => void) | undefined }): ReactNode {
   const t = useCopy()
   const pct = jobPct(job)
   return (
@@ -265,6 +300,8 @@ export function ImportRunCard({ job }: { job: JobState }): ReactNode {
       label={t('job.progress', { kind: jobKindLabel(job.kind, t) })}
       meta={t('job.counts', { done: job.done, total: job.total, pct })}
       pct={pct}
+      onCancel={onCancel}
+      stopping={jobStopping(job)}
       counts={
         <>
           <span className="novel-ok">{t('import.run.added', { n: job.counts.ok })}</span>
