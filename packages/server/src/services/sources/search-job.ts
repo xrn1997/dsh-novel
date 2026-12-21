@@ -15,8 +15,10 @@ import type { RecentHeld } from '../jobs/recent-job.js'
 /** 运行器契约：门面把 `SearchRunner.run` 包进来——持有者不认识门面。返回值一律 `unknown`：整轮结果经 `emit` 收。 */
 export type SearchJobRun = (
   emit: (group: SearchGroup) => void,
-  /** 协作式取消：运行器每取一个条目查一次；在途请求不撤回（已经打出去就不浪费第二次机会） */
+  /** 协作式取消：运行器每取一个条目查一次 */
   shouldStop: () => boolean,
+  /** 取消 / 被替换即中止：在途请求随之取消，卸载排干不必等超时 */
+  signal: AbortSignal,
 ) => Promise<unknown>
 
 /** 服务端持有的整轮结果（内部态；跨半只出 `SearchJobSnapshot`，不泄全量 groups） */
@@ -38,9 +40,18 @@ function capHits(group: SearchGroup): SearchGroup {
 }
 
 export class SearchJobs extends RecentJob<Held> {
+  /** 当前轮次的取消位：取消 / 被替换时中止在途搜索请求。 */
+  private runAbort: AbortController | null = null
+
   /** 停止动作属于指定轮次。验证和结算同步完成，旧动作不得影响替换后的新轮。 */
   cancelRound(jobId: string, reason?: string): boolean {
     return this.current?.id === jobId && this.cancel(reason)
+  }
+
+  override cancel(reason?: string, fallback?: string): boolean {
+    const cancelled = super.cancel(reason, fallback)
+    if (cancelled) this.runAbort?.abort(new Error('任务已取消'))
+    return cancelled
   }
 
   /** 提交一轮搜索。**只留最近一轮**：新提交即替换上一轮（在跑的协作式收手），读面立刻指向新一轮，避免两真相同时在场。 */
@@ -57,6 +68,10 @@ export class SearchJobs extends RecentJob<Held> {
       cancelled: false,
     }
     this.current = held
+    // 取消位先换：被替换的旧轮在途请求要立刻中止。
+    this.runAbort?.abort(new Error('任务已被新一轮搜索替换'))
+    const ctrl = new AbortController()
+    this.runAbort = ctrl
     // settleEnd 会同步唤醒 SSE。先切槽，避免把旧轮终态当成最后一帧发出去并关流。
     if (prev?.phase === 'running') {
       this.settleEnd(prev, 'killed', '任务已被新一轮搜索替换')
@@ -73,7 +88,7 @@ export class SearchJobs extends RecentJob<Held> {
     const shouldStop = (): boolean => held.phase !== 'running' // 取消 / 被替换都表现为「不再是本轮的 running」
     let running: Promise<unknown>
     try {
-      running = Promise.resolve(run(emit, shouldStop))
+      running = Promise.resolve(run(emit, shouldStop, ctrl.signal))
     } catch (e) {
       this.settleEnd(held, 'failed', e instanceof Error ? e.message : String(e))
       return { jobId: held.id }
@@ -95,7 +110,10 @@ export class SearchJobs extends RecentJob<Held> {
   snapshot(since = 0): SearchJobSnapshot | null {
     const h = this.current
     if (h === null) return null
-    if (expiredAfter(h, SEARCH_JOB_RETENTION_MS, this.now())) return null
+    if (expiredAfter(h, SEARCH_JOB_RETENTION_MS, this.now())) {
+      this.current = null
+      return null
+    }
     const start = Math.max(0, Math.min(since, h.groups.length))
     return {
       id: h.id,

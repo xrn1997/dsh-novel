@@ -34,8 +34,17 @@ describe('isSameChapterPage（候选下一页是否仍属入口章）', () => {
       ['https://x.com/read?cid=2', 'https://x.com/read?cid=1'], // 非页码键的另一篇内容（串章形态）
       ['https://x.com/read?cid=1&page=2', 'https://x.com/read?cid=1'], // 混键 → 判不准，拦下
       ['https://other.com/5/3943720-2', 'https://x.com/5/3943720'], // 跨站
+      ['https://x.com/c/10.html', 'https://x.com/c/1.html'], // 纯数字后缀是下一章（/c/1 → /c/10），不是同章分页
+      ['https://x.com/c/10', 'https://x.com/c/1'],
     ]
     for (const [url, base] of diff) expect(isSameChapterPage(url, base), url).toBe(false)
+  })
+
+  it('数字编号章的前缀不是同章续页，但带分隔符的分页后缀仍放行', () => {
+    expect(isSameChapterPage('https://x.com/c/1p2.html', 'https://x.com/c/1.html')).toBe(true)
+    expect(isSameChapterPage('https://x.com/c/1-2.html', 'https://x.com/c/1.html')).toBe(true)
+    expect(isSameChapterPage('https://x.com/c/10.html', 'https://x.com/c/1.html')).toBe(false)
+    expect(isSameChapterPage('https://x.com/c/1p2.html', 'https://x.com/c/10.html')).toBe(false)
   })
 
   it('标准页码查询分页 → 放行（路径相同 + 只由页码键构成）', () => {

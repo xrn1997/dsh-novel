@@ -166,9 +166,8 @@ export interface TtsPlanDeps {
 /** 章节计划、选角与整章导出：只依赖活配置、书架、图谱/计划存储、导演与正文读口。 */
 export class TtsPlan {
   private readonly deps: TtsPlanDeps
-  private readonly slotCaster = new SlotCaster()
-  private castBookKey: string | null = null
-
+  /** 每本书（storageKey + 引擎作用域）一只选角滑窗：A/B 书交替规划互不重置；容量小 LRU，淘汰只丢「近期别声」记忆。 */
+  private readonly slotCasters = new Map<string, SlotCaster>()
   constructor(deps: TtsPlanDeps) {
     this.deps = deps
   }
@@ -202,6 +201,24 @@ export class TtsPlan {
   }
 
   // ── 听书 ─────────────────────────────────────────────────────────────
+
+  /** 按书（storageKey + 引擎作用域）取选角器；超容量淘汰最久未用的那本（只丢滑窗记忆，不影响正确性）。 */
+  private castSlotCasterFor(castKey: string): SlotCaster {
+    let caster = this.slotCasters.get(castKey)
+    if (caster === undefined) {
+      caster = new SlotCaster()
+      this.slotCasters.set(castKey, caster)
+      if (this.slotCasters.size > 4) {
+        const oldest = this.slotCasters.keys().next()
+        if (oldest.done !== true) this.slotCasters.delete(oldest.value)
+      }
+      return caster
+    }
+    // 命中即提升到 LRU 尾。
+    this.slotCasters.delete(castKey)
+    this.slotCasters.set(castKey, caster)
+    return caster
+  }
 
   /**
    * 章计划：正文 → 规划器 → SlotCaster 选角 → PlanStore。
@@ -269,13 +286,9 @@ export class TtsPlan {
       narratorVoice,
       voicePoolHash,
     })
-    // 换书先清滑窗：命中缓存也要走这一步，否则 A 书的「近期别声」会串到 B 书
-    const caster = params.isolated === true ? new SlotCaster() : this.slotCaster
+    // 选角器按书隔离（`castSlotCasterFor` 的容量淘汰与 LRU 次序）：A 书的「近期别声」不会串到 B 书
     const castKey = JSON.stringify([storageKey, scope])
-    if (params.isolated !== true && this.castBookKey !== castKey) {
-      caster.window.reset()
-      this.castBookKey = castKey
-    }
+    const caster = params.isolated === true ? new SlotCaster() : this.castSlotCasterFor(castKey)
     const cached = params.isolated === true ? null : await this.deps.planStore.load(planKey, storageKey)
     if (cached !== null) {
       // 命中即同一份计划：选角（含分引擎锁 / 画像拟合 / 滑窗）已经落在这份对象上，
@@ -302,7 +315,7 @@ export class TtsPlan {
       ...(carry === undefined ? {} : { carry }),
     })
     if (params.isolated !== true) this.deps.chapterCarry.set(storageKey, draft.nextCarry)
-    // 导出用一次性选角器：它不碰 `this.slotCaster` 的跨章滑窗（导一章不该重置在播的「近期别声」）。
+    // 导出用一次性选角器：它不碰按书选角器的跨章滑窗（导一章不该重置在播的「近期别声」）。
     const cast = caster.cast({
       engineId: scope,
       narratorVoiceId: narratorVoice,
@@ -365,10 +378,14 @@ export class TtsPlan {
     // 同一份草稿的片段顺带并共现边——PageRank 定档读它，Louvain 聚类由 store 的后台步长触发。
     // 导出（isolated）只读：不把一次导出写进全书积累的提及数 / 共现边。
     if (params.isolated !== true) {
+      const outcome = { changed: false }
       try {
         await this.deps.graphStore.recordChapterEntities(storageKey, draft.entities, [], draft.fragments, {
           index: params.chapterIndex,
           textHash: chapterTextHash,
+          onRecorded: (changed) => {
+            outcome.changed = changed
+          },
         })
       } catch (e) {
         log.warn(`章实体写入角色图谱失败（本章照常播放）：${storageKey}`, e)
@@ -376,7 +393,7 @@ export class TtsPlan {
       // 选角读全局提及数 / 定档：这次入图后，其它章已生成的计划依据的是旧历史。
       // 只保留刚完成的这一份，其余按书失效——复听旧章才会按最新历史重排，而不是拿回
       // 「无历史」时的指派（章实记录刻意不动 graphRevision，计划键看不到这层变化）。
-      this.deps.planStore.invalidateBook(storageKey, planKey)
+      if (outcome.changed) this.deps.planStore.invalidateBook(storageKey, planKey)
     }
     return plan
   }

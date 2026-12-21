@@ -149,6 +149,8 @@ export function createExportRun(ctx: {
   const t = ctx.t ?? zhTranslate
   let state: ExportRunState = IDLE_EXPORT
   let ctrl: AbortController | null = null
+  /** 卸载后的迟到回包（进度 / 完成 / 失败 / finally）一律不许再写本实例或触发下载。 */
+  let disposed = false
   const set = (patch: Partial<ExportRunState>): void => {
     state = { ...state, ...patch }
     ctx.onChange(state)
@@ -158,7 +160,7 @@ export function createExportRun(ctx: {
       return state
     },
     start: (range: ExportRange | null = null): void => {
-      if (state.running) return
+      if (state.running || disposed) return
       const c = new AbortController()
       ctrl = c
       set({ running: true, kb: 0, total: '', range, error: null })
@@ -169,24 +171,37 @@ export function createExportRun(ctx: {
           title: ctx.title,
           // 无范围 = 全本：两个键缺席（不是显式 undefined），与零参数旧链接同一形状
           ...(range === null ? {} : { from: range.from, to: range.to }),
-          onProgress: (bytes, total) => set({ kb: Math.round(bytes / 1024), total: total ?? '' }),
+          onProgress: (bytes, total) => {
+            if (disposed || ctrl !== c) return
+            set({ kb: Math.round(bytes / 1024), total: total ?? '' })
+          },
           signal: c.signal,
         })
         .then(
           (blob) => {
+            if (disposed || ctrl !== c) return
             deps.saveBlob(blob, exportFileName(ctx.title, range, t))
           },
           (e: unknown) => {
+            if (disposed || ctrl !== c) return
             if (!isAbort(e)) set({ error: errorOf(e, t) })
           },
         )
-        .finally(() => set({ running: false }))
+        .finally(() => {
+          if (disposed || ctrl !== c) return
+          set({ running: false })
+        })
     },
     cancel: (): void => {
       ctrl?.abort()
     },
     dispose: (): void => {
-      ctrl?.abort()
+      disposed = true
+      const c = ctrl
+      ctrl = null
+      c?.abort()
+      // 卸载收尾同步落下运行态：在途的 finally 已被 disposed 守卫挡住，视图不该停在一个永远 running 的快照上。
+      if (state.running) set({ running: false })
     },
   }
 }

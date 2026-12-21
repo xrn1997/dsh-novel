@@ -31,6 +31,7 @@ export async function fetchKindPage(
   timeoutMs?: number,
   jsTimeoutMs?: number,
   page = 1,
+  signal?: AbortSignal,
 ): Promise<KindPageResult> {
   // 「这次用哪份模板」的判据（本函数是它的主人，裁决与被否决的方案见 `ADR-0027`）：
   // **先问源级模板 `ruleExploreUrl` 在场吗**——在场就用它（它带的就是原生分页语义，`{{kind}}` 填入口
@@ -70,6 +71,7 @@ export async function fetchKindPage(
     listRule: hitRuleOf(source, 'explore', 'ruleBookList'),
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(jsTimeoutMs === undefined ? {} : { jsTimeoutMs }),
+    ...(signal === undefined ? {} : { signal }),
   })
   // 求值与相对链接基准 = 落地地址（浏览器语义，与搜索/目录/正文面同口径）
   const hits = await hitsOfContexts(source, 'explore', read.subEval, read.contexts, read.landedUrl)

@@ -1,6 +1,7 @@
 import type { Cheerio, CheerioAPI } from 'cheerio'
 import { hasChildren, isTag } from 'domhandler'
 import type { AnyNode } from 'domhandler'
+import { lruInsert, lruTouch } from '@dsh-novel/shared/lru.js'
 import type { EngineValue, Facet, Segment, SegmentLoc } from './types.js'
 import { cleanText } from './dom.js'
 import { RegexDeadlineError, RuleEvalError } from './errors.js'
@@ -55,8 +56,9 @@ interface ParsedSelector {
 
 /**
  * 选择器 → 标记改写结果，**按选择器原文缓存**（同一段规则每页/每条目都要评一次，改写只依赖文本）。
- * 只缓存成功解析——失败仍每次现抛。键来自规则文本，有限集，不设上限。
+ * 只缓存成功解析——失败仍每次现抛。键来自规则文本，长期运行会随导入源累积，走上限 LRU。
  */
+const PARSED_SELECTOR_CACHE_MAX = 2048
 const parsedSelectors = new Map<string, ParsedSelector>()
 
 /** 在 `at` 处认一个文本伪类头（`:名字(`）；不是文本伪类就返回 null。 */
@@ -186,7 +188,7 @@ function readAttrSelector(selector: string, at: number): AttrSelectorRead {
  * 解组合器与嵌套，判据只有这一处实现。
  */
 function parseSelector(selector: string): ParsedSelector {
-  const hit = parsedSelectors.get(selector)
+  const hit = lruTouch(parsedSelectors, selector)
   if (hit !== undefined) return hit
   const textFilters: TextFilter[] = []
   const attrFilters: AttrFilter[] = []
@@ -250,7 +252,7 @@ function parseSelector(selector: string): ParsedSelector {
     at += 1
   }
   const parsed: ParsedSelector = { plain, textFilters, attrFilters }
-  parsedSelectors.set(selector, parsed)
+  lruInsert(parsedSelectors, selector, parsed, PARSED_SELECTOR_CACHE_MAX)
   return parsed
 }
 

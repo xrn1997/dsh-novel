@@ -54,9 +54,11 @@ export function useConfigDraft({ form, mirror }: SettingsSurface, t: Translate) 
   const snapshot = useSyncExternalStore(
     useCallback((notify) => form.subscribe(notify), [form]),
     () => form.getSnapshot(),
+    () => form.getSnapshot(),
   )
   const readError = useSyncExternalStore(
     useCallback((notify) => mirror.subscribe(notify), [mirror]),
+    () => mirror.getSnapshot().error,
     () => mirror.getSnapshot().error,
   )
   const [draft, setDraft] = useState<Draft>({})

@@ -116,9 +116,15 @@ export class BookContent {
    *  反过来先解引用章名，越界会变成未捕获的 TypeError——把一条已分类的 404 换成 500。
    *
    *  文字面经**唯一投影** `chapterContentToText`：text 与 rich 两个分支都在它手里，不写第二份。 */
-  async readChapter(sourceId: string, bookKey: string, chapterIndex: number): Promise<{ name: string; text: string }> {
-    const book = await this.textSnapshot(sourceId, bookKey)
-    const text = await book.read(chapterIndex)
+  async readChapter(
+    sourceId: string,
+    bookKey: string,
+    chapterIndex: number,
+    signal?: AbortSignal,
+  ): Promise<{ name: string; text: string }> {
+    const book = await this.textSnapshot(sourceId, bookKey, signal)
+    const text = await book.read(chapterIndex, signal)
+    signal?.throwIfAborted()
     const chapter = book.chapters[chapterIndex]
     // 正文取到即章号在同一份目录的界内（越界先前已由适配器抛分类错误，见上）；这里只让编译器跟上
     // 这条证明，取不到仍归 404 那一类，不造默认章名。

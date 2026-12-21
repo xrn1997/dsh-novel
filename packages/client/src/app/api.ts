@@ -94,8 +94,8 @@ async function request<T>(path: string, method: string, body?: unknown, signal?:
   return unwrap(await jsonOf(res), res.status) as T
 }
 
-export function apiGet<T>(path: string): Promise<T> {
-  return request<T>(path, 'GET')
+export function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return request<T>(path, 'GET', undefined, signal)
 }
 export function apiSend<T>(target: RouteTarget<WriteMethod>, body?: unknown, signal?: AbortSignal): Promise<T> {
   return request<T>(target.path, target.method, body, signal)
@@ -138,14 +138,23 @@ export async function apiEventStream(
   let buf = ''
   for (;;) {
     const { value, done } = await reader.read()
-    if (done) return
-    buf += decoder.decode(value, { stream: true })
+    if (!done) {
+      buf += decoder.decode(value, { stream: true })
+      // SSE 三种行尾（\n / \r\n / \r）都认：先把 \r\n / \r 归一成 \n 再按空行分帧；块尾悬着的 \r 留到下一块再配对，
+      // 否则 \r|\n 跨块时会被拆成两个换行，单行尾被误认成空行而提前分帧。
+      const holdCR = buf.endsWith('\r')
+      buf = (holdCR ? buf.slice(0, -1) : buf).replace(/\r\n?/g, '\n') + (holdCR ? '\r' : '')
+    } else {
+      // 流已结束：悬着的 \r 就是行尾，落成 \n 后走同一分帧口。
+      buf = buf.replace(/\r/g, '\n')
+    }
     let at = buf.indexOf('\n\n')
     while (at >= 0) {
       frameOf(buf.slice(0, at), onFrame)
       buf = buf.slice(at + 2)
       at = buf.indexOf('\n\n')
     }
+    if (done) return
   }
 }
 

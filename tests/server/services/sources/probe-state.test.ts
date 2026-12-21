@@ -275,6 +275,17 @@ describe('源状态机：verdict → status 分档（真实写回链 beginProbe 
     expect(outR.status).toBe('review')
     expect(reg2.get(id2)?.probeReview?.attempts).toBe(1)
   })
+  it('并发旧探针滞后回包：不把已落定的 verified 降成 review', async () => {
+    const { registry, id } = await fresh()
+    const prevA = await beginProbe(registry, id, 1500)
+    const prevB = await beginProbe(registry, id, 1501)
+    // 较新的 B 先以成功落定 verified；较旧的 A 才带着网络失败迟到。
+    const outB = await applyProbeResult(registry, id, ok(2000), prevB)
+    expect(outB.status).toBe('verified')
+    const outA = await applyProbeResult(registry, id, netFail(3000), prevA)
+    expect(outA.status).toBe('verified')
+    expect(registry.get(id)).toMatchObject({ status: 'verified', lastProbedAt: 3000 })
+  })
   it('同毫秒内 replace() 保证 importedAt 单调递增', async () => {
     const { registry, id } = await fresh()
     const first = must(registry.get(id), 'registry 首条')

@@ -57,11 +57,10 @@ function readWav(bytes: Buffer): WavSegment | null {
 }
 
 /** 写 44 字节 canonical PCM 头（RIFF + fmt 16 + data）；奇数长度补一个 pad 字节。 */
-export function wavBytesOf(format: WavFormat, data: Buffer): Buffer {
-  const pad = data.length % 2
-  const header = Buffer.alloc(44)
+function writeWavHeader(header: Buffer, format: WavFormat, dataLength: number): void {
+  const pad = dataLength % 2
   header.write('RIFF', 0, 'ascii')
-  header.writeUInt32LE(36 + data.length + pad, 4)
+  header.writeUInt32LE(36 + dataLength + pad, 4)
   header.write('WAVE', 8, 'ascii')
   header.write('fmt ', 12, 'ascii')
   header.writeUInt32LE(16, 16)
@@ -72,8 +71,30 @@ export function wavBytesOf(format: WavFormat, data: Buffer): Buffer {
   header.writeUInt16LE(format.blockAlign, 32)
   header.writeUInt16LE(format.bitsPerSample, 34)
   header.write('data', 36, 'ascii')
-  header.writeUInt32LE(data.length, 40)
+  header.writeUInt32LE(dataLength, 40)
+}
+
+export function wavBytesOf(format: WavFormat, data: Buffer): Buffer {
+  const pad = data.length % 2
+  const header = Buffer.alloc(44)
+  writeWavHeader(header, format, data.length)
   return pad === 0 ? Buffer.concat([header, data]) : Buffer.concat([header, data, Buffer.alloc(1)])
+}
+
+/** 分块拼 WAV：只分配一次目标缓冲（不再先 concat 全部数据、再 concat 头，峰值内存省一半以上）。 */
+function wavBytesOfChunks(format: WavFormat, chunks: readonly Buffer[]): Buffer {
+  let total = 0
+  for (const chunk of chunks) total += chunk.length
+  const pad = total % 2
+  const out = Buffer.allocUnsafe(44 + total + pad)
+  writeWavHeader(out, format, total)
+  let offset = 44
+  for (const chunk of chunks) {
+    chunk.copy(out, offset)
+    offset += chunk.length
+  }
+  if (pad === 1) out[44 + total] = 0
+  return out
 }
 
 /**
@@ -339,7 +360,7 @@ export function assembleDramaAudio(parts: readonly DramaAudioPart[]): DramaAudio
     }
     return {
       ok: true,
-      bytes: wavBytesOf(format, Buffer.concat(chunks)),
+      bytes: wavBytesOfChunks(format, chunks),
       mediaType: 'audio/wav',
       codec: 'wav',
       warnings: [],

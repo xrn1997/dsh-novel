@@ -252,6 +252,7 @@ export function TtsSettingsRows({
     voice: string | null
   } | null>(null)
   const [modeBusy, setModeBusy] = useState(false)
+  const modeSaveSeqRef = useRef(0)
   const voiceSaveSeqRef = useRef(0)
   const pendingRollbackVoiceRef = useRef<{
     bookKey: string | null
@@ -265,6 +266,7 @@ export function TtsSettingsRows({
     setFetchedCast(null)
     setOptimisticMode(null)
     setOptimisticVoice(null)
+    setModeBusy(false)
     pendingRollbackVoiceRef.current = null
     const needCast = showCastSection || (hasBinding && narratorScopedEngine)
     if (!needCast || effectiveBookKey === null) return
@@ -326,10 +328,15 @@ export function TtsSettingsRows({
     if (tier === 'T1' && nextMode === 'expressive') return
     const targetBook = effectiveBookKey
     const targetEngine = activeEngineId
+    const seq = ++modeSaveSeqRef.current
     setOptimisticMode(nextMode)
     setModeBusy(true)
     void saveCast({ mode: nextMode })?.then(
       (view) => {
+        if (modeSaveSeqRef.current !== seq) return
+        // 切走后再回来 / 切到别的书：旧上下文的回包不许清掉新上下文的乐观态与忙碌位。
+        if (activeContextRef.current.bookKey !== targetBook || activeContextRef.current.engineId !== targetEngine)
+          return
         setFetchedCast({
           bookKey: targetBook,
           engineId: targetEngine,
@@ -347,9 +354,12 @@ export function TtsSettingsRows({
         }
       },
       (error: unknown) => {
+        pushError(ttsErrorMessage(t, error))
+        if (modeSaveSeqRef.current !== seq) return
+        if (activeContextRef.current.bookKey !== targetBook || activeContextRef.current.engineId !== targetEngine)
+          return
         setOptimisticMode(null)
         setModeBusy(false)
-        pushError(ttsErrorMessage(t, error))
       },
     )
   }

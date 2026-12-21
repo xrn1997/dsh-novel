@@ -1,6 +1,7 @@
 import { builtinModules } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { transformSync } from 'esbuild'
 import { defineConfig } from 'tsdown'
 
 /** 平台模块表（镜像宿主 web shell 的 `staticModules()`：它把这些 specifier 种进冻结浏览器模块表，
@@ -33,7 +34,9 @@ const cssInline = () => ({
   load(id: string) {
     if (!id.endsWith('.css?inline')) return null
     const file = id.slice(0, -'?inline'.length)
-    return { code: `export default ${JSON.stringify(readFileSync(file, 'utf8'))}` }
+    // 样式资产进 bundle 前用 esbuild 压成一行：注释与缩进在产物里是纯死字节（约占原始 CSS 的三分之一）。
+    const css = transformSync(readFileSync(file, 'utf8'), { loader: 'css', minify: true }).code
+    return { code: `export default ${JSON.stringify(css)}` }
   },
 })
 const NODE_BUILTINS = new Set([...builtinModules, ...builtinModules.map((id) => `node:${id}`)])

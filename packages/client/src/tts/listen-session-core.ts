@@ -267,6 +267,36 @@ export abstract class ListenSessionCore {
 
     // 连续切源时前一张计划尚未到达，旧介质和片单都已清空。暂停会清 loading，换章另管起播。
     const shouldPlay = this.shouldRestart(run) || (latest.loading && !this.chapterLoading)
+    // 换章载入中：目标章正文 / 计划仍在途，`moveChapter` 的计划重试循环会按最新引擎与旁白重拉目标章计划。
+    // 这里只切状态并撤掉旧章片单；**不能** `++run.playSeq`——那会让 moveChapter 完成载入后的
+    // `resumeToken` 校验失败，两条路径都不起播（静默停播）。
+    if (this.chapterLoading) {
+      this.branchOf(prevMode).fragments?.stop()
+      this.branchOf(prevMode).pause()
+      run.fragmentPaused = false
+      run.plan = null
+      run.fragments = null
+      run.directorRecheck = false
+      run.nextPlanPrefetched = null
+      run.degradedByFragment.clear()
+      run.fragmentIndex = 0
+      this.clearRunCaches(run, prevMode)
+      this.cancelInFlight(run)
+      this.paramsRestart.cancel()
+      this.state.set({
+        engineId,
+        mode,
+        segmentProgress: branch.capabilities.segmentProgress,
+        voiceTable: branch.capabilities.voiceTable,
+        voice: narrator ?? null,
+        ...withoutActiveFragment(),
+        effectiveTier: null,
+        activeMode: null,
+        collisionBudgetExceeded: false,
+      })
+      this.schedulePositionSave()
+      return
+    }
     this.branchOf(prevMode).fragments?.stop()
     this.branchOf(prevMode).pause()
     run.fragmentPaused = false
@@ -630,8 +660,8 @@ export abstract class ListenSessionCore {
     }
   }
 
-  protected synthesisRequest(text: string, fragment?: TtsPlanFragment): SynthesisRequest {
-    const st = this.state.get()
+  protected synthesisRequest(text: string, fragment?: TtsPlanFragment, state?: TtsPlayerState): SynthesisRequest {
+    const st = state ?? this.state.get()
     const voice = fragment?.voiceId ?? st.voice
     const fallbackVoice = fragment !== undefined && voice !== st.voice ? st.voice : null
     return {
@@ -645,7 +675,9 @@ export abstract class ListenSessionCore {
     }
   }
 
-  /** 取一段的回执（主播放径与预取共用）：同参在途请求复用同一发，各等待方只绑自己的取消位（`ADR-0082`）。 */
+  /** 取一段的回执（主播放径与预取共用）：同参在途请求复用同一发，各等待方只绑自己的取消位（`ADR-0082`）。
+   *  `rateAnchor` 只给分片图的主捷径：合成锚定活图的倍率基准（`run.fragmentRateBase`），
+   *  防抖窗内改了语速、重启尚未落地时，新片仍按旧基准合成，由图的相对倍率一次性补到目标档（避免双层相乘）。 */
   protected async receiptFor(
     run: PlayerRun,
     index: ReceiptKey,
@@ -654,8 +686,11 @@ export abstract class ListenSessionCore {
     scope: 'run' | 'segment',
     stillValid: () => boolean = () => true,
     fragment?: TtsPlanFragment,
+    rateAnchor?: number,
   ): Promise<ReceiptEntry> {
-    const st = this.state.get()
+    const live = this.state.get()
+    const st =
+      rateAnchor !== undefined && rateAnchor > 0 && live.rate !== rateAnchor ? { ...live, rate: rateAnchor } : live
     const paramsKey = this.paramsKeyOf(st)
     const cached = run.receipts.get(index)
     if (cached !== undefined && cached.paramsKey === paramsKey) return cached
@@ -671,7 +706,7 @@ export abstract class ListenSessionCore {
       signal,
       promise: Promise.resolve({ paramsKey, key: '', playbackRate: 1 }),
     }
-    const promise = this.platform.synthesize(this.synthesisRequest(text, fragment), { signal }).then(
+    const promise = this.platform.synthesize(this.synthesisRequest(text, fragment, st), { signal }).then(
       (receipt) => {
         if (run.inFlight.get(index) === inFlightEntry) run.inFlight.delete(index)
         const entry: ReceiptEntry = {

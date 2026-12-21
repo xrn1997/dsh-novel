@@ -115,7 +115,18 @@ export function MoyuTrajectory(props: MoyuTrajectoryProps): ReactNode {
   const [foldedTurns, setFoldedTurns] = useState<Set<number>>(() => new Set())
   const [foldedCalls, setFoldedCalls] = useState<Set<number>>(() => new Set())
   const [rangeSelection, setRangeSelection] = useState<[number, number] | null>(null)
-  const [hoverRatio, setHoverRatio] = useState<number | null>(null)
+  const hoverLineRef = useRef<HTMLSpanElement | null>(null)
+  /** 悬停线直接改 style：指针每移动一像素就 setState 会把整张事件表与检视器一起重绘。 */
+  const moveHover = (ratio: number): void => {
+    const line = hoverLineRef.current
+    if (line === null) return
+    line.style.left = `${ratio * 100}%`
+    line.style.display = ''
+  }
+  const clearHover = (): void => {
+    const line = hoverLineRef.current
+    if (line !== null) line.style.display = 'none'
+  }
   const [detailTab, setDetailTab] = useState<DetailTab>('overview')
   const [detailWidth, setDetailWidth] = useState<number | null>(null)
 
@@ -314,7 +325,7 @@ export function MoyuTrajectory(props: MoyuTrajectoryProps): ReactNode {
             }}
             onPointerMove={(event) => {
               const ratio = ratioFromPointer(event)
-              setHoverRatio(ratio)
+              moveHover(ratio)
               if (dragOriginRef.current !== null && Math.abs(ratio - dragOriginRef.current) > 0.01) {
                 setRangeSelection([Math.min(dragOriginRef.current, ratio), Math.max(dragOriginRef.current, ratio)])
               }
@@ -329,7 +340,7 @@ export function MoyuTrajectory(props: MoyuTrajectoryProps): ReactNode {
               }
             }}
             onPointerLeave={() => {
-              setHoverRatio(null)
+              clearHover()
             }}
             onDoubleClick={() => {
               setRangeSelection(null)
@@ -360,13 +371,12 @@ export function MoyuTrajectory(props: MoyuTrajectoryProps): ReactNode {
                 aria-hidden="true"
               />
             )}
-            {hoverRatio !== null && (
-              <span
-                className="novel-moyu-traj-hover-line"
-                style={{ left: `${hoverRatio * 100}%` }}
-                aria-hidden="true"
-              />
-            )}
+            <span
+              ref={hoverLineRef}
+              className="novel-moyu-traj-hover-line"
+              style={{ left: '0%', display: 'none' }}
+              aria-hidden="true"
+            />
             {bars.map((bar) => {
               const focus = focusStateFor(bar.event.key)
               return (

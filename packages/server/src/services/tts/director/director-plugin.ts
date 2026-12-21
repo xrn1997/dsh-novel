@@ -54,6 +54,9 @@ import type {
   SpeakerTarget,
 } from './director-policy.js'
 
+/** 同时最多在途的后台导演章节数：多书并发开章时不让 LLM 请求无界叠加；触顶的章回退规则版。 */
+const MAX_CONCURRENT_DIRECTOR = 4
+
 /**
  * 零阻塞章节导演：`schedule` 只做「该不该跑」的同步判定与 fire-and-forget 起飞，
  * 规则计划已由门面返回；后台拿到模型回执后才尝试写回 `PlanStore`，任何失败都只 warn。
@@ -101,7 +104,7 @@ export class ChapterDirectorPlugin {
    * false = 关闭 / 未选模型 / 宿主缺席 / 没有可复核片段（规则版就是最终版）；true = 已在途或刚起飞。
    */
   schedule(plan: TtsChapterPlan, config: DirectorLiveConfig, catalog: DirectorCatalog): boolean {
-    if (!config.enabled) return false
+    if (this.isDisposed() || !config.enabled) return false
     if (config.route === null) {
       if (!this.warnedMissingRoute) {
         this.warnedMissingRoute = true
@@ -113,6 +116,7 @@ export class ChapterDirectorPlugin {
     if (llm === undefined) return false
     if (selectDirectorCandidates(plan, config.maxFragments).length === 0) return false
     if (this.inFlight.has(plan.planKey)) return true
+    if (this.inFlight.size >= MAX_CONCURRENT_DIRECTOR) return false
     const task: Promise<void> = this.run(plan, config, catalog, llm).catch((error: unknown) => {
       this.warn(`章节导演任务失败（保留规则版）：${plan.planKey}`, error)
     })
@@ -687,16 +691,17 @@ export class ChapterDirectorPlugin {
     )
   }
 
-  /** 回滚本轮写入的导演约束；只删 director 源，用户同 id 约束不受影响。 */
+  /** 回滚本轮写入的导演约束；只删 director 源，用户同 id 约束不受影响。
+   *  整轮一次写盘（revision 只加一次），不再逐条调用删除写口。 */
   private async revertDirectorConstraints(storageKey: string, constraints: readonly EntityConstraint[]): Promise<void> {
-    if (this.isDisposed()) return
-    for (const constraint of constraints) {
-      if (this.isDisposed()) return
-      try {
-        await this.graphStore.removeDirectorConstraint(storageKey, constraint.id)
-      } catch (error: unknown) {
-        this.warn(`章节导演约束回滚失败（保留该条顾问约束）：${constraint.id}`, error)
-      }
+    if (this.isDisposed() || constraints.length === 0) return
+    try {
+      await this.graphStore.removeDirectorConstraints(
+        storageKey,
+        constraints.map((constraint) => constraint.id),
+      )
+    } catch (error: unknown) {
+      this.warn(`章节导演约束回滚失败（保留这批顾问约束）：${constraints.map((c) => c.id).join('、')}`, error)
     }
   }
 }

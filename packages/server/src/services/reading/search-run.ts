@@ -75,25 +75,28 @@ export class SearchRunner {
     const want = opts?.sourceIds
     const signal = opts?.signal
     signal?.throwIfAborted() // 已取消的调用一条源都不问
-    const sources = this.parts
-      .sources()
-      .filter((s) => participates(s) && (want === undefined || want.length === 0 || want.includes(s.id)))
+    const wantSet = want === undefined || want.length === 0 ? null : new Set(want)
+    const sources = this.parts.sources().filter((s) => participates(s) && (wantSet === null || wantSet.has(s.id)))
     // new Array 是**稀疏**的：按完成序回填，中途停止会留洞——类型照实写，收尾 filter 才是洞的唯一出口
     const groups = new Array<SearchGroup | undefined>(sources.length)
     const step = this.parts.parallelStep()
-    for (let i = 0; i < sources.length; i += step) {
-      if (opts?.shouldStop?.() === true || signal?.aborted === true) break
-      const batch = sources.slice(i, i + step)
-      await Promise.all(
-        batch.map(async (s, j) => {
-          if (opts?.shouldStop?.() === true || signal?.aborted === true) return // 收手：该源不发了，结果里也就没有它
-          const index = i + j
-          const group = await this.parts.searchOne(s, keyword, signal)
-          groups[index] = group
-          opts?.onGroup?.(group, index)
-        }),
-      )
+    // 游标式有界 worker 池：批内一个超时慢源不会再让其余槽位空等整批（按批 Promise.all 的队头阻塞）。
+    let cursor = 0
+    const stopped = (): boolean => opts?.shouldStop?.() === true || signal?.aborted === true
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        if (stopped()) return
+        const index = cursor
+        cursor += 1
+        const s = sources[index]
+        if (s === undefined) return
+        const group = await this.parts.searchOne(s, keyword, signal)
+        groups[index] = group
+        opts?.onGroup?.(group, index)
+      }
     }
+    const workers = Math.max(1, Math.min(step, sources.length))
+    if (sources.length > 0) await Promise.all(Array.from({ length: workers }, worker))
     // 取消（signal）与「用户停 UI 搜索」（shouldStop）不同：后者保留已搜到的命中，前者在工具面必须**抛**。
     signal?.throwIfAborted()
     return groups.filter((g): g is SearchGroup => g !== undefined)

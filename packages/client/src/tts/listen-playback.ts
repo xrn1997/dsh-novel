@@ -35,6 +35,7 @@ interface PlaybackHost extends PrefetchHost {
     scope: 'run' | 'segment',
     stillValid: () => boolean,
     fragment?: TtsPlanFragment,
+    rateAnchor?: number,
   ): Promise<ReceiptEntry>
 }
 
@@ -203,6 +204,9 @@ export class ListenPlayback {
       'segment',
       () => this.host.current() === run && token === run.playSeq,
       fragment,
+      // 合成锚定活图起播时的倍率基准：改语速防抖期间（基准未换）新片仍按旧基准合成，
+      // 由 `AudioGraphOutput` 的相对倍率 `next / base` 一次补到目标档，避免合成侧与播放侧各乘一次。
+      run.fragmentRateBase,
     )
   }
 

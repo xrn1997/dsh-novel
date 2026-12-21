@@ -1,4 +1,4 @@
-import { decodeBody } from './http/fetcher.js'
+import { decodeBody, overlayHeaders } from './http/fetcher.js'
 import type { Fetcher } from './http/fetcher.js'
 import { assembleRequest, fetchInitOf } from './http/request.js'
 import { log } from './http/log.js'
@@ -54,7 +54,7 @@ export function engineFetch(
     warnUnappliedUrlJs(plan)
     const page = await fetcher.fetchPage(
       plan.url,
-      fetchInitOf({ ...plan, headers: { ...plan.headers, ...(hdrs ?? {}) } }, await resolveHeadersInput(headers)),
+      fetchInitOf({ ...plan, headers: overlayHeaders(plan.headers, hdrs ?? {}) }, await resolveHeadersInput(headers)),
     )
     return {
       body: decodeBody(page, plan.charset),
@@ -92,7 +92,7 @@ export function engineFetchPost(
     const plan = assembleRequest(rawUrl, vars ?? {}, null)
     warnUnappliedUrlJs(plan)
     const init = fetchInitOf(
-      { ...plan, method: 'POST', body, headers: { ...plan.headers, ...(hdrs ?? {}) } },
+      { ...plan, method: 'POST', body, headers: overlayHeaders(plan.headers, hdrs ?? {}) },
       await resolveHeadersInput(headers),
     )
     // 不跟重定向（与 java.get 同口径）：脚本经 `java.post(...).header("Location")` 取跳转目标或校验 3xx 状态，
@@ -139,7 +139,7 @@ export function engineFetchConn(
         ...plan,
         method,
         ...(req.body === undefined ? {} : { body: req.body }),
-        headers: { ...plan.headers, ...(req.headers ?? {}) },
+        headers: overlayHeaders(plan.headers, req.headers ?? {}),
       },
       await resolveHeadersInput(headers),
     )
@@ -178,7 +178,7 @@ export function engineFetchGet(
     const plan = assembleRequest(rawUrl, vars ?? {}, null)
     warnUnappliedUrlJs(plan)
     const init = fetchInitOf(
-      { ...plan, method: 'GET', headers: { ...plan.headers, ...(hdrs ?? {}) } },
+      { ...plan, method: 'GET', headers: overlayHeaders(plan.headers, hdrs ?? {}) },
       await resolveHeadersInput(headers),
     )
     const page = await fetcher.fetchPage(plan.url, { ...init, noFollow: true })
@@ -231,7 +231,7 @@ export function engineFetchHead(
     const plan = assembleRequest(rawUrl, vars ?? {}, null)
     warnUnappliedUrlJs(plan)
     const init = fetchInitOf(
-      { ...plan, method: 'HEAD', headers: { ...plan.headers, ...(hdrs ?? {}) } },
+      { ...plan, method: 'HEAD', headers: overlayHeaders(plan.headers, hdrs ?? {}) },
       await resolveHeadersInput(headers),
     )
     const page = await fetcher.fetchPage(plan.url, { ...init, manual: true })

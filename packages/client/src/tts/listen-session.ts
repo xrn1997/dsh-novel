@@ -384,7 +384,15 @@ export class ListenSession extends ListenSessionCore {
         run.playSeq += 1
       } else if (run.fragments !== null && branch.fragments !== undefined) {
         // 分片模式：图自己记 (fragmentIndex, offsetSec)，暂停不抬播放代际（续播要接同一份现场）。
-        run.fragmentPaused = branch.fragments.pause()
+        // 语速改成新档、防抖重启还没落地时暂停：活图仍挂着相对旧基准 `fragmentRateBase` 的倍率，
+        // 而新回执已按新档合成——保留现场续播会把两层倍率相乘（2x × 2x = 4x）。
+        // 此时收图并把 `fragmentPaused` 落回 false，续播改走干净的 `playFragments`（重设基准与倍率）。
+        if (Math.abs(st.rate - run.fragmentRateBase) > 1e-6) {
+          branch.fragments.stop()
+          run.fragmentPaused = false
+        } else {
+          run.fragmentPaused = branch.fragments.pause()
+        }
       } else {
         run.playSeq += 1
         // 暂停住分支：字节型停元素保留现场，直出型撤平台队列（本层播放单位是整段，半句续播与段号对不上）。
@@ -408,10 +416,11 @@ export class ListenSession extends ListenSessionCore {
     const branch = this.branchOf(st.mode)
     if (run.fragments !== null && branch.fragments !== undefined) {
       // 分片模式：有暂停游标就原地续，否则从当前片重排（例如首片还没开口就暂停）。
+      // `playFragments` 自己会把 `loading` 置真（起播回执由 `onFragmentActive` 收口），这里不得把它覆回 false：
+      // 那会放开重入守卫，并让 `onError` 的「已暂停」判据把合成失败直接吞掉（分片卡死）。
       if (run.fragmentPaused) branch.fragments.resume()
       else this.playFragments(run)
       run.fragmentPaused = false
-      this.state.set({ loading: false })
       return
     }
     if (branch.capabilities.receiptResume) {

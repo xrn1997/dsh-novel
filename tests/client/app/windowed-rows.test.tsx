@@ -48,15 +48,22 @@ describe('WindowedRows 分段挂载', () => {
   })
 
   it('段内行数变过后，旧实测高度不再占位（防滚动位置跳变）', () => {
-    type IoEntry = { isIntersecting: boolean; boundingClientRect: { height: number } }
-    const callbacks: ((entries: IoEntry[]) => void)[] = []
+    type IoEntry = { target: Element; isIntersecting: boolean; boundingClientRect: { height: number } }
+    let ioCallback: ((entries: IoEntry[]) => void) | null = null
+    const targets: Element[] = []
     vi.stubGlobal(
       'IntersectionObserver',
       class {
         constructor(cb: (entries: IoEntry[]) => void) {
-          callbacks.push(cb)
+          ioCallback = cb
         }
-        observe(): void {}
+        observe(el: Element): void {
+          targets.push(el)
+        }
+        unobserve(el: Element): void {
+          const at = targets.indexOf(el)
+          if (at >= 0) targets.splice(at, 1)
+        }
         disconnect(): void {}
       },
     )
@@ -67,11 +74,11 @@ describe('WindowedRows 分段挂载', () => {
         </WindowedRows>
       )
       const { rerender, container } = render(view(rows(120)))
-      // 第 3 段（81–120）移出可视区，实测高 800px。
+      // 第 3 段（81–120）移出可视区，实测高 800px（全表共用一个观察器，按 target 分派）。
       act(() => {
-        const cb = callbacks[2]
-        if (cb === undefined) throw new Error('第 3 段观察器未注册')
-        cb([{ isIntersecting: false, boundingClientRect: { height: 800 } }])
+        const third = container.children[2] as HTMLElement
+        if (ioCallback === null || !targets.includes(third)) throw new Error('第 3 段观察器未注册')
+        ioCallback([{ target: third, isIntersecting: false, boundingClientRect: { height: 800 } }])
       })
       expect((container.children[2] as HTMLElement).style.height).toBe('800px')
       // 过滤后总行数落到 90（仍超两段）：第 3 段只剩 10 行，占位回到 10×20 而不是旧 800。

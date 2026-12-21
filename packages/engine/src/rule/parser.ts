@@ -1,8 +1,9 @@
 import { braceRegion, jsRegionEnd, protectedRegionEnd, putRegionEnd, splitRulePieces } from '../grammar.js'
 import type { Facet } from '../types.js'
 import { maskRegions, TEMPLATE_MARK, XPATH_HEAD } from './constants.js'
-import type { Diagnostic, Pos, Span } from './ir.js'
+import type { Diagnostic, Span } from './ir.js'
 import type { Token, TokenKind } from './lexer.js'
+import { lineStartsOf, posAtOffset } from './positions.js'
 
 /**
  * 规则 parser（书源规则编译前端的第二层）：**无损 token 流 → 无损 CST**。
@@ -109,32 +110,8 @@ export function parseCst(tokens: Token[], facet: Facet, opts?: { combinatorMode?
 
 // ── 位置与 span ───────────────────────────────────────────────────────
 
-/** 行首偏移表：第 1 行的行首是 0，其后每个 `\n` 的下一个偏移是一行行首。 */
-function lineStartsOf(src: string): number[] {
-  const starts = [0]
-  for (let i = 0; i < src.length; i++) {
-    if (src.charCodeAt(i) === 10) starts.push(i + 1)
-  }
-  return starts
-}
-
-/** offset → 行列；口径与 lexer 的 `advance` 一致（1 起、`\n` 行 +1 列归 1，其余列 +1）。 */
-function posAt(state: ParseState, offset: number): Pos {
-  const starts = state.lineStarts
-  let lo = 0
-  let hi = starts.length - 1
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1
-    const start = starts[mid]
-    if (start !== undefined && start <= offset) lo = mid
-    else hi = mid - 1
-  }
-  const lineStart = starts[lo] ?? 0
-  return { offset, line: lo + 1, col: offset - lineStart + 1 }
-}
-
 function spanOf(state: ParseState, start: number, end: number): Span {
-  return { start: posAt(state, start), end: posAt(state, end) }
+  return { start: posAtOffset(state.lineStarts, start), end: posAtOffset(state.lineStarts, end) }
 }
 
 /** 内部节点：span 由区间给出（children 必然落在区间内，见文件的 span 覆盖合同）。 */

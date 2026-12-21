@@ -147,8 +147,9 @@ export function readTtsVoices(value: unknown): TtsVoice[] | undefined {
     const gender = declaredOf(TTS_VOICE_GENDERS, voice.gender)
     const ageGroup = declaredOf(TTS_VOICE_AGE_GROUPS, voice.ageGroup)
     return {
-      id: voice.id,
-      name: voice.name,
+      // 与写口 zod `.trim().min(1)` 同口径：id / name 两侧都去首尾空白。
+      id: voice.id.trim(),
+      name: voice.name.trim(),
       ...(language === undefined ? {} : { language }),
       ...(gender === undefined ? {} : { gender }),
       ...(ageGroup === undefined ? {} : { ageGroup }),

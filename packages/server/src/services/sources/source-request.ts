@@ -1,3 +1,4 @@
+import { lruInsert, lruTouch } from '@dsh-novel/shared/lru.js'
 import type { Page } from '../bridge.js'
 import type { CookieJar } from '../http/cookies.js'
 import { FetchError } from '../http/errors.js'
@@ -94,6 +95,7 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
   }
   // 桶按「源 id + 当前 concurrentRate」认：改源规则会换掉源对象，只按 id 缓存会让新速率等到重启
   const limiters = new Map<string, { rateKey: string; limiter: RateLimiter }>()
+  const LIMITER_CACHE_MAX = 1024
   const limiterFor = (source: NovelSource): RateLimiter => {
     if (deps.rateLimiterFor !== undefined) return deps.rateLimiterFor(source)
     const raw = source.raw
@@ -101,26 +103,37 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
     // 速率键只做「同一份配置」的判等：字符串去空白、数字/布尔按字面，其余落空键（parseConcurrentRate 也认不出，退化不影响限速）。
     const rateKey =
       typeof rate === 'string' ? rate.trim() : typeof rate === 'number' || typeof rate === 'boolean' ? String(rate) : ''
-    const cached = limiters.get(source.id)
+    const cached = lruTouch(limiters, source.id)
     if (cached !== undefined && cached.rateKey === rateKey) return cached.limiter
     const limiter = new RateLimiter(parseConcurrentRate(rate))
-    limiters.set(source.id, { rateKey, limiter })
+    lruInsert(limiters, source.id, { rateKey, limiter }, LIMITER_CACHE_MAX)
     return limiter
   }
 
   /** 一次浏览器抓取：限速 + cookie 双向桥。读面与引擎面共用；不要从基础 fetcher 直接取浏览器——那会绕限速。 */
-  const webviewFor = (source: NovelSource, signal?: AbortSignal): Pick<WebViewRuntime, 'fetch'> => ({
+  const webviewFor = (
+    source: NovelSource,
+    signal?: AbortSignal,
+    headersAuthoritative = false,
+  ): Pick<WebViewRuntime, 'fetch'> => ({
     fetch: async (url: string, opts?: WebViewOptions): Promise<WebViewPage> => {
       opts ??= {} // 缺省在体内补：签名上这一格本来就是可选的
       signal?.throwIfAborted()
-      await limiterFor(source).acquire()
+      await limiterFor(source).acquire(signal)
       // 导航本身不能中止，限速排队期间取消的读者不能再启动浏览器。
       signal?.throwIfAborted()
       // 引擎面裸调 webView 时也得带源静态头与 UA；读面已在 opts 里带齐（动态头 + UA），同名后者优先。
       // 读面再按目标 URL 收窄一次：HTTP 路径在 `initFor` 已剥过跨站鉴权头，这里把静态头/凭据头
       // 重新叠回去会把那次收窄抵消掉（`ADR-0170` 决定 6 的「防误发」）。
       const base = splitUserAgent(headerOf(source))
-      const rawHeaders = opts.headers === undefined ? base.headers : { ...base.headers, ...opts.headers }
+      // 读面交来的 headers 已是最终头（静态 + 动态 − url 选项脚本显式删掉的头），不能再叠回静态头基底；
+      // 引擎裸调（给不全最终头）仍以源静态头打底，同名大小写不敏感覆盖。
+      const rawHeaders =
+        opts.headers === undefined
+          ? base.headers
+          : headersAuthoritative
+            ? overlayHeaders({}, opts.headers)
+            : overlayHeaders(base.headers, opts.headers)
       const headers =
         url.trim() === ''
           ? {}
@@ -134,6 +147,8 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
         // 浏览器授权位随源走：运行期拿不到这一格就默认拒绝（不启动、不出站）
         granted: capabilitiesOf(source).webview,
         ...(userAgent === undefined ? {} : { userAgent }),
+        // 并发闸排队期间随本次抓取取消退队，不再等前面的浏览器抓取让槽。
+        ...(signal === undefined ? {} : { signal }),
       })
       absorbWebviewCookies(deps.cookieJar, page)
       return page
@@ -152,7 +167,7 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
             throw new Error(`webView 只支持 GET/POST，收到 ${merged.method}：${url}`)
           }
           const { headers, userAgent } = splitUserAgent(merged.headers)
-          const page = await webviewFor(source, merged.signal).fetch(url, {
+          const page = await webviewFor(source, merged.signal, true).fetch(url, {
             headers,
             cookies: browserCookiesOf(deps.cookieJar, source.baseUrl),
             ...(webviewMethod === 'POST' ? { method: 'POST' as const } : {}),
@@ -172,7 +187,7 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
           }
         }
         merged.signal?.throwIfAborted()
-        await limiterFor(source).acquire()
+        await limiterFor(source).acquire(merged.signal)
         merged.signal?.throwIfAborted()
         return deps.fetcher.fetchPage(url, { ...merged, egress: egressFor(source) })
       },

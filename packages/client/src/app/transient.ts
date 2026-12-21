@@ -84,9 +84,14 @@ export function pushOk(label: string): number {
   return id
 }
 
-/** 测试专用：清空队列与定时器（模块级 store 会跨用例残留） */
-export function resetTransient(): void {
+/** 插件卸载（热替换 / 停用）时收口：清掉在途 TTL 定时器，旧模块回调不再于卸载后触发。 */
+export function disposeTransientTimers(): void {
   for (const t of timers.values()) clearTimeout(t)
   timers.clear()
+}
+
+/** 测试专用：清空队列与定时器（模块级 store 会跨用例残留） */
+export function resetTransient(): void {
+  disposeTransientTimers()
   store.set({ entries: [] })
 }

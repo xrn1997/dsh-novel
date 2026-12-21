@@ -96,4 +96,30 @@ describe('源运行时：per-source-operation 复用', () => {
     expect(out.logs).toContain('从worker里打一行')
     expect(textOf(out)).toBe('ok')
   })
+
+  it('坏 jsLib 语法只让本求值编译失败：worker 不崩，同配置后续继续失败，换好 jsLib 即恢复', async () => {
+    resetSourceRuntimeStats()
+    const frame = new SourceRuntimeFrame(undefined)
+    try {
+      const job = {
+        bootstrap: '',
+        init: '',
+        code: '"ok"',
+        wrapped: 'return "ok"',
+        jsLib: 'function (',
+        timeout: 1_000,
+        scriptForm: true,
+      }
+      const bad = await frame.run(job, () => '{}')
+      expect(bad.ok, '坏 jsLib 走 job 失败回执，不是 worker 崩溃').toBe(false)
+      expect(bad.message).toBeTruthy() // 编译期 SyntaxError 的原文（不凭类名，跨 realm）
+      const badAgain = await frame.run(job, () => '{}') // 同文本不再重传：worker 仍须按同一错误失败
+      expect(badAgain.ok).toBe(false)
+      expect(sourceRuntimeStats().workersCreated, '两次失败都没有重建 worker').toBe(1)
+      const fixed = await frame.run({ ...job, jsLib: 'function lib() { return 1 }' }, () => '{}')
+      expect(fixed.ok).toBe(true)
+    } finally {
+      frame.dispose()
+    }
+  })
 })

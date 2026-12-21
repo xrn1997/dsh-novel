@@ -95,6 +95,40 @@ describe('能力授权面板（私网 / WebView）', () => {
     expect(screen.getByLabelText<HTMLInputElement>('允许访问局域网').checked).toBe(true)
   })
 
+  it('先于回执起飞的旧清单不盖回授权，回执之后发起的重拉才以服务端为准', async () => {
+    const apiSend = vi.fn().mockResolvedValue({ ...DEFAULT_CAPABILITIES, net: 'private' } satisfies SourceCapabilities)
+    const deps = makeDeps({ apiSend })
+    const reloadSeq = { current: 1 }
+    const view = (list: SourcePublic[]) => (
+      <SourceList
+        sources={list}
+        reloadSeq={reloadSeq}
+        job={null}
+        onChanged={() => {}}
+        onProbe={() => {}}
+        onImport={() => {}}
+        deps={deps}
+      />
+    )
+    const { container, rerender } = render(view([src()]))
+    openPane(container)
+    fireEvent.click(screen.getByLabelText('允许访问局域网'))
+    fireEvent.click(screen.getByRole('button', { name: '保存权限' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '保存权限' })).toBeNull())
+
+    // 同序号（先于回执起飞）的清单读迟到：旧快照不许把授权回执盖回未授予
+    rerender(view([src()]))
+    openPane(container)
+    expect(screen.getByLabelText<HTMLInputElement>('允许访问局域网').checked).toBe(true)
+
+    // 回执之后才发起的新重拉（序号变大）到货：以服务端真相为准，本地叠加层失效
+    reloadSeq.current += 1
+    rerender(view([src(granted)]))
+    openPane(container) // 面板还开着：关掉重开（草稿只在挂载时取当前行值）
+    openPane(container)
+    expect(screen.getByLabelText<HTMLInputElement>('允许启动浏览器（WebView）').checked).toBe(true)
+  })
+
   it('已授予两格后撤销：一次保存把两位都写回最保守档', async () => {
     const { deps, container } = renderList(src(granted))
     openPane(container)

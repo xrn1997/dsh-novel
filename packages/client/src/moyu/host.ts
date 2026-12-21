@@ -10,7 +10,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { AgentContext, ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { IWorkspaces } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {
   ConversationController,
@@ -290,6 +290,44 @@ export function moyuLeaseFacesReady(port: MoyuHostPort): boolean {
   return MOYU_LEASE_HOST_SERVICES.every((name) => port[name] !== undefined)
 }
 
+/** 会话投影面（宿主 `session.projections.faceOf(name)` 的窄镜像）：只读快照 + 订阅。 */
+export interface MoyuProjectionFace {
+  getSnapshot(): unknown
+  subscribe(listener: () => void): () => void
+}
+
+/** 读会话投影面：形状不认 / 宿主版本不含该面 → null（这一格降级，不抛）。 */
+export function readSessionFace(session: unknown, name: string): MoyuProjectionFace | null {
+  try {
+    const face = (
+      session as { projections?: { faceOf?(key: string): MoyuProjectionFace } } | undefined
+    )?.projections?.faceOf?.(name)
+    return face !== undefined && typeof face.getSnapshot === 'function' && typeof face.subscribe === 'function'
+      ? face
+      : null
+  } catch {
+    return null
+  }
+}
+
+type MoyuSessionCommandResult = { ok: true; value: { matched: boolean } } | { ok: false; error: { message: string } }
+
+/** 会话对象上的宿主命令入口（`/permission …`、`/plan off`）：旧宿主 / 未绑定对象没有该方法 → undefined。 */
+export function sessionCommandOf(session: unknown): ((line: string) => Promise<MoyuSessionCommandResult>) | undefined {
+  const candidate = (session as { command?: unknown } | null | undefined)?.command
+  return typeof candidate === 'function'
+    ? (candidate as (this: unknown, line: string) => Promise<MoyuSessionCommandResult>).bind(session)
+    : undefined
+}
+
+/** 宿主编辑器事件总线（`AgentContext.bail`）：缺席按未受理处理（旧宿主 / 夹具没有这个面）。 */
+export function bailMoyuInputEvent(actx: AgentContext, event: string, payload: unknown): boolean {
+  const host = actx as unknown as { bail?: (subject: AgentContext, event: string, payload: unknown) => unknown }
+  const bail = host.bail
+  if (typeof bail !== 'function') return false
+  return bail.call(actx, actx, event, payload) === true
+}
+
 /** 编译期闸：租约必需面必须是窄口上的格子（拼错服务名或改端口字段当场红）。 */
 type _LeaseFacesCovered = Assert<MoyuLeaseHostService extends keyof MoyuHostPort ? true : false>
 export type { _LeaseFacesCovered }
@@ -316,6 +354,11 @@ export function watchMoyuHostServices(ctx: Context, reread: () => MoyuHostPort):
       }
     })
   }
+  // 「开发者工具」偏好来自 configForms：晚到 / 退场同样增量并进端口（不在 faces 里是因为端口键叫 developerTools）。
+  ctx.inject(['configForms'], () => {
+    patchMoyuHostPort({ developerTools: reread().developerTools })
+    return () => patchMoyuHostPort({ developerTools: undefined })
+  })
 }
 
 /** 把一格发射目录并进端口（晚到的命名空间 / 摘除都走这里）；端口尚未挂口时忽略。 */
@@ -512,7 +555,11 @@ export function refreshMoyuWorkspaces(port: MoyuHostPort): () => void {
   }
   project()
   try {
-    const stop = source.subscribe(project)
+    const rawStop = source.subscribe(project)
+    const stop = (): void => {
+      if (workspacesWatching === stop) workspacesWatching = null
+      rawStop()
+    }
     workspacesWatching = stop
     return stop
   } catch {

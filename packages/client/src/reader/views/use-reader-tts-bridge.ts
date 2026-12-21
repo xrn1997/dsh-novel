@@ -3,7 +3,7 @@ import { bodies, paramOps, queries } from '@dsh-novel/shared/wire.js'
 import { describeError } from '../../app/api.js'
 import { useCopy } from '../../copy/index.js'
 
-import { readPanelShelf } from '../../shelf/panel-shelf.js'
+import { patchPanelShelfProgress, readPanelShelf } from '../../shelf/panel-shelf.js'
 import type { ReaderDeps } from '../../app/deps.js'
 
 import { prefsStore, useStore } from '../../app/store.js'
@@ -119,7 +119,8 @@ export function useReaderTtsBridge(sourceId: string, bookKey: string, title: str
       new ReaderSession(
         {
           fetchNavigation: (s, b) => deps.apiGet<BookNavigation>(queries.navigation({ sourceId: s, url: b })),
-          fetchChapter: (s, b, i) => deps.apiGet<ChapterContent>(queries.chapter({ sourceId: s, url: b, index: i })),
+          fetchChapter: (s, b, i, signal) =>
+            deps.apiGet<ChapterContent>(queries.chapter({ sourceId: s, url: b, index: i }), signal),
           fetchShelf: () =>
             readPanelShelf(
               {
@@ -130,6 +131,9 @@ export function useReaderTtsBridge(sourceId: string, bookKey: string, title: str
             ),
           saveProgress: async (chapterIndex, offsetRatio) => {
             await deps.apiSend(paramOps.shelfPut.at(bookKey), bodies.shelfProgress(chapterIndex, offsetRatio))
+            // 落盘成功即回写面板书架投影：退出阅读器时 ShelfView 的 GET /shelf 可能跑在这只 PUT 前面，
+            // 不回写投影会把旧进度读回缓存（与听书 player.ts 的进度/听书回写同一半径）。
+            patchPanelShelfProgress(bookKey, chapterIndex, offsetRatio)
           },
           saveTotalChapters: (total) => {
             // 幂等补数据：缺 totalChapters 才回写；patch 只发这一个字段（保值语义在 Shelf.update）

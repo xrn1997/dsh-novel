@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useState } from 'react'
+import { memo, useCallback, useRef, useState } from 'react'
 import type { LinkRole, ReadingTarget } from '@dsh-novel/shared/wire.js'
 import { resourceUrl } from '@dsh-novel/shared/wire.js'
 import type { Translate } from '../../copy/index.js'
@@ -127,6 +127,71 @@ function MoyuIllustration({
 }
 
 /**
+ * 单段正文叶（memo 化）：揭示 tick 只改变最后一段的 text，其余段落的 props 不变时跳过整棵子树重渲染。
+ * 用基础类型 + 稳定回调做浅比较，避免 `MoyuFormattedParagraph` 每 tick 新对象导致 memo 失效。
+ */
+const MoyuParagraph = memo(function MoyuParagraph({
+  block,
+  text,
+  boldPrefixLen,
+  ttsLive,
+  tag,
+  onNavigate,
+}: {
+  block: Extract<MoyuTurnBlock, { kind: 'paragraph' }>
+  text: string
+  boldPrefixLen: number
+  ttsLive: boolean
+  tag: 'p' | 'li'
+  onNavigate: (target: ReadingTarget, role: LinkRole) => void
+}): ReactNode {
+  let content: ReactNode = text
+  if (block.segments !== undefined) {
+    let remaining = Array.from(text).length
+    content = block.segments.map((segment, index) => {
+      const units = Array.from(segment.text)
+      const shown = remaining <= 0 ? '' : remaining >= units.length ? segment.text : units.slice(0, remaining).join('')
+      remaining -= Math.min(remaining, units.length)
+      if (shown === '') return null
+      if (segment.kind === 'text' || shown !== segment.text) return <span key={`s-${index}`}>{shown}</span>
+      return (
+        <button
+          key={`s-${index}`}
+          type="button"
+          className="novel-moyu-link"
+          onClick={() => onNavigate(segment.target, segment.role)}
+        >
+          {shown}
+        </button>
+      )
+    })
+  } else if (boldPrefixLen > 0) {
+    const units = Array.from(text)
+    if (units.length > boldPrefixLen) {
+      content = (
+        <>
+          <strong>{units.slice(0, boldPrefixLen).join('')}</strong>
+          {units.slice(boldPrefixLen).join('')}
+        </>
+      )
+    }
+  }
+  const className = ['novel-moyu-p', ttsLive ? 'is-tts-live' : ''].filter(Boolean).join(' ')
+  if (tag === 'li') {
+    return (
+      <li className={className} data-pidx={block.paragraphIndex}>
+        {content}
+      </li>
+    )
+  }
+  return (
+    <p className={className} data-pidx={block.paragraphIndex}>
+      {content}
+    </p>
+  )
+})
+
+/**
  * 正文叶：把「揭示预算 → 可见块 → 排版节点 → JSX」这一整段从 `MoyuStage` 的轮次闭包里拆出来。
  *
  * 拆出来之前，揭示 tick 是 `MoyuStage` 的 state，70 ms 一次会让整棵舞台树重算；
@@ -168,56 +233,23 @@ export function MoyuBody({
     return item
   })
   const formattedNodes = formatMoyuBodyNodes(visibleForFormat, style, projection.paragraphCount)
+  const navigateRef = useRef(onNavigate)
+  navigateRef.current = onNavigate
+  const stableNavigate = useCallback((target: ReadingTarget, role: LinkRole) => {
+    navigateRef.current(target, role)
+  }, [])
 
-  const renderFormattedParagraph = (item: MoyuFormattedParagraph, tag: 'p' | 'li'): ReactNode => {
-    const { block, text, boldPrefixLen, ttsLive } = item
-    let content: ReactNode = text
-    if (block.segments !== undefined) {
-      let remaining = Array.from(text).length
-      content = block.segments.map((segment, index) => {
-        const units = Array.from(segment.text)
-        const shown =
-          remaining <= 0 ? '' : remaining >= units.length ? segment.text : units.slice(0, remaining).join('')
-        remaining -= Math.min(remaining, units.length)
-        if (shown === '') return null
-        if (segment.kind === 'text' || shown !== segment.text) return <span key={`s-${index}`}>{shown}</span>
-        return (
-          <button
-            key={`s-${index}`}
-            type="button"
-            className="novel-moyu-link"
-            onClick={() => onNavigate(segment.target, segment.role)}
-          >
-            {shown}
-          </button>
-        )
-      })
-    } else if (boldPrefixLen > 0) {
-      const units = Array.from(text)
-      if (units.length > boldPrefixLen) {
-        content = (
-          <>
-            <strong>{units.slice(0, boldPrefixLen).join('')}</strong>
-            {units.slice(boldPrefixLen).join('')}
-          </>
-        )
-      }
-    }
-    const className = ['novel-moyu-p', ttsLive ? 'is-tts-live' : ''].filter(Boolean).join(' ')
-    const key = `${tag}-${block.nodeId ?? block.paragraphIndex}`
-    if (tag === 'li') {
-      return (
-        <li key={key} className={className} data-pidx={block.paragraphIndex}>
-          {content}
-        </li>
-      )
-    }
-    return (
-      <p key={key} className={className} data-pidx={block.paragraphIndex}>
-        {content}
-      </p>
-    )
-  }
+  const renderFormattedParagraph = (item: MoyuFormattedParagraph, tag: 'p' | 'li'): ReactNode => (
+    <MoyuParagraph
+      key={`${tag}-${item.block.nodeId ?? item.block.paragraphIndex}`}
+      block={item.block}
+      text={item.text}
+      boldPrefixLen={item.boldPrefixLen}
+      ttsLive={item.ttsLive}
+      tag={tag}
+      onNavigate={stableNavigate}
+    />
+  )
 
   const body = formattedNodes.map((node, index) => {
     if (node.kind === 'p') return renderFormattedParagraph(node.item, 'p')

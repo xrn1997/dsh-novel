@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { Fragment, createElement, useMemo, useState } from 'react'
+import { Fragment, createElement, memo, useMemo, useState } from 'react'
 import { chapterContentLines, playUnitStarts, playUnitStartsByNode } from '@dsh-novel/shared/chapter-text.js'
 import { PHRASING_TAGS } from '@dsh-novel/shared/content-tags.js'
 import { resourceUrl } from '@dsh-novel/shared/wire.js'
@@ -253,7 +253,7 @@ const NO_PARAGRAPH_IDS: ReadonlyMap<string, number> = new Map()
  * 选区与「从本段听」浮钮**不在本组件**（`views/listen-from-selection.ts`）。`listenParagraph` 给定时
  * 只标记跟读高亮、不写位置；视口跟随归阅读器。
  */
-export function ChapterBody({
+export const ChapterBody = memo(function ChapterBody({
   content,
   bookKey,
   onNavigate,
@@ -269,12 +269,13 @@ export function ChapterBody({
   /** 正在念的播放单元号（null = 本章不在听）；高亮命中判据归 `paragraphSlotOf` */
   listenParagraph?: number | null
 }): ReactNode {
+  const textLines = useMemo(() => (content.kind === 'text' ? content.text.split('\n') : null), [content])
   const lineOffsets = useMemo(
     () =>
-      content.kind === 'text'
-        ? playUnitStarts(content.text.split('\n').map((text) => ({ text }))).map((start) => start + paragraphBase)
-        : null,
-    [content, paragraphBase],
+      textLines === null
+        ? null
+        : playUnitStarts(textLines.map((text) => ({ text }))).map((start) => start + paragraphBase),
+    [textLines, paragraphBase],
   )
   const richIds = useMemo(
     () => (content.kind === 'rich' ? playUnitStartsByNode(chapterContentLines(content)) : null),
@@ -303,7 +304,7 @@ export function ChapterBody({
   return (
     <div className="novel-body">
       {content.kind === 'text'
-        ? content.text.split('\n').map((para, i) => (
+        ? (textLines ?? []).map((para, i) => (
             <p
               key={i}
               data-pidx={lineOffsets?.[i] ?? paragraphBase + i}
@@ -315,4 +316,4 @@ export function ChapterBody({
         : content.nodes.map((node, i) => renderNode(node, i, ctx))}
     </div>
   )
-}
+})

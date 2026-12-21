@@ -342,6 +342,46 @@ describe('AudioGraphOutput：悬挂请求与超时', () => {
     }
   })
 
+  it('pause 中止在途取字节：暂停前的悬挂 loadAudio 不再堵住排期链', async () => {
+    const clock = new FakeClock()
+    const context = new FakeContext()
+    let signal: AbortSignal | undefined
+    const graph = new AudioGraphOutput(
+      {
+        context: () => context,
+        loadAudio: (key, s) => {
+          if (key !== 'hang') return Promise.resolve(new TextEncoder().encode(key).buffer)
+          signal = s
+          return new Promise<ArrayBuffer>((_resolve, reject) => {
+            s?.addEventListener('abort', () => {
+              reject(new Error('aborted'))
+            })
+          })
+        },
+        after: clock.after,
+      },
+      {},
+    )
+    const pending = graph.scheduleFragment(schedule({ key: 'hang', fragmentIndex: 0 }))
+    graph.pause()
+    expect(signal?.aborted, 'pause 中止在途取字节').toBe(true)
+    await expect(pending).resolves.toBe(false)
+    await expect(graph.scheduleFragment(schedule({ key: 'ok', fragmentIndex: 1, paragraphIndex: 1 }))).resolves.toBe(
+      true,
+    )
+  })
+
+  it('分片播完即释放解码缓冲：同一 key 再次排期重新解码', async () => {
+    const clock = new FakeClock()
+    const { graph, context } = graphOf(clock)
+    const decodeSpy = vi.spyOn(context, 'decodeAudioData')
+    await graph.scheduleFragment(schedule({ key: 'once' }))
+    expect(decodeSpy).toHaveBeenCalledTimes(1)
+    context.sources[0]?.onended?.()
+    await graph.scheduleFragment(schedule({ key: 'once', fragmentIndex: 1, paragraphIndex: 1 }))
+    expect(decodeSpy).toHaveBeenCalledTimes(2)
+  })
+
   it('解码中 pause 后迟到的旧解码不占悬挂计数：续播后章末仍能推进', async () => {
     const clock = new FakeClock()
     const context = new FakeContext()

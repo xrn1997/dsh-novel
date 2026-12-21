@@ -1,10 +1,6 @@
 import { normalizeEntityName, stripTitleSuffix } from '../planner/mention.js'
-import {
-  isNarratorSpeaker,
-  isProtagonistSpeaker,
-  NARRATOR_DISPLAY_NAME,
-  PROTAGONIST_DISPLAY_NAME,
-} from '@dsh-novel/shared/wire.js'
+import { displayOfKey, keyOfMention } from '../planner/entity-keys.js'
+import { isNarratorSpeaker, isProtagonistSpeaker } from '@dsh-novel/shared/wire.js'
 import {
   NARRATOR_ENTITY_ID,
   PROTAGONIST_I_ENTITY_ID,
@@ -52,13 +48,6 @@ export function canonicalKey(raw: string): string {
   if (trimmed.startsWith('__')) return trimmed
   const normalized = normalizeEntityName(trimmed)
   return normalized === '' ? trimmed : `global:${normalized}`
-}
-
-function keyOfMention(mention: MentionRecord, chapterIndex: number): string {
-  if (isProtagonistSpeaker(mention.normalizedKey)) return PROTAGONIST_I_ENTITY_ID
-  return mention.namespace === 'global'
-    ? `global:${normalizeEntityName(mention.normalizedKey)}`
-    : `ch${chapterIndex}:${normalizeEntityName(mention.normalizedKey)}`
 }
 
 function collectProtectedSeeds(constraints: readonly EntityConstraint[], lockedIds?: ReadonlySet<string>): Set<string> {
@@ -230,14 +219,6 @@ function excludedFromGraph(
     }
   }
   return ids
-}
-
-function displayOfKey(key: string): string {
-  if (key === NARRATOR_ENTITY_ID) return NARRATOR_DISPLAY_NAME
-  if (key === PROTAGONIST_I_ENTITY_ID) return PROTAGONIST_DISPLAY_NAME
-  if (key.startsWith('global:')) return key.slice('global:'.length)
-  const chapter = /^ch\d+:(.*)$/u.exec(key)
-  return chapter?.[1] ?? key
 }
 
 function namespaceOfKey(key: string): 'global' | 'chapter' {

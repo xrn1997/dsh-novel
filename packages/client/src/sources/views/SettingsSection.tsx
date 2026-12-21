@@ -49,9 +49,12 @@ export function SettingsSection({
   const [loadError, setLoadError] = useState<string | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   // 失败不许伪装成空列表/空架：网络失败 → 显式错误，待办收件箱随之不渲染（不拿未知当「全部良好」）。
+  const reloadSeq = useRef(0)
   const reload = useCallback((): void => {
+    const seq = ++reloadSeq.current
     void deps.apiGet<SourcePublic[]>(ROUTES.sources.path).then(
       (list) => {
+        if (seq !== reloadSeq.current) return
         setSources(list)
         setLoadError(null)
         // 忽略记录随源清单变化作废（挂在这一处写入点后面，不另开 effect）。**取数失败那一支不作废**：
@@ -59,6 +62,7 @@ export function SettingsSection({
         pruneInboxMuted(sourceInbox(list))
       },
       (e: unknown) => {
+        if (seq !== reloadSeq.current) return
         setSources([])
         setLoadError(describeError(e, t))
       },
@@ -68,6 +72,10 @@ export function SettingsSection({
   // 那会让 reload 每轮换身份，sources 跟着重拉一轮。
   useEffect(() => {
     reload()
+    // 卸载后迟到的回包不许再写组件状态：序号抬一即作废在途。
+    return () => {
+      reloadSeq.current += 1
+    }
   }, [reload])
   // 任务现场只读常驻状态层的镜像：切走 tab 轮询照跑，回到本区即刻最新；refresh 让驱动立刻重拉一次。
   const { job } = useJobSurface()
@@ -144,6 +152,8 @@ export function SettingsSection({
       )}
       {/* 源列表（资产清单）：过滤/编辑/批量/删除模态/行内动作全在其内 */}
       <SourceList
+        inbox={inbox ?? undefined}
+        reloadSeq={reloadSeq}
         inboxAction={
           inbox === null || loadError !== null ? null : <InboxSection inbox={inbox} job={job} onVerify={verifyIds} />
         }

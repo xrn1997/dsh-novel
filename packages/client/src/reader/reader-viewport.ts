@@ -109,6 +109,8 @@ export class ReaderViewport {
   protected readonly save: DebouncedSave
   protected readonly deps: ReaderSessionDeps
   protected readonly port: ReaderPort
+  /** 上次采样时的排版三量指纹（字号 / 行距 / 列宽）：只有它们变化才值得在旧 DOM 上采样可见节点。 */
+  protected lastTypesetKey: string | null = null
   /** 错误快照的语言：生成时定（与 job store 同一条已知限制）。视图传当前 t，测试缺省 zh。 */
   protected readonly t: Translate
 
@@ -766,19 +768,21 @@ export class ReaderViewport {
     this.lastVisibleBeforePrefs = this.port.currentNode()
   }
 
-  /** prefs 采点订阅（`open` 挂、`dispose` 摘）：StrictMode 双挂载与同实例重开都只许订一次。
-   *  两种采点同住一条同步通知栈：
-   *  - 排版复位：当前可见节点（旧 DOM 只在这一刻还在）；
-   *  - 模式切换：旧模式的章 + 段锚（`paragraphAt` 读阅读位置探针——`setPref` 的同步栈里
-   *    探针与 DOM 都还属旧模式，三种阅读方式同一句话，不分模式）。 */
+  /** prefs 采点订阅（`open` 挂、`dispose` 摘，幂等）：排版三量变化采旧 DOM 可见节点；模式切换采旧模式章 + 段锚（同一栈里探针与 DOM 仍属旧模式）。 */
   protected subscribePrefs(): void {
     if (this.prefsUnsub !== null) return
+    const initial = prefsStore.get()
+    this.lastTypesetKey = `${initial.fontSize}:${initial.lineHeight}:${initial.measure}`
     this.prefsUnsub = prefsStore.subscribe(() => {
-      const nextMode = prefsStore.get().readingMode
-      if (nextMode !== this.lastReadingMode) {
-        this.lastReadingMode = nextMode
+      const next = prefsStore.get()
+      const modeChanged = next.readingMode !== this.lastReadingMode
+      if (modeChanged) {
+        this.lastReadingMode = next.readingMode
         this.modeAnchor = this.deps.paragraphAt?.() ?? null
       }
+      const typeset = `${next.fontSize}:${next.lineHeight}:${next.measure}`
+      if (!modeChanged && typeset === this.lastTypesetKey) return
+      this.lastTypesetKey = typeset
       this.sampleVisibleBeforePrefsChange()
     })
   }

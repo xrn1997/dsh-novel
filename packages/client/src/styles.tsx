@@ -78,13 +78,19 @@ export const NOVEL_CSS = [
   TTS_CSS,
 ].join('\n')
 
+/** 常驻状态层（`shell.overlay`）自带的最小样式层：token、外壳状态条、控件、搜索泳道、浮层与迷你条。
+ *  面板未开时不必把阅读器 / 书架 / 摸鱼 / 书源等重样式整份塞进宿主页面；次序与 `NOVEL_CSS` 一致，
+ *  同一子树里 `NovelView` 仍注全量 `NOVEL_CSS`（等同名规则前后一致）。 */
+export const STATUS_CSS = [TOKENS_CSS, SHELL_CSS, CONTROLS_CSS, SEARCH_CSS, OVERLAYS_CSS, TTS_CSS].join('\n')
+
 /** 样式注入组件。`NovelView` 在根上注入一次；`SettingsSection` 单飞渲染时自带（`withStyles`
  *  缺省 true），被 NovelView 挂载时让位——同一棵树里注两遍等于同一份 CSS 进 DOM 两次。
+ *  `status` 早挂但面板未开的常驻态传 `css={STATUS_CSS}`，只背自己用得到的那几层。
  *  以 <style data-novel-style> 注入；HMR 重载随 bundle 整体替换。
  *  走 dangerouslySetInnerHTML 而不是文本子节点：ReactDOMServer 会把文本子节点里的引号 escape
  *  成 `&#x27;`，而 <style> 是 raw text 元素、浏览器不解码实体——`content: ''` 这类带引号的
  *  声明会在 SSR 产物里整条失效（客户端 React DOM 走 textContent 才碰巧没事）。CSS 是仓内
  *  可信常量（NOVEL_CSS），不含任何外部输入，这里没有注入面。 */
-export function NovelStyles(): ReactNode {
-  return <style data-novel-style dangerouslySetInnerHTML={{ __html: NOVEL_CSS }} />
+export function NovelStyles({ css = NOVEL_CSS }: { css?: string } = {}): ReactNode {
+  return <style data-novel-style dangerouslySetInnerHTML={{ __html: css }} />
 }

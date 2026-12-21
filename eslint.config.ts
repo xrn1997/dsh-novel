@@ -91,6 +91,13 @@ const ENGINE_FRONTEND: readonly FrontendRow[] = [
     why: '诊断名册只借 IR 的严重级类型',
   },
   {
+    file: `${ENGINE_SRC}/rule/positions.ts`,
+    siblings: ['ir'],
+    valueSiblings: [],
+    modules: [],
+    why: '位置换算的唯一实现：parser 与 semantic 共用 lineStartsOf / posAtOffset，不各养一份',
+  },
+  {
     file: `${ENGINE_SRC}/rule/lexer.ts`,
     siblings: ['ir'],
     valueSiblings: [],
@@ -99,8 +106,8 @@ const ENGINE_FRONTEND: readonly FrontendRow[] = [
   },
   {
     file: `${ENGINE_SRC}/rule/parser.ts`,
-    siblings: ['constants', 'ir', 'lexer'],
-    valueSiblings: ['constants'],
+    siblings: ['constants', 'ir', 'lexer', 'positions'],
+    valueSiblings: ['constants', 'positions'],
     modules: [
       {
         module: 'grammar',
@@ -119,8 +126,8 @@ const ENGINE_FRONTEND: readonly FrontendRow[] = [
   },
   {
     file: `${ENGINE_SRC}/rule/semantic.ts`,
-    siblings: ['constants', 'cst', 'diagnostics', 'ir', 'lexer', 'parser'],
-    valueSiblings: ['constants', 'cst', 'diagnostics', 'ir', 'lexer', 'parser'],
+    siblings: ['constants', 'cst', 'diagnostics', 'ir', 'lexer', 'parser', 'positions'],
+    valueSiblings: ['constants', 'cst', 'diagnostics', 'ir', 'lexer', 'parser', 'positions'],
     modules: [
       { module: 'grammar', symbols: ['isXPathForm'] },
       {

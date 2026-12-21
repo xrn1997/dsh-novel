@@ -284,13 +284,21 @@ export function resolveConfig(raw?: NovelConfig | ConfigInput): ResolvedConfig {
     const spec = CONFIG_FIELDS[name]
     const field = input?.[name]
     const schema = Schema.object({ [name]: spec.schema() })
+    const UNREAD = Symbol('unread-config')
+    let lastRaw: unknown = UNREAD
+    let lastParsed: unknown
     const read = (): unknown => {
       try {
-        const value = readField(field) ?? spec.default
+        // 活值是同一引用的稳定快照时直接复用上次解析：热路径上（每条请求的 volatile 读数）不再每次重跑 schemastery。
+        const raw = readField(field)
+        if (lastRaw !== UNREAD && Object.is(raw, lastRaw)) return lastParsed
+        const value = raw ?? spec.default
         const parsed: Record<string, unknown> = schema({
           [name]: typeof value === 'object' && Array.isArray(value) ? Array.from<string>(value) : value,
         } as Parameters<typeof schema>[0])
-        return parsed[name]
+        lastRaw = raw
+        lastParsed = parsed[name]
+        return lastParsed
       } catch (e) {
         throw new Error(
           `[dsh-novel] 配置非法（见 README 配置表）：${name} ${e instanceof Error ? e.message : String(e)}`,

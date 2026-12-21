@@ -52,7 +52,9 @@ export class ExploreFace {
   start(sourceId: string, kind: string): JobStarted {
     const entry = this.pickEntry(sourceId, kind)
     if (entry === null) throw new InvalidRequestError(`该源没有可用的分类入口：${sourceId} · ${kind}`)
-    return this.deps.exploreJobs.start(sourceId, kind, (emit, page) => this.runExplorePage(entry, page, emit))
+    return this.deps.exploreJobs.start(sourceId, kind, (emit, page, signal) =>
+      this.runExplorePage(entry, page, emit, signal),
+    )
   }
 
   /** 续下一页（**同一轮**，不换 id）。页码由持有者算（`ExploreJobRun` 的页码位），本层不再按快照页号 +1：
@@ -68,7 +70,9 @@ export class ExploreFace {
     if (jobId !== undefined && snap.id !== jobId) return null
     const entry = this.pickEntry(snap.sourceId, snap.kind)
     if (entry === null) return null
-    return this.deps.exploreJobs.advance(snap.kind, (emit, page) => this.runExplorePage(entry, page, emit))
+    return this.deps.exploreJobs.advance(snap.kind, (emit, page, signal) =>
+      this.runExplorePage(entry, page, emit, signal),
+    )
   }
 
   /** 分类轮次读面：**全量**快照（跨页累积住服务端持有者）；null = 从未提交过或已过保留期。 */
@@ -99,7 +103,12 @@ export class ExploreFace {
   }
 
   /** 一轮里的一页：交给执行体的东西全部现成；取消归持有者（代际点穴），运行器不查停止位。 */
-  private async runExplorePage(entry: ExploreEntry, page: number, emit: (g: SearchGroup) => void): Promise<void> {
+  private async runExplorePage(
+    entry: ExploreEntry,
+    page: number,
+    emit: (g: SearchGroup) => void,
+    signal: AbortSignal,
+  ): Promise<void> {
     emit(
       await withSourceRuntime(() =>
         fetchExploreGroup(entry.source, entry.kindUrl, this.deps.sourceRequest, {
@@ -108,6 +117,7 @@ export class ExploreFace {
           page,
           cache: this.deps.exploreCache,
           epoch: entry.epoch,
+          signal,
         }),
       ),
     )

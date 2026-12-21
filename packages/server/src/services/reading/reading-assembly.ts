@@ -416,6 +416,11 @@ export interface ShutdownDeps {
   graphStore: BookGraphStore
   planStore: PlanStore
   webview: WebViewRuntime
+  /** 听书在途合成中止（TTS 未挂载时缺席）：同步中止、返回收口 promise。 */
+  disposeTts?: () => Promise<void>
+  /** 书架 / 朗读引擎注册表封闸（卸载后旧实例拒绝新写入）。 */
+  disposeShelf?: () => Promise<void>
+  disposeTtsEngines?: () => Promise<void>
   flush(): Promise<void>
 }
 
@@ -425,6 +430,8 @@ export async function runReadingShutdown(d: ShutdownDeps): Promise<void> {
   d.exploreJobs.cancel('插件已卸载')
   // 后台导出先取消再放 fetcher：在途合成挂在出站链上，取消后才会停。
   d.dramaExporter.cancel('插件已卸载')
+  // 听书在途合成同样先中止（同步 abort），等待收口放到末尾与其他资源一起带超时。
+  const ttsSettled = d.disposeTts?.()
   // 导演是默认关闭的可选后台复核：卸载时先封写回闸，再等它收口（最多一个超时窗口）。
   d.director.dispose()
   d.chapterCarry.clear()
@@ -441,14 +448,40 @@ export async function runReadingShutdown(d: ShutdownDeps): Promise<void> {
   await d.registry.dispose().catch((e: unknown) => {
     log.error('卸载前书源封闸失败：', e)
   })
+  await d.disposeShelf?.().catch((e: unknown) => log.error('卸载前书架封闸失败：', e))
+  await d.disposeTtsEngines?.().catch((e: unknown) => log.error('卸载前朗读引擎注册表封闸失败：', e))
   d.fetcher.dispose?.()
   d.fetcher.sourceSession?.flush?.()
   // 图谱的后台社团划分可能还在途：卸载时先封闸，避免旧实例回写覆盖同数据根的新实例
   d.graphStore.dispose()
   // 章计划的磁盘写 / 删同根：卸载后旧实例不该再动重建实例的目录
   d.planStore.dispose()
-  void d.director.settle().catch((e: unknown) => {
-    log.warn('卸载时等待章节导演收尾失败（不影响其它落盘）：', e)
-  })
-  void d.webview.dispose()
+  // 收尾带超时上限地等：卸载不能被挂死的浏览器关停或导演收口无限拖住。
+  await Promise.all([
+    settleWithin(d.director.settle(), '卸载时等待章节导演收尾'),
+    settleWithin(d.webview.dispose(), '卸载时等待 WebView 释放'),
+    settleWithin(ttsSettled ?? Promise.resolve(), '卸载时等待听书合成收尾'),
+  ])
+}
+
+/** 卸载收尾单项的等待上限：浏览器关停 / 导演排任务卡死不能拖着整个卸载不返回。 */
+const SHUTDOWN_SETTLE_MS = 3_000
+
+async function settleWithin(task: Promise<unknown>, what: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      task,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${what}超时（${SHUTDOWN_SETTLE_MS}ms）`))
+        }, SHUTDOWN_SETTLE_MS)
+        timer.unref()
+      }),
+    ])
+  } catch (e) {
+    log.warn(`${what}失败（不影响其它落盘）：`, e)
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
 }

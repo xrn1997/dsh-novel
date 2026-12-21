@@ -166,12 +166,17 @@ function snapshotOf(s: ProbeSnapshot): ProbeSnapshot {
  *  源不存在返回 `null`（与 `setStatus` 的 no-op 同语义）。 */
 export async function beginProbe(registry: SourceRegistry, id: string, now?: number): Promise<ProbeSnapshot | null> {
   let prev: ProbeSnapshot | null = null
+  const undo: { fn: (() => void) | null } = { fn: null }
   try {
     await registry.edit((tx) => {
       const s = registry.get(id)
       if (s === undefined) return
       const map = inflightOf(registry)
       const existing = map.get(id)
+      const before =
+        existing === undefined
+          ? undefined
+          : ({ baseline: existing.baseline, active: new Set(existing.active) } satisfies InflightProbeEntry)
       if (existing !== undefined && s.status === 'probing' && existing.baseline.importedAt === s.importedAt) {
         prev = snapshotOf(existing.baseline)
         existing.active.add(prev)
@@ -180,9 +185,15 @@ export async function beginProbe(registry: SourceRegistry, id: string, now?: num
         prev = snapshotOf(s)
         map.set(id, { baseline: snapshotOf(prev), active: new Set([prev]) })
       }
+      // 落盘失败（edit 会回滚内存）时撤回在途表写入：否则残留的幽灵条目会污染后续 beginProbe 的基准继承。
+      undo.fn = () => {
+        if (before === undefined) map.delete(id)
+        else map.set(id, before)
+      }
       tx.setStatus(id, 'probing', prev.statusDetail, now ?? Date.now())
     })
   } catch (e) {
+    undo.fn?.()
     registry.retainWriteFailure(e)
   }
   return prev
@@ -312,9 +323,13 @@ export async function applyProbeResult(
     }
     // 源在探针在途被删：决定照算（setStatus 对未知 id 是 no-op），快照优先于注册表当前值。
     const baseline = prev === null && cur?.status === 'probing' ? entry?.baseline : undefined
+    // 同源并发探针：同代已有别的结论落定（cur 不再是 probing）时，滞后的旧快照必须从库内当前结论起算，
+    // 否则网络类失败会拿旧快照把刚落定的 verified 错降成 review（规则类失败仍按既有口径覆盖）。
+    const settledSince =
+      prev !== null && cur !== undefined && cur.importedAt === prev.importedAt && cur.status !== 'probing'
     const d = decideProbe(
-      prev?.status ?? baseline?.status ?? cur?.status ?? 'unverified',
-      prev?.probeReview ?? baseline?.probeReview ?? cur?.probeReview,
+      settledSince ? cur.status : (prev?.status ?? baseline?.status ?? cur?.status ?? 'unverified'),
+      settledSince ? cur.probeReview : (prev?.probeReview ?? baseline?.probeReview ?? cur?.probeReview),
       r,
     )
     tx.setStatus(id, d.status, d.statusDetail, r.probedAt, d.probeReview)

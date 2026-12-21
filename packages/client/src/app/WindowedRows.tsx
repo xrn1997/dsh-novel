@@ -11,6 +11,32 @@ interface RowWindow<T> {
 
 const BLOCK = 40
 
+let sharedObserverInstance: IntersectionObserver | null = null
+const blockCallbacks = new Map<Element, (entry: IntersectionObserverEntry) => void>()
+
+function sharedObserver(): IntersectionObserver | null {
+  if (typeof IntersectionObserver === 'undefined') return null
+  sharedObserverInstance ??= new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) blockCallbacks.get(entry.target)?.(entry)
+    },
+    { rootMargin: '480px' },
+  )
+  return sharedObserverInstance
+}
+
+/** 全表共用一个观察器：4,000 章目录 100 个分段各建一个 IntersectionObserver 的开销毫无必要。 */
+function observeBlock(el: Element, cb: (entry: IntersectionObserverEntry) => void): () => void {
+  const observer = sharedObserver()
+  if (observer === null) return () => undefined
+  blockCallbacks.set(el, cb)
+  observer.observe(el)
+  return () => {
+    blockCallbacks.delete(el)
+    observer.unobserve(el)
+  }
+}
+
 /** 长列表分段挂载。首段、当前项和键盘焦点所在段常驻；移出可视区后用实测高度占位。
  *  高度只作首次估计，真实行仍由 CSS 布局。缺少观察器时提供可直接展开的按钮。 */
 export function WindowedRows<T>(props: RowWindow<T>): ReactNode {
@@ -44,18 +70,11 @@ function RowBlock<T>({
   useEffect(() => {
     const el = root.current
     if (!el || !observe) return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries.at(-1)
-        if (!entry) return
-        if (!entry.isIntersecting && entry.boundingClientRect.height > 0)
-          height.current = { count, px: entry.boundingClientRect.height }
-        setVisible(entry.isIntersecting)
-      },
-      { rootMargin: '480px' },
-    )
-    observer.observe(el)
-    return () => observer.disconnect()
+    return observeBlock(el, (entry) => {
+      if (!entry.isIntersecting && entry.boundingClientRect.height > 0)
+        height.current = { count, px: entry.boundingClientRect.height }
+      setVisible(entry.isIntersecting)
+    })
   }, [observe, count])
   const Tag = list ? 'li' : 'div'
   const content = shown ? rows.slice(start, start + count).map((row, index) => children(row, start + index)) : null

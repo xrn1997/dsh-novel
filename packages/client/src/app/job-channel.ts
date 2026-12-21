@@ -117,7 +117,16 @@ export function createJobChannel<Job, Round>(
     drop()
     const g = gen
     const regain = spec.regain
-    const next = regain === undefined ? null : await regain(round)
+    let next: Round | null = null
+    if (regain !== undefined) {
+      try {
+        next = await regain(round)
+      } catch {
+        // 恢复读面抖动：按原轮次重开通道（SSE 订阅 / 轮询会再试），不让异常变成未处理的 rejection。
+        if (gen === g) start(round)
+        return
+      }
+    }
     if (gen !== g) return
     if (next !== null) start(next)
   }

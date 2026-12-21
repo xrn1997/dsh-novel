@@ -40,8 +40,7 @@ import { DramaExporter } from '../tts/drama-export.js'
 import type { DramaAudioResource } from '../tts/drama-export.js'
 import type { NovelSource } from '../types.js'
 
-// ── 公开类型（冻结：HTTP 面 / 工具面 / UI 只准用这套）──────────────────
-// 值形状定义在 wire 契约（packages/shared/src/wire.ts）；此处 re-export 保持既有 import 路径，改形状去 shared。
+// ── 公开类型（冻结：HTTP 面 / 工具面 / UI 只准用这套；值形状住 wire.ts，此处 re-export 保旧路径）──
 export type {
   SearchHit,
   SearchGroup,
@@ -116,10 +115,8 @@ export type { ImportOutcome, LoginOutcome } from './source-admin.js'
 export type { ExportOutcome, ExportPlan } from './export.js'
 
 /**
- * 阅读链路门面：HTTP API / agent 工具 / UI 三个面的**唯一**业务入口。
- * 规则求值全部经引擎；抓取全部经守门 fetcher；缓存/书架/注册表在其上编排。
- * 在线目录与正文的管线归 `OnlineReading`，本地/在线分流与正文文字规约归 `BookContent`（本文件只委托跨面动词）。
- * 搜索/发现/书架/导入/登录/详情仍住这里（边界见 `ADR-0047`）。
+ * 阅读链路门面：HTTP API / agent 工具 / UI 三个面的**唯一**业务入口；规则求值经引擎，抓取经守门 fetcher，缓存/书架/注册表在其上编排。
+ * 在线目录与正文管线归 `OnlineReading`，本地/在线分流与文字规约归 `BookContent`（本文件只委托跨面动词）；搜索/发现/书架/导入/登录/详情仍住这里（`ADR-0047`）。
  */
 
 export class ReadingService {
@@ -244,8 +241,7 @@ export class ReadingService {
     return this.live.localImportMaxBytes
   }
 
-  /** 卸载收尾（可 await；重复调用返回同一份 promise）：编排归 `reading-assembly.ts` 的 `runReadingShutdown`；
-   *  同数据根重建的新实例经 `create` 等这次交接完成（在途书源写落盘并封闸之后才读盘）。 */
+  /** 卸载收尾（可 await、幂等）：编排归 `reading-assembly.ts` 的 `runReadingShutdown`；同数据根重建的新实例经 `create` 等这次交接完成。 */
   shutdown(): Promise<void> {
     this.detachAbortListener?.()
     this.detachAbortListener = null
@@ -268,6 +264,9 @@ export class ReadingService {
       graphStore: this.graphStore,
       planStore: this.planStore,
       webview: this.webview,
+      disposeTts: () => this.tts?.service.dispose() ?? Promise.resolve(),
+      disposeShelf: () => this.shelf.dispose(),
+      disposeTtsEngines: () => this.tts?.engines.dispose() ?? Promise.resolve(),
       flush: () => this.flush(),
     }).then(resolve, reject)
     return done
@@ -379,8 +378,6 @@ export class ReadingService {
   }
 
   // ── 门面动词：部件收 private，dispatch/tools 只经动词 ──────────────────────
-
-  // ── 书架动词：实现在 shelf-ops.ts ──
 
   shelfList(): ShelfEntry[] {
     return this.shelfOps.list()
@@ -582,13 +579,14 @@ export class ReadingService {
       ids.length,
       ids.length === 0
         ? () => Promise.resolve()
-        : (emit, shouldStop) =>
+        : (emit, shouldStop, signal) =>
             this.searchRunner.run(keyword, {
               sourceIds: ids,
               onGroup: (g): void => {
                 emit(g)
               },
               shouldStop,
+              signal,
             }),
     )
   }
@@ -732,10 +730,7 @@ export class ReadingService {
     return chapterContentToText(await this.getChapterContent(sourceId, bookKey, chIndex, opts))
   }
 
-  /**
-   * 章节正文（**图文面**）：本地 EPUB 返回规范化图文树（按需读该章文档 JSON），本地 TXT 与在线书返回文字章。
-   * 本地/在线分流与文字规约归 `BookContent`，门面只委托；文字面仍经唯一投影 `chapterContentToText`。
-   */
+  /** 章节正文（图文面）：本地 EPUB 返回规范化图文树（按需读该章 JSON），其余返回文字章；分流与规约归 `BookContent`，文字面经 `chapterContentToText`。 */
   getChapterContent(
     sourceId: string,
     bookKey: string,
@@ -745,11 +740,15 @@ export class ReadingService {
     return withSourceRuntime(() => this.content.chapterContent(sourceId, bookKey, chIndex, opts))
   }
 
-  /** 一章的**文字面读**（`dshnovel_read` 的深动词）：目录取一次，章名与正文成对交回。
-   *  「目录 → 正文 → 章名」的编排归 `BookContent.readChapter`；门面只委托（`ADR-0047`）。 */
-  async readChapter(sourceId: string, bookKey: string, chapterIndex: number): Promise<{ name: string; text: string }> {
+  /** 一章的**文字面读**（`dshnovel_read` 的深动词）：目录取一次，章名与正文成对交回；编排归 `BookContent.readChapter`（`ADR-0047`）。 */
+  async readChapter(
+    sourceId: string,
+    bookKey: string,
+    chapterIndex: number,
+    signal?: AbortSignal,
+  ): Promise<{ name: string; text: string }> {
     // 目录 + 正文一次操作：两段求值共用一枚 worker（嵌套的 getToc 会复用本帧）。
-    return withSourceRuntime(() => this.content.readChapter(sourceId, bookKey, chapterIndex))
+    return withSourceRuntime(() => this.content.readChapter(sourceId, bookKey, chapterIndex, signal))
   }
 
   // ── 导出 ─────────────────────────────────────────────────────────────
@@ -775,8 +774,7 @@ export class ReadingService {
     )
   }
 
-  /** 收尾落盘：书架（防抖进度）+ 注册表（合并写）+ 听书引擎注册表（防抖合并写）+ 源状态
-   *  （求值边界外的脏标记）一并等齐 */
+  /** 收尾落盘：书架（防抖进度）+ 注册表（合并写）+ 听书引擎注册表 + 书图写链/社团划分等一并等齐。 */
   async flush(): Promise<void> {
     this.fetcher.sourceSession?.flush?.()
     await Promise.all([...this.pendingIdentityMigrations])
@@ -784,6 +782,7 @@ export class ReadingService {
       this.shelf.flush(),
       this.registry.flush(),
       this.planStore.flush(),
+      this.graphStore.flushChains(),
       this.graphStore.flushCommunityJobs(),
       this.dramaExporter.flush(),
       ...(this.tts === null ? [] : [this.tts.engines.flush()]),

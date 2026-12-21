@@ -11,6 +11,7 @@ import type { TtsCastActiveFragment } from '../../tts/TtsCastDrawer.js'
 import { TtsCastDrawer } from '../../tts/TtsCastDrawer.js'
 import type { CastCapsuleReadout, ListenFace } from '../../tts/listen-readout.js'
 import { segmentLabel, timerChoiceLabel } from '../../tts/listen-readout.js'
+import { useTimerReadout } from '../../tts/use-timer-readout.js'
 import type { TimerChoice, TtsSettingsBinding } from '../../tts/TtsSettings.js'
 import {
   TtsSettingsNote,
@@ -62,7 +63,6 @@ export interface MoyuListenMenuProps {
   displayedRate: string
   /** 播放层的定时档位是宽 `number`（设置卡可落任意分钟），待机草稿才是窄档。 */
   displayedTimerChoice: number | 'chapter' | null
-  listenTimerChipValue: string
   listenFace: ListenFace
   moyuCastActiveFragment: TtsCastActiveFragment | null
   moyuCastCapsule: CastCapsuleReadout | null
@@ -110,7 +110,6 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
     displayedEngineLabel,
     displayedRate,
     displayedTimerChoice,
-    listenTimerChipValue,
     listenFace,
     moyuCastActiveFragment,
     moyuCastCapsule,
@@ -135,6 +134,11 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
     toggleListenPlayback,
     stopListening,
   } = props
+
+  // 定时读数自己每秒滴答：只在弹层组件内重渲染，不把整座舞台根部带着 1Hz 重绘。
+  const timerReadout = useTimerReadout(tts, t)
+  const listenTimerChipValue =
+    listen.showing && timerReadout.counting ? timerReadout.label : timerChoiceLabel(displayedTimerChoice, t)
 
   return (
     <>

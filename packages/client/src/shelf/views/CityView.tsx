@@ -94,10 +94,13 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
   const kidsRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
+    const alive = { current: true }
+    const isAlive = (): boolean => alive.current
     void (async () => {
       let list: ExploreSources['sources']
       try {
         const body = await deps.apiGet<ExploreSources>(ROUTES.exploreKinds.path)
+        if (!isAlive()) return
         // 过线形状不靠类型声明作保：缺清单按「读不到」处置，与下面 catch 同一口径——落成空列表等于多摆个假空态。
         const raw: unknown = body.sources
         if (!Array.isArray(raw)) {
@@ -106,10 +109,12 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
         }
         list = body.sources
       } catch (e) {
+        if (!isAlive()) return
         // 读不到源清单 ≠ 没有源可用：只报错，不落空列表（落空列表会多摆一个「还没有源提供分类」的假空态）
         setSourcesError(t('city.kindsReadFailed', { detail: describeError(e, t) }))
         return
       }
+      if (!isAlive()) return
       setSources(list)
       // 记住的源失效即回落到可选清单第一项，同时把选中态改写到真实存在的源；分类同理。
       // 算式归 `city-model.ts` 的 `resolveCitySelection`。
@@ -117,6 +122,9 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
       if (chosen === null) return // 没有可落的源+分类：不提交任何一轮
       select(chosen) // 自动选中也记住（与手点同一条路）
     })()
+    return () => {
+      alive.current = false
+    }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   /**

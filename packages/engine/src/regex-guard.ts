@@ -188,8 +188,9 @@ function evaluateIn({ script, re, volume, slots }: GuardedEval): unknown {
     }
     throw e
   } finally {
-    Reflect.deleteProperty(sandbox, '__re')
-    for (const key of Object.keys(slots)) Reflect.deleteProperty(sandbox, key)
+    // 用赋 undefined 代替 delete：delete 会把 vm 全局对象退化成字典模式，后续每次属性访问都变慢。
+    sandbox.__re = undefined
+    for (const key of Object.keys(slots)) sandbox[key] = undefined
     inGuard = false
   }
 }

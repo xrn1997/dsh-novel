@@ -120,6 +120,12 @@ class FakeAudio {
   src = ''
   readonly play = vi.fn(async (): Promise<void> => undefined)
   readonly pause = vi.fn()
+  removeAttribute(): void {
+    this.src = ''
+  }
+  load(): void {
+    /* 无需真实加载 */
+  }
 }
 
 beforeEach(() => {
@@ -304,6 +310,12 @@ describe('TtsCastDrawer · 试听', () => {
       }
       pause() {
         pauseCount += 1
+      }
+      removeAttribute() {
+        /* 释放 src 的窄镜像 */
+      }
+      load() {
+        /* 释放 src 的窄镜像 */
       }
     } as unknown as typeof Audio
     try {

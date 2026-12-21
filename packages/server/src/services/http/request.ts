@@ -2,6 +2,7 @@ import { interpolateUrl, expandPageAngleList, URL_OPTION_SPLIT } from '@dsh-nove
 import iconv from 'iconv-lite'
 import { parseObjectJson, stringTableOf } from '../sources/normalize.js'
 import { log } from './log.js'
+import { overlayHeaders } from './fetcher.js'
 import { absUrl, splitUrlOption } from './url.js'
 
 /** 书源 URL 模板的请求形态（三种）：① 纯 URL：`/search?q={{key}}`（支持相对 URL，按 bookSourceUrl 解析）；
@@ -254,7 +255,7 @@ export function fetchInitOf(
     webJs?: string
     declaredCharset?: string
   } = {
-    headers: { ...(baseHeaders ?? {}), ...plan.headers },
+    headers: overlayHeaders(baseHeaders ?? {}, plan.headers),
   }
   if (plan.retry !== undefined) init.retry = plan.retry
   // loginCheckJs 读原页时用同一份声明 charset（否则 GBK 源在 URL 选项里声明、响应头没 charset 时脚本看到乱码）。

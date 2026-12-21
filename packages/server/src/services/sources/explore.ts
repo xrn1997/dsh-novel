@@ -47,8 +47,10 @@ export function deriveExploreSources(sources: NovelSource[]): ExploreSources['so
  *  （`exploreEpoch` 的消费者在服务层，这一层不认识规则形状）：给它一个缺省就是给未来的调用方
  *  一个永不变代的槽位——作者改了发现规则而快照键不动，陈旧书目会一直撑到 TTL 结束，
  *  而那正是这份代际存在的理由。必填让「没接代际」在编译期就没有第二种写法。
- *  **本函数从不抛错**：抓取失败与规则缺失都以带 `error` 的组交回——`ExploreSnapshot` 的
- *  「这一页没问到」全靠这条 error 落到 `error` 泳道上，别改成抛。 */
+ *  **抓取失败与规则缺失**以带 `error` 的组交回——`ExploreSnapshot` 的
+ *  「这一页没问到」全靠这条 error 落到 `error` 泳道上，别改成抛；**唯一例外是取消**：
+ *  `signal` 已中止时原样上抛（批次已被停止 / 替换，不把取消折成站点失败）。
+ */
 export async function fetchExploreGroup(
   source: NovelSource,
   kindUrl: string,
@@ -60,6 +62,7 @@ export async function fetchExploreGroup(
     cache?: KindCache
     epoch: string | number
     now?: () => number
+    signal?: AbortSignal
   },
 ): Promise<SearchGroup> {
   const now = cfg.now ?? Date.now
@@ -70,13 +73,15 @@ export async function fetchExploreGroup(
   const cached = cfg.cache?.get(key, now())
   if (cached !== undefined && cached !== null) return cached
   try {
-    const fetched = await fetchKindPage(source, kindUrl, request, cfg.timeoutMs, cfg.jsTimeoutMs, page)
+    cfg.signal?.throwIfAborted()
+    const fetched = await fetchKindPage(source, kindUrl, request, cfg.timeoutMs, cfg.jsTimeoutMs, page, cfg.signal)
     if (!fetched.ok) return { ...base, error: { code: fetched.code, message: fetched.message } }
     const group = { ...base, hits: fetched.hits }
     // 只写成功结果：把失败也缓存住，等于把一次偶发故障钉死到 TTL 结束
     cfg.cache?.put(key, group, now())
     return group
   } catch (e) {
+    if (cfg.signal?.aborted === true) throw e
     return { ...base, error: failureReceiptOf(e) }
   }
 }

@@ -2212,3 +2212,47 @@ describe('ReaderSession 翻页模式（无滚动视口）', () => {
     expect(h.port.top).toBe(253) // Math.ceil(100 + (200.2 - 48)) = 253
   })
 })
+
+describe('ReaderSession 预取抢占：慢源预取不挡显式跳章', () => {
+  it('后台预取卡住时显式跳到别的章立即起载，被抢占预取迟到的回包不覆盖现场', async () => {
+    const slow = deferred<ChapterContent>()
+    const fetched: number[] = []
+    let aborted = false
+    const port = fakePort()
+    const session = new ReaderSession(
+      {
+        fetchNavigation: async () => ({ chapters: toc, items: planarNavigation(toc) }),
+        fetchChapter: (_s, _b, i, signal) => {
+          fetched.push(i)
+          if (i === 1) {
+            signal?.addEventListener('abort', () => {
+              aborted = true
+            })
+            return slow.promise
+          }
+          return Promise.resolve(text(i))
+        },
+        fetchShelf: async () => [],
+        saveProgress: () => {},
+        saveTotalChapters: () => {},
+        afterFrames: (cb) => cb(),
+      },
+      port,
+    )
+    await session.open('src', 'https://s.com/book/1')
+    session.prefetchChapter(1) // 慢源后台预取在途
+    expect(session.state.loadingIdx).toBe(1)
+    session.requestJump(2) // 显式跳到别的章：抢占预取，不被慢源卡住
+    await vi.waitFor(() => expect(session.state.chapters[2]).toEqual(text(2)))
+    expect(session.state.currentChapter).toBe(2)
+    expect(session.state.loadingIdx).toBeNull()
+    expect(aborted, '被抢占的预取请求随 signal 中止').toBe(true)
+    slow.resolve(text(1)) // 被抢占的旧回包迟到（模拟忽略 signal 的源）
+    await new Promise((r) => setTimeout(r, 0))
+    expect(session.state.chapters[1]).toBeNull()
+    expect(session.state.chapters[2]).toEqual(text(2))
+    expect(session.state.loadingIdx).toBeNull()
+    expect(fetched).toEqual([0, 1, 2])
+    expect(aborted).toBe(true)
+  })
+})

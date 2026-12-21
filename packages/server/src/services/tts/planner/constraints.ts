@@ -1,10 +1,7 @@
 import { normalizeEntityName } from './mention.js'
-import {
-  isNarratorSpeaker,
-  isProtagonistSpeaker,
-  NARRATOR_DISPLAY_NAME,
-  PROTAGONIST_DISPLAY_NAME,
-} from '@dsh-novel/shared/wire.js'
+import { displayOfKey, keyOfMention } from './entity-keys.js'
+import { PSYCH_CUE_RE, SPEECH_CUE_SOURCE } from './speech-cues.js'
+import { isNarratorSpeaker, isProtagonistSpeaker, NARRATOR_DISPLAY_NAME } from '@dsh-novel/shared/wire.js'
 import {
   LOW_CONFIDENCE_THRESHOLD,
   NARRATOR_ENTITY_ID,
@@ -31,78 +28,7 @@ import {
 
 // ── 词表 ────────────────────────────────────────────────────────────────
 
-/** 强说话动词源串：出声说话才算；`听见` / `听到` 是感知，不在表里。 */
-const STRONG_SPEECH_SOURCE = [
-  '说道',
-  '笑道',
-  '沉声道',
-  '低声道',
-  '冷声道',
-  '淡淡道',
-  '冷冷道',
-  '轻声道',
-  '怒喝道',
-  '厉声道',
-  '问道',
-  '答道',
-  '喊道',
-  '叫道',
-  '喝道',
-  '回道',
-  '回应道',
-  '开口道',
-  '解释道',
-  '提示道',
-  '皱眉道',
-  '惊呼道',
-  '叹息道',
-  '冷笑道',
-  '哂笑道',
-  '笑骂道',
-  '嘀咕道',
-  '嘟囔道',
-  '喃喃道',
-  '反问道',
-  '追问道',
-  '打断道',
-  '附和道',
-  '柔声道',
-  '恭声道',
-  '急声道',
-  '缓声道',
-  '唤道',
-  '微笑道',
-  '冷哼道',
-  '苦笑道',
-  '分析道',
-  '传音道',
-  '回答道',
-  '回应',
-  '开口',
-  '解释',
-  '反问',
-  '追问',
-  '打断',
-  '嘀咕',
-  '嘟囔',
-  '喃喃',
-  '附和',
-  '哂笑',
-  '冷笑',
-  '轻声说',
-  '笑骂',
-  '惊呼',
-  '叹息',
-  '说完',
-  '说着',
-  '(?:说|问|喊|叫|答|喝)(?=[：:。，！？\\s]|$)',
-  '(?<![知难不味报])道(?=[：:。，！？\\s]|$)',
-].join('|')
-const SPEECH_CUE_G = new RegExp(STRONG_SPEECH_SOURCE, 'gu')
-
-/** 心声/心理动词：OS 片段的说话人从邻接叙事里取。 */
-const PSYCH_CUE_RE =
-  /心想|暗道|暗忖|思忖|心中暗想|心里盘算|默默想到|自言自语|暗自心想|心中想到|心中暗笑|心中一叹|心中一惊|心中一震|心中想|念头/u
+const SPEECH_CUE_G = new RegExp(SPEECH_CUE_SOURCE, 'gu')
 
 /** 硬反应句：即使后面带冒号，也不许按 explicit-verb 抢主语。 */
 const HARD_REACTION_RE =
@@ -145,22 +71,6 @@ interface SpeakerResult {
 }
 
 // ── 键与显示名 ──────────────────────────────────────────────────────────
-
-function keyOfMention(mention: MentionRecord, chapterIndex: number): string {
-  if (mention.normalizedKey === PROTAGONIST_I_ENTITY_ID) return PROTAGONIST_I_ENTITY_ID
-  return mention.namespace === 'global'
-    ? `global:${mention.normalizedKey}`
-    : `ch${chapterIndex}:${mention.normalizedKey}`
-}
-
-function displayOfKey(key: string): string {
-  if (key === NARRATOR_ENTITY_ID) return NARRATOR_DISPLAY_NAME
-  if (key === PROTAGONIST_I_ENTITY_ID) return PROTAGONIST_DISPLAY_NAME
-  if (key.startsWith('global:')) return key.slice('global:'.length)
-  const match = /^ch\d+:(.*)$/u.exec(key)
-  if (match?.[1] !== undefined) return match[1]
-  return key
-}
 
 function keyOfConstraintValue(value: string): string {
   const trimmed = value.trim()

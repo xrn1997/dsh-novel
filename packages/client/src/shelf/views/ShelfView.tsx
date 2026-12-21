@@ -134,11 +134,13 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
   }
   /** 当前筛选下的可见条目（网格、全选、计数共用同一份派生） */
   const shown = books === null ? [] : filterShelfBooks(books, filter)
+  // 选中集合一次建好：网格逐卡与批量删除都用 O(1) 命中，不再对每本 O(n) includes。
+  const selectedSet = new Set(selected)
   /** 「全选」= 当前筛选可见的书（筛选在多选态定格，故这条口径有唯一答案） */
   const selectAllVisible = (): void => setSelected(shown.map((b) => b.bookKey))
   /** 「删除所选」→ 开模态：**点击时刻快照**选中项（模态在场期间书架怎么变都不改这批目标） */
   const openBatchConfirm = (): void => {
-    const targets = (books ?? []).filter((b) => selected.includes(b.bookKey))
+    const targets = (books ?? []).filter((b) => selectedSet.has(b.bookKey))
     if (targets.length === 0) return
     setDelError(null)
     setPendingDel({ books: targets, batch: true })
@@ -404,7 +406,7 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
               const srcTag = shelfSourceTag(b, t)
               // 书架只有一条消费位置（progress）：「正在听」只标播放层**此刻在放**的那一本，暂停即不再声称。
               const nowPlaying = playingBookKey === b.bookKey
-              const picked = selected.includes(b.bookKey)
+              const picked = selectedSet.has(b.bookKey)
               return (
                 <div key={b.bookKey} className={`novel-cell${selectMode ? ' sel' : ''}${picked ? ' on' : ''}`}>
                   <button

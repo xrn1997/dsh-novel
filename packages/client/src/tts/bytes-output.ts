@@ -114,6 +114,8 @@ export class BytesOutput implements BytesListenOutput {
     this.active = 0
     // 预载记录随会话（run）作废：停过的下一趟没有可换的槽，留着只会被键判据挡下
     this.preloaded = null
+    // 停后不留回调闭包：会话与视图的引用不随 MediaElement 一起滞留。
+    this.handlers = null
   }
 
   release(): void {

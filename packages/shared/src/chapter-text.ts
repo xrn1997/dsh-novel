@@ -317,10 +317,14 @@ export function playUnitStarts(lines: readonly { text: string }[]): number[] {
  * 行清单 → 块起段号：每个 `nodeId` 首次出现那一行的起段号；无块身份的行不收。段号按行数而非文档序，
  * 同一块占多行时只认起行；起段号仍由 `playUnitStarts` 一份产出，这里只按块身份挑行。
  */
-export function playUnitStartsByNode(lines: readonly ChapterContentLine[]): Map<string, number> {
+export function playUnitStartsByNode(
+  lines: readonly ChapterContentLine[],
+  starts: readonly number[] = playUnitStarts(lines),
+): Map<string, number> {
   const byNode = new Map<string, number>()
   // 行清单与起段号同趟等长，按下标对位取：挑行的活只在这里，累计的活只在 playUnitStarts
-  playUnitStarts(lines).forEach((start, index) => {
+  //（可复用调用方已算好的那一份，不再重算第二遍）。
+  starts.forEach((start, index) => {
     const nodeId = lines[index]?.nodeId ?? null
     if (nodeId !== null && !byNode.has(nodeId)) byNode.set(nodeId, start)
   })

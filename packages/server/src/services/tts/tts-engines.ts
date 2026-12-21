@@ -179,6 +179,8 @@ export class TtsEngineRegistry {
   private readonly writer: ReturnType<typeof createDebouncedWriter>
   /** 注册表级串行：配方同步跑，提交异步；撤销只在锁内发生。 */
   private editTail: Promise<unknown> = Promise.resolve()
+  /** 卸载闸：插件卸载后旧实例不得再接受写入（与 SourceRegistry 同一纪律）。 */
+  private disposed = false
   /** 加载时内嵌有效过的 id（会话级）：删除走「先确认业务写」的顺序。 */
   private readonly legacy = new Set<string>()
   /** 内嵌原文但无法解析的 id：内存不启用，写回时放回。 */
@@ -436,8 +438,15 @@ export class TtsEngineRegistry {
     for (const result of settled) if (result.status === 'rejected') throw result.reason
   }
 
+  /** 卸载收尾：先封写闸，再等已受理的写落地（幂等）。 */
+  async dispose(): Promise<void> {
+    this.disposed = true
+    await this.flush()
+  }
+
   /** 写配方口：锁内同步改内存，再按计划提交凭据/业务写；撤销只在锁内发生。 */
   private async edit<T>(recipe: () => T, plan: EditPlan = {}): Promise<T> {
+    if (this.disposed) throw new Error('朗读引擎写闸已关闭（插件已卸载）：拒绝写入')
     return this.exclusive(async () => {
       const snapshot = [...this.engines]
       const rollback = (): void => {

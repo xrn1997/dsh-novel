@@ -27,6 +27,8 @@ export interface WebViewOptions {
   webJs?: string
   /** 进浏览器前注入的 HTTP jar cookies（浏览器 cookie 桥） */
   cookies?: WebViewCookie[]
+  /** 并发闸排队期间的取消位：已取消的请求立刻退队，不再启动浏览器出站。 */
+  signal?: AbortSignal
 }
 
 /** 运行期选项：比单次抓取多一条「怎么载入 playwright」的测试缝。缺省是动态 import；
@@ -63,12 +65,19 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, message: string):
       promise,
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error(message)), ms)
+        // 短命进程 / 测试不被悬挂的 evaluate 计时器吊住。
+        timer.unref()
       }),
     ])
   } finally {
     if (timer !== undefined) clearTimeout(timer)
   }
 }
+
+/** 空闲多久自动关浏览器：一次 WebView 抓取启动的 Chromium 常驻 100–300 MB，不能养到宿主退出。 */
+const WEBVIEW_IDLE_CLOSE_MS = 2 * 60_000
+/** 同时在途的 WebView 抓取上限：多个 BrowserContext 并发是内存尖峰的主因。 */
+const WEBVIEW_MAX_CONCURRENT = 2
 
 /** Playwright 要 server + 凭据两段；direct 判定与 scheme 补齐复用 services/http/proxy.ts 的单点。
  *  形状校验也走 `parseProxyUrl`：坏代理必须点名，不能静默退回直连（与 fetcher 同口径）。 */
@@ -184,6 +193,9 @@ export class WebViewRuntime {
   private browser: Browser | null = null
   private launching: Promise<Browser> | null = null
   private disposed = false
+  private idleTimer: ReturnType<typeof setTimeout> | null = null
+  private activeFetches = 0
+  private readonly waiters: Array<() => void> = []
   private readonly opts: WebViewRuntimeOptions
 
   constructor(opts: WebViewRuntimeOptions = {}) {
@@ -238,13 +250,102 @@ export class WebViewRuntime {
       throw new Error(`WebView 不可用：未找到可启动的 Edge/Chrome（${errors.join('；')}）`)
     })()
     try {
-      return await this.launching
+      const browser = await this.launching
+      // dispose 在启动途中发生：刚启动的浏览器不能成孤儿；dispose 可能已收走 this.browser，这里只收剩下的。
+      if (this.isDisposed()) {
+        this.browser = null
+        await browser.close().catch(() => undefined)
+        throw new FetchError('WebViewRuntime 已释放', { url: '' })
+      }
+      return browser
     } finally {
       this.launching = null
     }
   }
 
+  /** 读 dispose 位（经函数读，避开 await 前后对字段的陈旧窄化）。 */
+  private isDisposed(): boolean {
+    return this.disposed
+  }
+
+  /** 并发闸 + 空闲自动回收：一次 WebView 抓取启动的 Chromium 常驻 100–300 MB，抓完空闲一段时间后关闭；
+   *  同时在途也只许 `WEBVIEW_MAX_CONCURRENT` 路（多开 context 是内存尖峰的主因）。 */
   async fetch(url: string, opts: WebViewOptions = {}): Promise<WebViewPage> {
+    const signal = opts.signal
+    signal?.throwIfAborted()
+    await this.acquireSlot(signal)
+    this.clearIdleTimer()
+    try {
+      // 排队期间被取消：不启动浏览器、不出站；槽已占，交给 finally 释放。
+      signal?.throwIfAborted()
+      return await this.runFetch(url, opts)
+    } finally {
+      this.releaseSlot()
+      this.scheduleIdleClose()
+    }
+  }
+
+  private async acquireSlot(signal?: AbortSignal): Promise<void> {
+    if (this.activeFetches < WEBVIEW_MAX_CONCURRENT) {
+      this.activeFetches += 1
+      return
+    }
+    if (signal === undefined) {
+      await new Promise<void>((resolve) => {
+        this.waiters.push(() => {
+          this.activeFetches += 1
+          resolve()
+        })
+      })
+      return
+    }
+    const scoped = signal
+    const waiters = this.waiters
+    await new Promise<void>((resolve, reject) => {
+      const grant = (): void => {
+        scoped.removeEventListener('abort', onAbort)
+        this.activeFetches += 1
+        resolve()
+      }
+      const onAbort = (): void => {
+        const at = waiters.indexOf(grant)
+        if (at >= 0) waiters.splice(at, 1)
+        reject(scoped.reason instanceof Error ? scoped.reason : new Error('WebView 抓取已取消'))
+      }
+      waiters.push(grant)
+      scoped.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
+  private releaseSlot(): void {
+    this.activeFetches = Math.max(0, this.activeFetches - 1)
+    const next = this.waiters.shift()
+    next?.()
+  }
+
+  private clearIdleTimer(): void {
+    if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer)
+      this.idleTimer = null
+    }
+  }
+
+  private scheduleIdleClose(): void {
+    if (this.disposed || this.activeFetches > 0) return
+    this.clearIdleTimer()
+    if (this.browser === null) return
+    const timer = setTimeout(() => {
+      this.idleTimer = null
+      if (this.disposed || this.activeFetches > 0 || this.browser === null) return
+      const browser = this.browser
+      this.browser = null
+      void browser.close().catch(() => undefined)
+    }, WEBVIEW_IDLE_CLOSE_MS)
+    timer.unref()
+    this.idleTimer = timer
+  }
+
+  private async runFetch(url: string, opts: WebViewOptions = {}): Promise<WebViewPage> {
     if (this.disposed) throw new FetchError(`WebViewRuntime 已释放：${url}`, { url })
     const egress: EgressPolicy = opts.egress ?? { mode: 'source' }
     const inlineHtml = opts.html !== undefined && opts.html !== '' ? opts.html : undefined
@@ -390,6 +491,7 @@ export class WebViewRuntime {
 
   async dispose(): Promise<void> {
     this.disposed = true
+    this.clearIdleTimer()
     // 启动在途时先等它落地，否则 dispose 拿到的 browser 还是 null，启动完成后浏览器进程成孤儿
     await this.launching?.catch(() => undefined)
     const browser = this.browser

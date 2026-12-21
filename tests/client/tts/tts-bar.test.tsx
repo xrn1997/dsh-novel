@@ -944,7 +944,6 @@ describe('设置面板', () => {
         listenDraft: draft,
         setListenDraft: setDraft,
         savedListen: { engineId: 'http:a', voice: null, rate: 1, volume: 0.8 },
-        listenTimer: { counting: false, label: '' },
         listenSources: sources,
         onListen,
         setListenPanelOpen: () => undefined,

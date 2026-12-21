@@ -9,6 +9,7 @@ import { rehydrateStoredSource } from './normalize.js'
 import { dedupKey } from './intake.js'
 import { applyCapabilityPatch, capabilitiesOf, DEFAULT_CAPABILITIES, normalizeCapabilities } from './capabilities.js'
 import type { SourceCapabilities, SourceCapabilityPatch } from './capabilities.js'
+import { commitCredentialEdits, credentialProjectionOf, persistedRowsOf } from './sources-commit.js'
 import {
   backupPathOf,
   CorruptJsonError,
@@ -143,6 +144,8 @@ export class SourceRegistry {
   private readonly vault: SecretVault | undefined
   /** 加载时内嵌有效过的 id（会话级）：删除走「先确认业务写」的顺序，防止 store 删了、内嵌还在。 */
   private readonly legacy = new Set<string>()
+  /** 上次删源后的孤儿凭据清理失败待重试：下次任意 edit（含纯元数据）再试一次 sync。 */
+  private vaultSyncPending = false
   /** 内嵌原文但无法解析的 id：内存不启用，写回时原样放回，不销毁证据。 */
   private readonly unparsed = new Map<string, unknown>()
   /** 隔离行的原文名单（`.invalid.json`）：带 id 的条目仍算凭据属主，修复或明确删除前不移出。 */
@@ -486,29 +489,20 @@ export class SourceRegistry {
           throw e
         }
       }
-      // legacy 登出：先让业务文件确认「没有 auth」，再删 store（反过来会复活）。
-      if (legacyDeletions.size > 0) {
-        try {
-          await this.forceWrite()
-        } catch (e) {
-          rollback()
-          throw e
-        }
-        for (const id of legacyDeletions) this.legacy.delete(id)
-      }
-
-      if (vault !== undefined && !vault.readOnly) {
-        try {
-          await vault.sync('source', this.credentialProjection())
-        } catch (e) {
-          if (requiredWrites.size > 0 || legacyDeletions.size > 0) {
-            rollback()
-            throw e
-          }
-          // 仅元数据：凭据重试失败不阻断本次编辑，种子继续留在内嵌里。
-          log.error('凭据同步失败（本次沿用内嵌/上次确认值，下次 edit 再试）', e)
-        }
-      }
+      // 提交顺序与回滚口径住 `sources-commit.ts`（legacy 登出 / 凭据 sync / 元数据跳过）。
+      const syncPending = { value: this.vaultSyncPending }
+      await commitCredentialEdits({
+        vault,
+        legacy: this.legacy,
+        legacyDeletions,
+        requiredWrites,
+        removalCount,
+        rollback,
+        forceWrite: () => this.forceWrite(),
+        projection: () => this.credentialProjection(),
+        syncPending,
+      })
+      this.vaultSyncPending = syncPending.value
       if (removalCount === 0 && legacyDeletions.size === 0) await this.scheduleWrite()
       return committed()
     })
@@ -537,19 +531,12 @@ export class SourceRegistry {
   }
 
   private credentialProjection(): Map<string, SourceAuth | undefined> {
-    const live = new Map<string, SourceAuth | undefined>()
-    for (const source of this.sources) live.set(source.id, source.auth)
-    // 隔离行仍算活属主：按 store 现值带入投影（损坏条目 get 给不出值，commit 按损坏保留原文）。
-    for (const row of this.quarantined) {
-      const id = quarantineRowId(row)
-      if (id === undefined || live.has(id)) continue
-      live.set(id, this.vault?.get('source', id))
-    }
-    return live
+    return credentialProjectionOf(this.sources, this.quarantined, this.vault, quarantineRowId)
   }
 
   private scheduleWrite(): Promise<void> | undefined {
-    return this.writer.schedule(this.file, this.persistedRows())
+    // 惰性快照：防抖窗内被顶替的调度不付全表克隆 + 凭据解析的成本，真正落盘时才求值。
+    return this.writer.schedule(this.file, () => this.persistedRows())
   }
 
   /** 等待全部待写落地（任务收尾 / 测试断言）；先等注册表锁尾，再等业务 writer 与凭据队列。 */
@@ -560,16 +547,9 @@ export class SourceRegistry {
     for (const result of settled) if (result.status === 'rejected') throw result.reason
   }
 
-  /** 落盘快照：**按条**剥 auth——只有 store 已有该 id 的已确认条目才删；种子/迁移失败保留内嵌。
-   *  损坏原文（`unparsed`）写回，避免一次元数据写销毁证据。 */
+  /** 落盘快照：**按条**剥 auth（口径住 `sources-commit.ts` 的 `persistedRowsOf`）。 */
   private persistedRows(): unknown[] {
-    return this.sources.map((source) => {
-      const row: Record<string, unknown> = { ...source }
-      if (this.vault?.get('source', source.id) !== undefined) delete row.auth
-      const raw = this.unparsed.get(source.id)
-      if (raw !== undefined) row.auth = raw
-      return row
-    })
+    return persistedRowsOf(this.sources, this.vault, this.unparsed)
   }
 
   /** 调用方接住了 `edit` 的落盘失败、但仍要让收尾 `flush` 看见时，把失败移交 writer 的失败账；同一文件下一次写成功即清账（批量探针用）。 */

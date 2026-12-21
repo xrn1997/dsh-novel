@@ -79,6 +79,8 @@ export class Shelf {
   private readonly dir: string
   private books: ShelfBook[]
   private readonly writer: ReturnType<typeof createDebouncedWriter>
+  /** 卸载闸：插件卸载后旧实例不得再接受写入（与 SourceRegistry 同一纪律）。 */
+  private disposed = false
 
   private constructor(dir: string, books: ShelfBook[], writer: ReturnType<typeof createDebouncedWriter>) {
     this.dir = dir
@@ -194,9 +196,16 @@ export class Shelf {
    *  「改了却没排写」与「没改也排写」都不在调用点手配——无变更的早退由各动词在进配方口前完成。
    *  同步执行是公开写动词保持同步签名的前提（排写只是 schedule，不 await 落地）。 */
   private edit<T>(recipe: () => T): T {
+    if (this.disposed) throw new Error('书架写闸已关闭（插件已卸载）：拒绝写入')
     const value = recipe()
     void this.writer.schedule(this.file, this.books)
     return value
+  }
+
+  /** 卸载收尾：先封写闸，再等防抖写落地（幂等）。 */
+  async dispose(): Promise<void> {
+    this.disposed = true
+    await this.flush()
   }
 
   /** 等待防抖写落地（测试/进程退出前调用） */

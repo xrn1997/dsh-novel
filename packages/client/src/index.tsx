@@ -16,6 +16,7 @@ import {
 import { watchMoyuDraftLifecycle } from './moyu/draft.js'
 import { TtsMiniBar } from './tts/TtsMiniBar.js'
 import { disposeTtsPlayer, installTtsDefaults, watchDirectVoices } from './tts/player.js'
+import { disposeTransientTimers } from './app/transient.js'
 import { createLiveRefSource, createSettingsSnapshotSource } from './tts/tts-defaults-host.js'
 import { NovelStatusOverlay } from './app/views/NovelStatusOverlay.js'
 import { NovelView } from './app/views/NovelView.js'
@@ -90,6 +91,13 @@ export function apply(ctx: Context, config?: unknown): void {
       disposeTtsPlayer()
     },
     'dsh-novel: tts playback',
+  )
+  // 全局瞬态条的成功 TTL 定时器随插件收口：卸载 / 热替换后旧模块的回调不再改 store。
+  ctx.effect(
+    () => () => {
+      disposeTransientTimers()
+    },
+    'dsh-novel: transient timers',
   )
   // 全局面板双注册（同 id/key `NOVEL_PANEL_ID`，必须同批——官方契约：选中缺失的 main entry 会抛）
   ctx.effect(

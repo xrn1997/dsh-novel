@@ -35,6 +35,7 @@ export const SETTINGS_ZH = {
   'config.reset': '恢复继承',
   'config.inheritField': '恢复继承「{field}」',
   'config.reselect': '请重新选择此项',
+  'config.reselectConfirm': '确认当前选择',
   // 页头：筛选框 + 命中计数 + 仅看已改。分区粗筛由左导航承担，页头不再藏分区下拉。
   'config.filter.placeholder': '按名称、键名或说明筛选',
   'config.filter.aria': '筛选配置项',
@@ -242,6 +243,7 @@ export const SETTINGS_EN: Record<keyof typeof SETTINGS_ZH, string> = {
   'config.reset': 'Restore inherited value',
   'config.inheritField': 'Restore inherited value for {field}',
   'config.reselect': 'Select this permission again',
+  'config.reselectConfirm': 'Confirm current selection',
   'config.filter.placeholder': 'Filter by name, key or hint',
   'config.filter.aria': 'Filter settings',
   'config.filter.onlyChanged': 'Changed only',

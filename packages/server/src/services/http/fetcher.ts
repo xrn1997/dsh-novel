@@ -421,10 +421,11 @@ export function createFetcher(opts?: FetcherOptions): Fetcher {
         ])
         const setCookie = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : []
         const landed = res.url || currentUrl
-        if (!trusted) api.cookieJar?.absorb(landed, setCookie)
         const location = res.headers.get('location')
         const isRedirect = res.status >= 300 && res.status < 400 && location !== null
         if (!trusted && isRedirect && init?.manual !== true && init?.noFollow !== true) {
+          // 中间跳的 Set-Cookie 要进 jar（下一跳要带）；成功 / allowError 终态由 finishPage 统一 absorb 一次，失败终态在抛出前 absorb。
+          api.cookieJar?.absorb(landed, setCookie)
           await res.body?.cancel().catch(() => undefined)
           if (hop >= MAX_REDIRECTS) throw new FetchError(`重定向超过 ${MAX_REDIRECTS} 跳：${url}`, { url })
           let nextUrl: string
@@ -454,11 +455,14 @@ export function createFetcher(opts?: FetcherOptions): Fetcher {
           const retryable = trusted || method === 'GET' || method === 'HEAD'
           if (retryLeft > 0 && retryable) {
             retryLeft -= 1
+            if (!trusted) api.cookieJar?.absorb(landed, setCookie)
             await res.body?.cancel().catch(() => undefined)
             if (trusted) deadline = startAttempt()
             continue
           }
           if (init?.allowError !== true) {
+            // 失败终态不经过 finishPage：错误响应上种的会话 cookie 同样要进 jar（与重定向 / 重试同口径）。
+            if (!trusted) api.cookieJar?.absorb(landed, setCookie)
             await res.body?.cancel().catch(() => undefined)
             throw new FetchError(`请求失败 ${res.status}: ${currentUrl}`, { url: currentUrl, status: res.status })
           }
@@ -519,12 +523,13 @@ async function readBodyLimited(
         await reader.cancel().catch(() => undefined)
         throw new FetchError(`响应超过大小上限 ${maxBytes} 字节: ${url}`, { url })
       }
-      chunks.push(Buffer.from(value))
+      // 共享流块的底层内存（不复制）；流实现保证已交出的 chunk 不会被复用。
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
     }
   } finally {
     signal?.removeEventListener('abort', onAbort)
   }
-  return Buffer.concat(chunks)
+  return Buffer.concat(chunks, total)
 }
 
 /**
@@ -560,14 +565,15 @@ function nonEmpty(s: string | undefined): string | undefined {
 }
 
 function sniffCharset(raw: Buffer): string {
-  const head = stripBom(raw).toString('latin1').trimStart().toLowerCase()
+  // 只嗅前 1024 字节：整份 multi-MB 响应先转 latin1 会白白复制一遍全文。
+  const probe = stripBom(raw.subarray(0, 1024)).toString('latin1')
+  const head = probe.trimStart().toLowerCase()
   if (
     head.startsWith('<!doctype') ||
     head.startsWith('<html') ||
     head.startsWith('<head') ||
     head.startsWith('<?xml')
   ) {
-    const probe = raw.subarray(0, 1024).toString('latin1')
     const hit = probe.match(META_CHARSET_RE)?.[1] ?? probe.match(META_CONTENT_CHARSET_RE)?.[1]
     if (hit !== undefined) return hit.toLowerCase()
   }

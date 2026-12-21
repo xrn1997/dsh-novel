@@ -17,7 +17,11 @@ export interface TextCodec {
 /** 本地文件解码链（不复用 fetcher.decodeBody——其兜底是 UTF-8，GBK 会乱码；本地文件也没有 Content-Type）：
  *  BOM 优先 → UTF-8 严格探测 → GBK 回退。codec 由调用方注入：同步路径传 `iconv`，worker 传它自己
  *  `createRequire` 解析到的那一份。 */
-export function decodeLocalText(buf: Buffer, codec: TextCodec): { text: string; encoding: string } {
+export function decodeLocalText(
+  buf: Buffer,
+  codec: TextCodec,
+  knownEncoding?: string,
+): { text: string; encoding: string } {
   if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
     return { text: buf.subarray(3).toString('utf8'), encoding: 'utf-8-bom' }
   }
@@ -27,6 +31,8 @@ export function decodeLocalText(buf: Buffer, codec: TextCodec): { text: string; 
   if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
     return { text: codec.decode(buf.subarray(2), 'utf16-be'), encoding: 'utf-16be' }
   }
+  // 元数据已记录编码是落盘时实测的结论：gbk 直解，省掉冷读时先跑一遍注定失败的严格 UTF-8 探测。
+  if (knownEncoding === 'gbk') return { text: codec.decode(buf, 'gbk'), encoding: 'gbk' }
   // Buffer.toString('utf8') 会把非法字节静默换成 U+FFFD——必须用 fatal TextDecoder
   try {
     return { text: new TextDecoder('utf-8', { fatal: true }).decode(buf), encoding: 'utf-8' }
@@ -45,7 +51,12 @@ export function splitChapters(text: string): ChapterSpan[] {
   let segStart = 0
   let name: string | null = null
   let offset = 0
-  for (const rawLine of text.split('\n')) {
+  const len = text.length
+  // 逐行 indexOf 扫描：百万行 TXT 不再一次性分配整份行数组，也不产生逐行切片数组。
+  for (;;) {
+    const nl = text.indexOf('\n', offset)
+    const lineEnd = nl === -1 ? len : nl
+    const rawLine = text.slice(offset, lineEnd)
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
     if (CHAPTER_RE.test(line)) {
       if (name !== null)
@@ -54,12 +65,13 @@ export function splitChapters(text: string): ChapterSpan[] {
         spans.push({ name: '正文', start: 0, end: offset - 1 }) // 标题前的引言段
       }
       name = line.trim()
-      segStart = Math.min(text.length, offset + rawLine.length + 1) // 标题行之后（+1 = \n）
+      segStart = Math.min(len, offset + rawLine.length + 1) // 标题行之后（+1 = \n）
     }
-    offset += rawLine.length + 1
+    if (nl === -1) break
+    offset = nl + 1
   }
-  if (name !== null) spans.push({ name, start: segStart, end: text.length })
-  else spans.push({ name: '正文', start: 0, end: text.length }) // 无标题 → 单章
+  if (name !== null) spans.push({ name, start: segStart, end: len })
+  else spans.push({ name: '正文', start: 0, end: len }) // 无标题 → 单章
   return spans
 }
 
@@ -107,7 +119,22 @@ try {
   const file = workerData.jsonPath
   const tmp = file + '.' + process.pid + '.' + Math.random().toString(36).slice(2) + '.tmp'
   fs.writeFileSync(tmp, json, 'utf8')
-  try { fs.renameSync(tmp, file) } catch (e) { try { fs.rmSync(tmp, { force: true }) } catch {} ; throw e }
+  // Windows 上目标文件可能被杀软 / 索引短暂占用（EPERM / EBUSY）：短暂同步退避后重试改名。
+  let renamed = false
+  let lastErr = null
+  for (let attempt = 0; attempt < 4 && !renamed; attempt++) {
+    try {
+      fs.renameSync(tmp, file)
+      renamed = true
+    } catch (e) {
+      lastErr = e
+      const code = e && e.code
+      if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') break
+      // 还有下一次尝试才退避：最后一轮失败不再空等。
+      if (attempt < 3) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (attempt + 1))
+    }
+  }
+  if (!renamed) { try { fs.rmSync(tmp, { force: true }) } catch {} ; throw lastErr }
   parentPort.postMessage({ ok: true, encoding, chapterCount: chapters.length })
 } catch (e) {
   parentPort.postMessage({ ok: false, message: e instanceof Error ? e.message : String(e) })
@@ -135,20 +162,30 @@ export function splitTextInWorker(input: {
       workerData: { file, title, originalName, importedAt, jsonPath, requireBase: import.meta.url },
     })
     let settled = false
-    worker.once('message', (message: unknown) => {
+    const finish = (settle: () => void): void => {
+      if (settled) return
       settled = true
+      settle()
+    }
+    worker.once('message', (message: unknown) => {
       const m = message as { ok: boolean; encoding?: string; chapterCount?: number; message?: string }
-      if (m.ok && m.encoding !== undefined && m.chapterCount !== undefined) {
-        resolve({ encoding: m.encoding, chapterCount: m.chapterCount })
-      } else {
-        reject(new LocalImportError(m.message ?? 'TXT 导入 worker 失败'))
-      }
+      finish(() => {
+        if (m.ok && m.encoding !== undefined && m.chapterCount !== undefined) {
+          resolve({ encoding: m.encoding, chapterCount: m.chapterCount })
+        } else {
+          reject(new LocalImportError(m.message ?? 'TXT 导入 worker 失败'))
+        }
+      })
     })
     worker.once('error', (e: Error) => {
-      if (!settled) reject(e)
+      finish(() => {
+        reject(e)
+      })
     })
     worker.once('exit', (code) => {
-      if (!settled) reject(new Error(`TXT 导入 worker 提前退出（${code}）`))
+      finish(() => {
+        reject(new Error(`TXT 导入 worker 提前退出（${code}）`))
+      })
     })
   })
 }

@@ -297,9 +297,8 @@ export function buildTools(service: ReadingService, policy?: ToolPolicySink): To
     },
     execute: async (args: { sourceId: string; bookKey: string; chapterIndex: number }, exec) => {
       // 目录 + 正文 + 章名的编排归服务层（`ReadingService.readChapter`）；越界也由那条缝按既有错误语义上抛。
-      // 取消只查在请求前后：正文读取的 in-flight 同书共享，不因一个调用方取消而掐掉另一个读者。
       checkAbort(exec)
-      const { name, text } = await service.readChapter(args.sourceId, args.bookKey, args.chapterIndex)
+      const { name, text } = await service.readChapter(args.sourceId, args.bookKey, args.chapterIndex, exec.signal)
       checkAbort(exec)
       return {
         sourceId: args.sourceId,
@@ -346,13 +345,12 @@ export function buildTools(service: ReadingService, policy?: ToolPolicySink): To
       render: (_args, v) => text(renderToc(v)),
     },
     execute: async (args: { sourceId: string; bookKey: string; refresh?: boolean }, exec) => {
-      // 目录读取有同书共享的 in-flight memo：取消只查前后，不把 signal 塞进共享 promise。
+      // `waitForToc` 已实现按等待者引用计数的取消：signal 可直传，单方取消不误伤同书共享的其它等待者。
       checkAbort(exec)
-      const toc = await service.getToc(
-        args.sourceId,
-        args.bookKey,
-        args.refresh === true ? { refresh: true } : undefined,
-      )
+      const toc = await service.getToc(args.sourceId, args.bookKey, {
+        ...(args.refresh === true ? { refresh: true } : {}),
+        signal: exec.signal,
+      })
       checkAbort(exec)
       const chapters = toc.slice(0, TOC_CHAPTERS_CAP).map((c, i) => ({ chapterIndex: i, name: c.name, url: c.url }))
       return project({ sourceId: args.sourceId, bookKey: args.bookKey, total: toc.length, chapters })

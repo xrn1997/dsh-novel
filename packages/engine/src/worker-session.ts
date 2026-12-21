@@ -111,7 +111,7 @@ function postFail(id, e) {
     timedOut: e && e.timedOut,
   })
 }
-// 编译缓存按文本认：bootstrap 一个 worker 内恒定，jsLib 一次源操作内恒定。执行仍每 job 一次（新 context）。
+// 编译缓存按文本认：bootstrap / jsLib 一个 worker 内恒定；执行仍每 job 一次（新 context）。
 const compiled = new Map()
 function scriptOf(kind, text) {
   const key = kind + '\\u0000' + text
@@ -123,19 +123,56 @@ function scriptOf(kind, text) {
   }
   return hit
 }
+// 用户脚本按正文缓存编译结果：搜索 / 目录反复执行同一条 JS 规则不再每 job 重编译。
+const compiledUserScripts = new Map()
+function userScriptOf(text) {
+  let hit = compiledUserScripts.get(text)
+  if (hit === undefined) {
+    hit = new vm.Script(text)
+    if (compiledUserScripts.size >= 32) compiledUserScripts.clear()
+    compiledUserScripts.set(text, hit)
+  }
+  return hit
+}
+let configBootstrap = ''
+let configBootstrapScript = undefined
+let configBootstrapError = null
+let configJsLib = ''
+let configJsLibScript = undefined
+let configJsLibError = null
 parentPort.on('message', (job) => {
   if (job === null || typeof job !== 'object' || job.type !== 'run') return
   rpcDeadlineMs = job.rpcDeadlineMs
+  // bootstrap / jsLib 每 worker 只在首次或变更时传：主线程按已发送值去重，省掉每 job 的整库结构化克隆。
+  // 编译错误留在 worker 里按同一份配置反复上报（同文本后续 job 不再重传，但不能把坏库当成没收到）——
+  // 绝不在 try 外裸抛：一条坏 jsLib 只该让本 job 编译失败，不许把 worker 线程崩掉。
+  if (typeof job.bootstrap === 'string') {
+    configBootstrap = job.bootstrap
+    configBootstrapScript = undefined
+    configBootstrapError = null
+    try { configBootstrapScript = scriptOf('bootstrap', job.bootstrap) } catch (e) { configBootstrapError = e }
+  }
+  if (typeof job.jsLib === 'string') {
+    configJsLib = job.jsLib
+    configJsLibScript = undefined
+    configJsLibError = null
+    if (job.jsLib.trim() !== '') {
+      try { configJsLibScript = scriptOf('jsLib', job.jsLib) } catch (e) { configJsLibError = e }
+    }
+  }
   try {
+    if (configBootstrapError !== null) throw configBootstrapError
+    if (configJsLibError !== null) throw configJsLibError
     const started = runInContextVm(vm, {
       hostCall,
-      bootstrap: job.bootstrap,
-      bootstrapScript: scriptOf('bootstrap', job.bootstrap),
+      bootstrap: configBootstrap,
+      bootstrapScript: configBootstrapScript,
       init: job.init,
-      jsLib: job.jsLib,
-      jsLibScript: job.jsLib.trim() === '' ? undefined : scriptOf('jsLib', job.jsLib),
+      jsLib: configJsLib,
+      jsLibScript: configJsLibScript,
       code: job.code,
       wrapped: job.wrapped,
+      compileScript: userScriptOf,
       timeout: job.timeout,
       scriptForm: job.scriptForm,
     })
@@ -173,6 +210,9 @@ export class RuntimeWorker {
   private respSab: SharedArrayBuffer | null = null
   private reqFlagSab: SharedArrayBuffer | null = null
   private respFlagSab: SharedArrayBuffer | null = null
+  /** 已随 job 发进当前 worker 的 bootstrap / jsLib 文本：未变化时后续 job 省略这两格，避免重复结构化克隆。 */
+  private sentBootstrap: string | null = null
+  private sentJsLib: string | null = null
   /** SAB 视图与编解码器按 worker 生命周期复用：每次宿主调用重建只是白付分配。 */
   private reqView: DataView | null = null
   private reqBytes: Uint8Array | null = null
@@ -202,6 +242,8 @@ export class RuntimeWorker {
     this.disposed = true
     const pending = this.pending
     this.pending = null
+    this.activeJobId = null
+    this.currentCall = null
     if (pending !== null) {
       clearTimeout(pending.timer)
       pending.reject(new RuntimeWorkerError('js worker 已关闭'))
@@ -209,6 +251,20 @@ export class RuntimeWorker {
     const worker = this.worker
     this.worker = null
     if (worker !== null) void worker.terminate().catch(() => undefined)
+    this.releaseBuffers()
+  }
+
+  /** 释放 20MB 堆外共享缓冲与视图闭包引用：worker 已停后它们不该再被本实例握着等 GC。 */
+  private releaseBuffers(): void {
+    this.reqSab = null
+    this.respSab = null
+    this.reqFlagSab = null
+    this.respFlagSab = null
+    this.reqView = null
+    this.reqBytes = null
+    this.respView = null
+    this.respBytes = null
+    this.respFlag = null
   }
 
   /** 超时/崩溃/已关闭：帧据此换一枚新 worker，不把一次失败连坐到同操作后续求值。 */
@@ -229,17 +285,27 @@ export class RuntimeWorker {
       const jobId = nextJobId++
       this.activeJobId = jobId
       this.pending = { resolve, reject, timer }
+      const { bootstrap, jsLib, ...rest } = job
+      const sendBootstrap = this.sentBootstrap !== bootstrap
+      const sendJsLib = this.sentJsLib !== jsLib
       worker.postMessage({
         type: 'run',
         id: jobId,
-        ...job,
+        ...rest,
+        ...(sendBootstrap ? { bootstrap } : {}),
+        ...(sendJsLib ? { jsLib } : {}),
         rpcDeadlineMs: job.timeout + ASYNC_GRACE_MS + WORKER_RPC_MARGIN_MS,
       })
+      this.sentBootstrap = bootstrap
+      this.sentJsLib = jsLib
     })
   }
 
   private ensureWorker(): Worker {
     if (this.worker !== null) return this.worker
+    // 新 worker 没有上一份配置：首 job 必须把 bootstrap / jsLib 一起带上。
+    this.sentBootstrap = null
+    this.sentJsLib = null
     // SAB 延迟到真正需要 worker 时分配：操作里没有 JS 的源不付这 20MB。
     this.reqSab ??= new SharedArrayBuffer(SAB_REQ_BYTES)
     this.respSab ??= new SharedArrayBuffer(SAB_RESP_BYTES)
@@ -330,6 +396,8 @@ export class RuntimeWorker {
       const call = this.currentCall
       if (call === null) throw new Error('js worker 宿主调用没有服务方')
       const r = await call(name, argsJson)
+      // 等待宿主调用期间 worker 已死 / 已关：不再往已释放的共享缓冲写回包。
+      if (this.disposed || this.respView === null) return
       const raw = typeof r === 'string' ? r : JSON.stringify(r)
       out = JSON.stringify({ ok: true, raw })
     } catch (e) {
@@ -352,12 +420,13 @@ export class RuntimeWorker {
     if (pending !== null) {
       clearTimeout(pending.timer)
       this.pending = null
-      this.activeJobId = null
-      this.currentCall = null
       pending.reject(error)
     }
+    this.activeJobId = null
+    this.currentCall = null
     const worker = this.worker
     this.worker = null
     if (worker !== null) void worker.terminate().catch(() => undefined)
+    this.releaseBuffers()
   }
 }

@@ -13,7 +13,7 @@ import type { BookNavigation, ChapterContent, ChapterEntry, NavigationItem, Shel
 export interface ReaderSessionDeps {
   /** 目录读面：线性 chapters（进度/导出口径）+ 展示树 items（EPUB 原生 nav/NCX，其他书为平面派生） */
   fetchNavigation(sourceId: string, bookKey: string): Promise<BookNavigation>
-  fetchChapter(sourceId: string, bookKey: string, index: number): Promise<ChapterContent>
+  fetchChapter(sourceId: string, bookKey: string, index: number, signal?: AbortSignal): Promise<ChapterContent>
   fetchShelf(): Promise<ShelfBook[]>
   /** 进度落盘（会话负责防抖/强制策略；此处只管真发一次） */
   saveProgress(chapterIndex: number, offsetRatio: number): void | Promise<void>

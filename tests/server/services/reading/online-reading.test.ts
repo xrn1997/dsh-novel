@@ -264,6 +264,52 @@ describe('OnlineReading', () => {
     expect((await online.toc('i', BOOK)).map((c) => c.name)).toEqual(['刷新章'])
   })
 
+  it('淘汰槽的代数记录被清理后，清理前起飞的普通读仍不许把旧目录写回', async () => {
+    const rig = await makeRig()
+    await rig.online.toc('i', BOOK) // 旧目录落盘
+    const online = rig.reopen()
+    const realGetToc = rig.cache.getToc.bind(rig.cache)
+    let release!: () => void
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    let started!: () => void
+    const startedP = new Promise<void>((r) => {
+      started = r
+    })
+    let reads = 0
+    vi.spyOn(rig.cache, 'getToc').mockImplementation(async (sourceId, bookKey, epoch) => {
+      const value = await realGetToc(sourceId, bookKey, epoch) // 先取到旧目录，再卡住返回
+      reads += 1
+      if (reads === 1) {
+        started()
+        await gate
+      }
+      return value
+    })
+    const normal = online.toc('i', BOOK) // 起飞时该槽无 refresh 记录（代数 0）
+    await startedP
+    rig.setHtml((url) => {
+      if (url === BOOK) return '<html><body><div class="b ch"><a href="/c/2.html">刷新章</a></div></body></html>'
+      const m = /\/book\/(\d+)\/$/.exec(url)
+      if (m !== null)
+        return `<html><body><div class="b ch"><a href="/c/${m[1]}.html">第${m[1]}章</a></div></body></html>`
+      return null
+    })
+    expect((await online.toc('i', BOOK, { refresh: true })).map((c) => c.name)).toEqual(['刷新章'])
+    // 顶出目录 LRU 并触发代数记录清理（上限是槽数的四倍）：该槽的记录被删，代数不能因此回到 0
+    for (let n = 2; n <= 34; n += 1) {
+      await online.toc('i', `${BASE}/book/${n}/`, { refresh: true })
+    }
+    release()
+    await expect(normal).resolves.toEqual([
+      { name: '第一章', url: `${BASE}/c/1.html` },
+      { name: '第三章', url: `${BASE}/c/3.html` },
+    ])
+    // 旧读不得把刷新前目录写回内存/磁盘：后续读取仍是刷新后的那一份
+    expect((await online.toc('i', BOOK)).map((c) => c.name)).toEqual(['刷新章'])
+  })
+
   it('concatenates content pages and stops at the chapter boundary', async () => {
     const rig = await makeRig()
     const text = await rig.online.chapterText('i', BOOK, 0)

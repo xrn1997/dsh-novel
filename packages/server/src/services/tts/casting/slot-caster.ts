@@ -440,21 +440,47 @@ export class SlotCaster {
     return { fragments, castSummary, collisionBudgetExceeded, strategy: usedKm ? 'km' : 'greedy' }
   }
 
+  /** 一个角色在选角打分里共用的近期记忆：本音 / 他人近期 / 同社区与其它社区近期。 */
+  private penaltiesOf(row: CastEntityRow): {
+    ownRecent: string | undefined
+    othersRecent: ReadonlySet<string>
+    same: ReadonlySet<string>
+    other: ReadonlySet<string>
+  } {
+    const communities = this.window.communityVoicesOf(row.entity.entityId, row.stored?.communityId)
+    return {
+      ownRecent: this.window.lastVoiceOf(row.entity.entityId),
+      othersRecent: this.window.voicesUsedByOthers(row.entity.entityId),
+      same: communities.same,
+      other: communities.other,
+    }
+  }
+
   /**
-   * KM 的标量代价：画像拟合 + 主角粘性 + 近期别声 + 社团偏好。
+   * 选角打分唯一公式：画像拟合 + 主角粘性 + 近期别声 + 社团偏好。
    * 同社区别人用过的音色 +15（尽量避开），别的社区用过的 -10（V_zh 紧张时优先跨阵营复用）。
    */
-  private costOf(row: CastEntityRow, voice: CastingVoice): number {
-    const ownRecent = this.window.lastVoiceOf(row.entity.entityId)
-    const othersRecent = this.window.voicesUsedByOthers(row.entity.entityId)
-    const communities = this.window.communityVoicesOf(row.entity.entityId, row.stored?.communityId)
+  private scoreOf(
+    row: CastEntityRow,
+    voice: CastingVoice,
+    penalties: {
+      ownRecent: string | undefined
+      othersRecent: ReadonlySet<string>
+      same: ReadonlySet<string>
+      other: ReadonlySet<string>
+    },
+  ): number {
     return (
       fitCost(row.entity, row.stored, voice) +
-      (ownRecent === voice.id ? -50 : 0) +
-      (othersRecent.has(voice.id) ? 25 : 0) +
-      (communities.same.has(voice.id) ? 15 : 0) +
-      (communities.other.has(voice.id) ? -10 : 0)
+      (penalties.ownRecent === voice.id ? -50 : 0) +
+      (penalties.othersRecent.has(voice.id) ? 25 : 0) +
+      (penalties.same.has(voice.id) ? 15 : 0) +
+      (penalties.other.has(voice.id) ? -10 : 0)
     )
+  }
+
+  private costOf(row: CastEntityRow, voice: CastingVoice): number {
+    return this.scoreOf(row, voice, this.penaltiesOf(row))
   }
 
   /** 给一个角色挑音色：先保证不抢 MAIN 槽，再按「画像拟合 + 近期别声 + LRU」排序。 */
@@ -465,8 +491,8 @@ export class SlotCaster {
     assignedVoices: ReadonlySet<string>,
   ): string | undefined {
     if (pool.length === 0) return undefined
-    const ownRecent = this.window.lastVoiceOf(row.entity.entityId)
-    const othersRecent = this.window.voicesUsedByOthers(row.entity.entityId)
+    const penalties = this.penaltiesOf(row)
+    const { othersRecent } = penalties
     const mainTaken = (voice: CastingVoice): boolean => row.roleTier !== 'main' && mainVoices.has(voice.id)
     const available = pool.filter((voice) => !mainTaken(voice))
     if (available.length === 0) {
@@ -483,18 +509,11 @@ export class SlotCaster {
     if (notRecentOthers.length > 0) tiers.push(notRecentOthers)
     tiers.push(available)
     const candidates = tiers[0] ?? available
-    const scored = candidates.map((voice) => {
-      const stickiness = ownRecent === voice.id ? -50 : 0
-      const otherPenalty = othersRecent.has(voice.id) ? 25 : 0
-      const communities = this.window.communityVoicesOf(row.entity.entityId, row.stored?.communityId)
-      const communityPenalty = communities.same.has(voice.id) ? 15 : 0
-      const communityBonus = communities.other.has(voice.id) ? -10 : 0
-      return {
-        voice,
-        score: fitCost(row.entity, row.stored, voice) + stickiness + otherPenalty + communityPenalty + communityBonus,
-        usedAt: this.window.lastUsedAt(voice.id),
-      }
-    })
+    const scored = candidates.map((voice) => ({
+      voice,
+      score: this.scoreOf(row, voice, penalties),
+      usedAt: this.window.lastUsedAt(voice.id),
+    }))
     scored.sort((a, b) => a.score - b.score || a.usedAt - b.usedAt || a.voice.id.localeCompare(b.voice.id))
     return scored[0]?.voice.id
   }

@@ -89,9 +89,13 @@ export function decodeEpubXml(bytes: Buffer, budget: XmlBudget): string {
   return text
 }
 
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
+const UTF16LE_DECODER = new TextDecoder('utf-16le', { fatal: true })
+const UTF16BE_DECODER = new TextDecoder('utf-16be', { fatal: true })
+
 function decodeStrictUtf8(bytes: Buffer, budget: XmlBudget): string {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return UTF8_DECODER.decode(bytes)
   } catch {
     fail(budget, 'XML 文档不是合法的 UTF-8（不猜 GBK、不拿替换字符冒充正文）')
   }
@@ -103,7 +107,7 @@ function decodeStrictUtf16(bytes: Buffer, encoding: 'utf-16le' | 'utf-16be', bud
   }
   let text: string
   try {
-    text = new TextDecoder(encoding, { fatal: true }).decode(bytes)
+    text = (encoding === 'utf-16le' ? UTF16LE_DECODER : UTF16BE_DECODER).decode(bytes)
   } catch {
     fail(budget, `XML 文档不是合法的 ${encoding}（含孤立代理项）`)
   }
@@ -129,8 +133,8 @@ function declaredEncoding(bytes: Buffer): string | null {
  * 条目目标存在性），文档级检查把它们一并框在预算内。
  */
 export function parseXml(text: string, budget: XmlBudget): Element {
-  const normalized = normalizeHtmlNamedEntities(text, budget)
-  scanXml(normalized, budget)
+  const { normalized, gateBody } = prepareXml(text, budget)
+  scanXml(gateBody, budget)
   const doc = load(normalized, { xml: true })
   const roots = (doc.root().get(0)?.children ?? []).filter(isElement)
   const root = roots[0]
@@ -154,12 +158,26 @@ export function parseXml(text: string, budget: XmlBudget): Element {
  * 后接字母数字或 `=` 时不算引用，否则 `href="?p=1&sect=2"` 会被解成 `?p=1§=2`，链接被悄悄改写。
  * CDATA 与注释里的字样不是引用，整段原样保留；`&amp;nbsp;` 仍只解一层。
  */
-function normalizeHtmlNamedEntities(text: string, budget: XmlBudget): string {
-  if (!text.includes('&')) return text
-  return rewriteSegments(text, budget, {
-    plain: (segment) => normalizeEntitySegment(segment, decodeHTML),
-    markup: (segment) => normalizeEntitySegment(segment, decodeHTMLAttribute),
+/**
+ * 解析前的一趟准备：归一化 HTML 命名实体，**同时**摘出不含 CDATA / 注释的闸门体。
+ * 原先「归一化」与「摘字面量」各跑一遍 rewriteSegments（全文两遍切分）；两件事共用同一份定界符知识，一次切完即可。
+ */
+function prepareXml(text: string, budget: XmlBudget): { normalized: string; gateBody: string } {
+  if (!text.includes('&')) return { normalized: text, gateBody: stripLiterals(text, budget) }
+  const gateParts: string[] = []
+  const normalized = rewriteSegments(text, budget, {
+    plain: (segment) => {
+      const out = normalizeEntitySegment(segment, decodeHTML)
+      gateParts.push(out)
+      return out
+    },
+    markup: (segment) => {
+      const out = normalizeEntitySegment(segment, decodeHTMLAttribute)
+      gateParts.push(out)
+      return out
+    },
   })
+  return { normalized, gateBody: gateParts.join('') }
 }
 
 /** 一段正文或标签里把 HTML 表认得的命名实体转成数字字符引用；`decodeNoSemicolon`：正文按 data 状态、标签按属性状态。 */
@@ -274,8 +292,7 @@ const identity = (s: string): string => s
  * 命名空间：cheerio 的 XML 模式保留前缀原样，不做命名空间解析，所以本层一律按**本地名**判定（`opf:package`
  * 与 `package` 等价）——前缀是书写者的自由，绑定到哪个命名空间才是身份。
  */
-function scanXml(text: string, budget: XmlBudget): void {
-  const body = stripLiterals(text, budget)
+function scanXml(body: string, budget: XmlBudget): void {
   let doctype = body.indexOf('<!DOCTYPE')
   while (doctype >= 0) {
     let quote = ''
@@ -434,6 +451,8 @@ export function firstChild(parent: Element, local: string): Element | null {
 
 /** 属性按本地名取（`epub:type` 与 `type` 都算 `type`）：同名多写时取靠前那个 */
 export function attrOf(el: Element, local: string): string | null {
-  for (const [name, value] of Object.entries(el.attribs)) if (localName(name) === local) return value
+  for (const name in el.attribs) {
+    if (Object.hasOwn(el.attribs, name) && localName(name) === local) return el.attribs[name] ?? null
+  }
   return null
 }

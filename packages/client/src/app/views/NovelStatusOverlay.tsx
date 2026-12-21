@@ -15,7 +15,7 @@ import {
 } from '../../search/search-surface.js'
 import type { SearchPollDeps } from '../../search/search-surface.js'
 import { SearchLane } from '../../search/views/SearchLane.js'
-import { NovelStyles } from '../../styles.js'
+import { NovelStyles, STATUS_CSS } from '../../styles.js'
 import { GlobalStatusBar } from '../../sources/views/SettingsStatusBar.js'
 
 /**
@@ -104,7 +104,7 @@ export function NovelStatusOverlay({
     ) : null
   return (
     <div data-novel-shell-status data-novel-scope className="novel-shell-status">
-      <NovelStyles />
+      <NovelStyles css={STATUS_CSS} />
       <GlobalStatusBar job={job} stale={stale} onOpen={onOpen}>
         {searchLane}
       </GlobalStatusBar>

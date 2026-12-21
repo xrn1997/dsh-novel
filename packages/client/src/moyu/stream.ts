@@ -296,7 +296,7 @@ export function extractMoyuTurnBlocks(content: ChapterContent): MoyuTurnBlock[] 
     )
   }
 
-  const pids = playUnitStartsByNode(lines)
+  const pids = playUnitStartsByNode(lines, starts)
   const hasRichBlocks = lines.some((line) => line.nodeId !== null)
   const nodeOrder = new Map<string, number>()
   const sourceOrder = new WeakMap<ContentNode, number>()
@@ -381,21 +381,19 @@ export function extractMoyuTurnBlocks(content: ChapterContent): MoyuTurnBlock[] 
   const maskedLines = chapterContentLines(masked)
   const paragraphs: MoyuTurnBlock[] = []
   const paragraphOrder = new Map<MoyuTurnBlock, number>()
+  // 标记式样固定（`\uE000moyu-<salt>-<seq>\uE001`）：单趟正则扫描替代「每个标记 split/join 全文」的 O(L×M) 剔除。
+  const MARKER_TOKEN_SOURCE = '\\uE000moyu-\\d+-\\d+\\uE001'
+  const MARKER_TOKEN_G = new RegExp(MARKER_TOKEN_SOURCE, 'g')
+  const IMAGE_MARKER_G = new RegExp(`\\[图片：${MARKER_TOKEN_SOURCE}\\]`, 'g')
   const markerOrderOf = (text: string): number | null => {
-    let order = Infinity
-    for (const [token, value] of orderMarkers) {
-      if (text.includes(token)) order = Math.min(order, value)
+    let order: number | null = null
+    for (const match of text.matchAll(MARKER_TOKEN_G)) {
+      const value = orderMarkers.get(match[0])
+      if (value !== undefined && (order === null || value < order)) order = value
     }
-    return Number.isFinite(order) ? order : null
+    return order
   }
-  const cleanMaskedText = (text: string): string => {
-    let out = text
-    for (const [token, item] of lifted) {
-      out = out.split(item.kind === 'image' ? imagePlaceholderOf(token) : token).join('')
-    }
-    for (const token of orderMarkers.keys()) out = out.split(token).join('')
-    return out
-  }
+  const cleanMaskedText = (text: string): string => text.replace(IMAGE_MARKER_G, '').replace(MARKER_TOKEN_G, '')
 
   if (!hasRichBlocks) {
     const segments = trimInlineSegments(content.nodes.flatMap((node) => inlineSegmentsOf(node, false)))

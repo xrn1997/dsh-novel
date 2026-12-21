@@ -291,6 +291,31 @@ describe('followPages 目录知识闸 + 列表 next + 部分重叠不停（目�
     expect(r.items).toEqual(['第一页', '第二页'])
     expect(r.stoppedBy).toBe('chapter-boundary')
   })
+  it('多候选：末项是下一章只剔除边界项，前面合法的同章续页照抓', async () => {
+    const pages = new Map<string, Page>([
+      [
+        'https://x.com/c/1',
+        {
+          url: 'https://x.com/c/1',
+          body: '<div class="it">第一页</div><div class="nx"><a href="/c/1p2">续页</a><a href="/c/2">下一章</a></div>',
+        },
+      ],
+      ['https://x.com/c/1p2', { url: 'https://x.com/c/1p2', body: '<div class="it">第二页</div>' }],
+      ['https://x.com/c/2', { url: 'https://x.com/c/2', body: '<div class="it">下一章正文</div>' }],
+    ])
+    const r = await followPages(
+      'https://x.com/c/1',
+      async (u) => must(pages.get(u), 'pages 里查到的那一条'),
+      extract,
+      '@css:.nx a@href',
+      keyOf,
+      { maxPages: 10, sameChapterBase: 'https://x.com/c/1' },
+      'content',
+      subEval,
+    )
+    expect(r.pages).toBe(2)
+    expect(r.items).toEqual(['第一页', '第二页'])
+  })
   it('next 规则列表语义：多候选全部抓取且不递归翻页（列表语义：全部候选各发一次，不递归下一层）', async () => {
     const pages = new Map<string, Page>([
       candidateEntry(),

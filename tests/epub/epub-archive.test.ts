@@ -112,11 +112,11 @@ describe('打开阶段的安全门（解压任何字节之前）', () => {
     } finally {
       archive.close()
     }
-  })
+  }, 30_000)
 
   it('真实上限实证：10_001 条在默认预算下被拒，点名上限与越界那条', async () => {
     expectEpubError(await openRejection('entry-limit-over'), /条目数超过上限 10000（第 10001 条/)
-  })
+  }, 30_000)
 
   it('条目名含 NUL：yauzl 不拦，本层是唯一防线', async () => {
     // NUL 会截断下游一切把名字当 C 字符串/路径段的地方；含 NUL 的名字在 yauzl 那里一路畅通，

@@ -83,23 +83,9 @@ export function messageOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
-export interface MoyuProjectionFace {
-  getSnapshot(): unknown
-  subscribe(listener: () => void): () => void
-}
-
-export function readSessionFace(session: unknown, name: string): MoyuProjectionFace | null {
-  try {
-    const face = (
-      session as { projections?: { faceOf?(key: string): MoyuProjectionFace } } | undefined
-    )?.projections?.faceOf?.(name)
-    return face !== undefined && typeof face.getSnapshot === 'function' && typeof face.subscribe === 'function'
-      ? face
-      : null
-  } catch {
-    return null
-  }
-}
+/** 投影面读口与类型住 `host.ts`（宿主内部桥接的统一收口），此处 re-export 保住既有 import 路径。 */
+export { readSessionFace } from './host.js'
+export type { MoyuProjectionFace } from './host.js'
 
 export function isFrozenPhase(phase: InputState['phase']): boolean {
   return phase === 'adjudicating' || phase === 'submitting' || phase === 'sending'

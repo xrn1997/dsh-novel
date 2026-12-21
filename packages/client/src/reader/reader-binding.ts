@@ -70,11 +70,18 @@ const RAF_FRAMES: ReaderFrameScheduler = {
 export const PROD_HOST: ReaderBindingHost = {
   findPort: (body) => findScrollport(body),
   listenViewport: (handlers, body) => {
+    // 真实滚动容器缓存：pointerdown 在 document 捕获阶段触发，不能每次点击都顺着祖先链跑 getComputedStyle。
+    let cachedPort: HTMLElement | null | undefined
+    const portNow = (): HTMLElement | null => {
+      if (cachedPort === undefined) cachedPort = findScrollport(body)
+      return cachedPort
+    }
     // capture 阶段收「任意容器」的 scroll（scroll 不冒泡，但捕获阶段会经过 document）。
     const onScroll = (): void => {
       handlers.scroll()
     }
     const onLayout = (): void => {
+      cachedPort = undefined
       handlers.layout()
     }
     // 用户意图与 scroll 分开收（程序写入 scrollTop 也会发 scroll）。wheel / touch 只在正文层里算；
@@ -97,7 +104,7 @@ export const PROD_HOST: ReaderBindingHost = {
       if (target === null) return false
       const inner = findScrollport(target)
       if (inner === null) return false
-      if (inner === findScrollport(body)) return false
+      if (inner === portNow()) return false
       return body === null || !inner.contains(body)
     }
     const onKey = (event: KeyboardEvent): void => {
@@ -124,7 +131,7 @@ export const PROD_HOST: ReaderBindingHost = {
       intent()
     }
     const onPointer = (event: PointerEvent): void => {
-      const port = findScrollport(body)
+      const port = portNow()
       if (port === null || event.target !== port) return
       if (typeof event.offsetX !== 'number' || event.offsetX < port.clientWidth) return
       intent()

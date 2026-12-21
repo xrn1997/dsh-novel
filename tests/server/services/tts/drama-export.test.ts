@@ -445,7 +445,8 @@ describe('DramaExporter · 生命周期与不变量 7', () => {
     expect(done?.warnings.some((warning) => warning.includes('降级'))).toBe(true)
     const audio = await exporter.read(done?.downloadKey ?? '')
     expect(audio?.mediaType).toBe('audio/wav')
-    expect(audio?.bytes.subarray(0, 4).toString('ascii')).toBe('RIFF')
+    const bytes = audio?.bytes ?? (audio?.file !== undefined ? await fs.readFile(audio.file) : undefined)
+    expect(bytes?.subarray(0, 4).toString('ascii')).toBe('RIFF')
     expect(await exporter.read('missing')).toBeNull()
   })
 

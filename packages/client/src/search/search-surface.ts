@@ -133,6 +133,9 @@ export interface SearchPollDeps {
 
 const prodSearchPollDeps: SearchPollDeps = { readRound: createSearchRoundReader({ apiGet }), pollMs: STATUS_POLL_MS }
 
+/** 标签隐藏时的退避节拍：与 `jobs.ts` 写槽同档，后台再每 10s 轮询并触发订阅者重绘没有意义。 */
+const SEARCH_HIDDEN_POLL_MS = 30_000
+
 /** 唯一轮询驱动：挂载即读 + 跑态/空闲两档节拍 + `refreshSearchSurface()` 立刻重读；结果写 `searchSurface`。
  *  读面失败只置 `stale`：任务在服务端照跑，客户端没有资格据一次抖动宣布它没了。
  *  取数走 useLatest ref：deps 若是每 render 新字面量，直接进依赖数组会每帧重启轮询。 */
@@ -141,7 +144,9 @@ export function useSearchPolling(deps: SearchPollDeps = prodSearchPollDeps): voi
   const depsRef = useRef(deps)
   depsRef.current = deps
   useEffect(() => {
+    const hidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden'
     const nextDelay = (): number => {
+      if (hidden()) return SEARCH_HIDDEN_POLL_MS
       const activeMs = depsRef.current.pollMs ?? STATUS_POLL_MS
       const idleMs = depsRef.current.idlePollMs ?? Math.max(activeMs, SEARCH_IDLE_POLL_MS)
       return surface.get().round?.phase === 'running' ? activeMs : idleMs
@@ -150,19 +155,28 @@ export function useSearchPolling(deps: SearchPollDeps = prodSearchPollDeps): voi
       {
         read: async () => depsRef.current.readRound(),
         apply: (_round, round) => {
-          surface.set({ ...surface.get(), round, stale: false })
+          const prev = surface.get()
+          // 相等守卫：同一帧反复到达不写 store（避免每拍触发全部订阅者重绘）。
+          if (!prev.stale && JSON.stringify(prev.round) === JSON.stringify(round)) return true
+          surface.set({ ...prev, round, stale: false })
           return true // 任务面永远接着看：终态也要留着给书架条回看
         },
         sameRound: () => true, // 没有身份：每一拍读到的都是「此刻的服务端当前槽」
         onReadError: () => {
-          surface.set({ ...surface.get(), stale: true })
+          if (!surface.get().stale) surface.set({ ...surface.get(), stale: true })
           return true // 抖动继续：任务在服务端照跑
         },
       },
       nextDelay,
     )
+    const onVisibility = (): void => {
+      if (!hidden()) refreshSearchSurface()
+    }
+    const canListen = typeof document !== 'undefined'
+    if (canListen) document.addEventListener('visibilitychange', onVisibility)
     channel.start(null)
     return () => {
+      if (canListen) document.removeEventListener('visibilitychange', onVisibility)
       channel.stop()
     }
   }, [n])

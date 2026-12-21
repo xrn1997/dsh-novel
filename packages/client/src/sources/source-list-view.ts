@@ -8,6 +8,7 @@ import {
   setStatusFilter,
 } from './source-list.js'
 import { sourceInbox } from './source-inbox.js'
+import type { SourceInbox } from './source-inbox.js'
 import type { SourceListUi, StatusFilter } from './source-list.js'
 import type { SourcePublic } from '@dsh-novel/shared/wire.js'
 
@@ -79,8 +80,14 @@ export function filterWrites(resetPage: () => void): {
   }
 }
 
-/** 纯派生：全库源列表 + UI 现场 + 分页 limit → 展示派生值。零副作用。 */
-export function deriveSourceListView(all: SourcePublic[], ui: SourceListUi, limit: number): SourceListViewModel {
+/** 纯派生：全库源列表 + UI 现场 + 分页 limit → 展示派生值。零副作用。
+ *  `inbox` 可由上层传入同一份派生（调用方已有待办读数时避免重复扫全库）。 */
+export function deriveSourceListView(
+  all: SourcePublic[],
+  ui: SourceListUi,
+  limit: number,
+  inbox: SourceInbox = sourceInbox(all),
+): SourceListViewModel {
   const filtered = filterSources(filterByGroup(filterByStatus(all, ui.statusFilter), ui.groupFilter), ui.query)
   const shown = filtered.slice(0, limit)
   const selected = new Set(ui.selection)
@@ -93,7 +100,6 @@ export function deriveSourceListView(all: SourcePublic[], ui: SourceListUi, limi
   // `verified` / `probing` 两槽只满足穷尽：前者只在过滤派生里算、后者是瞬态，都不进状态带（`stats` 无这两格）。
   // `review` **不进待办派生**：待办卡是「需要你处理」的反常两态，而 review 的处置是批量重验/行内试跑
   // （批量验证还尊重复核退避），读数已由状态带报，不必再长一张卡。
-  const inbox = sourceInbox(all)
   const counts: Record<StatusFilter, number> = {
     all: all.length,
     verified: 0,

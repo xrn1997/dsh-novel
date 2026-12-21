@@ -576,7 +576,6 @@ export function MoyuStageShell(props: MoyuStageModel): ReactNode {
         displayedEngineLabel={props.reader.displayedEngineLabel}
         displayedRate={props.reader.displayedRate}
         displayedTimerChoice={props.audio.displayedTimerChoice}
-        listenTimerChipValue={props.audio.listenTimerChipValue}
         listenFace={props.audio.listenFace}
         moyuCastActiveFragment={props.audio.moyuCastActiveFragment}
         moyuCastCapsule={props.audio.moyuCastCapsule}

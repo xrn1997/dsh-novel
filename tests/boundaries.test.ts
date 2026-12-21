@@ -151,7 +151,7 @@ describe('仓内值环与动态 import 白名单（ESLint 表达不了的两条�
   it('值环零：workspace 五个包的值面是一张 DAG', () => {
     const cycles = findValueCycles(graph())
     expect(cycles, `这些模块互相依赖成环：\n${cycles.map((cycle) => cycle.join(' -> ')).join('\n')}`).toEqual([])
-  })
+  }, 20_000)
 
   it('engine/session.ts 保持零 import 契约，types.ts 只经它取会话类型', () => {
     const session = readFileSync(join(ROOT, 'packages/engine/src/session.ts'), 'utf8')

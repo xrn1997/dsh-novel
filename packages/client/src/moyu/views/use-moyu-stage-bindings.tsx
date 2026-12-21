@@ -9,7 +9,6 @@ import { EMPTY_PROJECTION, useMoyuTurnProjections } from './moyu-stage-projectio
 import { useMoyuEsc } from './use-moyu-esc.js'
 
 import { useMoyuStreaming } from './use-moyu-streaming.js'
-
 import { MoyuClock } from '../clock.js'
 
 import { MOYU_COMPOSER_MAX_HEIGHT, isNarrowMoyuStageOf, narrowBasisWidthOf } from '../geometry.js'
@@ -24,8 +23,6 @@ import { useStore } from '../../app/store.js'
 import { ttsPlayer } from '../../tts/player.js'
 
 import { listenFaceOf } from '../../tts/listen-readout.js'
-import { useTimerReadout } from '../../tts/use-timer-readout.js'
-
 import { useTtsSources } from '../../tts/use-tts-sources.js'
 
 import type { MoyuLayerSource } from '../stage-chrome.js'
@@ -260,7 +257,6 @@ export function useMoyuStageBindings(props: MoyuStageProps) {
 
   // 听书读数全走 listen-readout 的成品：段读数与定时读数都以播放层为准。
   const listenFace = listenFaceOf(tts)
-  const listenTimer = useTimerReadout(tts, t)
   const listenSources = useTtsSources(listenPanelOpen, apiGet, (message: string) => onTtsError(new Error(message)))
   // 弹层收起即回设置主视图：下一次点开不该还停在上一本书的演员表。
   useEffect(() => {
@@ -411,7 +407,6 @@ export function useMoyuStageBindings(props: MoyuStageProps) {
     tts,
     listenFace,
     listenDraft,
-    listenTimer,
     onListen,
     setListenPanelOpen,
     listenSources,

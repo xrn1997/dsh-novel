@@ -16,12 +16,13 @@ import { GROUP_TOKEN } from '../regex-row.js'
 import type { ExcludeSpec, Facet, IndexSpec, ParsedRule, RuleUsage } from '../types.js'
 import { maskRegions, TEMPLATE_MARK } from './constants.js'
 import { DIAG_CODES } from './diagnostics.js'
-import type { BranchIR, Diagnostic, Pos, ReplaceIR, RuleIR, RulePieceIR, SegmentIR, Span } from './ir.js'
+import type { BranchIR, Diagnostic, ReplaceIR, RuleIR, RulePieceIR, SegmentIR, Span } from './ir.js'
 import { indexIr } from './ir.js'
 import { childOfKindIn, leafTextOf, leavesOf, prefixCharOf, tailsOf, textOfCst } from './cst.js'
 import { lex } from './lexer.js'
 import { PARSE_MIXED_COMBINATOR, parseCst } from './parser.js'
 import type { CstNode } from './parser.js'
+import { lineStartsOf, posAtOffset } from './positions.js'
 
 /**
  * 语义分析（书源规则编译前端第三层）：**CST → IR**，模式/段 kind 判定的唯一收单点。
@@ -230,30 +231,11 @@ interface SrcInfo {
 /** 树根叶顺序拼接 = 原规则串（CST 无损合同）；行首表供 `+` 前缀还原后的位置换算。 */
 function srcInfoOf(cst: CstNode): SrcInfo {
   const text = textOfCst(cst)
-  const lineStarts = [0]
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) === 10) lineStarts.push(i + 1)
-  }
-  return { text, lineStarts }
-}
-
-/** offset → 行列（与 lexer 的推进同口径：1 起、`\n` 行 +1 列归 1）。 */
-function posAt(src: SrcInfo, offset: number): Pos {
-  const starts = src.lineStarts
-  let lo = 0
-  let hi = starts.length - 1
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1
-    const start = starts[mid]
-    if (start !== undefined && start <= offset) lo = mid
-    else hi = mid - 1
-  }
-  const lineStart = starts[lo] ?? 0
-  return { offset, line: lo + 1, col: offset - lineStart + 1 }
+  return { text, lineStarts: lineStartsOf(text) }
 }
 
 function spanOfOffsets(src: SrcInfo, start: number, end: number): Span {
-  return { start: posAt(src, start), end: posAt(src, end) }
+  return { start: posAtOffset(src.lineStarts, start), end: posAtOffset(src.lineStarts, end) }
 }
 
 // ── CST 取叶与节点 ───────────────────────────────────────────────────
@@ -408,7 +390,7 @@ function plusRestoredView(
 function relocatedSpan(src: SrcInfo, span: Span, plusStart: number, chainEnd: number, guardedLength: number): Span {
   const startOffset = span.start.offset === 0 ? plusStart : plusStart + span.start.offset - 1
   const endOffset = span.end.offset === guardedLength ? chainEnd : plusStart + span.end.offset - 1
-  return { start: posAt(src, startOffset), end: posAt(src, endOffset) }
+  return { start: posAtOffset(src.lineStarts, startOffset), end: posAtOffset(src.lineStarts, endOffset) }
 }
 
 /** 混用组合符（compat 拒收）：CST 把它裹成 error 节点；换算成与旧前端入口同 loc 的抛错。 */

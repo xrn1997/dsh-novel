@@ -24,6 +24,8 @@ export interface AudioBufferSourceLike extends AudioNodeLike {
   onended: (() => void) | null
   start(when?: number, offset?: number): void
   stop(when?: number): void
+  /** 收口路径断开与 master 的连接；测试桩可缺席（语义上等价于节点自然断开）。 */
+  disconnect?(): void
 }
 
 export interface AudioContextLike {

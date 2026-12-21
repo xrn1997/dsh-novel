@@ -117,6 +117,8 @@ export class LocalBooks {
   /** bookKey → 解码全文；Map 迭代序 = LRU 序（get 时 delete+set 提升）。**只装 TXT**：
    *  EPUB 正文按文档按需读 JSON，不把整本塞进这个 LRU（那是两份缓存与两套失效口径）。 */
   private readonly textCache = new Map<string, string>()
+  /** 解码全文的并发合并：同书多章冷读只解码一次。 */
+  private readonly textInflight = new Map<string, Promise<string>>()
   /** bookKey → 元数据；章节/资源读取共用。TXT 的章节偏移表与 EPUB 的文档/资源表都在这里，不缓存就得每章/每图重读重解析。 */
   private readonly metaCache = new Map<string, LocalMeta>()
   private readonly metaInflight = new Map<string, Promise<LocalMeta>>()
@@ -319,6 +321,7 @@ export class LocalBooks {
     )
     await this.discard(id)
     this.textCache.delete(bookKey)
+    this.textInflight.delete(bookKey) // 删后新读不许 join 删除前那一发
     this.metaCache.delete(bookKey)
     this.metaInflight.delete(bookKey) // 删后新读不许 join 删除前那一发
     this.metaEpoch += 1
@@ -353,8 +356,28 @@ export class LocalBooks {
     }
     let text = lruTouch(this.textCache, bookKey)
     if (text === undefined) {
-      text = decodeLocalText(await fs.readFile(this.fileOf(this.idOf(bookKey), 'txt')), iconv).text
-      lruInsert(this.textCache, bookKey, text, MAX_CACHED_BOOKS)
+      const inflight = this.textInflight.get(bookKey)
+      if (inflight !== undefined) {
+        text = await inflight
+      } else {
+        const epoch = this.metaEpoch
+        const p = (async (): Promise<string> => {
+          const decoded = decodeLocalText(
+            await fs.readFile(this.fileOf(this.idOf(bookKey), 'txt')),
+            iconv,
+            meta.encoding,
+          )
+          // 删书代际守卫：读盘期间书被删了就不再把它塞回缓存。
+          if (this.metaEpoch === epoch) lruInsert(this.textCache, bookKey, decoded.text, MAX_CACHED_BOOKS)
+          return decoded.text
+        })()
+        this.textInflight.set(bookKey, p)
+        const clear = (): void => {
+          if (this.textInflight.get(bookKey) === p) this.textInflight.delete(bookKey)
+        }
+        p.then(clear, clear)
+        text = await p
+      }
     }
     // 退化 span（相邻标题行 / 文末孤标题）可能 start > end——夹紧边界，保证只切出 '' 而非负长度
     const start = Math.max(0, Math.min(span.start, text.length))

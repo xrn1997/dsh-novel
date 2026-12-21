@@ -83,9 +83,12 @@ export class DramaExportError extends Error {
   }
 }
 
-/** 下载读口：字节 + MIME + 文件名（路由据此写 Content-Disposition）。 */
+/** 下载读口：内存字节或磁盘文件路径（恰一）+ MIME + 文件名（路由据此写 Content-Disposition）。 */
 export interface DramaAudioResource {
-  bytes: Buffer
+  /** 无数据根时的内存完成品（与 `file` 恰一）。 */
+  bytes?: Buffer
+  /** 磁盘完成品：路由层以流式读取回包，不把整份 WAV / MP3 读进堆内存。 */
+  file?: string
   mediaType: string
   fileName: string
 }

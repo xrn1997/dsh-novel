@@ -49,6 +49,7 @@ export class BookGraphStore {
   /** `null` = 直装缝没给数据根：只走内存，不碰真实磁盘（生产 `ReadingService.create` 恒给 dir）。 */
   private readonly dir: string | null
   private readonly cache = new Map<string, BookGraphRecord>()
+  private readonly identityIndex = new Map<string, { mtimeMs: number; size: number; identity: BookIdentity }>()
   /** 每个 storageKey 一条 read-modify-write 链：并发记录两章不互相覆盖。 */
   private readonly chains = new Map<string, Promise<void>>()
   /** 每个 storageKey 在飞的后台社团划分（`flushCommunityJobs` 等齐）。 */
@@ -121,18 +122,13 @@ export class BookGraphStore {
       return this.clone(emptyRecord(storageKey, identity))
     }
   }
-
-  /**
-   * 改名候选：同作者下归一化书名存在前缀 / 包含关系的其它图谱，只读提示，**不静默合并**。
-   *
-   * 弱身份（`key === null` / 占位作者）不参与：拿占位作者跨源匹配，会把互不相干的书提示成
-   * 同一本。扫描磁盘时单文件读失败只跳过该条（提示坏了不该让选角视图失败），不向上抛。
-   */
+  /** 改名候选：同作者下归一化书名存在前缀 / 包含关系的其它图谱，只读提示，**不静默合并**；弱身份不参与，单文件读失败跳过。 */
   async findTitleRewriteCandidates(identity: BookIdentity): Promise<TtsTitleRewriteSuggestion[]> {
     const current = normalizeBookIdentityParts(identity.title, identity.author)
     if (identity.key === null || current === null) return []
-    const records = new Map<string, BookGraphRecord>()
-    for (const [key, record] of this.cache) records.set(key, record)
+    const records = new Map<string, { storageKey: string; identity: BookIdentity }>()
+    for (const [key, record] of this.cache)
+      records.set(key, { storageKey: record.storageKey, identity: record.identity })
     if (this.dir !== null) {
       let files: string[]
       try {
@@ -145,9 +141,28 @@ export class BookGraphStore {
         if (!file.endsWith('.json') || file.includes('.corrupt.')) continue
         const key = file.slice(0, -'.json'.length)
         if (key === identity.key || records.has(key)) continue
-        const outcome = await this.readRecordOutcome(key)
-        if (outcome.kind === 'ok') records.set(key, outcome.record)
-        else if (outcome.kind === 'io') log.warn(`改名候选读取失败（跳过 ${key}）：`, outcome.error)
+        try {
+          const stat = await fs.stat(path.join(this.dir, file))
+          const cached = this.identityIndex.get(key)
+          if (cached !== undefined && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+            records.set(key, { storageKey: key, identity: cached.identity })
+            continue
+          }
+          const outcome = await this.readRecordOutcome(key)
+          if (outcome.kind === 'ok') {
+            records.set(key, { storageKey: outcome.record.storageKey, identity: outcome.record.identity })
+            if (this.identityIndex.size >= 512) this.identityIndex.clear()
+            this.identityIndex.set(key, {
+              mtimeMs: stat.mtimeMs,
+              size: stat.size,
+              identity: outcome.record.identity,
+            })
+          } else if (outcome.kind === 'io') {
+            log.warn(`改名候选读取失败（跳过 ${key}）：`, outcome.error)
+          }
+        } catch {
+          // 跳过单文件 stat / 读失败
+        }
       }
     }
     const out: TtsTitleRewriteSuggestion[] = []
@@ -161,11 +176,7 @@ export class BookGraphStore {
         !current.normalizedTitle.includes(parts.normalizedTitle)
       )
         continue
-      out.push({
-        storageKey: record.storageKey,
-        title: record.identity.title,
-        author: record.identity.author,
-      })
+      out.push({ storageKey: record.storageKey, title: record.identity.title, author: record.identity.author })
     }
     return out.sort((a, b) => a.title.localeCompare(b.title))
   }
@@ -187,47 +198,55 @@ export class BookGraphStore {
     resolvedEntities: readonly ResolvedEntity[],
     constraints: readonly EntityConstraint[] = [],
     chapterFragments: readonly CooccurrenceTurn[] = [],
-    chapter?: { index: number; textHash: string },
+    chapter?: { index: number; textHash: string; onRecorded?: (changed: boolean) => void },
   ): Promise<BookGraphRecord> {
     const done = await this.withKey(storageKey, async () => {
       const record = await this.ensureRecord(storageKey)
       const chapterKey = chapter === undefined ? null : String(chapter.index)
       const alreadyRecorded =
         chapter !== undefined && chapterKey !== null && record.recordedChapterHashes?.[chapterKey] === chapter.textHash
+      const hasConstraints = constraints.length > 0
+      if (alreadyRecorded && !hasConstraints) return { snapshot: this.clone(record), due: false, changed: false }
+      // 写前克隆：落盘失败时内存缓存仍持原记录，不留下幽灵提及数 / 共现边 / 已录哈希。
+      const next = this.clone(record)
+      let due = false
       if (!alreadyRecorded) {
         for (const entity of resolvedEntities) {
           if (entity.entityId === NARRATOR_ENTITY_ID || isForbiddenKey(entity.entityId)) continue
-          const previous = ownRecordValue(record.entities, entity.entityId)
-          record.entities[entity.entityId] = mergeEntity(previous, entity)
+          const previous = ownRecordValue(next.entities, entity.entityId)
+          next.entities[entity.entityId] = mergeEntity(previous, entity)
         }
-        if (chapterFragments.length > 0) {
-          const merged = updateCooccurrence(record.cooccurrence ?? [], chapterFragments)
-          if (merged.length > 0) record.cooccurrence = merged
+        // 章内临时角色（ch<N>:…）不进共现：PageRank / Louvain 只吃全局实体；旧边里的同类节点顺手清掉。
+        const turns = chapterFragments.filter((turn) => !isChapterScopedEntityId(turn.speakerEntityId))
+        const previousEdges = next.cooccurrence ?? []
+        const globalEdges = previousEdges.filter(
+          (edge) => !isChapterScopedEntityId(edge.a) && !isChapterScopedEntityId(edge.b),
+        )
+        if (turns.length > 0 || globalEdges.length !== previousEdges.length) {
+          const merged = updateCooccurrence(globalEdges, turns)
+          if (merged.length > 0) next.cooccurrence = merged
+          else if (globalEdges.length !== previousEdges.length) delete next.cooccurrence
         }
-        rankEntities(record.entities, record.cooccurrence ?? [])
+        rankEntities(next.entities, next.cooccurrence ?? [])
         if (chapter !== undefined && chapterKey !== null) {
-          record.recordedChapterHashes = {
-            ...(record.recordedChapterHashes ?? {}),
+          next.recordedChapterHashes = {
+            ...(next.recordedChapterHashes ?? {}),
             [chapterKey]: chapter.textHash,
           }
         }
-        record.pendingCommunityChapters = (record.pendingCommunityChapters ?? 0) + 1
+        next.pendingCommunityChapters = (next.pendingCommunityChapters ?? 0) + 1
+        due = next.pendingCommunityChapters >= COMMUNITY_UPDATE_CHAPTERS
       }
-      const hasConstraints = constraints.length > 0
       if (hasConstraints) {
-        const byId = new Map(record.constraints.map((c) => [c.id, c]))
+        const byId = new Map(next.constraints.map((c) => [c.id, c]))
         for (const constraint of constraints) byId.set(constraint.id, normalizeConstraint(constraint))
-        record.constraints = compressConstraints([...byId.values()])
+        next.constraints = compressConstraints([...byId.values()])
       }
-      if (!alreadyRecorded || hasConstraints) {
-        record.updatedAt = Date.now()
-        await this.persist(record)
-      }
-      return {
-        snapshot: this.clone(record),
-        due: !alreadyRecorded && (record.pendingCommunityChapters ?? 0) >= COMMUNITY_UPDATE_CHAPTERS,
-      }
+      next.updatedAt = Date.now()
+      await this.persist(next)
+      return { snapshot: this.clone(next), due, changed: !alreadyRecorded }
     })
+    chapter?.onRecorded?.(done.changed)
     // 排程放在 withKey 之外：调用方拿到返回时后台任务一定还没跑，热路径延迟不包含聚类。
     if (done.due) this.scheduleCommunities(storageKey)
     return done.snapshot
@@ -291,13 +310,15 @@ export class BookGraphStore {
   async updateCastingPrefs(storageKey: string, patch: CastingPrefsPatch): Promise<BookGraphRecord> {
     return this.withKey(storageKey, async () => {
       const record = await this.ensureRecord(storageKey)
+      // 写前克隆：落盘失败时缓存不留半更新状态。
+      const next = this.clone(record)
       let changed = false
       if (patch.narratorVoiceId !== undefined) {
         const voice = patch.narratorVoiceId.trim()
         if (patch.voiceScope !== undefined) {
           const scope = patch.voiceScope
           if (!isForbiddenKey(scope)) {
-            const map = { ...record.narratorVoicesByEngine }
+            const map = { ...next.narratorVoicesByEngine }
             if (voice === '' && Object.hasOwn(map, scope)) {
               Reflect.deleteProperty(map, scope)
               changed = true
@@ -306,29 +327,28 @@ export class BookGraphStore {
               map[scope] = voice
               changed = true
             }
-            if (Object.keys(map).length) record.narratorVoicesByEngine = map
-            else delete record.narratorVoicesByEngine
+            if (Object.keys(map).length) next.narratorVoicesByEngine = map
+            else delete next.narratorVoicesByEngine
           }
         } else if (voice === '') {
-          if (record.narratorVoiceId !== undefined) {
-            delete record.narratorVoiceId
+          if (next.narratorVoiceId !== undefined) {
+            delete next.narratorVoiceId
             changed = true
           }
-        } else if (record.narratorVoiceId !== voice) {
-          record.narratorVoiceId = voice
+        } else if (next.narratorVoiceId !== voice) {
+          next.narratorVoiceId = voice
           changed = true
         }
       }
-      if (patch.preferredMode !== undefined && record.preferredMode !== patch.preferredMode) {
-        record.preferredMode = patch.preferredMode
+      if (patch.preferredMode !== undefined && next.preferredMode !== patch.preferredMode) {
+        next.preferredMode = patch.preferredMode
         changed = true
       }
-      if (changed) {
-        record.graphRevision += 1
-        record.updatedAt = Date.now()
-        await this.persist(record)
-      }
-      return this.clone(record)
+      if (!changed) return this.clone(record)
+      next.graphRevision += 1
+      next.updatedAt = Date.now()
+      await this.persist(next)
+      return this.clone(next)
     })
   }
 
@@ -336,13 +356,14 @@ export class BookGraphStore {
   async appendConstraint(storageKey: string, constraint: EntityConstraint): Promise<BookGraphRecord> {
     return this.withKey(storageKey, async () => {
       const record = await this.ensureRecord(storageKey)
-      const byId = new Map(record.constraints.map((c) => [c.id, c]))
+      const next = this.clone(record)
+      const byId = new Map(next.constraints.map((c) => [c.id, c]))
       byId.set(constraint.id, normalizeConstraint(constraint))
-      record.constraints = compressConstraints([...byId.values()])
-      record.graphRevision += 1
-      record.updatedAt = Date.now()
-      await this.persist(record)
-      return this.clone(record)
+      next.constraints = compressConstraints([...byId.values()])
+      next.graphRevision += 1
+      next.updatedAt = Date.now()
+      await this.persist(next)
+      return this.clone(next)
     })
   }
 
@@ -411,28 +432,34 @@ export class BookGraphStore {
   async removeConstraint(storageKey: string, constraintId: string): Promise<BookGraphRecord> {
     return this.withKey(storageKey, async () => {
       const record = await this.ensureRecord(storageKey)
-      const next = record.constraints.filter((c) => c.id !== constraintId)
-      if (next.length !== record.constraints.length) {
-        record.constraints = next
-        record.graphRevision += 1
-        record.updatedAt = Date.now()
-        await this.persist(record)
-      }
-      return this.clone(record)
+      const constraints = record.constraints.filter((c) => c.id !== constraintId)
+      if (constraints.length === record.constraints.length) return this.clone(record)
+      const next = this.clone(record)
+      next.constraints = constraints
+      next.graphRevision += 1
+      next.updatedAt = Date.now()
+      await this.persist(next)
+      return this.clone(next)
     })
   }
 
-  /** 回滚一条导演约束（只删 `source: 'director'` 的同 id 条目）：用户约束绝不能被顾问层回滚误删。 */
-  async removeDirectorConstraint(storageKey: string, constraintId: string): Promise<BookGraphRecord> {
+  /** 回滚导演约束（只删 `source: 'director'` 的同 id 条目）：用户约束绝不能被顾问层回滚误删。
+   *  同一次写盘、`graphRevision` 只加一次（20 条回滚不再写 20 次盘、涨 20 次版本）。 */
+  async removeDirectorConstraints(storageKey: string, ids: readonly string[]): Promise<BookGraphRecord> {
+    const wanted = new Set(ids)
     return this.withKey(storageKey, async () => {
       const record = await this.ensureRecord(storageKey)
-      const target = record.constraints.find((constraint) => constraint.id === constraintId)
-      if (target === undefined || target.source !== 'director') return this.clone(record)
-      record.constraints = record.constraints.filter((constraint) => constraint.id !== constraintId)
-      record.graphRevision += 1
-      record.updatedAt = Date.now()
-      await this.persist(record)
-      return this.clone(record)
+      const remaining =
+        wanted.size === 0
+          ? record.constraints
+          : record.constraints.filter((constraint) => !(constraint.source === 'director' && wanted.has(constraint.id)))
+      if (remaining.length === record.constraints.length) return this.clone(record)
+      const next = this.clone(record)
+      next.constraints = remaining
+      next.graphRevision += 1
+      next.updatedAt = Date.now()
+      await this.persist(next)
+      return this.clone(next)
     })
   }
 
@@ -446,34 +473,35 @@ export class BookGraphStore {
     return this.withKey(storageKey, async () => {
       const record = await this.ensureRecord(storageKey)
       if (isForbiddenKey(entityId) || isForbiddenKey(engineId)) return this.clone(record)
-      const entity = ownRecordValue(record.entities, entityId)
-      if (entity !== undefined) {
-        const locks: Record<string, string> = {}
-        if (entity.lockedVoicesByEngine !== undefined) {
-          for (const [k, v] of Object.entries(entity.lockedVoicesByEngine)) {
-            if (!isForbiddenKey(k)) locks[k] = v
-          }
-        }
-        const had = Object.hasOwn(locks, engineId)
-        let changed = false
-        if (voiceId === null) {
-          if (had) {
-            Reflect.deleteProperty(locks, engineId)
-            changed = true
-          }
-        } else if (locks[engineId] !== voiceId) {
-          locks[engineId] = voiceId
-          changed = true
-        }
-        if (changed) {
-          if (Object.keys(locks).length === 0) delete entity.lockedVoicesByEngine
-          else entity.lockedVoicesByEngine = locks
-          record.graphRevision += 1
-          record.updatedAt = Date.now()
-          await this.persist(record)
+      const currentEntity = ownRecordValue(record.entities, entityId)
+      if (currentEntity === undefined) return this.clone(record)
+      const next = this.clone(record)
+      const entity = ownRecordValue(next.entities, entityId)
+      if (entity === undefined) return this.clone(record)
+      const locks: Record<string, string> = {}
+      if (entity.lockedVoicesByEngine !== undefined) {
+        for (const [k, v] of Object.entries(entity.lockedVoicesByEngine)) {
+          if (!isForbiddenKey(k)) locks[k] = v
         }
       }
-      return this.clone(record)
+      const had = Object.hasOwn(locks, engineId)
+      let changed = false
+      if (voiceId === null) {
+        if (had) {
+          Reflect.deleteProperty(locks, engineId)
+          changed = true
+        }
+      } else if (locks[engineId] !== voiceId) {
+        locks[engineId] = voiceId
+        changed = true
+      }
+      if (!changed) return this.clone(record)
+      if (Object.keys(locks).length === 0) delete entity.lockedVoicesByEngine
+      else entity.lockedVoicesByEngine = locks
+      next.graphRevision += 1
+      next.updatedAt = Date.now()
+      await this.persist(next)
+      return this.clone(next)
     })
   }
 
@@ -574,6 +602,15 @@ export class BookGraphStore {
       const pending = [...this.communityJobs.values()]
       if (pending.length === 0) return
       await Promise.all(pending)
+    }
+  }
+
+  /** 等齐全部书图写链（`ReadingService.flush` 与卸载交接用；与 `flushCommunityJobs` 分开：那是后台社团划分）。 */
+  async flushChains(): Promise<void> {
+    for (;;) {
+      const pending = [...this.chains.values()]
+      if (pending.length === 0) return
+      await Promise.allSettled(pending)
     }
   }
 
@@ -742,7 +779,7 @@ export class BookGraphStore {
     const snapshot = this.clone(record)
     if (this.dir !== null) {
       await fs.mkdir(this.dir, { recursive: true })
-      await writeFileAtomic(this.fileOf(snapshot.storageKey), JSON.stringify(snapshot, null, 2))
+      await writeFileAtomic(this.fileOf(snapshot.storageKey), JSON.stringify(snapshot))
     }
     this.cache.set(snapshot.storageKey, snapshot)
   }

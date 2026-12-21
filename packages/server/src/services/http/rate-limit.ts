@@ -51,13 +51,14 @@ export class RateLimiter {
     this.clock = clock
   }
 
-  acquire(): Promise<void> {
-    const run = this.tail.then(() => this.tick())
+  acquire(signal?: AbortSignal): Promise<void> {
+    const run = this.tail.then(() => this.tick(signal))
     this.tail = run.catch(() => undefined)
     return run
   }
 
-  private async tick(): Promise<void> {
+  private async tick(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted()
     const rule = this.rule
     if (rule === null) return
     const now = (): number => this.clock.now?.() ?? Date.now()
@@ -79,7 +80,35 @@ export class RateLimiter {
       // 清窗之后窗口里至少留着 rule.limit 次（解析期已拒非正数，limit ≥ 1）：头取不到即内部状态坏了，
       // 不拿「不等待」冒充一次正常放行。
       if (head === undefined) throw new Error('限速器状态不一致：窗口内记了 limit 次却取不到最早一次')
-      await sleep(rule.intervalMs - (at - head))
+      const waitMs = rule.intervalMs - (at - head)
+      if (signal === undefined) await sleep(waitMs)
+      else await waitAbortable(sleep(waitMs), signal)
+      signal?.throwIfAborted()
     }
   }
+}
+
+/** 限速排队期间的取消：已取消的请求立刻退队，不再占着槽位等到窗口滑出。 */
+function waitAbortable(wait: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(abortReasonOf(signal))
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(abortReasonOf(signal))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    wait.then(
+      () => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      },
+      (e: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(e instanceof Error ? e : new Error(String(e)))
+      },
+    )
+  })
+}
+
+function abortReasonOf(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new Error('请求已取消')
 }

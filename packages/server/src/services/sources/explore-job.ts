@@ -26,6 +26,8 @@ export type ExploreJobRun = (
   emit: (group: SearchGroup) => void,
   /** 这一批要打的那一页（`Held.attempted`） */
   page: number,
+  /** 取消 / 被下一批替换即中止：在途抓取随之取消（取消是例外路径，运行器可把它原样抛出） */
+  signal: AbortSignal,
 ) => Promise<unknown>
 
 /** 整轮结果保留期：**本持有者自己的档**，不与搜索任务同值。超时后读面返回 null——「结果已过期」绝不伪装成
@@ -97,6 +99,8 @@ function booksOf(hits: readonly SearchHit[]): ExploreBook[] {
 }
 
 export class ExploreJobs extends RecentJob<Held> {
+  /** 当前批次的取消位：取消 / 换批时中止在途抓取。 */
+  private batchAbort: AbortController | null = null
   /** 提交一轮分类浏览：**一个源、一个类、从第 1 页起**。**只留最近一轮**：新提交即替换上一轮（在跑那轮
    *  立即结算、旧批代际点穴），读面立刻指向新一轮。换源与换类都走这一条：新一轮是**另一个对象**，旧批写的东西读面再也看不到。 */
   start(sourceId: string, kind: string, run: ExploreJobRun): JobStarted {
@@ -159,6 +163,10 @@ export class ExploreJobs extends RecentJob<Held> {
    *  观察者收到的是首帧（在跑）与终态帧（含本页书单与页号），不再收到一份重复书单。 */
   private launch(h: Held, run: ExploreJobRun): JobStarted {
     const gen = ++h.generation
+    // 换批即中止上一批仍在途的抓取；取消走 `settleEnd` 的同一把闸。
+    this.batchAbort?.abort(new Error('分类浏览批次已被替换'))
+    const ctrl = new AbortController()
+    this.batchAbort = ctrl
     this.signal.notify() // 首帧（开场 / 续页起跑）：观察者据此把读面当成在跑
     const emit = (group: SearchGroup): void => {
       if (h.generation !== gen) return // 陈旧批次迟到的组：这一轮已不归它
@@ -167,7 +175,7 @@ export class ExploreJobs extends RecentJob<Held> {
     // 同步起跑（照 search-job 的口径）：`run` 必须在返回前接住这一批；这是调用方的契约。
     let running: Promise<unknown>
     try {
-      running = Promise.resolve(run(emit, h.attempted))
+      running = Promise.resolve(run(emit, h.attempted, ctrl.signal))
     } catch (e) {
       this.finish(h, gen, 'failed', e instanceof Error ? e.message : String(e))
       return { jobId: h.id }
@@ -235,7 +243,10 @@ export class ExploreJobs extends RecentJob<Held> {
   snapshot(): ExploreSnapshot | null {
     const h = this.current
     if (h === null) return null
-    if (expiredAfter(h, RETAIN_MS, this.now())) return null
+    if (expiredAfter(h, RETAIN_MS, this.now())) {
+      this.current = null
+      return null
+    }
     return {
       id: h.id,
       batch: h.generation,
@@ -255,6 +266,9 @@ export class ExploreJobs extends RecentJob<Held> {
 
   /** explore 的终态额外给批次收一代：旧批的迟到 `emit` / 收尾在代际上对不上，改不动这一轮。 */
   protected override settleEnd(h: Held, status: JobOutcomeStatus, error?: string): void {
+    // 终态 / 取消：在途那一批的抓取随之中止。
+    this.batchAbort?.abort(new Error('分类浏览已停止'))
+    this.batchAbort = null
     super.settleEnd(h, status, error, (held) => {
       held.generation += 1
     })

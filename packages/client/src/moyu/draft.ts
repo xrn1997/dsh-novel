@@ -1,9 +1,9 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { AgentContext, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ComposerAttachment, DraftAttachmentId } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { zhTranslate } from '../copy/index.js'
 import type { Translate } from '../copy/index.js'
-import { moyuHostStore, moyuLeaseFacesReady, moyuWorkspaceStore } from './host.js'
+import { bailMoyuInputEvent, moyuHostStore, moyuLeaseFacesReady, moyuWorkspaceStore, sessionCommandOf } from './host.js'
 import type { MoyuHostPort, MoyuLaunchChoices, MoyuSessionId, MoyuSessionInput } from './host.js'
 import { clipboardEditBetween, clipboardSpanToDetect } from './input.js'
 import { createStore } from '../app/store.js'
@@ -343,14 +343,10 @@ export function setMoyuDraftText(text: string): boolean {
   const edit = clipboardEditBetween(snapshot.draft, text)
   if (edit.start === edit.end && edit.text === '') return true
   const insertText = (payload: { text: string; span: { start: number; end: number; draftRev: number } }): boolean =>
-    (current.actx as unknown as { bail(subject: AgentContext, event: string, payload: unknown): unknown }).bail(
-      current.actx,
-      'slash/input-insert-text',
-      {
-        ...payload,
-        continue: true,
-      },
-    ) === true
+    bailMoyuInputEvent(current.actx, 'slash/input-insert-text', {
+      ...payload,
+      continue: true,
+    })
 
   // 激活命令是宿主编辑器里的一枚原子 chip：宿主那边退格删到它就是整枚删掉、claim 随之释放，
   // 而不是「这格编辑非法」。textarea 里它是一串死字，所以把「碰到 token 的编辑」翻译成
@@ -470,16 +466,10 @@ async function applyChoices(
     }
   }
   if (choices.permission !== undefined) {
-    const session = current.port.sessions?.binding(current.sessionId)?.session as unknown as
-      | {
-          command(
-            line: string,
-          ): Promise<{ ok: true; value: { matched: boolean } } | { ok: false; error: { message: string } }>
-        }
-      | undefined
-    if (session === undefined) return t('reader.moyu.err.sessionUnavailable')
+    const runCommand = sessionCommandOf(current.port.sessions?.binding(current.sessionId)?.session)
+    if (runCommand === undefined) return t('reader.moyu.err.sessionUnavailable')
     try {
-      const result = await session.command(`/permission ${choices.permission}`)
+      const result = await runCommand(`/permission ${choices.permission}`)
       if (!result.ok) return result.error.message
       if (!result.value.matched) return t('reader.moyu.launch.err.permission')
     } catch (cause) {
@@ -633,16 +623,10 @@ export function openMoyuDraftSession(t: Translate = zhTranslate): boolean {
 export async function exitMoyuPlanMode(t: Translate): Promise<string | null> {
   const current = lease
   if (current === null) return t('reader.moyu.err.sessionUnavailable')
-  const session = current.port.sessions?.binding(current.sessionId)?.session as unknown as
-    | {
-        command(
-          line: string,
-        ): Promise<{ ok: true; value: { matched: boolean } } | { ok: false; error: { message: string } }>
-      }
-    | undefined
-  if (session === undefined) return t('reader.moyu.err.sessionUnavailable')
+  const runCommand = sessionCommandOf(current.port.sessions?.binding(current.sessionId)?.session)
+  if (runCommand === undefined) return t('reader.moyu.err.sessionUnavailable')
   try {
-    const result = await session.command('/plan off')
+    const result = await runCommand('/plan off')
     if (!result.ok) return result.error.message
     // 宿主返回 null 是「成功但没命中任何指令」：芯片不能照旧亮着且无提示（权限分支同一纪律）。
     if (!result.value.matched) return t('reader.moyu.err.unknownCommand')

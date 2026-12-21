@@ -93,6 +93,7 @@ export class PlanStore {
     const options = typeof capacityOrOpts === 'number' ? opts : capacityOrOpts
     this.capacity = Math.max(1, Math.trunc(capacity))
     this.dir = options.dir === undefined ? null : path.join(options.dir, TTS_PLANS_DIR)
+    this.sweepStalePlans()
   }
 
   get size(): number {
@@ -229,6 +230,34 @@ export class PlanStore {
   }
 
   // ── 磁盘（尽力而为的派生缓存）────────────────────────────────────────────
+
+  /** 启动后台清扫（排进磁盘链）：每本书目录只保留最新 `capacity` 份计划文件，上进程遗留的旧计划不再无限堆积。 */
+  private sweepStalePlans(): void {
+    if (this.dir === null) return
+    void this.enqueue(async () => {
+      const root = mustDir(this.dir)
+      const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => null)
+      if (entries === null) return
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue
+        const dir = path.join(root, entry.name)
+        const names = await fs.readdir(dir).catch(() => null)
+        if (names === null) continue
+        const files: Array<{ file: string; mtimeMs: number }> = []
+        for (const name of names) {
+          if (!name.endsWith('.json')) continue
+          const abs = path.join(dir, name)
+          const stat = await fs.stat(abs).catch(() => null)
+          if (stat !== null && stat.isFile()) files.push({ file: abs, mtimeMs: stat.mtimeMs })
+        }
+        files.sort((a, b) => b.mtimeMs - a.mtimeMs)
+        for (const stale of files.slice(this.capacity)) {
+          if (this.disposed) return
+          await fs.rm(stale.file, { force: true }).catch(() => undefined)
+        }
+      }
+    })
+  }
 
   private persist(plan: TtsChapterPlan): void {
     if (this.dir === null) return

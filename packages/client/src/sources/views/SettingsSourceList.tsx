@@ -1,7 +1,7 @@
 import { Icon } from '../../ui/icons.js'
 import { WindowedRows } from '../../app/WindowedRows.js'
 import type { ReactNode } from 'react'
-import { Fragment, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import {
   bodies,
   paramOps,
@@ -27,6 +27,7 @@ import {
 } from '../source-list.js'
 import type { StatusFilter } from '../source-list.js'
 import { deriveSourceListView, filterWrites } from '../source-list-view.js'
+import type { SourceInbox } from '../source-inbox.js'
 import { SourceRowMenu } from './SourceRowMenu.js'
 import { useStore } from '../../app/store.js'
 import { useTransientFlag } from '../../app/transient.js'
@@ -128,6 +129,9 @@ const STATUS_OPTIONS: Record<StatusFilter, CopyKey> = {
   ai: 'sources.filter.ai',
 }
 
+/** 分组选项排序的中文校对器（复用一个 collator，不为每次比较重建）。 */
+const ZH_COLLATOR = new Intl.Collator('zh')
+
 export function SourceList({
   sources,
   job,
@@ -135,6 +139,8 @@ export function SourceList({
   onProbe,
   onImport,
   inboxAction,
+  inbox,
+  reloadSeq,
   loadError = null,
   deps = prodDeps,
 }: {
@@ -144,7 +150,11 @@ export function SourceList({
   onProbe: (id: string) => void
   /** 打开导入弹层（壳层持有弹层现场） */
   onImport: () => void
+  /** 上层清单重拉的发起序号（只读）：叠加层据此只认「回执之后发起」的刷新，先起飞的在途读不盖回执。 */
+  reloadSeq?: { readonly current: number } | undefined
   inboxAction?: ReactNode
+  /** 上层已算好的待办派生：传入则 `deriveSourceListView` 不再重复扫全库。 */
+  inbox?: SourceInbox | undefined
   /** 上层取数失败信息：有错时既不渲染空态也不渲染表格——失败由壳层红字统一说一遍（三态见下方表体注释） */
   loadError?: string | null
   /** 依赖束：缺省生产实现；测试注入假 adapter 驱动接线层 */
@@ -154,7 +164,25 @@ export function SourceList({
   const ui = useStore(sourceListUi)
   const [limit, setLimit] = useState(PAGE_SIZE)
   // 授权写口回执是改完的整表：本地叠加一层投影，面板重开立刻看到新授予（失败仍走 onChanged 取服务端真相）。
-  const [capabilityOverrides, setCapabilityOverrides] = useState<Record<string, SourceCapabilities>>({})
+  const [capabilityOverrides, setCapabilityOverrides] = useState<
+    Record<string, { capabilities: SourceCapabilities; savedAtSeq: number }>
+  >({})
+  // 服务端清单刷新后本地投影即失效：叠加层只是等回执期间的面子，不能让旧回执盖住更新的服务端真相。
+  // 只认「回执之后才发起的重拉」（序号变大）：先于回执起飞的在途读可能拿的是旧快照，不能借此把回执盖掉。
+  useEffect(() => {
+    const seqNow = reloadSeq?.current ?? 0
+    setCapabilityOverrides((prev) => {
+      const keys = Object.keys(prev)
+      let next: typeof prev | null = null
+      for (const key of keys) {
+        const entry = prev[key]
+        if (entry !== undefined && entry.savedAtSeq >= seqNow) continue
+        next ??= { ...prev }
+        Reflect.deleteProperty(next, key)
+      }
+      return next ?? prev
+    })
+  }, [sources, reloadSeq])
   // 筛选的唯一写口：换筛选就是换一批结果，页码跟着回第一页（规则归 source-list-view.ts）。
   const filters = filterWrites(() => setLimit(PAGE_SIZE))
   // opener = 触发件：模态关闭后焦点还给它。不能靠 document.activeElement——菜单项在模态挂载前已随菜单卸载。
@@ -168,7 +196,7 @@ export function SourceList({
    *  「还没有书源」这条确定结论（宁炸不猜）。 */
   const showEmpty = loaded && all.length === 0 && loadError === null
   // 派生计算归纯函数 module（过滤管线/分组选项集/选中态/登录态计数）——语义在那边单测钉死
-  const vm = deriveSourceListView(all, ui, limit)
+  const vm = deriveSourceListView(all, ui, limit, inbox)
   const { filtered, shown, selected: selection } = vm
   const { groupCounts, groupLegend, authCountOf, allFilteredSelected, ungroupedCount, stats } = vm
   // 任务在途 → 三个批量写口禁用：服务端是**单任务槽**。删除所选不禁：删除不是任务，
@@ -308,7 +336,7 @@ export function SourceList({
             )}
             {/* 分组名是用户数据（中文）；排序按中文 collation，界面语言切换不改变选项顺序 */}
             {[...groupCounts.entries()]
-              .sort(([a], [b]) => a.localeCompare(b, 'zh'))
+              .sort(([a], [b]) => ZH_COLLATOR.compare(a, b))
               .map(([g, n]) => (
                 <option key={g} value={g}>
                   {t('sources.group.option', { name: g, n })}
@@ -482,7 +510,7 @@ export function SourceList({
               </div>
               <WindowedRows rows={shown} rowHeight={48}>
                 {(s) => {
-                  const granted = capabilityOverrides[s.id]
+                  const granted = capabilityOverrides[s.id]?.capabilities
                   const rowSource = granted === undefined ? s : { ...s, capabilities: granted }
                   return (
                     <SourceRow
@@ -496,7 +524,10 @@ export function SourceList({
                       onToggleEnabled={toggleEnabled}
                       onToggleAiSearch={toggleAiSearch}
                       onCapabilitiesSaved={(capabilities) =>
-                        setCapabilityOverrides((prev) => ({ ...prev, [s.id]: capabilities }))
+                        setCapabilityOverrides((prev) => ({
+                          ...prev,
+                          [s.id]: { capabilities, savedAtSeq: reloadSeq?.current ?? 0 },
+                        }))
                       }
                       onDelete={(src, opener) =>
                         setPending({

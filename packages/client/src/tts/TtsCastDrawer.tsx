@@ -109,7 +109,15 @@ export function TtsCastDrawer({
     () => () => {
       auditionAbort.current?.abort()
       organizeAbort.current?.abort()
-      audioRef.current?.pause()
+      const audio = audioRef.current
+      audioRef.current = null
+      if (audio !== null) {
+        audio.onended = null
+        audio.onerror = null
+        audio.pause()
+        audio.removeAttribute('src')
+        audio.load()
+      }
     },
     [],
   )
@@ -121,6 +129,8 @@ export function TtsCastDrawer({
       audioRef.current.onended = null
       audioRef.current.onerror = null
       audioRef.current.pause()
+      audioRef.current.removeAttribute('src')
+      audioRef.current.load()
       audioRef.current = null
     }
     setAuditioningId(null)
@@ -205,7 +215,13 @@ export function TtsCastDrawer({
       const audio = new Audio(ttsAudioUrl(receipt.key))
       audioRef.current = audio
       const clear = (): void => {
-        if (audioRef.current === audio) audioRef.current = null
+        if (audioRef.current === audio) {
+          audio.onended = null
+          audio.onerror = null
+          audio.removeAttribute('src')
+          audio.load()
+          audioRef.current = null
+        }
         setAuditioningId((current) => (current === entity.entityId ? null : current))
       }
       audio.onended = clear

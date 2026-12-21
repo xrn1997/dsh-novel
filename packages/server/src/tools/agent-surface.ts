@@ -210,6 +210,7 @@ export async function installAgentToolSurface(
   // 先订新 agent、再补既有目录：两段之间建立的 agent 会被目录看到（可能重算两次，无副作用）。
   // 新 agent 的会话日志先恢复为可见性缓存，再定值（宿主 serial 会等待异步监听完成）。
   let offCreated: (() => unknown) | null = null
+  let disposed = false
   try {
     const hydrate = exposure.hydrate
     const hydrateSafely = async (agent: object): Promise<void> => {
@@ -228,7 +229,7 @@ export async function installAgentToolSurface(
         return
       }
       return hydrateSafely(agent).then(() => {
-        apply(agent)
+        if (!disposed) apply(agent)
       })
     })
     if (hydrate !== undefined) {
@@ -251,6 +252,7 @@ export async function installAgentToolSurface(
   return {
     reapply,
     dispose: () => {
+      disposed = true
       offCreated()
       clear()
       uninclude()

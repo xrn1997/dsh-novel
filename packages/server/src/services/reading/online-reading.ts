@@ -99,12 +99,33 @@ function redactUrlsIn(text: string): string {
 export class OnlineReading {
   private readonly tocInflight = new Map<string, TocFlight>()
   private readonly tocMemo = new Map<string, TocMemo>()
-  /** refresh 写回即 +1：普通读只在自己起飞后没有 refresh 写回时才允许覆盖内存目录——晚到的旧结果不能把刚刷新的那一份盖回去。 */
-  private memoWriteSeq = 0
+  /** 按目录槽（memoKey）计序：refresh 写回即 +1。普通读只在自己起飞后该槽没发生 refresh 写回时才允许覆盖内存目录——
+   *  晚到的旧结果不能把刚刷新的那一份盖回去；按槽隔离，不让 B 书的刷新误杀无关 A 书的回写。 */
+  private readonly memoWriteSeq = new Map<string, number>()
+  /** 无记录槽的代数底线：只增不减（口径同全局单调计数）。清理被淘汰槽的记录时抬高它，被清理的槽不会回到 0
+   *  与清理前起飞的普通读判等——那条旧读的回包仍必须被拦下。 */
+  private memoSeqBase = 0
   private readonly parts: OnlineReadingParts
 
   constructor(parts: OnlineReadingParts) {
     this.parts = parts
+  }
+
+  private memoSeqOf(key: string): number {
+    return this.memoWriteSeq.get(key) ?? this.memoSeqBase
+  }
+
+  private bumpMemoSeq(key: string): void {
+    this.memoWriteSeq.set(key, this.memoSeqOf(key) + 1)
+    // 槽被 LRU 淘汰后其代数不再参与判断：顺手清掉，避免长会话按书目无限增长。
+    // 底线抬到被删代数的下一个值：清理前起飞的普通读仍判「代数已变」被拦下，不会回到 0 误判写回。
+    if (this.memoWriteSeq.size > TOC_MEMO_LIMIT * 4) {
+      for (const [tracked, seq] of this.memoWriteSeq) {
+        if (this.tocMemo.has(tracked)) continue
+        this.memoSeqBase = Math.max(this.memoSeqBase, seq + 1)
+        this.memoWriteSeq.delete(tracked)
+      }
+    }
   }
 
   /** 目录：进程内缓存优先（refresh 绕过）+ 磁盘缓存/in-flight 去重（身份见 `tocReadKey`）+ 翻页闸跟进。`async` 只为把源查找的
@@ -131,19 +152,20 @@ export class OnlineReading {
     const forget = (): void => {
       if (this.tocInflight.get(key) === flight) this.tocInflight.delete(key)
     }
-    const writeSeq = this.memoWriteSeq
+    const writeSeq = this.memoSeqOf(memoKey)
     // 可取消的发起方可能先退场。目录脚本的运行时跟随共享任务，不能随首个请求销毁。
-    const promise = withSourceRuntime(() => this.getTocInner(s, bookUrl, epoch, writeSeq, refresh, ctrl.signal), {
-      independent: signal !== undefined,
-    })
+    const promise = withSourceRuntime(
+      () => this.getTocInner(s, bookUrl, epoch, () => this.memoSeqOf(memoKey) === writeSeq, refresh, ctrl.signal),
+      { independent: signal !== undefined },
+    )
       .then((chapters) => {
         ctrl.signal.throwIfAborted()
         const memo = makeTocMemo(memoKey, chapters)
-        // refresh 的结果也写回非 refresh 槽：普通读只有起飞后没发生过 refresh 写回才写——并发时宁少存一次，也不让旧目录盖回新目录。
+        // refresh 的结果也写回非 refresh 槽：普通读只有起飞后该槽没发生过 refresh 写回才写——并发时宁少存一次，也不让旧目录盖回新目录。
         if (refresh) {
           lruInsert(this.tocMemo, memoKey, memo, TOC_MEMO_LIMIT)
-          this.memoWriteSeq += 1
-        } else if (this.memoWriteSeq === writeSeq) {
+          this.bumpMemoSeq(memoKey)
+        } else if (this.memoSeqOf(memoKey) === writeSeq) {
           lruInsert(this.tocMemo, memoKey, memo, TOC_MEMO_LIMIT)
         }
         return memo
@@ -210,10 +232,10 @@ export class OnlineReading {
     // 导出可能活得比内存目录久。淘汰后只从盘上重建一次，绝不为核对缓存再发目录请求。
     const key = tocMemo.memoKey
     if (!this.tocMemo.has(key)) {
-      const seq = this.memoWriteSeq
+      const seq = this.memoSeqOf(key)
       const disk = await this.parts.cache.getToc(sourceId, bookKey, rulesEpoch(s.rules, s.baseUrl, 'toc'))
       opts?.signal?.throwIfAborted()
-      if (disk !== null && seq === this.memoWriteSeq && !this.tocMemo.has(key)) {
+      if (disk !== null && seq === this.memoSeqOf(key) && !this.tocMemo.has(key)) {
         lruInsert(this.tocMemo, key, makeTocMemo(key, disk), TOC_MEMO_LIMIT)
       }
     }
@@ -360,7 +382,7 @@ export class OnlineReading {
     s: NovelSource,
     bookUrl: string,
     epoch: string,
-    writeSeq: number,
+    stillCurrent: () => boolean,
     refresh: boolean,
     signal: AbortSignal,
   ): Promise<ChapterEntry[]> {
@@ -469,7 +491,7 @@ export class OnlineReading {
     )
     const chapters = result.items
     signal.throwIfAborted()
-    if (refresh || this.memoWriteSeq === writeSeq) {
+    if (refresh || stillCurrent()) {
       await this.parts.cache.setToc(s.id, bookUrl, epoch, chapters)
     }
     return chapters

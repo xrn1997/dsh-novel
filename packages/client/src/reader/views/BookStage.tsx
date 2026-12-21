@@ -115,7 +115,13 @@ function findLiveParagraphElement(track: HTMLElement, listenParagraph: number): 
   return track.querySelector('.novel-tts-live') ?? listenParagraphElement(track, listenParagraph)
 }
 
-function paragraphSpansInTrack(track: HTMLElement): ParagraphHorizontalSpan[] {
+const spansCache = new WeakMap<HTMLElement, { epoch: number; spans: ParagraphHorizontalSpan[] }>()
+
+function paragraphSpansInTrack(track: HTMLElement, epoch?: number): ParagraphHorizontalSpan[] {
+  if (epoch !== undefined) {
+    const cached = spansCache.get(track)
+    if (cached !== undefined && cached.epoch === epoch) return cached.spans
+  }
   const trackLeft = track.getBoundingClientRect().left
   const spans: ParagraphHorizontalSpan[] = []
   for (const el of track.querySelectorAll('[data-pidx]')) {
@@ -139,11 +145,18 @@ function paragraphSpansInTrack(track: HTMLElement): ParagraphHorizontalSpan[] {
     const box = el.getBoundingClientRect()
     spans.push({ paragraphIndex: pid, left: box.left - trackLeft, right: box.right - trackLeft })
   }
+  if (epoch !== undefined) spansCache.set(track, { epoch, spans })
   return spans
 }
 
-function captureSpreadAnchor(track: HTMLElement, spread: number, stride: number, contentWidth: number): number | null {
-  const spans = paragraphSpansInTrack(track)
+function captureSpreadAnchor(
+  track: HTMLElement,
+  spread: number,
+  stride: number,
+  contentWidth: number,
+  epoch?: number,
+): number | null {
+  const spans = paragraphSpansInTrack(track, epoch)
   if (spans.length === 0) return null
   return firstParagraphInSpread(spans, spread, stride, contentWidth)
 }
@@ -213,6 +226,8 @@ export function BookStage(props: BookStageProps): ReactNode {
   const lastWheelRef = useRef<number>(0)
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
   const ratioRef = useRef<number>(initialRatio)
+  /** 段落跨度缓存代际：每次测量 effect 重跑（内容 / 排版 / 尺寸变化）即作废旧缓存。 */
+  const spansEpochRef = useRef(0)
   const initialParagraphRef = useRef<number | null>(null)
   const takeModeAnchorRef = useRef(takeModeAnchor)
   takeModeAnchorRef.current = takeModeAnchor
@@ -279,7 +294,13 @@ export function BookStage(props: BookStageProps): ReactNode {
       spreadIndexRef.current = target
       setSpreadIndex(target)
       if (trackRef.current !== null) {
-        const captured = captureSpreadAnchor(trackRef.current, target, layout.stride, layout.contentWidth)
+        const captured = captureSpreadAnchor(
+          trackRef.current,
+          target,
+          layout.stride,
+          layout.contentWidth,
+          spansEpochRef.current,
+        )
         if (captured !== null) anchorParagraphRef.current = captured
       }
       const ratio = ratioForSpread(target, pageCount.totalSpreads)
@@ -343,7 +364,7 @@ export function BookStage(props: BookStageProps): ReactNode {
     probeParagraphRef.current = () => {
       const track = trackRef.current
       if (track === null) return 0
-      const spans = paragraphSpansInTrack(track)
+      const spans = paragraphSpansInTrack(track, spansEpochRef.current)
       return firstParagraphInSpread(spans, spreadIndexRef.current, layout.stride, layout.contentWidth)
     }
     return () => {
@@ -361,6 +382,9 @@ export function BookStage(props: BookStageProps): ReactNode {
       setSpreadIndex(0)
       return
     }
+    // 在 effect 落地（DOM 已重排）时立刻抬代际：rAF 测量前若有读探针 / 翻页事件进来，会按新 DOM 重算而不是命中旧跨度。
+    spansEpochRef.current += 1
+    const epoch = spansEpochRef.current
     const measureTrack = (): void => {
       const track = trackRef.current
       if (track === null) return
@@ -381,11 +405,11 @@ export function BookStage(props: BookStageProps): ReactNode {
       let alignedToListen = false
       if (land === 'end') {
         targetSpread = nextCount.totalSpreads - 1
-        const captured = captureSpreadAnchor(track, targetSpread, layout.stride, layout.contentWidth)
+        const captured = captureSpreadAnchor(track, targetSpread, layout.stride, layout.contentWidth, epoch)
         if (captured !== null) anchorParagraphRef.current = captured
       } else if (land === 'start') {
         targetSpread = 0
-        const captured = captureSpreadAnchor(track, targetSpread, layout.stride, layout.contentWidth)
+        const captured = captureSpreadAnchor(track, targetSpread, layout.stride, layout.contentWidth, epoch)
         if (captured !== null) anchorParagraphRef.current = captured
       } else if (listenRef.current.following && listenRef.current.paragraph !== null) {
         const el = findLiveParagraphElement(track, listenRef.current.paragraph)
@@ -425,7 +449,7 @@ export function BookStage(props: BookStageProps): ReactNode {
         }
       } else {
         targetSpread = spreadForRatio(ratioRef.current, nextCount.totalSpreads)
-        const captured = captureSpreadAnchor(track, targetSpread, layout.stride, layout.contentWidth)
+        const captured = captureSpreadAnchor(track, targetSpread, layout.stride, layout.contentWidth, epoch)
         if (captured !== null) anchorParagraphRef.current = captured
       }
       measuredChapterRef.current = chapterIndex

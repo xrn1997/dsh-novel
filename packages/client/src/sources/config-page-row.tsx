@@ -177,7 +177,10 @@ export function ConfigRow({
         </div>
         {field.stalePermission && (
           <p className="novel-cfg-err" id={`${id}-stale`}>
-            {t('config.reselect')}
+            {t('config.reselect')}{' '}
+            <button type="button" className="novel-cfg-reselect" onClick={() => onEdit(field.text)} disabled={disabled}>
+              {t('config.reselectConfirm')}
+            </button>
           </p>
         )}
         <p className="novel-cfg-meaning" id={`${id}-meaning`}>

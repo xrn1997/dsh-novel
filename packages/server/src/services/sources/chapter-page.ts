@@ -56,6 +56,9 @@ export function isSameChapterPage(url: string, chapterBaseUrl: string): boolean 
     const params = new URLSearchParams(candidate.search)
     return entry.search === '' ? isPagingQuery(params) : `?${params.toString()}` === entry.search
   }
-  // 前缀形态（分页后缀）：候选带查询即判不准 → 拦下
-  return candidate.search === '' && candidate.path.startsWith(entry.path)
+  // 前缀形态（分页后缀）：候选带查询即判不准 → 拦下；后缀首位不能是数字——
+  // 否则 `/c/1` 会把下一章 `/c/10` 当成同章续页（`/c/1p2`、`/c/1-2`、`/c/1_2` 这类才放行）。
+  if (candidate.search !== '' || !candidate.path.startsWith(entry.path)) return false
+  const rest = candidate.path.slice(entry.path.length)
+  return rest.length > 0 && !/^\d/.test(rest)
 }

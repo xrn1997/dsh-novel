@@ -11,13 +11,12 @@ import type { MoyuListenDraft } from './MoyuListenMenu.js'
 import { resolveListenPrefs } from '../../tts/listen-prefs.js'
 import { getTtsDefaults, voiceTableOf, awaitDirectVoices, TtsPlayerError } from '../../tts/player.js'
 import { activeFragmentOf } from '../../tts/TtsCastCapsule.js'
-import { castCapsuleOf, rateLabel, segmentLabel, timerChoiceLabel } from '../../tts/listen-readout.js'
+import { castCapsuleOf, rateLabel, segmentLabel } from '../../tts/listen-readout.js'
 import { engineLabelOf, sourceLabel } from '../../tts/engine-rows.js'
 
 export interface ListenReadout {
   displayedRate: string
   displayedTimerChoice: TimerChoice
-  listenTimerChipValue: string
   displayedEngineId: string
   matchedSource: TtsSourceInfo | null
   displayedEngineLabel: string
@@ -48,7 +47,6 @@ export function useMoyuListenReadout(input: {
   listenDraft: MoyuListenDraft
   setListenDraft: (update: (prev: MoyuListenDraft) => MoyuListenDraft) => void
   savedListen: Pick<ListenState, 'engineId' | 'voice' | 'rate' | 'volume'> | null
-  listenTimer: { counting: boolean; label: string }
   listenSources: TtsSourceInfo[] | null
   onListen: (options?: ListenStartOptions) => void
   setListenPanelOpen: (open: boolean) => void
@@ -63,7 +61,6 @@ export function useMoyuListenReadout(input: {
     listenDraft,
     setListenDraft,
     savedListen,
-    listenTimer,
     onListen,
     setListenPanelOpen,
     listenSources,
@@ -94,8 +91,6 @@ export function useMoyuListenReadout(input: {
 
   const displayedRate = listen.showing ? rateLabel(tts, t) : rateLabel({ rate: draftRate }, t)
   const displayedTimerChoice = listen.showing ? tts.timerChoice : draftTimerChoice
-  const listenTimerChipValue =
-    listen.showing && listenTimer.counting ? listenTimer.label : timerChoiceLabel(displayedTimerChoice, t)
   const displayedEngineId = listen.showing ? tts.engineId : draftEngineId
   const matchedSource = listenSources?.find((source) => source.id === displayedEngineId) ?? null
   const displayedEngineLabel =
@@ -183,7 +178,6 @@ export function useMoyuListenReadout(input: {
     idleStartPosLabel,
     displayedRate,
     displayedTimerChoice: displayedTimerChoice as TimerChoice,
-    listenTimerChipValue,
     displayedEngineId,
     matchedSource,
     displayedEngineLabel,

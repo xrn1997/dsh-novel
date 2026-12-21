@@ -106,6 +106,14 @@ export class TtsService {
     this.deps = deps
   }
 
+  /** 卸载收尾：先中止全部在途合并槽（等待方各自 reject），再等它们收口；之后不会再有迟到的写缓存。 */
+  dispose(): Promise<void> {
+    const jobs = [...this.inFlight.values()]
+    this.inFlight.clear()
+    for (const job of jobs) job.ctrl.abort(new Error('插件已卸载'))
+    return Promise.allSettled(jobs.map((job) => job.promise)).then(() => undefined)
+  }
+
   /** 引擎源清单 + 宿主朗读服务健康：管理面与播放器的引擎选择面同读这一份。 */
   sourcesView(): Promise<TtsSourcesView> {
     return this.registry.sourcesView()
@@ -201,7 +209,37 @@ export class TtsService {
     signal: AbortSignal | undefined,
   ): Promise<{ key: string; appliedRate: number }> {
     let job = this.inFlight.get(key)
-    if (job === undefined || job.ctrl.signal.aborted) {
+    if (job !== undefined && job.ctrl.signal.aborted) {
+      // 上一轮已被所有等待方放弃：它可能仍在写缓存。等它收口，成功就复用同一份结果，失败才起第二轮；
+      // 但新调用方自己的取消必须立刻生效——不能挂在旧槽收口上，也不把成功回执交给已取消的一方。
+      const stale = job
+      try {
+        if (signal === undefined) return await stale.promise
+        if (signal.aborted) throw abortReasonOf(signal)
+        const caller = signal
+        return await new Promise<{ key: string; appliedRate: number }>((resolve, reject) => {
+          const onAbort = (): void => {
+            reject(abortReasonOf(caller))
+          }
+          caller.addEventListener('abort', onAbort, { once: true })
+          stale.promise.then(
+            (value) => {
+              caller.removeEventListener('abort', onAbort)
+              resolve(value)
+            },
+            (error: unknown) => {
+              caller.removeEventListener('abort', onAbort)
+              reject(error instanceof Error ? error : new Error(String(error)))
+            },
+          )
+        })
+      } catch {
+        if (signal?.aborted === true) throw abortReasonOf(signal)
+        if (this.inFlight.get(key) === stale) this.inFlight.delete(key)
+        job = undefined
+      }
+    }
+    if (job === undefined) {
       const ctrl = new AbortController()
       const promise = (async (): Promise<{ key: string; appliedRate: number }> => {
         const audio = await plan.produce(ctrl.signal)
@@ -224,10 +262,8 @@ export class TtsService {
       if (released) return
       released = true
       job.waiters -= 1
-      if (job.waiters === 0 && abortReason !== undefined) {
-        job.ctrl.abort(abortReason)
-        if (this.inFlight.get(key) === job) this.inFlight.delete(key)
-      }
+      // 只 abort 上游，条目留到 promise 真正收口再删：否则缓存写临界区会与新请求并发交错。
+      if (job.waiters === 0 && abortReason !== undefined) job.ctrl.abort(abortReason)
     }
     if (signal === undefined) {
       try {

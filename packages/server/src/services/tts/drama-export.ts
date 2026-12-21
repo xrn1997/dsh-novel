@@ -171,7 +171,8 @@ export class DramaExporter {
     return true
   }
 
-  /** 下载读口：只认最近两份完成品；未知键 → null（路由发头前落 404）。 */
+  /** 下载读口：只认最近两份完成品；未知键 → null（路由发头前落 404）。
+   *  磁盘完成品只交路径（不回读整份字节）：由路由层流式回包，避免大 WAV 整份进堆。 */
   async read(key: string): Promise<DramaAudioResource | null> {
     const entry = this.results.get(key)
     if (entry === undefined) return null
@@ -181,10 +182,11 @@ export class DramaExporter {
         : { bytes: entry.bytes, mediaType: entry.mediaType, fileName: entry.fileName }
     }
     try {
-      return { bytes: await fs.readFile(entry.file), mediaType: entry.mediaType, fileName: entry.fileName }
+      await fs.stat(entry.file)
     } catch {
       return null
     }
+    return { file: entry.file, mediaType: entry.mediaType, fileName: entry.fileName }
   }
 
   /** 等全部未收尾导出任务结束（含取消后立刻重开的前任任务；测试、`ReadingService.flush` 与关停路径）。 */
@@ -222,9 +224,10 @@ export class DramaExporter {
       if (isAborted(job.ctrl)) {
         this.settleCancelled(job)
       } else {
-        this.fail(job, e instanceof DramaExportError ? e.code : 'export-failed', messageOf(e))
-        // 一片失败即整章失败：掐掉同批还在念的其它片，别为一份不会落地的导出继续计费。
+        // 一片失败即整章失败：先掐掉同批还在念的其它片（abort 同步可见），再落终态——兄弟 worker 在 await 点
+        // 之后看到中止位即收手，不再往已定格的 failed 快照里推 warnings / 累 done。
         job.ctrl.abort(new Error('drama-export-failed'))
+        this.fail(job, e instanceof DramaExportError ? e.code : 'export-failed', messageOf(e))
       }
     }
   }
@@ -258,11 +261,14 @@ export class DramaExporter {
           ...(segment.speakerId === undefined ? {} : { speakerId: segment.speakerId }),
         }
         const receipt = await this.deps.synthesize(request, { signal: job.ctrl.signal })
+        // 失败短路 / 取消后兄弟 worker 可能在 await 点之后才回来：先看中止位再变异终态快照。
+        if (isAborted(job.ctrl)) return
         if (receipt.degraded !== undefined) {
           const warning = `第 ${index + 1} 片降级为旁白音色：${receipt.degraded.reason}`
           job.view.warnings.push(warning)
         }
         const audio = await this.deps.loadAudio(receipt.key)
+        if (isAborted(job.ctrl)) return
         if (audio === null) {
           throw new DramaExportError('audio-missing', `第 ${index + 1} 片音频读不出（缓存键 ${receipt.key}）`)
         }
@@ -280,6 +286,9 @@ export class DramaExporter {
   }
 
   private async persistResult(job: InternalJob, assembled: DramaAudioSuccess): Promise<void> {
+    if (isAborted(job.ctrl)) return
+    // 启动清扫删 `.tmp` 半成品：写盘必须先等它走完，别让清扫把刚写的临时文件当成残留删掉。
+    if (this.initialSweep !== null) await this.initialSweep
     if (isAborted(job.ctrl)) return
     const extension = assembled.codec
     const fileName = `chapter-${job.view.chapterIndex + 1}.${extension}`

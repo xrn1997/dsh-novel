@@ -493,7 +493,6 @@ function useStageModel(props: MoyuStageProps) {
   const {
     displayedRate,
     displayedTimerChoice,
-    listenTimerChipValue,
     displayedEngineId,
     matchedSource,
     displayedEngineLabel,
@@ -521,7 +520,6 @@ function useStageModel(props: MoyuStageProps) {
     listenDraft: bindings.listenDraft,
     setListenDraft,
     savedListen,
-    listenTimer: bindings.listenTimer,
     onListen: bindings.onListen,
     setListenPanelOpen,
     listenSources: bindings.listenSources,
@@ -726,7 +724,6 @@ function useStageModel(props: MoyuStageProps) {
       listenLiveSegments,
       listenRate,
       listenSources: bindings.listenSources,
-      listenTimerChipValue,
       moyuCastActiveFragment,
       moyuCastCapsule,
       onListen: bindings.onListen,

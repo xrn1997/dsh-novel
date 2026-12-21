@@ -18,6 +18,11 @@ const RESTORE_SLOT = -1
 export class ReaderSession extends ReaderViewport {
   private bookKey = ''
   private sourceId = ''
+  /** 当前在途槽是不是后台预取：显式跳章 / 翻页可抢占它，不让慢源预取卡住读者操作。 */
+  private inflightPrefetch = false
+  /** 在途载入序号：被抢占的旧回包凭它作废（不改 generation——同一本书的会话仍然有效）。 */
+  private loadSeq = 0
+  private loadAbort: AbortController | null = null
 
   get onShelf(): 'unknown' | 'on' | 'off' {
     return this.onShelfNow
@@ -47,6 +52,10 @@ export class ReaderSession extends ReaderViewport {
     this.position = { chapterIndex: 0, offsetRatio: 0 }
     this.trialPosition = null
     this.inflight = null
+    this.inflightPrefetch = false
+    this.loadSeq += 1
+    this.loadAbort?.abort()
+    this.loadAbort = null
     this.pendingPrefetch = null
     this.failedIndex = null
     this.returnStack = []
@@ -137,7 +146,16 @@ export class ReaderSession extends ReaderViewport {
   ): Promise<void> {
     const toc = this.tocNow
     if (toc === null || index < 0 || index >= toc.length) return
-    if (this.inflight !== null) return
+    const wantsPrefetch = opts?.prefetch === true
+    if (this.inflight !== null) {
+      // 后台预取排队（等这一发收尾再补）；前台载入单槽去重；同章前台接管在途预取（不重发请求）。
+      if (wantsPrefetch || this.inflight === index || !this.inflightPrefetch) return
+      // 显式载入换到别的章：允许抢占后台预取，不让慢源预取卡住读者跳转（旧发凭 loadSeq 作废）。
+    }
+    const loadToken = ++this.loadSeq
+    this.loadAbort?.abort()
+    const ctrl = new AbortController()
+    this.loadAbort = ctrl
     const gen = this.generation
     // 读者可以在预取途中翻到该章、切换模式或又离开。以回包时尚未结算的意图判定错误归属。
     const isTarget = (): boolean =>
@@ -146,15 +164,16 @@ export class ReaderSession extends ReaderViewport {
       this.pendingReveal?.index === index ||
       (this.paged && this.position.chapterIndex === index)
     // 预取可转为前台，跳章或重试也可能在读者切走后转为后台。
-    const followsTarget = opts?.prefetch === true || isTarget()
+    const followsTarget = wantsPrefetch || isTarget()
     const isBackground = (): boolean => followsTarget && !isTarget()
     this.inflight = index
+    this.inflightPrefetch = wantsPrefetch
     this.store.set({ loadingIdx: index })
     let failed = false
     try {
-      const content = await this.deps.fetchChapter(this.sourceId, this.bookKey, index)
-      // 迟到（换书/卸载）的正文什么都不做：不落位、不落盘、不碰新会话的在途槽（finally 同一条闸）
-      if (gen !== this.generation) return
+      const content = await this.deps.fetchChapter(this.sourceId, this.bookKey, index, ctrl.signal)
+      // 迟到（换书/卸载/被显式载入抢占）的正文什么都不做：不落位、不落盘、不碰在途槽（finally 同一条闸）
+      if (gen !== this.generation || loadToken !== this.loadSeq) return
       // 前插的高度要等 DOM 提交才量得到：先记账，afterRender 里补 scrollTop（长文回溯不跳屏）
       if (opts?.keepViewport === true && this.pendingJumpNow === null) {
         const first = this.anchorsNow[0]
@@ -199,7 +218,7 @@ export class ReaderSession extends ReaderViewport {
         })
       }
     } catch (e) {
-      if (gen !== this.generation) return
+      if (gen !== this.generation || loadToken !== this.loadSeq) return
       failed = true
       // 恢复章拉取失败：落位不会发生，别把会话钉在「等待落位」里
       if (opts?.restore === true) this.restoring = false
@@ -225,9 +244,11 @@ export class ReaderSession extends ReaderViewport {
       }
       this.store.set({ error: toErrorInfo(e, this.t) })
     } finally {
-      if (gen === this.generation) {
-        // 作废的续作不许碰在途槽（那已是新会话的）
+      if (gen === this.generation && loadToken === this.loadSeq) {
+        // 作废的续作不许碰在途槽（那已是新会话或被抢占的新发）
         this.inflight = null
+        this.inflightPrefetch = false
+        if (this.loadAbort === ctrl) this.loadAbort = null
         this.store.set({ loadingIdx: null })
         this.settlePendingLoad(failed)
         // 恢复那一趟的 finally 不补载：落位由双帧负责（测试里 afterFrames 可能同步落定）。
@@ -298,6 +319,10 @@ export class ReaderSession extends ReaderViewport {
     this.lastVisibleBeforePrefs = null
     this.modeAnchor = null
     this.inflight = null
+    this.inflightPrefetch = false
+    this.loadSeq += 1
+    this.loadAbort?.abort()
+    this.loadAbort = null
     this.pendingPagedJump = null
     this.pendingScrollFixes = []
     this.restoring = false

@@ -69,12 +69,14 @@ async function setup(opts: {
   fetcher: Fetcher
   speechSynthesis?: () => NormalizedSpeechSynthesis | undefined
   readService?: TtsServiceDeps['readService']
+  dir?: string
+  cache?: TtsAudioCache
 }): Promise<Setup> {
-  const dir = await makeTempDir('novel-tts-')
+  const dir = opts.dir ?? (await makeTempDir('novel-tts-'))
   const engines = trackService(await TtsEngineRegistry.load(dir))
   const svc = new TtsService({
     // 与 reading.ts 的 create 同形：缓存实例在装配处注入，路径与容量上限不在依赖面
-    cache: new TtsAudioCache(path.join(dir, 'cache', 'tts'), 10_000_000),
+    cache: opts.cache ?? new TtsAudioCache(path.join(dir, 'cache', 'tts'), 10_000_000),
     engines,
     fetcher: opts.fetcher,
     jsTimeoutMs: 2_000,
@@ -607,6 +609,86 @@ describe('TtsService 合成与缓存', () => {
     })
     releaseSecond(pageOf(WAV, 'audio/mpeg'))
     expect((await fresh).key).toMatch(/^[0-9a-f]{32}$/)
+  })
+
+  it('最后等待方取消时旧任务仍在写缓存：同键新请求等它收口并复用结果，不并发二次写', async () => {
+    const dir = await makeTempDir('novel-tts-')
+    const cache = new TtsAudioCache(path.join(dir, 'cache', 'tts'), 10_000_000)
+    const origPut = cache.put.bind(cache)
+    let releasePut: () => void = () => {
+      throw new Error('put gate 未就绪')
+    }
+    let putStarted = false
+    let putCalls = 0
+    cache.put = async (key, bytes, mediaType, appliedRate, degraded) => {
+      putCalls += 1
+      putStarted = true
+      await new Promise<void>((resolve) => {
+        releasePut = resolve
+      })
+      return origPut(key, bytes, mediaType, appliedRate, degraded)
+    }
+    const mock = mockFetcher(() => pageOf(WAV, 'audio/mpeg'))
+    const { svc } = await setup({ fetcher: mock.fetcher, dir, cache })
+
+    const caller = new AbortController()
+    const first = svc.synthesize(
+      { engineId: 'builtin:baidu', text: '取消写缓存竞态段', rate: 1 },
+      { signal: caller.signal },
+    )
+    await vi.waitFor(() => {
+      expect(putStarted).toBe(true)
+    })
+    caller.abort(new Error('没人听了'))
+    await expect(first).rejects.toThrow('没人听了')
+
+    const fresh = svc.synthesize({ engineId: 'builtin:baidu', text: '取消写缓存竞态段', rate: 1 })
+    await Promise.resolve()
+    expect(mock.calls, '旧写未收口前不开第二发上游').toHaveLength(1)
+    releasePut()
+    expect((await fresh).key).toMatch(/^[0-9a-f]{32}$/)
+    expect(putCalls, '复用旧任务结果，不并发二次写').toBe(1)
+    expect(mock.calls).toHaveLength(1)
+  })
+
+  it('旧槽收口中新调用方取消立即生效：不等旧槽收口，也不拿成功回执', async () => {
+    const dir = await makeTempDir('novel-tts-')
+    const cache = new TtsAudioCache(path.join(dir, 'cache', 'tts'), 10_000_000)
+    const origPut = cache.put.bind(cache)
+    let releasePut: () => void = () => {
+      throw new Error('put gate 未就绪')
+    }
+    let putStarted = false
+    cache.put = async (key, bytes, mediaType, appliedRate, degraded) => {
+      putStarted = true
+      await new Promise<void>((resolve) => {
+        releasePut = resolve
+      })
+      return origPut(key, bytes, mediaType, appliedRate, degraded)
+    }
+    const mock = mockFetcher(() => pageOf(WAV, 'audio/mpeg'))
+    const { svc } = await setup({ fetcher: mock.fetcher, dir, cache })
+
+    const firstCaller = new AbortController()
+    const first = svc.synthesize(
+      { engineId: 'builtin:baidu', text: '取消写缓存竞态段', rate: 1 },
+      { signal: firstCaller.signal },
+    )
+    await vi.waitFor(() => {
+      expect(putStarted).toBe(true)
+    })
+    firstCaller.abort(new Error('没人听了'))
+    await expect(first).rejects.toThrow('没人听了')
+
+    const secondCaller = new AbortController()
+    const second = svc.synthesize(
+      { engineId: 'builtin:baidu', text: '取消写缓存竞态段', rate: 1 },
+      { signal: secondCaller.signal },
+    )
+    await Promise.resolve()
+    secondCaller.abort(new Error('新调用方也不等了'))
+    await expect(second).rejects.toThrow('新调用方也不等了')
+    releasePut()
   })
 
   it('openAudio：未知/非法键 → null', async () => {

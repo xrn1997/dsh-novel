@@ -203,6 +203,7 @@ export function createDebouncedWriter(
   delayMs = PERSIST_WINDOW_MS,
   opts: { threshold?: number } & AtomicWriteOptions = {},
 ) {
+  /** `data` 可为惰性 thunk：真正写盘时才求值（防抖窗里被顶替的调度不付快照/序列化成本）。 */
   type PendingWrite = { data: unknown; timer: ReturnType<typeof setTimeout> }
   const pending = new Map<string, PendingWrite>()
   const counts = new Map<string, number>()
@@ -243,10 +244,11 @@ export function createDebouncedWriter(
   }
   /** 落盘的唯一开写口：成功清旧失败账，rejection 原样留给调用侧。有人接的（阈值路径 / flush）默认如实抛、**不记账**；调用方若要
    *  把失败留给下一次 flush，显式用 `retainFailure` 记一笔。 */
+  const dataOf = (p: PendingWrite): unknown => (typeof p.data === 'function' ? (p.data as () => unknown)() : p.data)
   const startWrite = (file: string, p: PendingWrite): Promise<void> =>
     launchWrite(
       file,
-      writeJsonAtomic(file, p.data, opts).then(() => {
+      writeJsonAtomic(file, dataOf(p), opts).then(() => {
         failed.delete(file)
       }),
     )

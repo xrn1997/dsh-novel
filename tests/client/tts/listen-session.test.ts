@@ -748,6 +748,106 @@ describe('ListenSession 回归：分片倍率基线 / 引擎切换清理 / 暂�
     expect(player.rateChanges.at(-1)).toBeCloseTo(1.8 / 1.5, 5)
   })
 
+  it('分片首片未开口即暂停：续播走重新排片并保持 loading，不被无条件清零', async () => {
+    const h = setup()
+    await h.session.startListening({
+      sourceId: 's1',
+      bookKey: 'book-1',
+      title: '书',
+      chapterIndex: 0,
+      paragraphIndex: 0,
+      engineId: 'http:plan',
+      voice: 'narrator',
+    })
+    h.player.pause = () => false
+    h.session.pauseListening()
+    expect(h.session.state.get()).toMatchObject({ playing: false, loading: false })
+    const startsBefore = h.player.starts.length
+    h.session.resumeListening()
+    expect(h.player.starts, '没有暂停游标：续播重新排片').toHaveLength(startsBefore + 1)
+    expect(h.session.state.get().loading, '排片在途 loading 保持为真').toBe(true)
+    h.player.handlers?.onFragmentActive(0, 0)
+    expect(h.session.state.get()).toMatchObject({ playing: true, loading: false })
+  })
+
+  it('调速防抖窗内暂停：收图重排避免倍率叠加，重启前合成锚定旧基准', async () => {
+    const player = new FakeFragmentPlayer()
+    const branch = new FakeBytesBranch(player)
+    const pendingFlushes: Array<() => void> = []
+    const deferredDebounce = <A extends unknown[]>(fn: (...args: A) => void): Debounced<A> => {
+      let lastArgs: A | null = null
+      return Object.assign(
+        (...args: A) => {
+          lastArgs = args
+          pendingFlushes.push(() => {
+            if (lastArgs !== null) fn(...lastArgs)
+          })
+        },
+        {
+          flush: () => {
+            if (lastArgs !== null) fn(...lastArgs)
+          },
+          cancel: () => {
+            lastArgs = null
+          },
+        },
+      )
+    }
+    const synthRates: number[] = []
+    const defaults: TtsDefaults = { engineId: 'http:plan', rate: 1.5, volume: 0.8, prefetchParagraphs: 0 }
+    const session = new ListenSession({
+      fetchChapters: async () => [{ name: '第一章', url: 'u1' }],
+      fetchUnits: async () => ['第一段。', '第二段。'],
+      narratorOf: async () => undefined,
+      shelfEntryOf: async () => null,
+      saveListen: async () => undefined,
+      saveProgress: async () => undefined,
+      synthesize: async (req) => {
+        synthRates.push(req.rate)
+        return { key: `k${synthRates.length}`, playbackRate: 1 }
+      },
+      fetchPlan: async () => planOf(),
+      branches: {
+        branch: () => branch,
+        held: () => false,
+        pauseAll: () => undefined,
+        stopAll: () => undefined,
+        releaseAll: () => undefined,
+      },
+      now: () => 1_700_000_000_000,
+      after: () => () => undefined,
+      watchPageHide: () => () => undefined,
+      debounce: deferredDebounce,
+      defaults: () => defaults,
+    })
+    await session.startListening({
+      sourceId: 's1',
+      bookKey: 'book-1',
+      title: '书',
+      chapterIndex: 0,
+      paragraphIndex: 0,
+      engineId: 'http:plan',
+      voice: 'narrator',
+    })
+    player.handlers?.onFragmentActive(0, 0)
+
+    session.setListenRate(1.8)
+    const first = player.starts.at(-1)?.fragments[0]
+    if (first === undefined || player.synthesize === null) throw new Error('分片合成面未接到')
+    await player.synthesize(first, 0, new AbortController().signal)
+    expect(synthRates.at(-1), '防抖落地前新合成仍锚定旧基准').toBeCloseTo(1.5, 5)
+    expect(pendingFlushes.length, '防抖重启在途').toBeGreaterThan(0)
+
+    session.pauseListening()
+    expect(player.stops, '语速已改而基准未换：暂停收图而不是保留相对倍率现场').toBeGreaterThan(0)
+    const startsBefore = player.starts.length
+    session.resumeListening()
+    expect(player.starts, '续播走干净的 playFragments（重设基准与倍率）').toHaveLength(startsBefore + 1)
+    expect(player.options?.playbackRate).toBe(1)
+    await player.synthesize(first, 0, new AbortController().signal)
+    expect(synthRates.at(-1), '重启后按新档基准合成').toBeCloseTo(1.8, 5)
+  })
+
   it('setListenEngine 切换引擎停掉旧分支、清空活片文本，并按新引擎重取计划或退回整段/直出', async () => {
     const h = setup([planOf(), { ...planOf(), effectiveTier: 'T0', fragments: [] }])
     await h.session.startListening({
@@ -1184,7 +1284,7 @@ describe('ListenSession × 章计划归属', () => {
     expect(early).toBeUndefined()
   })
 
-  it('换章载入中切源：旧引擎迟到的计划不接管新引擎的片单', async () => {
+  it('换章载入中切源：不请求旧章计划，目标章按新引擎重拉并自动起播', async () => {
     const h = gatedSession()
     const starting = h.session.startListening({
       sourceId: 's1',
@@ -1203,18 +1303,20 @@ describe('ListenSession × 章计划归属', () => {
     await tick()
     const switching = h.session.setListenEngine('http:b')
     await tick()
-    // 新引擎对旧章的请求先回来，再放行旧引擎对第二章的迟到计划。
-    h.gate('http:b', 0).release(planOfChapter(0, 'b0', 'b-second'))
-    await tick()
+    // 换章载入中切源：不再为上一章（第 0 章）拉新引擎计划。
+    expect(
+      h.gates.some((row) => row.chapterIndex === 0 && row.engineId === 'http:b'),
+      '切源不为旧章拉计划',
+    ).toBe(false)
+    // 旧引擎对目标章的迟到计划不接管；moveChapter 的计划重试循环按新引擎重问第 1 章。
     h.gate('http:a', 1).release(planOfChapter(1, 'a1', 'a-second'))
     await tick()
-    h.gates
-      .find((row) => row.engineId === 'http:b' && row.chapterIndex === 1)
-      ?.release(planOfChapter(1, 'b1', 'b-second'))
-    await Promise.all([jumping, switching])
+    await switching
+    await tick()
+    h.gate('http:b', 1).release(planOfChapter(1, 'b1', 'b-second'))
+    await jumping
 
     expect(h.session.state.get()).toMatchObject({ chapterIndex: 1, engineId: 'http:b' })
-    h.session.resumeListening()
     const fragments = h.player.starts.at(-1)?.fragments ?? []
     const dialogue = fragments[1]
     if (dialogue === undefined || h.player.synthesize === null) throw new Error('分片合成面未接到')

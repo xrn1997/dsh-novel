@@ -2,8 +2,14 @@
 import { listValue } from '../bridge.js'
 import type { Page, SubRuleEval } from '../bridge.js'
 import { isSameChapterPage } from './chapter-page.js'
-import { absUrlKeepOption, canonUrl } from '../http/request.js'
+import { absUrlKeepOption, canonUrl, splitUrlOption } from '../http/request.js'
 import type { Facet } from '@dsh-novel/engine/index.js'
+
+/** 防环用的规范化键：URL 归一再拼回 `,{...}` 选项后缀（选项不同的两条是两块内容，不能折叠成同一页）。 */
+function seenKeyOf(url: string): string {
+  const { url: bare, suffix } = splitUrlOption(url)
+  return `${canonUrl(bare)}${suffix ?? ''}`
+}
 
 export interface FollowOptions {
   maxPages: number
@@ -67,12 +73,14 @@ export async function followPages<T>(
     const entry = queue.shift()
     // 循环条件已保证队列非空：这一判只让类型跟上那个证明，取不到就按追页收尾
     if (entry === undefined) break
-    if (seenUrls.has(entry.url)) continue
+    // 防环按规范化 URL：主机大小写 / 缺省端口 / 路径点段这类书写差异不算新页（`,{...}` 选项后缀单列，不并入归一化）。
+    const entryKey = seenKeyOf(entry.url)
+    if (seenUrls.has(entryKey)) continue
     if (pages >= opts.maxPages) {
       stoppedBy = 'cap'
       break
     }
-    seenUrls.add(entry.url)
+    seenUrls.add(entryKey)
     const page = await fetchPage(entry.url)
     pages++
     const pageItems = await extract(page)
@@ -102,24 +110,37 @@ export async function followPages<T>(
     const nexts: string[] = []
     for (const href of rawList) {
       const cand = absUrlKeepOption(href, page.url)
-      if (cand === null || cand === '' || seenUrls.has(cand) || nexts.includes(cand)) continue
+      if (cand === null || cand === '' || seenUrls.has(seenKeyOf(cand)) || nexts.includes(cand)) continue
       nexts.push(cand)
     }
-    // 串章闸：目录知识优先（候选 == 其他章节 URL → 到底）；启发式只在无目录知识时兜底
+    // 串章闸：目录知识优先（候选 == 其他章节 URL → 边界）；启发式只在无目录知识时兜底。
+    // 链式单候选撞到边界按既有口径当场停机；多候选只剔除边界项——列表末项常挂「下一章」，
+    // 一刀切停机会把前面合法的同章续页一起丢掉。
+    const chain = nexts.length === 1
+    const kept: string[] = []
+    let boundary = false
     for (const cand of nexts) {
       if (stopSet !== undefined) {
         const canon = canonUrl(cand)
         if (canon !== opts.stopUrlExcept && stopSet.has(canon)) {
-          stoppedBy = 'chapter-boundary'
-          break outer
+          boundary = true
+          continue
         }
       } else if (opts.sameChapterBase !== undefined && !isSameChapterPage(cand, opts.sameChapterBase)) {
-        stoppedBy = 'chapter-boundary'
-        break outer
+        boundary = true
+        continue
       }
+      kept.push(cand)
     }
-    const chain = nexts.length === 1
-    for (const cand of nexts) queue.push({ url: cand, chain })
+    if (chain && boundary) {
+      stoppedBy = 'chapter-boundary'
+      break outer
+    }
+    if (boundary && kept.length === 0 && queue.length === 0) {
+      stoppedBy = 'chapter-boundary'
+      break
+    }
+    for (const cand of kept) queue.push({ url: cand, chain })
   }
   return { items, pages, stoppedBy }
 }

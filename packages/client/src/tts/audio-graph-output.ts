@@ -154,6 +154,10 @@ export class AudioGraphOutput {
     }
     this.paused = position
     this.generation += 1
+    // 中止暂停前的在途取字节：否则排期链（`scheduleChain`）队头会卡在那发 loadAudio 上直到 15s 超时，
+    // 续播后的新排期全部排在它后面，播完当前片即陷入十余秒静默。
+    this.loadAbort?.abort()
+    this.loadAbort = null
     // 旧代的在途解码迟到后不会回减计数（代际已变）；这里归零，否则章末判据永远差一笔。
     this.pendingDecodes = 0
     this.teardownNodes()
@@ -297,11 +301,13 @@ export class AudioGraphOutput {
   private stopScheduledEntry(entry: ScheduledEntry): void {
     entry.timerCancel?.()
     entry.timerCancel = null
+    entry.source.onended = null
     try {
       entry.source.stop()
     } catch {
       // 尚未到点 / 已结束的源再 stop 会抛：换倍率是收口路径，不让它变成新错误
     }
+    entry.source.disconnect?.()
     this.scheduled.delete(entry)
     if (this.active === entry) {
       this.active = null
@@ -509,6 +515,10 @@ export class AudioGraphOutput {
   private sourceEnded(entry: ScheduledEntry, gen: number): void {
     if (gen !== this.generation) return
     entry.timerCancel?.()
+    entry.source.onended = null
+    entry.source.disconnect?.()
+    // 已播完的片不再被续播 / 重排引用：立刻放掉解码缓冲，别让整章 PCM 滞留到 32 格上限或下一次 stop。
+    this.decoded.delete(entry.fragment.key)
     this.scheduled.delete(entry)
     if (this.active === entry) {
       this.active = null
@@ -537,11 +547,13 @@ export class AudioGraphOutput {
     this.stopProgress()
     for (const entry of this.scheduled) {
       entry.timerCancel?.()
+      entry.source.onended = null
       try {
         entry.source.stop()
       } catch {
         // 已结束的源再 stop 会抛 InvalidStateError：收口路径吞掉，别让一次停止变成新错误
       }
+      entry.source.disconnect?.()
     }
     this.scheduled.clear()
     this.active = null

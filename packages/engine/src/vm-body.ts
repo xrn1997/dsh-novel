@@ -22,6 +22,8 @@ export function runInContextVm(
     code: string
     wrapped: string
     compiledScript?: vm.Script
+    /** 可复用的编译入口（worker 内按文本缓存 `vm.Script`）：缺席时退回每次 `new vm.Script`。 */
+    compileScript?: (text: string) => vm.Script
     timeout: number
     scriptForm: boolean
   },
@@ -72,6 +74,8 @@ export function runInContextVm(
 
   // key/page/result/baseUrl/source/src/book/chapter 已由 bootstrap 注入为全局——wrapper 不再声明同名参数
   // （`let page = java.get("page")` 的重声明会撞 Identifier already declared）。
+  const compileUser = (text: string): vm.Script =>
+    deps.compileScript !== undefined ? deps.compileScript(text) : new vmMod.Script(text)
   let started: unknown
   try {
     if (deps.compiledScript !== undefined) {
@@ -80,16 +84,16 @@ export function runInContextVm(
       // 脚本形态：完成值即结果；**编译期** SyntaxError（顶层 return/await）回落函数体形态。判别必须在编译期
       // （new Script 只编译不执行）：按运行时异常类名判会把运行时 SyntaxError 误当顶层 return，表达式脚本
       // 恒 Miss。跨 realm `instanceof SyntaxError` 不成立，按 constructor.name 判定。
-      let asScript = true
+      let candidate: vm.Script | undefined
       try {
-        new vmMod.Script(deps.code)
+        candidate = compileUser(deps.code)
       } catch (e) {
         if ((e as { constructor?: { name?: string } }).constructor?.name !== 'SyntaxError') throw e
-        asScript = false
       }
-      started = vmMod.runInContext(asScript ? deps.code : deps.wrapped, context, { timeout: deps.timeout })
+      const chosen = candidate ?? compileUser(deps.wrapped)
+      started = chosen.runInContext(context, { timeout: deps.timeout })
     } else {
-      started = vmMod.runInContext(deps.wrapped, context, { timeout: deps.timeout })
+      started = compileUser(deps.wrapped).runInContext(context, { timeout: deps.timeout })
     }
   } catch (e) {
     throw tag(e, 'compile')
