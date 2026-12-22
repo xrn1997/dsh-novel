@@ -108,6 +108,7 @@ function setup(
   const scene = { toggle, exitToShelf }
   const onOpenExport = vi.fn()
   const onListen = vi.fn()
+  const onListenFrom = vi.fn()
   const onClose = vi.fn()
   const onNavigate = vi.fn()
   const onTtsError = vi.fn()
@@ -133,6 +134,7 @@ function setup(
     importNotesCount: 0,
     onOpenExport,
     onListen,
+    onListenFrom,
     onClose,
     onNavigate,
     onTtsError,
@@ -151,6 +153,7 @@ function setup(
     exitToShelf,
     onOpenExport,
     onListen,
+    onListenFrom,
     onClose,
     onNavigate,
     onTtsError,
@@ -2312,6 +2315,135 @@ describe('MoyuStage', () => {
     const readmeTab = within(strip).getByRole('tab', { name: 'README.md' })
     expect(readmeTab.tagName).toBe('BUTTON')
     expect(readmeTab.getAttribute('aria-selected')).toBe('true')
+  })
+})
+
+describe('MoyuStage 从本段听', () => {
+  function box(left: number, top: number, width: number, height: number): DOMRect {
+    return {
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
+      width,
+      height,
+      x: left,
+      y: top,
+      toJSON: () => ({}),
+    }
+  }
+
+  async function settle(ms = 150): Promise<void> {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, ms))
+    })
+  }
+
+  async function hoverParagraph(view: ReturnType<typeof setup>, pidx: number): Promise<HTMLElement> {
+    const paragraph = must(
+      view.container.querySelector<HTMLElement>(`[data-turn-index="0"] p[data-pidx="${pidx}"]`),
+      `moyu paragraph ${pidx}`,
+    )
+    vi.spyOn(paragraph, 'getBoundingClientRect').mockReturnValue(box(100, 100 + pidx * 80, 300, 24))
+    fireEvent.pointerMove(paragraph, {
+      pointerType: 'mouse',
+      buttons: 0,
+      clientX: 120,
+      clientY: 110 + pidx * 80,
+    })
+    await settle()
+    return paragraph
+  }
+
+  it('待机点击段落：带出草稿播放参数，点击位置覆盖草稿预选的起播章', async () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    openListenDock(view)
+    fireEvent.click(screen.getByRole('button', { name: /语速/ }))
+    fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
+    const volume = screen.getByLabelText<HTMLInputElement>('音量')
+    fireEvent.change(screen.getByLabelText<HTMLSelectElement>('起播章'), { target: { value: '1' } })
+    fireEvent.keyDown(volume, { key: 'Escape' })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(view.container.querySelector('.novel-moyu-listen')).toBeNull()
+
+    await hoverParagraph(view, 0)
+    const button = screen.getByRole('button', { name: '从本段听' })
+    expect(button.className).toContain('is-moyu')
+    expect(button.className).toContain('is-hover')
+    fireEvent.click(button)
+    expect(view.onListenFrom).toHaveBeenCalledWith(0, 0, { rate: 1.25 })
+    expect(view.onListen, '从本段听不走会暂停的开关入口').not.toHaveBeenCalled()
+  })
+
+  it('在播：当前朗读段隐藏，其他段显示并跳段（不调暂停开关）', async () => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      listenScope: { showing: true, active: true, busy: true, chapterIndex: 0, paragraphIndex: 0 },
+    })
+    const paragraphs = view.container.querySelectorAll<HTMLElement>('[data-turn-index="0"] p[data-pidx]')
+    expect(paragraphs.length).toBe(2)
+    expect(must(paragraphs[0], 'p0').className).toContain('is-tts-live')
+
+    await hoverParagraph(view, 0)
+    expect(screen.queryByRole('button', { name: '从本段听' }), '正在朗读的当前段隐藏').toBeNull()
+
+    await hoverParagraph(view, 1)
+    const button = screen.getByRole('button', { name: '从本段听' })
+    fireEvent.click(button)
+    expect(view.onListenFrom).toHaveBeenCalledWith(0, 1, {})
+    expect(view.onListen).not.toHaveBeenCalled()
+  })
+
+  it('本书已暂停：暂停所在段仍显示并从目标段重新起播', async () => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      listenScope: { showing: true, active: true, busy: false, chapterIndex: 0, paragraphIndex: 0 },
+    })
+    const p0 = must(view.container.querySelector<HTMLElement>('[data-turn-index="0"] p[data-pidx="0"]'), 'p0')
+    expect(p0.className, '暂停时高亮仍在，但 liveActive=false 应当放行按钮').toContain('is-tts-live')
+
+    await hoverParagraph(view, 0)
+    fireEvent.click(screen.getByRole('button', { name: '从本段听' }))
+    expect(view.onListenFrom).toHaveBeenCalledWith(0, 0, {})
+  })
+
+  it('正在听另一本书：显示并按当前书目标段起播', async () => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      listenScope: { showing: false, active: true, busy: true, chapterIndex: 2, paragraphIndex: 1 },
+    })
+    await hoverParagraph(view, 0)
+    fireEvent.click(screen.getByRole('button', { name: '从本段听' }))
+    expect(view.onListenFrom).toHaveBeenCalledWith(0, 0, {})
+  })
+
+  it('菜单 / 轨迹页自动隐藏；键盘划选在摸鱼下仍出备用胶囊', async () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    openListenDock(view)
+    await hoverParagraph(view, 0)
+    expect(screen.queryByRole('button', { name: '从本段听' }), '菜单打开时收起').toBeNull()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(view.container.querySelector('.novel-moyu-listen')).toBeNull()
+
+    await hoverParagraph(view, 0)
+    expect(screen.getByRole('button', { name: '从本段听' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('tab', { name: '轨迹' }))
+    expect(screen.queryByRole('button', { name: '从本段听' }), '轨迹页收起').toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: '对话' }))
+
+    const p = must(view.container.querySelector<HTMLElement>('[data-turn-index="0"] p[data-pidx="0"]'), 'p0')
+    const range = document.createRange()
+    range.selectNodeContents(p)
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+    fireEvent.keyDown(document, { key: 'ArrowRight', shiftKey: true })
+    fireEvent(document, new Event('selectionchange'))
+    const capsule = screen.getByRole('button', { name: '从本段听' })
+    expect(capsule.className).toContain('is-selection')
+    fireEvent.click(capsule)
+    expect(view.onListenFrom).toHaveBeenCalledWith(0, 0, {})
   })
 })
 

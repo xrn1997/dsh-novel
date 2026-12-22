@@ -49,6 +49,8 @@ export interface BookStageProps {
   onChangeChapter: (nextChapter: number) => void
   onReportRatio: (ratio: number) => void
   onUserIntent: () => void
+  /** 翻页 / 自动跟读切页 / 重排 / 换章：让浮在旧几何上的「从本段听」钮立即收起（不是用户接管）。 */
+  onViewportShift?: () => void
   chapterRefs: RefObject<Array<HTMLDivElement | null>>
   bodyRef: RefObject<HTMLDivElement | null>
   probeParagraphRef?: RefObject<(() => number) | null>
@@ -73,17 +75,19 @@ const FLIP_CLEANUP_MS = 620
 const SLIDE_CLEANUP_MS = 340
 
 function interactiveTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
+  // SVG 子节点（按钮里的图标）也是 Element：只认 HTMLElement 会把图标点击当成空白页点击。
+  if (!(target instanceof Element)) return false
   return target.closest('a, button, input, textarea, select, [role="button"], [role="link"]') !== null
 }
 
 function insideEditableOrControl(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
+  if (!(target instanceof Element)) return false
   if (
-    target.tagName === 'INPUT' ||
-    target.tagName === 'TEXTAREA' ||
-    target.tagName === 'SELECT' ||
-    target.isContentEditable
+    target instanceof HTMLElement &&
+    (target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable)
   ) {
     return true
   }
@@ -195,6 +199,7 @@ export function BookStage(props: BookStageProps): ReactNode {
     onChangeChapter,
     onReportRatio,
     onUserIntent,
+    onViewportShift,
     chapterRefs,
     bodyRef,
     probeParagraphRef,
@@ -211,6 +216,14 @@ export function BookStage(props: BookStageProps): ReactNode {
   const [measuredChapter, setMeasuredChapter] = useState<number>(-1)
   const [layoutVersion, setLayoutVersion] = useState<number>(0)
   const [motion, setMotion] = useState<TurnMotion | null>(null)
+  const viewportShiftRef = useRef(onViewportShift)
+  viewportShiftRef.current = onViewportShift
+
+  // 页位 / 重排 / 动效 / 换章都会让浮在旧几何上的「从本段听」钮失去锚点：
+  // 这里只通知清掉旧钮，不碰 onUserIntent（自动跟读翻页不是读者接管）。
+  useEffect(() => {
+    viewportShiftRef.current?.()
+  }, [spreadIndex, layoutVersion, motion, chapterIndex])
 
   const spreadIndexRef = useRef<number>(0)
   spreadIndexRef.current = spreadIndex

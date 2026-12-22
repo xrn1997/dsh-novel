@@ -104,6 +104,7 @@ function markup(
           importNotesCount={0}
           onOpenExport={() => {}}
           onListen={() => {}}
+          onListenFrom={() => {}}
           onClose={() => {}}
           onNavigate={() => {}}
           onTtsError={() => {}}

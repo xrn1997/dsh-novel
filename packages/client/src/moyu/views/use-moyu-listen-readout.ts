@@ -36,6 +36,18 @@ export interface ListenReadout {
   draftRate: number
 }
 
+/** 待机草稿里的播放参数（不含起播定位：`target` 是控制卡的「开始朗读」专属）。
+ *  `startMoyuListen` 与「从本段听」共用同一份构造，避免两处参数集合各自漂移。 */
+export function moyuDraftAudioOverrides(listenDraft: MoyuListenDraft): Omit<ListenStartOptions, 'target'> {
+  return {
+    ...(listenDraft.engineId !== undefined ? { engineId: listenDraft.engineId } : {}),
+    ...(listenDraft.voice !== undefined ? { voice: listenDraft.voice } : {}),
+    ...(listenDraft.rate !== undefined ? { rate: listenDraft.rate } : {}),
+    ...(listenDraft.volume !== undefined ? { volume: listenDraft.volume } : {}),
+    ...(listenDraft.timerChoice !== undefined ? { timerChoice: listenDraft.timerChoice } : {}),
+  }
+}
+
 /** 听书读数：待机/在播两套参数、坞面 aria、设置绑定与起播入口都从这里出。 */
 export function useMoyuListenReadout(input: {
   t: Translate
@@ -137,11 +149,7 @@ export function useMoyuListenReadout(input: {
    */
   const startMoyuListen = (ignoreDraftTarget = false): void => {
     const opts: ListenStartOptions = {
-      ...(listenDraft.engineId !== undefined ? { engineId: listenDraft.engineId } : {}),
-      ...(listenDraft.voice !== undefined ? { voice: listenDraft.voice } : {}),
-      ...(listenDraft.rate !== undefined ? { rate: listenDraft.rate } : {}),
-      ...(listenDraft.volume !== undefined ? { volume: listenDraft.volume } : {}),
-      ...(listenDraft.timerChoice !== undefined ? { timerChoice: listenDraft.timerChoice } : {}),
+      ...moyuDraftAudioOverrides(listenDraft),
       ...(!ignoreDraftTarget && idleStartMode === 'chapterStart'
         ? { target: { chapterIndex: draftStartChapter, paragraphIndex: 0 } }
         : {}),

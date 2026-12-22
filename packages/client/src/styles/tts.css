@@ -1027,21 +1027,93 @@
   width: 14px;
   height: 14px;
 }
-/* ── 选区起播（「从本段听」）────────────────────────────────────────────── */
-/* 浮在选区下方：反色是唯一能同时压住任意纸色与深浅控制器层的取法（纸墨互换）。 */
+/* ── 从本段听（悬停微按钮 / 选区备用胶囊；滚动 / 翻页 / 摸鱼三模式共用）────────── */
+/* 挂阅读器根 / 摸鱼舞台直接子层：绝对定位到挂载根局部坐标，脱离书页点击链与滚动裁剪。
+   z 序压在阅读器遮罩（--novel-z-mask）之下，打开面板哪一帧也不越到遮罩上；摸鱼舞台内另由
+   .is-moyu 落回 --novel-z-status（5 < 遮罩 10 < 菜单 1100）。
+   默认色为墨与纸的混合（浅纸 / 深纸均 ≥3:1 非文本对比度），移到按钮升为全墨 + 淡墨底。 */
+@keyframes novel-tts-from-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
 .novel-tts-from-here {
-  position: fixed;
-  transform: translateX(-50%);
-  z-index: var(--novel-z-panel);
-  padding: var(--novel-sp-2) var(--novel-sp-4);
+  position: absolute;
+  z-index: calc(var(--novel-z-mask) - 1);
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
   border: none;
-  border-radius: 999px;
-  background: var(--novel-paper-ink, var(--novel-text));
-  color: var(--novel-paper, var(--novel-bg));
+  background: transparent;
   font: inherit;
-  font-size: var(--novel-fs-sm);
   white-space: nowrap;
   cursor: pointer;
+  animation: novel-tts-from-fade var(--novel-dur-fast) ease-out;
+}
+.novel-tts-from-here svg {
+  pointer-events: none;
+}
+.novel-tts-from-here:focus-visible {
+  outline: 2px solid var(--novel-ring);
+  outline-offset: 2px;
+}
+/* 悬停微按钮：24×24 无底色热区（图标 15px 置中） */
+.novel-tts-from-here.is-hover {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 999px;
+  color: color-mix(in srgb, var(--novel-paper-ink) 64%, var(--novel-paper));
+  transition:
+    color var(--novel-dur-fast) ease,
+    background var(--novel-dur-fast) ease;
+}
+.novel-tts-from-here.is-hover[data-placement="inset"] {
+  background: color-mix(in srgb, var(--novel-paper) 88%, transparent);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--novel-paper-ink) 16%, transparent);
+}
+.novel-tts-from-here.is-hover:hover,
+.novel-tts-from-here.is-hover:focus-visible {
+  color: var(--novel-paper-ink);
+  background: color-mix(in srgb, var(--novel-paper-ink) 8%, transparent);
+}
+/* 选区备用胶囊：选区中点下沿，反色压住任意纸色与深浅控制器层。 */
+.novel-tts-from-here.is-selection {
+  gap: 6px;
+  padding: var(--novel-sp-2) var(--novel-sp-4);
+  border-radius: 999px;
+  transform: translateX(-50%);
+  background: var(--novel-paper-ink, var(--novel-text));
+  color: var(--novel-paper, var(--novel-bg));
+  font-size: var(--novel-fs-sm);
+  box-shadow: var(--novel-shadow-2);
+}
+/* 摸鱼模式：宿主灰阶 token，与轮尾 .novel-moyu-msg-action 同源；z 序在舞台层叠上下文内
+   （5 < 遮罩 10 < 菜单 1100）。inset 才加淡背板，避免悬停时贴着正文多出一块深色底。 */
+.novel-tts-from-here.is-moyu {
+  z-index: var(--novel-z-status);
+}
+.novel-tts-from-here.is-moyu.is-hover {
+  color: var(--novel-text-2);
+}
+.novel-tts-from-here.is-moyu.is-hover[data-placement="inset"] {
+  background: var(--novel-bg);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+.novel-tts-from-here.is-moyu.is-hover:hover,
+.novel-tts-from-here.is-moyu.is-hover:focus-visible {
+  color: var(--novel-text);
+  background: var(--novel-hover);
+}
+.novel-tts-from-here.is-moyu.is-selection {
+  background: var(--novel-layer-2);
+  color: var(--novel-text);
+  border: 1px solid var(--novel-border);
   box-shadow: var(--novel-shadow-2);
 }
 /* ── 全局听书浮窗（shell.overlay 常驻层；胶囊 / 展开两形态，尺寸走 miniBarLayout 值槽）──────── */
@@ -1792,6 +1864,10 @@
   .novel-tts-play,
   .novel-tts-range::-webkit-slider-thumb,
   .novel-tts-select {
+    transition: none;
+  }
+  .novel-tts-from-here {
+    animation: none;
     transition: none;
   }
 }

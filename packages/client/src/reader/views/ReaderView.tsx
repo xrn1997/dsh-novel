@@ -24,6 +24,7 @@ import { displayChapterTitle, isDarkPaper, paperInk, paperLiveInk, centerInScrol
 import { ErrorBanner } from '../../ui/bits.js'
 import { BookStage } from './BookStage.js'
 import { ChapterShell } from './ReaderChapterShell.js'
+import { ListenFromButton, useListenFromParagraph } from './listen-from-paragraph.js'
 import { ExportPanel } from '../../app/views/ExportPanel.js'
 import { ImportNotesPanel } from '../../app/views/ImportNotesPanel.js'
 import { MoyuOverlayLayer, MoyuStage } from '../../moyu/views/MoyuStage.js'
@@ -97,8 +98,8 @@ export function ReaderView({
     currentChapter,
     returnDepth,
     onListenFrom,
+    onMoyuListenFrom,
     onStartFromReading,
-    listenFrom,
     onListenPill,
     onMoyuListen,
     followBottomInset,
@@ -127,14 +128,6 @@ export function ReaderView({
         t,
       }),
     [session, sourceId, bookKey, title, deps, t],
-  )
-  /** 正文内链回调：scene 稳定，回调身份不能每次渲染都换（ChapterShell 的 memo 依赖它）。 */
-  const onBodyNavigate = useCallback(
-    (target: ReadingTarget, role: LinkRole): void => {
-      takeOverReading()
-      scene.bodyLink(target, role)
-    },
-    [scene, takeOverReading],
   )
   // 第三参 = getServerSnapshot：renderToString（smoke/SSR）必需，缺了直接抛
   const sceneState = useSyncExternalStore(
@@ -195,6 +188,33 @@ export function ReaderView({
   useShortcut('toggleMoyu', readerRoot, () => {
     setPref({ readingMode: prefs.readingMode === 'moyu' ? prefs.lastNormalMode : 'moyu' })
   })
+  /** 「从本段听」：按钮挂 `.novel-rdr` 根（脱离书页点击链），浮层 / 模态 / 摸鱼舞台由 suppressed 收起。 */
+  const listenFrom = useListenFromParagraph({
+    containerRef: bodyRef,
+    mountRef: readerRoot,
+    kind: isPaged ? 'page' : 'scroll',
+    ...(isPaged
+      ? { clipSelector: '.novel-book-track-clip', stageSelector: '.novel-book-stage' }
+      : { topInset: () => barRef.current?.getBoundingClientRect().height ?? 0, bottomInset: followBottomInset }),
+    liveActive: listen.showing && listen.busy,
+    suppressed: isMoyu || sceneState.surface !== null || sceneState.askShelf || ttsSettingsOpen,
+    enabled: !isMoyu,
+    resetKey: `${prefs.readingMode}:${prefs.fontSize}:${prefs.lineHeight}:${prefs.measure}:${bookKey}`,
+  })
+  const clearFrom = listenFrom.clear
+  /** 正文内链回调：scene 稳定，回调身份不能每次渲染都换（ChapterShell 的 memo 依赖它）。 */
+  const onBodyNavigate = useCallback(
+    (target: ReadingTarget, role: LinkRole): void => {
+      clearFrom()
+      takeOverReading()
+      scene.bodyLink(target, role)
+    },
+    [scene, takeOverReading, clearFrom],
+  )
+  const handleUserIntent = useCallback((): void => {
+    clearFrom()
+    takeOverReading()
+  }, [clearFrom, takeOverReading])
   /** 目录高亮取一次读数（一次 DOM 测量，不在滚动路径上）：只在抽屉开着时调；**章块逐章到货**时
    *  由拍点后回调调——必须排在绑定测量与 `settleJump` 落位之后，否则量到落位前的几何。 */
   const recomputeNavActive = useCallback((): void => {
@@ -542,6 +562,7 @@ export function ReaderView({
           importNotesCount={importNotes?.length ?? 0}
           onOpenExport={openExport}
           onListen={onMoyuListen}
+          onListenFrom={onMoyuListenFrom}
           onClose={closeMoyu}
           onNavigate={onBodyNavigate}
           onTtsError={(cause) => deps.pushError(ttsErrorMessage(t, cause))}
@@ -678,7 +699,8 @@ export function ReaderView({
             onNavigate={onBodyNavigate}
             onChangeChapter={onPagedChangeChapter}
             onReportRatio={onPagedReportRatio}
-            onUserIntent={takeOverReading}
+            onUserIntent={handleUserIntent}
+            onViewportShift={listenFrom.clear}
             chapterRefs={chapterRefs}
             bodyRef={bodyRef}
             probeParagraphRef={pagedProbeParagraphRef}
@@ -749,23 +771,17 @@ export function ReaderView({
         {/* 注释面板（脚注/附录）：面板是浮层，主阅读位置不受它影响；内链打开的关闭即回引用处 */}
         {!isMoyu && supplementPanel}
       </div>
-      {/* 「从本段听」浮钮：选区归属由阅读器一处判定；按下时不撤选区（撤了按钮来不及响应就失去上下文）。 */}
-      {!isMoyu && listenFrom.at !== null && (
-        <button
-          type="button"
-          className="novel-tts-from-here"
-          style={{ left: listenFrom.at.x, top: listenFrom.at.y }}
-          onMouseDown={(event) => {
-            event.preventDefault()
+      {/* 「从本段听」：悬停段落左缘的微按钮 / 键盘与触屏选区备用胶囊；挂在阅读器根上，不经过书页点击链。 */}
+      {!isMoyu && (
+        <ListenFromButton
+          at={listenFrom.at}
+          variant="paper"
+          buttonHandlers={listenFrom.buttonHandlers}
+          onClear={listenFrom.clear}
+          onListen={(at) => {
+            onListenFrom(at.chapterIndex, at.paragraphIndex)
           }}
-          onClick={() => {
-            const at = listenFrom.at
-            listenFrom.clear()
-            if (at !== null) onListenFrom(at.chapterIndex, at.paragraphIndex)
-          }}
-        >
-          {t('tts.startAt')}
-        </button>
+        />
       )}
       {/* 听书条：**只在本会话是这本书时挂载**——它也是「从阅读位置起播」的闸门。 */}
       {!isMoyu && listen.showing && (

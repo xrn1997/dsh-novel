@@ -383,7 +383,7 @@ describe('播放层 seek：章内段滑杆', () => {
 })
 
 describe('从本段听：选区落点归阅读器一处（监听不按已载章数长）', () => {
-  it('选中正文段 → 浮钮 → 从该段起播：章身份与段号都取自 DOM 归属', async () => {
+  it('键盘划选正文段 → 备用胶囊 → 从该段起播：章身份与段号都取自 DOM 归属', async () => {
     const deps = readerDeps()
     const { container } = renderReader(deps)
     await waitFor(() => expect(container.querySelector('[data-chapter="0"]')).not.toBeNull())
@@ -393,15 +393,17 @@ describe('从本段听：选区落点归阅读器一处（监听不按已载章�
     const selection = window.getSelection()
     selection?.removeAllRanges()
     selection?.addRange(range)
-    fireEvent.mouseUp(p)
+    fireEvent.keyDown(document, { key: 'ArrowRight', shiftKey: true })
+    fireEvent(document, new Event('selectionchange'))
 
     const button = await screen.findByRole('button', { name: '从本段听' })
+    expect(button.className).toContain('is-selection')
     await act(async () => {
       fireEvent.click(button)
     })
     await waitFor(() => expect(ttsPlayer.get().active).toBe(true))
     expect(ttsPlayer.get()).toMatchObject({ bookKey: 'k1', chapterIndex: 0, paragraphIndex: 1 })
-    expect(screen.queryByRole('button', { name: '从本段听' }), '起播后浮钮收起').toBeNull()
+    expect(screen.queryByRole('button', { name: '从本段听' }), '起播后按钮收起').toBeNull()
   })
 })
 

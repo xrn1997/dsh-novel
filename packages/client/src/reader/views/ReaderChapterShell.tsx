@@ -4,7 +4,7 @@ import { chapterBodyProjection } from '../../app/util.js'
 import { ChapterBody } from './ChapterBody.js'
 
 /** 已载章块：memo 以 (content, name, bookKey, onNavigate) 为界，父视图的 loading/currentChapter
- *  变化不再重渲历史章节。章身份写在 `data-chapter` 上，选区起播由阅读器一处监听按它归属。 */
+ *  变化不再重渲历史章节。章身份写在 `data-chapter` 上，「从本段听」由阅读器一处监听按它归属。 */
 export const ChapterShell = memo(function ChapterShell(props: {
   index: number
   content: ChapterContent

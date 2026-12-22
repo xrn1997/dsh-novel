@@ -6,6 +6,7 @@ import { DEFAULT_PREFS, normalizeMeasure, prefsStore, setPref } from '../../../p
 import { READER_CSS } from '../../../packages/client/src/styles.js'
 import { BookStage } from '../../../packages/client/src/reader/views/BookStage.js'
 import { PrefsPanel } from '../../../packages/client/src/reader/views/PrefsPanel.js'
+import { must } from '../../support/fixture.js'
 import type { ChapterContent } from '@dsh-novel/shared/wire.js'
 
 const SAMPLE_CHAPTER: ChapterContent = {
@@ -619,6 +620,90 @@ describe('BookStage interactions and animation modes', () => {
       )
       await waitFor(() => expect(view.container.querySelector('.novel-book-track.is-settled')).not.toBeNull())
       expect(takeModeAnchor).toHaveBeenCalledTimes(1)
+    } finally {
+      scrollWidth.mockRestore()
+    }
+  })
+
+  it('翻页 / 重排 / 换章触发 onViewportShift 清掉旧浮钮，且不冒充用户接管', async () => {
+    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.classList.contains('novel-book-track') ? 5000 : 0
+    })
+    try {
+      const onViewportShift = vi.fn()
+      const onUserIntent = vi.fn()
+      const common = {
+        totalChapters: 3,
+        content: SAMPLE_CHAPTER,
+        loading: false,
+        bookKey: 'book-1',
+        fontSize: 18,
+        lineHeight: 1.8,
+        measure: 680,
+        animation: 'none' as const,
+        initialRatio: 0,
+        listenParagraph: null,
+        listenFollowing: false,
+        keyboardBlocked: false,
+        onNavigate: () => {},
+        onChangeChapter: () => {},
+        onReportRatio: () => {},
+        onUserIntent,
+        onViewportShift,
+        chapterRefs: { current: [] as Array<HTMLDivElement | null> },
+        bodyRef: { current: null as HTMLDivElement | null },
+      }
+      const view = render(<BookStage {...common} chapterIndex={0} chapterName="第一章" />)
+      await waitFor(() => expect(view.container.querySelector('.novel-book-track.is-settled')).not.toBeNull())
+      onViewportShift.mockClear()
+      onUserIntent.mockClear()
+
+      fireEvent.click(view.getByLabelText('下一页'))
+      expect(onViewportShift, '翻页即清').toHaveBeenCalled()
+      expect(onUserIntent).toHaveBeenCalledTimes(1)
+
+      onViewportShift.mockClear()
+      onUserIntent.mockClear()
+      view.rerender(<BookStage {...common} chapterIndex={0} chapterName="第一章" fontSize={22} />)
+      await waitFor(() => expect(onViewportShift, '同章重排即清').toHaveBeenCalled())
+      expect(onUserIntent, '重排不是用户接管').not.toHaveBeenCalled()
+
+      onViewportShift.mockClear()
+      view.rerender(<BookStage {...common} chapterIndex={1} chapterName="第二章" fontSize={22} />)
+      expect(onViewportShift, '换章即清').toHaveBeenCalled()
+      expect(onUserIntent).not.toHaveBeenCalled()
+    } finally {
+      scrollWidth.mockRestore()
+    }
+  })
+
+  it('点页脚翻页按钮里的 svg 只翻一页：SVG 事件目标仍算交互件，不落进书页点击区', async () => {
+    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+      return this.classList.contains('novel-book-track') ? 5000 : 0
+    })
+    try {
+      const onUserIntent = vi.fn()
+      const view = render(stage({ totalChapters: 1, onUserIntent }))
+      await waitFor(() => expect(view.container.querySelector('.novel-book-track.is-settled')).not.toBeNull())
+      const shell = must(view.container.querySelector<HTMLElement>('.novel-book-shell'), 'book shell')
+      vi.spyOn(shell, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 1000,
+        bottom: 600,
+        width: 1000,
+        height: 600,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      })
+      const before = view.container.querySelector('[data-novel-page-num]')?.textContent
+      onUserIntent.mockClear()
+
+      const svg = must(view.getByLabelText('下一页').querySelector('svg'), 'next icon')
+      fireEvent.click(svg, { clientX: 900 })
+      expect(onUserIntent, '只翻一页，不因 svg 目标再触发书页点击').toHaveBeenCalledTimes(1)
+      expect(view.container.querySelector('[data-novel-page-num]')?.textContent).not.toBe(before)
     } finally {
       scrollWidth.mockRestore()
     }

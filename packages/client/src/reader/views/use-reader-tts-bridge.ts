@@ -25,8 +25,6 @@ import { ttsErrorMessage } from '../../tts/tts-error.js'
 
 import type { ListenStartOptions } from '../../tts/player.js'
 
-import { useListenFromSelection } from './listen-from-selection.js'
-
 import type { BookNavigation, ChapterContent } from '@dsh-novel/shared/wire.js'
 export function useReaderTtsBridge(sourceId: string, bookKey: string, title: string, deps: ReaderDeps) {
   const t = useCopy()
@@ -62,15 +60,12 @@ export function useReaderTtsBridge(sourceId: string, bookKey: string, title: str
   const moyuProbePositionRef = useRef<(() => ReadingPosition | null) | null>(null)
   /** 翻页模式下记录上一次听书章段，用于区分自然顺序推进（+1）与用户主动跳段/拖滑杆/切章。 */
   const lastPagedListenRef = useRef<{ chapterIndex: number; paragraphIndex: number } | null>(null)
-  /** 选区「从本段听」浮钮收起句柄：翻页模式靠 transform 切页不触发 scroll，翻页/跳章时一起收起。 */
-  const listenFromClearRef = useRef<(() => void) | null>(null)
   /** 上一帧是否翻页模式：从翻页切回滚动时，绑定首帧喂视口前先把页内比例摆成滚动位。 */
   const wasPagedRef = useRef(sessionPaged)
   /** 用户把视口带走：跟随即让位，挂起的自动定位与在途落位一并作废。
    *  让位状态机住 `follow-controller`（三种阅读方式共用一枚）；这里只调动词，落位动作仍归各模式。
    *  `takeOver()` 会走 `session.cancelJump()`：翻页时保留当前章加载，滚动时按锚点重记位置。 */
   const takeOverReading = useCallback((): void => {
-    listenFromClearRef.current?.()
     followControllerRef.current?.takeOver()
   }, [])
   /** 顶条（sticky）：它的高度就是滚动视口顶的固定遮挡，阅读位置一律按「条下方第一行」算。 */
@@ -223,13 +218,18 @@ export function useReaderTtsBridge(sourceId: string, bookKey: string, title: str
     },
     [startListeningAt],
   )
+  /** 摸鱼「从本段听」：独立于开关语义的 `onMoyuListen`（它在听时会暂停），永远走显式 target 起播；
+   *  待机 / 听他书时带上本书待机卡草稿参数，本书在听（含暂停）沿用当前会话参数与剩余定时。 */
+  const onMoyuListenFrom = useCallback(
+    (chapterIndex: number, paragraphIndex: number, draftOverrides?: Omit<ListenStartOptions, 'target'>): void => {
+      startListeningAt({ chapterIndex, paragraphIndex }, listen.showing ? undefined : draftOverrides)
+    },
+    [startListeningAt, listen.showing],
+  )
   /** 主动起播和定位会接回跟读（ADR-0128）。若读取探针就接回，切换模式时也会打断手动浏览。 */
   const onStartFromReading = useCallback((): void => {
     startListeningAt()
   }, [startListeningAt])
-  /** 选区起播的落点：document 监听只有阅读器一份（3 条，不随已载章数长），按段号 + 章身份归属。 */
-  const listenFrom = useListenFromSelection(bodyRef)
-  listenFromClearRef.current = listenFrom.clear
   /** 顶条 pill：没有会话时起播——位置来源链归播放层，视图只交当前章兜底；本书正在听时就是
    *  继续/暂停，再按一次不该把位置重置回去。 */
   const onListenPill = (): void => {
@@ -326,8 +326,8 @@ export function useReaderTtsBridge(sourceId: string, bookKey: string, title: str
     currentChapter,
     returnDepth,
     onListenFrom,
+    onMoyuListenFrom,
     onStartFromReading,
-    listenFrom,
     onListenPill,
     onMoyuListen,
     followBottomInset,

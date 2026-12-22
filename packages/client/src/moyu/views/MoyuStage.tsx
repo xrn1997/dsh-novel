@@ -659,6 +659,7 @@ function useStageModel(props: MoyuStageProps) {
 
   return {
     overlay: bindings.overlay,
+    listenFrom: bindings.listenFrom,
     reader: {
       t: bindings.t,
       bookChars,
@@ -733,6 +734,7 @@ function useStageModel(props: MoyuStageProps) {
       setListenRate,
       setListenTimer,
       startMoyuListen,
+      startMoyuListenFrom: bindings.startMoyuListenFrom,
       stopListening,
       tailListenLabel,
       toggleListenPlayback,

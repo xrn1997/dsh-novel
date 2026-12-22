@@ -1,6 +1,8 @@
 import { useMoyuOverlayController } from './use-moyu-overlay-controller.js'
+import { moyuDraftAudioOverrides } from './use-moyu-listen-readout.js'
+import { useListenFromParagraph } from '../../reader/views/listen-from-paragraph.js'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useIsomorphicLayoutEffect } from '../../app/use-isomorphic-layout-effect.js'
 import { useCopy } from '../../copy/index.js'
 
@@ -60,6 +62,12 @@ export interface MoyuStageProps {
   importNotesCount: number
   onOpenExport: () => void
   onListen: (options?: ListenStartOptions) => void
+  /** 「从本段听」：独立于 onListen 的开关语义，始终按显式章段起播。 */
+  onListenFrom: (
+    chapterIndex: number,
+    paragraphIndex: number,
+    draftOverrides?: Omit<ListenStartOptions, 'target'>,
+  ) => void
   onClose: () => void
   onNavigate: (target: ReadingTarget, role: LinkRole) => void
   onTtsError: (cause: unknown) => void
@@ -331,7 +339,33 @@ export function useMoyuStageBindings(props: MoyuStageProps) {
     treeRef,
   })
 
+  /** 「从本段听」：悬停微按钮 + 键盘 / 触屏选区兜底的落点监听。菜单、模态、非对话页一律收起。 */
+  const listenFrom = useListenFromParagraph({
+    containerRef: conversationRef,
+    mountRef: stageRef,
+    kind: 'moyu',
+    liveActive: listen.showing && listen.busy,
+    suppressed:
+      activeTab !== 'chat' ||
+      menu !== null ||
+      uiRef.current.ctxOpen ||
+      uiRef.current.quickOpen ||
+      sceneState.surface !== null ||
+      sceneState.askShelf ||
+      permissionConfirm !== null,
+    resetKey: `${bookKey}:${currentChapter}`,
+  })
+  const onListenFromProp = props.onListenFrom
+  const startMoyuListenFrom = useCallback(
+    (chapterIndex: number, paragraphIndex: number): void => {
+      onListenFromProp(chapterIndex, paragraphIndex, moyuDraftAudioOverrides(listenDraft))
+    },
+    [onListenFromProp, listenDraft],
+  )
+
   return {
+    listenFrom,
+    startMoyuListenFrom,
     setFoldedTurns,
     setExpandedThinking,
     setOpenResults,

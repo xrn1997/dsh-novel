@@ -17,6 +17,7 @@ import { MoyuDock } from './MoyuDock.js'
 
 import { MoyuChapterMenus } from './MoyuChapterMenus.js'
 import { MoyuListenMenu } from './MoyuListenMenu.js'
+import { ListenFromButton } from '../../reader/views/listen-from-paragraph.js'
 
 import { MoyuChromeMenus } from './MoyuChromeMenus.js'
 import { MoyuTrajectory } from './moyu-trajectory.js'
@@ -454,6 +455,15 @@ export function MoyuStageShell(props: MoyuStageModel): ReactNode {
 
         {props.overlay.dockOpen && <MoyuDock {...props.dock.dockProps} />}
       </div>
+
+      {/* 「从本段听」直接挂舞台根（.novel-moyu-shell 之外）：避开滚动裁剪与层叠上下文，z 序落在正文之上、菜单与遮罩之下。 */}
+      <ListenFromButton
+        at={props.listenFrom.at}
+        variant="moyu"
+        buttonHandlers={props.listenFrom.buttonHandlers}
+        onClear={props.listenFrom.clear}
+        onListen={(at) => props.audio.startMoyuListenFrom(at.chapterIndex, at.paragraphIndex)}
+      />
 
       {props.reader.overlays}
 
