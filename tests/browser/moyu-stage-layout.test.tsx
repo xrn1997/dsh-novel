@@ -13,7 +13,7 @@ import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { attachMoyuHost, refreshMoyuWorkspaces, resetMoyuHostForTests } from '../../packages/client/src/moyu/host.js'
 import { makeFakeMoyuHost } from '../client/moyu/fake-moyu-host.js'
 import { launchBrowser } from './epub-host.js'
-import { contrastRatio } from './panel-theme.js'
+import { contrastRatio, panelDocument } from './panel-theme.js'
 
 const ENABLED = BROWSER_GATE_ENABLED
 
@@ -694,6 +694,42 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼舞台', () => {
     expect(read.cast.surface.top, '菜单面仍在视口内').toBeGreaterThanOrEqual(0)
     expect(read.cast.surface.bottom, '菜单面收在视口底缘以上').toBeLessThanOrEqual(read.cast.viewportHeight + 0.5)
     expect(read.cast.panel.bottom, '面板收在菜单面内（不被裁切）').toBeLessThanOrEqual(read.cast.surface.bottom + 0.5)
+  })
+
+  it('听书控制卡的主按钮：深浅两档主题下「开始朗读」字样都读得清', async () => {
+    for (const theme of ['light', 'dark'] as const) {
+      const context = await browser.newContext({ viewport: { width: 1024, height: 720 } })
+      const page = await context.newPage()
+      await page.setContent(
+        panelDocument(
+          `<div class="novel-moyu-stage" style="position:fixed;inset:0">
+            <div class="novel-moyu-menu-surface is-dialog">
+              <div class="novel-moyu-listen">
+                <div class="novel-moyu-listen-hero">
+                  <button type="button" class="novel-moyu-listen-btn novel-moyu-listen-start"><span>开始朗读</span></button>
+                </div>
+              </div>
+            </div>
+            <div class="novel-moyu-menu-surface is-dialog">
+              <div class="novel-moyu-listen is-settings">
+                <div class="novel-tts-group"><div class="novel-tts-actions">
+                  <button type="button" class="novel-moyu-listen-inline-start">开始朗读</button>
+                </div></div>
+              </div>
+            </div>
+          </div>`,
+          theme,
+        ),
+      )
+      const buttons = page.getByRole('button', { name: '开始朗读' })
+      const count = await buttons.count()
+      for (let index = 0; index < count; index += 1) {
+        const ratio = await contrastRatio(buttons.nth(index))
+        expect(ratio, `${theme} 主题下第 ${index + 1} 枚「开始朗读」`).toBeGreaterThanOrEqual(4.5)
+      }
+      await context.close()
+      expect(count).toBe(2)
+    }
   })
 
   it('听书跟段扣掉吸底输入座：座盖住滚动区底部，落点让正在念的段整段落在座上方', async () => {
