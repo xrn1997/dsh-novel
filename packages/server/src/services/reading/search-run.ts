@@ -20,7 +20,7 @@ export interface SearchRunOptions {
   /** UI 面约定：缺省或空数组 = 未限定，搜全部参与源。 */
   sourceIds?: string[]
   onGroup?: (group: SearchGroup, index: number) => void
-  /** 协作式停止：置位后不再开新的源（在途的不撤回）。 */
+  /** 协作式停止：置位后不再开新的源；不负责中止在途（取消请传 `signal`）。 */
   shouldStop?: () => boolean
   /** 调用方取消：在途请求也随之中止；收尾时抛。 */
   signal?: AbortSignal

@@ -111,6 +111,8 @@ export function TtsDramaExport({
   const generation = useRef(0)
   /** 同一章内，取消后的立即查询和定时轮询都只能由最新发出的那一读更新界面。 */
   const statusSeq = useRef(0)
+  /** 已收到 `{ cancelled: true }` 确认的目标任务 id：跨 `refreshStatus` 保留，防止定时轮询作废取消后的立即查询而误报丢失。 */
+  const cancelConfirmedId = useRef<string | null>(null)
   /** 连续轮询失败计数：成功即清零，超过上限按「任务不在」收口。 */
   const pollFailures = useRef(0)
 
@@ -148,6 +150,7 @@ export function TtsDramaExport({
     setBusy(true)
     setError(null)
     setView(null)
+    cancelConfirmedId.current = null
     pollFailures.current = 0
     try {
       const started = await apiSend<unknown>(
@@ -178,14 +181,19 @@ export function TtsDramaExport({
       try {
         const job = jobOf(await apiGet<unknown>(ROUTES.ttsDramaExportStatus.path))
         if (stale()) return
+        const fallbackCancelled = opts?.fallbackCancelled === true || cancelConfirmedId.current !== null
         if (job === null || !belongsTo(job, bookKey, chapterIndex, engineId)) {
           // 取消已确认生效、但状态槽已被别章/别引擎的导出顶替（或服务端重启后为空）：
           // 按已取消收口，不把「槽位换人」误报成导出失败。
-          if (opts?.fallbackCancelled === true) {
+          cancelConfirmedId.current = null
+          if (fallbackCancelled) {
             setError(null)
             markCancelled()
           } else markLost()
           return
+        }
+        if (job.id !== cancelConfirmedId.current || job.phase !== 'running') {
+          cancelConfirmedId.current = null
         }
         pollFailures.current = 0
         setError(null)
@@ -214,8 +222,10 @@ export function TtsDramaExport({
       const receipt = await apiSend<unknown>(ROUTES.ttsDramaExportCancel, bodies.dramaExportCancel(targetId))
       if (generation.current !== run) return
       // 同章的新导出可能已在别处启动，以当前快照为准；回执确认取消生效而快照已换人时，
-      // 由 fallbackCancelled 落成本地已取消终态，而不是误报任务丢失。
-      await refreshStatus({ fallbackCancelled: cancelConfirmed(receipt) })
+      // 由 fallbackCancelled（及 cancelConfirmedId 跨轮询保留）落成本地已取消终态，而不是误报任务丢失。
+      const confirmed = cancelConfirmed(receipt)
+      if (confirmed) cancelConfirmedId.current = targetId
+      await refreshStatus({ fallbackCancelled: confirmed })
     } catch (e) {
       if (generation.current === run) setError(t('tts.export.failed', { detail: messageOf(e) }))
     }
@@ -228,6 +238,7 @@ export function TtsDramaExport({
     setView(null)
     setError(null)
     setBusy(false)
+    cancelConfirmedId.current = null
     pollFailures.current = 0
     if (engineId === BROWSER_TTS_ENGINE_ID) return
     void (async () => {

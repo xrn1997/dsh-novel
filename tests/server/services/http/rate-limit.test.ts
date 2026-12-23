@@ -87,4 +87,54 @@ describe('RateLimiter', () => {
     await limiter.acquire()
     expect(sleeps).toEqual([])
   })
+
+  it('排队等待队头休眠期间取消立即退队，且不破坏队头与后续排队', async () => {
+    let now = 0
+    let releaseHead!: () => void
+    const limiter = new RateLimiter(
+      { limit: 1, intervalMs: 5_000 },
+      {
+        now: () => now,
+        sleep: async (ms) => {
+          await new Promise<void>((resolve) => {
+            releaseHead = () => {
+              now += ms
+              resolve()
+            }
+          })
+        },
+      },
+    )
+    await limiter.acquire() // 占满窗口
+    const head = limiter.acquire() // 队头进入 5000ms 休眠
+    const ctrl = new AbortController()
+    const queued = limiter.acquire(ctrl.signal) // 排在队头之后
+    await Promise.resolve()
+    ctrl.abort(new Error('排队取消'))
+    // 队头仍在休眠，排队者必须立刻 reject 而非等到 releaseHead
+    await expect(queued).rejects.toThrow('排队取消')
+    releaseHead()
+    await expect(head).resolves.toBeUndefined()
+  })
+
+  it('已获槽但等待方尚未回执时取消：按已获槽兑现，不留下被拒的空占位', async () => {
+    let now = 0
+    const sleeps: number[] = []
+    const limiter = new RateLimiter(
+      { limit: 1, intervalMs: 1_000 },
+      {
+        now: () => now,
+        sleep: async (ms) => {
+          sleeps.push(ms)
+          now += ms
+        },
+      },
+    )
+    const ctrl = new AbortController()
+    const first = limiter.acquire(ctrl.signal)
+    queueMicrotask(() => ctrl.abort(new Error('迟到取消')))
+    await expect(first).resolves.toBeUndefined()
+    await limiter.acquire()
+    expect(sleeps).toEqual([1_000])
+  })
 })

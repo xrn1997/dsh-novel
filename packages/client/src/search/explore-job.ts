@@ -55,8 +55,8 @@ export interface ExploreJobView {
   /** 把**当前这一轮**再打一页（同一轮 id，客户端不累积）。**409 不是故障**：它只有「此刻没得
    *  可加载」一个意思，照实收掉按钮，不许挂红条；其余失败才有红条。 */
   loadMore: () => void
-  /** 停止当前这一轮正在跑的那一批（带快照里的批次号）：服务端立即落终态，已抓到的书单保留；
-   *  在途那一页不撤回。批次号未知时不发（没有可归责的批次）。 */
+  /** 停止当前这一轮正在跑的那一批（带快照里的批次号）：服务端立即落终态并中止在途那一页抓取，
+   *  已抓到的书单保留。批次号未知时不发（没有可归责的批次）。 */
   cancel: () => void
 }
 
@@ -192,7 +192,7 @@ export function useExploreJob(deps: JobWatchDeps, t: Translate = zhTranslate): E
    */
   const loadMore = useCallback((): void => {
     const before = roundRef.current
-    if (before === null) return
+    if (before === null || before.running) return
     const roundId = before.id
     const prevBatch = before.batch
     patchRoundSync({ running: true, batch: null })

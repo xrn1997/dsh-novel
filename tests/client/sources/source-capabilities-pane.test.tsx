@@ -129,6 +129,23 @@ describe('能力授权面板（私网 / WebView）', () => {
     expect(screen.getByLabelText<HTMLInputElement>('允许启动浏览器（WebView）').checked).toBe(true)
   })
 
+  it('独立挂载未传 reloadSeq 时，清单更新即按最新服务端快照清掉本地叠加层', async () => {
+    const apiSend = vi.fn().mockResolvedValue({ ...DEFAULT_CAPABILITIES, net: 'private' } satisfies SourceCapabilities)
+    const deps = makeDeps({ apiSend })
+    const view = (list: SourcePublic[]) => (
+      <SourceList sources={list} job={null} onChanged={() => {}} onProbe={() => {}} onImport={() => {}} deps={deps} />
+    )
+    const { container, rerender } = render(view([src()]))
+    openPane(container)
+    fireEvent.click(screen.getByLabelText('允许访问局域网'))
+    fireEvent.click(screen.getByRole('button', { name: '保存权限' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '保存权限' })).toBeNull())
+
+    rerender(view([src(granted)]))
+    openPane(container)
+    expect(screen.getByLabelText<HTMLInputElement>('允许启动浏览器（WebView）').checked).toBe(true)
+  })
+
   it('已授予两格后撤销：一次保存把两位都写回最保守档', async () => {
     const { deps, container } = renderList(src(granted))
     openPane(container)

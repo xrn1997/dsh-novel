@@ -635,4 +635,17 @@ describe('useExploreJob · 停止', () => {
     await waitFor(() => expect(result.current.error).toContain('停止分类浏览失败'))
     expect(result.current.round?.running).toBe(true)
   })
+
+  it('loadMore：运行中重入被忽略，不发重复请求也不清空当前批次号', async () => {
+    const apiSend = vi.fn(async () => ({ jobId: 'j1' }))
+    const deps = makeCoreDeps({
+      apiGet: vi.fn(async () => ({ job: snap({ id: 'j1', batch: 3, phase: 'running' }) })),
+      apiSend,
+    })
+    const { result } = renderHook(() => useExploreJob(deps))
+    await waitFor(() => expect(result.current.round).toMatchObject({ id: 'j1', batch: 3, running: true }))
+    act(() => result.current.loadMore())
+    expect(apiSend).not.toHaveBeenCalled()
+    expect(result.current.round?.batch).toBe(3)
+  })
 })

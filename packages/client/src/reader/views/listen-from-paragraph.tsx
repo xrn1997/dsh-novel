@@ -76,6 +76,20 @@ function clientRectsOf(element: HTMLElement): RectLike[] {
   return valid.length > 0 ? valid : [element.getBoundingClientRect()]
 }
 
+/** 列表 / 引用的 padding 与左边框把正文推离装饰块外缘；gutter 要退到那之外才不压住标记与竖线。 */
+function gutterInsetOf(paragraph: HTMLElement, root: HTMLElement): number {
+  let inset = 0
+  for (let node = paragraph.parentElement; node !== null && node !== root; node = node.parentElement) {
+    if (!node.matches('blockquote, ul, ol')) continue
+    const style = getComputedStyle(node)
+    const padding = Number.parseFloat(style.paddingLeft)
+    const border = Number.parseFloat(style.borderLeftWidth)
+    if (Number.isFinite(padding)) inset += padding
+    if (Number.isFinite(border)) inset += border
+  }
+  return inset
+}
+
 function lineHeightOf(element: HTMLElement): number {
   const style = typeof getComputedStyle === 'function' ? getComputedStyle(element) : null
   const lineHeight = style === null ? Number.NaN : Number.parseFloat(style.lineHeight)
@@ -324,6 +338,8 @@ export function useListenFromParagraph(options: UseListenFromParagraphOptions): 
     let hideTimer: number | null = null
     let modality: 'mouse' | 'keyboard' | 'touch' | null = null
     let activeEl: HTMLElement | null = null
+    /** 当前悬停段是否含多个可见片段（如多栏跨页长段）：单片段落段内移动落点恒定，无需每次 pointermove 重测布局。 */
+    let activeMultiFragment = false
     let pendingEl: HTMLElement | null = null
     let overButton = false
     let pointer = { x: 0, y: 0 }
@@ -346,6 +362,7 @@ export function useListenFromParagraph(options: UseListenFromParagraphOptions): 
       cancelHide()
       modality = null
       activeEl = null
+      activeMultiFragment = false
       overButton = false
       targetElRef.current = null
       updateAt(null)
@@ -354,31 +371,39 @@ export function useListenFromParagraph(options: UseListenFromParagraphOptions): 
       const mount = containerRefNow.current.mountRef?.current?.getBoundingClientRect() ?? null
       return { x: point.x - (mount?.left ?? 0), y: point.y - (mount?.top ?? 0) }
     }
-    const computeHoverAt = (paragraph: HTMLElement, point: { x: number; y: number }): ListenFromAt | null => {
+    const computeHoverAt = (
+      paragraph: HTMLElement,
+      point: { x: number; y: number },
+    ): { at: ListenFromAt; multiFragment: boolean } | null => {
       const current = containerRefNow.current
       const root = current.containerRef.current
       if (root === null || !paragraph.isConnected) return null
       const owner = paragraphOwnerOf(paragraph, root)
       if (owner === null) return null
       const context = measureContextOf(current, root)
+      const fragments = clientRectsOf(paragraph)
       const anchor = resolveHoverAnchor({
-        fragments: clientRectsOf(paragraph),
+        fragments,
         pointer: point,
         clip: context.clip,
         viewport: context.viewport,
         containerLeft: context.containerLeft,
+        gutterInset: gutterInsetOf(paragraph, root),
         page: context.page,
         lineHeight: lineHeightOf(paragraph),
       })
       if (anchor === null) return null
       const local = toLocal({ x: anchor.x, y: anchor.y })
       return {
-        chapterIndex: owner.chapterIndex,
-        paragraphIndex: owner.paragraphIndex,
-        x: local.x,
-        y: local.y,
-        placement: anchor.placement,
-        mode: 'hover',
+        at: {
+          chapterIndex: owner.chapterIndex,
+          paragraphIndex: owner.paragraphIndex,
+          x: local.x,
+          y: local.y,
+          placement: anchor.placement,
+          mode: 'hover',
+        },
+        multiFragment: fragments.length > 1,
       }
     }
     const scheduleHide = (): void => {
@@ -426,9 +451,13 @@ export function useListenFromParagraph(options: UseListenFromParagraphOptions): 
         cancelShow()
         cancelHide()
         const current = atRef.current
-        if (current !== null && current.mode === 'hover') {
+        // 仅多片段段落（如多栏跨页长段）需要随指针移动重算所在片段；单片段落段内落点恒定，跳过每次 pointermove 的布局测量。
+        if (current !== null && current.mode === 'hover' && activeMultiFragment) {
           const next = computeHoverAt(paragraph, pointer)
-          if (next !== null) updateAt(next)
+          if (next !== null) {
+            activeMultiFragment = next.multiFragment
+            updateAt(next.at)
+          }
         }
         return
       }
@@ -448,8 +477,9 @@ export function useListenFromParagraph(options: UseListenFromParagraphOptions): 
         if (next === null) return
         cancelHide()
         activeEl = pending
+        activeMultiFragment = next.multiFragment
         targetElRef.current = pending
-        updateAt(next)
+        updateAt(next.at)
       }, HOVER_SHOW_MS)
     }
 

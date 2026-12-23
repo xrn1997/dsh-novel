@@ -29,11 +29,13 @@
 .novel-moyu-stage :where(button, input, textarea) {
   font: inherit;
 }
-.novel-moyu-stage button {
+/* 用 :where(button) 降为单类特异度（与上条 :where(button, input, textarea) 同口径），
+   不压过后续单类按钮色（如 .novel-moyu-att-remove / .novel-moyu-send / .novel-moyu-listen-start）。 */
+.novel-moyu-stage :where(button) {
   color: inherit;
   cursor: pointer;
 }
-.novel-moyu-stage button:disabled {
+.novel-moyu-stage :where(button):disabled {
   cursor: default;
 }
 .novel-moyu-stage button:focus-visible,

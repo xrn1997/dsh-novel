@@ -52,18 +52,30 @@ export class RateLimiter {
   }
 
   acquire(signal?: AbortSignal): Promise<void> {
-    const run = this.tail.then(() => this.tick(signal))
+    if (signal?.aborted === true) return Promise.reject(abortReasonOf(signal))
+    let granted = false
+    const run = this.tail.then(() => this.tick(signal, () => (granted = true)))
     this.tail = run.catch(() => undefined)
-    return run
+    // 排队等前一个调用完成时也要立即响应取消：不能干等队头的整段限速休眠；
+    // 队尾链仍保留 run（轮到它时因 signal.aborted 立即跳过），不破坏后续排队的串行性。
+    return signal === undefined ? run : waitAbortable(run, signal, () => granted)
   }
 
-  private async tick(signal?: AbortSignal): Promise<void> {
+  private async tick(signal?: AbortSignal, onGrant?: () => void): Promise<void> {
     signal?.throwIfAborted()
     const rule = this.rule
-    if (rule === null) return
+    if (rule === null) {
+      onGrant?.()
+      return
+    }
     const now = (): number => this.clock.now?.() ?? Date.now()
-    const sleep = (ms: number): Promise<void> =>
-      this.clock.sleep?.(ms) ?? new Promise((resolve) => setTimeout(resolve, ms))
+    const sleep = (ms: number): Promise<void> => {
+      if (this.clock.sleep !== undefined) {
+        const wait = this.clock.sleep(ms)
+        return signal === undefined ? wait : waitAbortable(wait, signal)
+      }
+      return sleepTimer(ms, signal)
+    }
 
     for (;;) {
       const at = now()
@@ -74,6 +86,7 @@ export class RateLimiter {
       }
       if (this.times.length < rule.limit) {
         this.times.push(at)
+        onGrant?.()
         return
       }
       const head = this.times[0]
@@ -81,18 +94,40 @@ export class RateLimiter {
       // 不拿「不等待」冒充一次正常放行。
       if (head === undefined) throw new Error('限速器状态不一致：窗口内记了 limit 次却取不到最早一次')
       const waitMs = rule.intervalMs - (at - head)
-      if (signal === undefined) await sleep(waitMs)
-      else await waitAbortable(sleep(waitMs), signal)
+      await sleep(waitMs)
       signal?.throwIfAborted()
     }
   }
 }
 
-/** 限速排队期间的取消：已取消的请求立刻退队，不再占着槽位等到窗口滑出。 */
-function waitAbortable(wait: Promise<void>, signal: AbortSignal): Promise<void> {
+/** 默认定时器休眠：取消时立即 clearTimeout，并 unref 避免短命进程被长限速窗口吊住。 */
+function sleepTimer(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted === true) return Promise.reject(abortReasonOf(signal))
+  return new Promise<void>((resolve, reject) => {
+    let onAbort: (() => void) | undefined
+    const timer = setTimeout(() => {
+      if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    timer.unref()
+    if (signal !== undefined) {
+      const scoped = signal
+      onAbort = (): void => {
+        clearTimeout(timer)
+        reject(abortReasonOf(scoped))
+      }
+      scoped.addEventListener('abort', onAbort, { once: true })
+    }
+  })
+}
+
+/** 限速排队期间的取消：已取消的请求立刻退队，不再占着槽位等到窗口滑出。
+ *  `acquired` 一旦为真，槽位已经记入窗口，就不再允许取消把这一发改判失败（否则会留下幽灵占用）。 */
+function waitAbortable(wait: Promise<void>, signal: AbortSignal, acquired?: () => boolean): Promise<void> {
   if (signal.aborted) return Promise.reject(abortReasonOf(signal))
   return new Promise<void>((resolve, reject) => {
     const onAbort = (): void => {
+      if (acquired?.() === true) return
       reject(abortReasonOf(signal))
     }
     signal.addEventListener('abort', onAbort, { once: true })

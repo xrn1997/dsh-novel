@@ -56,7 +56,7 @@ function emptyRound(id: string, keyword: string): Acc {
 
 export interface SearchJobView {
   round: SearchRound | null
-  /** 停止本轮：服务端立刻进终态，**已搜出的分组一律保留**；在途的最多 searchParallel 条不撤回。 */
+  /** 停止本轮：服务端立刻进终态并中止在途请求，**已搜出的分组一律保留**。 */
   cancel: () => void
   /** 读面/写面层面的失败——与「某源未响应」（分组里的 error）不同层 */
   error: string | null

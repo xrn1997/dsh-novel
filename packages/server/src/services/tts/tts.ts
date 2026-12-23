@@ -208,8 +208,11 @@ export class TtsService {
     plan: TtsSynthesisPlan,
     signal: AbortSignal | undefined,
   ): Promise<{ key: string; appliedRate: number }> {
-    let job = this.inFlight.get(key)
-    if (job !== undefined && job.ctrl.signal.aborted) {
+    // 循环重查：多个新调用方同时等待旧槽收口且旧槽 reject 时，先醒来的一方已建好新槽，后醒来者必须合并加入而非覆盖。
+    let job: InFlightSynthesis | undefined
+    for (;;) {
+      job = this.inFlight.get(key)
+      if (job === undefined || !job.ctrl.signal.aborted) break
       // 上一轮已被所有等待方放弃：它可能仍在写缓存。等它收口，成功就复用同一份结果，失败才起第二轮；
       // 但新调用方自己的取消必须立刻生效——不能挂在旧槽收口上，也不把成功回执交给已取消的一方。
       const stale = job
@@ -236,7 +239,6 @@ export class TtsService {
       } catch {
         if (signal?.aborted === true) throw abortReasonOf(signal)
         if (this.inFlight.get(key) === stale) this.inFlight.delete(key)
-        job = undefined
       }
     }
     if (job === undefined) {

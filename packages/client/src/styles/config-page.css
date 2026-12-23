@@ -325,6 +325,7 @@
 }
 .novel-cfg-navitem:focus-visible,
 .novel-cfg-reset:focus-visible,
+.novel-cfg-reselect:focus-visible,
 .novel-cfg-clear:focus-visible,
 .novel-cfg-only:focus-visible,
 .novel-cfg-retry:focus-visible,
@@ -541,7 +542,8 @@
   border-radius: 50%;
   background: var(--novel-business);
 }
-.novel-cfg-reset {
+.novel-cfg-reset,
+.novel-cfg-reselect {
   flex: none;
   height: 22px;
   padding: 0 var(--novel-sp-2);
@@ -557,12 +559,17 @@
     color var(--novel-dur) var(--novel-ease),
     background var(--novel-dur) var(--novel-ease);
 }
-.novel-cfg-reset:hover {
+.novel-cfg-reselect {
+  margin-left: var(--novel-sp-2);
+}
+.novel-cfg-reset:hover,
+.novel-cfg-reselect:hover {
   color: var(--novel-text);
   border-color: var(--novel-border-strong);
   background: var(--novel-hover);
 }
-.novel-cfg-reset:disabled {
+.novel-cfg-reset:disabled,
+.novel-cfg-reselect:disabled {
   cursor: default;
   opacity: 0.5;
 }
@@ -859,12 +866,13 @@
   font-family: var(--novel-font-mono);
   font-size: var(--novel-fs-xs);
 }
-/* 窄档（卡片自身不足 760px）：导航折成顶部横向一排（当前项底线），行内「标签在上、控件在下」。 */
+/* 窄档（卡片自身不足 760px）：导航折成顶部横向一排（当前项底线），行内「标签在上、控件在下」。
+   页头水平内边距保持 sp-6，在下方 620px 处与书架、书源管理同步收到 sp-5。 */
 @container (max-width: 760px) {
   .novel-cfg-head {
     flex-wrap: wrap;
     align-items: stretch;
-    padding: var(--novel-sp-5) var(--novel-sp-5) var(--novel-sp-3);
+    padding-block: var(--novel-sp-5) var(--novel-sp-3);
   }
   .novel-cfg-tools {
     flex: 1 1 100%;
@@ -960,6 +968,9 @@
   }
 }
 @container novel-panel (max-width: 620px) {
+  .novel-cfg-head {
+    padding-inline: var(--novel-sp-5);
+  }
   [data-novel-view="settings"] > .novel-cfg-note {
     padding: var(--novel-sp-5);
   }
@@ -969,7 +980,8 @@
   .novel-cfg-field,
   .novel-cfg-filter,
   .novel-cfg-only,
-  .novel-cfg-reset {
+  .novel-cfg-reset,
+  .novel-cfg-reselect {
     transition: none;
   }
 }

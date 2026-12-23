@@ -352,4 +352,28 @@ describe('TtsDramaExport · 启动与进度', () => {
     await waitFor(() => expect(screen.queryByRole('link', { name: '下载音频' })).toBeNull())
     expect(screen.getByRole('button', { name: '导出本章有声剧' })).toBeTruthy()
   })
+
+  it('取消确认后的状态读若被周期轮询抢先覆盖且槽位换人，仍收口为已取消而非任务丢失', async () => {
+    const runningJob = viewOf({ id: 'exp-race', done: 1, total: 4 })
+    let getCalls = 0
+    const cancelGet = deferred<unknown>()
+    apiGetMock.mockImplementation(async () => {
+      getCalls += 1
+      if (getCalls === 1) return { job: runningJob }
+      if (getCalls === 2) {
+        // 取消后立即发出的 refreshStatus({ fallbackCancelled: true }) 先挂起
+        return await cancelGet.promise
+      }
+      // 周期轮询后发先到，且服务端槽位已为空
+      return { job: null }
+    })
+    apiSendMock.mockResolvedValue({ cancelled: true })
+    renderExport({ pollIntervalMs: 30 })
+    const cancelBtn = await screen.findByRole('button', { name: '取消导出' })
+    fireEvent.click(cancelBtn)
+    await waitFor(() => expect(getCalls).toBeGreaterThanOrEqual(3))
+    cancelGet.resolve({ job: null })
+    expect(await screen.findByText(/已取消/)).toBeTruthy()
+    expect(screen.queryByText(/已不在服务端/)).toBeNull()
+  })
 })

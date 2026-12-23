@@ -462,6 +462,19 @@ describe('多栏 / 降级纯几何', () => {
     expect(narrow).toEqual({ x: 10, y: 74, placement: 'inset' })
   })
 
+  it('列表 / 引用缩进：gutter 从装饰块外缘起算，不让按钮占住标记或竖线的位置', () => {
+    const anchor = resolveHoverAnchor({
+      fragments: [{ left: 118, top: 100, right: 400, bottom: 200 }],
+      pointer: { x: 150, y: 110 },
+      clip: { left: 0, top: 0, right: 800, bottom: 600 },
+      viewport,
+      containerLeft: 0,
+      gutterInset: 18,
+      lineHeight: 24,
+    })
+    expect(anchor).toEqual({ x: 118 - 18 - 30, y: 100, placement: 'gutter' })
+  })
+
   it('翻页左栏与左翻页提示重叠时降级 inset 并避让提示区域', () => {
     const avoid = { left: 30, top: 190, right: 54, bottom: 232 }
     const result = resolveHoverAnchor({
@@ -593,5 +606,25 @@ describe('多栏 / 降级纯几何', () => {
     })
     expect(tiny.x).toBeGreaterThanOrEqual(100)
     expect(tiny.y).toBeGreaterThanOrEqual(100)
+  })
+
+  it('悬停落点：宿主侧栏展开（面板左移至 260px）时，inset 与翻页避让均不越出舞台左缘', () => {
+    const clip = { left: 260, top: 48, right: 620, bottom: 720 }
+    const anchor = resolveHoverAnchor({
+      fragments: [{ left: 264, top: 300, right: 580, bottom: 324 }],
+      pointer: { x: 280, y: 312 },
+      clip,
+      viewport: { width: 1280, height: 800 },
+      page: {
+        stageLeft: 260,
+        spread: false,
+        // 极端高窄避让区压满左缘（上下空间不足，右侧也被夹紧），不得选到 stageLeft 左侧的 leftX
+        avoid: { left: 260, top: 48, right: 610, bottom: 720 },
+      },
+      lineHeight: 24,
+    })
+    expect(anchor).not.toBeNull()
+    expect(anchor?.placement).toBe('inset')
+    expect(anchor?.x).toBeGreaterThanOrEqual(264)
   })
 })

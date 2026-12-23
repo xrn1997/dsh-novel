@@ -115,7 +115,7 @@ export const ROUTES = {
   exploreListStatus: route('GET', SEG.explore, SEG.list, SEG.jobStatus),
   /** 分类轮次的状态信号流（SSE，每帧一份全量快照） */
   exploreListStream: route('GET', SEG.explore, SEG.list, SEG.jobStream),
-  /** 停止分类轮次指定的那一批：body `{jobId, batch}`（batch = 快照里的批次号），已抓到的书单保留，在途那一页不撤回。 */
+  /** 停止分类轮次指定的那一批：body `{jobId, batch}`（batch = 快照里的批次号），已抓到的书单保留，同时经 AbortSignal 中止在途那一页。 */
   exploreListCancel: route('POST', SEG.explore, SEG.list, SEG.jobCancel),
   book: route('GET', SEG.book),
   toc: route('GET', SEG.toc),

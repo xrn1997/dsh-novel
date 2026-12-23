@@ -361,13 +361,16 @@ describe('ExploreJobs 同轮续页的守卫', () => {
     const jobs = new ExploreJobs()
     let staleEmit: (g: SearchGroup) => void = () => {}
     let staleFinish: () => void = () => {}
-    jobs.start('s1', '玄幻', (emit) => {
+    let activeSignal: AbortSignal | undefined
+    jobs.start('s1', '玄幻', (emit, _page, signal) => {
       staleEmit = emit
+      activeSignal = signal
       return new Promise<void>((res) => {
         staleFinish = res
       }) // 挂在途：只有测试放行才收手
     })
-    expect(jobs.cancel('用户停止')).toBe(true) // 取消只落终态：在途请求不撤回，运行器仍在
+    expect(jobs.cancel('用户停止')).toBe(true) // 取消立即落终态并中止在途批；运行器等测试放行才收手
+    expect(activeSignal?.aborted, '取消同步中止在途抓取').toBe(true)
 
     let pageFinish: () => void = () => {}
     jobs.advance('玄幻', (emit) => {
@@ -555,6 +558,33 @@ describe('ExploreJobs.subscribe', () => {
     expect(seen).toEqual([
       { books: 1, page: 1, phase: 'running' }, // 起跑首帧：基线仍是第 1 页
       { books: 2, page: 2, phase: 'done' }, // 终态帧：并入与页码一步到位
+    ])
+    off()
+  })
+
+  it('在途换轮先切槽再结算旧轮：订阅者只看到新轮运行帧，不收到旧轮失败帧', async () => {
+    const jobs = new ExploreJobs()
+    let prevSignal: AbortSignal | undefined
+    jobs.start('s1', '玄幻', (_emit, _page, signal) => {
+      prevSignal = signal
+      return new Promise<void>(() => {})
+    })
+    const seen: Array<{ sourceId: string; batch: number; phase: string }> = []
+    const off = jobs.signal.subscribe(() => {
+      const s = jobs.snapshot()
+      seen.push({ sourceId: s?.sourceId ?? '', batch: s?.batch ?? -1, phase: s?.phase ?? 'none' })
+    })
+    jobs.start('s2', '都市', async (emit) => {
+      emit(group([hit('新书')], 's2'))
+    })
+    expect(prevSignal?.aborted, '旧批抓取同步中止').toBe(true)
+    expect(seen, '切换瞬间只发新轮首帧，不推旧轮 failed 把 SSE 关掉').toEqual([
+      { sourceId: 's2', batch: 1, phase: 'running' },
+    ])
+    await tick(5)
+    expect(seen).toEqual([
+      { sourceId: 's2', batch: 1, phase: 'running' },
+      { sourceId: 's2', batch: 2, phase: 'done' },
     ])
     off()
   })

@@ -359,152 +359,159 @@ export class SourceRegistry {
   async edit<T>(recipe: (tx: SourceEdit) => T, opts?: { skipUnchanged?: boolean; onCommit?: () => void }): Promise<T> {
     if (this.disposed) throw new Error('书源写闸已关闭（插件已卸载）：拒绝写入')
     return this.exclusive(async () => {
-      // 仅记录本次写过的行。更新只替换顶层字段，逆序撤销时保留列表和行的活体身份。
-      const undo: (() => void)[] = []
-      const legacyDeletions = new Set<string>()
-      /** 本次确实写入/清除过凭据的 id（尺寸判提交要求；Set 不被 TS 窄化成字面量）。 */
-      const requiredWrites = new Set<string>()
-      let removalCount = 0
-      const removeAll = (ids: string[]): number => {
-        const removed = this.removeAll(ids, undo)
-        removalCount += removed
-        return removed
-      }
-      // 编辑只能从隔离名单移除条目，新增隔离只发生在加载时。
-      const quarantineCount = this.quarantined.length
-      const change = (id: string, apply: () => boolean): boolean => {
-        const row = this.get(id)
-        if (!row) return false
-        const before = { ...row }
-        undo.push(() => {
-          for (const key of Object.keys(row)) if (!Object.hasOwn(before, key)) Reflect.deleteProperty(row, key)
-          Object.assign(row, before)
-        })
-        return apply()
-      }
-      const rollback = (): void => {
-        for (const revert of undo.reverse()) revert()
-        this.reindex()
-      }
-      /** 凭据写入的唯一入口：规范形落内存，并按「值变了 / 是 legacy 登出」记提交要求。 */
-      const applyAuth = (id: string, nextRaw: unknown): boolean => {
-        const row = this.get(id)
-        if (!row) return false
-        const prev = row.auth
-        const parsed = nextRaw === undefined ? { auth: undefined, issues: [] } : parseAuth(nextRaw)
-        if (parsed.issues.length > 0) log.warn(`书源 ${id} 的登录态字段被忽略：${parsed.issues.join('；')}`)
-        const next = parsed.auth
-        // 等值写不是凭据变更：不记提交要求（只读会话里等值 setAuth 按 no-op 成功，与 TTS 同口径），
-        // 也不动坏原文——no-op 登出不销毁唯一证据（vault 对损坏条目同样保留）。
-        if (sameAuthOrUndefined(prev, next)) return true
-        const raw = this.unparsed.get(id)
-        if (raw !== undefined) {
-          this.unparsed.delete(id)
-          undo.push(() => this.unparsed.set(id, raw))
-        }
-        requiredWrites.add(id)
-        if (prev !== undefined && next === undefined && this.legacy.has(id)) legacyDeletions.add(id)
-        return change(id, () => this.setAuth(id, next))
-      }
-      let result: T
+      // 事务期间暂停前一次的惰性防抖定时器：避免异步提交（写隔离名单 / vault.sync）途中触发 `persistedRows()`
+      // 把未提交修改或未剥离的明文 auth 写进 sources.json；回滚或跳过写盘时由 finally 恢复定时器。
+      const releaseHold = this.writer.hold(this.file)
       try {
-        result = recipe({
-          atAddress: (baseUrl) => this.atAddress(baseUrl),
-          add: (r) => {
-            const row = this.add(r)
-            undo.push(() => {
-              this.sources.pop()
-            })
-            return row
-          },
-          replace: (id, r) => {
-            const before = this.get(id)
-            const row = this.replace(id, r)
-            if (before)
-              undo.push(() => {
-                this.sources[this.sources.indexOf(row)] = before
-              })
-            return row
-          },
-          remove: (id) => removeAll([id]) > 0,
-          removeAll,
-          setStatus: (id, s, d, p, r) => change(id, () => this.setStatus(id, s, d, p, r)),
-          setEnabled: (id, e) => change(id, () => this.setEnabled(id, e)),
-          setAiSearch: (id, e) => change(id, () => this.setAiSearch(id, e)),
-          setAuth: (id, a) => applyAuth(id, a),
-          updateAuth: (id, fn) => {
-            const row = this.get(id)
-            if (!row) return false
-            return applyAuth(id, fn(row.auth))
-          },
-          setCapabilities: (id, p) => change(id, () => this.setCapabilities(id, p)),
-        })
-      } catch (error) {
-        rollback()
-        throw error
-      }
-
-      // 提交确认在释放串行锁前同步完成；只读裁决也要确认。防抖写仍由 flush 确认落盘。
-      const committed = (): T => {
-        opts?.onCommit?.()
-        return result
-      }
-      // 导入批内重复、保留已验证书源仅查表，不为每条跳过的记录同步凭据或消耗落盘阈值。
-      if (opts?.skipUnchanged === true && undo.length === 0 && removalCount === 0) return committed()
-      // 两种提交点不能同批：一个已提交、另一个失败时无法用一次撤销同时保证。
-      if (removalCount > 0 && (requiredWrites.size > 0 || legacyDeletions.size > 0)) {
-        rollback()
-        throw new Error('同一次 edit 不允许同时删除实体与变更凭据（提交点不同）')
-      }
-      const vault = this.vault
-      // 凭据变更先判只读：只读时只撤销内存，绝不先抹业务 JSON 再撞 store。
-      if ((requiredWrites.size > 0 || legacyDeletions.size > 0) && vault?.readOnly === true) {
-        rollback()
-        throw new CredentialStoreReadOnlyError(vault.degradedReason ?? '只读会话')
-      }
-
-      // 隔离名单也是属主记录。先确认名单，再提交主清单，最后才允许凭据层清理孤儿。
-      if (removalCount > 0) {
-        const writeQuarantine = (): Promise<void> =>
-          writeJsonAtomic(quarantinePathOf(this.file), this.quarantined, { mode: 0o600, dirMode: 0o700 })
-        let quarantineWritten = false
-        try {
-          if (this.quarantined.length !== quarantineCount) {
-            await writeQuarantine()
-            quarantineWritten = true
-          }
-          await this.forceWrite()
-        } catch (e) {
-          rollback()
-          // 混合删除的主清单写失败时，用撤销后的原文恢复隔离名单。
-          if (quarantineWritten) {
-            try {
-              await writeQuarantine()
-            } catch (restoreError) {
-              throw new AggregateError([e, restoreError], '书源清单写入失败，隔离清单也未能恢复', {
-                cause: restoreError,
-              })
-            }
-          }
-          throw e
+        // 仅记录本次写过的行。更新只替换顶层字段，逆序撤销时保留列表和行的活体身份。
+        const undo: (() => void)[] = []
+        const legacyDeletions = new Set<string>()
+        /** 本次确实写入/清除过凭据的 id（尺寸判提交要求；Set 不被 TS 窄化成字面量）。 */
+        const requiredWrites = new Set<string>()
+        let removalCount = 0
+        const removeAll = (ids: string[]): number => {
+          const removed = this.removeAll(ids, undo)
+          removalCount += removed
+          return removed
         }
+        // 编辑只能从隔离名单移除条目，新增隔离只发生在加载时。
+        const quarantineCount = this.quarantined.length
+        const change = (id: string, apply: () => boolean): boolean => {
+          const row = this.get(id)
+          if (!row) return false
+          const before = { ...row }
+          undo.push(() => {
+            for (const key of Object.keys(row)) if (!Object.hasOwn(before, key)) Reflect.deleteProperty(row, key)
+            Object.assign(row, before)
+          })
+          return apply()
+        }
+        const rollback = (): void => {
+          for (const revert of undo.reverse()) revert()
+          this.reindex()
+        }
+        /** 凭据写入的唯一入口：规范形落内存，并按「值变了 / 是 legacy 登出」记提交要求。 */
+        const applyAuth = (id: string, nextRaw: unknown): boolean => {
+          const row = this.get(id)
+          if (!row) return false
+          const prev = row.auth
+          const parsed = nextRaw === undefined ? { auth: undefined, issues: [] } : parseAuth(nextRaw)
+          if (parsed.issues.length > 0) log.warn(`书源 ${id} 的登录态字段被忽略：${parsed.issues.join('；')}`)
+          const next = parsed.auth
+          // 等值写不是凭据变更：不记提交要求（只读会话里等值 setAuth 按 no-op 成功，与 TTS 同口径），
+          // 也不动坏原文——no-op 登出不销毁唯一证据（vault 对损坏条目同样保留）。
+          if (sameAuthOrUndefined(prev, next)) return true
+          const raw = this.unparsed.get(id)
+          if (raw !== undefined) {
+            this.unparsed.delete(id)
+            undo.push(() => this.unparsed.set(id, raw))
+          }
+          requiredWrites.add(id)
+          if (prev !== undefined && next === undefined && this.legacy.has(id)) legacyDeletions.add(id)
+          return change(id, () => this.setAuth(id, next))
+        }
+        let result: T
+        try {
+          result = recipe({
+            atAddress: (baseUrl) => this.atAddress(baseUrl),
+            add: (r) => {
+              const row = this.add(r)
+              undo.push(() => {
+                this.sources.pop()
+              })
+              return row
+            },
+            replace: (id, r) => {
+              const before = this.get(id)
+              const row = this.replace(id, r)
+              if (before)
+                undo.push(() => {
+                  this.sources[this.sources.indexOf(row)] = before
+                })
+              return row
+            },
+            remove: (id) => removeAll([id]) > 0,
+            removeAll,
+            setStatus: (id, s, d, p, r) => change(id, () => this.setStatus(id, s, d, p, r)),
+            setEnabled: (id, e) => change(id, () => this.setEnabled(id, e)),
+            setAiSearch: (id, e) => change(id, () => this.setAiSearch(id, e)),
+            setAuth: (id, a) => applyAuth(id, a),
+            updateAuth: (id, fn) => {
+              const row = this.get(id)
+              if (!row) return false
+              return applyAuth(id, fn(row.auth))
+            },
+            setCapabilities: (id, p) => change(id, () => this.setCapabilities(id, p)),
+          })
+        } catch (error) {
+          rollback()
+          throw error
+        }
+
+        // 提交确认在释放串行锁前同步完成；只读裁决也要确认。防抖写仍由 flush 确认落盘。
+        const committed = (): T => {
+          opts?.onCommit?.()
+          return result
+        }
+        // 导入批内重复、保留已验证书源仅查表，不为每条跳过的记录同步凭据或消耗落盘阈值。
+        if (opts?.skipUnchanged === true && undo.length === 0 && removalCount === 0) return committed()
+        // 两种提交点不能同批：一个已提交、另一个失败时无法用一次撤销同时保证。
+        if (removalCount > 0 && (requiredWrites.size > 0 || legacyDeletions.size > 0)) {
+          rollback()
+          throw new Error('同一次 edit 不允许同时删除实体与变更凭据（提交点不同）')
+        }
+        const vault = this.vault
+        // 凭据变更先判只读：只读时只撤销内存，绝不先抹业务 JSON 再撞 store。
+        if ((requiredWrites.size > 0 || legacyDeletions.size > 0) && vault?.readOnly === true) {
+          rollback()
+          throw new CredentialStoreReadOnlyError(vault.degradedReason ?? '只读会话')
+        }
+
+        // 隔离名单也是属主记录。先确认名单，再提交主清单，最后才允许凭据层清理孤儿。
+        if (removalCount > 0) {
+          const writeQuarantine = (): Promise<void> =>
+            writeJsonAtomic(quarantinePathOf(this.file), this.quarantined, { mode: 0o600, dirMode: 0o700 })
+          let quarantineWritten = false
+          try {
+            if (this.quarantined.length !== quarantineCount) {
+              await writeQuarantine()
+              quarantineWritten = true
+            }
+            await this.forceWrite()
+          } catch (e) {
+            rollback()
+            // 混合删除的主清单写失败时，用撤销后的原文恢复隔离名单。
+            if (quarantineWritten) {
+              try {
+                await writeQuarantine()
+              } catch (restoreError) {
+                throw new AggregateError([e, restoreError], '书源清单写入失败，隔离清单也未能恢复', {
+                  cause: restoreError,
+                })
+              }
+            }
+            throw e
+          }
+        }
+        // 提交顺序与回滚口径住 `sources-commit.ts`（legacy 登出 / 凭据 sync / 元数据跳过）。
+        const syncPending = { value: this.vaultSyncPending }
+        await commitCredentialEdits({
+          vault,
+          legacy: this.legacy,
+          legacyDeletions,
+          requiredWrites,
+          removalCount,
+          rollback,
+          forceWrite: () => this.forceWrite(),
+          projection: () => this.credentialProjection(),
+          syncPending,
+        })
+        this.vaultSyncPending = syncPending.value
+        if (removalCount === 0 && legacyDeletions.size === 0) await this.scheduleWrite()
+        return committed()
+      } finally {
+        releaseHold()
       }
-      // 提交顺序与回滚口径住 `sources-commit.ts`（legacy 登出 / 凭据 sync / 元数据跳过）。
-      const syncPending = { value: this.vaultSyncPending }
-      await commitCredentialEdits({
-        vault,
-        legacy: this.legacy,
-        legacyDeletions,
-        requiredWrites,
-        removalCount,
-        rollback,
-        forceWrite: () => this.forceWrite(),
-        projection: () => this.credentialProjection(),
-        syncPending,
-      })
-      this.vaultSyncPending = syncPending.value
-      if (removalCount === 0 && legacyDeletions.size === 0) await this.scheduleWrite()
-      return committed()
     })
   }
 

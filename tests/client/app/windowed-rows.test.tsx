@@ -51,6 +51,7 @@ describe('WindowedRows 分段挂载', () => {
     type IoEntry = { target: Element; isIntersecting: boolean; boundingClientRect: { height: number } }
     let ioCallback: ((entries: IoEntry[]) => void) | null = null
     const targets: Element[] = []
+    const disconnect = vi.fn()
     vi.stubGlobal(
       'IntersectionObserver',
       class {
@@ -64,7 +65,7 @@ describe('WindowedRows 分段挂载', () => {
           const at = targets.indexOf(el)
           if (at >= 0) targets.splice(at, 1)
         }
-        disconnect(): void {}
+        disconnect = disconnect
       },
     )
     try {
@@ -73,7 +74,7 @@ describe('WindowedRows 分段挂载', () => {
           {(row) => <div key={row}>{row}</div>}
         </WindowedRows>
       )
-      const { rerender, container } = render(view(rows(120)))
+      const { rerender, unmount, container } = render(view(rows(120)))
       // 第 3 段（81–120）移出可视区，实测高 800px（全表共用一个观察器，按 target 分派）。
       act(() => {
         const third = container.children[2] as HTMLElement
@@ -84,6 +85,9 @@ describe('WindowedRows 分段挂载', () => {
       // 过滤后总行数落到 90（仍超两段）：第 3 段只剩 10 行，占位回到 10×20 而不是旧 800。
       rerender(view(rows(90)))
       expect((container.children[2] as HTMLElement).style.height).toBe('200px')
+      // 全部卸载后断开共享观察器并释放单例
+      unmount()
+      expect(disconnect).toHaveBeenCalledTimes(1)
     } finally {
       vi.unstubAllGlobals()
     }

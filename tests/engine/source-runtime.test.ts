@@ -112,11 +112,16 @@ describe('源运行时：per-source-operation 复用', () => {
       }
       const bad = await frame.run(job, () => '{}')
       expect(bad.ok, '坏 jsLib 走 job 失败回执，不是 worker 崩溃').toBe(false)
+      expect(bad.phase, '坏 jsLib 保留 phase 标记以映射到 jsLib 前缀').toBe('jsLib')
       expect(bad.message).toBeTruthy() // 编译期 SyntaxError 的原文（不凭类名，跨 realm）
       const badAgain = await frame.run(job, () => '{}') // 同文本不再重传：worker 仍须按同一错误失败
       expect(badAgain.ok).toBe(false)
-      expect(sourceRuntimeStats().workersCreated, '两次失败都没有重建 worker').toBe(1)
-      const fixed = await frame.run({ ...job, jsLib: 'function lib() { return 1 }' }, () => '{}')
+      expect(badAgain.phase).toBe('jsLib')
+      const badBootstrap = await frame.run({ ...job, bootstrap: 'function (', jsLib: '' }, () => '{}')
+      expect(badBootstrap.ok).toBe(false)
+      expect(badBootstrap.phase).toBe('bootstrap')
+      expect(sourceRuntimeStats().workersCreated, '编译期错误都没有重建 worker').toBe(1)
+      const fixed = await frame.run({ ...job, bootstrap: '', jsLib: 'function lib() { return 1 }' }, () => '{}')
       expect(fixed.ok).toBe(true)
     } finally {
       frame.dispose()

@@ -134,6 +134,17 @@ function userScriptOf(text) {
   }
   return hit
 }
+function tagCompileError(e, phase) {
+  if (e !== null && typeof e === 'object') {
+    try {
+      e.phase = phase
+      return e
+    } catch {
+      return { message: e.message ? String(e.message) : String(e), stack: e.stack ? String(e.stack) : '', phase }
+    }
+  }
+  return { message: String(e), stack: '', phase }
+}
 let configBootstrap = ''
 let configBootstrapScript = undefined
 let configBootstrapError = null
@@ -144,20 +155,20 @@ parentPort.on('message', (job) => {
   if (job === null || typeof job !== 'object' || job.type !== 'run') return
   rpcDeadlineMs = job.rpcDeadlineMs
   // bootstrap / jsLib 每 worker 只在首次或变更时传：主线程按已发送值去重，省掉每 job 的整库结构化克隆。
-  // 编译错误留在 worker 里按同一份配置反复上报（同文本后续 job 不再重传，但不能把坏库当成没收到）——
+  // 编译错误留在 worker 里按同一份配置反复上报并打上 phase 标（与 vm-body.ts 同口径）——
   // 绝不在 try 外裸抛：一条坏 jsLib 只该让本 job 编译失败，不许把 worker 线程崩掉。
   if (typeof job.bootstrap === 'string') {
     configBootstrap = job.bootstrap
     configBootstrapScript = undefined
     configBootstrapError = null
-    try { configBootstrapScript = scriptOf('bootstrap', job.bootstrap) } catch (e) { configBootstrapError = e }
+    try { configBootstrapScript = scriptOf('bootstrap', job.bootstrap) } catch (e) { configBootstrapError = tagCompileError(e, 'bootstrap') }
   }
   if (typeof job.jsLib === 'string') {
     configJsLib = job.jsLib
     configJsLibScript = undefined
     configJsLibError = null
     if (job.jsLib.trim() !== '') {
-      try { configJsLibScript = scriptOf('jsLib', job.jsLib) } catch (e) { configJsLibError = e }
+      try { configJsLibScript = scriptOf('jsLib', job.jsLib) } catch (e) { configJsLibError = tagCompileError(e, 'jsLib') }
     }
   }
   try {

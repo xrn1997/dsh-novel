@@ -1,5 +1,5 @@
 import type { ExploreBook, ExploreSnapshot, JobStarted, SearchGroup, SearchHit } from '@dsh-novel/shared/wire.js'
-import { expiredAfter, snapshotProgress } from '../jobs/job-holder.js'
+import { expiredAfter, settleTerminal, snapshotProgress } from '../jobs/job-holder.js'
 import type { JobOutcomeStatus } from '../jobs/job-holder.js'
 import { RecentJob } from '../jobs/recent-job.js'
 import type { RecentHeld } from '../jobs/recent-job.js'
@@ -105,9 +105,6 @@ export class ExploreJobs extends RecentJob<Held> {
    *  立即结算、旧批代际点穴），读面立刻指向新一轮。换源与换类都走这一条：新一轮是**另一个对象**，旧批写的东西读面再也看不到。 */
   start(sourceId: string, kind: string, run: ExploreJobRun): JobStarted {
     const prev = this.current
-    if (prev !== null && prev.phase === 'running') {
-      this.settleEnd(prev, 'killed', '任务已被新一次分类浏览替换')
-    }
     const held: Held = {
       id: this.newId(),
       sourceId,
@@ -122,6 +119,14 @@ export class ExploreJobs extends RecentJob<Held> {
       cancelled: false,
     }
     this.current = held
+    // 先切槽再结算旧轮（与 SearchJobs.start 同口径）：避免旧轮终态同步唤醒 SSE 把流关掉；
+    // 旧轮不再单独 notify，由紧随其后的 launch 分配批次号并统一发首帧。
+    if (prev !== null && prev.phase === 'running') {
+      this.batchAbort?.abort(new Error('分类浏览批次已被替换'))
+      this.batchAbort = null
+      prev.generation += 1
+      settleTerminal(prev, { status: 'killed', error: '任务已被新一次分类浏览替换' }, this.now())
+    }
     return this.launch(held, run)
   }
 

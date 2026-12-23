@@ -170,9 +170,12 @@ export function SourceList({
   // 服务端清单刷新后本地投影即失效：叠加层只是等回执期间的面子，不能让旧回执盖住更新的服务端真相。
   // 只认「回执之后才发起的重拉」（序号变大）：先于回执起飞的在途读可能拿的是旧快照，不能借此把回执盖掉。
   useEffect(() => {
-    const seqNow = reloadSeq?.current ?? 0
     setCapabilityOverrides((prev) => {
       const keys = Object.keys(prev)
+      if (keys.length === 0) return prev
+      // 未传 reloadSeq（独立挂载）时无法区分在途旧读，清单更新即按最新服务端快照清掉本地叠加层。
+      if (reloadSeq === undefined) return {}
+      const seqNow = reloadSeq.current
       let next: typeof prev | null = null
       for (const key of keys) {
         const entry = prev[key]

@@ -691,6 +691,43 @@ describe('TtsService 合成与缓存', () => {
     releasePut()
   })
 
+  it('旧槽中止后 reject 时，两路并发新调用方合并到同一发新合成，不重复上游请求', async () => {
+    const dir = await makeTempDir('novel-tts-')
+    const cache = new TtsAudioCache(path.join(dir, 'cache', 'tts'), 10_000_000)
+    let firstReject!: (e: Error) => void
+    let calls = 0
+    const fetcher: Fetcher = {
+      fetchPage: async () => {
+        calls += 1
+        if (calls === 1) {
+          return await new Promise((_res, rej) => {
+            firstReject = rej
+          })
+        }
+        return pageOf(WAV, 'audio/mpeg')
+      },
+    }
+    const { svc } = await setup({ fetcher, dir, cache })
+
+    const firstCaller = new AbortController()
+    const first = svc.synthesize(
+      { engineId: 'builtin:baidu', text: '并发合并竞态段', rate: 1 },
+      { signal: firstCaller.signal },
+    )
+    await vi.waitFor(() => expect(calls).toBe(1))
+    firstCaller.abort(new Error('首个退场'))
+    await expect(first).rejects.toThrow('首个退场')
+
+    // 两路并发新调用方都看到已中止但未收口的旧槽
+    const b = svc.synthesize({ engineId: 'builtin:baidu', text: '并发合并竞态段', rate: 1 })
+    const c = svc.synthesize({ engineId: 'builtin:baidu', text: '并发合并竞态段', rate: 1 })
+    await Promise.resolve()
+    firstReject(new Error('aborted upstream'))
+    const [rb, rc] = await Promise.all([b, c])
+    expect(rb.key).toBe(rc.key)
+    expect(calls, '旧槽 reject 后只发一发新上游合成，两路新调用方共用').toBe(2)
+  })
+
   it('openAudio：未知/非法键 → null', async () => {
     const { svc } = await setup({ fetcher: mockFetcher(() => pageOf(WAV, 'audio/wav')).fetcher })
     expect(await svc.openAudio('f'.repeat(32))).toBeNull()

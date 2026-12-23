@@ -301,7 +301,7 @@ describe('书城停止：按批次受理，旧批次号的停止不落到重试�
           await post(ROUTES.exploreListCancel.path, bodies.exploreCancel(jobId, firstBatch)),
         ),
       ).toEqual({ cancelled: false })
-      // 当前批次号：受理，立即落终态；在途那一页不撤回
+      // 当前批次号：受理，立即落终态并中止在途请求
       expect(
         await valueOf<{ cancelled: boolean }>(
           await post(ROUTES.exploreListCancel.path, bodies.exploreCancel(jobId, running.batch)),

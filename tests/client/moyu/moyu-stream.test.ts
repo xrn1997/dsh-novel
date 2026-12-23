@@ -270,6 +270,105 @@ describe('Moyu stream projection', () => {
     ).toEqual(['前文', '甲', 'root-link', '乙', '后文'])
   })
 
+  it('preserves literal marker-like text in rich paragraphs via markerSalt isolation', () => {
+    const literal = '前文\uE000moyu-0-0\uE001后文'
+    const rich: ChapterContent = {
+      kind: 'rich',
+      documentId: 'doc-marker-collision',
+      nodes: [
+        {
+          kind: 'element',
+          id: 'p-lit',
+          tag: 'p',
+          children: [{ kind: 'text', text: literal }],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
+        },
+      ],
+    }
+    const texts = extractMoyuTurnBlocks(rich).flatMap((block) => (block.kind === 'paragraph' ? [block.text] : []))
+    expect(texts).toEqual([literal])
+  })
+
+  it('preserves a literal marker-like token split across adjacent text nodes', () => {
+    const literal = '前文\uE000moyu-0-0\uE001后文'
+    const rich: ChapterContent = {
+      kind: 'rich',
+      documentId: 'doc-marker-split-collision',
+      nodes: [
+        {
+          kind: 'element',
+          id: 'p-split',
+          tag: 'p',
+          children: [
+            { kind: 'text', text: '前文\uE000moyu-0-' },
+            { kind: 'text', text: '0\uE001后文' },
+          ],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
+        },
+      ],
+    }
+    const texts = extractMoyuTurnBlocks(rich).flatMap((block) => (block.kind === 'paragraph' ? [block.text] : []))
+    expect(texts).toEqual([literal])
+  })
+
+  it('preserves a literal marker-like token joined after removing an inline image placeholder', () => {
+    const literal = '前文\uE000moyu-0-0\uE001后文'
+    const rich: ChapterContent = {
+      kind: 'rich',
+      documentId: 'doc-marker-image-collision',
+      nodes: [
+        {
+          kind: 'element',
+          id: 'p-image-gap',
+          tag: 'p',
+          children: [
+            { kind: 'text', text: '前文\uE000moyu-0-' },
+            { kind: 'image', id: 'img-gap', resourceId: 'gap.png', alt: '插图', width: 1, height: 1 },
+            { kind: 'text', text: '0\uE001后文' },
+          ],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
+        },
+      ],
+    }
+    const texts = extractMoyuTurnBlocks(rich).flatMap((block) => (block.kind === 'paragraph' ? [block.text] : []))
+    expect(texts).toEqual([literal])
+  })
+
+  it('keeps an attachment paragraph whose only text is a literal marker-like token split by an image', () => {
+    const literal = '\uE000moyu-0-0\uE001'
+    const rich: ChapterContent = {
+      kind: 'rich',
+      documentId: 'doc-marker-image-only',
+      nodes: [
+        {
+          kind: 'element',
+          id: 'p-marker-only',
+          tag: 'p',
+          children: [
+            { kind: 'text', text: '\uE000moyu-0-' },
+            { kind: 'image', id: 'img-marker-only', resourceId: 'gap.png', alt: '插图', width: 1, height: 1 },
+            { kind: 'text', text: '0\uE001' },
+          ],
+          rowSpan: null,
+          colSpan: null,
+          start: null,
+          value: null,
+        },
+      ],
+    }
+    const texts = extractMoyuTurnBlocks(rich).flatMap((block) => (block.kind === 'paragraph' ? [block.text] : []))
+    expect(texts).toEqual([literal])
+  })
+
   it('orders root text around a rule and image by source position', () => {
     const rich: ChapterContent = {
       kind: 'rich',

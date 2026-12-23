@@ -34,6 +34,11 @@ function observeBlock(el: Element, cb: (entry: IntersectionObserverEntry) => voi
   return () => {
     blockCallbacks.delete(el)
     observer.unobserve(el)
+    // 全部目标卸载后断开并释放模块级单例：避免空闲观察器常驻或跨用例复用旧 stub。
+    if (blockCallbacks.size === 0 && sharedObserverInstance === observer) {
+      observer.disconnect()
+      sharedObserverInstance = null
+    }
   }
 }
 

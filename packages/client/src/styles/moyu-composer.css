@@ -1163,14 +1163,8 @@ button.novel-moyu-att-thumb {
     background: var(--novel-primary-hover);
   }
 }
-/* 舞台的 `button { color: inherit }` 复位（`moyu-stage.css`）特异度高于单类按钮色：听书卡的主按钮
-   （待机「开始朗读」与设置内嵌同款）要收回声明色，否则 `--novel-fg` 被继承的 `--novel-text` 顶掉；
-   `--novel-text` 与按钮底色 `--novel-primary-fill` 在宿主两档主题下同值，会落成字底同色。与坞面
-   `.novel-moyu-composer-dock .novel-moyu-stat-pill` 同一条理由。 */
-.novel-moyu-listen .novel-moyu-listen-start,
-.novel-moyu-listen .novel-moyu-listen-inline-start {
-  color: var(--novel-fg);
-}
+/* `.novel-moyu-stage :where(button)` 已降为单类特异度，单类按钮（含 .novel-moyu-listen-start /
+   .novel-moyu-listen-inline-start / .novel-moyu-att-remove / .novel-moyu-send）直接生效，不需再抬特异度。 */
 .novel-moyu-mini-btn {
   display: inline-flex;
   align-items: center;

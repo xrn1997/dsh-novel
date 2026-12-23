@@ -38,7 +38,24 @@ function sourcesMarkup(width: number): string {
   )
 }
 
-describe.skipIf(!ENABLED)('浏览器几何：书架与书源管理的左缘对齐', () => {
+function settingsMarkup(width: number): string {
+  return renderToStaticMarkup(
+    <div className="novel-root" data-novel-root data-novel-scope style={{ width }}>
+      <NovelStyles />
+      <div className="novel-view" data-novel-view="settings">
+        <div className="novel-cfg">
+          <header className="novel-cfg-head">
+            <div className="novel-cfg-title">
+              <h3>设置</h3>
+            </div>
+          </header>
+        </div>
+      </div>
+    </div>,
+  )
+}
+
+describe.skipIf(!ENABLED)('浏览器几何：书架、书源管理与设置页的左缘对齐', () => {
   let browser: Browser
 
   beforeAll(async () => {
@@ -65,9 +82,11 @@ describe.skipIf(!ENABLED)('浏览器几何：书架与书源管理的左缘对�
     }
   }
 
-  it.each([1680, 1280, 700, 621, 620, 500])('%ipx：书架标题与书源管理标题左缘对齐', async (width) => {
+  it.each([1680, 1280, 700, 621, 620, 500])('%ipx：书架、书源管理与设置页标题左缘对齐', async (width) => {
     const shelf = await leftOf(shelfMarkup(width), '.novel-shelf-title')
     const sources = await leftOf(sourcesMarkup(width), '[data-novel-source-list] strong')
+    const settings = await leftOf(settingsMarkup(width), '.novel-cfg-head h3')
     expect(Math.abs(shelf - sources), `书架左缘 ${shelf}px，书源管理左缘 ${sources}px`).toBeLessThanOrEqual(0.5)
+    expect(Math.abs(shelf - settings), `书架左缘 ${shelf}px，设置页左缘 ${settings}px`).toBeLessThanOrEqual(0.5)
   })
 })

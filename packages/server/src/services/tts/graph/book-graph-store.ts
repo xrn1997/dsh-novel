@@ -537,7 +537,9 @@ export class BookGraphStore {
     })
     if (source === null || this.isDisposed()) return
     await this.withKey(opts.toStorageKey, async () => {
-      const target = await this.ensureRecord(opts.toStorageKey)
+      const current = await this.ensureRecord(opts.toStorageKey)
+      // 写前克隆：落盘失败时缓存不留半合并状态。
+      const target = this.clone(current)
       if (target.identity.title === '') target.identity = opts.targetIdentity
       const byId = new Map(target.constraints.map((constraint) => [constraint.id, constraint]))
       for (const constraint of source.constraints) {
@@ -648,8 +650,10 @@ export class BookGraphStore {
       const known = new Set(nodes)
       const edges = (record.cooccurrence ?? []).filter((edge) => known.has(edge.a) && known.has(edge.b))
       const communities = edges.length === 0 ? null : detectCommunitiesLouvain(nodes, edges)
+      // 写前克隆：落盘失败时缓存保留原 pendingCommunityChapters 与旧社团，下一次累计到步长再试。
+      const nextRecord = this.clone(record)
       let changed = false
-      for (const [id, entity] of Object.entries(record.entities)) {
+      for (const [id, entity] of Object.entries(nextRecord.entities)) {
         const next = communities === null || isChapterScopedEntityId(id) ? undefined : communities.get(id)
         if (next === undefined) {
           if (entity.communityId !== undefined) {
@@ -661,13 +665,13 @@ export class BookGraphStore {
           changed = true
         }
       }
-      if ((record.pendingCommunityChapters ?? 0) !== 0) {
-        record.pendingCommunityChapters = 0
+      if ((nextRecord.pendingCommunityChapters ?? 0) !== 0) {
+        nextRecord.pendingCommunityChapters = 0
         changed = true
       }
       if (changed) {
-        record.updatedAt = Date.now()
-        await this.persist(record)
+        nextRecord.updatedAt = Date.now()
+        await this.persist(nextRecord)
       }
     })
   }

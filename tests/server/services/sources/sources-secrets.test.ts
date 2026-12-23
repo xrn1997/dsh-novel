@@ -595,4 +595,43 @@ describe('书源凭据拆层（secrets.json）', () => {
     expect(reg.get(id)?.auth?.cookies).toEqual({ sid: 'S1' })
     expect((await rowsOf(dir))[0]?.auth).toBeUndefined()
   })
+
+  it('防抖窗内发起凭据写且 vault.sync 失败：前一次惰性防抖不得把未提交明文 auth 落盘', async () => {
+    const dir = await makeTempDir('novel-hold-auth-')
+    let releaseSync: (() => void) | undefined
+    const syncStarted = new Promise<void>((resolve) => {
+      releaseSync = resolve
+    })
+    let failSync!: () => void
+    const vault = await SecretVault.load(dir, {
+      writer: async () => {
+        releaseSync?.()
+        await new Promise<void>((_res, rej) => {
+          failSync = () => rej(new Error('vault EACCES'))
+        })
+      },
+    })
+    const reg = await SourceRegistry.load(dir, vault)
+    const added = await reg.edit((tx) => tx.add(normalizeSource(raw2)))
+    await reg.flush()
+
+    // 1) 普通元数据 edit 挂起防抖写（100ms 窗口内不立刻写盘）
+    await reg.edit((tx) => tx.setEnabled(added.id, false))
+    // 2) 紧接着写凭据：vault.sync 挂起超过防抖窗，期间定时器必须被暂停
+    const authEdit = reg.edit((tx) => tx.setAuth(added.id, { cookies: { secret: 'TOP_SECRET' } }))
+    await syncStarted
+    await new Promise((r) => setTimeout(r, 150))
+    // 事务中途绝不落明文 auth
+    const during = await rowsOf(dir)
+    expect(during[0]?.auth).toBeUndefined()
+    // 3) vault.sync 失败回滚内存，先前已提交的 setEnabled(false) 仍须正常落盘且不含 auth
+    failSync()
+    await expect(authEdit).rejects.toThrow('vault EACCES')
+    await reg.flush()
+    expect(reg.get(added.id)?.auth).toBeUndefined()
+    expect(reg.get(added.id)?.enabled).toBe(false)
+    const after = await rowsOf(dir)
+    expect(after[0]?.enabled).toBe(false)
+    expect(after[0]?.auth).toBeUndefined()
+  })
 })

@@ -73,6 +73,8 @@ export interface ResolveHoverAnchorInput {
   viewport: { width: number; height: number }
   /** 滚动 / 摸鱼模式的滚动容器左缘（视口坐标）；缺省用 clip.left。 */
   containerLeft?: number
+  /** 列表 / 引用等装饰块给段落内容加的左缩进；gutter 锚到装饰块外缘，避免盖住列表标记或引用竖线。 */
+  gutterInset?: number
   /** 翻页模式的舞台几何；缺省 = 滚动 / 摸鱼口径。 */
   page?: HoverAnchorPage | null
   lineHeight?: number
@@ -86,7 +88,7 @@ export interface HoverAnchor {
 
 /**
  * 悬停落点的纯几何：选指针所在（或最近）的可见片段，纵对齐首可见行中线，
- * 左缘优先放外侧 gutter，空间不足 / 与翻页提示冲突时降级段内 inset。
+ * 左缘优先放外侧 gutter（列表 / 引用退到装饰块外缘），空间不足 / 与翻页提示冲突时降级段内 inset。
  */
 export function resolveHoverAnchor(input: ResolveHoverAnchorInput): HoverAnchor | null {
   const { fragments, pointer, clip, viewport, page = null } = input
@@ -119,21 +121,21 @@ export function resolveHoverAnchor(input: ResolveHoverAnchorInput): HoverAnchor 
   const maxY = Math.max(minY, clip.bottom - BUTTON_SIZE - 2)
   const y = Math.min(Math.max(rawY, minY), maxY)
 
-  const minX = EDGE_MARGIN
+  const leftEdge = page !== null ? page.stageLeft : (input.containerLeft ?? clip.left)
+  const minX = Math.max(EDGE_MARGIN, leftEdge + 4)
   const maxX = Math.max(minX, Math.min(clip.right, viewport.width) - EDGE_MARGIN - BUTTON_SIZE)
   const clampX = (value: number): number => Math.min(Math.max(value, minX), maxX)
 
-  const outerLeft = best.left - BUTTON_SIZE - GUTTER_GAP
+  const rawGutterInset = input.gutterInset ?? 0
+  const gutterInset = Number.isFinite(rawGutterInset) ? Math.max(0, rawGutterInset) : 0
+  const outerLeft = best.left - gutterInset - BUTTON_SIZE - GUTTER_GAP
   let canGutter: boolean
   if (page !== null) {
     const rightColumn = page.spread && best.left >= clip.left + rectW(clip) / 2 - 1
     const button = { left: outerLeft, top: y, right: outerLeft + BUTTON_SIZE, bottom: y + BUTTON_SIZE }
-    canGutter =
-      outerLeft >= Math.max(EDGE_MARGIN, page.stageLeft + 4) &&
-      (rightColumn || page.avoid === null || !intersects(button, page.avoid))
+    canGutter = outerLeft >= minX && (rightColumn || page.avoid === null || !intersects(button, page.avoid))
   } else {
-    const containerLeft = input.containerLeft ?? clip.left
-    canGutter = outerLeft >= Math.max(EDGE_MARGIN, containerLeft + 4)
+    canGutter = outerLeft >= minX
   }
   if (canGutter && outerLeft <= maxX) {
     return { x: clampX(outerLeft), y, placement: 'gutter' }

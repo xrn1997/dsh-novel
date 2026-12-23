@@ -333,7 +333,8 @@ export function extractMoyuTurnBlocks(content: ChapterContent): MoyuTurnBlock[] 
   }
   indexNodes(content.nodes, false)
 
-  const source = JSON.stringify(content)
+  // 文本节点可在 chapterContentLines 拼行时重新接合，只查 JSON 会漏掉跨节点的标记碰撞。
+  const source = `${JSON.stringify(content)}\n${lines.map((line) => line.text).join('\n')}`
   let markerSalt = 0
   let markerSeq = 0
   const marker = (): string => {
@@ -384,7 +385,8 @@ export function extractMoyuTurnBlocks(content: ChapterContent): MoyuTurnBlock[] 
   // 标记式样固定（`\uE000moyu-<salt>-<seq>\uE001`）：单趟正则扫描替代「每个标记 split/join 全文」的 O(L×M) 剔除。
   const MARKER_TOKEN_SOURCE = '\\uE000moyu-\\d+-\\d+\\uE001'
   const MARKER_TOKEN_G = new RegExp(MARKER_TOKEN_SOURCE, 'g')
-  const IMAGE_MARKER_G = new RegExp(`\\[图片：${MARKER_TOKEN_SOURCE}\\]`, 'g')
+  // 图片占位与普通标记同一趟剔除：分两趟会让去掉占位后刚接合的字面量被第二趟误认成新标记。
+  const MASKED_MARKER_G = new RegExp(`\\[图片：(${MARKER_TOKEN_SOURCE})\\]|(${MARKER_TOKEN_SOURCE})`, 'g')
   const markerOrderOf = (text: string): number | null => {
     let order: number | null = null
     for (const match of text.matchAll(MARKER_TOKEN_G)) {
@@ -393,7 +395,11 @@ export function extractMoyuTurnBlocks(content: ChapterContent): MoyuTurnBlock[] 
     }
     return order
   }
-  const cleanMaskedText = (text: string): string => text.replace(IMAGE_MARKER_G, '').replace(MARKER_TOKEN_G, '')
+  const cleanMaskedText = (text: string): string =>
+    text.replace(MASKED_MARKER_G, (match, imageToken: string | undefined, token: string | undefined) => {
+      if (imageToken !== undefined) return lifted.get(imageToken)?.kind === 'image' ? '' : match
+      return token !== undefined && orderMarkers.has(token) ? '' : match
+    })
 
   if (!hasRichBlocks) {
     const segments = trimInlineSegments(content.nodes.flatMap((node) => inlineSegmentsOf(node, false)))

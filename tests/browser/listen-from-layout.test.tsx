@@ -32,6 +32,7 @@ interface FixtureConfig {
   stageWidth?: number
   stageHeight?: number
   withTtsBar?: boolean
+  decorated?: 'list' | 'blockquote'
 }
 
 const FIXTURE_ENTRY = `
@@ -232,14 +233,30 @@ function Moyu(props) {
                   <div className="novel-moyu-flow-wrap">
                     <div className="novel-moyu-column">
                       <section className="novel-moyu-turn" data-turn-index="0">
-                        <p className="novel-moyu-p" data-pidx="0">{LONG}</p>
-                        <div data-spacer="" aria-hidden="true" />
-                        <p className="novel-moyu-p" data-pidx="1">
-                          第二段用于验证摸鱼舞台下段落归属与按钮落点，不会越出舞台或偏到宿主席位。
-                        </p>
-                        <p className="novel-moyu-p" data-pidx="2">
-                          第三段用于验证选区胶囊在舞台右下缘与吸底输入座上方完整可见。
-                        </p>
+                        {props.cfg.decorated === 'list' ? (
+                          <div className="novel-moyu-assistant-body">
+                            <ul>
+                              <li className="novel-moyu-p" data-pidx="0">{LONG}</li>
+                            </ul>
+                          </div>
+                        ) : props.cfg.decorated === 'blockquote' ? (
+                          <div className="novel-moyu-assistant-body">
+                            <blockquote>
+                              <p className="novel-moyu-p" data-pidx="0">{LONG}</p>
+                            </blockquote>
+                          </div>
+                        ) : (
+                          <>
+                            <p className="novel-moyu-p" data-pidx="0">{LONG}</p>
+                            <div data-spacer="" aria-hidden="true" />
+                            <p className="novel-moyu-p" data-pidx="1">
+                              第二段用于验证摸鱼舞台下段落归属与按钮落点，不会越出舞台或偏到宿主席位。
+                            </p>
+                            <p className="novel-moyu-p" data-pidx="2">
+                              第三段用于验证选区胶囊在舞台右下缘与吸底输入座上方完整可见。
+                            </p>
+                          </>
+                        )}
                       </section>
                     </div>
                   </div>
@@ -766,6 +783,41 @@ describe.skipIf(!ENABLED)('浏览器几何：从本段听（悬停微按钮 / �
         )
         expect(listens).toHaveLength(1)
         expect(listens[0]).toMatchObject({ chapterIndex: 0, paragraphIndex: 0, mode: 'hover' })
+      } finally {
+        await close()
+      }
+    })
+  }
+
+  for (const decorated of ['list', 'blockquote'] as const) {
+    it(`摸鱼装饰段落（${decorated === 'list' ? '列表' : '引用'}）：gutter 落在装饰块外侧，不盖住标记或竖线`, async () => {
+      const { page, close } = await openFixture(
+        browser,
+        { variant: 'moyu', decorated, stageLeft: 120, stageTop: 40 },
+        { width: 1280, height: 900 },
+      )
+      try {
+        const read = await page.evaluate(() => {
+          const p = document.querySelector('.novel-moyu-turn [data-pidx="0"]')
+          const deco = p instanceof Element ? p.closest('ul, blockquote') : null
+          if (!(p instanceof HTMLElement) || !(deco instanceof HTMLElement)) {
+            throw new Error('missing decorated moyu nodes')
+          }
+          const paragraph = p.getBoundingClientRect()
+          const decoration = deco.getBoundingClientRect()
+          return {
+            p: { left: paragraph.left, top: paragraph.top },
+            deco: { left: decoration.left },
+          }
+        })
+        await page.mouse.move(read.p.left + 60, read.p.top + 12)
+        await page.waitForSelector('.novel-tts-from-here')
+        const box = await buttonOf(page)
+        expect(box).not.toBeNull()
+        if (box === null) return
+        expect(await page.locator('.novel-tts-from-here').getAttribute('data-placement')).toBe('gutter')
+        expect(box.left, 'gutter 在列表 / 引用块左缘外侧').toBeCloseTo(read.deco.left - 30, 0)
+        expect(box.right, '不盖住列表标记或引用竖线').toBeLessThanOrEqual(read.deco.left)
       } finally {
         await close()
       }

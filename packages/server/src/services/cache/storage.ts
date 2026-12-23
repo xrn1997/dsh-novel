@@ -243,15 +243,22 @@ export function createDebouncedWriter(
     return job
   }
   /** 落盘的唯一开写口：成功清旧失败账，rejection 原样留给调用侧。有人接的（阈值路径 / flush）默认如实抛、**不记账**；调用方若要
-   *  把失败留给下一次 flush，显式用 `retainFailure` 记一笔。 */
+   *  把失败留给下一次 flush，显式用 `retainFailure` 记一笔。同步求值 thunk 的异常折成 rejected Promise，不让它在定时器里裸抛。 */
   const dataOf = (p: PendingWrite): unknown => (typeof p.data === 'function' ? (p.data as () => unknown)() : p.data)
-  const startWrite = (file: string, p: PendingWrite): Promise<void> =>
-    launchWrite(
+  const startWrite = (file: string, p: PendingWrite): Promise<void> => {
+    let data: unknown
+    try {
+      data = dataOf(p)
+    } catch (e) {
+      return launchWrite(file, Promise.reject(e instanceof Error ? e : new Error(String(e))))
+    }
+    return launchWrite(
       file,
-      writeJsonAtomic(file, dataOf(p), opts).then(() => {
+      writeJsonAtomic(file, data, opts).then(() => {
         failed.delete(file)
       }),
     )
+  }
   /** 定时器触发的那一笔：这一支没有调用方可接 rejection，所以失败由这里记账（留给下一次 flush 如实抛）并留下日志现场。 */
   const flushDeferred = (file: string): void => {
     const p = takePending(file)
@@ -286,6 +293,22 @@ export function createDebouncedWriter(
       // 阈值触发即复位；定时器与 flush 写都不碰计数。
       counts.delete(file)
       return flushOne(file)
+    },
+    /** 暂停指定文件的防抖定时器（事务隔离用）：调用方修改共享内存并在异步提交前挂起它，防止上一次的惰性快照
+     *  在事务中途序列化未提交状态；返回恢复口——事务回滚/跳过写盘时重挂定时器，已被新 `schedule` / `flush` 顶替则 no-op。 */
+    hold(file: string): () => void {
+      const held = pending.get(file)
+      if (held === undefined) return () => undefined
+      clearTimeout(held.timer)
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        if (pending.get(file) !== held) return
+        held.timer = setTimeout(() => {
+          flushDeferred(file)
+        }, delayMs)
+      }
     },
     /** 调用方接住了一次写失败、但仍要让下一次 flush 看见时，把它记入失败账；同一文件下一次写成功即清账。 */
     retainFailure(file: string, error: unknown): void {

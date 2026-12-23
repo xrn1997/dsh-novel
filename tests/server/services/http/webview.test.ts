@@ -1,6 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
+import type { Browser } from 'playwright-core'
 import { browserRequestAllowed, WebViewRuntime, proxyConfig } from '@dsh-novel/server/services/http/webview.js'
 import { sameSiteForHeaders } from '@dsh-novel/server/services/http/url.js'
 import { createSourceRequest } from '@dsh-novel/server/services/sources/source-request.js'
@@ -115,6 +116,40 @@ describe('WebView 缺依赖的失败路径（不启动真浏览器）', () => {
     await expect(wv.fetch(`${base}/`, { egress: TRUSTED_EGRESS })).rejects.toThrow(/未安装 playwright-core/)
     await expect(wv.fetch(`${base}/`, { egress: TRUSTED_EGRESS })).rejects.toThrow(/Cannot find module playwright-core/)
     await expect(wv.fetch(`${base}/`, { egress: TRUSTED_EGRESS })).rejects.toThrow(/单独安装 playwright-core/)
+  })
+})
+
+describe('WebViewRuntime 启动途中释放（不启动真浏览器）', () => {
+  it('共享同一发启动的并发等待方都收到已释放，且刚启动的浏览器被关闭', async () => {
+    const close = vi.fn(async () => {})
+    const browser = { close } as unknown as Browser
+    let release!: (value: Browser) => void
+    let markStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
+    const wv = new WebViewRuntime({
+      loadPlaywright: async () => {
+        const chromium = {
+          launch: () => {
+            markStarted()
+            return new Promise<Browser>((resolve) => {
+              release = resolve
+            })
+          },
+        } as unknown as typeof import('playwright-core').chromium
+        return { chromium }
+      },
+    })
+    const first = wv.fetch(`${base}/`, { egress: TRUSTED_EGRESS })
+    const second = wv.fetch(`${base}/`, { egress: TRUSTED_EGRESS })
+    await started
+    const disposing = wv.dispose()
+    release(browser)
+    await expect(first).rejects.toThrow('WebViewRuntime 已释放')
+    await expect(second).rejects.toThrow('WebViewRuntime 已释放')
+    await disposing
+    expect(close).toHaveBeenCalledTimes(1)
   })
 })
 

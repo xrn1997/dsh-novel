@@ -574,6 +574,38 @@ describe('BookGraphStore · 身份换轨迁移（改书名 / 作者）', () => {
     expect(target.entities['global:苏晴']?.lockedVoicesByEngine).toEqual({ e: 'new-voice' })
     await expect(fs.access(store.fileOf(oldKey))).resolves.toBeUndefined()
   })
+
+  it('目标写盘失败：不把半合并状态留在缓存，旧文件保留', async () => {
+    const dir = await makeTempDir('novel-graph-migrate-fail-')
+    const store = new BookGraphStore(dir)
+    const oldIdentity = identityOf('迁移失败旧名', '某作者')
+    const newIdentity = identityOf('迁移失败正名', '某作者')
+    const oldKey = storageKeyOf(oldIdentity, 'https://a/1')
+    const newKey = storageKeyOf(newIdentity, 'https://a/1')
+    await store.recordChapterEntities(oldKey, [entityOf('global:苏晴')])
+    await store.appendConstraint(oldKey, constraintOf('c-old', { source: 'user' }))
+
+    const persistSpy = vi
+      .spyOn(BookGraphStore.prototype as unknown as { persist: () => Promise<void> }, 'persist')
+      .mockRejectedValueOnce(new Error('disk full'))
+    try {
+      await expect(
+        store.migrateIdentity({
+          fromStorageKey: oldKey,
+          toStorageKey: newKey,
+          targetIdentity: newIdentity,
+          dropSource: true,
+        }),
+      ).rejects.toThrow('disk full')
+
+      const target = await store.loadOrCreate(newIdentity, 'https://a/1')
+      expect(target.entities['global:苏晴']).toBeUndefined()
+      expect(target.constraints).toEqual([])
+      await expect(fs.access(store.fileOf(oldKey))).resolves.toBeUndefined()
+    } finally {
+      persistSpy.mockRestore()
+    }
+  })
 })
 
 describe('BookGraphStore · 共现图、PageRank 定档与后台社团划分', () => {
@@ -672,6 +704,44 @@ describe('BookGraphStore · 共现图、PageRank 定档与后台社团划分', (
 
     const reloaded = await new BookGraphStore(dir).loadOrCreate(identity, 'https://a.example/book/1')
     expect(reloaded.entities['global:a']?.communityId).toBe(communityOf('global:a'))
+  })
+
+  it('社团回写失败：缓存保留待重算章数与旧社团，下一次累计再重试', async () => {
+    const dir = await makeTempDir('novel-graph-community-fail-')
+    const store = new BookGraphStore(dir)
+    const identity = identityOf('社团回写失败之书', '某作者')
+    const key = storageKeyOf(identity, 'https://a.example/book/1')
+    const entities = [entityOf('global:a'), entityOf('global:b'), entityOf('global:c'), entityOf('global:d')]
+    const turns = [
+      dialogue(0, 'global:a'),
+      dialogue(0, 'global:b'),
+      dialogue(1, 'global:a'),
+      dialogue(1, 'global:b'),
+      dialogue(2, 'global:c'),
+      dialogue(2, 'global:d'),
+      dialogue(3, 'global:c'),
+      dialogue(3, 'global:d'),
+    ]
+    for (let chapter = 0; chapter < COMMUNITY_UPDATE_CHAPTERS; chapter += 1) {
+      await store.recordChapterEntities(key, entities, [], turns)
+    }
+    const persistSpy = vi
+      .spyOn(BookGraphStore.prototype as unknown as { persist: () => Promise<void> }, 'persist')
+      .mockRejectedValueOnce(new Error('disk full'))
+    try {
+      await store.flushCommunityJobs()
+      const failed = await store.loadOrCreate(identity, 'https://a.example/book/1')
+      expect(failed.pendingCommunityChapters).toBe(COMMUNITY_UPDATE_CHAPTERS)
+      expect(failed.entities['global:a']?.communityId).toBeUndefined()
+
+      await store.recordChapterEntities(key, entities, [], turns)
+      await store.flushCommunityJobs()
+      const retried = await store.loadOrCreate(identity, 'https://a.example/book/1')
+      expect(retried.pendingCommunityChapters).toBe(0)
+      expect(retried.entities['global:a']?.communityId).toBeTypeOf('number')
+    } finally {
+      persistSpy.mockRestore()
+    }
   })
 
   it('dispose 后已排程的社团任务不再回写：旧实例不覆盖同数据根的新实例', async () => {

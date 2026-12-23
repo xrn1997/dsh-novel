@@ -228,14 +228,22 @@ export class WebViewRuntime {
           { cause: e },
         )
       }
+      if (this.isDisposed()) throw new FetchError('WebViewRuntime 已释放', { url: '' })
       const errors: string[] = []
       for (const channel of ['msedge', 'chrome']) {
+        if (this.isDisposed()) throw new FetchError('WebViewRuntime 已释放', { url: '' })
         try {
           const browser = await chromium.launch({
             channel,
             headless: true,
             args: ['--disable-dev-shm-usage', '--no-first-run'],
           })
+          // dispose 在启动途中发生：刚启动的浏览器不能成孤儿，且共享 launching 的所有并发等待方都拿同一份 FetchError。
+          if (this.isDisposed()) {
+            this.browser = null
+            await browser.close().catch(() => undefined)
+            throw new FetchError('WebViewRuntime 已释放', { url: '' })
+          }
           if (typeof browser.once === 'function') {
             browser.once('disconnected', () => {
               if (this.browser === browser) this.browser = null
@@ -244,20 +252,14 @@ export class WebViewRuntime {
           this.browser = browser
           return browser
         } catch (e) {
+          if (e instanceof FetchError) throw e
           errors.push(`${channel}: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}`)
         }
       }
       throw new Error(`WebView 不可用：未找到可启动的 Edge/Chrome（${errors.join('；')}）`)
     })()
     try {
-      const browser = await this.launching
-      // dispose 在启动途中发生：刚启动的浏览器不能成孤儿；dispose 可能已收走 this.browser，这里只收剩下的。
-      if (this.isDisposed()) {
-        this.browser = null
-        await browser.close().catch(() => undefined)
-        throw new FetchError('WebViewRuntime 已释放', { url: '' })
-      }
-      return browser
+      return await this.launching
     } finally {
       this.launching = null
     }
@@ -367,6 +369,7 @@ export class WebViewRuntime {
     // 默认拒绝：书源要求真浏览器时不启动、不出站；能力表显式授予（`granted: true`）才往下走。这里宁紧勿松。
     if (egress.mode === 'source' && opts.granted !== true) throw new WebViewNotGrantedError(url)
     const browser = await this.launch()
+    if (this.isDisposed()) throw new FetchError('WebViewRuntime 已释放', { url: '' })
     const proxy = proxyConfig(readValue(this.opts.proxyUrl ?? null))
     // UA 归 context.userAgent：塞进 extraHTTPHeaders 会被浏览器默认 UA 覆盖/并存
     const { headers: extraHeaders, userAgent: headerUserAgent } = splitUserAgent(opts.headers ?? {})
