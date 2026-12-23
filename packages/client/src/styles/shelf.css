@@ -1,4 +1,10 @@
 /* ── 书架 ── */
+/* 内容页左缘与书源管理、设置页共用 sp-6 页边距；窄档随书源管理一起收到 sp-5。
+   超宽面板不把画廊居中：居中会在左侧凭空多出半条留白，左缘又和别的 tab 错开。 */
+[data-novel-view="shelf"] .novel-wrap {
+  padding-inline: var(--novel-sp-6);
+  margin-inline: 0;
+}
 .novel-shelf-head {
   display: flex;
   flex-wrap: wrap;
@@ -682,14 +688,16 @@
 }
 /* 窄面板：页面边距与网格间距都收一档；360 宽仍能排两列。 */
 @container novel-panel (max-width: 820px) {
-  [data-novel-view="shelf"] .novel-wrap {
-    padding: 0 var(--novel-sp-5);
-  }
   .novel-shelf-head {
     padding: var(--novel-sp-5) 0 var(--novel-sp-3);
   }
   .novel-grid {
     gap: var(--novel-sp-4);
+  }
+}
+@container novel-panel (max-width: 620px) {
+  [data-novel-view="shelf"] .novel-wrap {
+    padding-inline: var(--novel-sp-5);
   }
 }
 @container novel-panel (max-width: 520px) {
