@@ -127,8 +127,9 @@
 [data-novel-scope] *::after {
   box-sizing: border-box;
 }
+/* padding 归各视图自己声明（书源管理非 0）：这里别写 padding: 0——常驻状态层会在面板样式之后
+   再注一份公共壳层，同特异度的基础规则会把视图自己的内边距盖回 0。 */
 .novel-view {
-  padding: 0;
   display: flex;
   flex-direction: column;
   gap: var(--novel-sp-4);

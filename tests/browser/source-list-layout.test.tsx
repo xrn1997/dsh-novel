@@ -18,7 +18,7 @@ import { DEFAULT_CAPABILITIES } from '@dsh-novel/server/services/sources/capabil
 import type { SourcePublic } from '@dsh-novel/shared/wire.js'
 import { SettingsSection } from '../../packages/client/src/sources/views/SettingsSection.js'
 import { SourceList } from '../../packages/client/src/sources/views/SettingsSourceList.js'
-import { NOVEL_CSS } from '../../packages/client/src/styles.js'
+import { NOVEL_CSS, STATUS_CSS } from '../../packages/client/src/styles.js'
 import { CopyProvider, enTranslate } from '../../packages/client/src/copy/index.js'
 import { makeDeps } from '../client/fake-deps.js'
 import { pick } from '../support/fixture.js'
@@ -172,6 +172,35 @@ describe.skipIf(!ENABLED)('浏览器几何：源列表尾三轨的表头/表体�
 
   it.each([320, 360, 460])('双行表 %i px：长名称、英文状态与操作区互不遮挡', async (width) => {
     expectMobileRows(await measure(width, true))
+  })
+
+  it('常驻状态层在面板之后补注公共样式：书源管理标题仍吃视图自己的左内边距', async () => {
+    const markup = renderToStaticMarkup(<SettingsSection deps={makeDeps()} withStyles={false} />)
+    const page = await (await browser.newContext({ viewport: { width: 684, height: 760 } })).newPage()
+    try {
+      await page.setContent(
+        `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}</style>` +
+          `<style>${NOVEL_CSS}</style><style>${STATUS_CSS}</style></head>` +
+          `<body><div class="novel-root" data-novel-root data-novel-scope>${markup}</div></body></html>`,
+      )
+      const out = await page.evaluate(() => {
+        const view = document.querySelector('[data-novel-view="sources"]')
+        const title = view?.querySelector('[data-novel-source-list] strong')
+        if (!(view instanceof HTMLElement) || !(title instanceof HTMLElement)) throw new Error('缺书源管理视图或标题')
+        const viewBox = view.getBoundingClientRect()
+        const titleBox = title.getBoundingClientRect()
+        return {
+          paddingLeft: Number.parseFloat(getComputedStyle(view).paddingLeft),
+          offset: titleBox.left - viewBox.left,
+          titleWidth: titleBox.width,
+        }
+      })
+      expect(out.paddingLeft, '后注的公共样式不能把书源管理视图的左内边距清零').toBeGreaterThan(0)
+      expect(out.offset, '标题左缘应留出视图内边距，不能贴住面板左缘').toBeGreaterThanOrEqual(out.paddingLeft - 0.5)
+      expect(out.titleWidth, '标题有正常排版宽度').toBeGreaterThan(0)
+    } finally {
+      await page.context().close()
+    }
   })
 })
 
