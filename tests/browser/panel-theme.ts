@@ -1,7 +1,7 @@
 import type { Locator } from 'playwright'
 import { NOVEL_CSS } from '../../packages/client/src/styles.js'
 
-/** DSH 0.3.0-rc.4 的工作台色板。特意保留深色模式的浅蓝按钮与恒白 on-color，
+/** DSH 0.3.0-rc.5 的工作台色板。特意保留深色模式的浅蓝按钮与恒白 on-color，
  *  它们直接配对时浅色能读、深色不够清楚。 */
 export function panelDocument(markup: string, theme: 'light' | 'dark'): string {
   const dark = theme === 'dark'
