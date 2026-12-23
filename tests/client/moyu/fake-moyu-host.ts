@@ -662,9 +662,11 @@ export class FakeConversation {
 
 export class FakeWorkspaces implements IWorkspaces {
   private items: WorkspaceView[] = []
+  private envItems: Array<{ environmentId: string; resources: ReadonlyArray<{ kind: 'dir'; path: string }> }> = []
   /** 宿主列表生命周期：pending（加载中）→ ready（权威快照）。 */
   private phase: 'pending' | 'ready' = 'pending'
   private readonly listeners = new Set<() => void>()
+  private readonly envListeners = new Set<() => void>()
   /** 畸形快照注入（形状漂移用例）：非 null 时枚举面原样回它。 */
   private override: unknown = null
   failSnapshot = false
@@ -693,17 +695,44 @@ export class FakeWorkspaces implements IWorkspaces {
     },
   } as unknown as IWorkspaces['list']
 
+  /** 4.0 宿主把工作区目录拆成 environments 后新增的两条可观察源。 */
+  readonly environments = {
+    getSnapshot: () => this.envItems,
+    subscribe: (listener: () => void) => {
+      this.envListeners.add(listener)
+      return () => {
+        this.envListeners.delete(listener)
+      }
+    },
+  } as unknown as IWorkspaces['environments']
+  readonly unavailableDirectories = {
+    getSnapshot: () => new Set<string>(),
+    subscribe: () => () => undefined,
+  } as unknown as IWorkspaces['unavailableDirectories']
+
   /** 测试推手：换工作区行并通知（枚举面的「快照变即推」语义）。`phase=pending` 是未就绪首帧。 */
-  setItems(items: Array<{ workspaceId: string; title: string }>, phase: 'pending' | 'ready' = 'ready'): void {
+  setItems(
+    items: Array<{ workspaceId: string; title: string; path?: string; defaultEnvironmentId?: string }>,
+    phase: 'pending' | 'ready' = 'ready',
+  ): void {
     this.items = items.map((item) => ({
       ...item,
-      path: `/w/${item.workspaceId}`,
+      path: item.path ?? `/w/${item.workspaceId}`,
+      ...(item.defaultEnvironmentId === undefined ? {} : { defaultEnvironmentId: item.defaultEnvironmentId }),
       sessionIds: [],
       createdAt: 0,
       updatedAt: 0,
     })) as unknown as WorkspaceView[]
     this.phase = phase
     for (const listener of [...this.listeners]) listener()
+  }
+
+  /** 测试推手：更新 0.4+ 工作区环境列表并通知。 */
+  setEnvironments(
+    environments: Array<{ environmentId: string; resources: ReadonlyArray<{ kind: 'dir'; path: string }> }>,
+  ): void {
+    this.envItems = environments
+    for (const listener of [...this.envListeners]) listener()
   }
 
   /** 测试推手：种一份认不出的快照（旧代宿主 / 形状漂移）。 */
@@ -715,6 +744,8 @@ export class FakeWorkspaces implements IWorkspaces {
   /** 工作区命令面（注册 / 改名 / 归档…）不归摸鱼舞台：触到即炸，不猜行为。 */
   create = (): never => notWired('workspaces.create')
   initializeDefault = (): never => notWired('workspaces.initializeDefault')
+  updateEnvironment = (): never => notWired('workspaces.updateEnvironment')
+  checkResources = (): never => notWired('workspaces.checkResources')
   rename = (): never => notWired('workspaces.rename')
   delete = (): never => notWired('workspaces.delete')
   insertBefore = (): never => notWired('workspaces.insertBefore')

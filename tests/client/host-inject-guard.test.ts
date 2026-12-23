@@ -10,8 +10,9 @@
  * 对象，永远抓不到这类越权），钉住两条：服务层零抛、apply 注册走完。
  */
 import { describe, expect, it } from 'vitest'
-import { Context } from '@deepseek-ai/cordis'
+import { Context, Service } from '@deepseek-ai/cordis'
 import { apply } from '../../packages/client/src/index.js'
+import { speechHost } from '../../packages/client/src/tts/SpeechPlugins.js'
 import {
   attachMoyuHost,
   moyuHostPortOf,
@@ -216,6 +217,127 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
       ok: true,
       value: { groups: [] },
     })
+    resetMoyuHostForTests()
+  })
+
+  it('新宿主冒号注册（0.4.0-alpha.1）：真 Cordis Service 跟踪器下点号注入能解析 remote:* 与 remote:pluginManager', async () => {
+    resetMoyuHostForTests()
+    speechHost.set({ manager: undefined, navigation: undefined })
+    class FakeRemoteService extends Service {
+      constructor(ctx: Context) {
+        super(ctx, 'remote')
+      }
+    }
+    const root = new Context()
+    root.reflect.provide('slots', {
+      inject: (_name: string, fn: () => () => void) => fn(),
+      register: () => () => {
+        /* 空注册 */
+      },
+    })
+    root.reflect.provide('layout', {
+      selectPanel: () => {
+        /* 空动作 */
+      },
+    })
+    const presetsFace = {
+      list: async () => ({ ok: true as const, value: { presets: [] } }),
+      select: async () => ({ ok: true as const, value: undefined }),
+    }
+    const permissionFace = { catalog: async () => ({ ok: true as const, value: { options: [], defaultPreset: 'x' } }) }
+    const modelsFace = { catalog: async () => ({ ok: true as const, value: { groups: [] } }) }
+    const sessionFace = { selectModel: async () => ({ ok: true as const, value: undefined }) }
+    const pluginManagerFace = {
+      listBundles: async () => ({ ok: true as const, value: [] }),
+      inspect: async () => ({ ok: false as const, error: { message: 'noop' } }),
+      installBundle: async () => ({ ok: false as const, error: { message: 'noop' } }),
+      removeBundle: async () => ({ ok: false as const, error: { message: 'noop' } }),
+      setBundleEnabled: async () => ({ ok: false as const, error: { message: 'noop' } }),
+    }
+    // 真实 0.4.0-alpha.1 宿主由独立兄弟插件 fiber 以冒号注册全部关联子服务（挂在 root 上会绕过兄弟隔离）。
+    root.plugin({
+      name: 'host-remote-provider',
+      apply(ctx) {
+        new FakeRemoteService(ctx)
+        ctx.provide('remote:agentPresets', presetsFace)
+        ctx.provide('remote:permissionPresets', permissionFace)
+        ctx.provide('remote:models', modelsFace)
+        ctx.provide('remote:session', sessionFace)
+        ctx.provide('remote:pluginManager', pluginManagerFace)
+      },
+    })
+
+    // 正控：未声明 remote:agentPresets 注入的 fiber 经 remote 追踪代理取子属性必须抛。
+    let uninjectedError: unknown = null
+    root.plugin({
+      name: 'uninjected-probe',
+      inject: ['remote'],
+      apply(ctx) {
+        try {
+          void (ctx as unknown as { remote: { agentPresets?: unknown } }).remote.agentPresets
+        } catch (error) {
+          uninjectedError = error
+        }
+      },
+    })
+
+    const fiber = root.plugin({
+      name: 'novel-client-04',
+      inject: ['slots', 'layout'],
+      apply(ctx) {
+        apply(ctx)
+      },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(uninjectedError).toBeInstanceOf(Error)
+    expect(String(uninjectedError)).toContain('remote:agentPresets')
+    expect(moyuHostStore.get().port?.agentPresets).toBeDefined()
+    expect(moyuHostStore.get().port?.permissionPresets).toBeDefined()
+    expect(moyuHostStore.get().port?.modelsRemote).toBeDefined()
+    expect(moyuHostStore.get().port?.sessionRemote).toBeDefined()
+    expect(speechHost.get().manager).toBe(pluginManagerFace)
+    await fiber.dispose()
+    speechHost.set({ manager: undefined, navigation: undefined })
+    resetMoyuHostForTests()
+  })
+
+  it('发射目录与插件管理注入键均用旧宿主也认的点号（不依赖新 Cordis 的归一化）', () => {
+    resetMoyuHostForTests()
+    speechHost.set({ manager: undefined, navigation: undefined })
+    const seen: string[][] = []
+    const manager = {
+      listBundles: async () => ({ ok: true as const, value: [] }),
+    }
+    const effects: Array<() => void> = []
+    const makeStrictScope = (): Record<string, unknown> => ({
+      slots: {
+        inject: (_name: string, fn: () => () => void) => fn(),
+        register: () => () => undefined,
+      },
+      layout: { selectPanel: () => undefined },
+      remote: { pluginManager: manager },
+      get: () => undefined,
+      effect: (run: () => unknown) => {
+        const off = run()
+        if (typeof off === 'function') effects.push(off as () => void)
+      },
+      inject: (deps: readonly string[], callback: (scope: unknown) => void) => {
+        seen.push([...deps])
+        // 模拟只认点号的旧 Cordis：带冒号的依赖永远等不到服务。
+        if (deps.some((name) => name.includes(':'))) return
+        callback(makeStrictScope())
+      },
+    })
+    apply(makeStrictScope() as never)
+    expect(seen).toContainEqual(['remote', 'remote.agentPresets'])
+    expect(seen).toContainEqual(['remote', 'remote.permissionPresets'])
+    expect(seen).toContainEqual(['remote', 'remote.models'])
+    expect(seen).toContainEqual(['remote', 'remote.session'])
+    expect(seen).toContainEqual(['remote', 'remote.pluginManager'])
+    expect(seen.flat().filter((name) => name.includes(':'))).toEqual([])
+    expect(speechHost.get().manager).toBe(manager)
+    for (const off of effects.reverse()) off()
+    speechHost.set({ manager: undefined, navigation: undefined })
     resetMoyuHostForTests()
   })
 })

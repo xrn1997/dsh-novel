@@ -160,7 +160,27 @@ describe('摸鱼宿主服务窄口', () => {
     expect(moyuWorkspaceStore.get().options).toHaveLength(1)
     stop()
     host.workspaces.setItems([{ workspaceId: 'w-2', title: '工作区二' }])
-    expect(moyuWorkspaceStore.get().options).toEqual([{ workspaceId: 'w-1', title: '工作区一' }])
+    expect(moyuWorkspaceStore.get().options).toEqual([{ workspaceId: 'w-1', title: '工作区一', path: '/w/w-1' }])
+  })
+
+  it('0.4+ 工作区环境面优先投影默认环境主目录并跟随变化，旧宿主无 environments 时回退行内 path', () => {
+    const host = makeFakeMoyuHost()
+    const stop = refreshMoyuWorkspaces(host.port)
+    host.workspaces.setItems([{ workspaceId: 'w-1', title: '工作区一', path: '/old/a', defaultEnvironmentId: 'env-1' }])
+    expect(moyuWorkspaceStore.get().options).toEqual([{ workspaceId: 'w-1', title: '工作区一', path: '/old/a' }])
+
+    // 0.4+ 宿主修改环境主目录后，environments 推送先于 list 到达也应立即更新投影。
+    host.workspaces.setEnvironments([{ environmentId: 'env-1', resources: [{ kind: 'dir', path: '/new/b' }] }])
+    expect(moyuWorkspaceStore.get().options).toEqual([{ workspaceId: 'w-1', title: '工作区一', path: '/new/b' }])
+    stop()
+
+    // 旧宿主（无 environments 成员）：照常从 WorkspaceView.path 读取，不抛错。
+    const legacy = makeFakeMoyuHost()
+    legacy.port.workspaces = { list: legacy.workspaces.list } as never
+    legacy.workspaces.setItems([{ workspaceId: 'w-2', title: '旧工作区', path: '/legacy/w2' }])
+    const stopLegacy = refreshMoyuWorkspaces(legacy.port)
+    expect(moyuWorkspaceStore.get().options).toEqual([{ workspaceId: 'w-2', title: '旧工作区', path: '/legacy/w2' }])
+    stopLegacy()
   })
 
   it('服务晚到：apply 时的空快照可经 refreshMoyuHostPort 重取，摘除即收口', () => {

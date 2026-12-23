@@ -48,6 +48,8 @@ export type MoyuDraftSubmitResult =
 export interface MoyuDraftLease {
   port: MoyuHostPort
   workspaceId: string
+  /** 建立租约时工作区默认环境的主目录；0.4+ 宿主修改主目录时用于对齐干净空白会话。 */
+  workspacePath?: string
   sessionId: MoyuSessionId
   reference: SessionReference
   actx: AgentContext

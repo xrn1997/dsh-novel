@@ -73,10 +73,11 @@ export function useMoyuDraftBinding(input: {
   const presetChoiceRef = useRef(offeredChoice)
   presetChoiceRef.current = offeredChoice
   const boundWorkspaceId = boundWorkspace?.workspaceId
+  const boundWorkspacePath = boundWorkspace?.path
   useEffect(() => {
     if (hostPort === null || boundWorkspaceId === undefined) return
-    void bindMoyuDraft(hostPort, boundWorkspaceId, presetChoiceRef.current ?? undefined)
-  }, [hostPort, boundWorkspaceId])
+    void bindMoyuDraft(hostPort, boundWorkspaceId, presetChoiceRef.current ?? undefined, boundWorkspacePath)
+  }, [hostPort, boundWorkspaceId, boundWorkspacePath])
   const draftActx = useMemo(() => {
     if (hostPort?.sessions === undefined || draftSnapshot.sessionId === null) return null
     return hostPort.sessions.scope(draftSnapshot.sessionId) ?? null

@@ -143,10 +143,18 @@ export async function bindMoyuDraft(
   port: MoyuHostPort,
   workspaceId: string,
   agentPreset?: string,
+  workspacePath?: string,
 ): Promise<MoyuDraftBindResult> {
   if (lease?.workspaceId === workspaceId) {
-    adoptDraftPort(lease, port)
-    return { ok: true, sessionId: lease.sessionId }
+    // 0.4+ 宿主允许编辑工作区环境的主目录：空白租约且尚无未发内容时重连以对齐新目录；
+    // 已有草稿 / 附件 / accepted 现场时绝不丢稿（ADR-0112），只热换端口。
+    const folderChanged =
+      workspacePath !== undefined && lease.workspacePath !== undefined && lease.workspacePath !== workspacePath
+    if (!folderChanged || preservedSceneOf(moyuDraftStore.get())) {
+      if (workspacePath !== undefined && lease.workspacePath === undefined) lease.workspacePath = workspacePath
+      adoptDraftPort(lease, port)
+      return { ok: true, sessionId: lease.sessionId }
+    }
   }
   if (preservedSceneOf(moyuDraftStore.get())) {
     // 已有可恢复现场（内容或 accepted 待导航）时不重绑：释放后留下的现场只等用户处置，
@@ -251,6 +259,7 @@ export async function bindMoyuDraft(
   const current: MoyuDraftLease = {
     port,
     workspaceId,
+    ...(workspacePath === undefined ? {} : { workspacePath }),
     sessionId,
     reference,
     actx,

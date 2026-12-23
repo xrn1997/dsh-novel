@@ -372,6 +372,7 @@ export function patchMoyuHostPort(patch: Partial<MoyuHostPort>): void {
  * 可选订阅四项宿主新会话目录（Agent 预设 / 访问模式 / 模型目录 / 会话域）：`ctx.inject` 对缺席服务只挂起
  * 不抛错，服务到达时把命名空间的窄面并进端口、随服务退场而摘除——`ctx.get('remote')` 再取
  * 子命名空间会被注入门禁拦下（`tests/client/host-inject-guard.test.ts` 钉住）。
+ * 关联服务名保持点号：旧宿主只认点号，`0.4.0-alpha.1` 的 Cordis 仍会把点号归一化成冒号。
  * 注入 fiber 是插件 fiber 的子代，插件拆除时自动收口。
  */
 export function watchMoyuLaunchFaces(ctx: Context): void {
@@ -464,6 +465,8 @@ export function refreshMoyuHostPort(): void {
 export interface MoyuWorkspaceOption {
   workspaceId: string
   title: string
+  /** 工作区默认环境的主目录（0.4+ 优先读 `workspaces.environments`，旧宿主读 `WorkspaceView.path`）。 */
+  path?: string
 }
 
 export interface MoyuWorkspaceState {
@@ -506,11 +509,37 @@ export function bindMoyuWorkspace(workspaceId: string | null): void {
 
 let workspacesWatching: (() => void) | null = null
 
-/** 订阅工作区枚举面并投影 `{workspaceId, title}` 行；服务缺席＝隐藏。返回退订句柄。 */
+interface MoyuEnvironmentsSource {
+  getSnapshot(): unknown
+  subscribe(listener: () => void): () => void
+}
+
+/** 从 0.4+ 宿主的 `workspaces.environments` 提取 `environmentId -> 主目录`；旧宿主无此面或形状不认时返回空表。 */
+function environmentMainFoldersOf(source: MoyuEnvironmentsSource | undefined): Map<string, string> {
+  const folders = new Map<string, string>()
+  if (source === undefined || typeof source.getSnapshot !== 'function') return folders
+  try {
+    const snapshot: unknown = source.getSnapshot()
+    if (!Array.isArray(snapshot)) return folders
+    for (const entry of snapshot) {
+      if (typeof entry !== 'object' || entry === null) continue
+      const env = entry as { environmentId?: unknown; resources?: unknown }
+      if (typeof env.environmentId !== 'string' || env.environmentId === '' || !Array.isArray(env.resources)) continue
+      const first = env.resources[0] as { path?: unknown } | undefined
+      if (typeof first?.path === 'string' && first.path !== '') folders.set(env.environmentId, first.path)
+    }
+  } catch {
+    /* 辅助环境面失败不拖累 list 枚举 */
+  }
+  return folders
+}
+
+/** 订阅工作区枚举面（含 0.4+ 可选环境面）并投影 `{workspaceId, title, path?}` 行；服务缺席＝隐藏。返回退订句柄。 */
 export function refreshMoyuWorkspaces(port: MoyuHostPort): () => void {
   workspacesWatching?.()
   workspacesWatching = null
   const source = port.workspaces?.list
+  const environmentsSource = port.workspaces?.environments as MoyuEnvironmentsSource | undefined
   if (source === undefined) {
     // 工作区枚举面缺席（旧代宿主 / 受限 Peer）：选择器隐藏，**不动**用户持久化的选择——「问不到」
     // 不等于「那个工作区没了」，能力回来时选择还在（与下面快照认不出的降级同一口径）。
@@ -530,16 +559,32 @@ export function refreshMoyuWorkspaces(port: MoyuHostPort): () => void {
         return
       }
       const ready = shape.phase === 'ready'
+      const envFolders = ready ? environmentMainFoldersOf(environmentsSource) : new Map<string, string>()
       const options: MoyuWorkspaceOption[] = ready
         ? shape.items.flatMap((item) => {
             const row =
-              typeof item === 'object' && item !== null ? (item as { workspaceId?: unknown; title?: unknown }) : null
-            return row !== null &&
-              typeof row.title === 'string' &&
-              typeof row.workspaceId === 'string' &&
-              row.workspaceId !== ''
-              ? [{ workspaceId: row.workspaceId, title: row.title }]
-              : []
+              typeof item === 'object' && item !== null
+                ? (item as { workspaceId?: unknown; title?: unknown; path?: unknown; defaultEnvironmentId?: unknown })
+                : null
+            if (
+              row === null ||
+              typeof row.title !== 'string' ||
+              typeof row.workspaceId !== 'string' ||
+              row.workspaceId === ''
+            ) {
+              return []
+            }
+            // 0.4+ 环境目录优先于行内 path（宿主编辑工作区文件夹时 environments 先到达，与 UiWorkspaceService.mainFolder 同口径）。
+            const envPath =
+              typeof row.defaultEnvironmentId === 'string' ? envFolders.get(row.defaultEnvironmentId) : undefined
+            const mainPath = envPath ?? (typeof row.path === 'string' && row.path !== '' ? row.path : undefined)
+            return [
+              {
+                workspaceId: row.workspaceId,
+                title: row.title,
+                ...(mainPath === undefined ? {} : { path: mainPath }),
+              },
+            ]
           })
         : []
       const boundId = moyuWorkspaceStore.get().boundId
@@ -556,9 +601,19 @@ export function refreshMoyuWorkspaces(port: MoyuHostPort): () => void {
   project()
   try {
     const rawStop = source.subscribe(project)
+    let envStop: (() => void) | null = null
+    if (environmentsSource !== undefined && typeof environmentsSource.subscribe === 'function') {
+      try {
+        envStop = environmentsSource.subscribe(project)
+      } catch {
+        /* 可选环境面订阅失败不影响 list */
+      }
+    }
     const stop = (): void => {
       if (workspacesWatching === stop) workspacesWatching = null
       rawStop()
+      envStop?.()
+      envStop = null
     }
     workspacesWatching = stop
     return stop

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { Context, Service } from '@deepseek-ai/cordis'
 import { existsSync, promises as fs } from 'node:fs'
 import http from 'node:http'
 import { NOVEL_TOOL_SKILL, NOVEL_TOOL_SKILL_PROVIDER } from '@dsh-novel/server/tools/exposure.js'
@@ -1194,6 +1195,123 @@ describe('Cordis 插件入口', () => {
           srv.close(() => r())
         })
       }
+      disposeAll()
+    }
+  })
+
+  it('/novel-api 身份门（0.4.0-alpha.1 真 Cordis 冒号注册）：点号注入能解析 connection:authentication', async () => {
+    const dir = await makeTempDir('novel-entry-identity-cordis04-')
+    const registeredRoutes: FakeRoute[] = []
+    class FakeHostConnection extends Service {
+      constructor(ctx: Context) {
+        super(ctx, 'connection')
+      }
+      admit(request: { headers: IncomingMessage['headers'] }): unknown {
+        // 复刻宿主 Connection：内部读关联服务 `this.authentication`（由 Cordis 归一化为 `connection:authentication`），
+        // 未注入的子作用域调这里会抛 `cannot get property "connection:authentication" without inject`。
+        const auth = (
+          this as unknown as {
+            authentication?: { authenticate: (r: { headers: IncomingMessage['headers'] }) => unknown }
+          }
+        ).authentication
+        return auth?.authenticate(request)
+      }
+    }
+    const root = new Context()
+    root.reflect.provide('webServer', {
+      register: (route: FakeRoute) => {
+        registeredRoutes.push(route)
+        return () => {
+          const idx = registeredRoutes.indexOf(route)
+          if (idx !== -1) registeredRoutes.splice(idx, 1)
+        }
+      },
+    })
+    root.reflect.provide('tools', {
+      register: () => () => undefined,
+      guard: () => () => undefined,
+    })
+    // 真实 0.4.0-alpha.1 宿主由独立兄弟插件 fiber 以冒号注册关联子服务（挂在 root 上会绕过兄弟隔离）。
+    root.plugin({
+      name: 'host-auth-provider',
+      apply(ctx) {
+        ctx.provide('connection:authentication', {
+          authenticate: (req: { headers: IncomingMessage['headers'] }) =>
+            req.headers.authorization === 'Bearer guest'
+              ? { peer: { principal: { kind: 'share-viewer' } } }
+              : { rejection: 401 },
+        })
+      },
+    })
+    root.plugin({
+      name: 'host-connection-provider',
+      inject: ['connection:authentication'],
+      apply(ctx) {
+        new FakeHostConnection(ctx)
+      },
+    })
+
+    // 正控：只注入 connection、未注入 connection:authentication 的 fiber 裸读 connection 调 admit 必抛。
+    let bareError: unknown = null
+    root.plugin({
+      name: 'bare-connection-probe',
+      inject: ['connection'],
+      apply(ctx) {
+        const bare = ctx.get('connection') as FakeConnection | undefined
+        try {
+          bare?.admit({ headers: {} })
+        } catch (error) {
+          bareError = error
+        }
+      },
+    })
+
+    const fiber = root.plugin({ name, inject, apply }, { dataDir: dir })
+    let server: http.Server | null = null
+    try {
+      await waitFor(() => registeredRoutes.length > 0)
+      expect(bareError).toBeInstanceOf(Error)
+      expect(String(bareError)).toContain('connection:authentication')
+      const route = must(registeredRoutes[0], '/novel-api 路由注册')
+      const srv = http.createServer((req, res) => {
+        void Promise.resolve(route.handler(req, res)).catch(() => {
+          /* handler 内部已兜底 */
+        })
+      })
+      server = srv
+      await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r))
+      const address = srv.address()
+      if (address === null || typeof address === 'string') throw new Error('测试服务器没有取到监听地址')
+      const url = `http://127.0.0.1:${address.port}/novel-api`
+
+      expect((await fetch(url, { headers: { authorization: 'Bearer guest' } })).status).toBe(403)
+      expect((await fetch(url)).status).toBe(200)
+    } finally {
+      if (server !== null) {
+        const srv = server
+        await new Promise<void>((r) => {
+          srv.close(() => r())
+        })
+      }
+      await fiber.dispose()
+    }
+  })
+
+  it('准入面注入键保持旧宿主也认的点号（不依赖新 Cordis 的归一化）', async () => {
+    const dir = await makeTempDir('novel-entry-identity-dot-')
+    const { ctx, disposeAll } = fakeCtx()
+    const seen: string[][] = []
+    const origInject = ctx.inject
+    ctx.inject = (deps, callback) => {
+      seen.push([...deps])
+      if (deps.some((dep) => dep.includes(':'))) return
+      return origInject(deps, callback)
+    }
+    try {
+      mount(ctx, { dataDir: dir })
+      expect(seen).toContainEqual(['connection', 'connection.authentication'])
+      expect(seen.flat().filter((dep) => dep.includes(':'))).toEqual([])
+    } finally {
       disposeAll()
     }
   })

@@ -242,6 +242,7 @@ export const MOYU_ZH = {
   'reader.moyu.workspace.choose': '选择工作区',
   'reader.moyu.workspace.menuAria': '选择工作区',
   'reader.moyu.workspace.selectHint': '选择目标工作区「{title}」',
+  'reader.moyu.workspace.selectHintWithPath': '选择目标工作区「{title}」（{path}）',
   'reader.moyu.workspace.needChoose': '请先选择目标工作区',
   'reader.moyu.workspace.invalidated': '目标工作区已失效，消息未发送；草稿已保留，可打开宿主会话查看',
   'reader.moyu.workspace.launchFailed': '启动工作区会话失败：{message}',
@@ -571,6 +572,7 @@ export const MOYU_EN: Record<keyof typeof MOYU_ZH, string> = {
   'reader.moyu.workspace.choose': 'Select workspace',
   'reader.moyu.workspace.menuAria': 'Select workspace',
   'reader.moyu.workspace.selectHint': 'Target workspace: {title}',
+  'reader.moyu.workspace.selectHintWithPath': 'Target workspace: {title} ({path})',
   'reader.moyu.workspace.needChoose': 'Choose a target workspace first',
   'reader.moyu.workspace.invalidated':
     'The target workspace is gone, so the message was not sent; your draft is kept — open the host session to view it',

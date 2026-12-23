@@ -125,6 +125,13 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
   } = props
   /** 宿主「开发者工具」关闭时 PTC / 极简不可选；服务缺席按开启处理，不误伤。 */
   const developerTools = hostPort?.developerTools?.isEnabled() ?? true
+  /** 0.4+ 宿主允许多个工作区重名；同名项在菜单里附主目录路径以便区分，唯一标题保持单行紧凑展示。 */
+  const duplicateWorkspaceTitles = new Set<string>()
+  const seenWorkspaceTitles = new Set<string>()
+  for (const option of workspace.options) {
+    if (seenWorkspaceTitles.has(option.title)) duplicateWorkspaceTitles.add(option.title)
+    else seenWorkspaceTitles.add(option.title)
+  }
 
   return (
     <>
@@ -327,21 +334,36 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
         ariaLabel={t('reader.moyu.workspace.menuAria')}
         onClose={() => setMenu(null)}
       >
-        {workspace.options.map((option) => (
-          <button
-            key={option.workspaceId}
-            type="button"
-            role="menuitem"
-            className="novel-moyu-menu-item"
-            aria-label={t('reader.moyu.workspace.selectHint', { title: option.title })}
-            onClick={() => selectWorkspace(option)}
-          >
-            <span className="novel-moyu-menu-item-left">
-              <span>{option.title}</span>
-            </span>
-            {workspace.boundId === option.workspaceId && <Icon name="check" />}
-          </button>
-        ))}
+        {workspace.options.map((option) => {
+          const disambiguatePath = duplicateWorkspaceTitles.has(option.title) ? option.path : undefined
+          return (
+            <button
+              key={option.workspaceId}
+              type="button"
+              role="menuitem"
+              className="novel-moyu-menu-item"
+              title={disambiguatePath}
+              aria-label={
+                disambiguatePath !== undefined
+                  ? t('reader.moyu.workspace.selectHintWithPath', { title: option.title, path: disambiguatePath })
+                  : t('reader.moyu.workspace.selectHint', { title: option.title })
+              }
+              onClick={() => selectWorkspace(option)}
+            >
+              {disambiguatePath !== undefined ? (
+                <span className="novel-moyu-menu-item-left novel-moyu-menu-item-stack">
+                  <span className="novel-moyu-menu-item-title">{option.title}</span>
+                  <span className="novel-moyu-menu-item-desc">{disambiguatePath}</span>
+                </span>
+              ) : (
+                <span className="novel-moyu-menu-item-left">
+                  <span>{option.title}</span>
+                </span>
+              )}
+              {workspace.boundId === option.workspaceId && <Icon name="check" />}
+            </button>
+          )
+        })}
       </MoyuMenu>
 
       <MoyuMenu

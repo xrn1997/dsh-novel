@@ -111,13 +111,14 @@ describe('包形态声明', () => {
     // 只许出现已验过的状态词：多一个 'unknown' / 'incompatible' 就是把「没验过」写进兼容门面
     expect([...new Set(Object.values(releases))]).toEqual(['compatible'])
     const range = textAt(pkg, 'engines', 'dsh')
-    expect(range).toBe('>=0.2.2-rc.1 <0.4.0-0')
+    expect(range).toBe('>=0.2.2-rc.1 <0.5.0-0')
     const asHost = (v: string): boolean => semver.satisfies(v, range, { includePrerelease: true })
     for (const version of Object.keys(releases)) expect(asHost(version), `${version} 在账本里就必须在窗口内`).toBe(true)
     expect(asHost('0.2.2-rc.1'), '支持地板必须在窗口内').toBe(true)
     expect(asHost('0.1.7-rc.1'), '窗口外的旧线不许放行').toBe(false)
-    // 天花板必须是下一条线的起点：`<0.4.0` 在 includePrerelease 语义下会放行 0.4.0-alpha.1
-    expect(asHost('0.4.0-alpha.1'), '天花板越过下一条线').toBe(false)
+    // 天花板必须是下一条线的起点：`<0.5.0` 在 includePrerelease 语义下会放行 0.5.0-alpha.1
+    expect(asHost('0.4.0-alpha.1'), '新代次必须在窗口内').toBe(true)
+    expect(asHost('0.5.0-alpha.1'), '天花板越过下一条线').toBe(false)
     // 范围会原样进市场清单卡的一行字段：不写成长串组合，这里留 256 的防御上界。
     expect(range.length).toBeLessThanOrEqual(256)
     // 公开 `dsh` 字段只留官方声明：账本进私有命名空间，`dsh.engines` 不是官方字段
@@ -323,7 +324,8 @@ describe('包形态声明', () => {
     expect(asHost('0.2.2-rc.2')).toBe(true)
     expect(asHost('0.3.0-rc.1')).toBe(true)
     expect(asHost('0.3.1')).toBe(true)
-    expect(asHost('0.4.0-alpha.1')).toBe(false)
+    expect(asHost('0.4.0-alpha.1')).toBe(true)
+    expect(asHost('0.5.0-alpha.1')).toBe(false)
     const releases = recordAt(pkg, 'xrn1997', 'dshReleases')
     expect(Object.keys(releases).filter((version) => !asHost(version))).toEqual([])
   })

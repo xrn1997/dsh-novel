@@ -2491,6 +2491,44 @@ describe('MoyuStage 工作区会话草稿', () => {
     expect(screen.getByRole('button', { name: '工作区一' })).toBeTruthy()
   })
 
+  it('0.4+ 同名工作区在下拉菜单附主目录路径以区分，唯一标题保持单行无冗余路径', async () => {
+    const host = makeFakeMoyuHost()
+    attachMoyuHost(host.port)
+    refreshMoyuWorkspaces(host.port)
+    host.workspaces.setItems([
+      { workspaceId: 'w-1', title: 'app', path: '/repo/a' },
+      { workspaceId: 'w-2', title: 'app', path: '/repo/b' },
+      { workspaceId: 'w-3', title: 'docs', path: '/repo/docs' },
+    ])
+    setup({ prefs: { moyuReveal: 'instant' } })
+    fireEvent.click(screen.getByRole('button', { name: '选择工作区' }))
+    const dupA = screen.getByRole('menuitem', { name: '选择目标工作区「app」（/repo/a）' })
+    const dupB = screen.getByRole('menuitem', { name: '选择目标工作区「app」（/repo/b）' })
+    const unique = screen.getByRole('menuitem', { name: '选择目标工作区「docs」' })
+    expect(dupA.textContent).toContain('/repo/a')
+    expect(dupB.textContent).toContain('/repo/b')
+    expect(unique.textContent).not.toContain('/repo/docs')
+
+    fireEvent.click(dupB)
+    await waitFor(() => expect(host.connectCalls).toEqual([{ workspaceId: 'w-2', sessionId: 's-1' }]))
+  })
+
+  it('0.4+ 目标工作区默认环境主目录变化时，舞台自动重连干净空白会话', async () => {
+    const host = makeFakeMoyuHost()
+    attachMoyuHost(host.port)
+    refreshMoyuWorkspaces(host.port)
+    host.workspaces.setItems([{ workspaceId: 'w-1', title: 'app', path: '/dir/a', defaultEnvironmentId: 'env-1' }])
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await waitFor(() => expect(host.connectCalls).toEqual([{ workspaceId: 'w-1', sessionId: 's-1' }]))
+
+    act(() => {
+      host.workspaces.setEnvironments([{ environmentId: 'env-1', resources: [{ kind: 'dir', path: '/dir/b' }] }])
+    })
+    await waitFor(() => expect(host.connectCalls).toHaveLength(2))
+    expect(host.sessions.releasedSessionIds).toContain('s-1')
+  })
+
   it('目标工作区从枚举面消失：隐藏租约被释放（不留无主的宿主引用）', async () => {
     const { host } = setupHost()
     bindMoyuWorkspace('w-1')

@@ -676,4 +676,27 @@ describe('摸鱼工作区会话草稿', () => {
     })
     cleanups[0]?.()
   })
+
+  it('0.4+ 同一工作区主目录变更：干净空白租约重连对齐新目录；已有未发草稿时绝不丢稿', async () => {
+    const first = await bindMoyuDraft(host.port, 'w-1', undefined, '/dir/a')
+    expect(first).toEqual({ ok: true, sessionId: 's-1' })
+
+    // 同一目录再次 bind 不重连
+    const same = await bindMoyuDraft(host.port, 'w-1', undefined, '/dir/a')
+    expect(same).toEqual({ ok: true, sessionId: 's-1' })
+    expect(host.connectCalls).toHaveLength(1)
+
+    // 干净空白租约遇到主目录变化：释放旧会话并重连到新主目录
+    const realigned = await bindMoyuDraft(host.port, 'w-1', undefined, '/dir/b')
+    expect(realigned).toEqual({ ok: true, sessionId: 's-2' })
+    expect(host.sessions.releasedSessionIds).toContain('s-1')
+    expect(host.connectCalls).toHaveLength(2)
+
+    // 已有草稿时主目录再次变化：保留当前租约与草稿，不静默丢稿
+    expect(setMoyuDraftText('draft in progress')).toBe(true)
+    const kept = await bindMoyuDraft(host.port, 'w-1', undefined, '/dir/c')
+    expect(kept).toEqual({ ok: true, sessionId: 's-2' })
+    expect(host.connectCalls).toHaveLength(2)
+    expect(moyuDraftStore.get().draft).toBe('draft in progress')
+  })
 })
