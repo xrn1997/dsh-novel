@@ -87,6 +87,14 @@ function renderReader(deps: FakeReaderDeps): ReturnType<typeof render> {
   return render(createElement(ReaderView, { sourceId: 's1', bookKey: 'k1', title: '书一', deps }))
 }
 
+/** 翻页舞台量完一屏、DOM 已带 `.is-settled` 后，BookStage 的 viewportShift 清钮 effect 还要一拍
+ *  才跑完；悬停若抢在它前面，120ms 的显示定时器会被清掉。等这一拍结束再发指针事件。 */
+async function settlePagedLayout(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+}
+
 function shelfPuts(): Record<string, unknown>[] {
   return vi
     .mocked(apiSend)
@@ -1618,6 +1626,7 @@ describe('翻页模式与听书联动集成', () => {
       const { container } = renderReader(deps)
       await waitFor(() => expect(container.querySelector('.novel-book-track.is-settled')).not.toBeNull())
       await waitFor(() => expect(container.querySelector('.novel-book-track [data-pidx="1"]')).not.toBeNull())
+      await settlePagedLayout()
       const p = must(container.querySelector<HTMLElement>('.novel-book-track [data-pidx="1"]'), 'paragraph 1')
       vi.spyOn(p, 'getBoundingClientRect').mockReturnValue(box(100, 100, 300, 24))
       const pageBefore = container.querySelector('[data-novel-page-num]')?.textContent
@@ -1648,6 +1657,7 @@ describe('翻页模式与听书联动集成', () => {
     try {
       const { container } = renderReader(deps)
       await waitFor(() => expect(container.querySelector('.novel-book-track.is-settled')).not.toBeNull())
+      await settlePagedLayout()
       const p = must(container.querySelector<HTMLElement>('.novel-book-track [data-pidx="1"]'), 'paragraph 1')
       vi.spyOn(p, 'getBoundingClientRect').mockReturnValue(box(100, 100, 300, 24))
       fireEvent.pointerMove(p, { pointerType: 'mouse', buttons: 0, clientX: 120, clientY: 110 })
