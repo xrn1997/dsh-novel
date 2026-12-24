@@ -14,9 +14,9 @@ import type { Fetcher } from '@dsh-novel/server/services/http/fetcher.js'
 import { TtsAudioCache } from '@dsh-novel/server/services/tts/tts-cache.js'
 import { TtsEngineRegistry } from '@dsh-novel/server/services/tts/tts-engines.js'
 import { TtsService } from '@dsh-novel/server/services/tts/tts.js'
-import type { NormalizedSpeechSynthesis } from '@dsh-novel/server/services/tts/cordis-engine.js'
-import { SERVICE_SYNTHESIS_TIMEOUT_MS } from '@dsh-novel/server/services/tts/tts-cancel.js'
-import { cordisCacheIdentity, normalizeSpeechSynthesis } from '@dsh-novel/server/services/tts/tts-cordis.js'
+import { SERVICE_SYNTHESIS_TIMEOUT_MS, SpeechConfigurationChanged } from '@dsh-novel/server/services/tts/tts-cancel.js'
+import { CordisSpeechEngine, cordisCacheIdentity } from '@dsh-novel/server/services/tts/tts-cordis.js'
+import type { SpeechEngine } from '@dsh-novel/server/services/tts/speech-registry.js'
 import { TtsSynthesisError } from '@dsh-novel/server/services/http/errors.js'
 import { setLogSink } from '@dsh-novel/server/services/http/log.js'
 import { must, pick } from '../../../support/fixture.js'
@@ -38,6 +38,43 @@ const VOICES = [
   { id: 'male_0004_a', name: '沉稳男声' },
 ]
 const CORDIS_ENGINE_ID = 'cordis:speechSynthesis'
+
+function engineOf(svc: SpeechSynthesisService): SpeechEngine {
+  return new CordisSpeechEngine((name) => (name === 'speechSynthesis' ? svc : undefined)).resolve()
+}
+
+/** 测试侧薄壳：直接走新的一跳 SpeechEngine 计划/产出面，保持旧用例的断言形状（映射逻辑不在测试里复制）。 */
+function normalizeSpeechSynthesis(svc: SpeechSynthesisService) {
+  const engine = engineOf(svc)
+  return {
+    ready: engine.health?.state === 'ready',
+    ...(engine.health?.state === 'not-ready' && engine.health.reason !== undefined
+      ? { unavailableReason: engine.health.reason }
+      : {}),
+    voices: engine.source.voices,
+    profile: engine.source.profile,
+    scope: engine.scope,
+    async synthesize(
+      req: {
+        text: string
+        voice?: string
+        rate?: number
+        instruction?: string
+        voiceDesignPrompt?: string
+        format?: 'wav' | 'mp3'
+      },
+      opts?: { signal?: AbortSignal },
+    ): Promise<{ data: Buffer; contentType?: string; appliedRate: number }> {
+      const plan = await engine.plan(
+        { engineId: CORDIS_ENGINE_ID, rate: 1, ...req },
+        Number.MAX_SAFE_INTEGER,
+        opts?.signal,
+      )
+      const out = await plan.produce(opts?.signal)
+      return { data: out.bytes, contentType: out.mediaType, appliedRate: out.appliedRate }
+    },
+  }
+}
 
 /** 一家供应商的能力声明：模型能力位（`voiceRate`）按用例给，音色表按需，就绪态按用例改。 */
 function providerCapabilities(opts: {
@@ -153,7 +190,7 @@ function mockSpeechService(
 }
 
 /** cordis 源不走 HTTP：fetcher 一旦被碰即失败（合成支走 getter，不是出站请求）。 */
-async function serviceWith(speechSynthesis: () => NormalizedSpeechSynthesis | undefined): Promise<TtsService> {
+async function serviceWith(readSpeech: () => SpeechSynthesisService | undefined): Promise<TtsService> {
   const dir = await makeTempDir('novel-tts-cordis-')
   const engines = trackService(await TtsEngineRegistry.load(dir))
   const fetcher: Fetcher = {
@@ -167,7 +204,7 @@ async function serviceWith(speechSynthesis: () => NormalizedSpeechSynthesis | un
     engines,
     fetcher,
     jsTimeoutMs: 2_000,
-    speechSynthesis,
+    readService: (name) => (name === 'speechSynthesis' ? readSpeech() : undefined),
   })
 }
 
@@ -249,13 +286,16 @@ describe('normalizeSpeechSynthesis：host-api 契约 → 插件归一形状', ()
     expectAllCancellable(mock.requests)
   })
 
-  it('能力位读不出（有效供应商 / 所选模型不在清单里）→ 按不支持处理，字段缺席', async () => {
+  it('能力位读不出：有效供应商不在清单 → 未就绪具名失败且不发上游；所选模型不在清单 → 按不支持处理，字段缺席', async () => {
     const missingProvider = mockSpeechService({
       capabilities: { ...doubaoCapabilities(), provider: 'breeze' },
     })
-    await normalizeSpeechSynthesis(missingProvider.service).synthesize({ text: '缺供应商', rate: 1.2 })
-    expect(missingProvider.requests.map(spokenOf)).toStrictEqual([{ text: '缺供应商' }])
-    expectAllCancellable(missingProvider.requests)
+    const missingEngine = normalizeSpeechSynthesis(missingProvider.service)
+    expect(missingEngine.ready).toBe(false)
+    await expect(missingEngine.synthesize({ text: '缺供应商', rate: 1.2 })).rejects.toMatchObject({
+      code: 'TTS_ENGINE_UNAVAILABLE',
+    })
+    expect(missingProvider.requests).toHaveLength(0)
 
     const orphanModel = doubaoCapabilities()
     const missingModel = mockSpeechService({
@@ -295,6 +335,7 @@ describe('normalizeSpeechSynthesis：host-api 契约 → 插件归一形状', ()
       { text: '取消的一段', rate: 1 },
       { signal: caller.signal },
     )
+    await vi.waitFor(() => expect(seen, '请求应已交给服务').toBeDefined())
     expect(seen?.signal?.aborted, '发出时还不该中止').toBe(false)
 
     caller.abort(reason)
@@ -373,7 +414,7 @@ describe('cordis 源经 TtsService：源清单与合成分流', () => {
       ],
     }
     const mock = mockSpeechService({ capabilities: caps })
-    const svc = await serviceWith(() => normalizeSpeechSynthesis(mock.service))
+    const svc = await serviceWith(() => mock.service)
 
     expect(
       (await svc.sourcesView()).sources.some((s) => s.kind === 'cordis'),
@@ -392,14 +433,14 @@ describe('cordis 源经 TtsService：源清单与合成分流', () => {
 
   it('能力清单里读不出有效供应商 → 按不可用处理（缺读不是可用），但不编一个原因码', async () => {
     const caps: SpeechCapabilities = { provider: 'xiaomi', formats: ['wav'], providers: [] }
-    const svc = await serviceWith(() => normalizeSpeechSynthesis(mockSpeechService({ capabilities: caps }).service))
+    const svc = await serviceWith(() => mockSpeechService({ capabilities: caps }).service)
     expect((await svc.sourcesView()).hostSpeech).toEqual({ state: 'not-ready' })
     const err = await rejectionOf(() => svc.synthesize({ engineId: CORDIS_ENGINE_ID, text: '一段', rate: 1 }))
     expect(err.code).toBe('TTS_ENGINE_UNAVAILABLE')
   })
 
   it('就绪报 ready、服务不在场报 absent：两件事不折叠成同一个读数', async () => {
-    const live = await serviceWith(() => normalizeSpeechSynthesis(mockSpeechService().service))
+    const live = await serviceWith(() => mockSpeechService().service)
     expect((await live.sourcesView()).hostSpeech).toEqual({ state: 'ready' })
     expect((await live.sourcesView()).sources.some((s) => s.kind === 'cordis')).toBe(true)
 
@@ -455,7 +496,7 @@ describe('cordis 源经 TtsService：源清单与合成分流', () => {
 
   it('getter 在场 → 源行带适配后的音色表；合成按映射后的请求走服务并落缓存', async () => {
     const mock = mockSpeechService()
-    const svc = await serviceWith(() => normalizeSpeechSynthesis(mock.service))
+    const svc = await serviceWith(() => mock.service)
 
     expect(
       must(
@@ -491,7 +532,7 @@ describe('cordis 源经 TtsService：源清单与合成分流', () => {
 
   it('回执报出播放端要补的倍率：服务端念到它的上限，剩下的归播放端', async () => {
     const mock = mockSpeechService({ capabilities: doubaoCapabilities() })
-    const svc = await serviceWith(() => normalizeSpeechSynthesis(mock.service))
+    const svc = await serviceWith(() => mock.service)
 
     // 宿主只收 0.5–2：用户要的 3.0 里服务端负责 2.0，播放端补 1.5（旧行为是悄悄停在 2.0）
     const fast = await svc.synthesize({ engineId: CORDIS_ENGINE_ID, text: '超出夹取的一段', rate: 3 })
@@ -505,7 +546,7 @@ describe('cordis 源经 TtsService：源清单与合成分流', () => {
 
   it('服务端没有语速参数（小米 / 外部接管）：整段语速由播放端补', async () => {
     const mock = mockSpeechService()
-    const svc = await serviceWith(() => normalizeSpeechSynthesis(mock.service))
+    const svc = await serviceWith(() => mock.service)
 
     const slow = await svc.synthesize({ engineId: CORDIS_ENGINE_ID, text: '慢一点', rate: 0.8 })
     expect(pick(mock.requests, 0).voiceRate, '不支持时整字段缺席').toBeUndefined()
@@ -522,7 +563,7 @@ describe('cordis 源经 TtsService：源清单与合成分流', () => {
       expect(options).toEqual({})
       return { provider: 'xiaomi', format: 'wav', engineRevision: 1, configFingerprint: fingerprint }
     }
-    const svc = await serviceWith(() => normalizeSpeechSynthesis(mock.service))
+    const svc = await serviceWith(() => mock.service)
     const req = { engineId: CORDIS_ENGINE_ID, text: '快照', rate: 1 }
     const first = await svc.synthesize(req)
     expect(await svc.synthesize({ ...req, rate: 1.5 })).toMatchObject({ key: first.key, playbackRate: 1.5 })
@@ -548,7 +589,7 @@ describe('cordis 源经 TtsService：源清单与合成分流', () => {
       }
       return synth(req)
     }
-    const svc = await serviceWith(() => normalizeSpeechSynthesis(mock.service))
+    const svc = await serviceWith(() => mock.service)
     const req = { engineId: CORDIS_ENGINE_ID, text: '换声', rate: 1, voice: 'female_0033_b', speakerId: 'role' }
     const result = await svc.synthesize(req)
     expect(await svc.synthesize(req)).toEqual(result)
@@ -570,7 +611,7 @@ describe('cordis 源经 TtsService：源清单与合成分流', () => {
       return mock.service
     }
     let live: SpeechSynthesisService | undefined = external()
-    const svc = await serviceWith(() => (live === undefined ? undefined : normalizeSpeechSynthesis(live)))
+    const svc = await serviceWith(() => live)
     const req = { engineId: CORDIS_ENGINE_ID, text: '重载', rate: 1 }
     const first = await svc.synthesize(req)
     expect(await svc.synthesize(req)).toEqual(first)
@@ -593,7 +634,7 @@ describe('cordis 源经 TtsService：源清单与合成分流', () => {
       mock.requests.push(req)
       throw Object.assign(new Error('voice changed'), { code: 'speech-engine-changed', status: 409 })
     }
-    const svc = await serviceWith(() => normalizeSpeechSynthesis(mock.service))
+    const svc = await serviceWith(() => mock.service)
     const req = { engineId: CORDIS_ENGINE_ID, text: '重试', rate: 1, voice: 'female_0033_b', speakerId: 'role' }
     expect((await rejectionOf(() => svc.synthesize(req))).code).toBe('TTS_ENGINE_UNAVAILABLE')
     expect(mock.requests.map((r) => r.voice)).toEqual(['female_0033_b', 'female_0033_b'])
@@ -610,7 +651,7 @@ describe('cordis 源经 TtsService：源清单与合成分流', () => {
     const mock = mockSpeechService()
     // 与组合根同形：每次调用重查并重新归一（服务可能中途缺席）
     let live: SpeechSynthesisService | undefined = mock.service
-    const svc = await serviceWith(() => (live === undefined ? undefined : normalizeSpeechSynthesis(live)))
+    const svc = await serviceWith(() => live)
 
     const first = await svc.synthesize({ engineId: CORDIS_ENGINE_ID, text: '已缓存的一段', rate: 1 })
 
@@ -730,11 +771,10 @@ describe('speechInstruction：严格按 profile.instructionKind 透传（枚举�
     )
   })
 
-  it('归一形状透出 model / provider：服务层据此算缓存身份', () => {
+  it('源作用域带 provider / model：服务层据此算缓存身份', () => {
     const mock = mockSpeechService({ capabilities: doubaoCapabilities() })
     const normalized = normalizeSpeechSynthesis(mock.service)
-    expect(normalized.provider).toBe('doubao')
-    expect(normalized.model).toBe('doubao-tts')
+    expect(normalized.scope).toBe(JSON.stringify([CORDIS_ENGINE_ID, 'doubao', 'doubao-tts']))
   })
 })
 
@@ -778,9 +818,9 @@ describe('voiceDesignPrompt：只随 VoiceDesign 画像下发（整章导出专�
 })
 
 describe('跨插件类型的边界', () => {
-  it('编译期：host-api 的 SpeechSynthesisService 可被 normalizeSpeechSynthesis 消费', () => {
+  it('编译期：host-api 的 SpeechSynthesisService 可被一跳 SpeechEngine 适配器消费', () => {
     // 纯类型面断言：参数或返回形状漂移时 tsc 在这一行红，运行期什么也不发生
-    const accepts: (svc: SpeechSynthesisService) => NormalizedSpeechSynthesis = normalizeSpeechSynthesis
+    const accepts: (svc: SpeechSynthesisService) => SpeechEngine = engineOf
     expect(typeof accepts).toBe('function')
   })
 
@@ -807,15 +847,19 @@ describe('effectiveVoice：非 customVoice 模型只发目录内音色（目录�
         configFingerprint: 'fp-1',
       }
     }
-    const normalized = normalizeSpeechSynthesis(mock.service)
-    await normalized.synthesize({ text: '旧书残留', voice: 'stale-other-provider-voice' })
-    await normalized
-      .prepare?.({ text: '快照残留', voice: 'stale-other-provider-voice' })
-      .synthesize({ text: '快照残留' })
-    await normalized.synthesize({ text: '命中目录', voice: 'female_0033_b' })
+    const engine = engineOf(mock.service)
+    const direct = normalizeSpeechSynthesis(mock.service)
+    await direct.synthesize({ text: '旧书残留', voice: 'stale-other-provider-voice' })
+    const plan = await engine.plan(
+      { engineId: CORDIS_ENGINE_ID, rate: 1, text: '快照残留', voice: 'stale-other-provider-voice' },
+      Number.MAX_SAFE_INTEGER,
+      undefined,
+    )
+    await plan.produce(undefined)
+    await direct.synthesize({ text: '命中目录', voice: 'female_0033_b' })
 
     expect(mock.requests.map((r) => r.voice)).toEqual([undefined, undefined, 'female_0033_b'])
-    expect(preparedVoices).toEqual([undefined])
+    expect(preparedVoices).toEqual([undefined, undefined, 'female_0033_b'])
   })
 
   it('customVoice=true 时：目录外自定义音色原样透传', async () => {
@@ -847,6 +891,37 @@ describe('effectiveVoice：非 customVoice 模型只发目录内音色（目录�
     const normalizedEmpty = normalizeSpeechSynthesis(emptyCatalog.service)
     await normalizedEmpty.synthesize({ text: '无列表模型', voice: 'external-voice-id' })
     expect(spokenOf(must(emptyCatalog.requests[0], '外部请求')).voice).toBe('external-voice-id')
+  })
+
+  it('plan 与 produce 之间宿主服务卸装或换实例：produce 重查服务并具名报错或要求重规划', async () => {
+    const first = mockSpeechService()
+    first.service.prepareSynthesis = () => ({
+      provider: 'xiaomi',
+      format: 'wav',
+      engineRevision: 1,
+      configFingerprint: 'fp-a',
+    })
+    const second = mockSpeechService()
+    second.service.prepareSynthesis = () => ({
+      provider: 'xiaomi',
+      format: 'wav',
+      engineRevision: 2,
+      configFingerprint: 'fp-b',
+    })
+    let current: SpeechSynthesisService | undefined = first.service
+    const cordis = new CordisSpeechEngine((name) => (name === 'speechSynthesis' ? current : undefined))
+
+    const planSwap = await cordis.resolve().plan({ engineId: CORDIS_ENGINE_ID, text: '换实例', rate: 1 }, 999)
+    current = second.service
+    await expect(planSwap.produce(undefined)).rejects.toBeInstanceOf(SpeechConfigurationChanged)
+    expect(first.requests).toHaveLength(0)
+
+    const planUnload = await cordis.resolve().plan({ engineId: CORDIS_ENGINE_ID, text: '卸装', rate: 1 }, 999)
+    current = undefined
+    await expect(planUnload.produce(undefined)).rejects.toMatchObject({
+      name: 'TtsSynthesisError',
+      code: 'TTS_ENGINE_MISSING',
+    })
   })
 })
 

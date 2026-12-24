@@ -3,7 +3,7 @@ import { capabilitiesOf } from '../sources/capabilities.js'
 import { loginUiOf } from '../sources/sources.js'
 import type { SourceEdit, SourceRegistry } from '../sources/sources.js'
 import { SourceIntake } from '../sources/intake.js'
-import { abortProbe, applyProbeResult, beginProbe, probeSource } from '../sources/probe.js'
+import { SourceProber, probeSource } from '../sources/probe.js'
 import type { ProbeOutcome, ProbeResult } from '../sources/probe.js'
 import { withSourceRuntime } from '@dsh-novel/engine/source-runtime.js'
 import { firstValue } from '../bridge.js'
@@ -28,6 +28,8 @@ export interface SourceAdminDeps {
   live: Pick<ResolvedConfig, 'searchTimeoutMs' | 'jsTimeoutMs'>
   /** 删源时清脚本侧会话（按 `baseUrl`）；缺省由装配方给 no-op。 */
   forgetSourceSession: (key: string) => void
+  /** 托管探针（与批量验证共用一份）；缺席时按本面预算建一枚自用实例（测试直装）。 */
+  prober?: SourceProber
 }
 
 export interface ImportOutcome {
@@ -54,9 +56,21 @@ class LoginScriptAbsentError extends Error {}
 
 export class SourceAdmin {
   private readonly deps: SourceAdminDeps
+  private readonly prober: SourceProber
 
   constructor(deps: SourceAdminDeps) {
     this.deps = deps
+    this.prober =
+      deps.prober ??
+      new SourceProber({
+        registry: deps.registry,
+        execute: (source, opts) =>
+          probeSource(source, deps.sourceRequest, {
+            timeoutMs: deps.live.searchTimeoutMs,
+            jsTimeoutMs: deps.live.jsTimeoutMs,
+            ...(opts.signal === undefined ? {} : { signal: opts.signal }),
+          }),
+      })
   }
 
   /** 单源启停：未知 id → 抛 SourceNotFoundError（路由面经 classify 拿 404，工具面不再预检）。 */
@@ -199,26 +213,19 @@ export class SourceAdmin {
     }
   }
 
-  /** 探针已有源：与 importOne 的探针段同口径；verdict→status 的判定只算一次。 */
+  /** 探针已有源：托管入口（状态迁移 / 源操作帧 / 取消回退 / 写盘失败策略都归 SourceProber）。 */
   async probe(id: string, opts?: { signal?: AbortSignal }): Promise<ProbeOutcome> {
-    const s = this.requireSource(id)
-    const prev = await beginProbe(this.deps.registry, id)
-    let r: ProbeResult
-    try {
-      // 一次探针 = 一个源操作：模板与列表字段的多次 @js 求值共用同一枚 worker。
-      r = await withSourceRuntime(() =>
-        probeSource(s, this.deps.sourceRequest, {
-          timeoutMs: this.deps.live.searchTimeoutMs,
-          jsTimeoutMs: this.deps.live.jsTimeoutMs,
-          ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
-        }),
-      )
-      opts?.signal?.throwIfAborted()
-    } catch (e) {
-      await abortProbe(this.deps.registry, id, prev)
-      throw e
+    const run = await this.prober.probe(id, {
+      ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
+      // 写盘失败直接上抛给调用方，不往 writer 重复记账（避免后续 flush / shutdown 再抛同一笔错）。
+      retainWriteError: false,
+    })
+    if (run === null) throw new SourceNotFoundError(id)
+    // 写盘失败在旧口径是抛给调用方：状态已在内存落定，磁盘失败仍须响亮。
+    if (run.writeError !== undefined) {
+      throw run.writeError instanceof Error ? run.writeError : new Error('探针结果落盘失败')
     }
-    return await applyProbeResult(this.deps.registry, id, r, prev)
+    return run.outcome
   }
 
   // ── 登录脚本 ─────────────────────────────────────────────────────────

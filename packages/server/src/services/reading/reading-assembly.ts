@@ -13,8 +13,6 @@ import { WebViewRuntime } from '../http/webview.js'
 import { createFileSourceSession } from '../sources/source-session.js'
 import type { Fetcher } from '../http/fetcher.js'
 import { log } from '../http/log.js'
-import { KindCache } from '../sources/explore-cache.js'
-import { ExploreJobs } from '../sources/explore-job.js'
 
 import { SourceJobs } from '../local/import-job.js'
 import { SearchJobs } from '../sources/search-job.js'
@@ -26,15 +24,16 @@ import { OnlineReading } from './online-reading.js'
 
 import { CorruptJsonError, hardenDataDir, writeFileAtomic } from '../cache/storage.js'
 import { SecretVault } from '../cache/vault.js'
-import { probeSource } from '../sources/probe.js'
+import { SourceProber, probeSource } from '../sources/probe.js'
+import { BookDerivedStateCoordinator } from './book-derived-state.js'
+import { Explore } from './explore.js'
 
 import { Shelf } from '../local/shelf.js'
 import { createSourceRequest } from '../sources/source-request.js'
 import type { SourceRequest } from '../sources/source-request.js'
 import { SourceRegistry } from '../sources/sources.js'
 
-import type { TtsParts } from './tts-admin.js'
-import type { ChapterCarryState } from '../tts/planner/types.js'
+import type { TtsParts } from '../tts/tts.js'
 
 import { TtsAudioCache } from '../tts/tts-cache.js'
 
@@ -42,16 +41,14 @@ import { TtsEngineRegistry } from '../tts/tts-engines.js'
 import { TtsService } from '../tts/tts.js'
 import type { TtsServiceDeps } from '../tts/tts.js'
 import { PlanStore, DEFAULT_PLAN_STORE_CAPACITY } from '../tts/plan-store.js'
-import { BookGraphStore, storageKeyOf } from '../tts/graph/book-graph-store.js'
+import { BookGraphStore } from '../tts/graph/book-graph-store.js'
 import { ChapterDirectorPlugin } from '../tts/director/director-plugin.js'
 import type { DirectorLlmClient, DirectorLlmRoute } from '../tts/director/llm-bridge.js'
 
 import { DramaExporter } from '../tts/drama-export.js'
 
-import { identityOf } from '../tts/book-identity.js'
-
 import type { ValueSource } from '../sources/value-source.js'
-import type { ShelfBook, DirectorModelCatalog } from '@dsh-novel/shared/wire.js'
+import type { DirectorModelCatalog } from '@dsh-novel/shared/wire.js'
 /** 生产装配创建部件，直装入口接收现成部件。两边共用具名选项，避免位置参数错位，
  *  也避免一个入口新增了调参项，另一个仍悄悄使用缺省值。缺席的键走装配缺省。 */
 export interface ReadingTuning {
@@ -69,7 +66,7 @@ export interface ReadingServiceOptions extends ReadingTuning {
   /** 出站代理（Node 的 fetch 不读系统代理）；null/缺省 = 直连。getter 形态供配置页热改，读值时机归 fetcher。 */
   proxyUrl?: ValueSource<string | null>
   /** 可选语音服务按需读取（宿主 `textToSpeech`）。 */
-  tts?: Pick<TtsServiceDeps, 'readService' | 'speechSynthesis'>
+  tts?: Pick<TtsServiceDeps, 'readService'>
   /** 可选章节导演的宿主 LLM 面：每次排任务时现查；缺席 = 导演不可用（规则版照常）。
    *  **不放进 cordis inject**——宿主没装 LLM 插件时插件仍必须能挂载。路由由用户显式选择后传入。 */
   directorLlm?: (route: DirectorLlmRoute) => DirectorLlmClient | undefined
@@ -136,9 +133,10 @@ export interface ReadingServiceInternals {
   sourceRequest: SourceRequest
   content: BookContent
   jobs: SourceJobs
+  /** 托管探针（单源 / 批量共用一份在途账与源操作帧）。 */
+  prober: SourceProber
   searchJobs: SearchJobs
-  exploreJobs: ExploreJobs
-  exploreCache: KindCache
+  explore: Explore
   localBooks: LocalLifecycle
   webview: WebViewRuntime
   tts: TtsParts | null
@@ -152,6 +150,8 @@ export interface ReadingServiceInternals {
   directorModelsReader: (() => Promise<DirectorModelCatalog>) | undefined
   /** 整章有声剧导出：唯一允许对 VoiceDesign 引擎下发 `voiceDesignPrompt` 的后台通路。 */
   dramaExporter: DramaExporter
+  /** 书籍身份的派生状态协调器：跨章 carry、图谱/计划迁移与清理、在途迁移账。 */
+  derived: BookDerivedStateCoordinator
 }
 
 /**
@@ -245,6 +245,7 @@ export function assembleReading(parts: ReadingServiceParts): ReadingServiceInter
   const storageDir = parts.storageDir ?? live.dataDir
   const planStore = new PlanStore(DEFAULT_PLAN_STORE_CAPACITY, storageDir === undefined ? {} : { dir: storageDir })
   const graphStore = new BookGraphStore(storageDir ?? null)
+  const derived = new BookDerivedStateCoordinator({ shelf: parts.shelf, planStore, graphStore })
   const director = new ChapterDirectorPlugin({
     planStore,
     graphStore,
@@ -261,6 +262,15 @@ export function assembleReading(parts: ReadingServiceParts): ReadingServiceInter
     },
     loadAudio: (key) => (ttsParts === null ? Promise.resolve(null) : ttsParts.service.readAudio(key)),
   })
+  const prober = new SourceProber({
+    registry: parts.registry,
+    execute: (source, opts) =>
+      probeSource(source, sourceRequest, {
+        timeoutMs: live.searchTimeoutMs,
+        jsTimeoutMs: live.jsTimeoutMs,
+        ...(opts.signal === undefined ? {} : { signal: opts.signal }),
+      }),
+  })
   return {
     live,
     storageDir: storageDir ?? null,
@@ -269,17 +279,14 @@ export function assembleReading(parts: ReadingServiceParts): ReadingServiceInter
     fetcher: parts.fetcher,
     sourceRequest,
     content,
-    jobs: new SourceJobs({
-      registry: parts.registry,
-      probe: (s) => probeSource(s, sourceRequest, { timeoutMs: live.searchTimeoutMs, jsTimeoutMs: live.jsTimeoutMs }),
-    }),
+    jobs: new SourceJobs({ registry: parts.registry, prober }),
+    prober,
     searchJobs: new SearchJobs(),
-    exploreJobs: new ExploreJobs(),
-    exploreCache: new KindCache(),
+    explore: new Explore({ registry: parts.registry, sourceRequest, live }),
     localBooks: new LocalLifecycle({
       copies: parts.local ?? null,
       shelf: parts.shelf,
-      onBooksRemoved: (removed, remaining) => cleanupRemovedBookStorage(removed, remaining, { graphStore, planStore }),
+      onBooksRemoved: (removed, remaining) => derived.onBooksRemoved(removed, remaining),
     }),
     webview,
     tts: parts.tts ?? null,
@@ -288,41 +295,9 @@ export function assembleReading(parts: ReadingServiceParts): ReadingServiceInter
     director,
     directorModelsReader: parts.directorModels,
     dramaExporter,
+    derived,
   }
 }
-/**
- * 删书后的连带清理：对每条被删条目算 storageKey，只有当**剩余书架**没有任何一条
- * 引用同一个 storageKey 时才删 `tts-graph/<key>.json` 与 `tts-plans/<key>/`。多源同书删 1 条时
- * 另一条还在架上 → 原地保留共享图谱。弱身份（`book-<hash>`）只看自己那一把，永不跨源误删。
- *
- * 失败半径 = 这本书的派生缓存：清理失败只 warn，删书本身的回执早已完成，不把用户卡在删不掉的书上。
- */
-async function cleanupRemovedBookStorage(
-  removed: readonly ShelfBook[],
-  remaining: readonly ShelfBook[],
-  deps: { graphStore: BookGraphStore; planStore: PlanStore },
-): Promise<void> {
-  const storageKeyOfBook = (book: ShelfBook): string =>
-    storageKeyOf(identityOf(book.title, book.author ?? null), book.bookKey)
-  const stillReferenced = new Set(remaining.map(storageKeyOfBook))
-  const handled = new Set<string>()
-  for (const book of removed) {
-    const storageKey = storageKeyOfBook(book)
-    if (stillReferenced.has(storageKey) || handled.has(storageKey)) continue
-    handled.add(storageKey)
-    try {
-      await deps.graphStore.deleteGraph(storageKey)
-    } catch (e) {
-      log.warn(`删书连带清理角色图谱失败（删书本身已完成）：${storageKey}`, e)
-    }
-    try {
-      await deps.planStore.deleteBookPlans(storageKey)
-    } catch (e) {
-      log.warn(`删书连带清理章计划缓存失败（删书本身已完成）：${storageKey}`, e)
-    }
-  }
-}
-
 /** 数据根级设备 ID：首次生成、此后稳定复用（androidId 的替代，不用随机值每轮冒充设备） */
 async function readDeviceId(dir: string): Promise<string> {
   const file = path.join(dir, 'device-id')
@@ -407,10 +382,10 @@ export async function enterReadingDir(
 export interface ShutdownDeps {
   jobs: SourceJobs
   searchJobs: SearchJobs
-  exploreJobs: ExploreJobs
+  explore: Explore
   dramaExporter: DramaExporter
   director: ChapterDirectorPlugin
-  chapterCarry: Map<string, ChapterCarryState>
+  derived: BookDerivedStateCoordinator
   registry: SourceRegistry
   fetcher: Fetcher
   graphStore: BookGraphStore
@@ -427,14 +402,14 @@ export interface ShutdownDeps {
 export async function runReadingShutdown(d: ShutdownDeps): Promise<void> {
   d.jobs.cancel('插件已卸载')
   d.searchJobs.cancel('插件已卸载')
-  d.exploreJobs.cancel('插件已卸载')
+  d.explore.cancelAll('插件已卸载')
   // 后台导出先取消再放 fetcher：在途合成挂在出站链上，取消后才会停。
   d.dramaExporter.cancel('插件已卸载')
   // 听书在途合成同样先中止（同步 abort），等待收口放到末尾与其他资源一起带超时。
   const ttsSettled = d.disposeTts?.()
   // 导演是默认关闭的可选后台复核：卸载时先封写回闸，再等它收口（最多一个超时窗口）。
   d.director.dispose()
-  d.chapterCarry.clear()
+  d.derived.clearCarry()
   // 在途探针 / 导入走完当前一格并写回。运行器自己的 flush 失败不会在下一次 flush 重报。
   await d.jobs.drain().catch((e: unknown) => {
     log.error('卸载前落盘失败（书源任务收尾）：', e)

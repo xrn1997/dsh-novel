@@ -91,7 +91,12 @@ function markup(
             text === undefined ? state : { ...state, chapters: [{ kind: 'text', text }, ...state.chapters.slice(1)] }
           }
           prefs={{ ...DEFAULT_PREFS, readingMode: 'moyu', moyuReveal: 'instant' }}
-          follow={{ yielded: false, takeOver: () => {}, resume: () => {} }}
+          follow={{
+            yielded: false,
+            takeOver: () => {},
+            resume: () => {},
+            syncPlayback: () => ({ follow: false, explicit: false, jumpTo: null }),
+          }}
           scene={scene}
           sceneState={sceneState}
           listen={{

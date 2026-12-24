@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { createFetcher } from '@dsh-novel/server/services/http/fetcher.js'
 import { TRUSTED_EGRESS } from '@dsh-novel/server/services/http/egress.js'
 import { normalizeSource } from '@dsh-novel/server/services/sources/normalize.js'
-import { EXPLORE_CACHE_TTL_MS, KindCache } from '@dsh-novel/server/services/sources/explore-cache.js'
-import { fetchExploreGroup } from '@dsh-novel/server/services/sources/explore.js'
-import { fakeSourceRequest } from './fake-source-request.js'
+import { EXPLORE_CACHE_TTL_MS, KindCache } from '@dsh-novel/server/services/reading/explore.js'
+import { fetchExploreGroup } from '@dsh-novel/server/services/reading/explore.js'
+import { fakeSourceRequest } from '../sources/fake-source-request.js'
 import type { NovelSource } from '@dsh-novel/server/services/types.js'
 import type { SearchGroup } from '@dsh-novel/shared/wire.js'
 import { html, must } from '../../../support/fixture.js'
@@ -51,7 +51,7 @@ describe('KindCache', () => {
   })
 })
 
-/** 原生方言源（同 tests/services/sources/explore-face.test.ts 的桩）：ruleFind 声明一条分类入口，
+/** 原生方言源（同 tests/server/services/reading/explore-face.test.ts 的桩）：ruleFind 声明一条分类入口，
  *  通用搜索规则兜住条目提取那一侧。 */
 function source(over: Record<string, unknown> = {}): NovelSource {
   const n = normalizeSource({

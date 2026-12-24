@@ -14,7 +14,7 @@ export interface SourceAuth {
   expired?: boolean
 }
 
-/** 复核排期：**只由** `services/sources/probe.ts` 的 `applyProbeResult` 写，随 `sources.json` 落盘；
+/** 复核排期：**只由** `services/sources/probe.ts` 的 `SourceProber` 写，随 `sources.json` 落盘；
  *  wire 不投影（客户端只消费五态与 statusDetail）。`attempts` 是已用轮数，`nextAt=null` 表示两轮用尽、
  *  不再自动排期；**缺键 = 未排期**（旧库没有这一格，读侧按 `undefined` 处理，不写迁移脚本）。 */
 export interface ProbeReview {
@@ -28,10 +28,10 @@ export interface NormalizedRules {
   searchUrl: string | null
   exploreUrl: string | null
   /** 源级分类页 URL 模板，含 `{{kind}}` 与 `{{page}}`：原生方言由 `ruleFind.url` 落位，平铺 raw 顶层同名键也直通这一格——这一格有没有值
-   *  不由方言决定。它与「入口自带地址」谁优先、首页裁不裁页，归 `explore-face.fetchKindPage`（`ADR-0027`）。 */
+   *  不由方言决定。它与「入口自带地址」谁优先、首页裁不裁页，归 `reading/explore.fetchKindPage`（`ADR-0027`）。 */
   ruleExploreUrl: string | null
   /** 分类入口（顶层一层；`children` 不接）。原生 `ruleFind.kinds`、legado `exploreUrl` 解出的条目、平铺 raw 自带那一格共用这一个形状；
-   *  「这次用哪份模板」归 `explore-face.fetchKindPage`。 */
+   *  「这次用哪份模板」归 `reading/explore.fetchKindPage`。 */
   ruleExploreKinds: Array<{ title: string; url: string }>
   /** 发现面条目的九个字段：**整套**覆盖通用搜索规则，且只在它的列表规则非空时启用整档——判据只看 `ruleExploreList` 是否非空，别逐字段
    *  回落（那会把「本该用通用规则」的源读成半套）。 */
@@ -115,7 +115,7 @@ export interface NovelSource {
   capabilities?: SourceCapabilities
   status: SourceStatus
   statusDetail?: string
-  /** 复核退避排期（可选持久字段；不投影 wire）。只由 `probe.applyProbeResult` 写，加载期归一陈旧 `probing` 时补建。 */
+  /** 复核退避排期（可选持久字段；不投影 wire）。只由 `SourceProber` 写，加载期归一陈旧 `probing` 时补建。 */
   probeReview?: ProbeReview
   importedAt: number
   lastProbedAt?: number

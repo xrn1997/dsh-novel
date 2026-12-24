@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { applyProbeResult, beginProbe, probeSource } from '@dsh-novel/server/services/sources/probe.js'
+import { SourceProber, probeSource } from '@dsh-novel/server/services/sources/probe.js'
+import type { ProbeResult } from '@dsh-novel/shared/wire.js'
 import { createFetcher } from '@dsh-novel/server/services/http/fetcher.js'
 import { TRUSTED_EGRESS } from '@dsh-novel/server/services/http/egress.js'
 import { normalizeSource } from '@dsh-novel/server/services/sources/normalize.js'
@@ -318,8 +319,8 @@ describe('probeSource（search 面）', () => {
   })
 })
 
-describe('applyProbeResult（verdict → status 单点）', () => {
-  it('applyProbeResult 是 verdict → status 的唯一写口，并交回 outcome', async () => {
+describe('SourceProber（verdict → status 单点）', () => {
+  it('托管探针是 verdict → status 的唯一写口，并交回 outcome', async () => {
     const dir = await makeTempDir('novel-probe-status-')
     const registry = await SourceRegistry.load(dir)
     await registry.edit((tx) =>
@@ -332,32 +333,32 @@ describe('applyProbeResult（verdict → status 单点）', () => {
       ),
     )
     const s = pick(registry.list(), 0)
-    // 真实链同序：beginProbe 拿启动快照 → applyProbeResult 带快照写回（`prev` 必填，不再有直接调用口）。
-    const prevBroken = await beginProbe(registry, s.id)
-    const broken = await applyProbeResult(
-      registry,
-      s.id,
-      {
+    let next: ProbeResult = {
+      ok: false,
+      itemCount: 0,
+      firstTitle: null,
+      probedAt: 7,
+      error: { code: 'RuleEvalError', message: 'bad' },
+    }
+    const prober = new SourceProber({ registry, execute: async () => next })
+    const broken = await prober.probe(s.id)
+    expect(registry.get(s.id)).toMatchObject({ status: 'broken', statusDetail: 'bad', lastProbedAt: 7 })
+    expect(broken?.outcome).toEqual({
+      status: 'broken',
+      result: {
         ok: false,
         itemCount: 0,
         firstTitle: null,
         probedAt: 7,
         error: { code: 'RuleEvalError', message: 'bad' },
       },
-      prevBroken,
-    )
-    expect(registry.get(s.id)).toMatchObject({ status: 'broken', statusDetail: 'bad', lastProbedAt: 7 })
-    // outcome 里的 status 就是写回源的那一个判定：调用方读它即可，不必再自己算 r.ok ? …
-    expect(broken.status).toBe('broken')
-    expect(broken.result.ok).toBe(false)
-    const prevVerified = await beginProbe(registry, s.id)
-    const verified = await applyProbeResult(
-      registry,
-      s.id,
-      { ok: true, itemCount: 1, firstTitle: 'x', probedAt: 8 },
-      prevVerified,
-    )
+    })
+    next = { ok: true, itemCount: 1, firstTitle: 'x', probedAt: 8 }
+    const verified = await prober.probe(s.id)
     expect(registry.get(s.id)).toMatchObject({ status: 'verified', lastProbedAt: 8 })
-    expect(verified).toEqual({ status: 'verified', result: { ok: true, itemCount: 1, firstTitle: 'x', probedAt: 8 } })
+    expect(verified?.outcome).toEqual({
+      status: 'verified',
+      result: { ok: true, itemCount: 1, firstTitle: 'x', probedAt: 8 },
+    })
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { BROWSER_TTS_ENGINE_ID, TTS_DEFAULTS } from '@dsh-novel/shared/wire.js'
-import type { ListenState, SynthesisRequest } from '@dsh-novel/shared/wire.js'
+import type { ListenState, SynthesisRequest, TtsBookCastView } from '@dsh-novel/shared/wire.js'
 import {
   ListenSession,
   PARAMS_RESTART_DEBOUNCE_MS,
@@ -342,6 +342,17 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
       saveProgress: async (bookKey, chapterIndex, offsetRatio) => {
         progressSaves.push({ bookKey, chapterIndex, offsetRatio })
       },
+      saveCast: async (): Promise<TtsBookCastView> => ({
+        identity: { key: 'id-book', title: '书', author: '作者', schemaVersion: 1 },
+        storageKey: 'id-book',
+        graphRevision: 1,
+        mode: 'multi',
+        narratorVoiceId: null,
+        entities: [],
+        constraints: [],
+        chaptersRecorded: 0,
+        titleRewriteSuggestions: [],
+      }),
       readerPresent: () => readerPresent,
       synthesize: async (req, opts) => {
         synthCalls.push(req)

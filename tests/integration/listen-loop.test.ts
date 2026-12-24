@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
-import type { NormalizedSpeechSynthesis } from '@dsh-novel/server/services/tts/cordis-engine.js'
+import type { LegacySpeech } from '../support/fake-speech-service.js'
+import { legacyReadService } from '../support/fake-speech-service.js'
 import { bodies, CORDIS_TTS_ENGINE_ID, queries, ROUTES } from '@dsh-novel/shared/wire.js'
 import type {
   ChapterContent,
@@ -75,7 +76,7 @@ const services = new Map<string, unknown>()
 const spoken: Spoken[] = []
 
 /** 组合根注入的归一朗读服务：每次用到时重查（与生产 `ctx.get('speechSynthesis')` 的活 getter 同形）。 */
-function speechOf(): NormalizedSpeechSynthesis | undefined {
+function speechOf(): LegacySpeech | undefined {
   if (speechState === 'absent') return undefined
   return {
     ready: speechState === 'ready',
@@ -135,7 +136,7 @@ beforeAll(async () => {
         }
         return new Response('', { status: 404 })
       },
-      tts: { speechSynthesis: speechOf, readService: (name) => services.get(name) },
+      tts: { readService: legacyReadService(speechOf, (name) => services.get(name)) },
     }),
   )
   ;({ base, close } = await startServer(svc))

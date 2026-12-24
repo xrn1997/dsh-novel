@@ -50,7 +50,7 @@ export function capabilitiesOfMode(mode: BranchMode): BranchCapabilities {
 /** 字节型分支：准备 = 求合成回执（缓存与代际归会话）+ 把键 / 补速 / 音量交给两槽适配器。 */
 export class BytesBranch implements PlaybackBranch {
   readonly capabilities = BYTES_CAPABILITIES
-  /** 分片播放图：会话在有章计划时走它；缺席则退回逐段整段出声（T0）。 */
+  /** 分片播放图（字节型专属）：由组合根注入，音量与释放跟着本分支走；缺席则退回逐段整段出声（T0）。 */
   readonly fragments: FragmentPlayback | undefined
   private readonly output: BytesListenOutput
   private readonly peer: () => PlaybackBranch
@@ -58,7 +58,7 @@ export class BytesBranch implements PlaybackBranch {
   constructor(output: BytesListenOutput, peer: () => PlaybackBranch, fragments?: FragmentPlayback) {
     this.output = output
     this.peer = peer
-    this.fragments = fragments ?? output.fragments
+    this.fragments = fragments
   }
 
   /** 字节型没有源级前置条件：合成请求成不成在逐段准备时说（失败半径是那一段）。 */
@@ -125,8 +125,10 @@ export class BytesBranch implements PlaybackBranch {
     this.fragments?.dispose()
   }
 
+  /** 音量同时落到逐段介质与分片图：两条出声路径同属这一条字节分支，会话只调这一处。 */
   setVolume(volume: number): void {
     this.output.setVolume(volume)
+    this.fragments?.setVolume(volume)
   }
 
   invalidate(): void {
@@ -252,9 +254,10 @@ export class DirectBranch implements PlaybackBranch {
 export function createListenBranches(
   outputs: { bytes: BytesListenOutput; direct: DirectListenOutput },
   awaitVoices: () => Promise<boolean>,
+  fragments?: FragmentPlayback,
 ): ListenBranches {
   // 互相持有引用是为了起播时静音另一条分支；只被闭包引用，落到调用那一刻时两边都已就绪
-  const bytes: BytesBranch = new BytesBranch(outputs.bytes, () => direct)
+  const bytes: BytesBranch = new BytesBranch(outputs.bytes, () => direct, fragments)
   const direct: DirectBranch = new DirectBranch(outputs.direct, {
     awaitVoices,
     peer: () => bytes,

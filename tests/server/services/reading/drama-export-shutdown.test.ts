@@ -3,7 +3,8 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { identityOf } from '@dsh-novel/server/services/tts/book-identity.js'
-import type { NormalizedSpeechSynthesis } from '@dsh-novel/server/services/tts/cordis-engine.js'
+import type { LegacySpeech } from '../../../support/fake-speech-service.js'
+import { legacyReadService } from '../../../support/fake-speech-service.js'
 import { BookGraphStore, storageKeyOf } from '@dsh-novel/server/services/tts/graph/book-graph-store.js'
 import { CORDIS_TTS_ENGINE_ID } from '@dsh-novel/shared/wire.js'
 import type { TtsSourceProfile } from '@dsh-novel/shared/wire.js'
@@ -57,7 +58,7 @@ describe('ReadingService 生命周期 × 整章导出', () => {
     const release = deferred<undefined>()
     let synthCalls = 0
     let aborted = false
-    const speech: NormalizedSpeechSynthesis = {
+    const speech: LegacySpeech = {
       profile: voiceDesignProfile,
       ready: true,
       synthesize: (_request, opts) => {
@@ -85,7 +86,7 @@ describe('ReadingService 生命周期 × 整章导出', () => {
           }
           return fetchImpl(input)
         },
-        tts: { speechSynthesis: () => speech },
+        tts: { readService: legacyReadService(() => speech) },
       }),
     )
     const imported = await svc.importOne({
@@ -138,7 +139,9 @@ describe('ReadingService 生命周期 × 整章导出', () => {
           }
           return fetchImpl(input)
         },
-        tts: { speechSynthesis: () => ({ profile: voiceDesignProfile, ready: true, synthesize }) },
+        tts: {
+          readService: legacyReadService(() => ({ profile: voiceDesignProfile, ready: true, synthesize })),
+        },
       }),
     )
     const { sourceId } = await svc.importOne(rawSource)
@@ -178,7 +181,7 @@ describe('ReadingService 生命周期 × 整章导出', () => {
     )
 
     const seenVoices: Array<string | undefined> = []
-    const speech: NormalizedSpeechSynthesis = {
+    const speech: LegacySpeech = {
       provider: 'mock',
       voices: [
         { id: 'default-v', name: '默认声' },
@@ -211,7 +214,7 @@ describe('ReadingService 生命周期 × 整章导出', () => {
       await ReadingService.create({
         dir,
         fetchImpl,
-        tts: { speechSynthesis: () => speech },
+        tts: { readService: legacyReadService(() => speech) },
       }),
     )
     const imported = await svc.importOne(rawSource)

@@ -1,14 +1,20 @@
 import { NARRATOR_ENTITY_ID } from '@dsh-novel/shared/wire.js'
-import type { SynthesisRequest, SynthesisReceipt, TtsSourcesView } from '@dsh-novel/shared/wire.js'
-import type { Fetcher } from '../http/fetcher.js'
-import { TtsSynthesisError } from '../http/errors.js'
+import type {
+  DirectorModelCatalog,
+  SynthesisRequest,
+  SynthesisReceipt,
+  TtsSourcesView,
+} from '@dsh-novel/shared/wire.js'
+import type { FetchedPage, Fetcher } from '../http/fetcher.js'
+import { decodeBody } from '../http/fetcher.js'
+import { TRUSTED_EGRESS } from '../http/egress.js'
+import { TtsEnginesDegradedError, TtsNotMountedError, TtsSynthesisError, redactOutboundError } from '../http/errors.js'
 import { log } from '../http/log.js'
 import type { ValueSource } from '../sources/value-source.js'
 import { ttsCacheKey, type TtsAudioCache, type AudioResource } from './tts-cache.js'
 import { abortReasonOf, SpeechConfigurationChanged } from './tts-cancel.js'
 import type { TtsEngineRegistry } from './tts-engines.js'
 import type { ServiceReader } from './speech-services.js'
-import type { NormalizedSpeechSynthesis } from './cordis-engine.js'
 import { SpeechRegistry } from './speech-registry.js'
 export interface TtsServiceDeps {
   /** 段音频缓存：实例由装配处注入（数据根与容量上限是组合根的事实，与 `PageCache` 同一处装配）。 */
@@ -18,7 +24,6 @@ export interface TtsServiceDeps {
   jsTimeoutMs: ValueSource<number>
   /** cordis 服务读数：**每次用到时重查**（服务可能动态卸装）；缺席 = 该源当前不可用。 */
   readService?: ServiceReader
-  speechSynthesis?: () => NormalizedSpeechSynthesis | undefined
 }
 
 /**
@@ -339,4 +344,64 @@ export class TtsService {
     for await (const chunk of resource.stream as AsyncIterable<Uint8Array>) chunks.push(chunk)
     return { bytes: Buffer.concat(chunks), mediaType: resource.mediaType }
   }
+}
+
+/** 听书面装配产物：合成服务与引擎注册表成对交付。 */
+export interface TtsParts {
+  service: TtsService
+  engines: TtsEngineRegistry
+}
+
+/** 订阅文本的大小上限（5 MiB）：订阅是「应当很小」的读口，超大响应按失败处理而不是吃满内存。 */
+const TTS_SUBSCRIPTION_MAX_BYTES = 5 * 1024 * 1024
+
+/** 订阅导入是 trusted 出站：允许比源抓取的 15s 缺省更慢，但仍要有界。 */
+const TTS_SUBSCRIPTION_TIMEOUT_MS = 30_000
+
+/** 听书面缺席的落点：503 Unavailable，不影响阅读面。 */
+export function requireTtsParts(tts: TtsParts | null): TtsParts {
+  if (tts === null) throw new TtsNotMountedError()
+  return tts
+}
+
+/** 订阅动词的闸：判据只有注册表的 `degradedReason` 一处。 */
+export function requireEnginesOf(tts: TtsParts | null): TtsEngineRegistry {
+  const { engines } = requireTtsParts(tts)
+  const reason = engines.degradedReason
+  if (reason !== undefined) throw new TtsEnginesDegradedError(reason)
+  return engines
+}
+
+/** 配置页的模型目录读面：宿主 llm 缺席时给出不可用的稳定形状。 */
+export function directorModelsOf(
+  reader: (() => Promise<DirectorModelCatalog>) | undefined,
+): Promise<DirectorModelCatalog> {
+  if (reader === undefined) return Promise.resolve({ available: false, providers: [], failedProviders: 0 })
+  return reader()
+}
+
+/** 从 URL 拉取订阅 JSON 并导入朗读引擎（trusted 出站；错误里的落地地址先脱敏）。 */
+export async function importTtsEnginesFromUrl(
+  engines: TtsEngineRegistry,
+  fetcher: Fetcher,
+  url: string,
+): Promise<import('@dsh-novel/shared/wire.js').TtsEngineImportReceipt> {
+  let page: FetchedPage
+  try {
+    page = await fetcher.fetchPage(url, {
+      maxBytes: TTS_SUBSCRIPTION_MAX_BYTES,
+      egress: TRUSTED_EGRESS,
+      timeoutMs: TTS_SUBSCRIPTION_TIMEOUT_MS,
+    })
+  } catch (e) {
+    throw redactOutboundError(e, url)
+  }
+  let text: string
+  try {
+    text = decodeBody(page)
+  } catch (e) {
+    // 解码失败原话嵌的是落地地址（重定向后的那一跳），同样可能带订阅 token
+    throw redactOutboundError(e, page.finalUrl)
+  }
+  return await engines.importJson(text)
 }

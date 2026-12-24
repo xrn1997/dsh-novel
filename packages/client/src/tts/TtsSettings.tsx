@@ -1,19 +1,17 @@
 import { Icon } from '../ui/icons.js'
 import type { CSSProperties, ReactNode } from 'react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef } from 'react'
 import type { TtsBookCastView, TtsMode, TtsSourceInfo } from '@dsh-novel/shared/wire.js'
 import {
-  ROUTES,
   TTS_MODES,
   TTS_RATE,
   TTS_RESERVED_ID_PREFIX,
   TTS_VOLUME,
-  bodies,
   defaultTtsModeForTier,
   queries,
   ttsModesForTier,
 } from '@dsh-novel/shared/wire.js'
-import { apiGet, apiSend } from '../app/api.js'
+import { apiGet } from '../app/api.js'
 import { useCopy } from '../copy/index.js'
 import type { Translate } from '../copy/index.js'
 import { useStore } from '../app/store.js'
@@ -26,20 +24,21 @@ import { sourceLabel, engineLabelOf } from './engine-rows.js'
 import { listenFaceOf, rateLabel, timerChoiceLabel } from './listen-readout.js'
 import { ttsErrorMessage } from './tts-error.js'
 import {
-  beginListenVoiceSave,
-  confirmListenVoiceSave,
+  adoptCastView,
   directVoicesStore,
   jumpToChapter,
-  refreshListenPlan,
-  rollbackListenVoiceSave,
+  saveCastMode,
+  saveNarratorVoice,
   setListenEngine,
   setListenRate,
   setListenTimer,
   setListenVoice,
   setListenVolume,
+  ttsCastSaves,
   ttsPlayer,
   watchDirectVoices,
 } from './player.js'
+import { castSaveKeyOf } from './listen-session-types.js'
 import type { DirectVoice } from './player.js'
 
 /** 听书设置面的共享件：阅读器内条与全局迷你条共读同一份行清单与浮层契约——
@@ -237,131 +236,69 @@ export function TtsSettingsRows({
   const tier = engineTierOf(sources, activeEngineId)
   const showCastSection = tier !== 'T0' && onOpenCast !== undefined
 
-  type CastSnapshot = {
-    bookKey: string
-    engineId: string
-    mode: TtsMode
-    narratorScoped: boolean
-    narratorVoiceId: string | null
-  }
-  const [fetchedCast, setFetchedCast] = useState<CastSnapshot | null>(null)
-  const [optimisticMode, setOptimisticMode] = useState<TtsMode | null>(null)
-  const [optimisticVoice, setOptimisticVoice] = useState<{
-    bookKey: string
-    engineId: string
-    voice: string | null
-  } | null>(null)
-  const [modeBusy, setModeBusy] = useState(false)
-  const modeSaveSeqRef = useRef(0)
-  const voiceSaveSeqRef = useRef(0)
-  const pendingRollbackVoiceRef = useRef<{
-    bookKey: string | null
-    engineId: string
-    voice: string | null
-  } | null>(null)
+  const castSaves = useStore(ttsCastSaves)
+  const castKey = effectiveBookKey === null ? null : castSaveKeyOf(effectiveBookKey, activeEngineId)
+  const pendingCast = castKey === null ? undefined : castSaves.pending[castKey]
+  const confirmedCast = castKey === null ? undefined : castSaves.confirmed[castKey]
   const activeContextRef = useRef({ bookKey: effectiveBookKey, engineId: activeEngineId })
   activeContextRef.current = { bookKey: effectiveBookKey, engineId: activeEngineId }
 
   useEffect(() => {
-    setFetchedCast(null)
-    setOptimisticMode(null)
-    setOptimisticVoice(null)
-    setModeBusy(false)
-    pendingRollbackVoiceRef.current = null
     const needCast = showCastSection || (hasBinding && narratorScopedEngine)
-    if (!needCast || effectiveBookKey === null) return
+    if (!needCast || effectiveBookKey === null || castKey === null) return
     if (!hasBinding && st.activeMode !== null) return
     let alive = true
+    const beforeConfirmed = ttsCastSaves.get().confirmed[castKey]
+    let mutated = ttsCastSaves.get().pending[castKey] !== undefined
+    const unsub = ttsCastSaves.subscribe(() => {
+      const now = ttsCastSaves.get()
+      if (now.pending[castKey] !== undefined || now.confirmed[castKey] !== beforeConfirmed) {
+        mutated = true
+      }
+    })
     void apiGet<TtsBookCastView>(queries.ttsCast({ bookKey: effectiveBookKey, engineId: activeEngineId, lite: true }))
       .then((view) => {
-        if (!alive) return
-        setFetchedCast({
-          bookKey: effectiveBookKey,
-          engineId: activeEngineId,
-          mode: view.mode,
-          narratorScoped: view.narratorScoped === true,
-          narratorVoiceId: view.narratorVoiceId,
-        })
+        if (alive && !mutated) adoptCastView(effectiveBookKey, activeEngineId, view)
       })
       .catch(() => undefined)
     return () => {
       alive = false
+      unsub()
     }
-  }, [showCastSection, hasBinding, narratorScopedEngine, effectiveBookKey, activeEngineId, st.activeMode])
+  }, [showCastSection, hasBinding, narratorScopedEngine, effectiveBookKey, activeEngineId, castKey, st.activeMode])
 
-  const castMatching =
-    fetchedCast !== null && fetchedCast.bookKey === effectiveBookKey && fetchedCast.engineId === activeEngineId
-      ? fetchedCast
-      : null
-  const matchingOptimisticVoice =
-    optimisticVoice !== null &&
-    optimisticVoice.bookKey === effectiveBookKey &&
-    optimisticVoice.engineId === activeEngineId
-      ? optimisticVoice
-      : null
-  const fetchedMode = castMatching?.mode ?? null
+  const confirmedVoice =
+    narratorScopedEngine && confirmedCast !== undefined && confirmedCast.narratorScoped
+      ? confirmedCast.narratorVoiceId
+      : undefined
   const activeVoice =
     binding === undefined
       ? st.voice
-      : matchingOptimisticVoice !== null
-        ? matchingOptimisticVoice.voice
-        : narratorScopedEngine && castMatching !== null && castMatching.narratorScoped
-          ? castMatching.narratorVoiceId
+      : pendingCast?.voice !== undefined
+        ? pendingCast.voice
+        : confirmedVoice !== undefined
+          ? confirmedVoice
           : binding.voice
 
   const currentMode: TtsMode | null =
     tier === 'T0'
       ? null
-      : (optimisticMode ?? (binding === undefined ? st.activeMode : null) ?? fetchedMode ?? defaultTtsModeForTier(tier))
-
-  /** 选角写口的**唯一入口**：模式与旁白都从这里发，别在事件处理里再手抄一份 body 与错误映射。 */
-  const saveCast = (patch: { mode?: TtsMode; narratorVoiceId?: string }): Promise<TtsBookCastView> | null => {
-    if (effectiveBookKey === null) return null
-    return apiSend<TtsBookCastView>(
-      ROUTES.ttsCastPut,
-      bodies.ttsCastPut({ bookKey: effectiveBookKey, engine: activeEngineId, ...patch }),
-    )
-  }
+      : (pendingCast?.mode ??
+        (binding === undefined ? st.activeMode : null) ??
+        confirmedCast?.mode ??
+        defaultTtsModeForTier(tier))
+  const modeBusy = pendingCast?.mode !== undefined
 
   const switchMode = (nextMode: TtsMode): void => {
     if (effectiveBookKey === null || modeBusy) return
     if (tier === 'T1' && nextMode === 'expressive') return
-    const targetBook = effectiveBookKey
-    const targetEngine = activeEngineId
-    const seq = ++modeSaveSeqRef.current
-    setOptimisticMode(nextMode)
-    setModeBusy(true)
-    void saveCast({ mode: nextMode })?.then(
-      (view) => {
-        if (modeSaveSeqRef.current !== seq) return
-        // 切走后再回来 / 切到别的书：旧上下文的回包不许清掉新上下文的乐观态与忙碌位。
-        if (activeContextRef.current.bookKey !== targetBook || activeContextRef.current.engineId !== targetEngine)
-          return
-        setFetchedCast({
-          bookKey: targetBook,
-          engineId: targetEngine,
-          mode: view.mode,
-          narratorScoped: view.narratorScoped === true,
-          narratorVoiceId: view.narratorVoiceId,
-        })
-        setOptimisticMode(null)
-        setModeBusy(false)
-        if (binding === undefined) {
-          void refreshListenPlan().catch((error: unknown) => {
-            // 模式已落库，但这一章仍会按旧计划播放：不许静默，给下次起播留一句可行动提示
-            pushError(t('tts.mode.savedNoRefresh', { detail: ttsErrorMessage(t, error) }))
-          })
-        }
-      },
-      (error: unknown) => {
-        pushError(ttsErrorMessage(t, error))
-        if (modeSaveSeqRef.current !== seq) return
-        if (activeContextRef.current.bookKey !== targetBook || activeContextRef.current.engineId !== targetEngine)
-          return
-        setOptimisticMode(null)
-        setModeBusy(false)
-      },
-    )
+    void saveCastMode(effectiveBookKey, activeEngineId, nextMode).then((outcome) => {
+      if (outcome.error !== undefined) pushError(ttsErrorMessage(t, outcome.error))
+      else if (outcome.refreshError !== undefined) {
+        // 模式已落库，但这一章仍会按旧计划播放：不许静默，给下次起播留一句可行动提示
+        pushError(t('tts.mode.savedNoRefresh', { detail: ttsErrorMessage(t, outcome.refreshError) }))
+      }
+    })
   }
 
   const platformVoices: VoiceRow[] = useDirectVoices()
@@ -460,91 +397,33 @@ export function TtsSettingsRows({
                 value={voiceValue}
                 onChange={(event) => {
                   const next = event.target.value === '' ? null : event.target.value
-                  const persist = narratorScopedEngine ? saveCast({ narratorVoiceId: next ?? '' }) : null
+                  const persistNarrator = narratorScopedEngine && effectiveBookKey !== null
                   if (binding === undefined) {
-                    // builtin: / platform 不走 /tts/cast 选角落盘；分片模式下先落盘再重拉计划，防止清空旁白时 GET /tts/plan 跑在 PUT /tts/cast 前读回旧旁白。
-                    if (persist !== null && effectiveBookKey !== null) {
-                      const targetBook = effectiveBookKey
-                      const targetEngine = activeEngineId
-                      // 保存序号与回滚值跟着常驻播放会话走，不跟这张设置卡的挂载走：别的设置面关闭后
-                      // 迟到的失败不能把这里已确认的旁白写回旧值（ADR-0072 / ADR-0183）。
-                      const ticket = beginListenVoiceSave(targetBook, targetEngine)
-                      const deferred = setListenVoice(next, { deferPlanRefresh: true })
-                      void persist.then(
-                        () => {
-                          const latest = confirmListenVoiceSave(ticket, next)
-                          const now = ttsPlayer.get()
-                          if (!latest || now.bookKey !== targetBook || now.engineId !== targetEngine) return
-                          // 另一张设置卡可能已经失败并回滚，此时要让播放器也跟上刚确认的值。
-                          if (now.voice !== next) setListenVoice(next)
-                          else if (deferred) {
-                            void refreshListenPlan({ restartOnNull: true }).catch(() => undefined)
-                          }
-                        },
-                        (error: unknown) => {
-                          pushError(ttsErrorMessage(t, error))
-                          const rollbackVoice = rollbackListenVoiceSave(ticket)
-                          if (rollbackVoice === undefined) return
-                          const revertDeferred = setListenVoice(rollbackVoice, { deferPlanRefresh: deferred })
-                          if (revertDeferred) {
-                            void refreshListenPlan({ restartOnNull: true }).catch(() => undefined)
-                          }
-                        },
-                      )
+                    if (persistNarrator) {
+                      // builtin: / platform 不走 /tts/cast 选角落盘；保存协议（乐观态 / 回滚 / 计划刷新）归常驻会话。
+                      void saveNarratorVoice(effectiveBookKey, activeEngineId, next).then((outcome) => {
+                        if (outcome.error !== undefined) pushError(ttsErrorMessage(t, outcome.error))
+                      })
                     } else {
                       setListenVoice(next)
                     }
-                  } else if (persist !== null && effectiveBookKey !== null) {
-                    const seq = ++voiceSaveSeqRef.current
+                    return
+                  }
+                  binding.onVoice(next)
+                  if (persistNarrator) {
                     const targetBook = effectiveBookKey
                     const targetEngine = activeEngineId
-                    if (
-                      pendingRollbackVoiceRef.current === null ||
-                      pendingRollbackVoiceRef.current.bookKey !== targetBook ||
-                      pendingRollbackVoiceRef.current.engineId !== targetEngine
-                    ) {
-                      pendingRollbackVoiceRef.current = {
-                        bookKey: targetBook,
-                        engineId: targetEngine,
-                        voice: activeVoice,
+                    void saveNarratorVoice(targetBook, targetEngine, next).then((outcome) => {
+                      if (outcome.error !== undefined) pushError(ttsErrorMessage(t, outcome.error))
+                      if (
+                        !outcome.saved &&
+                        outcome.rollbackVoice !== undefined &&
+                        activeContextRef.current.bookKey === targetBook &&
+                        activeContextRef.current.engineId === targetEngine
+                      ) {
+                        binding.onVoice(outcome.rollbackVoice)
                       }
-                    }
-                    setOptimisticVoice({ bookKey: targetBook, engineId: targetEngine, voice: next })
-                    binding.onVoice(next)
-                    void persist.then(
-                      (view) => {
-                        if (voiceSaveSeqRef.current !== seq) return
-                        pendingRollbackVoiceRef.current = null
-                        if (
-                          activeContextRef.current.bookKey === targetBook &&
-                          activeContextRef.current.engineId === targetEngine
-                        ) {
-                          setFetchedCast({
-                            bookKey: targetBook,
-                            engineId: targetEngine,
-                            mode: view.mode,
-                            narratorScoped: view.narratorScoped === true,
-                            narratorVoiceId: view.narratorVoiceId,
-                          })
-                          setOptimisticVoice(null)
-                        }
-                      },
-                      (error: unknown) => {
-                        pushError(ttsErrorMessage(t, error))
-                        if (voiceSaveSeqRef.current !== seq) return
-                        const rollbackVoice = pendingRollbackVoiceRef.current?.voice ?? null
-                        pendingRollbackVoiceRef.current = null
-                        if (
-                          activeContextRef.current.bookKey === targetBook &&
-                          activeContextRef.current.engineId === targetEngine
-                        ) {
-                          setOptimisticVoice(null)
-                          binding.onVoice(rollbackVoice)
-                        }
-                      },
-                    )
-                  } else {
-                    binding.onVoice(next)
+                    })
                   }
                 }}
               >

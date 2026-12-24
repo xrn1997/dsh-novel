@@ -1,14 +1,10 @@
 import { BookNotOnShelfError, InvalidRequestError } from '../http/errors.js'
-import { log } from '../http/log.js'
 import { LOCAL_SOURCE_ID } from '../local/localbooks.js'
 import type { LocalLifecycle } from '../local/local-lifecycle.js'
 import type { Shelf } from '../local/shelf.js'
 import type { SourceRegistry } from '../sources/sources.js'
-import type { PlanStore } from '../tts/plan-store.js'
-import type { BookGraphStore } from '../tts/graph/book-graph-store.js'
-import type { ChapterCarryState } from '../tts/planner/types.js'
+import type { BookDerivedStateCoordinator } from './book-derived-state.js'
 import { identityOf } from '../tts/book-identity.js'
-import { storageKeyOf } from '../tts/graph/book-graph-store.js'
 import { TTS_RATE, TTS_VOLUME } from '@dsh-novel/shared/wire.js'
 import type {
   BatchRemoved,
@@ -24,22 +20,17 @@ import type {
  * 书架写读面（`ReadingService` 的门面动词委托到这里）：字段判别、身份迁移、进度值域门与本地书删除顺序
  * 都只在这一个模块里。`reading.ts` 只留编排与跨面子系统（搜索/阅读/听书）。
  *
- * 身份迁移需要三张跨模块状态：PlanStore（旧计划失效）、BookGraphStore（图谱换键）、chapterCarry
- * （跨章 carry 挪位）；它们仍由 ReadingService 持有，本模块只按引用操作——不复制、不重建。
+ * 身份迁移的派生状态（计划失效 / 图谱换键 / carry 挪位）统一归 `BookDerivedStateCoordinator`。
  */
 export interface ShelfOpsDeps {
   shelf: Shelf
   registry: SourceRegistry
   localBooks: LocalLifecycle
-  planStore: PlanStore
-  graphStore: BookGraphStore
-  chapterCarry: Map<string, ChapterCarryState>
-  pendingIdentityMigrations: Set<Promise<void>>
+  derived: BookDerivedStateCoordinator
 }
 
 export class ShelfOps {
   private readonly deps: ShelfOpsDeps
-  private readonly identityMigrationChains = new Map<string, Promise<void>>()
 
   constructor(deps: ShelfOpsDeps) {
     this.deps = deps
@@ -89,51 +80,9 @@ export class ShelfOps {
     return patched
   }
 
-  /** 书名 / 作者变化 → 图谱存储键换轨；旧键仍被其它架位引用时只合并不删除。失败只 warn。 */
+  /** 书名 / 作者变化 → 派生状态迁移统一委托协调器。 */
   private migrateTtsIdentity(oldIdentity: BookIdentity | null, after: ShelfBook): void {
-    if (oldIdentity === null) return
-    const newIdentity = identityOf(after.title, after.author ?? null)
-    const oldStorageKey = storageKeyOf(oldIdentity, after.bookKey)
-    const newStorageKey = storageKeyOf(newIdentity, after.bookKey)
-    if (oldStorageKey === newStorageKey) return
-
-    const carry = this.deps.chapterCarry.get(oldStorageKey)
-    this.deps.chapterCarry.delete(oldStorageKey)
-    if (carry !== undefined) this.deps.chapterCarry.set(newStorageKey, carry)
-    // 计划键含身份串，换轨后旧计划不可复用；新键上若已赶在迁移前生成过计划，迁移完成后也要重来
-    this.deps.planStore.invalidateBook(oldStorageKey)
-    this.deps.planStore.invalidateBook(newStorageKey)
-
-    const stillReferenced = this.deps.shelf
-      .list()
-      .some(
-        (book) =>
-          book.bookKey !== after.bookKey &&
-          storageKeyOf(identityOf(book.title, book.author ?? null), book.bookKey) === oldStorageKey,
-      )
-    const prev = this.identityMigrationChains.get(after.bookKey) ?? Promise.resolve()
-    const job = prev
-      .catch(() => undefined)
-      .then(() =>
-        this.deps.graphStore.migrateIdentity({
-          fromStorageKey: oldStorageKey,
-          toStorageKey: newStorageKey,
-          targetIdentity: newIdentity,
-          dropSource: !stillReferenced,
-        }),
-      )
-      .catch((e: unknown) => {
-        log.warn(`书名 / 作者变更后的图谱迁移失败（${oldStorageKey} → ${newStorageKey}，旧数据保留）：`, e)
-      })
-    this.identityMigrationChains.set(after.bookKey, job)
-    this.deps.pendingIdentityMigrations.add(job)
-    void job.finally(() => {
-      if (this.identityMigrationChains.get(after.bookKey) === job) {
-        this.identityMigrationChains.delete(after.bookKey)
-      }
-      this.deps.pendingIdentityMigrations.delete(job)
-      this.deps.planStore.invalidateBook(newStorageKey)
-    })
+    this.deps.derived.migrateIdentity(oldIdentity, after)
   }
 
   /** 存进度：不存在 → `BookNotOnShelfError`；值域门在这里（Infinity 会被 JSON 写成 null）。 */

@@ -24,7 +24,7 @@ function codeOf(rel: string): string {
 /** 装配消费面三处：它们的共同点是「手里有求值器、却只该拿到业务串或条目上下文」。 */
 const ENTRY_ASSEMBLY = [
   'packages/server/src/services/sources/search-face.ts',
-  'packages/server/src/services/sources/explore-face.ts',
+  'packages/server/src/services/reading/explore.ts',
   'packages/server/src/services/sources/probe.ts',
 ] as const
 
@@ -50,8 +50,8 @@ describe('条目装配面不跨缝取 EngineValue（G2 收窄边界）', () => {
       'search-face 只抓取不求值：列表规则丢了',
     ).toMatch(/(?<![A-Za-z])evalListRule\(/)
     expect(
-      codeOf('packages/server/src/services/sources/explore-face.ts'),
-      'explore-face 没有走读页模块：列表求值被拆回了第二处',
+      codeOf('packages/server/src/services/reading/explore.ts'),
+      'reading/explore 没有走读页模块：列表求值被拆回了第二处',
     ).toMatch(/(?<![A-Za-z])readListPage\(/)
     expect(
       codeOf('packages/server/src/services/sources/list-page.ts'),

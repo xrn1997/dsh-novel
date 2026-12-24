@@ -1,16 +1,26 @@
 import { randomUUID } from 'node:crypto'
-import type { SpeechCapabilities, SpeechSynthesisService } from 'dsh-xiaomi-tts/host-api'
+import type {
+  SpeechAudio,
+  SpeechCapabilities,
+  SpeechSynthesisOptions,
+  SpeechSynthesisService,
+} from 'dsh-xiaomi-tts/host-api'
 import { CORDIS_TTS_ENGINE_ID } from '@dsh-novel/shared/wire.js'
-import type { TtsSourceProfile, TtsVoice } from '@dsh-novel/shared/wire.js'
-import { countVoicesForLanguage, catalogVoice } from './voice-presets.js'
+import type { HostSpeechHealth, SynthesisRequest, TtsSourceProfile, TtsVoice } from '@dsh-novel/shared/wire.js'
+import { TtsSynthesisError } from '../http/errors.js'
+import { log } from '../http/log.js'
+import { abortReasonOf, guardSynthesis } from './tts-cancel.js'
+import { assertAudioContentType } from './tts-request.js'
+import { countVoicesForLanguage, catalogVoice, voiceScope } from './voice-presets.js'
 import { profileOf } from './profile.js'
-import { guardSynthesis, SpeechConfigurationChanged } from './tts-cancel.js'
-import type { NormalizedSpeechSynthesis } from './cordis-engine.js'
+import { SpeechConfigurationChanged } from './tts-cancel.js'
+import type { SpeechEngine } from './speech-registry.js'
+import type { TtsSynthesisPlan } from './tts.js'
+import type { ServiceReader } from './speech-services.js'
 
 /**
- * 可选消费宿主 `speechSynthesis` 服务的适配器：把宿主契约翻成插件自有的 `NormalizedSpeechSynthesis`（住 `cordis-engine.ts`）。
- * 合成面只认归一形状；这份私有契约的翻译全在本文件，换服务/换契约不动合成链。本支的缓存键材料
- * `cordisCacheIdentity` 也住这里——它与字段映射同侧。
+ * 可选消费宿主 `speechSynthesis` 服务的一跳适配器：宿主私有契约 → `SpeechEngine` 缝（目录 / 作用域 / 计划与合成）。
+ * 源操作帧、三态健康读数、快照 LRU 与缓存身份都收在本文件；合成面只认 `SpeechEngine`，不再有中间归一形状。
  *
  * 边界：服务包的类型只经 type-only import 进来（devDependency）——运行时零依赖，服务缺席时插件照样装载
  * （`ctx.get` 返回 undefined 走缺席分支）。手抄一份窄镜像就是给同一契约造第二个主人，它变了不会有任何东西变红。
@@ -216,24 +226,110 @@ function rethrowSpeechError(error: unknown): never {
 // 外部供应商的指纹仅在同一实例内可比较。
 const externalScopes = new WeakMap<SpeechSynthesisService, string>()
 
-/** 服务 → 归一形状。`voices` 在归一化时读一次 `capabilities()`（本地读数，不发上游请求）；服务对象本身不被缓存——
- *  组合根 getter 每次重查并重新调用本函数。每一发都带取消位；`appliedRate` 报的是**这次真发出去的那档**（没发 voiceRate
- *  = 原速 1），补速算术归合成面。 */
-export function normalizeSpeechSynthesis(svc: SpeechSynthesisService): NormalizedSpeechSynthesis {
-  const caps = svc.capabilities()
-  const voices = voicesOf(svc, caps)
-  function optionsOf(req: Parameters<NormalizedSpeechSynthesis['synthesize']>[0]) {
-    const live = svc.capabilities()
-    const liveProvider = effectiveProviderId(svc, live)
-    const liveProfile = cordisProfile({
-      capabilities: live,
-      effectiveProviderId: liveProvider,
-    })
-    const voice = effectiveVoiceOf(svc, live, req.voice)
-    const voiceRate = voiceRateOf(svc, live, req.rate)
-    const instruction = speechInstructionOf(liveProfile, req.instruction)
-    // VoiceDesign 是能力闸：只有当前模型真的声明了 voiceDesign 才发；逐片流式从不填这一格。
-    const voiceDesignPrompt = liveProfile.hasVoiceDesign ? req.voiceDesignPrompt : undefined
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+/** 宿主语音服务的一次读数：**缺席**（没装）与**在场但读不出**（装了却读不出自己的状态）是两件事（`ADR-0083`）。 */
+type SpeechReadout =
+  | { kind: 'absent' }
+  | { kind: 'unreadable' }
+  | { kind: 'service'; service: SpeechSynthesisService; caps: SpeechCapabilities }
+
+interface PreparedSnapshot {
+  instance: SpeechSynthesisService
+  synthesize: (
+    req: SynthesisRequest,
+    opts?: { signal?: AbortSignal },
+  ) => Promise<{
+    data: Buffer
+    contentType?: string
+    appliedRate: number
+  }>
+}
+
+/**
+ * 宿主 `cordis:speechSynthesis` 的一跳适配器：每次 `resolve()` 重查服务（中途卸装 → 本次缺席），
+ * 一次读数只取一份 `capabilities()` 快照；快照 LRU 与外部供应商作用域住实例里，跨次合成复用。
+ */
+export class CordisSpeechEngine {
+  private readonly read: ServiceReader | undefined
+  private readonly snapshots = new Map<string, string>()
+  private lastIdentity: { provider?: string; model?: string } = {}
+
+  constructor(read: ServiceReader | undefined) {
+    this.read = read
+  }
+
+  /** 解析本次源行：三态健康读数、作用域、音色表、能力画像与计划器同出一份 capabilities 快照。 */
+  resolve(): SpeechEngine {
+    const readout = this.speechReadout()
+    const service = readout.kind === 'service' ? readout.service : undefined
+    const caps = readout.kind === 'service' ? readout.caps : undefined
+    const provider = service === undefined || caps === undefined ? undefined : effectiveProviderId(service, caps)
+    const model = caps === undefined ? undefined : effectiveModelId(caps, provider ?? '')
+    const voices = service === undefined || caps === undefined ? [] : voicesOf(service, caps)
+    const readiness = service === undefined || caps === undefined ? { ready: false } : readinessOf(service, caps)
+    const profile =
+      service === undefined || caps === undefined
+        ? undefined
+        : cordisProfile({ capabilities: caps, effectiveProviderId: provider ?? '' })
+    const health: HostSpeechHealth =
+      readout.kind === 'absent'
+        ? { state: 'absent' }
+        : readout.kind === 'service' && readiness.ready
+          ? { state: 'ready' }
+          : {
+              state: 'not-ready',
+              ...(readout.kind === 'service' && readiness.unavailableReason !== undefined
+                ? { reason: readiness.unavailableReason }
+                : {}),
+            }
+    return {
+      health,
+      scope: voiceScope(CORDIS_TTS_ENGINE_ID, provider, model),
+      source: {
+        id: CORDIS_TTS_ENGINE_ID,
+        kind: 'cordis',
+        ...(profile === undefined ? {} : { profile }),
+        ...(voices.length === 0 ? {} : { voices }),
+      },
+      castingVoices: voices.map((v) => catalogVoice(provider, v)),
+      plan: (req) => this.planCordis(req, readout),
+    }
+  }
+
+  /** 宿主语音服务的可选读数：读数抛错只算这一源未就绪（不冒充缺席，也不拖垮整个清单）。 */
+  private speechReadout(): SpeechReadout {
+    if (this.read === undefined) return { kind: 'absent' }
+    try {
+      const raw = this.read('speechSynthesis')
+      if (raw === undefined || raw === null) return { kind: 'absent' }
+      const service = raw as SpeechSynthesisService
+      return { kind: 'service', service, caps: service.capabilities() }
+    } catch (e) {
+      log.warn('宿主朗读服务读数失败，本次按未就绪处理：', e)
+      return { kind: 'unreadable' }
+    }
+  }
+
+  /** 选项映射（唯一一处）：音色兜底、voiceRate 夹取、指令闸门、VoiceDesign 能力闸与格式。 */
+  private optionsOf(
+    svc: SpeechSynthesisService,
+    caps: SpeechCapabilities,
+    profile: TtsSourceProfile,
+    req: {
+      voice?: string
+      rate?: number
+      instruction?: string
+      voiceDesignPrompt?: string
+      format?: 'wav' | 'mp3'
+    },
+  ): SpeechSynthesisOptions {
+    const voice = effectiveVoiceOf(svc, caps, req.voice)
+    const voiceRate = voiceRateOf(svc, caps, req.rate)
+    const instruction = speechInstructionOf(profile, req.instruction)
+    const voiceDesignPrompt = profile.hasVoiceDesign ? req.voiceDesignPrompt : undefined
     return {
       ...(voice === undefined ? {} : { voice }),
       ...(voiceRate === undefined ? {} : { voiceRate }),
@@ -242,66 +338,132 @@ export function normalizeSpeechSynthesis(svc: SpeechSynthesisService): Normalize
       ...(req.format === undefined ? {} : { format: req.format }),
     }
   }
-  function bindOptions(
-    options: ReturnType<typeof optionsOf>,
-    fingerprint?: string,
-  ): NormalizedSpeechSynthesis['synthesize'] {
-    return async (req, opts) => {
-      const audio = await guardSynthesis(opts?.signal, (signal) =>
-        svc.synthesize({
-          text: req.text,
-          ...options,
-          ...(fingerprint === undefined ? {} : { expectedConfigFingerprint: fingerprint }),
-          signal,
-        }),
-      ).catch(rethrowSpeechError)
-      return {
-        data: audio.data,
-        contentType: audio.contentType,
-        appliedRate: options.voiceRate ?? 1,
+
+  /** 在查缓存与合并请求之前解析有效配置：有快照能力时先取快照（消费一次性指纹），否则按 legacy 键。 */
+  private planCordis(req: SynthesisRequest, readout: SpeechReadout): TtsSynthesisPlan {
+    if (readout.kind === 'service') {
+      const provider = effectiveProviderId(readout.service, readout.caps)
+      const model = effectiveModelId(readout.caps, provider)
+      this.lastIdentity = { provider, ...(model === undefined ? {} : { model }) }
+    }
+    const legacy = cordisCacheIdentity({ ...req, ...this.lastIdentity })
+    if (
+      readout.kind === 'service' &&
+      readinessOf(readout.service, readout.caps).ready &&
+      typeof readout.service.prepareSynthesis === 'function'
+    ) {
+      const service = readout.service
+      const profile = cordisProfile({
+        capabilities: readout.caps,
+        effectiveProviderId: effectiveProviderId(service, readout.caps),
+      })
+      const options = this.optionsOf(service, readout.caps, profile, req)
+      try {
+        let snapshot: ReturnType<SpeechSynthesisService['prepareSynthesis']>
+        try {
+          snapshot = service.prepareSynthesis(options)
+        } catch (e) {
+          rethrowSpeechError(e)
+        }
+        let scope: string | undefined
+        if (snapshot.provider.startsWith('external:')) {
+          scope = externalScopes.get(service) ?? randomUUID()
+          externalScopes.set(service, scope)
+        }
+        const identity = JSON.stringify(['snapshot', scope, snapshot.configFingerprint])
+        this.snapshots.delete(legacy)
+        if (this.snapshots.size >= 256) {
+          const oldest = this.snapshots.keys().next()
+          if (!oldest.done) this.snapshots.delete(oldest.value)
+        }
+        this.snapshots.set(legacy, identity)
+        const prepared: PreparedSnapshot = {
+          instance: service,
+          synthesize: (innerReq, opts) =>
+            this.synthesizeWith(service, options, innerReq, opts, snapshot.configFingerprint),
+        }
+        return { identity, produce: (signal) => this.synthesizeCordis(req, signal, prepared) }
+      } catch (e) {
+        if (e instanceof SpeechConfigurationChanged || e instanceof TtsSynthesisError) throw e
+        throw new TtsSynthesisError('TTS_UPSTREAM', `朗读服务准备失败：${messageOf(e)}`)
       }
     }
+    if (readout.kind === 'service' && readinessOf(readout.service, readout.caps).ready) this.snapshots.clear()
+    const identity = this.snapshots.get(legacy) ?? legacy
+    return { identity, produce: (signal) => this.synthesizeCordis(req, signal) }
   }
-  const readiness = readinessOf(svc, caps)
-  // 能力分档与音色表同一份读数（`capabilities()` 的这次快照）：分档不许与清单各说一套。
-  const profile = cordisProfile({
-    capabilities: caps,
-    effectiveProviderId: effectiveProviderId(svc, caps),
-  })
-  const provider = effectiveProviderId(svc, caps)
-  const model = effectiveModelId(caps, provider)
-  return {
-    ...readiness,
-    ...(voices.length === 0 ? {} : { voices }),
-    profile,
-    provider,
-    ...(model === undefined ? {} : { model }),
-    ...(typeof svc.prepareSynthesis !== 'function'
-      ? {}
-      : {
-          instance: svc,
-          prepare(req: Parameters<NormalizedSpeechSynthesis['synthesize']>[0]) {
-            const options = optionsOf(req)
-            let snapshot: ReturnType<SpeechSynthesisService['prepareSynthesis']>
-            try {
-              snapshot = svc.prepareSynthesis(options)
-            } catch (e) {
-              return rethrowSpeechError(e)
-            }
-            let scope: string | undefined
-            if (snapshot.provider.startsWith('external:')) {
-              scope = externalScopes.get(svc) ?? randomUUID()
-              externalScopes.set(svc, scope)
-            }
-            return {
-              instance: svc,
-              synthesize: bindOptions(options, snapshot.configFingerprint),
-              identity: JSON.stringify(['snapshot', scope, snapshot.configFingerprint]),
-            }
-          },
-        }),
-    async synthesize(req, opts) {
-      return bindOptions(optionsOf(req))(req, opts)
-    },
+
+  private async synthesizeWith(
+    svc: SpeechSynthesisService,
+    options: SpeechSynthesisOptions,
+    req: SynthesisRequest,
+    opts: { signal?: AbortSignal } | undefined,
+    expectedFingerprint?: string,
+  ): Promise<{ data: Buffer; contentType?: string; appliedRate: number }> {
+    const audio: SpeechAudio = await guardSynthesis(opts?.signal, (signal) =>
+      svc.synthesize({
+        text: req.text,
+        ...options,
+        ...(expectedFingerprint === undefined ? {} : { expectedConfigFingerprint: expectedFingerprint }),
+        signal,
+      }),
+    ).catch((error: unknown) => {
+      if (opts?.signal?.aborted === true) throw abortReasonOf(opts.signal)
+      rethrowSpeechError(error)
+    })
+    // appliedRate = 服务端真发出去的那档（未发 voiceRate = 原速 1）。
+    return { data: audio.data, contentType: audio.contentType, appliedRate: options.voiceRate ?? 1 }
+  }
+
+  /** 托管合成的唯一出口：produce 时重查宿主服务，缺席 / 不可读 / 未就绪各自具名；实例切换交回重规划；取消原样交回；其余包 TTS_UPSTREAM。 */
+  private async synthesizeCordis(
+    p: SynthesisRequest,
+    signal: AbortSignal | undefined,
+    prepared?: PreparedSnapshot,
+  ): Promise<{ bytes: Buffer; mediaType: string; appliedRate: number }> {
+    const readout = this.speechReadout()
+    if (readout.kind === 'absent') {
+      throw new TtsSynthesisError('TTS_ENGINE_MISSING', `朗读服务缺席：${CORDIS_TTS_ENGINE_ID}`)
+    }
+    if (readout.kind === 'unreadable') {
+      throw new TtsSynthesisError('TTS_ENGINE_UNAVAILABLE', '宿主朗读服务读数失败，暂时不可用：到该插件里检查配置')
+    }
+    const service = readout.service
+    const readiness = readinessOf(service, readout.caps)
+    if (!readiness.ready) {
+      const reason = readiness.unavailableReason
+      throw new TtsSynthesisError(
+        'TTS_ENGINE_UNAVAILABLE',
+        `宿主朗读服务未就绪${reason === undefined ? '' : `（${reason}）`}：到该插件里配好供应商再来`,
+      )
+    }
+    let result: { data: Buffer; contentType?: string; appliedRate: number }
+    try {
+      if (prepared !== undefined ? prepared.instance !== service : typeof service.prepareSynthesis === 'function') {
+        throw new SpeechConfigurationChanged()
+      }
+      if (prepared === undefined) {
+        const caps = readout.caps
+        const profile = cordisProfile({
+          capabilities: caps,
+          effectiveProviderId: effectiveProviderId(service, caps),
+        })
+        const options = this.optionsOf(service, caps, profile, p)
+        result = await this.synthesizeWith(service, options, p, { ...(signal === undefined ? {} : { signal }) })
+      } else {
+        result = await prepared.synthesize(p, { ...(signal === undefined ? {} : { signal }) })
+      }
+    } catch (e) {
+      if (e instanceof SpeechConfigurationChanged) throw e
+      // 取消不是上游失败（`ADR-0082` 决定 5）：包成 TTS_UPSTREAM 会把一次作废记成引擎连败的证据。
+      if (signal !== undefined && signal.aborted) throw abortReasonOf(signal)
+      if (e instanceof TtsSynthesisError) throw e
+      throw new TtsSynthesisError('TTS_UPSTREAM', `朗读服务合成失败：${messageOf(e)}`)
+    }
+    return {
+      bytes: result.data,
+      mediaType: assertAudioContentType(result.data, result.contentType ?? ''),
+      appliedRate: result.appliedRate,
+    }
   }
 }

@@ -1,18 +1,14 @@
 import { Icon } from '../../ui/icons.js'
 /** 听书弹层（舞台底缘的 `<MoyuMenu open={menu === 'listen'}>`）：待机控制卡、设置卡与演员表。
- *  从 `MoyuStage.tsx` 原样搬出的子树，只搬家不改行为：播放 / 暂停 / 上一段 / 下一段 / 语速 / 定时 /
- *  起播定位与设置视图切换的 onClick 时序都保持原样。播放状态、草稿与设置绑定仍住舞台。 */
-import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react'
-import type { Translate } from '../../copy/index.js'
-import type { TtsSourceInfo } from '@dsh-novel/shared/wire.js'
+ *  自持播放层（`ttsPlayer` / `listenFace`）与控制器的弹层现场；舞台只交听书范围与读数成品，
+ *  不再把 40 余个扁平回调与读数逐项传进来。 */
+import type { ReactNode, RefObject } from 'react'
+import { useCopy } from '../../copy/index.js'
 import type { ListenScope } from '../../tts/listen-scope.js'
-import type { TtsPlayerState } from '../../tts/player.js'
-import type { TtsCastActiveFragment } from '../../tts/TtsCastDrawer.js'
-import { TtsCastDrawer } from '../../tts/TtsCastDrawer.js'
-import type { CastCapsuleReadout, ListenFace } from '../../tts/listen-readout.js'
-import { segmentLabel, timerChoiceLabel } from '../../tts/listen-readout.js'
+import type { ListenReadout } from './use-moyu-listen-readout.js'
+import { listenFaceOf, segmentLabel, timerChoiceLabel } from '../../tts/listen-readout.js'
 import { useTimerReadout } from '../../tts/use-timer-readout.js'
-import type { TimerChoice, TtsSettingsBinding } from '../../tts/TtsSettings.js'
+import type { TimerChoice } from '../../tts/TtsSettings.js'
 import {
   TtsSettingsNote,
   TtsSettingsPanel,
@@ -21,10 +17,23 @@ import {
   nextTimerChoice,
 } from '../../tts/TtsSettings.js'
 import { TtsCastCapsule } from '../../tts/TtsCastCapsule.js'
+import { TtsCastDrawer } from '../../tts/TtsCastDrawer.js'
 import { TtsDramaExport } from '../../tts/TtsDramaExport.js'
 import { engineTierOf } from '../../tts/cast-tier.js'
-import { runListen } from '../../tts/listen-actions.js'
-import type { MoyuMenuKey } from '../stage-chrome.js'
+import { runListen, toggleListenPlayback } from '../../tts/listen-actions.js'
+import {
+  pauseListening,
+  playFromReadingPosition,
+  refreshListenPlan,
+  setListenRate,
+  setListenTimer,
+  skipChapter,
+  skipParagraph,
+  stopListening,
+  ttsPlayer,
+} from '../../tts/player.js'
+import { useStore } from '../../app/store.js'
+import type { MoyuStageController } from './moyu-stage-controller.js'
 import { GaugeIcon } from './moyu-icons.js'
 import { MoyuMenu } from './moyu-menu.js'
 
@@ -40,77 +49,45 @@ export interface MoyuListenDraft {
   startChapter?: number
 }
 
-/** 菜单的 props 面：字段名沿用舞台上原来的变量名，调用点按同一个字面量构造。 */
+/** 菜单的 props 面：只保留舞台独有的会话 / 读数与 DOM 锚点，其余从播放层与控制器自取。 */
 export interface MoyuListenMenuProps {
-  /** 文案取词口（舞台传 `useCopy()` 的结果，菜单不自己取词）。 */
-  t: Translate
-  menu: MoyuMenuKey
-  setMenu: Dispatch<SetStateAction<MoyuMenuKey>>
-  listenBtnRef: RefObject<HTMLButtonElement | null>
-  listenSettingsBtnRef: RefObject<HTMLButtonElement | null>
+  controller: MoyuStageController
   listen: ListenScope
-  tts: TtsPlayerState
+  readout: ListenReadout
   bookKey: string
   currentChapter: number
-  listenPanelOpen: boolean
-  setListenPanelOpen: Dispatch<SetStateAction<boolean>>
-  listenSettingsView: 'settings' | 'cast'
-  setListenSettingsView: Dispatch<SetStateAction<'settings' | 'cast'>>
-  listenSources: TtsSourceInfo[] | null
-  matchedSource: TtsSourceInfo | null
-  displayedEngineId: string
-  displayedEngineLabel: string
-  displayedRate: string
-  /** 播放层的定时档位是宽 `number`（设置卡可落任意分钟），待机草稿才是窄档。 */
-  displayedTimerChoice: number | 'chapter' | null
-  listenFace: ListenFace
-  moyuCastActiveFragment: TtsCastActiveFragment | null
-  moyuCastCapsule: CastCapsuleReadout | null
-  idleSettingsBinding: TtsSettingsBinding
-  idleStartMode: 'reading' | 'chapterStart'
-  idleStartPosLabel: string
-  listenChapterLabel: string
-  draftRate: number
-  draftTimerChoice: TimerChoice
-  setListenDraft: Dispatch<SetStateAction<MoyuListenDraft>>
-  setListenRate: (rate: number) => void
-  setListenTimer: (minutes: number | 'chapter' | null) => void
-  pauseListening: () => void
-  refreshListenPlan: () => Promise<void>
-  resumeFollow: () => void
-  playFromReadingPosition: () => Promise<void>
+  listenBtnRef: RefObject<HTMLButtonElement | null>
+  listenSettingsBtnRef: RefObject<HTMLButtonElement | null>
   reportTtsError: (cause: unknown) => void
-  skipChapter: (delta: 1 | -1) => Promise<void>
-  skipParagraph: (delta: 1 | -1) => Promise<void>
-  startMoyuListen: (ignoreDraftTarget?: boolean) => void
+  resumeFollow: () => void
   locateLiveParagraph: () => void
-  toggleListenPlayback: () => void
-  stopListening: () => void
 }
 
-/** 只渲染：所有 state 与回调都由舞台持有；`MoyuMenu` 关闭时自己回 `null`，挂载语义与原实现一致。 */
+/** 听书弹层视图：自持播放层与控制器弹层状态；`MoyuMenu` 关闭时回 `null`。 */
 export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
   const {
-    t,
-    menu,
-    setMenu,
-    listenBtnRef,
-    listenSettingsBtnRef,
+    controller,
     listen,
-    tts,
+    readout,
     bookKey,
     currentChapter,
-    listenPanelOpen,
-    setListenPanelOpen,
-    listenSettingsView,
-    setListenSettingsView,
-    listenSources,
-    matchedSource,
-    displayedEngineId,
-    displayedEngineLabel,
+    listenBtnRef,
+    listenSettingsBtnRef,
+    reportTtsError,
+    resumeFollow,
+    locateLiveParagraph,
+  } = props
+  const t = useCopy()
+  const tts = useStore(ttsPlayer)
+  const listenFace = listenFaceOf(tts)
+  const { menu, listenPanelOpen, listenSettingsView } = useStore(controller.store)
+  const { setMenu, setListenPanelOpen, setListenSettingsView, setListenDraft } = controller
+  const {
     displayedRate,
     displayedTimerChoice,
-    listenFace,
+    displayedEngineId,
+    matchedSource,
+    displayedEngineLabel,
     moyuCastActiveFragment,
     moyuCastCapsule,
     idleSettingsBinding,
@@ -119,21 +96,9 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
     listenChapterLabel,
     draftRate,
     draftTimerChoice,
-    setListenDraft,
-    setListenRate,
-    setListenTimer,
-    pauseListening,
-    refreshListenPlan,
-    resumeFollow,
-    playFromReadingPosition,
-    reportTtsError,
-    skipChapter,
-    skipParagraph,
     startMoyuListen,
-    locateLiveParagraph,
-    toggleListenPlayback,
-    stopListening,
-  } = props
+    listenSources,
+  } = readout
 
   // 定时读数自己每秒滴答：只在弹层组件内重渲染，不把整座舞台根部带着 1Hz 重绘。
   const timerReadout = useTimerReadout(tts, t)

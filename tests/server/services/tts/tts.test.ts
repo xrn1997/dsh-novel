@@ -11,7 +11,8 @@ import { TtsEngineRegistry } from '@dsh-novel/server/services/tts/tts-engines.js
 import { TtsSynthesisError } from '@dsh-novel/server/services/http/errors.js'
 import { TTS_AUDIO_MAX_BYTES, TTS_FETCH_TIMEOUT_MS } from '@dsh-novel/server/services/tts/http-engine.js'
 import { TtsService } from '@dsh-novel/server/services/tts/tts.js'
-import type { NormalizedSpeechSynthesis } from '@dsh-novel/server/services/tts/cordis-engine.js'
+import type { LegacySpeech } from '../../../support/fake-speech-service.js'
+import { legacyReadService } from '../../../support/fake-speech-service.js'
 import type { TtsServiceDeps } from '@dsh-novel/server/services/tts/tts.js'
 import { CORDIS_TTS_ENGINE_ID, HOST_TTS_SERVICE_ID } from '@dsh-novel/shared/wire.js'
 import { makeTempDir, trackService } from '../../../temp-dir.js'
@@ -67,21 +68,22 @@ interface Setup {
 
 async function setup(opts: {
   fetcher: Fetcher
-  speechSynthesis?: () => NormalizedSpeechSynthesis | undefined
+  speechSynthesis?: () => LegacySpeech | undefined
   readService?: TtsServiceDeps['readService']
   dir?: string
   cache?: TtsAudioCache
 }): Promise<Setup> {
   const dir = opts.dir ?? (await makeTempDir('novel-tts-'))
   const engines = trackService(await TtsEngineRegistry.load(dir))
+  const readService =
+    opts.readService ?? (opts.speechSynthesis === undefined ? undefined : legacyReadService(opts.speechSynthesis))
   const svc = new TtsService({
     // 与 reading.ts 的 create 同形：缓存实例在装配处注入，路径与容量上限不在依赖面
     cache: opts.cache ?? new TtsAudioCache(path.join(dir, 'cache', 'tts'), 10_000_000),
     engines,
     fetcher: opts.fetcher,
     jsTimeoutMs: 2_000,
-    speechSynthesis: opts.speechSynthesis ?? (() => undefined),
-    ...(opts.readService === undefined ? {} : { readService: opts.readService }),
+    ...(readService === undefined ? {} : { readService }),
   })
   return { dir, engines, svc }
 }
@@ -218,7 +220,7 @@ describe('TtsService 合成与缓存', () => {
 
   it('cordis identity 随 voice / rate 变：键材料就是发给服务的那份参数', async () => {
     const speechCalls: Array<{ text: string; voice?: string; rate?: number }> = []
-    const speech: NormalizedSpeechSynthesis = {
+    const speech: LegacySpeech = {
       ready: true,
       async synthesize(req) {
         speechCalls.push(req)
@@ -425,7 +427,7 @@ describe('TtsService 合成与缓存', () => {
 
   it('cordis 支的取消同样是作废：抛调用方给的理由，不借服务自己的错误、也不包成上游失败', async () => {
     let seen: AbortSignal | undefined
-    const speech: NormalizedSpeechSynthesis = {
+    const speech: LegacySpeech = {
       ready: true,
       synthesize: (_req, opts) => {
         seen = opts?.signal
@@ -737,7 +739,7 @@ describe('TtsService 合成与缓存', () => {
 
 describe('不变量 7：单片降级半径（自定义音色/指令被拒 → 剥参切旁白重试恰好一次）', () => {
   interface ScriptedSpeech {
-    speech: NormalizedSpeechSynthesis
+    speech: LegacySpeech
     calls: Array<{ text: string; voice?: string; instruction?: string; rate?: number; voiceDesignPrompt?: string }>
   }
 
@@ -748,7 +750,7 @@ describe('不变量 7：单片降级半径（自定义音色/指令被拒 → �
     ) => Promise<{ data: Buffer; contentType?: string; appliedRate: number }>,
   ): ScriptedSpeech {
     const calls: ScriptedSpeech['calls'] = []
-    const speech: NormalizedSpeechSynthesis = {
+    const speech: LegacySpeech = {
       ready: true,
       async synthesize(req) {
         calls.push(req)
@@ -1053,7 +1055,7 @@ describe('TtsService sourcesView()', () => {
 
   it('cordis 源：在场时列出音色表并走 getter 合成；卸装后除名、未缓存段缺席', async () => {
     const speechCalls: Array<{ text: string; voice?: string; rate?: number }> = []
-    const speech: NormalizedSpeechSynthesis = {
+    const speech: LegacySpeech = {
       ready: true,
       voices: [{ id: 'v1', name: '音色一' }],
       async synthesize(req) {
@@ -1061,7 +1063,7 @@ describe('TtsService sourcesView()', () => {
         return { data: Buffer.from([9, 9]), contentType: 'audio/mpeg', appliedRate: 1 }
       },
     }
-    let current: NormalizedSpeechSynthesis | undefined = speech
+    let current: LegacySpeech | undefined = speech
     const { svc } = await setup({
       fetcher: mockFetcher(() => pageOf(WAV, 'audio/wav')).fetcher,
       speechSynthesis: () => current,
@@ -1077,6 +1079,15 @@ describe('TtsService sourcesView()', () => {
       id: 'cordis:speechSynthesis',
       kind: 'cordis',
       voices: [{ id: 'v1', name: '音色一' }],
+      profile: {
+        tier: 'T0',
+        voiceCountSameLang: 1,
+        instructionKind: 'free',
+        hasAudioTags: false,
+        hasServerRate: true,
+        hasVoiceDesign: true,
+        profileFingerprint: '297706492ce294d9',
+      },
     })
 
     const receipt = await svc.synthesize({ engineId: 'cordis:speechSynthesis', text: '你好', rate: 1.2, voice: 'v1' })
@@ -1191,7 +1202,6 @@ describe('TtsService sourcesView()', () => {
       engines,
       fetcher: mockFetcher(() => pageOf(WAV, 'audio/mpeg')).fetcher,
       jsTimeoutMs: 2_000,
-      speechSynthesis: () => undefined,
     })
 
     const first = await svc.synthesize({ engineId: 'builtin:baidu', text: '保活片段', rate: 1 })
@@ -1210,25 +1220,48 @@ describe('TtsService sourcesView()', () => {
 it('宿主语音源同键在途合并；供应商（作用域）变了就换缓存键', async () => {
   let provider = 'one'
   let count = 0
-  const instance = {}
-  const speech: NormalizedSpeechSynthesis = {
-    ready: true,
-    instance,
-    synthesize: async () => {
-      throw new Error('应使用 prepare 返回的合成快照')
-    },
-    prepare: () => ({
-      instance,
-      identity: JSON.stringify([provider]),
-      synthesize: async () => {
-        count++
-        return { data: WAV, appliedRate: 1 }
-      },
+  const hostService = {
+    capabilities: () => ({
+      provider: 'mock-provider' as const,
+      formats: ['wav'] as const,
+      providers: [
+        {
+          id: 'mock-provider' as const,
+          configured: true,
+          ready: true,
+          selectedModel: 'mock-model',
+          selectedVoice: '',
+          maxTextLength: 1000,
+          models: [
+            {
+              id: 'mock-model',
+              voices: [],
+              customVoice: true,
+              voiceDesign: false,
+              speechInstruction: true,
+              audioTags: false,
+              voiceRate: false,
+              streaming: true,
+              duplex: false,
+            },
+          ],
+        },
+      ],
     }),
+    prepareSynthesis: () => ({
+      provider: 'mock-provider',
+      format: 'wav',
+      engineRevision: 1,
+      configFingerprint: provider,
+    }),
+    synthesize: async () => {
+      count++
+      return { data: WAV, text: 'x', provider: 'mock-provider', format: 'wav', contentType: 'audio/wav' }
+    },
   }
   const { svc } = await setup({
     fetcher: mockFetcher(() => pageOf(WAV, 'audio/wav')).fetcher,
-    speechSynthesis: () => speech,
+    readService: (name) => (name === 'speechSynthesis' ? hostService : undefined),
   })
   const req = { engineId: CORDIS_TTS_ENGINE_ID, text: '同一句', rate: 1 }
   const [first, second] = await Promise.all([svc.synthesize(req), svc.synthesize(req)])

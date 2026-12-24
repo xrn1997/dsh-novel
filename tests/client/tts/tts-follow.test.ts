@@ -177,3 +177,59 @@ describe('跟读 controller：让位状态机是三种阅读方式共用的一�
     expect(controller.getSnapshot(), '回阅读器的重定位同样接回跟随').toBe(false)
   })
 })
+
+describe('跟读 controller：章级同步决策（翻页 / 摸鱼共用）', () => {
+  const syncLive = (
+    chapterIndex: number,
+    paragraphIndex = 0,
+    over: Partial<{
+      currentChapter: number | null
+      chapterCount: number | null
+      active: boolean
+      bookKey: string
+    }> = {},
+  ) => ({
+    active: true,
+    bookKey: 'k1',
+    chapterIndex,
+    paragraphIndex,
+    currentChapter: 0,
+    ...over,
+  })
+
+  it('显式 seek 在同一拍接回跟随并给出跳章目标（不读视图的 yielded 快照）', () => {
+    const { controller } = make()
+    controller.takeOver()
+    expect(controller.syncPlayback(syncLive(0, 0))).toEqual({ follow: false, explicit: false, jumpTo: null })
+    const decision = controller.syncPlayback(syncLive(2, 0))
+    expect(decision).toEqual({ follow: true, explicit: true, jumpTo: 2 })
+    expect(controller.getSnapshot(), 'resume 已生效，视图下一次订阅快照看到未让位').toBe(false)
+  })
+
+  it('自然推进不把已让位的跟随拉回来；跟随中跨章给跳章目标', () => {
+    const { controller } = make()
+    expect(controller.syncPlayback(syncLive(0, 0))).toEqual({ follow: true, explicit: false, jumpTo: null })
+    expect(controller.syncPlayback(syncLive(1, 0))).toEqual({ follow: true, explicit: false, jumpTo: 1 })
+    controller.takeOver()
+    expect(controller.syncPlayback(syncLive(2, 0))).toEqual({ follow: false, explicit: false, jumpTo: null })
+  })
+
+  it('目录未就绪 / 越界不跳；null 与换书清掉上一拍基线', () => {
+    const { controller } = make()
+    expect(controller.syncPlayback(syncLive(0, 0, { chapterCount: null }))).toEqual({
+      follow: true,
+      explicit: false,
+      jumpTo: null,
+    })
+    expect(controller.syncPlayback(syncLive(1, 0, { chapterCount: 2 })).jumpTo).toBe(1)
+    expect(controller.syncPlayback(syncLive(2, 0, { chapterCount: 2 })).jumpTo).toBeNull()
+    controller.syncPlayback(null)
+    // 基线已清：下一拍不把跨章当显式跳转
+    controller.takeOver()
+    expect(controller.syncPlayback(syncLive(3, 0, { currentChapter: 2 }))).toEqual({
+      follow: false,
+      explicit: false,
+      jumpTo: null,
+    })
+  })
+})

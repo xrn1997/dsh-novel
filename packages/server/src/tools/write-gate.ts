@@ -89,13 +89,18 @@ function validateInput(target: ToolPolicyTarget, input: Record<string, unknown>)
     throw new ToolArgsError(['offsetRatio 必须在 [0,1] 内'])
 }
 
+/** 档位读数的唯一裁决：任一动作仍有权限配置就按 agentTools 档走，全部拒绝才折成 off。 */
+export function agentToolsModeOf(config: ResolvedConfig): AgentToolsMode {
+  return AGENT_KEYS.some((key) => config[key] !== 'deny') ? config.agentTools : 'off'
+}
+
 export function createAgentGate(config: ResolvedConfig, visible: (agent: unknown) => boolean) {
   const targets = new Map<string, ToolPolicyTarget>()
   const records = new WeakMap<object, AccessRecord>()
   const permitted = (name: string) =>
     config.agentTools !== 'off' &&
     AGENT_KEYS.some((key) => has(AGENT_CAPABILITIES[key].tools, name) && config[key] !== 'deny')
-  const mode = (): AgentToolsMode => (AGENT_KEYS.some((key) => config[key] !== 'deny') ? config.agentTools : 'off')
+  const mode = (): AgentToolsMode => agentToolsModeOf(config)
 
   function bind(target: ToolPolicyTarget): void {
     targets.set(target.name, target)

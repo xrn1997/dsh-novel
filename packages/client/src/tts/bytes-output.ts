@@ -1,5 +1,5 @@
 import { ttsAudioUrl } from '@dsh-novel/shared/wire.js'
-import type { BytesListenOutput, BytesSegment, FragmentPlayback, OutputHandlers } from './output-contract.js'
+import type { BytesListenOutput, BytesSegment, OutputHandlers } from './output-contract.js'
 
 /**
  * 字节型出声适配器：两槽预载 + 换槽起播的全部现场（槽、键、预载记录）都住这里。
@@ -50,8 +50,6 @@ function otherSlot(slot: Slot): Slot {
 
 export class BytesOutput implements BytesListenOutput {
   private readonly face: AudioFace
-  /** 分片播放图：由组合根注入；缺席 = 只有 T0 整段出声路径。 */
-  readonly fragments: FragmentPlayback | undefined
   private readonly slots: [AudioSlot | null, AudioSlot | null] = [null, null]
   /** 每只槽当前装的是哪枚缓存键（`el.src` 是绝对 URL，不能拿来比对契约里的相对 URL）。 */
   private readonly keys: [string | null, string | null] = [null, null]
@@ -60,9 +58,8 @@ export class BytesOutput implements BytesListenOutput {
   private preloaded: string | null = null
   private handlers: OutputHandlers | null = null
 
-  constructor(face: AudioFace, fragments?: FragmentPlayback) {
+  constructor(face: AudioFace) {
     this.face = face
-    this.fragments = fragments
   }
 
   start(seg: BytesSegment, handlers: OutputHandlers): void {
@@ -122,8 +119,6 @@ export class BytesOutput implements BytesListenOutput {
     this.stop()
     this.slots[0] = null
     this.slots[1] = null
-    // 分片图持有真 `AudioContext` 与解码缓存：整份释放时一起收口，不让它在插件卸载 / 热替换后活着。
-    this.fragments?.dispose()
   }
 
   /** 失效重来：清掉两只槽的键与预载记录并把介质松开（只清键不松开，errored 元素仍是坏状态）。

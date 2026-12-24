@@ -5,8 +5,7 @@ import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { BookNotOnShelfError } from '@dsh-novel/server/services/http/errors.js'
 import type { ChapterEntry, MergedBook, ShelfBook } from '@dsh-novel/shared/wire.js'
 import { SEARCH_BOOKS_CAP } from '@dsh-novel/shared/wire.js'
-import { buildTools, registerTools } from '@dsh-novel/server/tools/tools.js'
-import type { ToolsCtxLike } from '@dsh-novel/server/tools/tools.js'
+import { buildTools } from '@dsh-novel/server/tools/tools.js'
 import { TOC_CHAPTERS_CAP, TOC_RENDER_CAP } from '@dsh-novel/server/tools/render.js'
 import { must, pick } from '../../support/fixture.js'
 import { requestUrlOf } from '../../support/fetch-input.js'
@@ -582,21 +581,6 @@ describe('agent 工具六件套', () => {
     expect(renderOf(s, 'dshnovel_import_source', {}, imported)).toContain('✓ B')
     const searched = await run<SearchOut>(s, 'dshnovel_search', { keyword: '斗罗' })
     expect(renderOf(s, 'dshnovel_search', { keyword: '斗罗' }, searched)).toContain('本（跑了')
-  })
-  it('registerTools：6 次注册 + disposer 聚合全触发', () => {
-    const calls: string[] = []
-    const ctxLike: ToolsCtxLike = {
-      tools: {
-        register: (t) => {
-          calls.push(t.name)
-          return () => calls.push(`off:${t.name}`)
-        },
-      },
-    }
-    const off = registerTools(ctxLike, {} as unknown as ReadingService)
-    expect(calls.filter((c) => !c.startsWith('off:'))).toHaveLength(6)
-    off()
-    expect(calls.filter((c) => c.startsWith('off:'))).toHaveLength(6)
   })
   it('Native 源端到端：导入 → 探针走裁剪后的首页 URL（带 /1 直接 404 的站点）', async () => {
     const dir = await makeTempDir('novel-native-')

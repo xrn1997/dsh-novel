@@ -6,7 +6,6 @@ import { log } from '../http/log.js'
 import { BookContent, type ChapterReadOptions } from './book-content.js'
 import { WebViewRuntime } from '../http/webview.js'
 import type { Fetcher } from '../http/fetcher.js'
-import { ExploreJobs } from '../sources/explore-job.js'
 import { planExportRange, type ExportOutcome } from './export.js'
 import { SourceJobs } from '../local/import-job.js'
 import { SearchJobs } from '../sources/search-job.js'
@@ -25,17 +24,17 @@ import { SourceRegistry } from '../sources/sources.js'
 import { withSourceRuntime } from '@dsh-novel/engine/source-runtime.js'
 import { SourceAdmin } from './source-admin.js'
 import type { ImportOutcome, LoginOutcome } from './source-admin.js'
-import { ExploreFace } from './explore-face.js'
+import { Explore } from './explore.js'
 import { ShelfOps } from './shelf-ops.js'
-import { TtsAdmin } from './tts-admin.js'
-import type { TtsParts } from './tts-admin.js'
+import type { BookDerivedStateCoordinator } from './book-derived-state.js'
+import { directorModelsOf, importTtsEnginesFromUrl, requireEnginesOf, requireTtsParts } from '../tts/tts.js'
+import type { TtsParts } from '../tts/tts.js'
 import { TtsPlan } from './tts-plan.js'
 import { searchGroupBaseOf, TTS_RATE } from '@dsh-novel/shared/wire.js'
 import type { AudioResource } from '../tts/tts-cache.js'
 import { PlanStore } from '../tts/plan-store.js'
 import { BookGraphStore } from '../tts/graph/book-graph-store.js'
 import { ChapterDirectorPlugin } from '../tts/director/director-plugin.js'
-import type { ChapterCarryState } from '../tts/planner/types.js'
 import { DramaExporter } from '../tts/drama-export.js'
 import type { DramaAudioResource } from '../tts/drama-export.js'
 import type { NovelSource } from '../types.js'
@@ -107,8 +106,8 @@ import {
   type ReadingServiceParts,
 } from './reading-assembly.js'
 export type { ReadingServiceOptions, ReadingServiceParts, ReadingTuning } from './reading-assembly.js'
-/** 听书面装配产物与读口/引擎管理同住 `tts-admin.ts`；这里只转出类型保住公开 import 路径。 */
-export type { TtsParts } from './tts-admin.js'
+/** 听书面装配产物同住 `tts.ts`；这里只转出类型保住公开 import 路径。 */
+export type { TtsParts } from '../tts/tts.js'
 /** 导入/登录的 outcome 类型与实现同住 `source-admin.ts`；这里 re-export 保住公开 import 路径。 */
 export type { ImportOutcome, LoginOutcome } from './source-admin.js'
 
@@ -137,18 +136,16 @@ export class ReadingService {
   private readonly jobs: SourceJobs
   /** 聚合搜索的后台持有者（读任务，与写的 `jobs` 分槽——见 services/sources/search-job.ts 的理由） */
   private readonly searchJobs: SearchJobs
-  /** 分类浏览的后台持有者（与 `searchJobs` 同一档：读任务，与写的 `jobs` 分槽——理由同 services/sources/explore-job.ts） */
-  private readonly exploreJobs: ExploreJobs
-  /** 分类浏览的门面动词（入口解析 / 单页抓取 / 停止归责）：判据住 `explore-face.ts`，门面只委托。 */
-  private readonly exploreFace: ExploreFace
+  /** 分类浏览的单一深模块（派生 / 抓取 / 快照缓存 / 在途轮次 / 门面动词）。 */
+  private readonly explore: Explore
   /** 本地书生命周期（副本 ⇄ 架位的联合不变量）：门面构造期持有，外部三面拿不到 */
   private readonly localBooks: LocalLifecycle
   private readonly webview: WebViewRuntime
   /** 听书面部件（合成服务 + 引擎注册表）：`from()` 直装缝可缺席（缺席 = 全部听书动词 503）；`create()` 恒给。
    *  缺席 ≠ 降级，两条半径各有各的闸（见 `from` 的 `tts` 参数）。 */
   private readonly tts: TtsParts | null
-  /** 听书读口与引擎管理：门面只委托，判据住 `tts-admin.ts`。 */
-  private readonly ttsAdmin: TtsAdmin
+  /** 配置页模型目录读面（宿主 llm 缺席 = available:false）。 */
+  private readonly directorModelsReader: (() => Promise<DirectorModelCatalog>) | undefined
   /** 章节计划 / 选角 / 整章导出：门面只委托，判据住 `tts-plan.ts`。 */
   private readonly ttsPlan: TtsPlan
   /** 章计划内存缓存（按书/章/文本/画像/图版本/模式六元祖键）；纠错失效动词会用到它。 */
@@ -159,10 +156,8 @@ export class ReadingService {
   private readonly director: ChapterDirectorPlugin
   /** 整章导出持有者（一次一份；插件取消路由 + 完成品下载表）。 */
   private readonly dramaExporter: DramaExporter
-  /** 跨章连续性（ADR-0132）：按图谱存储键记录上一章的 `nextCarry`，只接相邻章；跳章自然冷启动。 */
-  private readonly chapterCarry = new Map<string, ChapterCarryState>()
-  /** 书名 / 作者变更触发的图谱迁移：异步进行，`flush` 等齐（测试与卸载收尾也走它）。 */
-  private readonly pendingIdentityMigrations = new Set<Promise<void>>()
+  /** 书籍身份的派生状态协调器：跨章 carry、图谱/计划迁移与清理、在途迁移账。 */
+  private readonly derived: BookDerivedStateCoordinator
   /** 聚合搜索的编排缝（参与集 / 收窄 / 批循环）；`searchOne` 仍归门面，runner 只调用。 */
   private readonly searchRunner: SearchRunner
   /** 同目录交接键（数据根规范路径）；`null` = 直装缝没给数据根，不参与交接。 */
@@ -174,6 +169,7 @@ export class ReadingService {
 
   private constructor(parts: ReadingServiceInternals) {
     this.live = parts.live
+    this.derived = parts.derived
     this.handoverKey = parts.storageDir
     this.registry = parts.registry
     this.shelf = parts.shelf
@@ -183,27 +179,17 @@ export class ReadingService {
       registry: parts.registry,
       sourceRequest: parts.sourceRequest,
       live: parts.live,
+      prober: parts.prober,
       forgetSourceSession: (key) => parts.fetcher.sourceSession?.forget?.(key),
     })
     this.content = parts.content
     this.jobs = parts.jobs
     this.searchJobs = parts.searchJobs
-    this.exploreJobs = parts.exploreJobs
-    this.exploreFace = new ExploreFace({
-      registry: parts.registry,
-      sourceRequest: parts.sourceRequest,
-      exploreCache: parts.exploreCache,
-      exploreJobs: parts.exploreJobs,
-      live: parts.live,
-    })
+    this.explore = parts.explore
     this.localBooks = parts.localBooks
     this.webview = parts.webview
     this.tts = parts.tts
-    this.ttsAdmin = new TtsAdmin({
-      tts: parts.tts,
-      directorModels: parts.directorModelsReader,
-      fetcher: parts.fetcher,
-    })
+    this.directorModelsReader = parts.directorModelsReader
     this.ttsPlan = new TtsPlan({
       live: parts.live,
       shelf: parts.shelf,
@@ -213,7 +199,7 @@ export class ReadingService {
       director: parts.director,
       dramaExporter: parts.dramaExporter,
       assertCanStart: () => this.assertCanStart(),
-      chapterCarry: this.chapterCarry,
+      derived: parts.derived,
       getChapterContent: (sourceId, bookKey, chIndex, opts) => this.getChapterContent(sourceId, bookKey, chIndex, opts),
     })
     this.planStore = parts.planStore
@@ -222,10 +208,7 @@ export class ReadingService {
       shelf: parts.shelf,
       registry: parts.registry,
       localBooks: parts.localBooks,
-      planStore: parts.planStore,
-      graphStore: parts.graphStore,
-      chapterCarry: this.chapterCarry,
-      pendingIdentityMigrations: this.pendingIdentityMigrations,
+      derived: parts.derived,
     })
     this.director = parts.director
     this.dramaExporter = parts.dramaExporter
@@ -255,10 +238,10 @@ export class ReadingService {
     void runReadingShutdown({
       jobs: this.jobs,
       searchJobs: this.searchJobs,
-      exploreJobs: this.exploreJobs,
+      explore: this.explore,
       dramaExporter: this.dramaExporter,
       director: this.director,
-      chapterCarry: this.chapterCarry,
+      derived: this.derived,
       registry: this.registry,
       fetcher: this.fetcher,
       graphStore: this.graphStore,
@@ -502,13 +485,13 @@ export class ReadingService {
     return this.ttsPlan.organizeCast(p, opts)
   }
 
-  // ── 听书面读口与管理：实现在 tts-admin.ts ──────────────────────────────
+  // ── 听书面读口与管理：直接走 TtsParts / 引擎注册表（薄面不再经转发壳）──
 
   ttsSourcesView(): Promise<TtsSourcesView> {
-    return this.ttsAdmin.sourcesView()
+    return requireTtsParts(this.tts).service.sourcesView()
   }
 
-  /** 段合成：值域门住门面（一段 = 一个播放单元，语速必须落在播放档内），其余交 TtsAdmin。 */
+  /** 段合成：值域门住门面（一段 = 一个播放单元，语速必须落在播放档内），其余交 `TtsService`。 */
   async ttsSynthesize(p: SynthesisRequest, opts?: { signal?: AbortSignal }): Promise<SynthesisReceipt> {
     if (!Number.isFinite(p.rate) || p.rate < TTS_RATE.min || p.rate > TTS_RATE.max) {
       throw new InvalidRequestError(`朗读语速需为 ${TTS_RATE.min}–${TTS_RATE.max} 之间的有限数`)
@@ -517,35 +500,35 @@ export class ReadingService {
     if (Array.from(p.text).length > PLAY_UNIT_MAX) {
       throw new InvalidRequestError(`朗读文本超过单段上限 ${PLAY_UNIT_MAX} 字（播放单元按段切分）`)
     }
-    return this.ttsAdmin.synthesize(p, opts)
+    return requireTtsParts(this.tts).service.synthesize(p, opts)
   }
 
   ttsOpenAudio(key: string): Promise<AudioResource | null> {
-    return this.ttsAdmin.openAudio(key)
+    return requireTtsParts(this.tts).service.openAudio(key)
   }
 
   ttsEngineList(): TtsEnginePublic[] {
-    return this.ttsAdmin.engineList()
+    return requireEnginesOf(this.tts).list()
   }
 
   directorModels(): Promise<DirectorModelCatalog> {
-    return this.ttsAdmin.directorModels()
+    return directorModelsOf(this.directorModelsReader)
   }
 
   ttsEngineImport(json: string): Promise<TtsEngineImportReceipt> {
-    return this.ttsAdmin.engineImport(json)
+    return requireEnginesOf(this.tts).importJson(json)
   }
 
   ttsEngineImportFromUrl(url: string): Promise<TtsEngineImportReceipt> {
-    return this.ttsAdmin.engineImportFromUrl(url)
+    return importTtsEnginesFromUrl(requireEnginesOf(this.tts), this.fetcher, url)
   }
 
   ttsEnginePut(id: string, input: TtsEngineInput): Promise<TtsEnginePublic> {
-    return this.ttsAdmin.enginePut(id, input)
+    return requireEnginesOf(this.tts).put(id, input)
   }
 
-  ttsEngineRemove(id: string): Promise<RemoveReceipt> {
-    return this.ttsAdmin.engineRemove(id)
+  async ttsEngineRemove(id: string): Promise<RemoveReceipt> {
+    return { removed: await requireEnginesOf(this.tts).remove(id) }
   }
 
   /** 一次性收齐全部命中：编排（参与集 / 空 sourceIds 约定 / 批循环）归 `SearchRunner`。 */
@@ -607,37 +590,37 @@ export class ReadingService {
     return this.searchJobs.signal.subscribe(listener)
   }
 
-  // ── 分类浏览（书城）：实现在 explore-face.ts ──────────────────────────────
+  // ── 分类浏览（书城）：实现在 explore.ts ──────────────────────────────────
 
   /** 发现面的按源分类清单（本地派生，零网络请求） */
   exploreSources(): ExploreSources {
-    return this.exploreFace.sources()
+    return this.explore.sources()
   }
 
   startExploreJob(sourceId: string, kind: string): JobStarted {
     this.assertCanStart()
-    return this.exploreFace.start(sourceId, kind)
+    return this.explore.start(sourceId, kind)
   }
 
   /** 续同一轮的下一页；带 `jobId` 时只续读面点名的那一轮（换轮后迟到的续页不推进新轮） */
   loadMoreExploreJob(jobId?: string): JobStarted | null {
     this.assertCanStart()
-    return this.exploreFace.loadMore(jobId)
+    return this.explore.loadMore(jobId)
   }
 
   /** 分类轮次读面：**全量**快照（跨页累积住服务端持有者）；null = 从未提交过或已过保留期。 */
   exploreJobSnapshot(): ExploreSnapshot | null {
-    return this.exploreFace.snapshot()
+    return this.explore.snapshot()
   }
 
   /** 只停读面点名的那一批（`jobId + batch`）：立即落终态，已抓到的书单保留 */
   cancelExploreJob(jobId: string, batch: number): CancelReceipt {
-    return this.exploreFace.cancel(jobId, batch)
+    return this.explore.cancel(jobId, batch)
   }
 
   /** 分类轮次的「变了」信号口（SSE 路由用它拉全量帧；信号不带数据）。返回退订口。 */
   subscribeExploreJob(listener: () => void): () => void {
-    return this.exploreFace.subscribe(listener)
+    return this.explore.subscribe(listener)
   }
 
   private searchOne(s: NovelSource, keyword: string, signal?: AbortSignal): Promise<SearchGroup> {
@@ -777,13 +760,10 @@ export class ReadingService {
   /** 收尾落盘：书架（防抖进度）+ 注册表（合并写）+ 听书引擎注册表 + 书图写链/社团划分等一并等齐。 */
   async flush(): Promise<void> {
     this.fetcher.sourceSession?.flush?.()
-    await Promise.all([...this.pendingIdentityMigrations])
+    await this.derived.flush()
     await Promise.all([
       this.shelf.flush(),
       this.registry.flush(),
-      this.planStore.flush(),
-      this.graphStore.flushChains(),
-      this.graphStore.flushCommunityJobs(),
       this.dramaExporter.flush(),
       ...(this.tts === null ? [] : [this.tts.engines.flush()]),
     ])

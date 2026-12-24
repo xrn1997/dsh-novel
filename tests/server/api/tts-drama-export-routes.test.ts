@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
-import type { NormalizedSpeechSynthesis } from '@dsh-novel/server/services/tts/cordis-engine.js'
+import type { LegacySpeech } from '../../support/fake-speech-service.js'
+import { legacyReadService } from '../../support/fake-speech-service.js'
 import { NARRATOR_ENTITY_ID } from '@dsh-novel/server/services/tts/planner/types.js'
 import { bodies, CORDIS_TTS_ENGINE_ID, NOVEL_API_PREFIX, queries, ROUTES } from '@dsh-novel/shared/wire.js'
 import type { JobEnvelope, TtsChapterPlan, TtsDramaExportView, TtsSourceProfile } from '@dsh-novel/shared/wire.js'
@@ -79,7 +80,7 @@ let bookKey: string
 const requests: Array<{ text: string; voice?: string; voiceDesignPrompt?: string; format?: string }> = []
 
 beforeAll(async () => {
-  const speech: NormalizedSpeechSynthesis = {
+  const speech: LegacySpeech = {
     profile: voiceDesignProfile,
     ready: true,
     synthesize: async (request) => {
@@ -97,7 +98,7 @@ beforeAll(async () => {
     await ReadingService.create({
       dir,
       fetchImpl,
-      tts: { speechSynthesis: () => speech },
+      tts: { readService: legacyReadService(() => speech) },
     }),
   )
   const imported = await svc.importOne(rawSource)

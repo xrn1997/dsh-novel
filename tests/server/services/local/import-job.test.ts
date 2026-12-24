@@ -219,8 +219,8 @@ describe('批量验证任务', () => {
     expect(registry.list().every((s) => s.status !== 'probing')).toBe(true) // 抛错路径 abort 已退回，不留瞬态
   })
   it('状态落盘失败不折进站点判据：counts 全由探针答复决定，磁盘侧另记一条 warning', async () => {
-    // 探针先被 gate 挂起：等 beginProbe 全部落定后，按**实测**消费掉的 edit 数补 prime，把第 PERSIST_EVERY 次
-    // 变更对齐到某家 applyProbeResult 那次写——不写死源数/begin 数（探针路径每源一枚 beginProbe edit 是实测出来的）。
+    // 探针先被 gate 挂起：等 SourceProber.begin 全部落定后，按**实测**消费掉的 edit 数补 prime，把第 PERSIST_EVERY 次
+    // 变更对齐到某家 SourceProber.probe 那次写——不写死源数/begin 数（探针路径每源一枚 begin edit 是实测出来的）。
     const gates: Array<() => void> = []
     const { jobs, registry } = await mkJobs(async () => {
       await new Promise<void>((r) => gates.push(r))
@@ -235,7 +235,7 @@ describe('批量验证任务', () => {
     const imported = await waitDone(jobs)
     await registry.flush() // 排到静默：挂起写归零；阈值计数按 ADR-0011 跨写累计
     jobs.startBatchProbe(registry.list().map((s) => s.id))
-    // 探针被调用 = 该源的 beginProbe 已落定；等 3 路到齐，实际 begin edit 数 = gates.length。
+    // 探针被调用 = 该源的 SourceProber.begin 已落定；等 3 路到齐，实际 begin edit 数 = gates.length。
     for (let i = 0; i < 200 && gates.length < 3; i++) await new Promise((r) => setTimeout(r, 5))
     expect(gates).toHaveLength(3)
     const firstId = pick(registry.list(), 0).id
@@ -367,7 +367,7 @@ describe('批量验证任务', () => {
     })
     const ids = registry.list().map((s) => ({ id: s.id, name: s.name }))
     jobs.startBatchProbe(ids.map((s) => s.id))
-    // 先等 5 路探针都发出（beginProbe 是 async，探测到 held 满再反序释放）
+    // 先等 5 路探针都发出（SourceProber.begin 是 async，探测到 held 满再反序释放）
     for (let i = 0; i < 200 && held.length < ids.length; i++) await new Promise((r) => setTimeout(r, 5))
     expect(held).toHaveLength(ids.length)
     // 反序释放：最后被释放的先结束
@@ -405,7 +405,7 @@ describe('批量验证任务', () => {
     await waitDone(jobs)
     const oldId = pick(registry.list(), 0).id
     jobs.startBatchProbe([oldId])
-    // 探针被调用 = beginProbe 已把旧源写成 probing；此刻同步导入同址新条（`ReadingService.importSource`
+    // 探针被调用 = SourceProber.begin 已把旧源写成 probing；此刻同步导入同址新条（`ReadingService.importSource`
     // 与任务导入共用 `SourceIntake`）→ 复用旧 id 替换，刷新一代 `importedAt`
     for (let i = 0; i < 200 && gates.length < 1; i++) await new Promise((r) => setTimeout(r, 5))
     expect(gates).toHaveLength(1)
@@ -444,7 +444,7 @@ describe('批量验证任务', () => {
     expect(peak).toBeLessThanOrEqual(5)
   })
   it('运行中删源：worker 重查不到 → 记「运行中被删除」跳过，不计失败', async () => {
-    // 6 源 > PROBE_CONCURRENCY(5)：探针前还有一次 beginProbe 的 await（写 probing），首发的删除落地时
+    // 6 源 > PROBE_CONCURRENCY(5)：探针前还有一次 SourceProber.begin 的 await（写 probing），首发的删除落地时
     // 第 6 源还没被任何 worker 重查过——这才构造得出「重查不到」那一格；<=5 源时全员已过重查。
     let n = 0
     let victimId = ''

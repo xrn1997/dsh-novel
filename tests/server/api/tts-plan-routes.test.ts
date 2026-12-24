@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { NARRATOR_ENTITY_ID } from '@dsh-novel/server/services/tts/planner/types.js'
-import type { NormalizedSpeechSynthesis } from '@dsh-novel/server/services/tts/cordis-engine.js'
+import type { LegacySpeech } from '../../support/fake-speech-service.js'
+import { legacyReadService } from '../../support/fake-speech-service.js'
 import { bodies, CORDIS_TTS_ENGINE_ID, NOVEL_API_PREFIX, queries, ROUTES } from '@dsh-novel/shared/wire.js'
 import type { TtsChapterPlan, TtsMode, TtsSourceProfile } from '@dsh-novel/shared/wire.js'
 import { makeTempDir, trackService } from '../../temp-dir.js'
@@ -417,7 +418,7 @@ describe('T2 引擎 + 本书模式：计划按收窄后的有效档案出片', (
 
   beforeAll(async () => {
     const dir = await makeTempDir('novel-tts-plan-t2-')
-    const speech: NormalizedSpeechSynthesis = {
+    const speech: LegacySpeech = {
       voices,
       profile: t2Profile,
       ready: true,
@@ -427,7 +428,7 @@ describe('T2 引擎 + 本书模式：计划按收窄后的有效档案出片', (
       await ReadingService.create({
         dir,
         fetchImpl,
-        tts: { speechSynthesis: () => speech },
+        tts: { readService: legacyReadService(() => speech) },
       }),
     )
     const imported = await t2svc.importOne(rawSource)

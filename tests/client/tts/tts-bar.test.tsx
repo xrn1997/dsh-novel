@@ -992,11 +992,14 @@ describe('设置面板', () => {
     await waitFor(() => expect(castPuts).toContainEqual({ bookKey: 'k1', engine: 'http:a', narratorVoiceId: 'va2' }))
     expect(voiceSelect.value).toBe('va2')
 
-    // 2. PUT /tts/cast 失败 → 回滚显示到 va2
+    // 2. PUT /tts/cast 失败 → 回滚显示与待机草稿到 va2（起播不再发出失败的 va1）
     failNextPut = true
     fireEvent.change(voiceSelect, { target: { value: 'va1' } })
     expect(voiceSelect.value).toBe('va1')
     await waitFor(() => expect(voiceSelect.value).toBe('va2'))
+    fireEvent.click(screen.getByRole('button', { name: 'idle-start' }))
+    expect(onListen).toHaveBeenLastCalledWith({ voice: 'va2' })
+    onListen.mockClear()
 
     // 3. 切换引擎到 http:b → 读取服务端保存的 vb1，且起播不传 voice: null（让 startSession 查 narratorOf）
     fireEvent.change(screen.getByLabelText('引擎'), { target: { value: 'http:b' } })
@@ -1530,6 +1533,37 @@ describe('阅读探针', () => {
       fireEvent.click(button)
       await waitFor(() => expect(ttsPlayer.get().active).toBe(true))
       expect(ttsPlayer.get()).toMatchObject({ bookKey: 'k1', chapterIndex: 0, paragraphIndex: 1 })
+    } finally {
+      unmount()
+      setPref({ readingMode: 'scroll', moyuReveal: 'stream' })
+    }
+  })
+
+  it('摸鱼模式挂在 ReaderView 下：用户让位后听书显式跳章仍能接回跟随并切章（父级不清空共享基线）', async () => {
+    const { setPref } = await import('../../../packages/client/src/app/store.js')
+    const { jumpToChapter } = await import('../../../packages/client/src/tts/player.js')
+    chapterNames = ['第一章', '第二章', '第三章']
+    chapterTexts = [['第一章正文。'], ['第二章正文。'], ['第三章正文。']]
+    await startListening({
+      sourceId: 's1',
+      bookKey: 'k1',
+      title: '书一',
+      chapterIndex: 0,
+      paragraphIndex: 0,
+    })
+    setPref({ readingMode: 'moyu', moyuReveal: 'instant' })
+    const deps = readerDeps()
+    const { container, unmount } = renderReader(deps)
+    try {
+      await waitFor(() => expect(container.querySelector('[data-turn-index="0"]')).not.toBeNull())
+      // 用户主动方向键跳章 → 摸鱼进入让位态（chapter 0 -> 1）
+      fireEvent.keyDown(document, { key: 'ArrowRight' })
+      await waitFor(() => expect(container.querySelector('[data-turn-index="1"]')).not.toBeNull())
+      // 听书显式跳章到第 3 章（0 -> 2）：父级 useReaderLifecycle 不得清空共享 chapterBaseline，摸鱼应接回跟随并切到第 3 章
+      await act(async () => {
+        await jumpToChapter(2)
+      })
+      await waitFor(() => expect(container.querySelector('[data-turn-index="2"]')).not.toBeNull())
     } finally {
       unmount()
       setPref({ readingMode: 'scroll', moyuReveal: 'stream' })

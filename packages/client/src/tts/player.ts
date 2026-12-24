@@ -7,6 +7,7 @@ import type {
   SynthesisReceipt,
   TtsChapterPlan,
   TtsBookCastView,
+  TtsMode,
 } from '@dsh-novel/shared/wire.js'
 import { apiGet, apiSend } from '../app/api.js'
 import { patchPanelShelfListen, patchPanelShelfProgress } from '../shelf/panel-shelf.js'
@@ -23,11 +24,11 @@ import { createListenBranches } from './playback-branches.js'
 import { knownTierOf } from './cast-tier.js'
 import { readerPresence } from './reader-presence.js'
 import type {
+  CastSaveOutcome,
   ListenPlatform,
   StartFromReadingPositionInput,
   StartListeningInput,
   TtsDefaults,
-  VoiceSaveTicket,
 } from './listen-session.js'
 import { createTtsDefaults } from './tts-defaults.js'
 import type { TtsDefaultsFace, TtsDefaultsSource } from './tts-defaults.js'
@@ -51,7 +52,10 @@ export type {
   StartFromReadingPositionInput,
   ListenStartOptions,
   TtsDefaults,
-  VoiceSaveTicket,
+  CastSaveOutcome,
+  CastSaveState,
+  CastSaveSummary,
+  CastSaveInput,
 } from './listen-session.js'
 
 // ── 平台音色表（直出型的展示面）──────────────────────────────────────────────
@@ -253,6 +257,16 @@ const prodListenPlatform: ListenPlatform = {
     const view = await apiGet<TtsBookCastView>(queries.ttsCast({ bookKey, engineId, lite: true }))
     return view.narratorScoped ? view.narratorVoiceId : undefined
   },
+  /** 选角写口：会话不拼 body，传输与错误透传都住这层。 */
+  saveCast: async (input) => {
+    const patch: { mode?: TtsMode; narratorVoiceId?: string } = {}
+    if (input.mode !== undefined) patch.mode = input.mode
+    if (input.narratorVoiceId !== undefined) patch.narratorVoiceId = input.narratorVoiceId ?? ''
+    return apiSend<TtsBookCastView>(
+      ROUTES.ttsCastPut,
+      bodies.ttsCastPut({ bookKey: input.bookKey, engine: input.engineId, ...patch }),
+    )
+  },
   /** 听书细节的写口：落盘成功后把面板投影同步到这一份（与 `saveProgress` 同一条理由）。 */
   saveListen: async (bookKey, listen) => {
     await apiSend(paramOps.shelfPut.at(bookKey), bodies.shelfListen(listen))
@@ -287,8 +301,9 @@ const prodListenPlatform: ListenPlatform = {
   get branches(): ListenPlatform['branches'] {
     // 会话构造时要读当前分支的能力初值，故首次访问时组装一次并复用（适配器构造不碰全局）。
     branches ??= createListenBranches(
-      { bytes: new BytesOutput(audioFace, audioGraph), direct: new DirectOutput(directFace, after) },
+      { bytes: new BytesOutput(audioFace), direct: new DirectOutput(directFace, after) },
       () => awaitDirectVoices(),
+      audioGraph,
     )
     return branches
   },
@@ -356,17 +371,26 @@ export function setListenVoice(voice: string | null, opts?: { deferPlanRefresh?:
   return session.setListenVoice(voice, opts)
 }
 
-/** 旁白保存跨设置面的票据与结算（设置卡卸载后旧回包仍按票据收编，不推翻更新已确认值）。 */
-export function beginListenVoiceSave(bookKey: string, engineId: string): VoiceSaveTicket {
-  return session.beginVoiceSave(bookKey, engineId)
+/** 选角保存读面（按架位 + 朗读源）：乐观值、最近确认回执与模式忙碌位。 */
+export const ttsCastSaves = session.cast
+
+/** 采纳一次服务端选角读数（设置面 GET /tts/cast 的回包）。 */
+export function adoptCastView(
+  bookKey: string,
+  engineId: string,
+  view: Pick<TtsBookCastView, 'mode' | 'narratorVoiceId' | 'narratorScoped'>,
+): void {
+  session.adoptCastView(bookKey, engineId, view)
 }
 
-export function confirmListenVoiceSave(ticket: VoiceSaveTicket, voice: string | null): boolean {
-  return session.confirmVoiceSave(ticket, voice)
+/** 保存旁白音色：乐观态 · 串行化 · 回滚 · 章计划刷新全归常驻会话。 */
+export function saveNarratorVoice(bookKey: string, engineId: string, voice: string | null): Promise<CastSaveOutcome> {
+  return session.saveNarratorVoice(bookKey, engineId, voice)
 }
 
-export function rollbackListenVoiceSave(ticket: VoiceSaveTicket): string | null | undefined {
-  return session.rollbackVoiceSave(ticket)
+/** 保存选角模式（实时 / 待机同一条路）。 */
+export function saveCastMode(bookKey: string, engineId: string, mode: TtsMode): Promise<CastSaveOutcome> {
+  return session.saveCastMode(bookKey, engineId, mode)
 }
 
 export function setListenEngine(engineId: string): Promise<void> {

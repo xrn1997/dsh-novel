@@ -128,3 +128,33 @@ describe('BytesBranch：degraded 回执正常出声 + 黄标，不是失败', ()
     expect(bytes.starts).toHaveLength(1)
   })
 })
+
+describe('BytesBranch × 分片图：音量与释放归分支统一收口', () => {
+  it('setVolume 同时落到逐段介质与分片图；release 只 dispose 一次', () => {
+    const bytes = output()
+    let bytesVolume = -1
+    bytes.setVolume = (volume) => {
+      bytesVolume = volume
+    }
+    const fragmentVolumes: number[] = []
+    let disposes = 0
+    const branch = new BytesBranch(bytes, () => peer(), {
+      play: () => undefined,
+      pause: () => false,
+      resume: () => undefined,
+      stop: () => undefined,
+      dispose: () => {
+        disposes += 1
+      },
+      setVolume: (volume) => {
+        fragmentVolumes.push(volume)
+      },
+      setPlaybackRate: () => undefined,
+    })
+    branch.setVolume(0.7)
+    expect(bytesVolume).toBe(0.7)
+    expect(fragmentVolumes).toEqual([0.7])
+    branch.release()
+    expect(disposes).toBe(1)
+  })
+})

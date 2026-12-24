@@ -15,18 +15,14 @@ import {
   type DirectorLlmClient,
   type DirectorLlmRoute,
 } from '@dsh-novel/server/services/tts/director/llm-bridge.js'
-import { normalizeSpeechSynthesis } from '@dsh-novel/server/services/tts/tts-cordis.js'
 import { NOVEL_API_PREFIX, type DirectorModelCatalog } from '@dsh-novel/shared/wire.js'
-import { installExposure } from '@dsh-novel/server/tools/exposure.js'
-import { createAgentGate } from '@dsh-novel/server/tools/write-gate.js'
-import type { InstalledExposure } from '@dsh-novel/server/tools/exposure.js'
-import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import {
-  installAgentToolSurface,
-  type AgentSurfaceHost,
-  type AgentToolSurface,
-} from '@dsh-novel/server/tools/agent-surface.js'
-import { buildTools, type ToolWhen } from '@dsh-novel/server/tools/tools.js'
+  mountAgentTools,
+  type MountAgentToolsHost,
+  type MountedAgentTools,
+} from '@dsh-novel/server/tools/mount-agent-tools.js'
+import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { ToolWhen } from '@dsh-novel/server/tools/tools.js'
 
 // 配置口径全住 config.js；入口只 re-export 门面符号，cordis 装载期仍从这里取 `Config`（tests/packaging-build.test.ts 钉 dts）。
 export { Config, type NovelConfig, type ResolvedConfig } from '@dsh-novel/server/config.js'
@@ -210,7 +206,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
   }
   const c = ctx as unknown as NovelContext
   /** 暴露面句柄：档位热更要重挂 / 摘掉内嵌 skill（工具判据本就读活值，不用重挂）。 */
-  let exposureRef: InstalledExposure | null = null
+  let mountedTools: MountedAgentTools | null = null
 
   // 日志 = console + ctx.logger 双腿：ctx.logger 只进 ring buffer 且缺省闸吞 warn/debug，只走它会让 warn 进不了
   // 宿主面、本机 stdout 也暗。console 腿保本机可见性；Error 原样进 stderr 才保住栈形，logger 腿才成形。
@@ -263,7 +259,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
       const changed = readVolatilePaths(payload)
       log.info(`配置热更: ${changed.text}`)
       if (changed.agentTools) {
-        exposureRef?.sync()
+        mountedTools?.onConfigChange()
       }
       if (proxyFor !== null && changed.proxyUrl) {
         const next = proxyFor()
@@ -372,16 +368,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
       signal: lifecycle.signal,
       // 听书面：`ctx.get` 每次用时重查（社区服务可选、可能中途卸装——缺席即除名 / TTS_ENGINE_MISSING）。
       // 适配器类型只 type-only import（运行时零依赖）；合成服务与注册表由 create 用同一个 fetcher 装配。
-      tts: {
-        readService: ctx.get.bind(ctx),
-        speechSynthesis: () => {
-          const read = ctx.get.bind(ctx) as unknown as (name: string) => unknown
-          const service = read('speechSynthesis')
-          return service === undefined || service === null
-            ? undefined
-            : normalizeSpeechSynthesis(service as Parameters<typeof normalizeSpeechSynthesis>[0])
-        },
-      },
+      tts: { readService: ctx.get.bind(ctx) },
       // 章节导演：可选宿主 LLM 面每次排任务时现查；缺席 = 导演不可用，起播路径完全不碰它。
       // 模型目录只服务设置页下拉，与调度路径分开接线。
       directorLlm: (route) => directorLlmOf(ctx, route),
@@ -468,59 +455,37 @@ export function apply(ctx: Context, config?: NovelConfig): void {
   afterReady(
     ready,
     (r) => {
-      let surface: AgentToolSurface | null = null
-      let exposure: InstalledExposure | null = null
-      const gate = createAgentGate(resolved, (agent) => exposure?.visible(agent) ?? false)
-      exposure = installExposure(
-        ctx,
-        gate.mode,
-        (...a) => log.warn(...a),
-        (change) => surface?.reapply(change),
-      )
-      exposureRef = exposure
-      let cancelled = false
-      const host: AgentSurfaceHost = {
+      const host: MountAgentToolsHost = {
         tools: c.tools,
         // `ctx.get` 的返回面由宿主按名决定（cordis 标成 any）：窄口按 unknown 收，不把 any 带出这一格。
         get: (name) => ctx.get(name) as unknown,
+        inject: (deps, callback) =>
+          (
+            ctx as unknown as {
+              inject(deps: readonly string[], cb: (scope: unknown) => void): unknown
+            }
+          ).inject(deps, (scope) => callback(scope as MountAgentToolsHost)),
         on: (event, listener) =>
           (
             ctx as unknown as {
-              on(event: 'agent/created', listener: (payload: unknown) => void): () => unknown
+              on(event: string, listener: (...args: unknown[]) => unknown): () => unknown
             }
           ).on(event, listener),
+        effect: (run, label) => {
+          ;(ctx as unknown as { effect(fn: () => () => void, label?: string): void }).effect(run, label)
+        },
       }
-      const definitions = buildTools(r.service, (target) => gate.bind(target))
-      // 授权归宿主策略管线：pre-execute 负责校验 / 拒绝 / 询问，guard 在审批后做单调复核。
-      const policyEvents = ctx as unknown as {
-        on(
-          event: 'tools/pre-execute',
-          listener: (exec: ToolExecution, next: () => Promise<PreToolDecision>) => Promise<PreToolDecision>,
-        ): () => boolean
-      }
-      const offPreExecute = policyEvents.on('tools/pre-execute', gate.preExecute)
-      const offGuard = c.tools.guard((exec) => gate.guard(exec))
-      void installAgentToolSurface(host, definitions, { ...exposure, permitted: gate.permitted }, undefined, (...a) =>
-        log.warn(...a),
-      )
-        .then((installed) => {
-          // 卸载与安装赛跑：先卸载就把刚装好的当场收掉，不留幽灵注册。
-          if (cancelled) {
-            installed.dispose()
-            return
-          }
-          surface = installed
-        })
-        .catch((e: unknown) => {
-          log.error('agent tool surface registration failed:', e)
-        })
+      const mounted = mountAgentTools({
+        host,
+        service: r.service,
+        config: resolved,
+        warn: (...a) => log.warn(...a),
+        reportError: (...a) => log.error(...a),
+      })
+      mountedTools = mounted
       return () => {
-        cancelled = true
-        offPreExecute()
-        offGuard()
-        surface?.dispose()
-        surface = null
-        exposureRef = null
+        mounted.dispose()
+        mountedTools = null
       }
     },
     'dsh-novel: agent tools',

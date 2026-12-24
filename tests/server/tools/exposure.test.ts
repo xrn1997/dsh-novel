@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentToolsMode } from '@dsh-novel/server/config.js'
-import type { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import {
   installExposure,
   NOVEL_TOOL_SKILL,
@@ -9,22 +8,12 @@ import {
   type ExposureChange,
   type ExposureHost,
 } from '@dsh-novel/server/tools/exposure.js'
-import { registerTools, type ToolWhen, type ToolsCtxLike } from '@dsh-novel/server/tools/tools.js'
 import { must } from '../../support/fixture.js'
 
 /**
  * 工具暴露档（`ADR-0144`）的机器面：判据按活值档位回答、按需档从会话日志恢复 / 观察 skill
  * 加载状态、退化与热切时的 skill 在场同步。本文件不碰 service：`buildTools` 只在注册期拿 service 的闭包。
  */
-
-const TOOL_NAMES = [
-  'dshnovel_import_source',
-  'dshnovel_read',
-  'dshnovel_search',
-  'dshnovel_shelf',
-  'dshnovel_source',
-  'dshnovel_toc',
-]
 
 interface SkillReg {
   name: string
@@ -245,25 +234,6 @@ function fakeHost(options: { skills?: boolean; throwOnRegister?: boolean; agents
   }
 }
 
-function fakeTools() {
-  const regs: Array<{ name: string; when?: ToolWhen }> = []
-  const disposed: string[] = []
-  const ctxLike: ToolsCtxLike = {
-    tools: {
-      register: (tool, options) => {
-        const name = (tool as unknown as { name: string }).name
-        regs.push(options?.when === undefined ? { name } : { name, when: options.when })
-        return () => {
-          disposed.push(name)
-        }
-      },
-    },
-  }
-  return { ctxLike, regs, disposed }
-}
-
-const service = {} as unknown as ReadingService
-
 function install(
   options: {
     mode?: AgentToolsMode
@@ -300,27 +270,6 @@ function install(
     },
   }
 }
-
-describe('registerTools：注册形状', () => {
-  it('不交判据 = 常驻：六个工具全注册、不带 when', () => {
-    const { ctxLike, regs, disposed } = fakeTools()
-    const dispose = registerTools(ctxLike, service)
-    expect(regs.map((r) => r.name).sort()).toEqual(TOOL_NAMES)
-    expect(regs.every((r) => r.when === undefined)).toBe(true)
-    dispose()
-    expect(disposed).toHaveLength(6)
-  })
-
-  it('交判据：六个都挂同一份 when，disposer 聚合摘干净', () => {
-    const { ctxLike, regs, disposed } = fakeTools()
-    const when: ToolWhen = () => true
-    const dispose = registerTools(ctxLike, service, when)
-    expect(regs.map((r) => r.name).sort()).toEqual(TOOL_NAMES)
-    for (const r of regs) expect(r.when).toBe(when)
-    dispose()
-    expect(disposed).toHaveLength(6)
-  })
-})
 
 describe('installExposure：三档判据', () => {
   it('always：判据恒 true，不挂 skill', () => {

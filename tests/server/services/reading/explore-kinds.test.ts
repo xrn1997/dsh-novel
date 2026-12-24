@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deriveExploreSources } from '@dsh-novel/server/services/sources/explore.js'
+import { deriveExploreSources } from '@dsh-novel/server/services/reading/explore.js'
 import type { NovelSource } from '@dsh-novel/server/services/types.js'
 import { pick } from '../../../support/fixture.js'
 

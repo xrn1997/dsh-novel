@@ -241,6 +241,44 @@ describe('朗读引擎凭据拆层（secrets.json）', () => {
     expect(reg.get(id)?.name).toBe('甲2')
   })
 
+  it('防抖窗内发起凭据写且 sync 失败：前一次惰性防抖不得把未提交明文 auth 落盘', async () => {
+    const dir = await tmp()
+    let releaseSync: (() => void) | undefined
+    const syncStarted = new Promise<void>((resolve) => {
+      releaseSync = resolve
+    })
+    let failSync!: () => void
+    const vault = await SecretVault.load(dir, {
+      writer: async () => {
+        releaseSync?.()
+        await new Promise<void>((_res, rej) => {
+          failSync = () => rej(new Error('vault EACCES'))
+        })
+      },
+    })
+    const reg = await TtsEngineRegistry.load(dir, vault)
+    await reg.put('e1', { name: '甲', url: 'http://a.example' })
+    await reg.flush()
+
+    // 1) 普通元数据 put 挂起防抖写（100ms 窗口内不立刻写盘）
+    await reg.put('e1', { name: '甲2', url: 'http://a.example' })
+    // 2) 紧接着写凭据：vault.sync 挂起超过防抖窗，期间定时器必须被暂停
+    const authPut = reg.put('e1', { name: '甲2', url: 'http://a.example', auth: S1 })
+    await syncStarted
+    await new Promise((r) => setTimeout(r, 150))
+    const during = await rowsOf(dir)
+    expect(during[0]?.auth).toBeUndefined()
+    // 3) sync 失败回滚内存，先前已提交的改名仍须正常落盘且不含 auth
+    failSync()
+    await expect(authPut).rejects.toThrow('vault EACCES')
+    await reg.flush()
+    expect(reg.get('e1')?.auth).toBeUndefined()
+    expect(reg.get('e1')?.name).toBe('甲2')
+    const after = await rowsOf(dir)
+    expect(after[0]?.name).toBe('甲2')
+    expect(after[0]?.auth).toBeUndefined()
+  })
+
   it('importJson 批量：回执计数与逐条失败不变，不碰凭据文件', async () => {
     const dir = await tmp()
     let writes = 0

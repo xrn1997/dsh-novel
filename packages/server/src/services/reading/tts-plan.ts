@@ -28,13 +28,14 @@ import type {
 import { detectBookNarrationTone } from '../tts/planner/emotion.js'
 import { planChapter } from '../tts/planner/chapter-planner.js'
 import { planFragmentOf } from '../tts/planner/types.js'
-import type { ChapterCarryState, EntityConstraint, EntityGender, ResolvedEntity } from '../tts/planner/types.js'
+import type { EntityConstraint, EntityGender, ResolvedEntity } from '../tts/planner/types.js'
 import { SlotCaster } from '../tts/casting/slot-caster.js'
 import { DramaExportBusyError, planDramaSegments } from '../tts/drama-export.js'
 import type { DramaAudioResource, DramaExportStart, DramaVoiceEntity } from '../tts/drama-export.js'
 import { buildPlanKey } from '../tts/plan-store.js'
 import type { PlanStore } from '../tts/plan-store.js'
 import { BookGraphStore, storageKeyOf } from '../tts/graph/book-graph-store.js'
+import type { BookDerivedStateCoordinator } from './book-derived-state.js'
 import type { BookGraphRecord } from '../tts/graph/book-graph-store.js'
 import { identityOf } from '../tts/book-identity.js'
 import { isAdmittedEntity } from '../tts/graph/entity-admission.js'
@@ -42,8 +43,7 @@ import { canonicalKey, effectiveEntityOverrideLookup, excludedEntityIds } from '
 import type { ChapterDirectorPlugin, DirectorCatalog } from '../tts/director/director-plugin.js'
 import type { DirectorPromptEntity } from '../tts/director/prompt.js'
 import type { DirectorLlmRoute } from '../tts/director/llm-bridge.js'
-import { requireTtsParts } from './tts-admin.js'
-import type { TtsParts } from './tts-admin.js'
+import { requireTtsParts, type TtsParts } from '../tts/tts.js'
 import type { DramaExporter } from '../tts/drama-export.js'
 function directorRouteOf(live: ResolvedConfig): DirectorLlmRoute | null {
   const provider = live.ttsDirectorProvider?.trim() ?? ''
@@ -154,7 +154,7 @@ export interface TtsPlanDeps {
   director: ChapterDirectorPlugin
   dramaExporter: DramaExporter
   assertCanStart(): void
-  chapterCarry: Map<string, ChapterCarryState>
+  derived: BookDerivedStateCoordinator
   getChapterContent: (
     sourceId: string,
     bookKey: string,
@@ -300,7 +300,7 @@ export class TtsPlan {
     }
 
     // 跨章 carry：只接相邻章（上一章就是 chapterIndex - 1）；跳章 / 导出隔离一律冷启动
-    const previousCarry = params.isolated === true ? undefined : this.deps.chapterCarry.get(storageKey)
+    const previousCarry = params.isolated === true ? undefined : this.deps.derived.carryOf(storageKey)
     const carry =
       previousCarry !== undefined && previousCarry.activeChapterIndex === params.chapterIndex - 1
         ? previousCarry
@@ -314,7 +314,7 @@ export class TtsPlan {
       protectedEntityIds: lockedEntityIdsOf(graph),
       ...(carry === undefined ? {} : { carry }),
     })
-    if (params.isolated !== true) this.deps.chapterCarry.set(storageKey, draft.nextCarry)
+    if (params.isolated !== true) this.deps.derived.setCarry(storageKey, draft.nextCarry)
     // 导出用一次性选角器：它不碰按书选角器的跨章滑窗（导一章不该重置在播的「近期别声」）。
     const cast = caster.cast({
       engineId: scope,

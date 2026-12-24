@@ -11,7 +11,7 @@ import { log } from '../http/log.js'
 import { abortReasonOf } from './tts-cancel.js'
 import { profileOf } from './profile.js'
 import { readSpeechEngine } from './speech-services.js'
-import { CordisEngine } from './cordis-engine.js'
+import { CordisSpeechEngine } from './tts-cordis.js'
 import type { CastingVoice } from './voice-presets.js'
 import type { TtsServiceDeps, TtsSynthesisPlan } from './tts.js'
 
@@ -36,7 +36,7 @@ export class SpeechRegistry {
   constructor(deps: TtsServiceDeps) {
     this.deps = deps
     this.http = new HttpSpeechEngine(deps)
-    const cordis = new CordisEngine(deps.speechSynthesis ?? (() => undefined))
+    const cordis = new CordisSpeechEngine(deps.readService)
     this.resolvers.set(CORDIS_TTS_ENGINE_ID, () => cordis.resolve())
     const read = deps.readService
     if (read) this.resolvers.set(HOST_TTS_SERVICE_ID, (signal) => readSpeechEngine(read, signal))

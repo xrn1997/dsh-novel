@@ -1,6 +1,7 @@
 import { PROBE_ERROR_KINDS } from '@dsh-novel/shared/wire.js'
 import type { ProbeErrorCode, ProbeResult, SourceStatus } from '@dsh-novel/shared/wire.js'
 export type { ProbeResult, ProbeErrorCode } from '@dsh-novel/shared/wire.js'
+import { withSourceRuntime } from '@dsh-novel/engine/source-runtime.js'
 import { detailFieldsOf, hitsOfContexts } from '../bridge.js'
 import { fetchSearchPage } from './search-face.js'
 import { failureReceiptOf } from './failure.js'
@@ -95,9 +96,9 @@ function fail(code: ProbeErrorCode, message: string, itemCount: number): ProbeRe
  * 并发口径：
  * - 单源探针内**串行**：关键词逐个重试（`PROBE_KEYS`），同一时刻只打一发站点请求。
  * - 批量验证 **5 路**（`import-job.ts` 的 `PROBE_CONCURRENCY`）；重探门 8 workers 用的是显式单源探针。
- * - 写回只在 `registry.edit` 的**同步 recipe** 里做读-判-写。**「上次状态」来自 `beginProbe` 的启动快照**
- *   （不是写回时的注册表值——那时它已是 `probing`），快照由调用方原样传回；同源并发写回按调用序末写胜、
- *   无字段混写（`probe-state.test.ts`）。`abortProbe` 只在源仍停在自己这代的 `probing` 时回退，不覆盖后来者
+ * - 写回只在 `registry.edit` 的**同步 recipe** 里做读-判-写。**「上次状态」来自 `SourceProber.begin` 的启动快照**
+ *   （不是写回时的注册表值——那时它已是 `probing`），快照由托管探针原样交回；同源并发写回按调用序末写胜、
+ *   无字段混写（`probe-state.test.ts`）。`SourceProber.abort` 只在源仍停在自己这代的 `probing` 时回退，不覆盖后来者
  *   已落定的结论；「代」由 `importedAt` 与 `status='probing'` 两个事实共同判定——源在在途被同址重导入替换
  *   （复用旧 id、`importedAt` 刷新）时，旧快照一律判不适用：既不写回也不回退新源的状态。
  */
@@ -120,15 +121,13 @@ export function reviewDueOf(s: Pick<NovelSource, 'status' | 'probeReview'>, now:
   return nextAt <= now
 }
 
-/** 一次探针启动前的结论快照。**必须原样交回 `applyProbeResult` / `abortProbe`**：`beginProbe` 已把源写成
- *  `probing`，此后从注册表读到的是瞬态而不是「上次结论」——丢了快照，已 `verified` 的保留分支就永远不可达。 */
-export interface ProbeSnapshot {
+/** 一次探针启动前的结论快照：**必须原样交回同一发探针的结算/回退**。 */
+interface ProbeSnapshot {
   status: SourceStatus
   statusDetail?: string
   /** 启动前已完成的复核轮数（这一发失败后据此决定是第几轮退避） */
   probeReview?: ProbeReview
-  /** 启动时的入库代次：`SourceRegistry.replace` 每次替换都刷新。写回/回退前先比它——
-   *  源在探针在途被同址新规则替换（复用旧 id）时，这一发快照属于上一代，不许拿它改写新源的状态。 */
+  /** 启动时的入库代次：`SourceRegistry.replace` 每次替换都刷新。写回/回退前先比它。 */
   importedAt: number
 }
 
@@ -137,113 +136,10 @@ interface InflightProbeEntry {
   readonly active: Set<ProbeSnapshot>
 }
 
-/** 按注册表实例跟踪在途探针，避免同源并发启动把瞬态 `probing` 当成「上次结论」。 */
-const inflightProbes = new WeakMap<SourceRegistry, Map<string, InflightProbeEntry>>()
-
-function inflightOf(registry: SourceRegistry): Map<string, InflightProbeEntry> {
-  let map = inflightProbes.get(registry)
-  if (map === undefined) {
-    map = new Map()
-    inflightProbes.set(registry, map)
-  }
-  return map
-}
-
-function snapshotOf(s: ProbeSnapshot): ProbeSnapshot {
-  return {
-    status: s.status,
-    ...(s.statusDetail === undefined ? {} : { statusDetail: s.statusDetail }),
-    ...(s.probeReview === undefined
-      ? {}
-      : { probeReview: { attempts: s.probeReview.attempts, nextAt: s.probeReview.nextAt } }),
-    importedAt: s.importedAt,
-  }
-}
-
-/** 探针启动：写 `probing`、保留旧 `statusDetail`、盖章 `lastProbedAt`，交回启动前的结论快照。
- *  同源并发启动时继承首个未结算探针的基准快照，不把瞬态 `probing` 当成上次结论。
- *  落盘失败只转 `retainWriteFailure`、不抛——`probing` 只是瞬态提示，收尾 flush 会如实抛。
- *  源不存在返回 `null`（与 `setStatus` 的 no-op 同语义）。 */
-export async function beginProbe(registry: SourceRegistry, id: string, now?: number): Promise<ProbeSnapshot | null> {
-  let prev: ProbeSnapshot | null = null
-  const undo: { fn: (() => void) | null } = { fn: null }
-  try {
-    await registry.edit((tx) => {
-      const s = registry.get(id)
-      if (s === undefined) return
-      const map = inflightOf(registry)
-      const existing = map.get(id)
-      const before =
-        existing === undefined
-          ? undefined
-          : ({ baseline: existing.baseline, active: new Set(existing.active) } satisfies InflightProbeEntry)
-      if (existing !== undefined && s.status === 'probing' && existing.baseline.importedAt === s.importedAt) {
-        prev = snapshotOf(existing.baseline)
-        existing.active.add(prev)
-      } else {
-        // 复制的都是值：快照在探针在途期间不被后来的写回改掉（排期对象后续会被整只替换，这里留启动时的那一份）。
-        prev = snapshotOf(s)
-        map.set(id, { baseline: snapshotOf(prev), active: new Set([prev]) })
-      }
-      // 落盘失败（edit 会回滚内存）时撤回在途表写入：否则残留的幽灵条目会污染后续 beginProbe 的基准继承。
-      undo.fn = () => {
-        if (before === undefined) map.delete(id)
-        else map.set(id, before)
-      }
-      tx.setStatus(id, 'probing', prev.statusDetail, now ?? Date.now())
-    })
-  } catch (e) {
-    undo.fn?.()
-    registry.retainWriteFailure(e)
-  }
-  return prev
-}
-
-/** 取消/中断回退：把源退回启动前那次结论；`lastProbedAt` **不回退**——这次探针确实发起过。
- *  只在源**仍停在自己这代的 `probing`**、且同代没有其它在途探针时回退：同源另一路探针可能仍在运行
- *  或已落定结论，后者不该被旧快照覆盖——取消是例外路径，不是一次新的裁决。
- *  代次 = `importedAt` + 仍是 `probing`：源在在途期间被同 id 新规则替换时，旧快照属于上一代，不回退新一代的
- *  `probing`（否则会把新源刚写上的瞬态撤成旧源的结论）。
- *  落盘失败同样只转 `retainWriteFailure`、不抛（取消路径不能因回退写失败被改写成另一场事故）。 */
-export async function abortProbe(registry: SourceRegistry, id: string, prev: ProbeSnapshot | null): Promise<void> {
-  if (prev === null) return
-  try {
-    await registry.edit((tx) => {
-      const cur = registry.get(id)
-      const map = inflightOf(registry)
-      const entry = map.get(id)
-      if (cur === undefined || cur.status !== 'probing') {
-        if (entry !== undefined && (cur === undefined || entry.baseline.importedAt === prev.importedAt)) {
-          entry.active.delete(prev)
-          if (entry.active.size === 0) map.delete(id)
-        }
-        return
-      }
-      // 源在在途期间被同 id 新规则替换：旧快照属于上一代，不回退新一代的状态。
-      if (cur.importedAt !== prev.importedAt) return
-      if (entry !== undefined && entry.baseline.importedAt === prev.importedAt) {
-        if (!entry.active.has(prev)) return
-        entry.active.delete(prev)
-        if (entry.active.size > 0) return
-        map.delete(id)
-      }
-      // lastProbedAt 取内存现值：beginProbe 已盖过章，回退只退状态与原因，不退「探过」这件事。
-      tx.setStatus(id, prev.status, prev.statusDetail, cur.lastProbedAt)
-    })
-  } catch (e) {
-    registry.retainWriteFailure(e)
-  }
-}
-
-/** 探针结局：`result` 是 wire 面读数（HTTP 响应体原样），`status` 是这次 verdict 落定后的源状态；
- *  `status: null` = 这一发**不适用**（源在探针在途被同 id 新规则替换），没有写任何状态。
- *  verdict→status 的分档只在 `applyProbeResult` 里算一次；两个投影面只翻译/投影这个 outcome
- *  （HTTP 面写 `result`，工具面投影 `status`），谁也不再抄第二份算式。 */
+/** 探针结局：wire 面读数 + 落定后的源状态（`status: null` = 不适用，源在在途被同 id 新规则替换）。 */
 export interface ProbeOutcome {
   result: ProbeResult
-  /** 落定后的源状态；`null` 见 `skipped` */
   status: SourceStatus | null
-  /** 不适用原因（只在 `status === null` 时出现）：`source-replaced` = 源在探针在途被同址新规则替换了 id 代次 */
   skipped?: 'source-replaced'
 }
 
@@ -254,13 +150,7 @@ interface ProbeDecision {
   probeReview: ProbeReview | null | undefined
 }
 
-/** 状态迁移表的**唯一实现**（纯函数）：上次状态 × 本次 verdict → 落定状态。
- *  - `ok` → verified，清 detail 与排期；
- *  - 规则/站点类 → broken（新判据可覆盖可用结论），清排期、detail 写失败原因；
- *  - 网络类（含未知 `Error`）且上次已 `verified` → 保留结论只留痕；
- *  - 网络类其余：首次失败 → `review`（attempts=0，10 分钟后首轮复核）；已在复核 → attempts+1、
- *    60 分钟后下一轮；到 `REVIEW_MAX_ROUNDS` 后 `nextAt=null` 停排期。
- *  归因表只读 wire 的 `PROBE_ERROR_KINDS`（码 → rule/network），这里不另写码表。 */
+/** 状态迁移表的**唯一实现**（纯函数）：上次状态 × 本次 verdict → 落定状态。 */
 function decideProbe(prev: SourceStatus, prevReview: ProbeReview | undefined, r: ProbeResult): ProbeDecision {
   if (r.ok) return { status: 'verified', probeReview: null }
   const code = r.error?.code ?? 'Error'
@@ -291,50 +181,200 @@ function decideProbe(prev: SourceStatus, prevReview: ProbeReview | undefined, r:
   }
 }
 
-/** verdict → status 的唯一写口：单点探针与批量探针共用。
- *  「上次状态」必须来自调用方手里的 `beginProbe` 快照（`prev`）：`beginProbe` 之后注册表只剩 `probing`，
- *  读它会退化成「每次都当首次失败」。
- *  **代次守卫**：源在探针在途被同 id 新规则替换（`importedAt` 变了）时，旧快照的 verdict 属于上一代规则——
- *  不写状态，交回 `{ status: null, skipped: 'source-replaced' }`（调用方只留一条可观测读数，不计数）。
- *  读-判-写全在 `edit` 的同步 recipe 内完成（不经跨 await 的旧快照回写，同源并发末写胜）。
- *  交出 outcome（而不是 void）：verdict→status 的判定只在这里发生一次，调用方读 `status` 即可。 */
-export async function applyProbeResult(
-  registry: SourceRegistry,
-  id: string,
-  r: ProbeResult,
-  prev: ProbeSnapshot | null,
-): Promise<ProbeOutcome> {
-  const decision = await registry.edit((tx) => {
-    const cur = registry.get(id)
-    const map = inflightOf(registry)
-    const entry = map.get(id)
-    // 源在探针在途被同 id 新规则替换（同址重导入走 `tx.replace`、复用旧 id）：这一发快照属于上一代，
-    // 不写状态——否则旧快照的 verdict 会落到刚导入的新规则上。
-    if (prev !== null && cur !== undefined && cur.importedAt !== prev.importedAt) {
-      if (entry !== undefined && entry.baseline.importedAt === prev.importedAt) {
-        entry.active.delete(prev)
-        if (entry.active.size === 0) map.delete(id)
+/** 探针网络/规则适配器入参：只做一次搜索面探针（不碰注册表、不包运行时）。 */
+export interface SourceProberDeps {
+  registry: SourceRegistry
+  execute(source: NovelSource, opts: { signal?: AbortSignal }): Promise<ProbeResult>
+  now?: () => number
+  /** 落盘失败策略（缺省只 retainWriteFailure 并把 writeError 交回调用方）。 */
+  onWriteError?: (error: unknown) => void
+}
+
+export interface SourceProbeRun {
+  outcome: ProbeOutcome
+  /** 落定后的状态（写盘失败时取内存现值）。 */
+  finalStatus: SourceStatus
+  /** 落盘失败原因（状态已在内存落定，磁盘侧由注册表 writer 记账）。 */
+  writeError?: unknown
+}
+
+/**
+ * 托管探针（唯一入口）：开始写 `probing` · 源操作帧（同源多次求值复用一枚 worker）· 网络探针 ·
+ * 取消/异常回退 · verdict 写回与落盘失败策略。调用方不再手搓 begin/abort/apply，也不再共改一张全局在途表。
+ */
+export class SourceProber {
+  private readonly deps: SourceProberDeps
+  /** 按源 id 的在途探针账：同源并发启动继承首个未结算探针的基准快照。 */
+  private readonly inflight = new Map<string, InflightProbeEntry>()
+
+  constructor(deps: SourceProberDeps) {
+    this.deps = deps
+  }
+
+  /**
+   * 托管一次探针：源不存在返回 `null`（与 setStatus 的 no-op 同语义）；
+   * 探针异常 / 取消时先回退本次 `probing` 再原样抛出；写盘失败不抛，交回 `writeError`。
+   */
+  async probe(
+    id: string,
+    opts: { signal?: AbortSignal; onWriteError?: (error: unknown) => void; retainWriteError?: boolean } = {},
+  ): Promise<SourceProbeRun | null> {
+    const source = this.deps.registry.get(id)
+    if (source === undefined) return null
+    const prev = await this.begin(id, this.deps.now?.() ?? Date.now())
+    let r: ProbeResult
+    try {
+      opts.signal?.throwIfAborted()
+      r = await withSourceRuntime(() =>
+        this.deps.execute(source, opts.signal === undefined ? {} : { signal: opts.signal }),
+      )
+      opts.signal?.throwIfAborted()
+    } catch (e) {
+      await this.abort(id, prev)
+      throw e
+    }
+    const { outcome, writeError } = await this.apply(id, r, prev)
+    if (writeError !== undefined) {
+      if (opts.retainWriteError !== false) this.deps.registry.retainWriteFailure(writeError)
+      const onWriteError = opts.onWriteError ?? this.deps.onWriteError
+      onWriteError?.(writeError)
+    }
+    const finalStatus = outcome.status ?? this.deps.registry.get(id)?.status ?? 'unverified'
+    return {
+      outcome,
+      finalStatus,
+      ...(writeError === undefined ? {} : { writeError }),
+    }
+  }
+
+  /** 探针启动：写 `probing`、保留旧 `statusDetail`、盖章 `lastProbedAt`，交回启动前的结论快照。
+   *  同源并发启动继承首个未结算探针的基准快照；落盘失败只转 `retainWriteFailure`、不抛。 */
+  private async begin(id: string, now: number): Promise<ProbeSnapshot | null> {
+    let prev: ProbeSnapshot | null = null
+    const undo: { fn: (() => void) | null } = { fn: null }
+    try {
+      await this.deps.registry.edit((tx) => {
+        const s = this.deps.registry.get(id)
+        if (s === undefined) return
+        const existing = this.inflight.get(id)
+        const before =
+          existing === undefined
+            ? undefined
+            : ({ baseline: existing.baseline, active: new Set(existing.active) } satisfies InflightProbeEntry)
+        if (existing !== undefined && s.status === 'probing' && existing.baseline.importedAt === s.importedAt) {
+          prev = snapshotOf(existing.baseline)
+          existing.active.add(prev)
+        } else {
+          prev = snapshotOf(s)
+          this.inflight.set(id, { baseline: snapshotOf(prev), active: new Set([prev]) })
+        }
+        undo.fn = () => {
+          if (before === undefined) this.inflight.delete(id)
+          else this.inflight.set(id, before)
+        }
+        tx.setStatus(id, 'probing', prev.statusDetail, now)
+      })
+    } catch (e) {
+      undo.fn?.()
+      this.deps.registry.retainWriteFailure(e)
+    }
+    return prev
+  }
+
+  /** 取消 / 中断回退：退回启动前结论（`lastProbedAt` 不回退）；只在源仍停在自己这代的 `probing`、
+   *  且同代没有其它在途探针时回退。落盘失败只转 `retainWriteFailure`、不抛。 */
+  private async abort(id: string, prev: ProbeSnapshot | null): Promise<void> {
+    if (prev === null) return
+    try {
+      await this.deps.registry.edit((tx) => {
+        const cur = this.deps.registry.get(id)
+        const entry = this.inflight.get(id)
+        if (cur === undefined || cur.status !== 'probing') {
+          if (entry !== undefined && (cur === undefined || entry.baseline.importedAt === prev.importedAt)) {
+            entry.active.delete(prev)
+            if (entry.active.size === 0) this.inflight.delete(id)
+          }
+          return
+        }
+        if (cur.importedAt !== prev.importedAt) return
+        if (entry !== undefined && entry.baseline.importedAt === prev.importedAt) {
+          if (!entry.active.has(prev)) return
+          entry.active.delete(prev)
+          if (entry.active.size > 0) return
+          this.inflight.delete(id)
+        }
+        // lastProbedAt 取内存现值：begin 已盖过章，回退只退状态与原因，不退「探过」这件事。
+        tx.setStatus(id, prev.status, prev.statusDetail, cur.lastProbedAt)
+      })
+    } catch (e) {
+      this.deps.registry.retainWriteFailure(e)
+    }
+  }
+
+  /** verdict → status 的唯一写口（读-判-写全在 edit 同步 recipe 内；代次守卫拒绝把旧快照写到新规则上）。 */
+  private async apply(
+    id: string,
+    r: ProbeResult,
+    prev: ProbeSnapshot | null,
+  ): Promise<{ outcome: ProbeOutcome; writeError?: unknown }> {
+    const state: { decided: ProbeDecision | null; replaced: boolean } = { decided: null, replaced: false }
+    let writeError: unknown
+    try {
+      await this.deps.registry.edit((tx) => {
+        const cur = this.deps.registry.get(id)
+        const entry = this.inflight.get(id)
+        if (prev !== null && cur !== undefined && cur.importedAt !== prev.importedAt) {
+          if (entry !== undefined && entry.baseline.importedAt === prev.importedAt) {
+            entry.active.delete(prev)
+            if (entry.active.size === 0) this.inflight.delete(id)
+          }
+          state.replaced = true
+          return
+        }
+        if (prev !== null && entry !== undefined && entry.baseline.importedAt === prev.importedAt) {
+          entry.active.delete(prev)
+          if (entry.active.size === 0) this.inflight.delete(id)
+        }
+        const baseline = prev === null && cur?.status === 'probing' ? entry?.baseline : undefined
+        const settledSince =
+          prev !== null && cur !== undefined && cur.importedAt === prev.importedAt && cur.status !== 'probing'
+        const d = decideProbe(
+          settledSince ? cur.status : (prev?.status ?? baseline?.status ?? cur?.status ?? 'unverified'),
+          settledSince ? cur.probeReview : (prev?.probeReview ?? baseline?.probeReview ?? cur?.probeReview),
+          r,
+        )
+        state.decided = d
+        tx.setStatus(id, d.status, d.statusDetail, r.probedAt, d.probeReview)
+      })
+    } catch (e) {
+      writeError = e
+    }
+    if (state.replaced) {
+      return {
+        outcome: { result: r, status: null, skipped: 'source-replaced' },
+        ...(writeError === undefined ? {} : { writeError }),
       }
-      return null
     }
-    if (prev !== null && entry !== undefined && entry.baseline.importedAt === prev.importedAt) {
-      entry.active.delete(prev)
-      if (entry.active.size === 0) map.delete(id)
+    if (writeError !== undefined) {
+      // 写盘失败时状态只落在内存（或源已不在）：落定读数以注册表现值为准，不拿未持久化的判定冒充结论。
+      const status = this.deps.registry.get(id)?.status ?? 'unverified'
+      return { outcome: { result: r, status }, writeError }
     }
-    // 源在探针在途被删：决定照算（setStatus 对未知 id 是 no-op），快照优先于注册表当前值。
-    const baseline = prev === null && cur?.status === 'probing' ? entry?.baseline : undefined
-    // 同源并发探针：同代已有别的结论落定（cur 不再是 probing）时，滞后的旧快照必须从库内当前结论起算，
-    // 否则网络类失败会拿旧快照把刚落定的 verified 错降成 review（规则类失败仍按既有口径覆盖）。
-    const settledSince =
-      prev !== null && cur !== undefined && cur.importedAt === prev.importedAt && cur.status !== 'probing'
-    const d = decideProbe(
-      settledSince ? cur.status : (prev?.status ?? baseline?.status ?? cur?.status ?? 'unverified'),
-      settledSince ? cur.probeReview : (prev?.probeReview ?? baseline?.probeReview ?? cur?.probeReview),
-      r,
-    )
-    tx.setStatus(id, d.status, d.statusDetail, r.probedAt, d.probeReview)
-    return d
-  })
-  if (decision === null) return { result: r, status: null, skipped: 'source-replaced' }
-  return { result: r, status: decision.status }
+    const outcome: ProbeOutcome =
+      state.decided === null
+        ? { result: r, status: this.deps.registry.get(id)?.status ?? null }
+        : { result: r, status: state.decided.status }
+    return { outcome }
+  }
+}
+
+function snapshotOf(s: Pick<NovelSource, 'status' | 'statusDetail' | 'probeReview' | 'importedAt'>): ProbeSnapshot {
+  return {
+    status: s.status,
+    ...(s.statusDetail === undefined ? {} : { statusDetail: s.statusDetail }),
+    ...(s.probeReview === undefined
+      ? {}
+      : { probeReview: { attempts: s.probeReview.attempts, nextAt: s.probeReview.nextAt } }),
+    importedAt: s.importedAt,
+  }
 }

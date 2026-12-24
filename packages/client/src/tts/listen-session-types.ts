@@ -10,12 +10,14 @@ import type {
   TtsEmotionTag,
   TtsEngineTier,
   TtsMode,
-  TtsPlanFragment,
+  TtsBookCastView,
 } from '@dsh-novel/shared/wire.js'
 import type { BranchCapabilities, ListenBranches } from './output-contract.js'
 import type { ReaderRevealTarget } from '../reader/reader-session.js'
 import { capabilitiesOfMode } from './playback-branches.js'
 import type { TtsDefaults } from './tts-defaults.js'
+import type { ChapterPlanState } from './chapter-plan-state.js'
+import type { PrefetchController } from './listen-prefetch.js'
 
 /**
  * 听书会话的公开形状、平台注入缝与初始状态：只放类型 / 常量 / 纯换算，不放实例行为。
@@ -278,6 +280,49 @@ export interface StartFromReadingPositionInput extends ListenStartOptions {
   fallbackChapter?: number
 }
 
+/** 选角保存的输入（`PUT /tts/cast`）：旁白与模式都可缺席（只改在场的那一格）。 */
+export interface CastSaveInput {
+  bookKey: string
+  engineId: string
+  mode?: TtsMode
+  /** 显式旁白：`null` = 清回默认；缺席 = 不动旁白。 */
+  narratorVoiceId?: string | null
+}
+
+/** 最近一次已知的选角读数摘要（待机卡与实时设置共用；只留界面要的格）。 */
+export interface CastSaveSummary {
+  mode: TtsMode
+  narratorScoped: boolean
+  narratorVoiceId: string | null
+}
+
+/** 选角保存读面（住会话，跨设置卡卸载存活）：界面读它显示乐观值与最近确认回执。 */
+export interface CastSaveState {
+  /** 在途乐观值（按 key）：旁白 / 模式在途即置；结算即清。 */
+  pending: Record<string, { voice?: string | null; mode?: TtsMode }>
+  /** 最近确认的选角读数（GET 采纳与保存成功回执共写这一格）。 */
+  confirmed: Record<string, CastSaveSummary>
+}
+
+/** 一次选角保存的结算结果（会话不持文案；错误由调用方翻译）。 */
+export interface CastSaveOutcome {
+  /** 本次落盘是这一键的最新一笔并已确认（false = 被更新尝试取代 / 已回滚）。 */
+  saved: boolean
+  /** 落盘成功时的服务端视图。 */
+  view?: TtsBookCastView
+  /** 失败原因（含被取代的旧失败；界面按需提示）。 */
+  error?: unknown
+  /** 最新一笔失败时应回滚显示 / 草稿到的旁白（会话知道基准时给出）。 */
+  rollbackVoice?: string | null
+  /** 模式保存成功但实时会话重拉章计划失败：模式已落库，提示用户下次起播生效。 */
+  refreshError?: unknown
+}
+
+/** 选角保存读面的分组键：架位 + 朗读源（两格都算身份）。 */
+export function castSaveKeyOf(bookKey: string, engineId: string): string {
+  return `${bookKey}\u0000${engineId}`
+}
+
 // ── 平台缝（构造注入；会话代码不自建任何环境）────────────────────────────────
 
 /** 防抖件的形状（与 `client/app/util.ts` 的 `debounce` 一致）：生产平台直接用它，测试平台用
@@ -295,6 +340,8 @@ export interface ListenPlatform {
   saveListen(bookKey: string, listen: ListenState): Promise<void>
   /** 共用的消费位置（章 + 章内比例，写 `ShelfBook.progress`）：与 `saveListen` 同一节拍，各自尽力而为。 */
   saveProgress(bookKey: string, chapterIndex: number, offsetRatio: number): Promise<void>
+  /** 选角写口：`PUT /tts/cast`（旁白 / 模式）。会话不拼 body，适配器只做传输与错误透传。 */
+  saveCast(input: CastSaveInput): Promise<TtsBookCastView>
   /** 本书阅读器子树是否在场：在场时 progress 归阅读会话（`ADR-0093`），播放层只写 listen。 */
   readerPresent?(bookKey: string): boolean
   /** opts.signal = 这一发合成所属的取消位：跳段只落当前段那一只（同章预取照跑），
@@ -364,20 +411,12 @@ export interface PlayerRun {
   title: string
   chapters: ChapterEntry[]
   units: string[]
-  receipts: Map<ReceiptKey, ReceiptEntry>
-  inFlight: Map<ReceiptKey, InFlightReceipt>
-  prefetched: Set<number>
-  /** 预取失败时的所在段号：停在同段期间不死循环重试，推进后才允许补一次。 */
-  prefetchFailedAt: Map<number, number>
+  /** 回执缓存 / 在途槽 / 下一章预取交接 / 取消位全归它。 */
+  prefetch: PrefetchController
+  /** 章计划 / 片单 / 请求代际 / 导演复查位全归它。 */
+  planState: ChapterPlanState
   /** 已因「回执在、字节读不出」重合成过一次的段号（每段一次） */
   retried: Set<number>
-  /** 章计划（T1/T2）：null = 本章走逐段整段出声。 */
-  plan: TtsChapterPlan | null
-  fragments: readonly TtsPlanFragment[] | null
-  /** 初版计划带 `directorPending` 时，等播放推进到第 3 片后复查一次并只换未合成尾部。 */
-  directorRecheck: boolean
-  /** 分片模式下已触发 N+1 预解析的目标章号（同一章不重复拉 /tts/plan）。 */
-  nextPlanPrefetched: number | null
   /** 分片模式下当前活片序号（段落高亮由 fragment.paragraphIndex 驱动）。 */
   fragmentIndex: number
   /** 每片最近一次降级原因（片号 → reason）：合成是预取式的，黄标必须等该片真开口才上屏。 */
@@ -386,19 +425,11 @@ export interface PlayerRun {
   fragmentPaused: boolean
   /** 分片起播时用户的目标语速倍率：拖动语速滑杆防抖期间，对活图按 `next / fragmentRateBase` 做相对缩放。 */
   fragmentRateBase: number
-  nextChapter: NextChapterPrefetch | null
   /** 章节载入代际：迟到的正文只服务它出发时的那一趟 */
   loadSeq: number
-  /** 章计划请求代际：每次计划请求出发与换章开始时抬它，只有最后一发的回包可被采纳（迟到 / 被取代的结果整块丢弃）。 */
-  planSeq: number
   /** 播放代际：pause/参数变更/跳段都会抬它，迟到的合成结果据此丢弃 */
   playSeq: number
   timer: TimerState | null
-  /** 本趟在途请求共用的取消位：作废时整只换掉。同章预取挂在这只上；下一章预取另持 `nextChapter.abort`
-   *  ——进目标章时可整份交接，换章 / 换参数 / 停止仍经 `cancelInFlight` 把它一并作废（`ADR-0102`）。 */
-  abort: AbortController
-  /** 当前段自己的取消位：跳段 / 章内滑杆只作废「没人再听的那一发」，同章预取不受牵连。 */
-  segAbort: AbortController
   /** 字节型：当前段合成请求的 playSeq 身份（无在途 = null）；只认 `loading` 会把章正文加载误当成合成在途。 */
   synthToken: number | null
 }
@@ -410,13 +441,6 @@ export interface PlanRequest {
   engineId: string
   voice: string | null
   token: number
-}
-
-/** 旁白保存票据：每次设置面发起 PUT /tts/cast 前领一张；结算只认票据，不认哪张设置卡还挂着。 */
-export interface VoiceSaveTicket {
-  bookKey: string
-  engineId: string
-  id: number
 }
 
 /** 「回阅读器」的交接现场（一次性、按书键）：取走即空，两键不匹配既不消费也不应用。 */

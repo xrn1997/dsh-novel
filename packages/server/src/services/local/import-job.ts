@@ -3,8 +3,8 @@ import { JobRunningError } from '../http/errors.js'
 import { SourceIntake } from '../sources/intake.js'
 import { settleTerminal } from '../jobs/job-holder.js'
 import type { JobOutcomeStatus } from '../jobs/job-holder.js'
-import { abortProbe, applyProbeResult, beginProbe, reviewDueOf } from '../sources/probe.js'
-import type { ProbeOutcome, ProbeResult } from '../sources/probe.js'
+import { SourceProber, reviewDueOf } from '../sources/probe.js'
+import type { ProbeResult } from '../sources/probe.js'
 import type { SourceRegistry } from '../sources/sources.js'
 import type { NovelSource } from '../types.js'
 
@@ -40,18 +40,29 @@ export class SourceJobs {
   private running: Promise<void> = Promise.resolve()
   private readonly deps: {
     registry: SourceRegistry
-    probe(source: NovelSource): Promise<ProbeResult>
+    probe?: (source: NovelSource) => Promise<ProbeResult>
     now?: () => number
     uuid?: () => string
   }
+  /** 托管探针：单源 / 批量共用一份在途账与源操作帧；测试直装只给 probe 时按它建一枚自用实例。 */
+  private readonly prober: SourceProber
 
   constructor(deps: {
     registry: SourceRegistry
-    probe(source: NovelSource): Promise<ProbeResult>
+    prober?: SourceProber
+    probe?: (source: NovelSource) => Promise<ProbeResult>
     now?: () => number
     uuid?: () => string
   }) {
     this.deps = deps
+    const probe = deps.probe
+    this.prober =
+      deps.prober ??
+      new SourceProber({
+        registry: deps.registry,
+        execute: (source) =>
+          probe === undefined ? Promise.reject(new Error('SourceJobs: 缺探针适配器')) : probe(source),
+      })
   }
 
   status(): JobState | null {
@@ -260,43 +271,38 @@ export class SourceJobs {
           state.done++
           continue
         }
-        // 先在同步 recipe 里写 probing 并拿回上次结论快照：写回分档读的是**快照**（注册表里此时只剩 probing），
-        // 取消/抛错也靠它退回，不留瞬态。
-        const prev = await beginProbe(this.deps.registry, id)
-        let r: ProbeResult
+        // 托管探针：开始写 probing、源操作帧、网络探针、取消回退与写回都归 SourceProber 一处。
+        let run
         try {
-          r = await this.deps.probe(s)
+          run = await this.prober.probe(id)
         } catch (e) {
-          // 半截探针不是站点结论：先回退上次结论（abortProbe 只撤自己这代的 probing），再按既有口径记这一家失败。
-          await abortProbe(this.deps.registry, id, prev)
           state.counts.failed++
           this.issue(state, 'failed', s.name, e instanceof Error ? e.message : String(e))
           state.done++
           continue
         }
-        // `applyProbeResult` 会把落盘失败如实抛（`ADR-0011` / `ADR-0013`）：这里把失败移交注册表（retainWriteFailure），
-        // 收尾 flush 会如实抛，只补一条任务读数——磁盘侧事实不进站点判据。
-        let outcome: ProbeOutcome | undefined
-        try {
-          outcome = await applyProbeResult(this.deps.registry, id, r, prev)
-        } catch (e) {
-          this.deps.registry.retainWriteFailure(e)
+        if (run === null) {
+          this.issue(state, 'failed', s.name, '源不存在（运行中被删除，已跳过）')
+          state.done++
+          continue
+        }
+        const r: ProbeResult = run.outcome.result
+        // 落盘失败：状态已在内存落定，磁盘侧由注册表 writer 记账（收尾 flush 会如实抛），这里只补一条任务读数。
+        if (run.writeError !== undefined) {
           this.issue(
             state,
             'warning',
             s.name,
-            `探针结果落盘失败（${errCode(e)}）：状态还只在内存里，等收尾 flush 或下一次写重试`,
+            `探针结果落盘失败（${errCode(run.writeError)}）：状态还只在内存里，等收尾 flush 或下一次写重试`,
           )
         }
-        // 落定状态读取：写回成功读 outcome；「源已被替换」时 outcome.status=null（这一发不写状态），
-        // 跳过计数与状态类读数，只留一条任务 warning——旧 verdict 不属于新规则，不许冒充它的结论。
-        if (outcome?.skipped === 'source-replaced') {
+        // 「源已被替换」时 outcome.status=null（这一发不写状态），跳过计数与状态类读数，只留一条任务 warning。
+        if (run.outcome.skipped === 'source-replaced') {
           this.issue(state, 'warning', s.name, '源已被替换（同址重导入），这一发探针不适用')
           state.done++
           continue
         }
-        // 写回失败从内存取（recipe 已落定、只是没落盘）。
-        const finalStatus = outcome?.status ?? this.deps.registry.get(id)?.status ?? 'unverified'
+        const finalStatus = run.finalStatus
         // 读数按**落定状态**分档：review 是「待复核」不是失败（failed 只给 broken）；verified 沿用结论同样不算失败。
         if (r.ok) state.counts.ok++
         else {

@@ -1,21 +1,29 @@
 import { TTS_DEFAULTS, TTS_VOLUME } from '@dsh-novel/shared/wire.js'
 import type { TtsChapterPlan, TtsPlanFragment } from '@dsh-novel/shared/wire.js'
 
-import type { BranchHost, FragmentPlaybackHandlers, OutputHandlers } from './output-contract.js'
+import type {
+  BranchHost,
+  BranchMode,
+  FragmentPlaybackHandlers,
+  OutputHandlers,
+  PlaybackBranch,
+} from './output-contract.js'
 
-import { prefetchAround, prefetchNextChapterPlan, stillHereGuard } from './listen-prefetch.js'
+import { clampNumber } from './listen-session-utils.js'
 
-import { clampNumber } from './listen-session-core.js'
+import type { ListenPlatform, PlayerRun, ReceiptEntry, TtsPlayerState } from './listen-session-types.js'
 
-import type { PlayerRun, ReceiptEntry } from './listen-session-types.js'
-
-import type { PrefetchHost } from './listen-prefetch.js'
 import type { Store } from '../app/store.js'
-import type { TtsProgressState, ReceiptKey } from './listen-session-types.js'
+import type { TtsProgressState } from './listen-session-types.js'
 
-interface PlaybackHost extends PrefetchHost {
+export interface PlaybackHost {
+  readonly platform: ListenPlatform
+  readonly state: Store<TtsPlayerState>
+  branchOf(mode: BranchMode): PlaybackBranch
+  paramsKeyOf(st: TtsPlayerState): string
+  currentRun(): PlayerRun | null
   progress: Store<TtsProgressState>
-  cancelRestart(): void
+  cancelParamsRestart(): void
   schedulePositionSave(): void
   advance(run: PlayerRun): void
   finishChapter(run: PlayerRun): Promise<void>
@@ -27,16 +35,6 @@ interface PlaybackHost extends PrefetchHost {
     engineId: string,
     voice: string | null,
   ): Promise<TtsChapterPlan | null>
-  receiptFor(
-    run: PlayerRun,
-    index: ReceiptKey,
-    text: string,
-    signal: AbortSignal,
-    scope: 'run' | 'segment',
-    stillValid: () => boolean,
-    fragment?: TtsPlanFragment,
-    rateAnchor?: number,
-  ): Promise<ReceiptEntry>
 }
 
 /** 同一轮播放的两条出声路径。会话保留生命周期和跳转的所有权，执行器只跟随当次令牌。 */
@@ -52,28 +50,28 @@ export class ListenPlayback {
    * 保持原计划，等用户下一次显式刷新。失败 / 超时 / 旧 planKey 都只是「这次没换成」。
    */
   private async refreshDirectorTail(run: PlayerRun): Promise<void> {
-    const before = run.plan
-    const beforeFragments = run.fragments
-    const planSeq = run.planSeq
+    const before = run.planState.plan
+    const beforeFragments = run.planState.fragments
+    const planSeq = run.planState.planSeq
     const st = this.host.state.get()
     if (before === null || beforeFragments === null || before.directorPending !== true) return
-    if (this.host.current() !== run || !st.active) return
+    if (this.host.currentRun() !== run || !st.active) return
     const plan = await this.host.loadChapterPlan(run.sourceId, run.bookKey, st.chapterIndex, st.engineId, st.voice)
     const now = this.host.state.get()
-    if (this.host.current() !== run || !now.active) return
+    if (this.host.currentRun() !== run || !now.active) return
     if (now.chapterIndex !== st.chapterIndex || now.engineId !== st.engineId || now.voice !== st.voice) return
     // 等待期间换章或新的计划请求已抬代际：旧计划的尾部不再补进现场。
-    if (run.planSeq !== planSeq) return
+    if (run.planState.planSeq !== planSeq) return
     // 等待期间整张片单已被换章 / 刷新替换时，不把旧计划的尾部补进新片单。
-    if (run.plan !== before) return
+    if (run.planState.plan !== before) return
     if (plan === null || plan.planKey !== before.planKey) return
     if (plan.planVersion <= before.planVersion) return
     if (plan.fragments.length !== beforeFragments.length) return
     const player = this.host.branchOf(now.mode).fragments
     if (player?.replacePending === undefined) return
     if (!player.replacePending(plan.fragments)) return
-    run.plan = plan
-    run.fragments = plan.fragments
+    run.planState.plan = plan
+    run.planState.fragments = plan.fragments
     this.host.state.set({
       effectiveTier: plan.effectiveTier,
       activeMode: plan.mode,
@@ -85,7 +83,7 @@ export class ListenPlayback {
 
   /** 分片模式：把整章片单交给 WebAudio 图，图按低水位自行合成与排期；回调只推进段落读数。 */
   playFragments(run: PlayerRun): void {
-    const fragments = run.fragments
+    const fragments = run.planState.fragments
     const st = this.host.state.get()
     if (fragments === null) {
       void this.playCurrent(run)
@@ -96,21 +94,21 @@ export class ListenPlayback {
       void this.playCurrent(run)
       return
     }
-    this.host.cancelRestart()
+    this.host.cancelParamsRestart()
     const token = ++run.playSeq
     run.fragmentPaused = false
     run.fragmentRateBase = st.rate
     this.host.state.set({ loading: true })
     this.host.progress.set({ position: 0, duration: 0 })
     this.updateFragmentChars(run, run.fragmentIndex)
-    const alive = (): boolean => this.host.current() === run && token === run.playSeq
+    const alive = (): boolean => this.host.currentRun() === run && token === run.playSeq
     const handlers: FragmentPlaybackHandlers = {
       onFragmentActive: (fragmentIndex, paragraphIndex) => {
         if (!alive()) return
         run.fragmentIndex = fragmentIndex
         // 高亮与播放解耦：只推进现有 paragraphIndex，正文的 [data-pidx] 跟读自动生效。
         // 真开口同时收口 loading / 清零连败（与直出 / 字节分支同一语义）。
-        const fragment = run.fragments?.[fragmentIndex]
+        const fragment = run.planState.fragments?.[fragmentIndex]
         const dialogueFragment = fragment !== undefined && fragment.kind !== 'narration' ? fragment : null
         this.host.state.set({
           paragraphIndex,
@@ -125,19 +123,19 @@ export class ListenPlayback {
           activeSpeakerName: dialogueFragment?.speakerName ?? null,
           activeEmotionTag: dialogueFragment?.emotionTag ?? null,
           activeDegradedReason: run.degradedByFragment.get(fragmentIndex) ?? null,
-          effectiveTier: run.plan?.effectiveTier ?? null,
-          activeMode: run.plan?.mode ?? null,
-          collisionBudgetExceeded: run.plan?.collisionBudgetExceeded === true,
+          effectiveTier: run.planState.plan?.effectiveTier ?? null,
+          activeMode: run.planState.plan?.mode ?? null,
+          collisionBudgetExceeded: run.planState.plan?.collisionBudgetExceeded === true,
         })
         this.updateFragmentChars(run, fragmentIndex)
         this.host.schedulePositionSave()
         // 导演回执是一发后台请求，等播放推进到第 3 片才复查——此时后面通常还有没发起
         // 合成的尾部可换；已经排期 / 在途 / 已合成的片一行不动（`replacePending` 只换尾部）。
-        if (run.directorRecheck && fragmentIndex >= 2) {
-          run.directorRecheck = false
+        if (run.planState.directorRecheck && fragmentIndex >= 2) {
+          run.planState.directorRecheck = false
           void this.refreshDirectorTail(run)
         }
-        prefetchNextChapterPlan(this.host, run)
+        run.prefetch.nextChapterPlan(run)
       },
       onProgress: (position, duration) => {
         if (!alive()) return
@@ -196,13 +194,13 @@ export class ListenPlayback {
     signal: AbortSignal,
     token: number,
   ): Promise<ReceiptEntry> {
-    return this.host.receiptFor(
+    return run.prefetch.receiptFor(
       run,
       `fragment:${fragmentIndex}`,
       fragment.text,
       signal,
       'segment',
-      () => this.host.current() === run && token === run.playSeq,
+      () => this.host.currentRun() === run && token === run.playSeq,
       fragment,
       // 合成锚定活图起播时的倍率基准：改语速防抖期间（基准未换）新片仍按旧基准合成，
       // 由 `AudioGraphOutput` 的相对倍率 `next / base` 一次补到目标档，避免合成侧与播放侧各乘一次。
@@ -212,7 +210,7 @@ export class ListenPlayback {
 
   /** 字数加权进度的原料：总字数 / 已完成片字数 / 当前片字数；只喂现有唯一章内进度条。 */
   private updateFragmentChars(run: PlayerRun, fragmentIndex: number): void {
-    const fragments = run.fragments
+    const fragments = run.planState.fragments
     if (fragments === null) return
     let total = 0
     let completed = 0
@@ -228,7 +226,7 @@ export class ListenPlayback {
 
   async playCurrent(run: PlayerRun): Promise<void> {
     // 这一发本身就是「按当前参数起播」：取消排队的同义重取，免得它两拍后打断新段。
-    this.host.cancelRestart()
+    this.host.cancelParamsRestart()
     const token = ++run.playSeq
     const st = this.host.state.get()
     const index = st.paragraphIndex
@@ -260,15 +258,15 @@ export class ListenPlayback {
     const host: BranchHost = {
       // 回执落盘看仍在同章同参（暂停期间落地也留着续播复用），交回介质才看 playSeq（旧发不得开口）。
       receipt: async (job) => {
-        const entry = await this.host.receiptFor(
+        const entry = await run.prefetch.receiptFor(
           run,
           job.index,
           job.text,
           job.signal,
           'segment',
-          stillHereGuard(this.host, run, paramsKey),
+          run.prefetch.stillHereGuard(run, paramsKey),
         )
-        return this.host.current() === run && token === run.playSeq
+        return this.host.currentRun() === run && token === run.playSeq
           ? {
               key: entry.key,
               playbackRate: entry.playbackRate,
@@ -287,18 +285,18 @@ export class ListenPlayback {
       },
     }
     try {
-      const outcome = await branch.start({ index, text, signal: run.segAbort.signal }, handlers, host)
+      const outcome = await branch.start({ index, text, signal: run.prefetch.segAbort.signal }, handlers, host)
       if (outcome === 'failed') {
-        if (this.host.current() === run && token === run.playSeq) this.host.segmentFailed(run)
+        if (this.host.currentRun() === run && token === run.playSeq) this.host.segmentFailed(run)
         return
       }
       // `cancelled` = 这一发已被更新的动作作废（跳章 / 换参数 / 停止）：静默收口，不记账。
-      if (outcome !== 'started' || this.host.current() !== run || token !== run.playSeq) return
+      if (outcome !== 'started' || this.host.currentRun() !== run || token !== run.playSeq) return
       // 本段已交给介质并完成换槽：先清在途位，再同步下一段的预载槽。
       if (run.synthToken === token) run.synthToken = null
-      if (branch.capabilities.prefetch) prefetchAround(this.host, run)
+      if (branch.capabilities.prefetch) run.prefetch.around(run)
     } catch {
-      if (this.host.current() !== run || token !== run.playSeq) return
+      if (this.host.currentRun() !== run || token !== run.playSeq) return
       this.host.segmentFailed(run)
     } finally {
       // 参数变更会另起一发（它已经占了这个位）；只有仍是自己那一发时才清空。
@@ -311,7 +309,7 @@ export class ListenPlayback {
    *  `done` = 这一段播完就推进（不看 `playing`：平台可能吞掉开口事件直接回 onend）；
    *  `fail` = 介质没成（分支能自愈先自愈一次，否则走段失败）。旧介质的迟到事件按 token 拦下。 */
   segmentHandlers(run: PlayerRun, token: number): OutputHandlers {
-    const alive = (): boolean => this.host.current() === run && token === run.playSeq
+    const alive = (): boolean => this.host.currentRun() === run && token === run.playSeq
     return {
       prepared: () => {
         if (!alive()) return
@@ -336,10 +334,10 @@ export class ListenPlayback {
           const failedAt = this.host.state.get().paragraphIndex
           if (!run.retried.has(failedAt)) {
             run.retried.add(failedAt)
-            run.receipts.delete(failedAt)
-            run.prefetched.delete(failedAt)
-            run.inFlight.delete(failedAt)
-            run.prefetchFailedAt.delete(failedAt)
+            run.prefetch.receipts.delete(failedAt)
+            run.prefetch.prefetched.delete(failedAt)
+            run.prefetch.inFlight.delete(failedAt)
+            run.prefetch.prefetchFailedAt.delete(failedAt)
             branch.invalidate()
             void this.playCurrent(run)
             return

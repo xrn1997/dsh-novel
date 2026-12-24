@@ -110,8 +110,6 @@ export interface BytesListenOutput extends ListenOutput<BytesSegment> {
   dropPreload(): void
   holds(key: string): boolean
   invalidate(): void
-  /** 分片播放器（字节型专属）：缺席 = 只会整段出声，T0 路径照旧。 */
-  readonly fragments?: FragmentPlayback | undefined
 }
 
 export type DirectListenOutput = ListenOutput<DirectSegment>

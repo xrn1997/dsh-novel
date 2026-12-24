@@ -39,6 +39,8 @@ import {
 } from '../../../packages/client/src/moyu/views/MoyuStage.js'
 import { moyuMenuPlacementOf, moyuPointMenuPlacementOf } from '../../../packages/client/src/moyu/views/moyu-menu.js'
 import type { MoyuStageProps } from '../../../packages/client/src/moyu/views/MoyuStage.js'
+import { createFollowController } from '../../../packages/client/src/tts/follow-controller.js'
+import type { MoyuFollowPort } from '../../../packages/client/src/tts/follow-controller.js'
 import type { ChapterContent } from '@dsh-novel/shared/wire.js'
 import { must, pick } from '../../support/fixture.js'
 import { rect } from '../scroll-stub.js'
@@ -84,21 +86,22 @@ function setup(
     listenScope?: Partial<ListenScope>
     overlays?: ReactNode
     defaultDockOpen?: boolean
+    follow?: MoyuFollowPort
   } = {},
 ) {
-  // 假窄口：让位状态机在真实现里住 `follow-controller`（此文件只测舞台的 actuation），
-  // 这里用一个会真的记住状态的替身，行为用例才验得到「接管后不再被拉回」。
-  let followYielded = false
-  const follow = {
+  // 窄口背后的真控制器（此文件只测舞台的 actuation）：不手写让位/同步替身，避免替身与真实现漂移。
+  const followController = createFollowController({
+    bookKey: 'k1',
+    reveal: () => {},
+    cancel: () => {},
+  })
+  const follow: MoyuFollowPort = over.follow ?? {
     get yielded() {
-      return followYielded
+      return followController.getSnapshot()
     },
-    takeOver: () => {
-      followYielded = true
-    },
-    resume: () => {
-      followYielded = false
-    },
+    takeOver: followController.takeOver,
+    resume: followController.resume,
+    syncPlayback: (live) => followController.syncPlayback(live),
   }
   const requestJump = vi.fn()
   const retry = vi.fn()
@@ -868,6 +871,33 @@ describe('MoyuStage', () => {
     openListenDock(view)
     fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' }))
     expect(view.requestJump).toHaveBeenLastCalledWith(3)
+  })
+
+  it('显式 seek 接回跟随时同一拍跳章：不读渲染期的 yielded 快照', () => {
+    const controller = createFollowController({ bookKey: 'k1', reveal: () => {}, cancel: () => {} })
+    controller.takeOver()
+    // 渲染期快照停在「已让位」：resume() 后它不会立刻变（生产里要等下一次 React 渲染）。
+    const stale: MoyuFollowPort = {
+      yielded: true,
+      takeOver: controller.takeOver,
+      resume: controller.resume,
+      syncPlayback: (live) => controller.syncPlayback(live),
+    }
+    const three = ['第一段正文。', '第二章正文。', '第三章正文。', '第四章正文。']
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: {
+        toc: three.map((_, index) => ({ name: `第${index + 1}章`, url: `u${index + 1}` })),
+        chapters: three.map((text) => ({ kind: 'text', text })),
+      },
+      listenScope: { showing: true, active: true, chapterIndex: 0, paragraphIndex: 0 },
+      follow: stale,
+    })
+    expect(view.requestJump).not.toHaveBeenCalled()
+
+    // 显式跳到第 3 章（0 → 2 是跨章显式 seek）：同一拍接回跟随并跳章，不能因旧 yielded 快照丢跳。
+    view.rerender(<MoyuStage {...view.props} listen={{ ...view.props.listen, chapterIndex: 2, paragraphIndex: 0 }} />)
+    expect(view.requestJump).toHaveBeenCalledWith(2)
   })
 
   it('听书跟段：段推进把正在念的段居中；读者滚走即让位，再推进不拉回；定位接回', () => {

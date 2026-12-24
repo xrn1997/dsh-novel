@@ -14,6 +14,7 @@ import type {
   SynthesisReceipt,
   SynthesisRequest,
   TtsChapterPlan,
+  TtsBookCastView,
   TtsEngineTier,
   TtsPlanFragment,
 } from '@dsh-novel/shared/wire.js'
@@ -40,6 +41,44 @@ function fragment(patch: Partial<TtsPlanFragment> = {}): TtsPlanFragment {
     confidence: 1,
     ...patch,
   }
+}
+
+function castViewOf(over: Partial<TtsBookCastView> = {}): TtsBookCastView {
+  return {
+    identity: { key: 'id-book', title: '书', author: '作者', schemaVersion: 1 },
+    storageKey: 'id-book',
+    graphRevision: 1,
+    mode: 'multi',
+    narratorVoiceId: null,
+    entities: [],
+    constraints: [],
+    chaptersRecorded: 0,
+    titleRewriteSuggestions: [],
+    ...over,
+  }
+}
+
+interface CastGate {
+  bookKey: string
+  engineId: string
+  voice?: string | null
+  mode?: string
+  release: (view?: TtsBookCastView) => void
+  fail: (error: Error) => void
+}
+
+function gatedSaveCast(gates: CastGate[]): ListenPlatform['saveCast'] {
+  return (input) =>
+    new Promise<TtsBookCastView>((resolve, reject) => {
+      gates.push({
+        bookKey: input.bookKey,
+        engineId: input.engineId,
+        ...(input.narratorVoiceId === undefined ? {} : { voice: input.narratorVoiceId }),
+        ...(input.mode === undefined ? {} : { mode: input.mode }),
+        release: (view) => resolve(view ?? castViewOf({ narratorVoiceId: input.narratorVoiceId ?? null })),
+        fail: reject,
+      })
+    })
 }
 
 class FakeFragmentPlayer implements FragmentPlayback {
@@ -195,6 +234,7 @@ function setup(
     fetchUnits?: (sourceId: string, bookKey: string, chapterIndex: number) => Promise<string[]>
     narratorOf?: NonNullable<ListenPlatform['narratorOf']>
     engineTierOf?: (engineId: string) => TtsEngineTier | null
+    saveCast?: ListenPlatform['saveCast']
   } = {},
 ): {
   session: ListenSession
@@ -226,6 +266,7 @@ function setup(
     shelfEntryOf: async (): Promise<ShelfEntry | null> => null,
     saveListen: async () => undefined,
     saveProgress: async () => undefined,
+    saveCast: overrides.saveCast ?? (async () => castViewOf()),
     synthesize: async (req): Promise<SynthesisReceipt> => {
       synthCalls.push(req)
       // 每发一个唯一键：同文同参的复用归回执缓存，测试要能看见「真的合成过几发」。
@@ -305,8 +346,10 @@ function gatedSession(): {
   player: FakeFragmentPlayer
   branch: FakeBytesBranch
   gates: PlanGate[]
+  castGates: CastGate[]
   synthCalls: SynthesisRequest[]
   gate: (engineId: string, chapterIndex: number, voice?: string | null) => PlanGate
+  castGate: (engineId: string, voice?: string | null) => CastGate
   /** 只挂起下一次正文拉取（不按章号），返回放行函数（模拟换章正文在途的窗口）。 */
   holdNextFetch: () => () => void
 } {
@@ -314,6 +357,7 @@ function gatedSession(): {
   const branch = new FakeBytesBranch(player)
   const synthCalls: SynthesisRequest[] = []
   const gates: PlanGate[] = []
+  const castGates: CastGate[] = []
   const fetchGates: Promise<void>[] = []
   const session = new ListenSession({
     fetchChapters: async () => [
@@ -331,6 +375,17 @@ function gatedSession(): {
     shelfEntryOf: async () => null,
     saveListen: async () => undefined,
     saveProgress: async () => undefined,
+    saveCast: (input) =>
+      new Promise<TtsBookCastView>((resolve, reject) => {
+        castGates.push({
+          bookKey: input.bookKey,
+          engineId: input.engineId,
+          ...(input.narratorVoiceId === undefined ? {} : { voice: input.narratorVoiceId }),
+          ...(input.mode === undefined ? {} : { mode: input.mode }),
+          release: (view) => resolve(view ?? castViewOf({ narratorVoiceId: input.narratorVoiceId ?? null })),
+          fail: reject,
+        })
+      }),
     synthesize: async (req) => {
       synthCalls.push(req)
       return { key: `k${synthCalls.length}`, playbackRate: 1 }
@@ -357,7 +412,13 @@ function gatedSession(): {
     player,
     branch,
     gates,
+    castGates,
     synthCalls,
+    castGate: (engineId, voice) => {
+      const found = castGates.find((row) => row.engineId === engineId && (voice === undefined || row.voice === voice))
+      if (found === undefined) throw new Error(`没有 ${engineId} 的选角保存请求`)
+      return found
+    },
     holdNextFetch: () => {
       let release = (): void => {
         throw new Error('正文闸未就绪')
@@ -712,6 +773,7 @@ describe('ListenSession 回归：分片倍率基线 / 引擎切换清理 / 暂�
       shelfEntryOf: async () => null,
       saveListen: async () => undefined,
       saveProgress: async () => undefined,
+      saveCast: async () => castViewOf(),
       synthesize: async () => ({ key: 'k1', playbackRate: 1 }),
       fetchPlan: async () => planOf(),
       branches: {
@@ -802,6 +864,7 @@ describe('ListenSession 回归：分片倍率基线 / 引擎切换清理 / 暂�
       shelfEntryOf: async () => null,
       saveListen: async () => undefined,
       saveProgress: async () => undefined,
+      saveCast: async () => castViewOf(),
       synthesize: async (req) => {
         synthRates.push(req.rate)
         return { key: `k${synthRates.length}`, playbackRate: 1 }
@@ -891,6 +954,7 @@ describe('ListenSession 回归：分片倍率基线 / 引擎切换清理 / 暂�
       shelfEntryOf: async () => null,
       saveListen: async () => undefined,
       saveProgress: async () => undefined,
+      saveCast: async () => castViewOf(),
       synthesize: async () => ({ key: 'k1', playbackRate: 1 }),
       fetchPlan: () => {
         fetchCount += 1
@@ -1056,6 +1120,7 @@ describe('ListenSession × 分片模式跳段 / 换章（T11）', () => {
       shelfEntryOf: async () => null,
       saveListen: async () => undefined,
       saveProgress: async () => undefined,
+      saveCast: async () => castViewOf(),
       synthesize: async () => ({ key: 'k1', playbackRate: 1 }),
       fetchPlan: async (p) => {
         fetchPlanCalls.push(p.chapterIndex)
@@ -1144,6 +1209,7 @@ it('setListenEngine 等待 gate 期间切换另一引擎时，旧 gate 失败不
     shelfEntryOf: async () => null,
     saveListen: async () => undefined,
     saveProgress: async () => undefined,
+    saveCast: async () => castViewOf(),
     synthesize: async () => ({ key: 'k1', playbackRate: 1 }),
     branches: {
       branch: (mode) => (mode === 'direct' ? slowDirect : branch),
@@ -1208,10 +1274,9 @@ describe('ListenSession × 章计划归属', () => {
     const switching = h.session.setListenEngine('http:b')
     await tick()
     const old = h.gate('http:b', 0, 'b-narrator')
-    const ticket = h.session.beginVoiceSave('book-1', 'http:b')
-    const deferred = h.session.setListenVoice('b-new', { deferPlanRefresh: true })
-    const latest = h.session.confirmVoiceSave(ticket, 'b-new')
-    if (deferred && latest) void h.session.refreshPlan({ restartOnNull: true })
+    const saving = h.session.saveNarratorVoice('book-1', 'http:b', 'b-new')
+    h.castGate('http:b', 'b-new').release(castViewOf({ narratorVoiceId: 'b-new' }))
+    await saving
     old.release(planOfChapter(0, 'b', 'b-second'))
     await tick()
     h.gate('http:b', 0, 'b-new').release(planOfChapter(0, 'b-new', 'new-second'))
@@ -1262,26 +1327,21 @@ describe('ListenSession × 章计划归属', () => {
     await starting
     const jumping = h.session.jumpToChapter(1)
     await tick()
-    const ticket = h.session.beginVoiceSave('book-1', 'http:a')
-    const deferred = h.session.setListenVoice(null, { deferPlanRefresh: true })
+    const saving = h.session.saveNarratorVoice('book-1', 'http:a', null)
     h.gate('http:a', 1, 'a-narrator').release(planOfChapter(1, 'old', 'a-second'))
     await tick()
-    // 显式音色为空时服务端回退存档。保存前发出的请求即使迟到也会带旧旁白。
-    const early = h.gates.find((g) => g.chapterIndex === 1 && g.voice === null)
-    const latest = h.session.confirmVoiceSave(ticket, null)
-    if (deferred && latest) await h.session.refreshPlan({ restartOnNull: true })
-    early?.release({ ...planOfChapter(1, 'stale', 'a-second'), fragments: [fragment({ voiceId: 'a-narrator' })] })
+    // 显式音色为空时服务端回退存档：保存结算前不发新计划请求。
+    expect(h.gates.find((g) => g.chapterIndex === 1 && g.voice === null)).toBeUndefined()
+    h.castGate('http:a', null).release(castViewOf({ narratorVoiceId: null }))
+    await saving
     await tick()
-    h.gates
-      .find((g) => g !== early && g.chapterIndex === 1 && g.voice === null)
-      ?.release(planOfChapter(1, 'new', 'a-second'))
+    h.gates.find((g) => g.chapterIndex === 1 && g.voice === null)?.release(planOfChapter(1, 'new', 'a-second'))
     await jumping
     const first = h.player.starts.at(-1)?.fragments[0]
     if (first === undefined || !h.player.synthesize) throw new Error('新章未起播')
     expect(h.session.state.get()).toMatchObject({ chapterIndex: 1, voice: null })
     await h.player.synthesize(first, 0, new AbortController().signal)
     expect(h.synthCalls.at(-1)?.voice).toBeUndefined()
-    expect(early).toBeUndefined()
   })
 
   it('换章载入中切源：不请求旧章计划，目标章按新引擎重拉并自动起播', async () => {
@@ -1490,9 +1550,12 @@ describe('ListenSession × 章计划归属', () => {
   })
 })
 
-describe('ListenSession × 旁白保存票据', () => {
-  async function playing(planQueue: TtsChapterPlan[] = []): Promise<ReturnType<typeof setup>> {
-    const h = setup(planQueue)
+describe('ListenSession × 旁白保存', () => {
+  async function playing(
+    planQueue: TtsChapterPlan[] = [],
+    saveCast?: ListenPlatform['saveCast'],
+  ): Promise<ReturnType<typeof setup>> {
+    const h = setup(planQueue, saveCast === undefined ? {} : { saveCast })
     await h.session.startListening({
       sourceId: 's1',
       bookKey: 'book-1',
@@ -1506,9 +1569,9 @@ describe('ListenSession × 旁白保存票据', () => {
   }
 
   it('同书换起点显式指定音色：不被在途旁白保存挡掉章计划', async () => {
-    const h = await playing([planOf(), planOfChapter(1, 'v3-plan', 'v3-voice')])
-    const ticket = h.session.beginVoiceSave('book-1', 'http:plan')
-    h.session.setListenVoice('v2', { deferPlanRefresh: true })
+    const gates: CastGate[] = []
+    const h = await playing([planOf(), planOfChapter(1, 'v3-plan', 'v3-voice')], gatedSaveCast(gates))
+    const saving = h.session.saveNarratorVoice('book-1', 'http:plan', 'v2')
     const starting = h.session.startFromReadingPosition({
       sourceId: 's1',
       bookKey: 'book-1',
@@ -1517,16 +1580,17 @@ describe('ListenSession × 旁白保存票据', () => {
       voice: 'v3',
     })
     await tick()
-    h.session.confirmVoiceSave(ticket, 'v2')
+    gates[0]?.release(castViewOf({ narratorVoiceId: 'v2' }))
+    await saving
     await starting
     expect(h.session.state.get()).toMatchObject({ chapterIndex: 1, voice: 'v3' })
     expect(h.player.starts.at(-1)?.fragments[0]?.id).toBe('ch1:p0:f0')
   })
 
   it('同书换起点期间旁白保存失败：新位置使用回滚后的旁白', async () => {
-    const h = await playing()
-    const ticket = h.session.beginVoiceSave('book-1', 'http:plan')
-    h.session.setListenVoice('v2', { deferPlanRefresh: true })
+    const gates: CastGate[] = []
+    const h = await playing([], gatedSaveCast(gates))
+    const saving = h.session.saveNarratorVoice('book-1', 'http:plan', 'v2')
     const starting = h.session.startFromReadingPosition({
       sourceId: 's1',
       bookKey: 'book-1',
@@ -1534,9 +1598,10 @@ describe('ListenSession × 旁白保存票据', () => {
       target: { chapterIndex: 1, paragraphIndex: 0 },
     })
     await tick()
-    const rollback = h.session.rollbackVoiceSave(ticket)
-    if (rollback === undefined) throw new Error('当前旁白应能回滚')
-    h.session.setListenVoice(rollback)
+    gates[0]?.fail(new Error('保存失败'))
+    const outcome = await saving
+    expect(outcome.saved).toBe(false)
+    expect(outcome.rollbackVoice).toBe('v1')
     await starting
     expect(h.session.state.get()).toMatchObject({ chapterIndex: 1, voice: 'v1' })
     const first = h.player.starts.at(-1)?.fragments[0]
@@ -1546,39 +1611,67 @@ describe('ListenSession × 旁白保存票据', () => {
   })
 
   it('最新失败回到最近确认值；旧失败不推翻新确认', async () => {
-    const h = await playing()
-    const first = h.session.beginVoiceSave('book-1', 'http:plan')
-    h.session.setListenVoice('v2', { deferPlanRefresh: true })
-    expect(h.session.confirmVoiceSave(first, 'v2')).toBe(true)
+    const gates: CastGate[] = []
+    const h = await playing([], gatedSaveCast(gates))
+    const first = h.session.saveNarratorVoice('book-1', 'http:plan', 'v2')
+    gates[0]?.release(castViewOf({ narratorVoiceId: 'v2' }))
+    expect((await first).saved).toBe(true)
+    expect(h.session.state.get().voice).toBe('v2')
 
-    const latest = h.session.beginVoiceSave('book-1', 'http:plan')
-    h.session.setListenVoice('v3', { deferPlanRefresh: true })
-    expect(h.session.rollbackVoiceSave(latest)).toBe('v2')
+    const latest = h.session.saveNarratorVoice('book-1', 'http:plan', 'v3')
+    gates[1]?.fail(new Error('保存失败'))
+    const outcome = await latest
+    expect(outcome.saved).toBe(false)
+    expect(outcome.rollbackVoice).toBe('v2')
+    expect(h.session.state.get().voice).toBe('v2')
   })
 
   it('旧失败被更新保存取代；确认只前进不倒退', async () => {
-    const h = await playing()
-    const older = h.session.beginVoiceSave('book-1', 'http:plan')
-    h.session.setListenVoice('v2', { deferPlanRefresh: true })
-    const newer = h.session.beginVoiceSave('book-1', 'http:plan')
-    h.session.setListenVoice('v3', { deferPlanRefresh: true })
-
-    expect(h.session.confirmVoiceSave(newer, 'v3')).toBe(true)
-    expect(h.session.rollbackVoiceSave(older), '旧失败不得写回').toBeUndefined()
-    expect(h.session.confirmVoiceSave(older, 'v2'), '旧成功不算最新').toBe(false)
+    const gates: CastGate[] = []
+    const h = await playing([], gatedSaveCast(gates))
+    const older = h.session.saveNarratorVoice('book-1', 'http:plan', 'v2')
+    const newer = h.session.saveNarratorVoice('book-1', 'http:plan', 'v3')
+    gates[1]?.release(castViewOf({ narratorVoiceId: 'v3' }))
+    expect((await newer).saved).toBe(true)
+    gates[0]?.release(castViewOf({ narratorVoiceId: 'v2' }))
+    const olderOutcome = await older
+    expect(olderOutcome.saved, '旧成功不再改写已确认值').toBe(false)
+    expect(h.session.state.get().voice, '迟到旧成功不推翻新确认').toBe('v3')
   })
 
-  it('按架位与朗读源隔离；停止会话后旧票据作废', async () => {
-    const h = await playing()
-    const ticket = h.session.beginVoiceSave('book-1', 'http:plan')
-    h.session.setListenVoice('v2', { deferPlanRefresh: true })
-    const otherEngine = h.session.beginVoiceSave('book-1', 'http:other')
-    const otherBook = h.session.beginVoiceSave('book-2', 'http:plan')
+  it('旧失败不写回；更新失败回到最近确认后迟到的旧成功仍可接任', async () => {
+    const gates: CastGate[] = []
+    const h = await playing([], gatedSaveCast(gates))
+    const older = h.session.saveNarratorVoice('book-1', 'http:plan', 'v2')
+    const newer = h.session.saveNarratorVoice('book-1', 'http:plan', 'v3')
+    gates[1]?.fail(new Error('保存失败'))
+    const failed = await newer
+    expect(failed.rollbackVoice).toBe('v1')
+    gates[0]?.release(castViewOf({ narratorVoiceId: 'v2' }))
+    expect((await older).saved).toBe(true)
+    expect(h.session.state.get().voice).toBe('v2')
+  })
 
-    expect(h.session.rollbackVoiceSave(otherEngine), '别的朗读源不回滚当前声音').toBeUndefined()
-    expect(h.session.rollbackVoiceSave(otherBook), '别的架位不回滚当前书').toBeUndefined()
-    expect(h.session.rollbackVoiceSave(ticket)).toBe('v1')
+  it('按架位与朗读源隔离；停止会话后旧保存作废', async () => {
+    const gates: CastGate[] = []
+    const h = await playing([], gatedSaveCast(gates))
+    const mine = h.session.saveNarratorVoice('book-1', 'http:plan', 'v2')
+    const otherEngine = h.session.saveNarratorVoice('book-1', 'http:other', 'x')
+    const otherBook = h.session.saveNarratorVoice('book-2', 'http:plan', 'y')
+
+    gates[1]?.fail(new Error('别的源失败'))
+    gates[2]?.fail(new Error('别的书失败'))
+    expect((await otherEngine).rollbackVoice, '非实时源失败交回该键基准供待机回滚').toBeNull()
+    expect((await otherBook).rollbackVoice, '非实时书失败交回该键基准供待机回滚').toBeNull()
+    expect(h.session.state.get().voice, '别的源 / 别的书失败不改写当前正在播的声音').toBe('v2')
+    gates[0]?.fail(new Error('当前失败'))
+    expect((await mine).rollbackVoice).toBe('v1')
+
+    const beforeStop = h.session.saveNarratorVoice('book-1', 'http:plan', 'v3')
     h.session.stopListening()
-    expect(h.session.rollbackVoiceSave(ticket), '停止后旧保存不再有资格改会话').toBeUndefined()
+    gates[3]?.fail(new Error('停止后迟到失败'))
+    const stopped = await beforeStop
+    expect(stopped.saved).toBe(false)
+    expect(stopped.rollbackVoice, '停止后旧保存不再有资格改会话').toBeUndefined()
   })
 })

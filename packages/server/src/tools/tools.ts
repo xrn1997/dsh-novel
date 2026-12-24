@@ -26,7 +26,7 @@ import { pickShelfItem, SHELF_ITEM_FIELDS } from './shelf-item.js'
 import type { ShelfItem } from './shelf-item.js'
 import { failedSources, truncationNotice } from './search-value.js'
 
-/** defineTool 产物；registerTools 的 ctxLike 镜像 Cordis ToolRuntime。 */
+/** defineTool 产物。 */
 export type ToolDefinition = ReturnType<typeof defineTool>
 
 /** action 必填项不在静态 schema 中；策略目标交给宿主策略层（`tools/pre-execute` / `tools.guard`）。 */
@@ -40,10 +40,6 @@ export interface ToolActivationLike {
   readonly agent?: unknown
 }
 export type ToolWhen = (context: ToolActivationLike) => boolean
-
-export interface ToolsCtxLike {
-  tools: { register(t: ToolDefinition, options?: { when?: ToolWhen }): () => void }
-}
 
 /** action 行是唯一清单：schema 的 enum 由行派生，按行声明的 `needs` 拦缺参；静默兜底会写出读不了的书（宁炸不猜）。 */
 const requireArgs = (action: string, present: object, needs: readonly string[]): void => {
@@ -773,26 +769,4 @@ export function buildTools(service: ReadingService, policy?: ToolPolicySink): To
     policy({ name: tool.name, parameters: tool.parameters, checkAction: checkActionOf(rows, tool.name) })
   }
   return hardened
-}
-
-/** 按定义表注册并返回聚合 disposer：新旧两条投递路径共用的注册形状。
- *  暴露判据由调用方交（`ADR-0144`），档位语义在 `tools/exposure.ts`；不交 `when` 就常驻。
- *  三档都不在注册期取舍——`off` 在逐 step 路径由判据恒 false 表达，新宿主用空可见集（`tools/agent-surface.ts`）。 */
-export function registerToolDefinitions(
-  ctxLike: ToolsCtxLike,
-  definitions: readonly ToolDefinition[],
-  when?: ToolWhen,
-): () => void {
-  const gate = when === undefined ? undefined : { when }
-  const disposers = definitions.map((t) =>
-    gate === undefined ? ctxLike.tools.register(t) : ctxLike.tools.register(t, gate),
-  )
-  return () => {
-    for (const d of disposers) d()
-  }
-}
-
-/** 注册六工具并返回聚合 disposer（buildTools + registerToolDefinitions 的直装入口）。 */
-export function registerTools(ctxLike: ToolsCtxLike, service: ReadingService, when?: ToolWhen): () => void {
-  return registerToolDefinitions(ctxLike, buildTools(service), when)
 }

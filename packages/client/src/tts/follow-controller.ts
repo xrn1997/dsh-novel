@@ -28,6 +28,14 @@ export interface FollowStep {
   paragraphIndex: number
 }
 
+/** 摸鱼舞台的跟读窄口（`ADR-0128`）：视图只执行动作，让位状态与章级同步都归 controller。 */
+export interface MoyuFollowPort {
+  readonly yielded: boolean
+  readonly takeOver: () => void
+  readonly resume: () => void
+  readonly syncPlayback: (live: FollowSyncInput | null) => FollowSyncDecision
+}
+
 /**
  * 播放推进的**唯一分类**：同一段 / 同章下一段 / 下一章开头 / 其余显式跳转。
  * 三种阅读模式共用这一条事实，各自只决定拿它怎么动视口（`ADR-0084` / `ADR-0115`）。
@@ -40,6 +48,24 @@ export function classifyFollow(prev: FollowStep | null, next: FollowStep): Follo
   if (prev.index === next.index && next.paragraphIndex === prev.paragraphIndex + 1) return 'next-paragraph'
   if (next.index === prev.index + 1 && next.paragraphIndex === 0) return 'next-chapter'
   return 'explicit'
+}
+
+/** 章级同步一拍的现场：播放位置 + 视图当前章（判跳章意图）。 */
+export interface FollowSyncInput extends FollowLive {
+  /** 视图当前章：用来判要不要跟章跳转；`null` / 省略 = 不判。 */
+  currentChapter?: number | null
+  /** 目录总章数：`null` = 目录未就绪（不跳章）；省略 = 不设上限。 */
+  chapterCount?: number | null
+}
+
+/** 章级同步的决策：视图只执行，不自己再判一次。 */
+export interface FollowSyncDecision {
+  /** 这一拍是否跟随（读者未让位，或本次显式跳转已接回）。 */
+  follow: boolean
+  /** 相对上一拍是显式跳转（跳段 / 跳章 / 拖滑杆）：视图据此校准落位。 */
+  explicit: boolean
+  /** 应请求跳到的章号（需跟章且与视图当前章不同）；`null` = 不用跳。 */
+  jumpTo: number | null
 }
 
 export interface FollowControllerDeps {
@@ -71,6 +97,13 @@ export interface FollowController {
   onRelocation(target: ReaderRevealTarget): void
   /** 听书会话开始 / 结束 / 换书：跟随回到默认开；会话不在时丢掉过期 relocation。 */
   onSessionChange(active: boolean): void
+  /**
+   * 播放现场推进一拍（翻页 / 摸鱼共用）：记住上一拍位置、显式跳转（跳段 / 跳章 / 拖滑杆）自动接回
+   * 跟随、按视图当前章判跟章跳转意图。`null` / 现场不是本书 = 清掉基线。
+   * 返回值读的是**此刻**的跟随状态——`resume()` 之后同一拍立刻生效，不经过 React 快照
+   * （旧实现读渲染期 `yielded` 快照会在显式 seek 后丢掉跨章跳转）。
+   */
+  syncPlayback(live: FollowSyncInput | null): FollowSyncDecision
 }
 
 export function createFollowController(deps: FollowControllerDeps): FollowController {
@@ -85,6 +118,8 @@ export function createFollowController(deps: FollowControllerDeps): FollowContro
   let relocation: ReaderRevealTarget | null = null
   /** 最近一次落位过的段：同一段不重复落；`null` = 下一次落位算起播/定位的显式顶对齐。 */
   let placed: ReaderRevealTarget | null = null
+  /** 章级同步的上一拍位置（翻页 / 摸鱼共用）：会话结束 / 换书清空。 */
+  let chapterBaseline: FollowStep | null = null
 
   const usable = (live: FollowLive): boolean => listenScopeOf(live, deps.bookKey).showing
 
@@ -157,7 +192,32 @@ export function createFollowController(deps: FollowControllerDeps): FollowContro
     onSessionChange(active) {
       setFollowing(true)
       placed = null
+      chapterBaseline = null
       if (!active) relocation = null
+    },
+
+    syncPlayback(live) {
+      if (live === null || !usable(live)) {
+        chapterBaseline = null
+        return { follow: false, explicit: false, jumpTo: null }
+      }
+      const next: FollowStep = { index: live.chapterIndex, paragraphIndex: live.paragraphIndex }
+      const prev = chapterBaseline
+      chapterBaseline = next
+      let explicit = false
+      if (prev !== null) {
+        explicit = classifyFollow(prev, next) === 'explicit'
+        // 显式 seek / 跳段 / 跳章是「重新接上」：清掉让位；自然推进不清。
+        if (explicit) setFollowing(true)
+      }
+      const follow = following
+      let jumpTo: number | null = null
+      if (follow && typeof live.currentChapter === 'number' && live.chapterIndex !== live.currentChapter) {
+        const count = live.chapterCount
+        const inRange = count === undefined || (count !== null && live.chapterIndex >= 0 && live.chapterIndex < count)
+        if (inRange) jumpTo = live.chapterIndex
+      }
+      return { follow, explicit, jumpTo }
     },
   }
 }

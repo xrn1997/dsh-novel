@@ -11,7 +11,7 @@ import type { SpeechEngine } from './speech-registry.js'
 import type { TtsSynthesisPlan } from './tts.js'
 import { catalogVoice, voiceScope, countVoicesForLanguage } from './voice-presets.js'
 
-export type ServiceReader = (name: 'textToSpeech') => unknown
+export type ServiceReader = (name: 'textToSpeech' | 'speechSynthesis') => unknown
 
 function throwUnavailable(reason: string): never {
   throw new TtsSynthesisError('TTS_ENGINE_UNAVAILABLE', reason)

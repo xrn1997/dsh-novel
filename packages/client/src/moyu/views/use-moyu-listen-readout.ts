@@ -34,6 +34,7 @@ export interface ListenReadout {
   listenAria: string
   listenChapterLabel: string
   draftRate: number
+  listenSources: TtsSourceInfo[] | null
 }
 
 /** 待机草稿里的播放参数（不含起播定位：`target` 是控制卡的「开始朗读」专属）。
@@ -200,5 +201,6 @@ export function useMoyuListenReadout(input: {
     listenAria,
     listenChapterLabel,
     draftRate,
+    listenSources,
   }
 }

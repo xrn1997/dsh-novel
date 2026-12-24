@@ -1,7 +1,7 @@
 import { useShortcut } from '../../ui/shortcuts.js'
 import { skipKey } from '../../app/util.js'
 import type { ReactNode } from 'react'
-import { useReaderTtsBridge } from './use-reader-tts-bridge.js'
+import { useReaderLifecycle } from '../reader-lifecycle.js'
 import type { CSSProperties } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { LOCAL_SOURCE_ID, queries } from '@dsh-novel/shared/wire.js'
@@ -15,9 +15,6 @@ import { navigate, setPref } from '../../app/store.js'
 import { ReaderScene } from '../reader-scene.js'
 import { nextChapterIndex } from '../reader-load.js'
 import { addShelfSeat } from '../../shelf/shelf-model.js'
-import { takeReaderRelocation, ttsPlayer } from '../../tts/player.js'
-import { classifyFollow } from '../../tts/follow-controller.js'
-import { setReadingProbe } from '../reading-probe.js'
 import { TtsBar } from '../../tts/TtsBar.js'
 import { ttsErrorMessage } from '../../tts/tts-error.js'
 import { displayChapterTitle, isDarkPaper, paperInk, paperLiveInk, centerInScroller } from '../../app/util.js'
@@ -61,50 +58,32 @@ export function ReaderView({
   const {
     t,
     prefs,
-    isScrollView,
-    isPaged,
-    isMoyu,
-    sessionPaged,
-    typesetKey,
-    typesetKeyRef,
-    prevSessionPagedForTypesetRef,
-    listen,
-    bodyRef,
-    sentinelRef,
-    chapterRefs,
-    relocationRef,
-    ttsBarRef,
-    ttsSettingsOpen,
-    setTtsSettingsOpen,
-    pagedLocateTick,
-    setPagedLocateTick,
-    pagedProbeParagraphRef,
-    moyuProbePositionRef,
-    lastPagedListenRef,
-    wasPagedRef,
-    takeOverReading,
-    barRef,
-    binding,
+    mode,
     session,
+    state: st,
+    listen,
     follow,
-    followYielded,
-    moyuFollow,
-    st,
-    toc,
-    navigation,
-    chapters,
-    loadingIdx,
-    error,
-    currentChapter,
-    returnDepth,
-    onListenFrom,
-    onMoyuListenFrom,
-    onStartFromReading,
-    onListenPill,
-    onMoyuListen,
-    followBottomInset,
-    locateListen,
-  } = useReaderTtsBridge(sourceId, bookKey, title, deps)
+    anchors,
+    tts,
+    afterRender,
+  } = useReaderLifecycle(sourceId, bookKey, title, deps)
+  const { isPaged, isMoyu } = mode
+  const { toc, navigation, chapters, loadingIdx, error, currentChapter, returnDepth } = st
+  const { bodyRef, sentinelRef, chapterRefs, barRef, ttsBarRef, pagedProbeParagraphRef, moyuProbePositionRef } = anchors
+  const {
+    settingsOpen: ttsSettingsOpen,
+    setSettingsOpen: setTtsSettingsOpen,
+    pagedLocateTick,
+    startFromReading,
+    fromParagraph,
+    fromMoyuParagraph,
+    togglePill,
+    listenWith,
+    locate: locateListen,
+    bottomInset: followBottomInset,
+  } = tts
+  const { yielded: followYielded, takeOver: takeOverReading, moyuPort } = follow
+  const currentChapterContent = chapters[currentChapter] ?? null
 
   /** 角落浮层、注释载荷、Esc 归属、离开一问与入架写入归 `client/reader/reader-scene.ts`；视图只持它的
    *  投影与命令，外加一份导出范围草稿（缺省/档位/校验归 `export-run`）。 */
@@ -282,141 +261,6 @@ export function ReaderView({
   }, [deps, sourceId, bookKey])
   const hasImportNotes = importNotes !== null && importNotes.length > 0
 
-  // 模式开关先于开会话：翻页模式没有滚动视口，会话里的恢复/跳章/预取必须走无 pendingJump 的路径。
-  // effect 声明次序即执行次序（这个在下面 open 之前），首帧也不会让 open 走错模式。
-  useEffect(() => {
-    session.setPaged(sessionPaged)
-  }, [session, sessionPaged])
-
-  // 进入：开会话；卸载：关会话。「回阅读器」的一次性重定位在这里**按书键**取走（消费即摘）：
-  // 章号先按不写进度的恢复路径站定，精确段由随后的 `session.reveal` 落位（write:false）。
-  useEffect(() => {
-    chapterRefs.current = []
-    const held = relocationRef.current
-    const target =
-      held !== null && held.sourceId === sourceId && held.bookKey === bookKey
-        ? held.target
-        : takeReaderRelocation(sourceId, bookKey)
-    relocationRef.current = { sourceId, bookKey, target }
-    if (target !== null) follow.onRelocation(target)
-    void session.open(sourceId, bookKey, target === null ? null : { chapterIndex: target.index, offsetRatio: 0 })
-    return () => session.dispose()
-  }, [follow, session, sourceId, bookKey, chapterRefs, relocationRef])
-
-  /** 滚动由 binding 注册探针，翻页和摸鱼在这里注册各自的测量方法。播放层只读章段，不区分模式（ADR-0127）。 */
-  useEffect(() => {
-    if (!isScrollView) {
-      wasPagedRef.current = true
-      if (isPaged) {
-        setReadingProbe(() => {
-          return {
-            chapterIndex: session.currentPosition.chapterIndex,
-            paragraphIndex: pagedProbeParagraphRef.current?.() ?? 0,
-          }
-        })
-        return () => {
-          setReadingProbe(null)
-        }
-      }
-      if (isMoyu) {
-        // 只有舞台持有滚动区，正文未挂载时不能拿上一次的段号代替。
-        setReadingProbe(() => {
-          const measure = moyuProbePositionRef.current
-          return measure === null ? null : measure()
-        })
-        return () => {
-          setReadingProbe(null)
-        }
-      }
-      return
-    }
-    // 切回滚动：滚动 DOM 刚提交，先由 binding.mount 刷新真实滚动容器再落位到保存/锚点位置；
-    // 否则首帧 portEl 仍为 null，会把滚动位写到 window 上、.novel-main 留在 0 导致章号倒退。
-    const shouldRestore = wasPagedRef.current
-    wasPagedRef.current = false
-    const anchor = shouldRestore ? session.takeModeAnchor() : null
-    const scrollAnchor = anchor === null ? null : { chapterIndex: anchor.index, paragraphIndex: anchor.paragraphIndex }
-    binding.mount(
-      session,
-      shouldRestore
-        ? {
-            beforeFeed: () => {
-              session.scrollToSavedPosition(scrollAnchor)
-            },
-          }
-        : undefined,
-    )
-    return () => {
-      binding.unmount()
-    }
-  }, [binding, session, isScrollView, isPaged, isMoyu, wasPagedRef, pagedProbeParagraphRef, moyuProbePositionRef])
-
-  /** 翻页与摸鱼模式预取相邻章（N±1）：本章正文到位后静默拉取前后各一章，前后翻章都无等待。 */
-  const currentChapterContent = chapters[currentChapter] ?? null
-  useEffect(() => {
-    if (!sessionPaged || toc === null || currentChapterContent === null) return
-    if (currentChapter + 1 < toc.length) {
-      session.prefetchChapter(currentChapter + 1)
-    }
-    if (currentChapter > 0) session.prefetchChapter(currentChapter - 1)
-  }, [sessionPaged, toc, currentChapter, currentChapterContent, session])
-
-  /** 翻页模式听书进度同步：
-   *  - 用户在听书条上主动拖滑杆、点上一段/上一章/下一章（非自然推进）时自动恢复跟随并校准；
-   *  - 跟随态下若听书章号与当前章不同（含已预取的下一章），立即切章并由 BookStage 对齐高亮段落。
-   *  推进分类只认 `classifyFollow`（三种阅读模式共用），本视图只决定翻不翻页。 */
-  useEffect(() => {
-    if (!isPaged || !listen.showing) {
-      lastPagedListenRef.current = null
-      return
-    }
-    const prev = lastPagedListenRef.current
-    lastPagedListenRef.current = { chapterIndex: listen.chapterIndex, paragraphIndex: listen.paragraphIndex }
-    const advance = classifyFollow(
-      prev === null ? null : { index: prev.chapterIndex, paragraphIndex: prev.paragraphIndex },
-      { index: listen.chapterIndex, paragraphIndex: listen.paragraphIndex },
-    )
-    const explicitTtsSeek = prev !== null && advance === 'explicit'
-    const shouldFollow = !followYielded || explicitTtsSeek
-    if (explicitTtsSeek) {
-      follow.resume()
-      setPagedLocateTick((n) => n + 1)
-    }
-    if (!shouldFollow || toc === null) return
-    if (listen.chapterIndex < 0 || listen.chapterIndex >= toc.length) return
-    if (listen.chapterIndex !== currentChapter) {
-      session.requestJump(listen.chapterIndex)
-    }
-  }, [
-    isPaged,
-    listen.showing,
-    listen.chapterIndex,
-    listen.paragraphIndex,
-    followYielded,
-    follow,
-    toc,
-    currentChapter,
-    session,
-    lastPagedListenRef,
-    setPagedLocateTick,
-  ])
-
-  /** 播放推进时自动跟随。滚动模式由 follow-controller 驱动 session.reveal；翻页模式由上方跨章 effect +
-   *  BookStage 页内同步接管，避免在会话里留下挂起的纵向 pendingReveal。 */
-  useEffect(() => {
-    if (!isScrollView) return
-    const live = ttsPlayer.get()
-    follow.onPlayback(
-      {
-        active: live.active,
-        bookKey: live.bookKey,
-        chapterIndex: live.chapterIndex,
-        paragraphIndex: live.paragraphIndex,
-      },
-      followBottomInset(),
-    )
-  }, [isScrollView, follow, listen.showing, listen.chapterIndex, listen.paragraphIndex, followBottomInset])
-
   /** 拍点后回调：目录高亮重算（章块到货后 DOM 才可测）；精确落位归会话的 `afterRender`，视图不另记账。 */
   const afterBeat = (): void => {
     recomputeNavActive()
@@ -424,25 +268,8 @@ export function ReaderView({
   /** 每次渲染后的**唯一一道门**（无条件调用）：这一帧要不要测量由绑定按会话的 DOM 版本裁，
    *  「只改了 currentChapter」这类渲染自然不拍，新加影响布局的来源也不用回来改视图。 */
   useEffect(() => {
-    if (!isScrollView) return
-    binding.rendered(st.domRevision, afterBeat)
+    afterRender(afterBeat)
   })
-
-  /** 字号/行距/栏宽变化 → 排版复位：触发归视图（提交后的 effect 知道新排版落定），采点、复位算式
-   *  与 miss/重采分支归会话的 `applyTypesetRelocation`。effect 只依赖三个排版量、不写 prefs。 */
-  useEffect(() => {
-    const wasPaged = prevSessionPagedForTypesetRef.current
-    prevSessionPagedForTypesetRef.current = sessionPaged
-    // 模式切换不是排版变化：非滚动期间与刚切回滚动的那一拍只同步指纹、不走滚动复位；
-    // 切回滚动的位置由 `scrollToSavedPosition` 负责，避免两套落位互相拉扯。
-    if (sessionPaged || wasPaged) {
-      typesetKeyRef.current = typesetKey
-      return
-    }
-    if (typesetKeyRef.current === typesetKey) return
-    typesetKeyRef.current = typesetKey
-    session.applyTypesetRelocation()
-  }, [sessionPaged, typesetKey, session, prevSessionPagedForTypesetRef, typesetKeyRef])
 
   const onPagedChangeChapter = useCallback(
     (nextChapter: number): void => {
@@ -561,15 +388,15 @@ export function ReaderView({
           listen={listen}
           importNotesCount={importNotes?.length ?? 0}
           onOpenExport={openExport}
-          onListen={onMoyuListen}
-          onListenFrom={onMoyuListenFrom}
+          onListen={listenWith}
+          onListenFrom={fromMoyuParagraph}
           onClose={closeMoyu}
           onNavigate={onBodyNavigate}
           onTtsError={(cause) => deps.pushError(ttsErrorMessage(t, cause))}
           apiGet={deps.apiGet}
           overlays={moyuOverlays}
           probePositionRef={moyuProbePositionRef}
-          follow={moyuFollow}
+          follow={moyuPort}
         />
       )}
       {/* 偏好/导出面板遮罩：挂 reader 根容器盖满阅读区；遮罩在不在场读阅读场景的 `mask` 投影。 */}
@@ -616,7 +443,7 @@ export function ReaderView({
         onToggleToc={() => {
           scene.toggle('toc')
         }}
-        onListen={onListenPill}
+        onListen={togglePill}
       />
       {/* 错误重试要真的重拉：会话错误走 session.retry，导出错误才复位导出态。 */}
       {shownError !== null && (
@@ -779,7 +606,7 @@ export function ReaderView({
           buttonHandlers={listenFrom.buttonHandlers}
           onClear={listenFrom.clear}
           onListen={(at) => {
-            onListenFrom(at.chapterIndex, at.paragraphIndex)
+            fromParagraph(at.chapterIndex, at.paragraphIndex)
           }}
         />
       )}
@@ -790,7 +617,7 @@ export function ReaderView({
           apiGet={deps.apiGet}
           pushError={deps.pushError}
           onLocate={locateListen}
-          onStartFromReading={onStartFromReading}
+          onStartFromReading={startFromReading}
           rootRef={ttsBarRef}
           onPanelOpenChange={setTtsSettingsOpen}
         />

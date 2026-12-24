@@ -1,21 +1,34 @@
-import { skipKey } from '../../app/util.js'
-import { type MoyuStageProps, useMoyuStageBindings } from './use-moyu-stage-bindings.js'
+import { useMoyuStageController } from './moyu-stage-controller.js'
+import { useMoyuStageLayout } from './moyu-stage-layout.js'
+import { useMoyuNotice } from './use-moyu-notice.js'
+import { useCopy } from '../../copy/index.js'
+import { EMPTY_PROJECTION, useMoyuTurnProjections } from './moyu-stage-projection.js'
+import { useMoyuStreaming } from './use-moyu-streaming.js'
+import { MoyuClock } from '../clock.js'
+import { isNarrowMoyuStageOf, narrowBasisWidthOf } from '../geometry.js'
+import { moyuRevealMemoryOf } from '../reveal.js'
+import { ttsPlayer } from '../../tts/player.js'
+import { listenFaceOf } from '../../tts/listen-readout.js'
+import { useTtsSources } from '../../tts/use-tts-sources.js'
+import type { RefObject } from 'react'
+import type { ReadingPosition } from '../../reader/reading-probe.js'
+import type { ReaderScene, ReaderSceneState } from '../../reader/reader-scene.js'
+import type { ReaderSession, ReaderSessionState } from '../../reader/reader-session.js'
+import type { Prefs } from '../../app/store.js'
+import type { ListenScope } from '../../tts/listen-scope.js'
+import type { MoyuFollowPort } from '../../tts/follow-controller.js'
+import type { ListenStartOptions } from '../../tts/player.js'
+import type { LinkRole, ReadingTarget } from '@dsh-novel/shared/wire.js'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef } from 'react'
-import { useIsomorphicLayoutEffect } from '../../app/use-isomorphic-layout-effect.js'
-import { isPinnedToTail } from '../stream.js'
 import { useChapterIndex } from './moyu-chapter-index.js'
-import { useMoyuLaunch } from './use-moyu-launch.js'
-import { useMoyuDraftBinding } from './use-moyu-draft-binding.js'
-import { useMoyuListenReadout } from './use-moyu-listen-readout.js'
-import { useMoyuScroll } from './use-moyu-scroll.js'
-import { useMoyuSubmit } from './use-moyu-submit.js'
+import { moyuDraftAudioOverrides, useMoyuListenReadout } from './use-moyu-listen-readout.js'
+import { useMoyuComposer } from './MoyuComposer.js'
+import { useListenFromParagraph } from '../../reader/views/listen-from-paragraph.js'
+import { useDialogContract } from '../../ui/dialog.js'
 import { useMoyuDockMetrics } from './use-moyu-dock-metrics.js'
-import { useMoyuReadingSample } from './use-moyu-reading-sample.js'
 import { useMoyuChapterNav } from './use-moyu-chapter-nav.js'
-import { useMoyuListenFollow } from './use-moyu-listen-follow.js'
 import { useQuickEntries } from './moyu-quick-entries.js'
-import { useMoyuVisited } from './use-moyu-visited.js'
-import { useMoyuComposerActions } from './use-moyu-composer-actions.js'
+import { useMoyuChat } from './MoyuChat.js'
 import {
   previewNodeOf,
   previewTabNameOf as previewTabNameOfOf,
@@ -23,26 +36,14 @@ import {
   tabIconOf as tabIconOfOf,
 } from './moyu-preview-view.js'
 import { MoyuFilesTree } from './MoyuFilesTree.js'
-import { MoyuStageShell } from './MoyuStageShell.js'
+import { MoyuStageChrome } from './MoyuStageChrome.js'
 import type { MoyuDockProps } from './MoyuDock.js'
 
 import { setPref, useStore } from '../../app/store.js'
 
-import {
-  pauseListening,
-  playFromReadingPosition,
-  refreshListenPlan,
-  setListenRate,
-  setListenTimer,
-  skipChapter,
-  skipParagraph,
-  stopListening,
-} from '../../tts/player.js'
-
 import { toggleListenPlayback } from '../../tts/listen-actions.js'
 import { ttsErrorMessage } from '../../tts/tts-error.js'
 import { panelShelf } from '../../shelf/panel-shelf.js'
-import { classifyFollow } from '../../tts/follow-controller.js'
 
 import type { PreviewTab } from './types.js'
 import { EscStopSequence, deriveMoyuEscState, escLayerOf, measureMoyuStageRect } from '../stage-chrome.js'
@@ -50,405 +51,407 @@ import { EscStopSequence, deriveMoyuEscState, escLayerOf, measureMoyuStageRect }
 export { EscStopSequence, deriveMoyuEscState, escLayerOf, measureMoyuStageRect }
 export type { MoyuEscAction, MoyuEscState, MoyuLayerSource, MoyuStageRect } from '../stage-chrome.js'
 export { MoyuOverlayLayer } from './moyu-parts.js'
-export type { MoyuStageProps, MoyuFollowPort } from './use-moyu-stage-bindings.js'
+export interface MoyuStageProps {
+  /** 舞台只调跳章这一个会话动词；整个 ReaderSession 的声明会把可调用面放大成「什么都能做」。 */
+  session: Pick<ReaderSession, 'requestJump'>
+  sourceId: string
+  bookKey: string
+  title: string
+  state: ReaderSessionState
+  prefs: Prefs
+  /** 舞台只调退出与开浮层两个场景动词。 */
+  scene: Pick<ReaderScene, 'exitToShelf' | 'toggle'>
+  sceneState: ReaderSceneState
+  listen: ListenScope
+  importNotesCount: number
+  onOpenExport: () => void
+  onListen: (options?: ListenStartOptions) => void
+  /** 「从本段听」：独立于 onListen 的开关语义，始终按显式章段起播。 */
+  onListenFrom: (
+    chapterIndex: number,
+    paragraphIndex: number,
+    draftOverrides?: Omit<ListenStartOptions, 'target'>,
+  ) => void
+  onClose: () => void
+  onNavigate: (target: ReadingTarget, role: LinkRole) => void
+  onTtsError: (cause: unknown) => void
+  /** 听书设置卡的引擎清单读面（宿主 /novel-api；与阅读器听书条同一束）。 */
+  apiGet: <T>(path: string) => Promise<T>
+  overlays?: ReactNode
+  /** 文件坞初值（测试缝）：缺省恒收起，不看屏宽——章节列表类导航面在三种阅读方式里都是按需面。 */
+  defaultDockOpen?: boolean
+  /** 阅读位置量法的出口（与翻页模式的 `BookStage.probeParagraphRef` 同一形态）：舞台把
+   *  「此刻在哪一章哪一段」写进来，阅读器在同一个探针槽里注册——三种阅读方式都由阅读器回答
+   *  「你在哪」，播放层不按模式分支。 */
+  probePositionRef?: RefObject<(() => ReadingPosition | null) | null>
+  /** 跟读让位状态的窄口（见 `MoyuFollowPort`）：舞台不自己存「用户接管过没有」。 */
+  follow: MoyuFollowPort
+}
+
+/** 揭示进度、菜单层级和滚动位置会影响多个视图。若各子组件分别持有这些状态，
+ *  Esc 和滚动处理就得重新拼出现场。这里汇集行为 hook 的读数和动作，再由舞台分给各视图。 */
+export type { MoyuFollowPort } from '../../tts/follow-controller.js'
 export function MoyuStage(props: MoyuStageProps): ReactNode {
   const model = useStageModel(props)
-  return <MoyuStageShell {...model} />
+  return <MoyuStageChrome stage={model} />
 }
 
 export type MoyuStageModel = ReturnType<typeof useStageModel>
 
-function controlOwnsKey(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable ||
-      target.closest('input,textarea,button,select,a[href],[role="separator"],[role="button"]') !== null)
-  )
-}
-
 function useStageModel(props: MoyuStageProps) {
-  const bindings = useMoyuStageBindings(props)
   const {
-    completeReveal,
+    session,
+    bookKey,
+    title,
+    state,
+    prefs,
+    scene,
+    sceneState,
+    listen,
+    importNotesCount,
+    onOpenExport,
+    onListen,
     onClose,
+    onNavigate,
     onTtsError,
-    setActiveTab,
-    setChapterFilter,
-    setDockOpen,
-    setExpandedGroups,
-    setExpandedThinking,
-    setFoldedTurns,
-    setListenDraft,
-    setListenPanelOpen,
-    setOpenResults,
-    setShowToBottom,
+    apiGet,
+    overlays,
+    defaultDockOpen,
+    probePositionRef,
+    follow,
+  } = props
+  const t = useCopy()
+  const tts = useStore(ttsPlayer)
+  const currentChapter = state.currentChapter
+  const toc = state.toc
+  const currentContent = state.chapters[currentChapter] ?? null
+  /** 全局 error 属于上次失败；新章仍在载时不能把它归档或渲染成新章失败。 */
+  const currentLoadError = currentContent === null && state.loadingIdx !== currentChapter ? state.error : null
+  const turnProjections = useMoyuTurnProjections(state.chapters, toc, bookKey)
+  const currentProjection = turnProjections[currentChapter] ?? EMPTY_PROJECTION
+  const totalChars = currentProjection.total
+  /** 正文只留当前章：不累积历史轮次——从第 6 章跳去第 5 章时，旧模型会把两轮串成
+   *  「先 6 后 5」的一问一答，与阅读页的心智相反。章还没内容、也没有错误时不入流（避免空轮）。 */
+  const turns = useMemo<number[]>(
+    () => (toc === null || (currentContent === null && currentLoadError === null) ? [] : [currentChapter]),
+    [toc, currentChapter, currentContent, currentLoadError],
+  )
+  /** 输入法组合期间退回「textarea 自己画字」：镜面层拿不到组合串的下划线，透明字会让拼音看不见。 */
+  const { controller, state: uiState } = useMoyuStageController(defaultDockOpen)
+  // 舞台 DOM 量测点：只做节点绑定与拖动测宽；界面状态全住 MoyuStageController。
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const conversationRef = useRef<HTMLDivElement | null>(null)
+  const treeRef = useRef<HTMLDivElement | null>(null)
+  const dockRef = useRef<HTMLElement | null>(null)
+  const addTabBtnRef = useRef<HTMLButtonElement | null>(null)
+  const filesMoreBtnRef = useRef<HTMLButtonElement | null>(null)
+  const stripTabsRef = useRef<HTMLDivElement | null>(null)
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null)
+  const viewsBtnRef = useRef<HTMLButtonElement | null>(null)
+  const commandBtnRef = useRef<HTMLButtonElement | null>(null)
+  const searchSettingsBtnRef = useRef<HTMLButtonElement | null>(null)
+  const chapterBtnRef = useRef<HTMLButtonElement | null>(null)
+  const chapterDetailBtnRef = useRef<HTMLButtonElement | null>(null)
+  const readingStatsBtnRef = useRef<HTMLButtonElement | null>(null)
+  const listenBtnRef = useRef<HTMLButtonElement | null>(null)
+  const listenSettingsBtnRef = useRef<HTMLButtonElement | null>(null)
+  const wasListenPanelOpenRef = useRef(false)
+  const chapterListRef = useRef<HTMLDivElement | null>(null)
+  const workspaceBtnRef = useRef<HTMLButtonElement | null>(null)
+  const presetBtnRef = useRef<HTMLButtonElement | null>(null)
+  const permissionBtnRef = useRef<HTMLButtonElement | null>(null)
+  const { notices, setNotices, toast, setToast } = useMoyuNotice()
+  const focusDockTabOrTree = useCallback((): void => {
+    window.requestAnimationFrame(() => {
+      const activeTab =
+        dockRef.current?.querySelector<HTMLElement>('.novel-moyu-dock-tab.is-on .novel-moyu-dock-tab-main') ?? null
+      if (activeTab !== null) {
+        activeTab.focus()
+        return
+      }
+      treeRef.current?.focus()
+    })
+  }, [])
+  const closeQuickOpen = useCallback(
+    (cause: 'escape' | 'outside' = 'escape'): void => {
+      controller.setQuickOpen(false)
+      if (cause !== 'outside') focusDockTabOrTree()
+    },
+    [controller, focusDockTabOrTree],
+  )
+  const layout = useMoyuStageLayout({ stageRef, dockRef, quickOpen: uiState.quickOpen })
+  const overlay = {
+    ...uiState,
+    controller,
+    ...layout,
+    notices,
+    setNotices,
+    toast,
     setToast,
-    takeOverFollow,
-  } = bindings
+    stageRef,
+    conversationRef,
+    treeRef,
+    dockRef,
+    focusDockTabOrTree,
+    closeQuickOpen,
+    openPreviewTab: controller.openPreviewTab,
+    closePreviewTab: controller.closePreviewTab,
+    closeOtherPreviewTabs: controller.closeOtherPreviewTabs,
+    setComposing: controller.setComposing,
+    setOpenEditorsOpen: controller.setOpenEditorsOpen,
+    setSearchOpen: controller.setSearchOpen,
+    setSearchSettingsOpen: controller.setSearchSettingsOpen,
+    setSearchScope: controller.setSearchScope,
+    setHideVisited: controller.setHideVisited,
+    setFilter: controller.setFilter,
+    setDockOpen: controller.setDockOpen,
+    setDockFullscreen: controller.setDockFullscreen,
+    setChaptersOpen: controller.setChaptersOpen,
+    setActiveTab: controller.setActiveTab,
+    setTrajQuery: controller.setTrajQuery,
+    setTrajSelected: controller.setTrajSelected,
+    setListenPanelOpen: controller.setListenPanelOpen,
+    setListenSettingsView: controller.setListenSettingsView,
+    setListenDraft: controller.setListenDraft,
+    setShowToBottom: controller.setShowToBottom,
+    setFoldedTurns: controller.setFoldedTurns,
+    setExpandedThinking: controller.setExpandedThinking,
+    setOpenResults: controller.setOpenResults,
+    setExpandedGroups: controller.setExpandedGroups,
+    setLaunching: controller.setLaunching,
+    setMenu: controller.setMenu,
+    setCtxMenu: controller.setCtxMenu,
+    setQuickOpen: controller.setQuickOpen,
+    setActiveDockTab: controller.setActiveDockTab,
+    setReadingPos: controller.setReadingPos,
+    setChapterTail: controller.setChapterTail,
+    setChapterFilter: controller.setChapterFilter,
+    setStripScrollSides: controller.setStripScrollSides,
+    addTabBtnRef,
+    filesMoreBtnRef,
+    stripTabsRef,
+    searchSettingsBtnRef,
+    listenSettingsBtnRef,
+    wasListenPanelOpenRef,
+    chapterListRef,
+    moreBtnRef,
+    viewsBtnRef,
+    commandBtnRef,
+    chapterBtnRef,
+    chapterDetailBtnRef,
+    readingStatsBtnRef,
+    listenBtnRef,
+    workspaceBtnRef,
+    presetBtnRef,
+    permissionBtnRef,
+  }
+  const {
+    openEditorsOpen,
+    setOpenEditorsOpen,
+    searchOpen,
+    setSearchOpen,
+    searchSettingsOpen,
+    setSearchSettingsOpen,
+    searchScope,
+    hideVisited,
+    setHideVisited,
+    filter,
+    setFilter,
+    dockOpen,
+    setDockOpen,
+    dockFullscreen,
+    setDockFullscreen,
+    chaptersOpen,
+    setChaptersOpen,
+    activeTab,
+    setActiveTab,
+    listenPanelOpen,
+    setListenPanelOpen,
+    listenDraft,
+    setListenDraft,
+    setShowToBottom,
+    setFoldedTurns,
+    setExpandedThinking,
+    setOpenResults,
+    setExpandedGroups,
+    setLaunching,
+    menu,
+    setMenu,
+    setCtxMenu,
+    setQuickOpen,
+    previewTabs,
+    activeDockTab,
+    setActiveDockTab,
+    openPreviewTab,
+    closePreviewTab,
+    activePreview,
+    stageRect,
+    stageWidth,
+    setDragDockWidth,
+    dragDockWidthRef,
+    dockDragRef,
+    dockWidth,
+    dockBounds,
+    commitDockWidth,
+    stripScrollSides,
+    setStripScrollSides,
+    readingPos,
+    setReadingPos,
+    chapterTail,
+    setChapterTail,
+    chapterFilter,
+    setChapterFilter,
+  } = overlay
+  /** 假时钟（③a）：屏幕上的时刻全从这里出，不读系统真钟——理由见 `clock.ts`。 */
+  const clockRef = useRef(new MoyuClock())
+  /** 揭示台账：按书 × 章记「揭示过没有、上次多少秒」，活在组件之外，
+   *  这样 Alt+M 进出或回看已读章都不会把整章重流一遍。 */
+  const revealMemory = useMemo(() => moyuRevealMemoryOf(bookKey), [bookKey])
+  const { revealed, streaming, elapsed, completeReveal } = useMoyuStreaming({
+    currentChapter,
+    totalChars,
+    revealMemory,
+    prefs,
+  })
+  const pendingScrollTurnRef = useRef<number | null>(null)
+  /** 窄口镜像：让位状态归 `follow-controller`，effect 里读这里的最新值——不让位变化本身触发
+   *  跟随 effect 重跑（resume 那一下若重跑，会先按旧播放章跳一次）。 */
+  const followRef = useRef(follow)
+  followRef.current = follow
+  /** 听书跟段的所有权：本书在听 ∧ 舞台就在播放章 ∧ 读者没让位。跟段 effect、揭示贴底闸与
+   *  「回到底部」抑制共用这一条判据——听书推着视口走时，正文增长不再把视口拽回尾部。 */
+  const listenFollowOwns = listen.showing && listen.chapterIndex === currentChapter && !follow.yielded
+  /** 窄口上的两个动词：身份稳定（阅读器 memo 出来的就是控制器方法），回调用它们而不是 `follow.xxx`。 */
+  const { takeOver: takeOverFollow, resume: resumeFollow } = follow
+
+  controller.syncVolatile({ sceneState, streaming })
+  /** 实测舞台宽（宿主主内容区）：窄屏判据与坞宽界都读它，不再看视口宽——
+   *  宿主侧栏展开时舞台比视口窄，按视口切窄屏会让坞宽与正文最小 400 的账对不上。 */
+  const narrowStage = isNarrowMoyuStageOf(narrowBasisWidthOf(stageRect?.width ?? null))
+
+  // 听书读数全走 listen-readout 的成品：段读数与定时读数都以播放层为准。
+  const listenFace = listenFaceOf(tts)
+  const listenSources = useTtsSources(listenPanelOpen, apiGet, (message: string) => onTtsError(new Error(message)))
+  const composer = useMoyuComposer({
+    t: t,
+    title: title,
+    toc: toc,
+    currentChapter: currentChapter,
+    setMenu: setMenu,
+    setToast,
+    setLaunching: setLaunching,
+  })
   const resetForBook = useCallback(() => {
     setFoldedTurns(new Set())
     setExpandedThinking(new Set())
     setOpenResults(new Set())
     setExpandedGroups(new Set())
   }, [setExpandedGroups, setExpandedThinking, setFoldedTurns, setOpenResults])
-  const visited = useMoyuVisited({
-    bookKey: bindings.bookKey,
-    currentChapter: bindings.currentChapter,
-    toc: bindings.toc,
-    currentContent: bindings.currentContent,
-    currentLoadError: bindings.currentLoadError,
+
+  /** 一层 Esc 只收一层；流式中底层双击 Esc 补完，单击不直接卸载舞台（层序判据归控制器）。 */
+  useDialogContract({
+    stage: true,
+    panelRef: overlay.stageRef,
+    onClose: () => {
+      controller.handleStageEsc({
+        sceneState: sceneState,
+        streaming: streaming,
+        hasOverlay: () => composer.hasOverlay(),
+        dismissOverlays: () => composer.dismissOverlays(),
+        focusDockTabOrTree: focusDockTabOrTree,
+        focusTree: () => treeRef.current?.focus(),
+        completeReveal: completeReveal,
+        onClose: onClose,
+      })
+    },
+  })
+
+  /** 「从本段听」：悬停微按钮 + 键盘 / 触屏选区兜底的落点监听。菜单、模态、非对话页一律收起。 */
+  const listenFrom = useListenFromParagraph({
+    containerRef: conversationRef,
+    mountRef: overlay.stageRef,
+    kind: 'moyu',
+    liveActive: listen.showing && listen.busy,
+    suppressed:
+      overlay.activeTab !== 'chat' ||
+      overlay.menu !== null ||
+      overlay.ctxMenu !== null ||
+      overlay.quickOpen ||
+      sceneState.surface !== null ||
+      sceneState.askShelf ||
+      composer.permissionConfirm !== null,
+    resetKey: `${bookKey}:${currentChapter}`,
+  })
+  const onListenFromProp = props.onListenFrom
+  const startMoyuListenFrom = useCallback(
+    (chapterIndex: number, paragraphIndex: number): void => {
+      onListenFromProp(chapterIndex, paragraphIndex, moyuDraftAudioOverrides(listenDraft))
+    },
+    [onListenFromProp, listenDraft],
+  )
+  const {
+    visited,
+    jump,
+    jumpFromTree,
+    openInReader,
+    onConversationScroll,
+    scrollToBottom,
+    locateLiveParagraph,
+    updateStripScroll,
+  } = useMoyuChat({
+    controller,
+    session,
+    bookKey,
+    currentChapter,
+    toc,
+    currentContent,
+    currentLoadError,
+    currentProjection,
+    turns,
+    activeTab,
+    revealed,
+    streaming,
+    prefs,
+    listen,
+    listenFollowOwns,
+    narrowStage,
+    dockOpen,
+    activeDockTab,
+    menu,
+    listenPanelOpen,
+    previewTabs,
+    probePositionRef,
+    conversationRef,
+    stripTabsRef,
+    treeRef,
+    followRef,
+    pendingScrollTurnRef,
+    wasListenPanelOpenRef,
+    listenSettingsBtnRef,
+    setListenDraft,
+    setReadingPos,
+    setChapterTail,
+    setShowToBottom,
+    setDockOpen,
+    setActiveTab,
+    setStripScrollSides,
+    completeReveal,
+    takeOverFollow,
+    resumeFollow,
+    onClose,
     resetForBook,
   })
-  const hasRevealedContent = bindings.revealed > 0
-  const { sampleReadingPosition } = useMoyuReadingSample({
-    conversationRef: bindings.conversationRef,
-    currentChapter: bindings.currentChapter,
-    activeTab: bindings.activeTab,
-    probePositionRef: bindings.probePositionRef,
-    setReadingPos: bindings.setReadingPos,
-    setChapterTail: bindings.setChapterTail,
-    bookKey: bindings.bookKey,
-    currentContent: bindings.currentContent,
-    paragraphCount: bindings.currentProjection.paragraphCount,
-    hasRevealedContent,
-    streaming: bindings.streaming,
-  })
-
-  useEffect(() => {
-    if (bindings.listen.showing) setListenDraft({})
-  }, [bindings.listen.showing, setListenDraft])
-
-  useIsomorphicLayoutEffect(() => {
-    if (bindings.menu !== 'listen') {
-      bindings.wasListenPanelOpenRef.current = false
-      return
-    }
-    if (bindings.wasListenPanelOpenRef.current && !bindings.listenPanelOpen) {
-      bindings.wasListenPanelOpenRef.current = false
-      bindings.listenSettingsBtnRef.current?.focus()
-      return
-    }
-    bindings.wasListenPanelOpenRef.current = bindings.listenPanelOpen
-  }, [bindings.menu, bindings.listenPanelOpen])
-
-  useEffect(() => {
-    if (!bindings.listen.showing) {
-      bindings.lastMoyuListenRef.current = null
-      bindings.followRef.current.resume()
-      return
-    }
-    const next = { chapterIndex: bindings.listen.chapterIndex, paragraphIndex: bindings.listen.paragraphIndex }
-    const prev = bindings.lastMoyuListenRef.current
-    bindings.lastMoyuListenRef.current = next
-    if (prev === null) {
-      // 新会话首拍：跟随回到默认开（与滚动 / 翻页的 onSessionChange 同口径）。
-      bindings.followRef.current.resume()
-    } else {
-      const advance = classifyFollow(
-        { index: prev.chapterIndex, paragraphIndex: prev.paragraphIndex },
-        { index: next.chapterIndex, paragraphIndex: next.paragraphIndex },
-      )
-      // 显式 seek / 跳段 / 跳章是「重新接上」：清掉让位；自然推进不清。
-      if (advance === 'explicit') bindings.followRef.current.resume()
-    }
-    if (bindings.followRef.current.yielded) return
-    if (bindings.listen.chapterIndex !== bindings.currentChapter) {
-      bindings.pendingScrollTurnRef.current = bindings.listen.chapterIndex
-      bindings.session.requestJump(bindings.listen.chapterIndex)
-    }
-  }, [
-    bindings.listen.showing,
-    bindings.listen.chapterIndex,
-    bindings.listen.paragraphIndex,
-    bindings.currentChapter,
-    bindings.session,
-    bindings.lastMoyuListenRef,
-    bindings.followRef,
-    bindings.pendingScrollTurnRef,
-  ])
-
-  /** Space 补完（保留、不上屏）。 */
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (skipKey(event)) return
-      if (event.key !== ' ' || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.repeat) return
-      const ui = bindings.uiRef.current
-      if (!ui.streaming || ui.menu !== null || ui.sceneState.surface !== null || ui.sceneState.askShelf) return
-      if (controlOwnsKey(event.target)) return
-      event.preventDefault()
-      event.stopPropagation()
-      completeReveal()
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  }, [bindings.uiRef, completeReveal])
-
-  const jump = useCallback(
-    (index: number, allowCurrent = false, userIntent = true): boolean => {
-      if (
-        bindings.toc === null ||
-        index < 0 ||
-        index >= bindings.toc.length ||
-        (!allowCurrent && index === bindings.currentChapter)
-      )
-        return false
-      // 用户主动跳章 = reader took over：后续播放推进不再把视口拉回正在念的章，直到「定位」或重新起播。
-      if (userIntent) takeOverFollow()
-      bindings.pendingScrollTurnRef.current = index
-      bindings.session.requestJump(index)
-      setActiveTab('chat')
-      return true
-    },
-    [
-      bindings.toc,
-      bindings.currentChapter,
-      bindings.pendingScrollTurnRef,
-      bindings.session,
-      takeOverFollow,
-      setActiveTab,
-    ],
-  )
-
-  /** 键盘左右方向键翻章（非输入控件 / 非分隔条 / 无菜单 / 无阅读浮层时才响应）。 */
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (skipKey(event) || (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft')) return
-      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-      const ui = bindings.uiRef.current
-      if (bindings.activeTab !== 'chat' || ui.menu !== null || ui.sceneState.surface !== null || ui.sceneState.askShelf)
-        return
-      if (controlOwnsKey(event.target)) return
-      event.preventDefault()
-      jump(bindings.currentChapter + (event.key === 'ArrowRight' ? 1 : -1))
-    }
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  }, [bindings.activeTab, bindings.currentChapter, bindings.uiRef, jump])
-
-  /** 文件树就是目录，单击章节直接跳章。单击预览、双击跳章会让同一目录项有两个「打开」动作。
-   *  跳章成功后只收起挡住正文的窄屏抽屉。只读预览仍可从添加菜单和对话里的文件链接打开。 */
-  const jumpFromTree = useCallback(
-    (index: number): void => {
-      if (!jump(index)) return
-      if (bindings.narrowStage) setDockOpen(false)
-    },
-    [jump, bindings.narrowStage, setDockOpen],
-  )
-
-  const previewTabNameOf = (tab: PreviewTab): string => previewTabNameOfOf(tab, bindings.toc)
-  const previewTabPathOf = (tab: PreviewTab): string => previewTabPathOfOf(tab, bindings.toc)
-  const tabIconOf = (tab: PreviewTab, base: string): ReactNode => tabIconOfOf(tab, base, bindings.t)
-  /** 预览内的「在阅读器打开」＝D12 拍板的 open-in-app 映射：在正常阅读视图打开该章（离开摸鱼台）。 */
-  const openInReader = useCallback(
-    (index: number): void => {
-      if (jump(index, true)) onClose()
-    },
-    [jump, onClose],
-  )
-
-  /**
-   * 跟读尾端：用户没往回滚时，正文新增（流式揭示 / 新轮次 / 镜像轮）自动贴底；往回滚即让位，
-   * 滚回底部或按「回到底部」重新接上。初值跟揭示偏好走——流式从章首起跟读（新行总在底部），
-   * 即时直出落在章首让人从头上读。跳章的落位见下面 `pendingScrollTurnRef` 那一段。
-   */
-  const followTailRef = useRef(bindings.prefs.moyuReveal === 'stream')
-
-  useEffect(() => {
-    const target = bindings.pendingScrollTurnRef.current
-    if (target === null) return
-    const frame = window.requestAnimationFrame(() => {
-      const container = bindings.conversationRef.current
-      const node = container?.querySelector<HTMLElement>(`[data-turn-index="${target}"]`) ?? null
-      if (container !== null && node !== null) {
-        if (bindings.uiRef.current.streaming) {
-          // 流式揭示：这一轮从空开始长，贴底即从章首起跟读（新行出现在底部，不用手拉）
-          followTailRef.current = true
-          container.scrollTop = container.scrollHeight
-        } else {
-          // 即时直出：落在这一轮的开头读起，跟读关闭（离尾就浮出「回到底部」）
-          followTailRef.current = false
-          const top = node.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop
-          container.scrollTop = top
-        }
-        setShowToBottom(!isPinnedToTail(container))
-        sampleReadingPosition()
-      }
-      bindings.pendingScrollTurnRef.current = null
-    })
-    return () => window.cancelAnimationFrame(frame)
-  }, [
-    bindings.turns,
-    bindings.currentChapter,
-    bindings.activeTab,
-    sampleReadingPosition,
-    bindings.pendingScrollTurnRef,
-    bindings.conversationRef,
-    bindings.uiRef,
-    setShowToBottom,
-  ])
-
-  /** 正文增长：跟读中贴底；让位后只维护「回到底部」的浮出条件。 */
-  useEffect(() => {
-    const node = bindings.conversationRef.current
-    if (node === null) return
-    // 听书跟段期间视口归播放推进：贴底会把正在念的段顶出去，也与跟段 effect 每 tick 互相拉扯。
-    if (followTailRef.current && !bindings.listenFollowOwns) {
-      node.scrollTop = node.scrollHeight
-      setShowToBottom(false)
-      return
-    }
-    setShowToBottom(bindings.listenFollowOwns ? false : !isPinnedToTail(node))
-  }, [
-    bindings.revealed,
-    bindings.turns,
-    bindings.currentChapter,
-    bindings.activeTab,
-    bindings.conversationRef,
-    setShowToBottom,
-    bindings.listenFollowOwns,
-  ])
-
-  /** 切章时树自动滚到当前行。 */
-  useEffect(() => {
-    if (!bindings.dockOpen || bindings.activeDockTab !== 'files') return
-    const frame = window.requestAnimationFrame(() => {
-      const tree = bindings.treeRef.current
-      const row = tree?.querySelector<HTMLElement>(`[data-chapter-file="${bindings.currentChapter}"]`)
-      if (tree !== null && row !== null && row !== undefined) {
-        const top = row.getBoundingClientRect().top - tree.getBoundingClientRect().top + tree.scrollTop
-        tree.scrollTop = Math.max(0, top - tree.clientHeight / 2)
-      }
-    })
-    return () => window.cancelAnimationFrame(frame)
-  }, [bindings.currentChapter, bindings.dockOpen, bindings.activeDockTab, bindings.treeRef])
-
-  const { onConversationScroll, scrollToBottom, locateLiveParagraph, updateStripScroll } = useMoyuScroll({
-    conversationRef: bindings.conversationRef,
-    followTailRef,
-    stripTabsRef: bindings.stripTabsRef,
-    pendingScrollTurnRef: bindings.pendingScrollTurnRef,
-    setShowToBottom,
-    setStripScrollSides: bindings.setStripScrollSides,
-    sampleReadingPosition,
-    resumeFollow: bindings.resumeFollow,
-    listenFollowOwns: bindings.listenFollowOwns,
-    listen: bindings.listen,
-    currentChapter: bindings.currentChapter,
-    jump,
-  })
-
-  /** 听书跟段：播放推进把视口带到正在念的段；读者滚走即让位，「定位到正在念的段」接回。 */
-  useMoyuListenFollow({
-    conversationRef: bindings.conversationRef,
-    listen: bindings.listen,
-    revealed: bindings.revealed,
-    owns: bindings.listenFollowOwns,
-    takeOver: takeOverFollow,
-  })
-
-  useEffect(() => {
-    if (!bindings.dockOpen) return
-    updateStripScroll()
-  }, [bindings.dockOpen, bindings.previewTabs.length, updateStripScroll])
+  const previewTabNameOf = (tab: PreviewTab): string => previewTabNameOfOf(tab, toc)
+  const previewTabPathOf = (tab: PreviewTab): string => previewTabPathOfOf(tab, toc)
+  const tabIconOf = (tab: PreviewTab, base: string): ReactNode => tabIconOfOf(tab, base, t)
 
   /** 听书错误既上报又落 Toast（Toast 形态挂真实产者）：文案与其余三个听书面同源（`ttsErrorMessage`
    *  是错误码 → 人话的唯一翻译口，裸码不上屏），`onTtsError` 仍交原始 cause。 */
   const reportTtsError = (cause: unknown): void => {
     onTtsError(cause)
-    setToast(ttsErrorMessage(bindings.t, cause))
+    setToast(ttsErrorMessage(t, cause))
   }
 
-  /** 租约必需面（工作区 / 会话 / 草稿 / 打开面）与工作区枚举面都在场时才可建立会话草稿。
-   *  门与释放触发共用 `moyuLeaseFacesReady`：少判一面，重绑就会把刚留下的恢复现场覆盖成新会话。 */
-  const {
-    entryReady,
-    boundWorkspace,
-    composerReady,
-    hasDraftContent,
-    draftLocked,
-    uploadsPending,
-    draftActx,
-    commandController,
-    popupController,
-    popupNav,
-    selectWorkspace,
-  } = useMoyuDraftBinding({
-    hostPort: bindings.hostPort,
-    workspace: bindings.workspace,
-    draftSnapshot: bindings.draftSnapshot,
-    draft: bindings.draft,
-    presetChoice: bindings.presetChoice,
-    launchCatalog: bindings.launchCatalog,
-    developerTools: bindings.hostPort?.developerTools?.isEnabled() ?? true,
-    t: bindings.t,
-    setMenu: bindings.setMenu,
-    setToast,
-  })
-
-  useEffect(() => {
-    bindings.hasComposerOverlayRef.current = () =>
-      commandController?.menu.getSnapshot().open === true || popupController?.state.getSnapshot().open === true
-    bindings.dismissComposerOverlaysRef.current = () => {
-      if (popupController?.state.getSnapshot().open) popupController.dismiss({ focusComposer: true })
-      else commandController?.dismiss()
-    }
-  }, [bindings.dismissComposerOverlaysRef, bindings.hasComposerOverlayRef, commandController, popupController])
-
-  const { copyPath, addDraftFiles, insertCurrentChapterRef } = useMoyuComposerActions({
-    t: bindings.t,
-    title: bindings.title,
-    setToast,
-    toc: bindings.toc,
-    currentChapter: bindings.currentChapter,
-    draft: bindings.draft,
-    commandController,
-    setMenu: bindings.setMenu,
-    inputRef: bindings.inputRef,
-  })
-
-  const {
-    presetRow,
-    permissionRow,
-    modelRow,
-    modelGroups,
-    effectiveEffort,
-    effortChoices,
-    effortLabel,
-    launchChoicesOf,
-    pickPermission,
-  } = useMoyuLaunch({
-    t: bindings.t,
-    launchCatalog: bindings.launchCatalog,
-    developerTools: bindings.hostPort?.developerTools?.isEnabled() ?? true,
-    presetChoice: bindings.presetChoice,
-    permissionChoice: bindings.permissionChoice,
-    modelChoice: bindings.modelChoice,
-    draftSnapshot: bindings.draftSnapshot,
-    setMenu: bindings.setMenu,
-    setPermissionChoice: bindings.setPermissionChoice,
-    setPermissionAck: bindings.setPermissionAck,
-    setPermissionConfirm: bindings.setPermissionConfirm,
-  })
-
-  const { submitComposer } = useMoyuSubmit({
-    hostPort: bindings.hostPort,
-    composerReady,
-    launchingRef: bindings.launchingRef,
-    hasDraftContent,
-    boundWorkspace,
-    launchChoicesOf,
-    setMenu: bindings.setMenu,
-    setToast,
-    setPresetChoice: bindings.setPresetChoice,
-    setPermissionChoice: bindings.setPermissionChoice,
-    setModelChoice: bindings.setModelChoice,
-    setLaunching: bindings.setLaunching,
-    t: bindings.t,
-  })
   const {
     phase,
     totalChapters,
@@ -469,79 +472,60 @@ function useStageModel(props: MoyuStageProps) {
     bookProgressDetail,
     remainingAria,
   } = useMoyuDockMetrics({
-    t: bindings.t,
-    revealed: bindings.revealed,
-    totalChars: bindings.totalChars,
-    toc: bindings.toc,
-    currentChapter: bindings.currentChapter,
-    currentContent: bindings.currentContent,
-    currentProjection: bindings.currentProjection,
-    readingPos: bindings.readingPos,
-    chapterTail: bindings.chapterTail,
-    streaming: bindings.streaming,
-    turnProjections: bindings.turnProjections,
+    t: t,
+    revealed: revealed,
+    totalChars: totalChars,
+    toc: toc,
+    currentChapter: currentChapter,
+    currentContent: currentContent,
+    currentProjection: currentProjection,
+    readingPos: readingPos,
+    chapterTail: chapterTail,
+    streaming: streaming,
+    turnProjections: turnProjections,
   })
 
   const shelfBooks = useStore(panelShelf).books
   const savedListen = useMemo(
-    () => shelfBooks?.find((entry) => entry.bookKey === bindings.bookKey)?.listen ?? null,
-    [shelfBooks, bindings.bookKey],
+    () => shelfBooks?.find((entry) => entry.bookKey === bookKey)?.listen ?? null,
+    [shelfBooks, bookKey],
   )
   /* 待机初值与起播解析链同源：起播时按「显式给定 > 服务端 listen 存档 > 全局缺省」取值，
      所以这里只摆全局缺省 + 本书存档，不拿播放层上一场的现场充数——上一场可能是另一本书，
      屏上写着它 1.5x、点起播却按全局缺省出声。存档由 `player.ts` 的 `saveListen` 回写面板投影。 */
-  const {
-    displayedRate,
-    displayedTimerChoice,
-    displayedEngineId,
-    matchedSource,
-    displayedEngineLabel,
-    moyuCastActiveFragment,
-    moyuCastCapsule,
-    idleSettingsBinding,
-    startMoyuListen,
-    idleStartMode,
-    draftTimerChoice,
-    idleStartPosLabel,
-    listenRate,
-    listenLiveSegments,
-    tailListenLabel,
-    listenHalted,
-    listenAria,
-    listenChapterLabel,
-    draftRate,
-  } = useMoyuListenReadout({
-    t: bindings.t,
-    listen: bindings.listen,
-    tts: bindings.tts,
-    listenFace: bindings.listenFace,
-    toc: bindings.toc,
-    currentChapter: bindings.currentChapter,
-    listenDraft: bindings.listenDraft,
+  const listenReadout = useMoyuListenReadout({
+    t: t,
+    listen: listen,
+    tts: tts,
+    listenFace: listenFace,
+    toc: toc,
+    currentChapter: currentChapter,
+    listenDraft: listenDraft,
     setListenDraft,
     savedListen,
-    onListen: bindings.onListen,
+    onListen: onListen,
     setListenPanelOpen,
-    listenSources: bindings.listenSources,
+    listenSources: listenSources,
   })
+  const { startMoyuListen, listenRate, listenLiveSegments, tailListenLabel, listenHalted, listenAria } = listenReadout
 
   const { chapterFiles, chapterOptions, filteredChapters, filteredRootRows } = useChapterIndex({
-    toc: bindings.toc,
-    t: bindings.t,
-    currentChapter: bindings.currentChapter,
+    toc: toc,
+    t: t,
+    currentChapter: currentChapter,
     visited,
-    filter: bindings.filter,
-    hideVisited: bindings.hideVisited,
-    searchScope: bindings.searchScope,
-    turnProjections: bindings.turnProjections,
-    chapterFilter: bindings.chapterFilter,
+    filter: filter,
+    hideVisited: hideVisited,
+    searchScope: searchScope,
+    turnProjections: turnProjections,
+    chapterFilter: chapterFilter,
   })
 
   const { chapterActiveSafe, moveChapterActive, setChapterActive } = useMoyuChapterNav({
     chapterOptions,
-    currentChapter: bindings.currentChapter,
-    menu: bindings.menu,
-    chapterListRef: bindings.chapterListRef,
+    currentChapter: currentChapter,
+    menu: menu,
+    chapterListRef: chapterListRef,
   })
 
   useEffect(() => {
@@ -549,30 +533,30 @@ function useStageModel(props: MoyuStageProps) {
     setChapterActive(0)
     setListenDraft({})
     setListenPanelOpen(false)
-  }, [bindings.bookKey, setChapterActive, setChapterFilter, setListenDraft, setListenPanelOpen])
+  }, [bookKey, setChapterActive, setChapterFilter, setListenDraft, setListenPanelOpen])
 
   const filesTreeNode = (
     <MoyuFilesTree
-      treeRef={bindings.treeRef}
-      chaptersOpen={bindings.chaptersOpen}
-      setChaptersOpen={bindings.setChaptersOpen}
+      treeRef={treeRef}
+      chaptersOpen={chaptersOpen}
+      setChaptersOpen={setChaptersOpen}
       filteredChapters={filteredChapters}
       filteredRootRows={filteredRootRows}
-      currentChapter={bindings.currentChapter}
+      currentChapter={currentChapter}
       visited={visited}
-      filter={bindings.filter}
+      filter={filter}
       jumpFromTree={jumpFromTree}
-      openPreviewTab={bindings.openPreviewTab}
-      setCtxMenu={bindings.setCtxMenu}
-      t={bindings.t}
+      openPreviewTab={openPreviewTab}
+      setCtxMenu={setCtxMenu}
+      t={t}
     />
   )
 
   const { quickEntries, openQuickEntry } = useQuickEntries({
     chapterFiles,
-    toc: bindings.toc,
-    openPreviewTab: bindings.openPreviewTab,
-    focusDockTabOrTree: bindings.focusDockTabOrTree,
+    toc: toc,
+    openPreviewTab: openPreviewTab,
+    focusDockTabOrTree: focusDockTabOrTree,
   })
 
   const matchCount = filteredChapters.length + filteredRootRows.length
@@ -581,199 +565,149 @@ function useStageModel(props: MoyuStageProps) {
   const activePreviewNode: ReactNode = useMemo(
     () =>
       previewNodeOf({
-        activePreview: bindings.activePreview,
-        activeDockTab: bindings.activeDockTab,
-        t: bindings.t,
-        title: bindings.title,
-        toc: bindings.toc,
-        importNotesCount: bindings.importNotesCount,
-        setActiveDockTab: bindings.setActiveDockTab,
-        turnProjections: bindings.turnProjections,
-        chapters: bindings.state.chapters,
+        activePreview: activePreview,
+        activeDockTab: activeDockTab,
+        t: t,
+        title: title,
+        toc: toc,
+        importNotesCount: importNotesCount,
+        setActiveDockTab: setActiveDockTab,
+        turnProjections: turnProjections,
+        chapters: state.chapters,
         openInReader,
       }),
     // 章节预览会重建整章正文：揭示 tick 每 70ms 重渲染舞台，不按输入记忆化就等于每帧刷一遍全文。
     [
-      bindings.activePreview,
-      bindings.activeDockTab,
-      bindings.t,
-      bindings.title,
-      bindings.toc,
-      bindings.importNotesCount,
-      bindings.setActiveDockTab,
-      bindings.turnProjections,
-      bindings.state.chapters,
+      activePreview,
+      activeDockTab,
+      t,
+      title,
+      toc,
+      importNotesCount,
+      setActiveDockTab,
+      turnProjections,
+      state.chapters,
       openInReader,
     ],
   )
 
   /** 文件坞的 props 面：状态、effect 与 ref 全部留在舞台，坞只负责渲染（见 `MoyuDock`）。 */
   const dockProps: MoyuDockProps = {
-    t: bindings.t,
-    title: bindings.title,
-    dockRef: bindings.dockRef,
-    dockFullscreen: bindings.dockFullscreen,
-    dockBounds: bindings.dockBounds,
-    dockWidth: bindings.dockWidth,
-    dockDragRef: bindings.dockDragRef,
-    dragDockWidthRef: bindings.dragDockWidthRef,
-    setDragDockWidth: bindings.setDragDockWidth,
-    commitDockWidth: bindings.commitDockWidth,
-    setDockFullscreen: bindings.setDockFullscreen,
+    t: t,
+    title: title,
+    dockRef: dockRef,
+    dockFullscreen: dockFullscreen,
+    dockBounds: dockBounds,
+    dockWidth: dockWidth,
+    dockDragRef: dockDragRef,
+    dragDockWidthRef: dragDockWidthRef,
+    setDragDockWidth: setDragDockWidth,
+    commitDockWidth: commitDockWidth,
+    setDockFullscreen: setDockFullscreen,
     setDockOpen,
-    activeDockTab: bindings.activeDockTab,
-    setActiveDockTab: bindings.setActiveDockTab,
-    previewTabs: bindings.previewTabs,
+    activeDockTab: activeDockTab,
+    setActiveDockTab: setActiveDockTab,
+    previewTabs: previewTabs,
     activePreviewNode,
-    openEditorsOpen: bindings.openEditorsOpen,
-    setOpenEditorsOpen: bindings.setOpenEditorsOpen,
-    closePreviewTab: bindings.closePreviewTab,
+    openEditorsOpen: openEditorsOpen,
+    setOpenEditorsOpen: setOpenEditorsOpen,
+    closePreviewTab: closePreviewTab,
     previewTabNameOf,
     previewTabPathOf,
     tabIconOf,
-    chaptersOpen: bindings.chaptersOpen,
-    setChaptersOpen: bindings.setChaptersOpen,
-    filter: bindings.filter,
-    setFilter: bindings.setFilter,
-    hideVisited: bindings.hideVisited,
-    setHideVisited: bindings.setHideVisited,
-    searchOpen: bindings.searchOpen,
-    setSearchOpen: bindings.setSearchOpen,
-    searchSettingsOpen: bindings.searchSettingsOpen,
-    setSearchSettingsOpen: bindings.setSearchSettingsOpen,
-    setQuickOpen: bindings.setQuickOpen,
-    menu: bindings.menu,
-    setMenu: bindings.setMenu,
-    setCtxMenu: bindings.setCtxMenu,
-    addTabBtnRef: bindings.addTabBtnRef,
-    filesMoreBtnRef: bindings.filesMoreBtnRef,
-    searchSettingsBtnRef: bindings.searchSettingsBtnRef,
+    chaptersOpen: chaptersOpen,
+    setChaptersOpen: setChaptersOpen,
+    filter: filter,
+    setFilter: setFilter,
+    hideVisited: hideVisited,
+    setHideVisited: setHideVisited,
+    searchOpen: searchOpen,
+    setSearchOpen: setSearchOpen,
+    searchSettingsOpen: searchSettingsOpen,
+    setSearchSettingsOpen: setSearchSettingsOpen,
+    setQuickOpen: setQuickOpen,
+    menu: menu,
+    setMenu: setMenu,
+    setCtxMenu: setCtxMenu,
+    addTabBtnRef: addTabBtnRef,
+    filesMoreBtnRef: filesMoreBtnRef,
+    searchSettingsBtnRef: searchSettingsBtnRef,
     matchCount,
-    narrowStage: bindings.narrowStage,
+    narrowStage: narrowStage,
     filesTreeNode,
-    stripTabsRef: bindings.stripTabsRef,
-    stripScrollSides: bindings.stripScrollSides,
+    stripTabsRef: stripTabsRef,
+    stripScrollSides: stripScrollSides,
     updateStripScroll,
-    stageWidth: bindings.stageWidth,
+    stageWidth: stageWidth,
   }
 
   return {
-    overlay: bindings.overlay,
-    listenFrom: bindings.listenFrom,
+    overlay: overlay,
+    listenFrom,
     reader: {
-      t: bindings.t,
+      t: t,
       bookChars,
-      bookKey: bindings.bookKey,
+      bookKey: bookKey,
       bookProgress,
       bookProgressAria,
       bookProgressDetail,
       bookProgressLabel,
-      clockRef: bindings.clockRef,
-      copyPath,
-      currentContent: bindings.currentContent,
-      currentLoadError: bindings.currentLoadError,
-      currentProjection: bindings.currentProjection,
-      displayedEngineId,
-      displayedEngineLabel,
-      displayedRate,
-      elapsed: bindings.elapsed,
-      entryReady,
-      hostPort: bindings.hostPort,
-      idleSettingsBinding,
-      idleStartMode,
-      idleStartPosLabel,
-      importNotesCount: bindings.importNotesCount,
+      clockRef: clockRef,
+      copyPath: composer.copyPath,
+      currentContent: currentContent,
+      currentLoadError: currentLoadError,
+      currentProjection: currentProjection,
+      elapsed: elapsed,
+      entryReady: composer.entryReady,
+      hostPort: composer.hostPort,
+      importNotesCount: importNotesCount,
       jump,
       leftChars,
       locateLiveParagraph,
-      matchedSource,
       onClose,
       onConversationScroll,
-      onNavigate: bindings.onNavigate,
-      onOpenExport: bindings.onOpenExport,
+      onNavigate: onNavigate,
+      onOpenExport: onOpenExport,
       openInReader,
-      overlays: bindings.overlays,
+      overlays: overlays,
       phase,
-      playFromReadingPosition,
-      prefs: bindings.prefs,
+      prefs: prefs,
       readingSlot,
       remainingAria,
       remainingMinutes,
-      resumeFollow: bindings.resumeFollow,
-      revealed: bindings.revealed,
-      revealMemory: bindings.revealMemory,
-      scene: bindings.scene,
+      resumeFollow: resumeFollow,
+      revealed: revealed,
+      revealMemory: revealMemory,
+      scene: scene,
       scrollToBottom,
       setPref,
-      skipParagraph,
-      state: bindings.state,
-      streaming: bindings.streaming,
-      title: bindings.title,
-      toc: bindings.toc,
-      totalChars: bindings.totalChars,
-      turnProjections: bindings.turnProjections,
-      turns: bindings.turns,
+      state: state,
+      streaming: streaming,
+      title: title,
+      toc: toc,
+      totalChars: totalChars,
+      turnProjections: turnProjections,
+      turns: turns,
     },
     audio: {
-      displayedTimerChoice,
-      draftTimerChoice,
-      listen: bindings.listen,
+      readout: listenReadout,
+      listen: listen,
       listenAria,
-      listenChapterLabel,
-      listenFace: bindings.listenFace,
+      listenFace: listenFace,
       listenHalted,
       listenLiveSegments,
       listenRate,
-      listenSources: bindings.listenSources,
-      moyuCastActiveFragment,
-      moyuCastCapsule,
-      onListen: bindings.onListen,
-      pauseListening,
-      refreshListenPlan,
+      onListen: onListen,
       reportTtsError,
-      setListenRate,
-      setListenTimer,
       startMoyuListen,
-      startMoyuListenFrom: bindings.startMoyuListenFrom,
-      stopListening,
+      startMoyuListenFrom,
       tailListenLabel,
       toggleListenPlayback,
-      tts: bindings.tts,
+      tts: tts,
     },
-    composer: {
-      addDraftFiles,
-      boundWorkspace,
-      commandController,
-      composerReady,
-      draftActx,
-      draftLocked,
-      draftRate,
-      effectiveEffort,
-      effortChoices,
-      effortLabel,
-      hasDraftContent,
-      launchCatalog: bindings.launchCatalog,
-      modelGroups,
-      modelRow,
-      permissionAck: bindings.permissionAck,
-      permissionConfirm: bindings.permissionConfirm,
-      permissionRow,
-      pickPermission,
-      popupController,
-      popupNav,
-      presetRow,
-      selectWorkspace,
-      setModelChoice: bindings.setModelChoice,
-      setPermissionAck: bindings.setPermissionAck,
-      setPermissionChoice: bindings.setPermissionChoice,
-      setPermissionConfirm: bindings.setPermissionConfirm,
-      setPresetChoice: bindings.setPresetChoice,
-      submitComposer,
-      uploadsPending,
-      workspace: bindings.workspace,
-    },
+    composer,
     dock: {
-      currentChapter: bindings.currentChapter,
+      currentChapter: currentChapter,
       averageChapterChars,
       chapterActiveSafe,
       chapterChars,
@@ -784,13 +718,11 @@ function useStageModel(props: MoyuStageProps) {
       chapterProgressLabel,
       dockProps,
       hasChapterText,
-      insertCurrentChapterRef,
       moveChapterActive,
       openQuickEntry,
       previewTabPathOf,
       quickEntries,
       setChapterActive,
-      skipChapter,
       totalChapters,
     },
   }
