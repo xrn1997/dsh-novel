@@ -1186,3 +1186,142 @@ button.novel-moyu-att-thumb {
   width: 14px;
   height: 14px;
 }
+
+/* 输入框隐藏触发词彩蛋：测量镜像与字符级排印微交互（megacook / swarm 配色从局部 token 派生，zerg 使用固定精灵配色）。 */
+.novel-moyu-egg-mirror {
+  position: fixed;
+  visibility: hidden;
+  pointer-events: none;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+}
+.novel-moyu-egg-layer {
+  --egg-heat: color-mix(in srgb, var(--novel-err) 42%, var(--novel-warn));
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  pointer-events: none;
+  user-select: none;
+}
+.novel-moyu-egg-sear-clip {
+  position: fixed;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.novel-moyu-egg-sear-flow {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  border: 0;
+  color: transparent;
+}
+.novel-moyu-egg-sear {
+  color: var(--egg-heat);
+  text-shadow: 0 0 6px color-mix(in srgb, var(--egg-heat) 42%, transparent);
+}
+.novel-moyu-egg-steam {
+  position: fixed;
+  display: block;
+  width: 8px;
+  height: 11px;
+  color: var(--egg-heat);
+}
+.novel-moyu-egg-layer .novel-moyu-egg-steam svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.35;
+  stroke-linecap: round;
+}
+.novel-moyu-egg-pointer {
+  position: fixed;
+  width: 0;
+  height: 0;
+}
+.novel-moyu-egg-layer .novel-moyu-egg-pointer-arrow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  overflow: visible;
+  transform-origin: 0 0;
+  fill: var(--novel-text);
+  stroke: var(--novel-input-fill);
+  stroke-width: 0.7;
+  stroke-linejoin: round;
+}
+.novel-moyu-egg-layer .novel-moyu-egg-pointer-spark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  overflow: visible;
+  transform-origin: 0 0;
+  fill: none;
+  stroke: var(--novel-text);
+  stroke-width: 1.15;
+  stroke-linecap: round;
+}
+.novel-moyu-egg-zerg {
+  position: fixed;
+  width: 18px;
+  height: 17px;
+}
+.novel-moyu-egg-zerg-runner {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.novel-moyu-egg-layer .novel-moyu-egg-zerg-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: none;
+}
+.novel-moyu-egg-zerg-body-dark {
+  fill: #4b2a5c;
+  stroke: none;
+}
+.novel-moyu-egg-zerg-body {
+  fill: #8c57a8;
+  stroke: none;
+}
+.novel-moyu-egg-zerg-highlight {
+  fill: none;
+  stroke: #cfa5e3;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+}
+.novel-moyu-egg-zerg-bone-dark {
+  fill: #9b6f45;
+  stroke: #4b2a5c;
+  stroke-width: 0.45;
+  stroke-linejoin: round;
+}
+.novel-moyu-egg-zerg-bone {
+  fill: #edd19c;
+  stroke: none;
+}
+.novel-moyu-egg-zerg-leg-dark {
+  fill: #5b356e;
+  stroke: none;
+}
+.novel-moyu-egg-zerg-leg {
+  fill: #9c67b8;
+  stroke: none;
+}
+.novel-moyu-egg-zerg-eye {
+  fill: #f6c453;
+  stroke: none;
+}
+.novel-moyu-egg-zerg-front,
+.novel-moyu-egg-zerg-hind,
+.novel-moyu-egg-zerg-wings {
+  transform-box: fill-box;
+  transform-origin: center top;
+}

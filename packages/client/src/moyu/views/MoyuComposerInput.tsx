@@ -1,7 +1,8 @@
 import { skipKey } from '../../app/util.js'
-import { Fragment } from 'react'
+import { Fragment, useEffect } from 'react'
 import type { Dispatch, RefObject, SetStateAction } from 'react'
 import type { Translate } from '../../copy/index.js'
+import { attachMoyuInputEggs } from '../input-eggs.js'
 import type { MoyuMenuKey } from '../stage-chrome.js'
 
 /** 输入触发的命令菜单（宿主 `inputTriggers`）：只声明舞台用到的四个动作。 */
@@ -77,6 +78,11 @@ export function MoyuComposerInput(props: MoyuComposerInputProps) {
     onModelPicked,
     onPermissionPicked,
   } = props
+  useEffect(() => {
+    const input = inputRef.current
+    if (input === null) return
+    return attachMoyuInputEggs(input)
+  }, [inputRef])
   return (
     <div className="novel-moyu-composer-grow">
       {/* 镜面层：textarea 染不了分段，token 的颜色（宿主的 CommandChip 与纯文本引用
