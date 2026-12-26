@@ -1,4 +1,5 @@
-import type { PopupState, SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
+import type { SelectOption } from '@deepseek-ai/dsh-client-commands/client'
+import type { PopupState } from '@deepseek-ai/dsh-client-ui-commands/client'
 import { createStore } from '../app/store.js'
 import type { Store } from '../app/store.js'
 import type { MoyuPopupController } from './host.js'

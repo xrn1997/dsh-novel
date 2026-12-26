@@ -6,7 +6,7 @@ import { Dialog } from '../ui/dialog.js'
 import { speechPackages, statusLabelOf } from './engine-rows.js'
 import type { EngineRow, SpeechPackage } from './engine-rows.js'
 
-// 宿主 RPC 保留自己的权限检查；小说 API 不接收包名或安装指令。下面三条调用按宿主 0.4.0-alpha.1 的
+// 宿主 RPC 保留自己的权限检查；小说 API 不接收包名或安装指令。下面三条调用按宿主的
 // `ListBundlesOptions`（`names`）/ `InstallBundleOptions`（`enabled`/`saveExact`/`registry`/`expected`）抄写，
 // 宿主换代时先对 `@deepseek-ai/dsh-plugin-manager` 的类型，再改这里。
 type Reply<T> = Promise<{ ok: true; value: T } | { ok: false; error: { message: string } }>

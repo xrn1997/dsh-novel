@@ -7,7 +7,7 @@ import type {
   SessionRetainOptions,
 } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { IWorkspaces, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { MenuState } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+import type { MenuState } from '@deepseek-ai/dsh-client-input-trigger/client'
 import type { PopupState } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type {
   ComposerAttachment,
@@ -293,7 +293,7 @@ export class FakeSessions implements ISessions {
   retainInfo = (): never => notWired('sessions.retainInfo')
   refreshProjections = (): never => notWired('sessions.refreshProjections')
   refresh = (): never => notWired('sessions.refresh')
-  search = (): never => notWired('sessions.search')
+  searchStream = (): never => notWired('sessions.searchStream')
   fork = (): never => notWired('sessions.fork')
   subagentAddress = (): never => notWired('sessions.subagentAddress')
   scopeOf = (): never => notWired('sessions.scopeOf')

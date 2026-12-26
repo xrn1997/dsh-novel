@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { PopupState, SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
+import type { SelectOption } from '@deepseek-ai/dsh-client-commands/client'
+import type { PopupState } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { MoyuPopupController } from '../../../packages/client/src/moyu/host.js'
 import { popupNavOf, popupRows } from '../../../packages/client/src/moyu/popup-nav.js'
 

@@ -117,7 +117,7 @@ describe('包形态声明', () => {
     expect(asHost('0.2.2-rc.1'), '支持地板必须在窗口内').toBe(true)
     expect(asHost('0.1.7-rc.1'), '窗口外的旧线不许放行').toBe(false)
     // 天花板必须是下一条线的起点：`<0.5.0` 在 includePrerelease 语义下会放行 0.5.0-alpha.1
-    expect(asHost('0.4.0-alpha.1'), '新代次必须在窗口内').toBe(true)
+    expect(asHost('0.4.0-alpha.2'), '新代次必须在窗口内').toBe(true)
     expect(asHost('0.5.0-alpha.1'), '天花板越过下一条线').toBe(false)
     // 范围会原样进市场清单卡的一行字段：不写成长串组合，这里留 256 的防御上界。
     expect(range.length).toBeLessThanOrEqual(256)
@@ -332,6 +332,7 @@ describe('包形态声明', () => {
     expect(asHost('0.3.0-rc.1')).toBe(true)
     expect(asHost('0.3.1')).toBe(true)
     expect(asHost('0.4.0-alpha.1')).toBe(true)
+    expect(asHost('0.4.0-alpha.2')).toBe(true)
     expect(asHost('0.5.0-alpha.1')).toBe(false)
     const releases = recordAt(pkg, 'xrn1997', 'dshReleases')
     expect(Object.keys(releases).filter((version) => !asHost(version))).toEqual([])
@@ -406,9 +407,10 @@ describe('依赖边界：宿主语音服务的类型只借不依赖', () => {
     const hostTypePackages = [
       '@deepseek-ai/dsh-api-session-controller',
       '@deepseek-ai/dsh-api-workspace-controller',
+      '@deepseek-ai/dsh-client-commands',
+      '@deepseek-ai/dsh-client-input-trigger',
       '@deepseek-ai/dsh-client-ui-commands',
       '@deepseek-ai/dsh-client-ui-conversation',
-      '@deepseek-ai/dsh-client-ui-input-trigger',
       '@deepseek-ai/dsh-client-ui-workspace',
       '@deepseek-ai/dsh-text-to-speech',
     ]

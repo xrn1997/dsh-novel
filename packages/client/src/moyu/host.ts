@@ -20,11 +20,7 @@ import type {
   SessionInput,
   SessionInputResolver,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type {
-  InputTriggerController,
-  InputTriggerCrumb,
-  MenuState,
-} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+import type { InputTriggerController, InputTriggerCrumb, MenuState } from '@deepseek-ai/dsh-client-input-trigger/client'
 import type { PopupSelectController, PopupState } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { UiWorkspace } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'

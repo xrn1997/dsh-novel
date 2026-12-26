@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { MenuState } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+import type { MenuState } from '@deepseek-ai/dsh-client-input-trigger/client'
 import type { PopupState } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { MoyuInputTriggerController, MoyuPopupController } from '../../../packages/client/src/moyu/host.js'
 import { MoyuCommandMenu } from '../../../packages/client/src/moyu/views/moyu-command-menu.js'

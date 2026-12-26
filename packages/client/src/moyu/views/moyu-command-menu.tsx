@@ -1,11 +1,7 @@
 import { Icon } from '../../ui/icons.js'
 import { Fragment, useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import type { KeyboardEvent, ReactNode, RefObject } from 'react'
-import type {
-  InputTriggerCandidate,
-  InputTriggerCrumb,
-  MenuState,
-} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
+import type { InputTriggerCandidate, InputTriggerCrumb, MenuState } from '@deepseek-ai/dsh-client-input-trigger/client'
 import type { PopupState } from '@deepseek-ai/dsh-client-ui-commands/client'
 import { useCopy } from '../../copy/index.js'
 import { useStore } from '../../app/store.js'
