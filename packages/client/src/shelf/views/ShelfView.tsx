@@ -2,18 +2,12 @@ import { useSearchShortcut } from '../../ui/shortcuts.js'
 import { Icon } from '../../ui/icons.js'
 import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
-import { bodies, LOCAL_SOURCE_ID, paramOps, queries, ROUTES } from '@dsh-novel/shared/wire.js'
+import { LOCAL_SOURCE_ID, queries } from '@dsh-novel/shared/wire.js'
 import { describeError } from '../../app/api.js'
 import { plural, useCopy } from '../../copy/index.js'
 import { prodShelfDeps } from '../../app/deps.js'
 import type { ShelfDeps } from '../../app/deps.js'
-import {
-  loadPanelShelf,
-  panelShelf,
-  removePanelShelfBooks,
-  setPanelShelfFilter,
-  setPanelShelfKeyword,
-} from '../panel-shelf.js'
+import { loadPanelShelf, panelShelf, shelfWrites, setPanelShelfFilter, setPanelShelfKeyword } from '../panel-shelf.js'
 import { navigate, prefsStore, useStore, useStoreValue } from '../../app/store.js'
 import { ttsPlayer } from '../../tts/player.js'
 import type { LocalImportResponse, ShelfEntry } from '@dsh-novel/shared/wire.js'
@@ -98,13 +92,8 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
     const [only] = targets
     if (only === undefined) return
     setDelBusy(true)
-    void (
-      batch
-        ? deps.apiSend(ROUTES.shelfBatchDelete, bodies.keys([...targetKeys]))
-        : deps.apiSend(paramOps.shelfDelete.at(only.bookKey))
-    ).then(
+    void shelfWrites.remove(deps.apiSend, batch ? targetKeys : only.bookKey).then(
       () => {
-        removePanelShelfBooks(targetKeys)
         setSelected((prev) => prev.filter((k) => !targetKeys.has(k)))
         if (batch) setSelectMode(false) // 批量成功即收工（这一批现场已消费完）
         cancelDel()
@@ -122,6 +111,8 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
       apiGet: deps.apiGet,
       describeError: (e) => describeError(e, t),
     }).then((outcome) => {
+      if (!aliveRef.current) return
+      if (outcome === 'stale') return loadShelf()
       // 读面成功才清封面失败表：一次瞬时失败不许在面板存活期内永久降级；`failed` / `stale` 不清——判据取这一发落点。
       if (outcome === 'ok') setImgFailed({})
     })

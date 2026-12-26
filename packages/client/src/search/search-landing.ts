@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import type { SearchHit } from '@dsh-novel/shared/wire.js'
-import { markPanelShelfLanded, panelShelf } from '../shelf/panel-shelf.js'
+import { panelShelf } from '../shelf/panel-shelf.js'
+import { addShelfSeat } from '../shelf/shelf-model.js'
+import type { RowActionDeps } from '../app/deps.js'
 import { addAllReceipt, isSeatLanded } from './search-view-model.js'
 import type { AddAllReceipt, RowRef } from './search-view-model.js'
 import type { ShelfAddOutcome, ShelfSeatInput } from '../shelf/shelf-model.js'
@@ -34,26 +36,19 @@ function seatInputOf(row: RowRef): ShelfSeatInput | null {
   return url === null ? null : { ...row.hit, sourceId: row.sourceId, url }
 }
 
-export function useSearchLanding(deps: {
-  addSeat: (input: ShelfSeatInput) => Promise<ShelfAddOutcome>
-}): SearchLanding {
-  /** 写口存 ref：视图传的是内联闭包，直接进依赖会让 `add` / `addAll` 每次渲染换身份。 */
-  const addSeat = useRef(deps.addSeat)
-  useEffect(() => {
-    addSeat.current = deps.addSeat
-  }, [deps.addSeat])
-
+export function useSearchLanding({ apiSend }: Pick<RowActionDeps, 'apiSend'>): SearchLanding {
   const [adding, setAdding] = useState<ReadonlySet<string>>(() => new Set())
   const { landed } = useStore(panelShelf)
 
-  const add = useCallback(async (row: RowRef): Promise<ShelfAddOutcome> => {
-    const input = seatInputOf(row)
-    // 无地址是界面产不出来的形状（死行不给动作、`addAll` 先滤掉）：这里收口成失败，不抛也不发空 PUT。
-    if (input === null) return { ok: false, error: null }
-    const outcome = await addSeat.current(input)
-    if (outcome.ok) markPanelShelfLanded([input.url])
-    return outcome
-  }, [])
+  const add = useCallback(
+    async (row: RowRef): Promise<ShelfAddOutcome> => {
+      const input = seatInputOf(row)
+      // 无地址是界面产不出来的形状（死行不给动作、`addAll` 先滤掉）：这里收口成失败，不抛也不发空 PUT。
+      if (input === null) return { ok: false, error: null }
+      return addShelfSeat(input, { apiSend })
+    },
+    [apiSend],
+  )
 
   const addAll = useCallback(
     async (bookKey: string, rows: RowRef[]): Promise<AddAllReceipt> => {

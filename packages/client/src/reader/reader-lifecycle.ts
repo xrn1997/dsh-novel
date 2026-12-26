@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { RefObject } from 'react'
-import { bodies, paramOps, queries } from '@dsh-novel/shared/wire.js'
+import { queries } from '@dsh-novel/shared/wire.js'
 import { describeError } from '../app/api.js'
 import { useCopy } from '../copy/index.js'
-import { patchPanelShelfProgress, readPanelShelf } from '../shelf/panel-shelf.js'
+import { readPanelShelf, shelfWrites } from '../shelf/panel-shelf.js'
 import type { ReaderDeps } from '../app/deps.js'
 import { prefsStore, useStore } from '../app/store.js'
 import type { Prefs } from '../app/store.js'
@@ -176,14 +176,10 @@ export function useReaderLifecycle(
               },
               bookKey,
             ),
-          saveProgress: async (chapterIndex, offsetRatio) => {
-            await deps.apiSend(paramOps.shelfPut.at(bookKey), bodies.shelfProgress(chapterIndex, offsetRatio))
-            patchPanelShelfProgress(bookKey, chapterIndex, offsetRatio)
-          },
+          saveProgress: (chapterIndex, offsetRatio) =>
+            shelfWrites.progress(deps.apiSend, bookKey, chapterIndex, offsetRatio),
           saveTotalChapters: (total) => {
-            void deps
-              .apiSend(paramOps.shelfPut.at(bookKey), bodies.shelfPatch({ totalChapters: total }))
-              .catch(() => undefined)
+            void shelfWrites.totalChapters(deps.apiSend, bookKey, total).catch(() => undefined)
           },
           afterFrames: (cb) => {
             requestAnimationFrame(() => requestAnimationFrame(cb))

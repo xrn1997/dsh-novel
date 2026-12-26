@@ -1,4 +1,5 @@
-import { bodies, LOCAL_SOURCE_ID, paramOps } from '@dsh-novel/shared/wire.js'
+import { LOCAL_SOURCE_ID } from '@dsh-novel/shared/wire.js'
+import { shelfWrites } from './panel-shelf.js'
 import type { LocalImportResponse, ShelfBook, ShelfEntry, ShelfMetaPatch } from '@dsh-novel/shared/wire.js'
 import { hasProgress } from '@dsh-novel/shared/reading-position.js'
 import { plural, zhTranslate } from '../copy/index.js'
@@ -34,7 +35,7 @@ export async function addShelfSeat(
 ): Promise<ShelfAddOutcome> {
   const { url, sourceId, ...meta } = input
   try {
-    await deps.apiSend(paramOps.shelfPut.at(url), bodies.shelfAdd(sourceId, meta as ShelfMetaPatch & { title: string }))
+    await shelfWrites.add(deps.apiSend, url, sourceId, meta)
     return { ok: true, bookKey: url }
   } catch (error) {
     return { ok: false, error }

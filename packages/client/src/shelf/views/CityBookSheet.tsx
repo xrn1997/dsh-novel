@@ -10,7 +10,6 @@ import { plural, useCopy, zhTranslate } from '../../copy/index.js'
 import type { Translate } from '../../copy/index.js'
 import type { JobViewDeps, RowActionDeps } from '../../app/deps.js'
 import { useSearchJob } from '../../search/search-job.js'
-import { markPanelShelfLanded } from '../panel-shelf.js'
 import { addShelfSeat } from '../shelf-model.js'
 import { navigate } from '../../app/store.js'
 import { coverFallbackChar } from '../../ui/bits.js'
@@ -215,7 +214,6 @@ function addToShelf(row: SheetRowData & { url: string }, deps: RowActionDeps, t:
   // 书目字段不在这里列：pickShelfMeta / SHELF_META 是唯一过滤点；sourceName/listed 会被整键丢
   void addShelfSeat(row, deps).then((outcome) => {
     if (outcome.ok) {
-      markPanelShelfLanded([row.url]) // 与搜索行共用面板期落架账，重挂后不再写「加书架」
       deps.pushOk(t('city.sheet.added', { title: row.title }))
     } else {
       deps.pushError(t('city.sheet.addFailed', { detail: describeError(outcome.error, t) }))

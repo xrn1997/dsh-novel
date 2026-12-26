@@ -16,7 +16,6 @@ import { useSearchLanding } from '../search-landing.js'
 import type { SearchLanding } from '../search-landing.js'
 import { bookRowKey, deriveRound } from '../search-view-model.js'
 import type { GroupView, RoundView } from '../search-view-model.js'
-import { addShelfSeat } from '../../shelf/shelf-model.js'
 import { navigate, prefsStore, routeStore, useStore, useStoreValue } from '../../app/store.js'
 import { EmptyState, ProgressBar, searchPct, StatusBadge } from '../../ui/bits.js'
 import { BookRow, HitRow } from './SearchRows.js'
@@ -72,9 +71,7 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [round?.id, round?.keyword, round?.groups.length],
   )
-  /** 落架账住 `panel-shelf.ts`，加架排队住 `search-landing.ts`；写口仍是 `addShelfSeat`，
-   *  视图只把它包成 `addSeat` 注入并保留回执措辞。 */
-  const landing = useSearchLanding({ addSeat: (input) => addShelfSeat(input, deps) })
+  const landing = useSearchLanding(deps)
   const summary = view !== null && !running ? view.summary : null
   // 空参与集与「搜了没命中」是两件事：前者 total=0（源全停用/未导入），后者有源但零分组
   const emptyPlan = progress === null && round !== null && round.total === 0

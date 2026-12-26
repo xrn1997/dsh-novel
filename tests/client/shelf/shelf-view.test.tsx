@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { ShelfView } from '../../../packages/client/src/shelf/views/ShelfView.js'
-import { resetPanelShelf } from '../../../packages/client/src/shelf/panel-shelf.js'
+import { loadPanelShelf, panelShelf, resetPanelShelf } from '../../../packages/client/src/shelf/panel-shelf.js'
 import { CopyProvider, enTranslate } from '../../../packages/client/src/copy/index.js'
 import { resetSearchSurface, searchSurface } from '../../../packages/client/src/search/search-surface.js'
 import type { SearchRoundBrief } from '../../../packages/client/src/search/search-surface.js'
@@ -13,6 +13,7 @@ import type { ShelfEntry } from '@dsh-novel/shared/wire.js'
 import { makeCoreDeps } from '../fake-deps.js'
 import type { FakeViewDeps } from '../fake-deps.js'
 import { pick } from '../../support/fixture.js'
+import { deferred } from '../../support/async.js'
 
 /** 书架视图（ShelfView）的接线钉子：多选批量删除 + 书架头「本轮搜索」条。
  *  两块以前各一个镜像文件（`shelf-batch` / `shelf-search-round`），现在同属一个视图、共用挂载与
@@ -143,6 +144,39 @@ describe('书架多选态：进态与勾选只动现场，不发请求', () => {
 })
 
 describe('删除所选：一次批请求 + 模态口径 + 失败留框内', () => {
+  it.each(['单删', '批删'])('%s在面板重开后才成功，不作废新面板挂起的书架读取', async (mode) => {
+    const removal = deferred<{ removed: number }>()
+    const deps = await mount([A, B, L], vi.fn().mockReturnValue(removal.promise))
+    if (mode === '批删') {
+      enterSelect()
+      fireEvent.click(screen.getByRole('button', { name: '选择《斗罗》' }))
+      fireEvent.click(screen.getByRole('button', { name: '选择《本地书》' }))
+      fireEvent.click(barButton('删除所选'))
+    } else fireEvent.click(firstX())
+    fireEvent.click(screen.getByText('确认删除'))
+    expect(deps.apiSend).toHaveBeenCalledTimes(1)
+    cleanup()
+    resetPanelShelf()
+    const list = deferred<ShelfEntry[]>()
+    const refresh = loadPanelShelf({ apiGet: () => list.promise, describeError: String })
+    await act(async () => removal.resolve({ removed: mode === '批删' ? 2 : 1 }))
+    list.resolve([B])
+    expect(await refresh).toBe('ok')
+    expect(panelShelf.get().books).toEqual([B])
+    expect([...panelShelf.get().landed]).toEqual([B.bookKey])
+  })
+
+  it('切到同一面板的其他标签后，已发出的删除仍会清理书架和落架账', async () => {
+    const removal = deferred<{ removed: number }>()
+    await mount([A, B], vi.fn().mockReturnValue(removal.promise))
+    fireEvent.click(firstX())
+    fireEvent.click(screen.getByText('确认删除'))
+    cleanup()
+    await act(async () => removal.resolve({ removed: 1 }))
+    expect(panelShelf.get().books).toEqual([B])
+    expect([...panelShelf.get().landed]).toEqual([B.bookKey])
+  })
+
   it('模态点名本数 → 恰一次 POST shelf/batch-delete（keys = 点击时快照）→ 成功清选择并退出多选态', async () => {
     const apiSend = vi.fn(async () => ({ removed: 2 }))
     const deps = await mount([A, B, L], apiSend)

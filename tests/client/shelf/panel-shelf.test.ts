@@ -4,16 +4,16 @@ import {
   loadPanelShelf,
   markPanelShelfLanded,
   panelShelf,
-  patchPanelShelfListen,
-  patchPanelShelfProgress,
+  shelfWrites,
   readPanelShelf,
-  removePanelShelfBooks,
   resetPanelShelf,
   setPanelShelfFilter,
   setPanelShelfKeyword,
 } from '../../../packages/client/src/shelf/panel-shelf.js'
 import type { ShelfEntry } from '@dsh-novel/shared/wire.js'
 import { pick } from '../../support/fixture.js'
+import { deferred } from '../../support/async.js'
+import { addShelfSeat } from '../../../packages/client/src/shelf/shelf-model.js'
 
 const entry = (bookKey: string, title = bookKey): ShelfEntry => ({
   bookKey,
@@ -48,23 +48,24 @@ describe('panelShelf（面板期书架投影）', () => {
     expect(panelShelf.get().landed.has('u1')).toBe(true)
   })
 
-  it('patchPanelShelfProgress：听书落盘后当前面板投影跟着走；不在列表里或还没取过书架就不动', async () => {
-    patchPanelShelfProgress('k1', 2, 0.5) // 还没取过书架：no-op
+  it('进度只采纳服务端回执，不在列表里或还没取过书架就不补造', async () => {
+    const progress = { chapterIndex: 2, offsetRatio: 0.5, updatedAt: 123 }
+    const send = vi.fn().mockResolvedValue({ ...entry('k1'), progress })
+    await shelfWrites.progress(send, 'k1', 2, 0.5)
     expect(panelShelf.get().books).toBeNull()
 
     await loadPanelShelf(deps(async () => [entry('k1'), entry('k2')]))
-    patchPanelShelfProgress('k1', 2, 0.5)
+    await shelfWrites.progress(send, 'k1', 2, 0.5)
     const patched = panelShelf.get().books?.find((b) => b.bookKey === 'k1')
-    expect(patched?.progress).toMatchObject({ chapterIndex: 2, offsetRatio: 0.5 })
-    expect(patched?.progress.updatedAt).toBeGreaterThan(1)
+    expect(patched?.progress).toEqual(progress)
     expect(panelShelf.get().books?.find((b) => b.bookKey === 'k2')?.progress.chapterIndex).toBe(0)
     expect([...panelShelf.get().landed]).toEqual(['k1', 'k2'])
 
-    patchPanelShelfProgress('missing', 3, 0) // 不在列表里：no-op
+    await shelfWrites.progress(vi.fn().mockResolvedValue(entry('missing')), 'missing', 0, 0)
     expect(panelShelf.get().books?.map((b) => b.bookKey)).toEqual(['k1', 'k2'])
   })
 
-  it('patchPanelShelfListen：听书细节落盘后同一份投影跟着走（待机卡初值读它）；不在列表里或还没取过书架就不动', async () => {
+  it('听书细节落盘后同一份投影跟着走（待机卡初值读它）；不在列表里或还没取过书架就不动', async () => {
     const listen = {
       chapterIndex: 4,
       paragraphIndex: 2,
@@ -73,16 +74,17 @@ describe('panelShelf（面板期书架投影）', () => {
       rate: 1.5,
       volume: 0.7,
     }
-    patchPanelShelfListen('k1', listen) // 还没取过书架：no-op
+    const send = vi.fn().mockResolvedValue({ ...entry('k1'), listen })
+    await shelfWrites.listen(send, 'k1', listen)
     expect(panelShelf.get().books).toBeNull()
 
     await loadPanelShelf(deps(async () => [entry('k1'), entry('k2')]))
-    patchPanelShelfListen('k1', listen)
+    await shelfWrites.listen(send, 'k1', listen)
     expect(panelShelf.get().books?.find((b) => b.bookKey === 'k1')?.listen).toEqual(listen)
     // 只改这一本：别的书的听书存档一格不动
     expect(panelShelf.get().books?.find((b) => b.bookKey === 'k2')?.listen).toBeUndefined()
 
-    patchPanelShelfListen('missing', listen) // 不在列表里：no-op
+    await shelfWrites.listen(vi.fn().mockResolvedValue({ ...entry('missing'), listen }), 'missing', listen)
     expect(panelShelf.get().books?.map((b) => b.bookKey)).toEqual(['k1', 'k2'])
   })
 
@@ -93,17 +95,117 @@ describe('panelShelf（面板期书架投影）', () => {
     expect(panelShelf.get().keyword).toBe('斗罗')
   })
 
+  it('阅读恢复和听书待机卡保留刷新期间写成的字段，来源名和其他架位仍取列表', async () => {
+    await loadPanelShelf(deps(async () => [entry('k1')]))
+    const { promise, resolve } = deferred<ShelfEntry[]>()
+    const api = deps(() => promise)
+    const pending = loadPanelShelf(api)
+    const restore = readPanelShelf(api, 'k1')
+    const listen = { chapterIndex: 5, paragraphIndex: 2, engineId: null, voice: null, rate: 1.5, volume: 0.7 }
+    const progress = { chapterIndex: 5, offsetRatio: 0.5, updatedAt: 12 }
+    const send = vi
+      .fn()
+      .mockResolvedValueOnce({ ...entry('k1'), progress })
+      .mockResolvedValueOnce({ ...entry('k1'), listen })
+    await shelfWrites.progress(send, 'k1', 5, 0.5)
+    await shelfWrites.listen(send, 'k1', listen)
+    resolve([{ ...entry('k1'), sourceName: '新源名', listen: { ...listen, rate: 1 } }, entry('k2')])
+    expect(await pending).toBe('ok')
+    expect(await restore).toMatchObject([{ sourceName: '新源名', progress, listen }, entry('k2')])
+    expect(panelShelf.get().books?.[0]?.listen?.rate).toBe(1.5)
+    await loadPanelShelf(deps(async () => [entry('k1')]))
+    expect(panelShelf.get().books).toEqual([entry('k1')])
+  })
+
+  it('入架入口统一记账，卸载前发出的迟到写入不污染新面板', async () => {
+    const input = { sourceId: 's1', title: '一', url: 'k1' }
+    const late = deferred<ShelfEntry>()
+    const pending = addShelfSeat(input, { apiSend: vi.fn().mockReturnValue(late.promise) })
+    resetPanelShelf()
+    late.resolve(entry('k1'))
+    expect(await pending).toEqual({ ok: true, bookKey: 'k1' })
+    expect(panelShelf.get().landed.size).toBe(0)
+    await addShelfSeat(input, { apiSend: vi.fn().mockResolvedValue(entry('k1')) })
+    expect(panelShelf.get().landed.has('k1')).toBe(true)
+  })
+
+  it('首次加载期间只合并已成功的写入，失败和更早的迟到写入不覆盖它', async () => {
+    const list = deferred<ShelfEntry[]>()
+    const pending = loadPanelShelf(deps(() => list.promise))
+    const late = deferred<ShelfEntry>()
+    const progress = { chapterIndex: 4, offsetRatio: 0.125, updatedAt: 321 }
+    const send = vi
+      .fn()
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce({ ...entry('k1'), progress })
+      .mockRejectedValueOnce(new Error('未保存'))
+    const first = shelfWrites.progress(send, 'k1', 0, 0)
+    await shelfWrites.progress(send, 'k1', 4, 0.125)
+    await expect(shelfWrites.progress(send, 'k1', 9, 0)).rejects.toThrow('未保存')
+    late.resolve(entry('k1'))
+    await first
+    expect(panelShelf.get().books).toBeNull()
+    list.resolve([entry('k1')])
+    await pending
+    expect(panelShelf.get().books).toEqual([{ ...entry('k1'), progress }])
+  })
+
   it('markPanelShelfLanded 按地址去重', () => {
     markPanelShelfLanded(['u1', 'u1'])
     markPanelShelfLanded(['u1', 'u2'])
     expect([...panelShelf.get().landed]).toEqual(['u1', 'u2'])
   })
 
-  it('removePanelShelfBooks 同时清书架与落架账（删掉再加不会被旧账误标）', async () => {
+  it('删除成功同时清书架与落架账（删掉再加不会被旧账误标）', async () => {
     await loadPanelShelf(deps(async () => [entry('k1'), entry('k2')]))
-    removePanelShelfBooks(['k1'])
+    await shelfWrites.remove(vi.fn().mockResolvedValue({ removed: 1 }), 'k1')
     expect(panelShelf.get().books).toEqual([entry('k2')])
     expect([...panelShelf.get().landed]).toEqual(['k2'])
+  })
+
+  it.each(['先删回包', '先加回包'])('批量删除后立即重加其中一本，%s也保留新架位', async (order) => {
+    await loadPanelShelf(deps(async () => [entry('k1'), entry('k2')]))
+    const old = deferred<ShelfEntry>()
+    const saving = shelfWrites.progress(vi.fn().mockReturnValue(old.promise), 'k1', 7, 0.5)
+    const fresh = { ...entry('k1', '新书'), addedAt: 2 }
+    const del = deferred<{ removed: number }>()
+    const add = deferred<ShelfEntry>()
+    const deleting = shelfWrites.remove(vi.fn().mockReturnValue(del.promise), new Set(['k1', 'k2']))
+    const adding = addShelfSeat(
+      { sourceId: 's1', title: '新书', url: 'k1' },
+      { apiSend: vi.fn().mockReturnValue(add.promise) },
+    )
+    if (order === '先删回包') {
+      del.resolve({ removed: 2 })
+      await deleting
+    }
+    add.resolve(fresh)
+    expect((await adding).ok).toBe(true)
+    if (order === '先加回包') {
+      del.resolve({ removed: 2 })
+      await deleting
+    }
+    old.resolve({ ...entry('k1'), progress: { chapterIndex: 7, offsetRatio: 0.5, updatedAt: 1 } })
+    await saving
+    expect([...panelShelf.get().landed]).toEqual(['k1'])
+    expect(
+      await readPanelShelf(
+        deps(async () => [fresh]),
+        'k1',
+      ),
+    ).toEqual([fresh])
+  })
+
+  it('阅读器首次取书架期间加架，读取作废后要等新列表再判在架', async () => {
+    const old = deferred<ShelfEntry[]>()
+    const apiGet = vi
+      .fn()
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValue([entry('k1')])
+    const reading = readPanelShelf(deps(apiGet), 'k1')
+    markPanelShelfLanded(['k1'])
+    old.resolve([])
+    expect(await reading).toEqual([entry('k1')])
   })
 
   it('删除作废在途读面：慢 GET 的删前快照不许把书带回来', async () => {
@@ -116,7 +218,7 @@ describe('panelShelf（面板期书架投影）', () => {
         }),
     )
     const pending = loadPanelShelf(deps(apiGet))
-    removePanelShelfBooks(['k1'])
+    await shelfWrites.remove(vi.fn().mockResolvedValue({ removed: 1 }), new Set(['k1']))
     release([entry('k1'), entry('k2')])
     await pending
     expect(panelShelf.get().books).toEqual([entry('k2')])
@@ -277,6 +379,19 @@ describe('panelShelf（面板期书架投影）', () => {
     resetPanelShelf()
     pick(releases, 0)([entry('k1')])
     await expect(read).rejects.toThrow('panel shelf projection unavailable')
+  })
+
+  it('阅读器并入刷新后卸载，旧读者不重发 GET 也不能借用新面板结果', async () => {
+    const old = deferred<ShelfEntry[]>()
+    const api = deps(() => old.promise)
+    const pending = loadPanelShelf(api)
+    const read = readPanelShelf(api, 'k1')
+    resetPanelShelf()
+    await loadPanelShelf(deps(async () => [entry('k2')]))
+    old.resolve([entry('k1')])
+    expect(await pending).toBe('stale')
+    await expect(read).rejects.toThrow('panel shelf projection unavailable')
+    expect(panelShelf.get().books).toEqual([entry('k2')])
   })
 
   it('并发 load：同一发在途，只发一次 GET', async () => {

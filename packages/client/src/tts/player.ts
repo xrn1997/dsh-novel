@@ -1,5 +1,5 @@
 import { chapterContentToText, splitParagraphs } from '@dsh-novel/shared/chapter-text.js'
-import { ROUTES, TTS_RESERVED_ID_PREFIX, bodies, paramOps, queries } from '@dsh-novel/shared/wire.js'
+import { ROUTES, TTS_RESERVED_ID_PREFIX, bodies, queries } from '@dsh-novel/shared/wire.js'
 import type {
   BookNavigation,
   ChapterContent,
@@ -10,7 +10,7 @@ import type {
   TtsMode,
 } from '@dsh-novel/shared/wire.js'
 import { apiGet, apiSend } from '../app/api.js'
-import { patchPanelShelfListen, patchPanelShelfProgress } from '../shelf/panel-shelf.js'
+import { shelfWrites } from '../shelf/panel-shelf.js'
 import { createStore } from '../app/store.js'
 import { debounce } from '../app/util.js'
 import { AudioGraphPlayer } from './audio-graph.js'
@@ -267,16 +267,9 @@ const prodListenPlatform: ListenPlatform = {
       bodies.ttsCastPut({ bookKey: input.bookKey, engine: input.engineId, ...patch }),
     )
   },
-  /** 听书细节的写口：落盘成功后把面板投影同步到这一份（与 `saveProgress` 同一条理由）。 */
-  saveListen: async (bookKey, listen) => {
-    await apiSend(paramOps.shelfPut.at(bookKey), bodies.shelfListen(listen))
-    patchPanelShelfListen(bookKey, listen)
-  },
-  /** 共用消费位置的写口：服务端落盘成功后把当前面板投影同步到新位置（可丢弃投影，真相仍在服务端）。 */
-  saveProgress: async (bookKey, chapterIndex, offsetRatio) => {
-    await apiSend(paramOps.shelfPut.at(bookKey), bodies.shelfProgress(chapterIndex, offsetRatio))
-    patchPanelShelfProgress(bookKey, chapterIndex, offsetRatio)
-  },
+  saveListen: (bookKey, listen) => shelfWrites.listen(apiSend, bookKey, listen),
+  saveProgress: (bookKey, chapterIndex, offsetRatio) =>
+    shelfWrites.progress(apiSend, bookKey, chapterIndex, offsetRatio),
   /** 本书的阅读器子树是否在场：在场时 progress 归阅读会话（ADR-0093），播放层只写 listen。 */
   readerPresent: (bookKey) => readerPresence.get().bookKeys.includes(bookKey),
   synthesize: (req, opts) => apiSend<SynthesisReceipt>(ROUTES.ttsSynthesize, bodies.ttsSynthesize(req), opts?.signal),

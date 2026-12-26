@@ -7,7 +7,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { LOCAL_SOURCE_ID, queries } from '@dsh-novel/shared/wire.js'
 import { describeError } from '../../app/api.js'
 import { prodReaderDeps } from '../../app/deps.js'
-import { markPanelShelfLanded } from '../../shelf/panel-shelf.js'
 import type { ReaderDeps } from '../../app/deps.js'
 import { applyPreset, createExportRun, draftOf, IDLE_EXPORT, matchPreset, validRangeOf } from '../../app/export-run.js'
 import type { ExportDraft, ExportRunState } from '../../app/export-run.js'
@@ -98,11 +97,7 @@ export function ReaderView({
         // 目录总章数现读（场景只在「加入书架」那一刻取一次）：目录未到 = null
         tocLength: () => session.state.toc?.length ?? null,
         navigate,
-        addSeat: async (input) => {
-          const outcome = await addShelfSeat(input, deps)
-          if (outcome.ok) markPanelShelfLanded([input.url])
-          return outcome
-        },
+        addSeat: (input) => addShelfSeat(input, deps),
         pushOk: deps.pushOk,
         t,
       }),

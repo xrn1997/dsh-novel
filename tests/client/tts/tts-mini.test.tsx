@@ -4,7 +4,7 @@ import type { Mock } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement, StrictMode } from 'react'
 import { shelfEntry } from '../../support/shelf-fixture.js'
-import { ROUTES, BROWSER_TTS_ENGINE_ID, TTS_DEFAULTS, planarNavigation } from '@dsh-novel/shared/wire.js'
+import { ROUTES, BROWSER_TTS_ENGINE_ID, TTS_DEFAULTS, paramOps, planarNavigation } from '@dsh-novel/shared/wire.js'
 import type { ChapterContent, ChapterEntry, RouteTarget, ShelfEntry, WriteMethod } from '@dsh-novel/shared/wire.js'
 import { apiGet, apiSend } from '../../../packages/client/src/app/api.js'
 import { apply } from '../../../packages/client/src/index.js'
@@ -180,7 +180,15 @@ beforeEach(() => {
       const text = typeof record.text === 'string' ? record.text : ''
       return { key: `k-${text}`, mediaType: 'audio/mpeg' }
     }
-    if (target.path.startsWith('shelf/')) return {}
+    if (target.method === 'PUT' && target.path.startsWith('shelf/')) {
+      const book = shelf.find((entry) => paramOps.shelfPut.at(entry.bookKey).path === target.path)
+      if (book === undefined) throw new Error('BookNotOnShelf')
+      // 写口交回保存后的书目；GET 仍由各用例独立控制，能模拟滞后的列表。
+      const update = body as Partial<Pick<ShelfEntry, 'progress' | 'listen'>>
+      const progress =
+        update.progress === undefined ? book.progress : { ...update.progress, updatedAt: book.progress.updatedAt + 1 }
+      return { ...book, ...update, progress }
+    }
     throw new Error(`unexpected ${target.method} ${target.path}`)
   })
 })
