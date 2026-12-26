@@ -82,15 +82,21 @@ export function chapterContentToText(content: ChapterContent): string {
 
 /** 正文文字的行规约：逐行 trim → 去首尾空行 → 相邻空行折叠一个；对已规约文本幂等，只动空白与换行。 */
 export function normalizeChapterText(raw: string): string {
-  const lines = raw.split('\n').map((l) => l.trim())
-  while (lines.length > 0 && lines[0] === '') lines.shift()
-  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
-  const out: string[] = []
-  for (const l of lines) {
-    if (l === '' && out[out.length - 1] === '') continue
-    out.push(l)
+  // 先裁边再分行，避免长篇的前导空行逐次 shift 移动整个数组。
+  const text = raw.trim()
+  if (!text.includes('\n')) return text
+  const lines = text.split('\n')
+  let count = 0
+  let unchanged = true
+  for (const value of lines) {
+    const line = value.trim()
+    if (value.length !== line.length) unchanged = false
+    // 写游标只覆盖已读区域，不额外构造两份行数组。
+    if (line !== '' || lines[count - 1] !== '') lines[count++] = line
   }
-  return out.join('\n')
+  if (unchanged && count === lines.length) return text
+  lines.length = count
+  return lines.join('\n')
 }
 
 /** 行内空白折单空格；边界 trim 由完整行负责，片段自身不 trim，以免吃掉节点间真实空格。 */

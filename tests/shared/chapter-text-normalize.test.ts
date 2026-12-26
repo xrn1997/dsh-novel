@@ -19,6 +19,12 @@ describe('normalizeChapterText（逐行 trim → 去首尾空行 → 相邻空�
     expect(normalizeChapterText('\n\n  \n甲\n乙\n \n\n')).toBe('甲\n乙')
   })
 
+  it('长空行区只保留段间的一行，保留行内空白和末段首字', () => {
+    const gap = '\t \r\n'.repeat(40_000)
+    const raw = `${gap}第一行  保留\r\n${gap}  📚末段\n${gap}`
+    expect(normalizeChapterText(raw)).toBe('第一行  保留\n\n📚末段')
+  })
+
   it('相邻空行折叠成**一个**（段间空行保留，不是全删）', () => {
     expect(normalizeChapterText('甲\n\n\n\n乙')).toBe('甲\n\n乙')
     expect(normalizeChapterText('甲\n\n乙')).toBe('甲\n\n乙') // 本来就一个 → 不动
