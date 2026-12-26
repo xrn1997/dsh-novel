@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ListenSession } from '../../../packages/client/src/tts/listen-session.js'
+import { ListenSession, TTS_MAX_CONSECUTIVE_FAILURES } from '../../../packages/client/src/tts/listen-session.js'
 import { AudioGraphPlayer } from '../../../packages/client/src/tts/audio-graph.js'
 import { FakeAudio } from './tts-fakes.js'
 import { deferred } from '../../support/async.js'
@@ -1764,5 +1764,99 @@ describe('ListenSession × 旁白保存', () => {
     const stopped = await beforeStop
     expect(stopped.saved).toBe(false)
     expect(stopped.rollbackVoice, '停止后旧保存不再有资格改会话').toBeUndefined()
+  })
+})
+
+describe('ListenSession × 分片跨章续听与连败停机弱网恢复', () => {
+  it('分片模式章末自动切入下一章片单并清空上一章降级留痕', async () => {
+    const ch0: TtsChapterPlan = {
+      ...planOf(),
+      planKey: 'pk-0',
+      chapterIndex: 0,
+      fragments: [fragment({ id: 'ch0:p0:f0', paragraphIndex: 0, text: '首章。' })],
+    }
+    const ch1: TtsChapterPlan = {
+      ...planOf(),
+      planKey: 'pk-1',
+      chapterIndex: 1,
+      fragments: [fragment({ id: 'ch1:p0:f0', paragraphIndex: 0, text: '次章。' })],
+    }
+    const h = setup([ch0, ch1], {
+      fetchUnits: async (_s, _b, chapterIndex) => (chapterIndex === 0 ? ['首章。'] : ['次章。']),
+    })
+    await h.session.startListening({
+      sourceId: 's1',
+      bookKey: 'book-1',
+      title: '书',
+      chapterIndex: 0,
+      paragraphIndex: 0,
+      engineId: 'http:plan',
+      voice: 'narrator',
+    })
+    h.player.handlers?.onDegraded(0, { reason: 'voice-fallback', fellBackToNarrator: true, usedVoice: 'narrator' })
+    h.player.handlers?.onFragmentActive(0, 0)
+    expect(h.session.state.get().activeDegradedReason).toBe('voice-fallback')
+
+    h.player.handlers?.onEnded()
+    await vi.waitFor(() => {
+      expect(h.session.state.get().chapterIndex).toBe(1)
+    })
+    expect(h.player.starts.at(-1)?.fragments[0]?.id).toBe('ch1:p0:f0')
+    h.player.handlers?.onFragmentActive(0, 0)
+    expect(h.session.state.get()).toMatchObject({
+      chapterIndex: 1,
+      paragraphIndex: 0,
+      playing: true,
+      activeDegradedReason: null,
+    })
+  })
+
+  it('分片连败停机后手动续听：重置停因与连败计数并从当前片重新排片', async () => {
+    const six: TtsChapterPlan = {
+      ...planOf(),
+      fragments: Array.from({ length: 6 }, (_, i) =>
+        fragment({ id: `f${i}`, paragraphIndex: i, fragmentIndex: i, text: `第${i + 1}片。` }),
+      ),
+    }
+    const h = setup([six], {
+      fetchUnits: async () => ['第一片。', '第二片。', '第三片。', '第四片。', '第五片。', '第六片。'],
+    })
+    await h.session.startListening({
+      sourceId: 's1',
+      bookKey: 'book-1',
+      title: '书',
+      chapterIndex: 0,
+      paragraphIndex: 0,
+      engineId: 'http:plan',
+      voice: 'narrator',
+    })
+    for (let i = 0; i < TTS_MAX_CONSECUTIVE_FAILURES; i++) {
+      h.player.handlers?.onError(i, new Error('weak network'))
+    }
+    expect(h.session.state.get()).toMatchObject({
+      playing: false,
+      halt: { reason: 'consecutive-failures', failures: TTS_MAX_CONSECUTIVE_FAILURES },
+    })
+    const startsBefore = h.player.starts.length
+    const failedAt = TTS_MAX_CONSECUTIVE_FAILURES - 1
+
+    h.session.resumeListening()
+    expect(h.session.state.get()).toMatchObject({
+      loading: true,
+      consecutiveFailures: 0,
+      halt: null,
+    })
+    expect(h.player.starts).toHaveLength(startsBefore + 1)
+    // 续播首片再偶发一次失败：不应立刻二次停机，而是跳到下一片继续排片。
+    h.player.handlers?.onError(failedAt, new Error('transient'))
+    expect(h.session.state.get().halt).toBeNull()
+    expect(h.session.state.get().consecutiveFailures).toBe(1)
+    h.player.handlers?.onFragmentActive(failedAt + 1, failedAt + 1)
+    expect(h.session.state.get()).toMatchObject({
+      playing: true,
+      paragraphIndex: failedAt + 1,
+      consecutiveFailures: 0,
+      halt: null,
+    })
   })
 })

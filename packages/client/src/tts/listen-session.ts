@@ -680,16 +680,28 @@ export class ListenSession {
     if (!st.active || run === null || st.playing || st.loading || this.chapterLoading) return
     this.ensurePagehide()
     const branch = this.branchOf(st.mode)
+    const fromHalt = st.halt !== null
+    if (fromHalt) {
+      // 连败停机后手动续播 = 全新尝试：清停因与连败计数，作废坏槽和当前段/片旧回执，
+      // 避免网络恢复后对着已报错的音频元素续播或偶发一次波动即二次停机。
+      run.retried.clear()
+      run.prefetch.receipts.delete(st.paragraphIndex)
+      run.prefetch.receipts.delete(`fragment:${run.fragmentIndex}`)
+      run.prefetch.prefetched.delete(st.paragraphIndex)
+      run.prefetch.prefetchFailedAt.delete(st.paragraphIndex)
+      branch.invalidate()
+      this.state.set({ consecutiveFailures: 0, halt: null })
+    }
     if (run.planState.fragments !== null && branch.fragments !== undefined) {
-      // 分片模式：有暂停游标就原地续，否则从当前片重排（例如首片还没开口就暂停）。
+      // 分片模式：有暂停游标就原地续，否则从当前片重排（例如首片还没开口就暂停，或从连败停机恢复）。
       // `playFragments` 自己会把 `loading` 置真（起播回执由 `onFragmentActive` 收口），这里不得把它覆回 false：
       // 那会放开重入守卫，并让 `onError` 的「已暂停」判据把合成失败直接吞掉（分片卡死）。
-      if (run.fragmentPaused) branch.fragments.resume()
+      if (!fromHalt && run.fragmentPaused) branch.fragments.resume()
       else this.playFragments(run)
       run.fragmentPaused = false
       return
     }
-    if (branch.capabilities.receiptResume) {
+    if (!fromHalt && branch.capabilities.receiptResume) {
       const cached = run.prefetch.receipts.get(st.paragraphIndex)
       const entry = cached !== undefined && cached.paramsKey === this.paramsKeyOf(st) ? cached : null
       if (entry !== null) {

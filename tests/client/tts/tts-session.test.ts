@@ -263,6 +263,8 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     holdNextFetch: () => () => void
     /** 让某章的正文拉取直接失败（模拟换起播点时的网络抖动）。 */
     failFetch: (index: number) => void
+    /** 清除某章的正文拉取失败（模拟网络恢复）。 */
+    clearFailFetch: (index: number) => void
     /** 挂起下一次「等平台语音表」，返回放行函数（模拟直出源起播在途的窗口）。 */
     holdVoices: () => (ready: boolean) => void
     setReaderPresent: (present: boolean) => void
@@ -435,6 +437,9 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
       },
       failFetch: (index) => {
         fetchFailures.add(index)
+      },
+      clearFailFetch: (index) => {
+        fetchFailures.delete(index)
       },
       holdVoices: () => {
         let release: (ready: boolean) => void = () => {
@@ -1554,5 +1559,69 @@ describe('ListenSession 实例：假平台 + 假输出', () => {
     r4()
     await microtasks()
     expect(hShort.synthCalls.map((c) => c.text)).not.toContain('p5')
+  })
+
+  it('弱网连败停机后恢复：手动续播清零停因与坏槽，重新起播且首段再遇单次抖动不立刻二次停机', async () => {
+    const h = makeHarness()
+    h.fixture.texts[0] = ['p0。', 'p1。', 'p2。', 'p3。', 'p4。', 'p5。']
+    h.setTtsDefaults({ prefetchParagraphs: 0 })
+    h.bytes.failOnStart = true
+    await start(h)
+    await vi.waitFor(() => {
+      expect(h.session.state.get().halt).toEqual({
+        reason: 'consecutive-failures',
+        failures: TTS_MAX_CONSECUTIVE_FAILURES,
+      })
+    })
+    const invalidatesBefore = h.bytes.invalidateCount
+    const stoppedAt = h.session.state.get().paragraphIndex
+    expect(stoppedAt).toBe(4)
+
+    // 网络恢复，但首段仍偶发一次合成抖动：续播应拥有完整重试额度，跳过 p4 后在 p5 正常开口。
+    h.bytes.failOnStart = false
+    h.failSynthOnce('p4。')
+    h.session.resumeListening()
+    await vi.waitFor(() => {
+      expect(h.session.state.get()).toMatchObject({
+        playing: true,
+        paragraphIndex: 5,
+        consecutiveFailures: 0,
+        halt: null,
+      })
+    })
+    expect(h.bytes.invalidateCount, '从停机恢复前先作废残留坏槽').toBeGreaterThan(invalidatesBefore)
+  })
+
+  it('跨章续听自动跳过空章，跨章拉取遇弱网失败暂停，网络恢复后续播顺利进入下一章', async () => {
+    const h = makeHarness()
+    h.fixture.names = ['第一章', '第二章（空）', '第三章', '第四章']
+    h.fixture.texts = [['c0p0。'], [], ['c2p0。'], ['c3p0。']]
+    h.setTtsDefaults({ prefetchParagraphs: 0 })
+    await start(h)
+    expect(h.session.state.get()).toMatchObject({ chapterIndex: 0, paragraphIndex: 0, playing: true })
+
+    // 第一章播完 → 自动跳过空章（第 1 章）直接进入第 2 章
+    must(h.bytes.starts.at(-1), 'c0p0').handlers.done()
+    await vi.waitFor(() => {
+      expect(h.session.state.get()).toMatchObject({ chapterIndex: 2, paragraphIndex: 0, playing: true })
+    })
+
+    // 第 2 章播完，拉取第 3 章正文因弱网失败 → 停在第 2 章末段并保持会话在场
+    h.failFetch(3)
+    must(h.bytes.starts.at(-1), 'c2p0').handlers.done()
+    await vi.waitFor(() => {
+      expect(h.session.state.get()).toMatchObject({ active: true, chapterIndex: 2, playing: false, loading: false })
+    })
+
+    // 网络恢复 → 手动继续重放末段并推进进入第 3 章
+    h.clearFailFetch(3)
+    h.session.resumeListening()
+    await vi.waitFor(() => {
+      expect(h.session.state.get()).toMatchObject({ chapterIndex: 2, playing: true })
+    })
+    must(h.bytes.starts.at(-1), 'c2p0-resume').handlers.done()
+    await vi.waitFor(() => {
+      expect(h.session.state.get()).toMatchObject({ chapterIndex: 3, paragraphIndex: 0, playing: true })
+    })
   })
 })
