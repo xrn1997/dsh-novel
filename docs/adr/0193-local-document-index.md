@@ -2,6 +2,8 @@
 
 Status: accepted
 
+> 本文中的版本号指本地书元数据的 `schemaVersion` 字段。EPUB 的值为 `2`，PDF、Markdown、HTML 和 DOCX 的值为 `3`。
+
 本地书加入 PDF、Markdown、HTML 和 DOCX。沿用一个架位、一份进度与现有的文字出口，新增 v3 文档索引。PDF 每页占一个章号，让原版、重排和没有文字层的扫描页共用位置。
 
 ## 决定

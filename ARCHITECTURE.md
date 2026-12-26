@@ -18,7 +18,7 @@ packages/client/src            ────────────────�
 ```
 
 - **契约单点**：路由名、方法、值形状与写路由 body **构造器**只住 `packages/shared/src/wire.ts` 与同目录 `wire-*` 模块；`wire.ts` 是唯一值形状入口（barrel），Node 半与浏览器半消费同一份。body **读口**（`zod`）住 `body-readers.ts`，只被 Node 半 import。
-- **响应面**：常规 JSON 路由统一信封 `{ ok, value | error }`；`GET /export`、SSE、`/local/resource`、`/tts/audio` 与整章导出音频直接返回流式或二进制响应，不套信封。
+- **响应面**：常规 JSON 路由统一信封 `{ ok, value | error }`；`GET /export`、SSE、`/local/original`、`/local/resource`、`/tts/audio` 与整章导出音频直接返回流式或二进制响应，不套信封。
 - **前缀**：路由、工具名、技能名、locale 命名空间与 DOM 标记一律带插件专属前缀（`/novel-api`、`dshnovel_`、`dshnovel-reading`）。
 - **半隔离**：两半只在 `packages/shared/src` 相交；浏览器半零宿主客户端包的**值** import，宿主契约类型只许 `import type` 借。
 - **契约升级**：两半同包发货，契约变化必须同批改两端；`wire` 家族保持零**外部**运行时依赖。
@@ -71,7 +71,7 @@ packages/plugin/src/index.ts  组合根：配置解析 → 部件装配 → 三�
 - **错误**：认不出的规则语法在解析期抛 `UnsupportedRuleError`，带段级定位（`packages/engine/src/errors.ts`）；服务层只做投影，不吞错。
 - **校验**：配置 schema 由宿主 `schemastery` 提供（Cordis 装配契约）；HTTP body 由 `packages/shared` 的构造器与 `body-readers.ts` 成对保证。
 - **取值规约**：取位失败 → Miss、解析到空集合 → 空 List，两种值绝不折叠；唯一实现 `packages/engine/src/select.ts` 的 `reducePicked`。
-- **失败半径**：一份文档 / 一条声明 / 一处资源读不出，后果只作用在那一格；EPUB 判据只住 `packages/epub/src/findings.ts` 的 `FINDING_RADII`，整本拒收只走 `rejectBook` / `bookError`。
+- **失败半径**见 I4，EPUB 判据住 `packages/epub/src/findings.ts`。
 - **后台任务**：任务态、终态、取消与整轮结果都在本仓持有者（`packages/server/src/services/jobs`、`.../reading/search-run.ts`）；**不登记宿主 `ctx.jobs`**——这些任务由插件 UI 触发、没有会话归属，登记会被所有会话的任务面板看见；写任务一槽、搜索一槽、分类轮次一槽（后提交即替换），任务态不持久化；取消只走插件自己的 wire 路由。
 - **数据根**：运行时数据全住 `$DSH_HOME/novel/`（未设 `DSH_HOME` 时 `~/.dsh/novel/`；`dataDir` 可改）：源清单、凭据文件（`secrets.json`）、书架与进度、页面缓存、本地书副本、听书音频缓存。
 - **落盘**：源清单、书架与凭据文件是内存活体 + 按文件名排队的原子写；凭据写入确认后才报成功，业务清单按条剥 auth；「不存在」与「损坏」不折叠；删书先删本地副本，失败则架位保留可重试。卸载时拒绝新任务，书源注册表封闸后等已受理的编辑落盘。同一 Node 环境按真实目录交接，模块重载后也等交接完成再读盘；创建期同样登记占位，卸载信号取消未完成初始化。
@@ -83,7 +83,7 @@ packages/plugin/src/index.ts  组合根：配置解析 → 部件装配 → 三�
 packages/client/src/
   index.tsx   注册入口：左侧栏面板行、中央面板、shell.overlay 与听书迷你条都在这里注册
   app/        管线与会话外壳（HTTP 客户端、store、任务通道、工具函数）
-  reader/     阅读器（连续滚动 / 翻页 / 摸鱼舞台与阅读会话）
+  reader/     阅读会话、版式选择、滚动 / 翻页 / PDF 舞台
   shelf/      书架、书城与本地导入入口
   sources/    书源管理与设置表单（与听书共用宿主 configForms 快照，按编辑版本提交草稿）
   search/     聚合搜索与作品视图
@@ -115,17 +115,17 @@ packages/client/src/
 参与集（`packages/server/src/services/sources/participation.ts`）圈出本轮允许参与的源 → 后台搜索任务按并发与超时跑逐源搜索，失败逐家点名、不连坐 → 结果按（书名，作者）归并为**作品视图**，相关性分档只进呈现层。搜索是服务端后台任务：退出搜索页不中断，运行中归全局泳道、终态归书架轮次条。
 
 **书架与阅读**
-架位凭 `bookKey` 认，不是一本书的全局身份；在线书的 `bookKey` 是命中行 URL，本地书是本地 id。阅读进度以 Node 半为真相，客户端只持可丢弃投影；连续滚动、翻页与摸鱼共用同一条阅读位置出口，模式只决定呈现方式。
+架位按 `bookKey` 区分（在线为命中 URL，本地为副本 id）。`BookNavigation.local` 随目录给出内容类型和 PDF 文字覆盖。`ReaderSession` 先定版式再恢复进度。`reading-layout.ts` 按架位记版式，按格式记文档偏好。各版式共用 Node 半的阅读进度，切换、缩放与恢复只定位。
 
 **本地书导入**
-`LocalBooks` 先认 PDF 签名与 ZIP 魔数，ZIP 共用归档预检，按包内结构区分 EPUB 与 DOCX。Markdown 和 HTML 按扩展名识别，普通文本走 TXT。容器损坏不回退到文本。`LocalDocuments` 在工作线程抽取新增格式的正文，v3 索引按 UTF-8 字节区间读取，保留旧 TXT 与 EPUB 读口。PDF 以页为章，重排与按需渲染的原版共用进度，扫描页自动显示原版。损失经 `GET /local/warnings` 留痕。
+`LocalBooks` 先认 PDF 签名和 ZIP 魔数，ZIP 预检后按包内结构区分 EPUB 与 DOCX。Markdown、HTML 按扩展名识别，普通文本走 TXT，坏容器不回退。TXT 按字符偏移读正文，EPUB 按章读文档树。`LocalDocuments` 在工作线程按 UTF-8 字节偏移建立正文索引。PDF 每页一章，按需渲染原页，听书取文字层。Markdown、HTML 和 DOCX 按章存图文树，小标题只扩展目录。听书、摸鱼、TXT 导出与助手共用 `chapter-text.ts` 的文字投影。损失经 `GET /local/warnings` 留痕。
 
 **听书**
 起播参数按来源链读时求值（链序 = 优先级），逐格失败半径；合成按缓存键命中即回执、同键在途合并、取消位沿合并槽下传。朗读源按真实能力位分 T0 / T1 / T2。演员表与跨源图谱按书籍身份共用，可选章节导演只做默认关闭的后台复核。
 `SpeechRegistry` 统一发现与解析引擎，浏览器直出只列入目录。适配器按 `SpeechEngine` 提供目录、音色归属与合成计划，外部契约只在适配器借类型。角色锁和旁白按引擎、供应商及模型隔离，旧记录由首个能匹配音色的目录迁移。音频缓存另按实际合成请求或配置指纹区分。
 
 **导出**
-`GET /export` 流式输出纯文本，区间为 1 基含端、缺席 = 全本，倒置范围 422；连接断开即停止抓取。
+阅读器只为网络书提供章节范围，本地书整本下载。`GET /local/original` 按在架本地书的实际格式返回整本附件，原件不进阅读资源表。`GET /export` 流式输出 TXT。区间从 1 起含两端，缺省全本，倒置或 PDF 所选页全无文字层返回 422。只有网络书逐章限速，断连即停止抓取。
 
 ## 5. 不变量（I1–I10）
 
@@ -163,7 +163,8 @@ packages/client/src/
 - **段级定位**：规则错误必须带段号与片段，不许只给一句「解析失败」。
 - **失败半径**：一份文档 / 一条声明 / 一处资源读不出时，后果只作用在那一格（`FINDING_RADII`）。
 - **架位**：书架上的一条记录，凭 `bookKey` 认；不是一本书的全局身份。禁用「书」指代架位。
-- **原版页图**是 PDF 某一页按需渲染的图片。资源标识只在所属架位内有效。文字重排、听书和导出仍取同一章的文字层。
+- **原版页图**是 PDF 某一页按需渲染的图片。资源标识只在所属架位内有效。文字重排、听书和 TXT 导出仍取同一章的文字层。
+- **阅读版式**含小说排版、文档排版、PDF 原版和摸鱼。
 - **单位律**：条 / 本 / 家三种身份不许互读——逐源行数条、作品视图数本、参与集数家。
 - **参与集**：一次聚合搜索 / 浏览被允许参与的源集合（界面 / 发现面 / AI 工具面各一个谓词）。
 - **作品视图**：搜索结果按「书」归并后的呈现层视图；不碰书的身份与架位。禁用「合并结果」指它。

@@ -21,7 +21,7 @@
 | 浏览器半 / 面板 / 状态 | [`0046`](./0046-panel-shelf-projection.md)（面板期投影与可丢弃投影）、[`0114`](./0114-feature-first-directories.md)（feature-first 目录）、[`0085`](./0085-client-job-channel-owns-the-ceremony.md)（任务观察通道）、[`0137`](./0137-settings-tab-in-novel-panel.md)（设置入口）、[`0037`](./0037-modal-contract-and-single-reader-surface.md)（浮层与焦点）、[`0045`](./0045-reader-scene-controller.md)（阅读场景） |
 | 宿主 / 打包 / 发布 | [`0020`](./0020-host-contract-boundaries.md)（前缀 / peer / 类型镜像）、[`0021`](./0021-platform-modules-intersection.md)（平台模块交集）、[`0049`](./0049-release-artifact-channel.md)（Release tarball）、[`0109`](./0109-host-contract-types-borrowed.md)（type-only 借）、[`0184`](./0184-install-gate-in-engines-dsh.md)（安装闸 / 真机账本）、[`0034`](./0034-host-observability-legs.md)（宿主日志与控制台） |
 | 文档与门 | [`0053`](./0053-typescript-strict-tiers-and-lint-ownership.md)（严格档位与 lint 归属）、[`0179`](./0179-four-docs-and-meta-test-retirement.md)（四份文档与元测试退役）、[`0099`](./0099-compat-gates-two-piece.md)（书源兼容判据） |
-| 本地导入 / EPUB | [`0056`](./0056-epub-html-named-entities.md)（XML 实体处理）、[`0061`](./0061-import-failure-radius-by-subject.md)（失败范围）、[`0063`](./0063-radius-declared-by-subject.md)（拒收与留痕）、[`0178`](./0178-large-txt-import-worker.md)（大 TXT 导入）、[`0193`](./0193-local-document-index.md)（PDF 双视图与结构化文档） |
+| 本地导入 / EPUB | [`0056`](./0056-epub-html-named-entities.md)（XML 实体处理）、[`0061`](./0061-import-failure-radius-by-subject.md)（失败范围）、[`0063`](./0063-radius-declared-by-subject.md)（拒收与留痕）、[`0178`](./0178-large-txt-import-worker.md)（大 TXT 导入）、[`0193`](./0193-local-document-index.md)（PDF 双视图与文档索引）、[`0194`](./0194-rich-document-projection.md)（图文正文与文字投影） |
 | 阅读位置 / 跟读 | [`0089`](./0089-reader-position-lines-start-below-the-topbar.md)（顶条遮挡）、[`0106`](./0106-viewport-top-gap-attribution-follows-next-item.md)（块间空档）、[`0094`](./0094-reader-relocation-reveals-paragraph.md)（回到阅读器）、[`0116`](./0116-mode-anchor-in-reader-session.md)（切换模式）、[`0128`](./0128-follow-yield-single-home.md)（用户接管）、[`0188`](./0188-moyu-listen-follow-paragraph.md)（摸鱼跟段） |
 
 <details>
@@ -171,6 +171,7 @@
 | [`0190`](./0190-agent-policy-via-host-hooks.md) | 生效中 | 小说工具授权为什么改由宿主 `tools/pre-execute` 与 `ctx.tools.guard` 承担，审批前校验、结构化拒绝与审批后复核如何分工 |
 | [`0191`](./0191-skill-load-from-session-log.md) | 生效中 | 技能加载状态为什么以会话日志为唯一事实源并从日志水合，技能名与正文标记为什么用于核验来源 |
 | [`0192`](./0192-shared-settings-form.md) | 生效中 | 小说设置与听书为什么共用宿主表单，过期草稿如何避免误写权限 |
-| [`0193`](./0193-local-document-index.md) | 生效中 | 本地文档以页或章节索引同一份文字，PDF 原版按需渲染。收窄 `0014` 和 `0065` |
+| [`0193`](./0193-local-document-index.md) | 生效中 | 本地文档按页或章索引，PDF 原版按需渲染。收窄 `0014` 和 `0065`，可重排文档的正文形状见 `0194` |
+| [`0194`](./0194-rich-document-projection.md) | 生效中 | Markdown、HTML、DOCX 以图文树作为唯一正文，各版式共用节点、文字与播放段号 |
 
 </details>
