@@ -19,7 +19,7 @@ import type {
   ShelfEntry,
 } from '@dsh-novel/shared/wire.js'
 import { breakCrc, cutEndOfCentralDirectory, IMAGE_SAMPLES } from '../fixtures/epub.js'
-import { complexDocx, richDocx, sampleDocx, samplePdf } from '../fixtures/local-documents.js'
+import { complexDocx, multiColumnPdf, richDocx, sampleDocx, samplePdf } from '../fixtures/local-documents.js'
 import { errorOf, startServer, valueOf } from '../server/api/helpers.js'
 import { makeTempDir, trackService } from '../temp-dir.js'
 
@@ -872,6 +872,33 @@ describe('本地文档从上传、重启到删除', () => {
     expect(book.chapterCount).toBe(2)
     expect(await richText(book.bookKey, 0)).toBe('正文')
     expect(await richText(book.bookKey, 1)).toBe(`归途的片段\n${long}`)
+    await remove(book.bookKey)
+  })
+
+  it('多栏 PDF 按栏重排正文并保留页眉页脚与紧凑表格，导入说明点名多栏页码', async () => {
+    const book = await importAndReload('双栏报.pdf', multiColumnPdf())
+    expect(book).toMatchObject({ format: 'pdf', title: 'Multi Column Gazette', author: 'Editor', chapterCount: 3 })
+    const layoutWarn = book.warnings.find((w) => w.code === 'pdf-layout')
+    expect(layoutWarn?.message).toMatch(/1 页.*页码 1/)
+    const page1 = await chapter(book.bookKey, 0)
+    if (page1.kind !== 'text') throw new Error('期望文字层')
+    expect(page1.text.split('\n')).toEqual([
+      'Harbor Chronicle Full Width Annual Overview Report',
+      'Left column opening line for harbor',
+      'Left column second line continues text',
+      'Left column second paragraph after break',
+      'Right column opening line for ocean',
+      'Right column second line continues text',
+      'Right column second paragraph after break',
+      'Published across full width footer by Harbor Press Office',
+    ])
+    const page2 = await chapter(book.bookKey, 1)
+    if (page2.kind !== 'text') throw new Error('期望文字层')
+    expect(page2.text).toBe('Item\tCost\nTea\t12\nMap\t20')
+    const page3 = await chapter(book.bookKey, 2)
+    if (page3.kind !== 'text') throw new Error('期望文字层')
+    expect(page3.text).toContain('Rotated page first line')
+    expect(page3.text).toContain('Rotated page second line')
     await remove(book.bookKey)
   })
 

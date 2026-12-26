@@ -32,6 +32,53 @@ export function samplePdf(scansOnly?: number): Buffer {
   )
 }
 
+/** 含通栏标题+行交错双栏正文+页脚、紧凑对齐表与旋转双栏页的多页 PDF。 */
+export function multiColumnPdf(): Buffer {
+  const stream = (data: string) => `<< /Length ${data.length} >>\nstream\n${data}\nendstream`
+  const page1 = [
+    'BT /F1 14 Tf 40 750 Td (Harbor Chronicle Full Width Annual Overview Report) Tj ET',
+    'BT /F1 11 Tf 40 700 Td (Left column opening line for harbor) Tj ET',
+    'BT /F1 11 Tf 320 700 Td (Right column opening line for ocean) Tj ET',
+    'BT /F1 11 Tf 40 680 Td (Left column second line continues text) Tj ET',
+    'BT /F1 11 Tf 320 680 Td (Right column second line continues text) Tj ET',
+    'BT /F1 11 Tf 40 645 Td (Left column second paragraph after break) Tj ET',
+    'BT /F1 11 Tf 320 645 Td (Right column second paragraph after break) Tj ET',
+    'BT /F1 12 Tf 40 60 Td (Published across full width footer by Harbor Press Office) Tj ET',
+  ].join('\n')
+  const page2 = [
+    'BT /F1 12 Tf 60 700 Td (Item) Tj 180 0 Td (Cost) Tj ET',
+    'BT /F1 12 Tf 60 675 Td (Tea) Tj 180 0 Td (12) Tj ET',
+    'BT /F1 12 Tf 60 650 Td (Map) Tj 180 0 Td (20) Tj ET',
+  ].join('\n')
+  const page3 = [
+    'BT /F1 12 Tf 40 700 Td (Rotated page first line) Tj ET',
+    'BT /F1 12 Tf 40 675 Td (Rotated page second line) Tj ET',
+  ].join('\n')
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 6 0 R >> >> /Contents 7 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 6 0 R >> >> /Contents 8 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Rotate 90 /Resources << /Font << /F1 6 0 R >> >> /Contents 9 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    stream(page1),
+    stream(page2),
+    stream(page3),
+    '<< /Title (Multi Column Gazette) /Author (Editor) >>',
+  ]
+  let content = '%PDF-1.5\n%\xe2\xe3\xcf\xd3\n'
+  const entries = ['0000000000 65535 f ']
+  for (const [i, obj] of objects.entries()) {
+    entries.push(`${String(content.length).padStart(10, '0')} 00000 n `)
+    content += `${i + 1} 0 obj\n${obj}\nendobj\n`
+  }
+  const trailer = `<< /Size ${entries.length} /Root 1 0 R /Info 10 0 R >>`
+  return Buffer.from(
+    `${content}xref\n0 ${entries.length}\n${entries.join('\n')}\ntrailer\n${trailer}\nstartxref\n${content.length}\n%%EOF\n`,
+    'latin1',
+  )
+}
+
 const WORD = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 const REL = 'http://schemas.openxmlformats.org/package/2006/relationships'
 const DOCX_BODY = `<w:document xmlns:w="${WORD}"><w:body>
