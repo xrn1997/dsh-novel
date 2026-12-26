@@ -1,9 +1,17 @@
 import type { Element } from 'domhandler'
 import { imageSize } from 'image-size'
-import { FindingLog, WARN_ACTIVE_ATTR, WARN_CSS_ATTR, WARN_REMOVED, type FindingEntry } from './findings.js'
-import { crc32Unsigned } from './archive.js'
-import { EpubHrefError, EpubResourceError } from './errors.js'
-import { normalizeMediaType, resolveEpubHref } from './package.js'
+// 图文导入 worker 的原生 TS 入口与发布产物共用这些校验，运行时引用经包导出解析。
+import {
+  FindingLog,
+  WARN_ACTIVE_ATTR,
+  WARN_CSS_ATTR,
+  WARN_REMOVED,
+  type FindingEntry,
+} from '@dsh-novel/epub/findings.js'
+import { crc32Unsigned } from '@dsh-novel/epub/archive.js'
+import { EpubHrefError, EpubResourceError } from '@dsh-novel/epub/errors.js'
+import { normalizeMediaType } from '@dsh-novel/epub/package-shared.js'
+import { resolveEpubHref } from '@dsh-novel/epub/package-href.js'
 import {
   attrOf,
   decodeEpubXml,
@@ -16,7 +24,7 @@ import {
   xmlBudget,
   type XmlBudget,
   type XmlLimits,
-} from './xml.js'
+} from '@dsh-novel/epub/xml.js'
 
 /**
  * 资源层：图片**类型/尺寸验证**与**受限 SVG 重建**。本层不认识书架、不写盘、不发请求——只回答「这些字节能不能当一张图

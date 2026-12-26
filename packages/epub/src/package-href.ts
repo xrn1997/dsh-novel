@@ -1,4 +1,4 @@
-import { EpubHrefError, rejectBook } from './errors.js'
+import { EpubHrefError, rejectBook } from '@dsh-novel/epub/errors.js'
 import type { EpubHref } from './package-shared.js'
 
 // ── 归档内的 href 解析 ────────────────────────────────────────────────────────────

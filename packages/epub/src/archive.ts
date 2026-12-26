@@ -1,7 +1,7 @@
 import type { Readable } from 'node:stream'
 import { crc32 } from 'node:zlib'
 import { fromBuffer, type Entry, type ZipFile } from 'yauzl'
-import { bookError, EpubImportError, rejectBook } from './errors.js'
+import { bookError, EpubImportError, rejectBook } from '@dsh-novel/epub/errors.js'
 
 /**
  * 增量 CRC32（`unsigned` 的取值口径：partial 传上一次的返回值）。对外露这一行：正文层核 PNG chunk 的 CRC 也要算同一件事——
@@ -20,7 +20,8 @@ export function crc32Unsigned(buffer: Buffer, partial = 0): number {
  *
  * ① **条目名/重名/加密/压缩方式全表预检**，合法条目才登记；**未用到的条目不解压**（预算也不靠解压未用条目算）。
  * ② **限量按实际字节数**：声明大小只作展示，预算在流中按真实产出累加，并另计 CRC32 与中央目录比对。
- * ③ **任何读取失败都关归档**（后续读取都建立在一份不可信的映射上）；关闭是幂等的。
+ * ③ EPUB 与 DOCX 必需部件读取失败即关归档。DOCX 正文成立后，只有显式声明为可选的部件允许单项失败；
+ *   仍然共用同一份累计字节预算，归档自身故障与预算耗尽均关闭句柄。
  */
 
 /** 一条已通过安全门的 ZIP 条目（中央目录视角） */
@@ -167,18 +168,27 @@ export class EpubArchive {
   /**
    * 读一个条目的完整内容。maxBytes 是**本次读取**的类别上限（例如 XML 比图片小得多），与单条目预算取小者——单条目预算是硬上限。
    */
-  async read(name: string, maxBytes?: number): Promise<Buffer> {
+  read(name: string, maxBytes?: number): Promise<Buffer>
+  read(name: string, maxBytes: number, role: 'optional'): Promise<Buffer | null>
+  async read(name: string, maxBytes?: number, role?: 'optional'): Promise<Buffer | null> {
+    // 选读只接受中央目录中的确切名字，不能把外部地址当作归档路径，也不解压声明超限的可选资源。
+    if (role === 'optional' && (this.closed || !this.byName.has(name))) return null
     if (this.closed) rejectBook(`ZIP 归档已关闭，无法读取 ${name}`)
     const key = normalizeEntryPath(name)
     const entry = this.byName.get(key)
     if (entry === undefined) rejectBook(`ZIP 归档中没有条目：${name}`)
     const cap = Math.min(this.budget.entryBytes, maxBytes ?? this.budget.entryBytes)
+    if (
+      role === 'optional' &&
+      (entry.uncompressedSize > cap || entry.uncompressedSize > this.budget.totalBytes - this.usedBytes)
+    )
+      return null
 
     let stream: Readable
     try {
       stream = await this.openStream(entry, key)
     } catch (e) {
-      // 连流都开不出来（本地头损坏等）也是「读取失败」，同样关归档——口径③不分失败发生在哪一步
+      if (role === 'optional') return null
       this.abort()
       throw e
     }
@@ -191,9 +201,14 @@ export class EpubArchive {
         actual += buf.length
         this.usedBytes += buf.length
         if (actual > cap) {
+          if (role === 'optional') return null
           rejectBook(`ZIP 条目 ${key} 实际解压超过上限 ${cap} 字节`)
         }
         if (this.usedBytes > this.budget.totalBytes) {
+          if (role === 'optional') {
+            this.abort()
+            return null
+          }
           rejectBook(`ZIP 累计解压超过上限 ${this.budget.totalBytes} 字节（本条：${key}）`)
         }
         runningCrc = crc32(buf, runningCrc)
@@ -201,11 +216,13 @@ export class EpubArchive {
       }
     } catch (e) {
       stream.destroy()
+      if (role === 'optional') return null
       this.abort()
       throw wrapError(e, `ZIP 条目 ${key} 读取失败`)
     }
 
     if (runningCrc >>> 0 !== entry.crc32 >>> 0) {
+      if (role === 'optional') return null
       this.abort()
       rejectBook(`ZIP 条目 ${key} CRC 校验失败：中央目录 ${entry.crc32 >>> 0}，实际 ${runningCrc >>> 0}`)
     }
@@ -222,7 +239,7 @@ export class EpubArchive {
     this.abort()
   }
 
-  /** 读失败即关（见文件头口径③） */
+  /** 归档级故障即关（见文件头口径③） */
   private abort(): void {
     this.closed = true
     this.zip.close()

@@ -1,5 +1,5 @@
 import type { Element } from 'domhandler'
-import { attrOf, decodeEpubXml, type XmlBudget } from './xml.js'
+import { attrOf, decodeEpubXml, type XmlBudget } from '@dsh-novel/epub/xml.js'
 import type { EpubArchive } from './archive.js'
 import type { FindingEntry } from './findings.js'
 

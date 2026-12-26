@@ -7,7 +7,7 @@ import {
   WARN_INLINE_SVG,
   WARN_REMOVED,
   type FindingEntry,
-} from './findings.js'
+} from '@dsh-novel/epub/findings.js'
 import {
   attrOf,
   firstDescendant,
@@ -17,7 +17,7 @@ import {
   localName,
   textOf,
   type XmlBudget,
-} from './xml.js'
+} from '@dsh-novel/epub/xml.js'
 
 /**
  * 正文文档层：一份 XHTML → 白名单图文树，以及文档内的**锚点/链接映射**。
@@ -152,7 +152,7 @@ const TAG_ALIASES: ReadonlyMap<string, ContentTag> = new Map<string, ContentTag>
   ['center', 'div'],
 ])
 
-function contentTag(local: string): ContentTag | null {
+export function contentTag(local: string): ContentTag | null {
   const alias = TAG_ALIASES.get(local)
   if (alias !== undefined) return alias
   return CONTENT_TAGS.has(local) ? (local as ContentTag) : null
@@ -422,7 +422,7 @@ function droppedAnchorIds(body: Element, ctx: Ctx): string[] {
  * 有没有可显示的内容：**递归**判到底，不看容器本身存在与否。空白文本不算（假成功）；空壳容器不算
  * （`<p><svg/></p>` 剥掉 SVG 后渲染出空）；孤立的换行/分隔线不算。图算内容——纯插图文档是合法的。
  */
-function hasVisibleContent(nodes: readonly ContentNode[]): boolean {
+export function hasVisibleContent(nodes: readonly ContentNode[]): boolean {
   return nodes.some((n) => {
     switch (n.kind) {
       case 'text':
@@ -534,7 +534,7 @@ function linkOrHoist(el: Element, anchorId: string | null, ctx: Ctx): ContentNod
   return [{ kind: 'link', id: anchorId ?? ctx.nextNodeId(), target, role: linkRole(el), children }]
 }
 
-/** 链接角色：从 `epub:type` 读（脚注引用 / 反向链接），其余普通。`LinkRole` 住 `shared/wire.ts`，铸造方与消费方共用一份。 */
+/** 链接角色：优先读 `epub:type`，兼容 DPUB-ARIA `role`（Pandoc / EPUB3）与 GFM 脚注属性。 */
 function linkRole(el: Element): LinkRole {
   const type = attrOf(el, 'type')
   if (type !== null) {
@@ -542,6 +542,14 @@ function linkRole(el: Element): LinkRole {
     if (kinds.includes('noteref')) return 'noteref'
     if (kinds.includes('backlink')) return 'backlink'
   }
+  const role = attrOf(el, 'role')
+  if (role !== null) {
+    const roles = role.split(/\s+/)
+    if (roles.includes('doc-noteref')) return 'noteref'
+    if (roles.includes('doc-backlink')) return 'backlink'
+  }
+  if (attrCi(el, 'data-footnote-ref') !== null) return 'noteref'
+  if (attrCi(el, 'data-footnote-backref') !== null) return 'backlink'
   return 'normal'
 }
 
@@ -652,8 +660,8 @@ function intAttr(raw: string | null): number | null {
   return Number.isSafeInteger(n) ? n : null
 }
 
-/** 表格跨度只认正整数：`0` 在 HTML 里是「跨到本节末尾」的古怪写法，本仓不表达它（按缺席） */
+/** 表格跨度只认正整数：`0` 在 HTML 里是「跨到本节末尾」的古怪写法，本仓不表达它（按缺席）；超上限同按缺席。 */
 function positiveInt(raw: string | null): number | null {
   const n = intAttr(raw)
-  return n !== null && n >= 1 ? n : null
+  return n !== null && n >= 1 && n <= 1000 ? n : null
 }
