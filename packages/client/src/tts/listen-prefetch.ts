@@ -56,6 +56,12 @@ export class PrefetchController {
     this.session = session
   }
 
+  /** 章内回跳会重排播放图，但片号对应的合成回执仍可跨图复用。 */
+  hasFragment(index: number): boolean {
+    const key = `fragment:${index}` as const
+    return this.receipts.has(key) || this.inFlight.has(key)
+  }
+
   /**
    * 取一段的回执（主播放径与预取共用）：同参在途请求复用同一发，各等待方只绑自己的取消位（`ADR-0082`）。
    * `rateAnchor` 只给分片图的主捷径：合成锚定活图的倍率基准（`run.fragmentRateBase`），
@@ -188,7 +194,6 @@ export class PrefetchController {
     const fragments = run.planState.fragments
     if (fragments === null || this.session.platform.fetchPlan === undefined) return
     if (this.session.platform.defaults().prefetchParagraphs <= 0) return
-    if (run.planState.directorRecheck) return
     const st = this.session.state.get()
     if (this.session.platform.engineTierOf?.(st.engineId) === 'T0') return
     if (this.session.branchOf(modeOf(st.engineId)).fragments === undefined) return

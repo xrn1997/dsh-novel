@@ -161,9 +161,12 @@ export interface FragmentPlayback {
   setPlaybackRate(rate: number): void
   /**
    * 导演渐进修补：只替换「尚未发起合成」的队列尾部（已排期 / 在途 / 已合成的片一律不动）。
-   * 返回 false = 新片单与当前章不兼容（长度 / 身份不对），调用方保持原计划。
+   * 回跳前另一张图已派发的片由 `retain` 标出。返回实际播放的片单，不兼容时返回 null。
    */
-  replacePending?(fragments: readonly TtsPlanFragment[]): boolean
+  replacePending?(
+    fragments: readonly TtsPlanFragment[],
+    retain: (index: number) => boolean,
+  ): readonly TtsPlanFragment[] | null
 }
 
 /**

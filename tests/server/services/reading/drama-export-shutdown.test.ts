@@ -1,13 +1,17 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { resolveConfig } from '@dsh-novel/server/config.js'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
+import { assembleReading, loadReadingParts } from '@dsh-novel/server/services/reading/reading-assembly.js'
+import { TtsPlan } from '@dsh-novel/server/services/reading/tts-plan.js'
+import { DramaExporter, wavBytesOf } from '@dsh-novel/server/services/tts/drama-export.js'
 import { identityOf } from '@dsh-novel/server/services/tts/book-identity.js'
 import type { LegacySpeech } from '../../../support/fake-speech-service.js'
 import { legacyReadService } from '../../../support/fake-speech-service.js'
 import { BookGraphStore, storageKeyOf } from '@dsh-novel/server/services/tts/graph/book-graph-store.js'
 import { CORDIS_TTS_ENGINE_ID } from '@dsh-novel/shared/wire.js'
-import type { TtsSourceProfile } from '@dsh-novel/shared/wire.js'
+import type { SynthesisRequest, TtsSourceProfile } from '@dsh-novel/shared/wire.js'
 import { makeTempDir, trackService } from '../../../temp-dir.js'
 import { deferred } from '../../../support/async.js'
 import { must } from '../../../support/fixture.js'
@@ -51,6 +55,141 @@ const voiceDesignProfile: TtsSourceProfile = {
   hasVoiceDesign: true,
   profileFingerprint: '5d5a000000000002',
 }
+
+/** 正文与目录在相邻读取间可变。收集真正交给合成器的分片，避免按内部调用次数推断结果。 */
+async function dramaFor(speech: () => Omit<LegacySpeech, 'synthesize'>, read: () => string) {
+  const dir = await makeTempDir('novel-drama-snapshot-')
+  const complete = vi.fn(async () => JSON.stringify({ fragmentPatches: [] }))
+  const readService = legacyReadService(() => ({
+    ...speech(),
+    synthesize: async () => {
+      throw new Error('测试只处理导出分片')
+    },
+  }))
+  const parts = assembleReading(
+    await loadReadingParts(
+      {
+        dir,
+        fetchImpl,
+        tts: { readService },
+        config: resolveConfig({ ttsDirectorEnabled: true, ttsDirectorProvider: 'test', ttsDirectorModel: 'model' }),
+        directorLlm: () => ({ complete }),
+      },
+      dir,
+    ),
+  )
+  trackService(parts.shelf).add({ sourceId: 'source', bookKey: BOOK_URL, title: '试音' })
+  trackService(parts.planStore)
+  const requests: SynthesisRequest[] = []
+  const bytes = wavBytesOf({ channels: 1, sampleRate: 8000, bitsPerSample: 16, blockAlign: 2 }, Buffer.alloc(16))
+  const dramaExporter = new DramaExporter({
+    dir: null,
+    concurrency: 1,
+    synthesize: async (request) => {
+      requests.push(request)
+      return { key: 'test', playbackRate: 1 }
+    },
+    loadAudio: async () => ({ bytes, mediaType: 'audio/wav' }),
+  })
+  const plans = new TtsPlan({
+    ...parts,
+    assertCanStart: () => undefined,
+    getChapterContent: async () => ({ kind: 'text', text: read() }),
+    dramaExporter,
+  })
+  const params = { bookKey: BOOK_URL, engineId: CORDIS_TTS_ENGINE_ID, chapterIndex: 0 }
+  const exportChapter = async (chapterIndex = params.chapterIndex) => {
+    await plans.dramaStart({ ...params, chapterIndex })
+    await dramaExporter.flush()
+    expect(dramaExporter.status()?.phase).toBe('done')
+    return requests.splice(0)
+  }
+  return { plans, parts, params, exportChapter, complete }
+}
+
+describe('整章导出与即时播放的选角', () => {
+  it('准备中切换供应商：本轮的旁白和角色都沿用首次目录，下次取新目录', async () => {
+    let provider = 'a'
+    let switchAfterRead = false
+    const { plans, params, exportChapter } = await dramaFor(
+      () => {
+        const active = provider
+        if (switchAfterRead) provider = 'b'
+        return {
+          ready: true,
+          provider: active,
+          voices: ['旁白', '角色'].map((name) => ({ id: active + name, name, language: 'zh' })),
+          profile: { ...voiceDesignProfile, tier: 'T1', hasVoiceDesign: false, voiceCountSameLang: 2 },
+        }
+      },
+      () => '林远说道：“天亮了。”',
+    )
+    for (provider of ['b', 'a']) {
+      await plans.saveCast({ bookKey: BOOK_URL, engine: params.engineId, narratorVoiceId: provider + '旁白' })
+    }
+    switchAfterRead = true
+    for (const expected of ['a', 'b']) {
+      const requests = await exportChapter()
+      expect(requests.map((request) => request.voice)).toEqual([expected + '旁白', expected + '角色'])
+      expect(requests.every((request) => request.fallbackVoice === expected + '旁白')).toBe(true)
+    }
+  })
+
+  it('播放中导出非相邻章：不重置跨章音色避让、不替换播放计划、不触发章节导演', async () => {
+    let text = '林远说道：“天亮了。”'
+    const { plans, parts, params, exportChapter, complete } = await dramaFor(
+      () => ({
+        ready: true,
+        voices: ['旁白', '甲', '乙'].map((name) => ({ id: name, name, language: 'zh' })),
+        profile: { ...voiceDesignProfile, tier: 'T1', hasVoiceDesign: false, voiceCountSameLang: 3 },
+      }),
+      () => text,
+    )
+    const first = await plans.planChapter({ ...params, voice: '旁白' })
+    const before = must(first.fragments.find((fragment) => fragment.kind === 'dialogue')?.voiceId, '第一章对白声')
+    text = '“你来了。”\n“嗯。”'
+    await exportChapter(7)
+    expect(complete).not.toHaveBeenCalled()
+    expect(parts.planStore.get(first.planKey)).toEqual(first)
+    expect(parts.derived.carryOf(must(first.storageKey, '首章存储键'))?.activeChapterIndex).toBe(0)
+    text = '苏晴说道：“明天见。”'
+    const next = await plans.planChapter({ ...params, chapterIndex: 1, voice: '旁白' })
+    const after = must(next.fragments.find((fragment) => fragment.kind === 'dialogue')?.voiceId, '第二章对白声')
+    expect(after).not.toBe(before)
+    // 同一章即时播放时确有需要导演复核的对白。
+    text = '“你来了。”\n“嗯。”'
+    await plans.planChapter({ ...params, chapterIndex: 7, voice: '旁白' })
+    await parts.director.settle()
+    expect(complete).toHaveBeenCalledTimes(1)
+  })
+
+  it('纯 VoiceDesign 只切本次正文，导出不写播放计划或图谱，即时播放仍走 T0', async () => {
+    const first = '林远说道：“天亮了。”'
+    const second = '苏晴笑道：“明天见。”'
+    let text = first
+    const { plans, parts, params, exportChapter } = await dramaFor(
+      () => ({ ready: true, profile: voiceDesignProfile }),
+      () => {
+        const page = text
+        text = second
+        return page
+      },
+    )
+    for (const expected of [first, second]) {
+      const requests = await exportChapter()
+      expect(requests.map((request) => request.text).join('')).toBe(expected)
+      expect(requests.length).toBeGreaterThan(1)
+      expect(requests.every((request) => request.voiceDesignPrompt !== undefined)).toBe(true)
+    }
+    const cast = await plans.bookCast(params)
+    expect(cast.chaptersRecorded).toBe(0)
+    expect(parts.planStore.size).toBe(0)
+    expect(parts.derived.carryOf(cast.storageKey)).toBeUndefined()
+    const plan = await plans.planChapter(params)
+    expect(plan.effectiveTier).toBe('T0')
+    expect(plan.fragments.map((fragment) => fragment.text)).toEqual([second])
+  })
+})
 
 describe('ReadingService 生命周期 × 整章导出', () => {
   it('卸载立刻取消在途导出，不等阻塞中的书源验证返回', async () => {

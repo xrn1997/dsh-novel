@@ -29,7 +29,7 @@ import { ShelfOps } from './shelf-ops.js'
 import type { BookDerivedStateCoordinator } from './book-derived-state.js'
 import { directorModelsOf, importTtsEnginesFromUrl, requireEnginesOf, requireTtsParts } from '../tts/tts.js'
 import type { TtsParts } from '../tts/tts.js'
-import { TtsPlan } from './tts-plan.js'
+import { type ChapterPlanRequest, TtsPlan } from './tts-plan.js'
 import { searchGroupBaseOf, TTS_RATE } from '@dsh-novel/shared/wire.js'
 import type { AudioResource } from '../tts/tts-cache.js'
 import { PlanStore } from '../tts/plan-store.js'
@@ -84,7 +84,6 @@ import type {
   TtsCastOrganizeResult,
   TtsCastPutBody,
   TtsChapterPlan,
-  TtsMode,
   TtsDramaExportStartBody,
   TtsDramaExportView,
   BatchRemoved,
@@ -442,14 +441,7 @@ export class ReadingService {
 
   // ── 章节计划 / 选角 / 整章导出：实现在 tts-plan.ts ─────────────────────
 
-  ttsPlanChapter(params: {
-    bookKey: string
-    chapterIndex: number
-    engineId: string
-    voice?: string | null
-    mode?: TtsMode
-    isolated?: boolean
-  }): Promise<TtsChapterPlan> {
+  ttsPlanChapter(params: ChapterPlanRequest): Promise<TtsChapterPlan> {
     return this.ttsPlan.planChapter(params)
   }
 

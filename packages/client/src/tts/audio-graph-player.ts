@@ -17,11 +17,12 @@ export function replacePendingTail(
   current: readonly TtsPlanFragment[],
   incoming: readonly TtsPlanFragment[],
   from: number,
+  retain?: (index: number) => boolean,
 ): readonly TtsPlanFragment[] | null {
   if (current.length !== incoming.length) return null
   const cut = Math.max(0, Math.min(from, current.length))
   if (cut >= current.length) return current
-  return [...current.slice(0, cut), ...incoming.slice(cut)]
+  return current.map((fragment, i) => (i < cut || retain?.(i) ? fragment : (incoming[i] ?? fragment)))
 }
 
 /** 低水位派发阈值（毫秒）：缓冲里待播的分片估计不足它时就继续预合成（约 15s 的听觉余量）。 */
@@ -183,13 +184,15 @@ export class AudioGraphPlayer implements FragmentPlayback {
   /**
    * 导演渐进修补：只换 `nextRequest` 之后的尾部。`nextRequest` 之前的片要么已排期、
    * 要么合成在途，**一律保持原对象**（不重复合成、不重排时间轴）。长度变了说明服务端重切了
-   * 片单，调用方应走整章刷新而不是这里——返回 false 让它保持原计划。
+   * 片单，返回 null 保持原计划。
    */
-  replacePending(fragments: readonly TtsPlanFragment[]): boolean {
-    const merged = replacePendingTail(this.fragments, fragments, this.nextRequest)
-    if (merged === null) return false
-    this.fragments = merged
-    return true
+  replacePending(
+    fragments: readonly TtsPlanFragment[],
+    retain: (index: number) => boolean,
+  ): readonly TtsPlanFragment[] | null {
+    const merged = replacePendingTail(this.fragments, fragments, this.nextRequest, retain)
+    if (merged !== null) this.fragments = merged
+    return merged
   }
 
   /** 低水位：在途 ≤ 2 且预约缓冲不足 `FRAGMENT_BUFFER_CHARS` 时继续请求后续分片；暂停期间既不请求也不排期。 */

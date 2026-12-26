@@ -46,32 +46,32 @@ export class ListenPlayback {
 
   /**
    * 导演渐进吸纳：只在**未发起合成的队列尾部**换新片单。已合成、在途合成、已排期的片
-   * 一律不动（不重复合成、不重排时间轴）；`replacePending` 返回 false（长度/身份不兼容）就
+   * 一律不动（不重复合成、不重排时间轴）；`replacePending` 返回 null（长度不兼容）就
    * 保持原计划，等用户下一次显式刷新。失败 / 超时 / 旧 planKey 都只是「这次没换成」。
    */
-  private async refreshDirectorTail(run: PlayerRun): Promise<void> {
+  private async refreshDirectorTail(run: PlayerRun, alive: () => boolean): Promise<void> {
     const before = run.planState.plan
-    const beforeFragments = run.planState.fragments
     const planSeq = run.planState.planSeq
     const st = this.host.state.get()
-    if (before === null || beforeFragments === null || before.directorPending !== true) return
-    if (this.host.currentRun() !== run || !st.active) return
+    if (before?.directorPending !== true || run.planState.fragments === null) return
+    if (!alive() || !st.active) return
     const plan = await this.host.loadChapterPlan(run.sourceId, run.bookKey, st.chapterIndex, st.engineId, st.voice)
     const now = this.host.state.get()
-    if (this.host.currentRun() !== run || !now.active) return
+    if (!alive() || !now.active) return
     if (now.chapterIndex !== st.chapterIndex || now.engineId !== st.engineId || now.voice !== st.voice) return
     // 等待期间换章或新的计划请求已抬代际：旧计划的尾部不再补进现场。
     if (run.planState.planSeq !== planSeq) return
     // 等待期间整张片单已被换章 / 刷新替换时，不把旧计划的尾部补进新片单。
     if (run.planState.plan !== before) return
+    run.planState.directorRecheck = false
     if (plan === null || plan.planKey !== before.planKey) return
     if (plan.planVersion <= before.planVersion) return
-    if (plan.fragments.length !== beforeFragments.length) return
     const player = this.host.branchOf(now.mode).fragments
-    if (player?.replacePending === undefined) return
-    if (!player.replacePending(plan.fragments)) return
+    const playing = player?.replacePending?.(plan.fragments, (index) => run.prefetch.hasFragment(index))
+    if (playing === undefined || playing === null) return
+    // 版本跟服务端计划走，角色、情绪和文字按播放器实际接管的片单读。
     run.planState.plan = plan
-    run.planState.fragments = plan.fragments
+    run.planState.fragments = playing
     this.host.state.set({
       effectiveTier: plan.effectiveTier,
       activeMode: plan.mode,
@@ -102,6 +102,8 @@ export class ListenPlayback {
     this.host.progress.set({ position: 0, duration: 0 })
     this.updateFragmentChars(run, run.fragmentIndex)
     const alive = (): boolean => this.host.currentRun() === run && token === run.playSeq
+    // 同章回跳也会换图。上一张图的复核在途时，新图仍可发起自己的一次复核。
+    let recheck = run.planState.directorRecheck
     const handlers: FragmentPlaybackHandlers = {
       onFragmentActive: (fragmentIndex, paragraphIndex) => {
         if (!alive()) return
@@ -131,9 +133,10 @@ export class ListenPlayback {
         this.host.schedulePositionSave()
         // 导演回执是一发后台请求，等播放推进到第 3 片才复查——此时后面通常还有没发起
         // 合成的尾部可换；已经排期 / 在途 / 已合成的片一行不动（`replacePending` 只换尾部）。
-        if (run.planState.directorRecheck && fragmentIndex >= 2) {
-          run.planState.directorRecheck = false
-          void this.refreshDirectorTail(run)
+        if (recheck) {
+          if (fragmentIndex < 2) return
+          recheck = false
+          void this.refreshDirectorTail(run, alive)
         }
         run.prefetch.nextChapterPlan(run)
       },

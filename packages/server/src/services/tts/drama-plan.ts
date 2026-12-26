@@ -56,7 +56,7 @@ function fallbackEntityOf(speakerId: string, displayName: string): DramaVoiceEnt
  * 音色 / 指令。空白片跳过（不产空语音），片段文本保持原样（无损）。
  */
 export function planDramaSegments(
-  plan: TtsChapterPlan,
+  plan: Pick<TtsChapterPlan, 'fragments'>,
   opts: {
     hasVoiceDesign: boolean
     entities: Readonly<Record<string, DramaVoiceEntity>>

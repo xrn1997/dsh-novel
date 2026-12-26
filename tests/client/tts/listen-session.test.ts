@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ListenSession } from '../../../packages/client/src/tts/listen-session.js'
+import { AudioGraphPlayer } from '../../../packages/client/src/tts/audio-graph.js'
+import { FakeAudio } from './tts-fakes.js'
+import { deferred } from '../../support/async.js'
+import { ttsAudioUrl } from '@dsh-novel/shared/wire.js'
 import type { Debounced, ListenPlatform, TtsDefaults } from '../../../packages/client/src/tts/listen-session.js'
 import type {
   FragmentPlayback,
@@ -103,9 +107,9 @@ class FakeFragmentPlayer implements FragmentPlayback {
     this.options = options
   }
 
-  replacePending(fragments: readonly TtsPlanFragment[]): boolean {
+  replacePending(fragments: readonly TtsPlanFragment[]): readonly TtsPlanFragment[] {
     this.replaced.push(fragments)
-    return true
+    return fragments
   }
 
   pause(): boolean {
@@ -229,8 +233,9 @@ function planOf(): TtsChapterPlan {
 }
 
 function setup(
-  planQueue: TtsChapterPlan[] = [],
+  planQueue: Array<TtsChapterPlan | Promise<TtsChapterPlan>> = [],
   overrides: {
+    fragments?: FragmentPlayback
     fetchUnits?: (sourceId: string, bookKey: string, chapterIndex: number) => Promise<string[]>
     narratorOf?: NonNullable<ListenPlatform['narratorOf']>
     engineTierOf?: (engineId: string) => TtsEngineTier | null
@@ -244,7 +249,7 @@ function setup(
   plans: () => number
 } {
   const player = new FakeFragmentPlayer()
-  const branch = new FakeBytesBranch(player)
+  const branch = new FakeBytesBranch(overrides.fragments ?? player)
   const synthCalls: SynthesisRequest[] = []
   let planCalls = 0
   const chapters: ChapterEntry[] = [
@@ -307,6 +312,27 @@ function directorPlan(version: number, pending: boolean, lastSpeaker: string): T
     }),
   )
   return { ...base, planVersion: version, directorPending: pending, fragments }
+}
+
+function dialoguePlan(units: string[], speaker: 'A' | 'B' | 'C'): TtsChapterPlan {
+  return {
+    ...planOf(),
+    planVersion: speaker === 'A' ? 1 : 2,
+    directorPending: speaker === 'A',
+    fragments: units.map((text, i) =>
+      fragment({
+        id: `ch0:p${i}:f0`,
+        text,
+        paragraphIndex: i,
+        charEnd: text.length,
+        kind: 'dialogue',
+        speakerId: speaker,
+        speakerName: speaker,
+        voiceId: speaker,
+        emotionTag: speaker === 'A' ? 'neutral' : 'happy',
+      }),
+    ),
+  }
 }
 
 /** 单声模式的计划：服务端按档位钳成 T0（每段一条整段旁白），会话应退回逐段而不是丢掉计划。 */
@@ -564,10 +590,14 @@ describe('ListenSession × 章计划：分片推进与不变量 7', () => {
     })
   })
 
-  it('directorPending：播到第 3 片复查一次，把更高版本的新片单交给 replacePending', async () => {
-    const initial = directorPlan(1, true, 'narrator')
-    const patched = directorPlan(2, false, 's1')
-    const h = setup([initial, patched])
+  it.each([4, 10])('导演复核后角色提示逐片匹配实际合成，包含已派发前缀（共 %i 片）', async (length) => {
+    const units = Array.from({ length }, (_, i) => `第${i}段，${'文字'.repeat(10)}。`)
+    const audio = Object.assign(new FakeAudio(), { playbackRate: 1 })
+    const graph = new AudioGraphPlayer({ context: () => null, createAudioElement: () => audio })
+    const h = setup([dialoguePlan(units, 'A'), dialoguePlan(units, 'B'), planOfChapter(1, 'next', 'C')], {
+      fragments: graph,
+      fetchUnits: async () => units,
+    })
     await h.session.startListening({
       sourceId: 's1',
       bookKey: 'book-1',
@@ -577,19 +607,80 @@ describe('ListenSession × 章计划：分片推进与不变量 7', () => {
       engineId: 'http:plan',
       voice: 'narrator',
     })
-    const handlers = h.player.handlers
-    if (handlers === null) throw new Error('分片图未接到回调')
-    handlers.onFragmentActive(0, 0)
-    handlers.onFragmentActive(1, 1)
-    expect(h.plans(), '第 1/2 片时还没到复查窗口').toBe(1)
-    handlers.onFragmentActive(2, 1)
+    for (let i = 0; i < length; i++) {
+      if (i > 0) audio.fireEnded()
+      await tick()
+      expect(h.plans()).toBe(i < 2 ? 1 : 2)
+      const request = h.synthCalls[i]
+      expect(request?.text).toBe(units[i])
+      expect(h.session.state.get()).toMatchObject({
+        paragraphIndex: i,
+        activeFragmentText: units[i],
+        activeSpeakerId: request?.speakerId,
+        activeSpeakerName: request?.voice,
+        activeEmotionTag: request?.speakerId === 'A' ? 'neutral' : 'happy',
+      })
+    }
+    expect(h.synthCalls).toHaveLength(length)
+    expect(h.synthCalls[3]?.speakerId).toBe('A')
+    expect(h.synthCalls.at(-1)?.speakerId).toBe(length === 4 ? 'A' : 'B')
+    await h.session.jumpToChapter(1)
     await tick()
-    expect(h.plans(), '第 3 片起播后才复查一次').toBe(2)
-    expect(h.player.replaced).toHaveLength(1)
-    expect(h.player.replaced[0]?.[4]).toMatchObject({ speakerId: 's1' })
-    handlers.onFragmentActive(3, 1)
+    expect(h.session.state.get()).toMatchObject({
+      chapterIndex: 1,
+      activeFragmentId: 'ch1:p0:f0',
+      activeSpeakerId: null,
+    })
+    graph.dispose()
+  })
+
+  it('导演复核期间回跳，旧图的回包作废，新复核保留回跳前已经合成的声线', async () => {
+    const units = Array.from({ length: 12 }, (_, i) => `第${i}段，${'文字'.repeat(17)}。`)
+    const stale = deferred<TtsChapterPlan>()
+    const audio = Object.assign(new FakeAudio(), { playbackRate: 1 })
+    const graph = new AudioGraphPlayer({ context: () => null, createAudioElement: () => audio })
+    const h = setup([dialoguePlan(units, 'A'), stale.promise, dialoguePlan(units, 'C')], {
+      fragments: graph,
+      fetchUnits: async () => units,
+    })
+    await h.session.startListening({
+      sourceId: 's1',
+      bookKey: 'book-1',
+      title: '书',
+      chapterIndex: 0,
+      paragraphIndex: 0,
+      engineId: 'http:plan',
+      voice: 'narrator',
+    })
     await tick()
-    expect(h.plans(), '同章只复查一次，不刷接口').toBe(2)
+    for (let i = 1; i <= 4; i++) {
+      audio.fireEnded()
+      await tick()
+    }
+    expect(h.plans()).toBe(2)
+    const issued = h.synthCalls.length
+    expect(issued).toBeGreaterThan(5)
+    expect(issued).toBeLessThan(units.length)
+    h.session.seekParagraph(0)
+    await tick()
+    stale.resolve(dialoguePlan(units, 'B'))
+    for (let i = 0; i < units.length; i++) {
+      if (i > 0) audio.fireEnded()
+      await tick()
+      // 合成桩按请求顺序发唯一键；已合成的片原键复用，尚未派发的片只认新图的复核。
+      expect(audio.src).toBe(ttsAudioUrl(`k${i + 1}`))
+      const speaker = i < issued ? 'A' : 'C'
+      expect(h.synthCalls[i]).toMatchObject({ text: units[i], speakerId: speaker, voice: speaker })
+      expect(h.session.state.get()).toMatchObject({
+        paragraphIndex: i,
+        activeSpeakerId: speaker,
+        activeSpeakerName: speaker,
+        activeEmotionTag: speaker === 'A' ? 'neutral' : 'happy',
+      })
+    }
+    expect(h.plans()).toBe(3)
+    expect(h.synthCalls).toHaveLength(units.length)
+    graph.dispose()
   })
 
   it('directorPending：回执没抬 planVersion 就不换队列（旧回执不覆盖在播片单）', async () => {
