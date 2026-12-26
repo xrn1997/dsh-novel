@@ -7,6 +7,7 @@ import type { SecretWriter } from '@dsh-novel/server/services/cache/vault.js'
 import { SourceRegistry } from '@dsh-novel/server/services/sources/sources.js'
 import { normalizeSource } from '@dsh-novel/server/services/sources/normalize.js'
 import { SourceAdmin } from '@dsh-novel/server/services/reading/source-admin.js'
+import { SourceNotFoundError } from '@dsh-novel/server/services/http/errors.js'
 import type { SourceAuth } from '@dsh-novel/server/services/types.js'
 import { makeTempDir } from '../../../temp-dir.js'
 import { deferred } from '../../../support/async.js'
@@ -92,7 +93,79 @@ function quarantineFileOf(dir: string): string {
   return quarantinePathOf(fileOf(dir, 'sources.json'))
 }
 
+function adminFor(registry: SourceRegistry, forgotten: string[] = []): SourceAdmin {
+  return new SourceAdmin({
+    registry,
+    sourceRequest: {} as never,
+    live: { searchTimeoutMs: 1, jsTimeoutMs: 1 },
+    forgetSourceSession: (key) => {
+      forgotten.push(key)
+    },
+  })
+}
+
 describe('书源凭据拆层（secrets.json）', () => {
+  it('同轮删源先提交：随后录入 Cookie 和登录表单都报告缺席，重载后无残留凭据', async () => {
+    const { dir, id } = await seedLegacy()
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    const admin = adminFor(reg)
+    await Promise.all([
+      expect(admin.removeSource(id)).resolves.toBe(true),
+      expect(admin.saveAuth(id, { sid: 'NEW' })).rejects.toBeInstanceOf(SourceNotFoundError),
+      expect(admin.saveLoginInfo(id, { user: 'new' })).rejects.toBeInstanceOf(SourceNotFoundError),
+    ])
+    await reg.flush()
+    const vault = await SecretVault.load(dir)
+    expect(vault.has('source', id)).toBe(false)
+    expect((await SourceRegistry.load(dir, vault)).get(id)).toBeUndefined()
+  })
+
+  it('删除落盘失败：回滚前排队的两次保存命中恢复的书源，保留脚本会话', async () => {
+    const { dir, id } = await seedLegacy()
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    const forgotten: string[] = []
+    const admin = adminFor(reg, forgotten)
+    const writing = deferred<undefined>()
+    const release = deferred<undefined>()
+    const rename = fs.rename
+    const failure = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (to === fileOf(dir, 'sources.json')) {
+        writing.resolve(undefined)
+        await release.promise
+        throw new Error('清单写失败')
+      }
+      await rename(from, to)
+    })
+    try {
+      const deletion = expect(admin.removeSource(id)).rejects.toThrow('清单写失败')
+      await writing.promise
+      const saved = Promise.all([admin.saveAuth(id, { sid: 'NEW' }), admin.saveLoginInfo(id, { user: 'new' })])
+      release.resolve(undefined)
+      await Promise.all([deletion, saved])
+    } finally {
+      release.resolve(undefined)
+      failure.mockRestore()
+    }
+    await reg.flush()
+    expect(forgotten).toEqual([])
+    const reloaded = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    expect(reloaded.get(id)?.auth).toMatchObject({ cookies: { sid: 'NEW' }, loginInfo: { user: 'new' } })
+  })
+
+  it('排队替换地址后连续删除：只清实际删掉的会话一次', async () => {
+    const { dir, id } = await seedLegacy()
+    const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
+    const forgotten: string[] = []
+    const admin = adminFor(reg, forgotten)
+    const [, removed, count] = await Promise.all([
+      reg.edit((tx) => tx.replace(id, normalizeSource(raw2))),
+      admin.removeSource(id),
+      admin.removeSources([id, id, 'missing']),
+    ])
+    expect([removed, count]).toEqual([true, 0])
+    expect(forgotten).toEqual([raw2.bookSourceUrl])
+  })
+
   it('卸载等已受理的编辑提交完，凭据写在途时也不能漏写同笔元数据', async () => {
     const dir = await makeTempDir('novel-edit-dispose-')
     const writing = deferred<undefined>()
@@ -446,14 +519,7 @@ describe('书源凭据拆层（secrets.json）', () => {
     await quarantineRow(dir, id)
     const reg = await SourceRegistry.load(dir, await SecretVault.load(dir))
     const forgotten: string[] = []
-    const admin = new SourceAdmin({
-      registry: reg,
-      sourceRequest: {} as never,
-      live: { searchTimeoutMs: 1, jsTimeoutMs: 1 },
-      forgetSourceSession: (key) => {
-        forgotten.push(key)
-      },
-    })
+    const admin = adminFor(reg, forgotten)
     expect(await admin.removeSource(id)).toBe(true)
     expect(forgotten).toEqual(['https://a.example'])
   })

@@ -118,18 +118,34 @@ export class SourceAdmin {
 
   /** 删单源；不存在 → false。**缺席在本动词是幂等成功**（与更新路径把缺席翻成错误相对）。 */
   async removeSource(id: string): Promise<boolean> {
-    const key = this.deps.registry.baseUrlOf(id)
-    const removed = await this.deps.registry.edit((tx) => tx.remove(id))
-    if (removed && key !== undefined) this.deps.forgetSourceSession(key)
-    return removed
+    return (await this.removeSources([id])) > 0
   }
 
-  /** 批量删源；返回实际删除数 */
+  /** 同一配方取会话键、删源，等删除提交后才清会话。排队期间地址可能被重导入替换。 */
   async removeSources(ids: string[]): Promise<number> {
-    const keys = new Set(ids.map((id) => this.deps.registry.baseUrlOf(id)).filter((k): k is string => k !== undefined))
-    const n = await this.deps.registry.edit((tx) => tx.removeAll(ids))
+    const { registry } = this.deps
+    const { keys, count } = await registry.edit(
+      (tx) => {
+        const keys = new Set<string>()
+        for (const id of new Set(ids)) {
+          const key = registry.baseUrlOf(id)
+          if (key !== undefined) keys.add(key)
+        }
+        return { keys, count: tx.removeAll(ids) }
+      },
+      { skipUnchanged: true },
+    )
     for (const key of keys) this.deps.forgetSourceSession(key)
-    return n
+    return count
+  }
+
+  /** 排队中的删除可能提交或回滚。只认锁内的命中，等值重写同样算成功。 */
+  private async updateAuth(id: string, build: (prev: SourceAuth | undefined) => SourceAuth): Promise<void> {
+    const found = await this.deps.registry.edit(
+      (tx) => tx.updateAuth(id, (prev) => ({ ...build(prev), acquiredAt: Date.now() })),
+      { skipUnchanged: true },
+    )
+    if (!found) throw new SourceNotFoundError(id)
   }
 
   /** cookie 录入（auth 路由的录入形态）：acquiredAt 由门面盖章——调用方不再手拼 SourceAuth */
@@ -139,28 +155,20 @@ export class SourceAdmin {
     headers?: Record<string, string>,
     loginInfo?: Record<string, string>,
   ): Promise<void> {
-    this.requireSource(id)
-    const auth: SourceAuth = {
+    return this.updateAuth(id, () => ({
       cookies,
-      acquiredAt: Date.now(),
       ...(headers === undefined ? {} : { headers }),
       ...(loginInfo === undefined ? {} : { loginInfo }),
-    }
-    await this.deps.registry.edit((tx) => tx.setAuth(id, auth))
+    }))
   }
 
   /** loginUi 表单录入：只更新 loginInfo，保留既有 cookie/header（不拿空 cookie 覆盖登录态）。 */
   async saveLoginInfo(id: string, loginInfo: Record<string, string>): Promise<void> {
-    this.requireSource(id)
-    // prev 必须在配方内读：锁外读再进 edit 会把并发编辑的旧值写回（RMW）。
-    await this.deps.registry.edit((tx) =>
-      tx.updateAuth(id, (prev) => ({
-        cookies: prev?.cookies ?? {},
-        ...(prev?.headers === undefined ? {} : { headers: prev.headers }),
-        loginInfo,
-        acquiredAt: Date.now(),
-      })),
-    )
+    return this.updateAuth(id, (prev) => ({
+      cookies: prev?.cookies ?? {},
+      ...(prev?.headers === undefined ? {} : { headers: prev.headers }),
+      loginInfo,
+    }))
   }
 
   // ── 导入与探针 ───────────────────────────────────────────────────────
@@ -230,8 +238,8 @@ export class SourceAdmin {
 
   // ── 登录脚本 ─────────────────────────────────────────────────────────
 
-  /** loginUrl JS 形态：沙箱执行取 cookie 串 → 解析 k=v; → setAuth + persist；空产出不算登录。 */
-  private async runLogin(id: string): Promise<SourceAuth | null> {
+  /** loginUrl JS 形态：沙箱执行取 cookie 串，解析并提交登录态，空产出不算登录。 */
+  private async runLogin(id: string): Promise<boolean> {
     const s = this.requireSource(id)
     const loginUrl = s.rules.loginUrl
     if (loginUrl === null) throw new LoginScriptAbsentError(`源「${s.name}」未声明 loginUrl`)
@@ -241,20 +249,13 @@ export class SourceAdmin {
       this.deps.sourceRequest.evalFor(s).evaluate('@js:' + stripLoginPrefix(loginUrl), { baseUrl: s.baseUrl }),
     )
     const cookies = parseCookieString(firstValue(v, 'rule') ?? '')
-    if (Object.keys(cookies).length === 0) return null
-    let next: SourceAuth | undefined
-    await this.deps.registry.edit((tx) =>
-      tx.updateAuth(id, (prev) => {
-        next = {
-          cookies,
-          ...(prev?.headers === undefined ? {} : { headers: prev.headers }),
-          ...(prev?.loginInfo === undefined ? {} : { loginInfo: prev.loginInfo }),
-          acquiredAt: Date.now(),
-        }
-        return next
-      }),
-    )
-    return next ?? null
+    if (Object.keys(cookies).length === 0) return false
+    await this.updateAuth(id, (prev) => ({
+      cookies,
+      ...(prev?.headers === undefined ? {} : { headers: prev.headers }),
+      ...(prev?.loginInfo === undefined ? {} : { loginInfo: prev.loginInfo }),
+    }))
+    return true
   }
 
   /** `loginUi` 按钮动作：绝对 URL 回传 UI；其余拼 loginUrl 脚本后执行，`result` 绑定 loginInfo。 */
@@ -293,14 +294,12 @@ export class SourceAdmin {
     const plan = this.loginPlan(id)
     if (plan === null) return { kind: 'no-login-url' }
     if (plan.mode === 'manual') return { kind: 'manual', loginUrl: plan.loginUrl }
-    let auth: SourceAuth | null
     try {
-      auth = await this.runLogin(id)
+      return (await this.runLogin(id)) ? { kind: 'authed' } : { kind: 'empty-output' }
     } catch (e) {
       if (e instanceof LoginScriptAbsentError) return { kind: 'no-login-url' }
       throw e
     }
-    return auth === null ? { kind: 'empty-output' } : { kind: 'authed' }
   }
 
   private requireSource(id: string): NovelSource {

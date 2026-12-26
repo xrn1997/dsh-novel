@@ -76,6 +76,21 @@ describe('朗读引擎凭据拆层（secrets.json）', () => {
     expect(again.list()[0]).toMatchObject({ id, hasAuth: true })
   })
 
+  it('同轮新增后删除按提交顺序清订阅和凭据，重复删除保持幂等', async () => {
+    const dir = await tmp()
+    const reg = await TtsEngineRegistry.load(dir, await SecretVault.load(dir))
+    const [, first, second] = await Promise.all([
+      reg.put('e1', { name: '甲', url: 'https://a.example', auth: S1 }),
+      reg.remove('e1'),
+      reg.remove('e1'),
+    ])
+    await reg.flush()
+    expect([first, second]).toEqual([true, false])
+    const vault = await SecretVault.load(dir)
+    expect(vault.has('tts-engine', 'e1')).toBe(false)
+    expect((await TtsEngineRegistry.load(dir, vault)).list()).toEqual([])
+  })
+
   it('删引擎同步清凭据', async () => {
     const { dir, id } = await seedLegacy()
     const vault = await SecretVault.load(dir)

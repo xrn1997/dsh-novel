@@ -300,24 +300,21 @@ export class TtsEngineRegistry {
   /** 删除；返回是否命中（未知 id 静默 false，不排空写）。业务写是提交点；之后清凭据失败只留孤儿。 */
   async remove(id: string): Promise<boolean> {
     const key = id.trim()
-    if (this.get(key) === null) return false
-    let removed = false
-    await this.store.edit({
+    return this.store.edit({
       skipUnchanged: true,
       recipe: (tx) => {
         const i = this.engines.findIndex((e) => e.id === key)
-        if (i < 0) return
-        const snapshot = [...this.engines]
+        const victim = this.engines[i]
+        if (victim === undefined) return false
         tx.undo(() => {
-          this.engines.splice(0, this.engines.length, ...snapshot)
+          this.engines.splice(i, 0, victim)
         })
         this.engines.splice(i, 1)
-        removed = true
         tx.removed(1)
         tx.clearUnparsed(key)
+        return true
       },
     })
-    return removed
   }
 
   /**
