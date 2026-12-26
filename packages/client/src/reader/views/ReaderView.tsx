@@ -216,8 +216,7 @@ export function ReaderView({
     const headerHeight = drawerEl.querySelector('.novel-drawer-top')?.getBoundingClientRect().height ?? 0
     centerInScroller(drawerEl, drawerEl.querySelector('[aria-current="true"]'), headerHeight)
   }, [sceneState.surface, navActive, tocLocateTick])
-  // 范围导出：编排归 export-run.ts（start/cancel/三态 + 卸载 abort，可单测）；本视图只接线：
-  // ⤓ 钮开范围面板、面板确认才 start。导出失败单独一条（会话 error 归阅读链路）。
+  // 下载和取消共用一条流，导出失败与阅读失败分开显示。
   const [exportState, setExportState] = useState<ExportRunState>(IDLE_EXPORT)
   const exportRun = useMemo(
     () =>
@@ -233,9 +232,16 @@ export function ReaderView({
   )
   useEffect(() => () => exportRun.dispose(), [exportRun]) // 卸载即取消——不许孤儿抓取
   const expTotal = toc?.length ?? 0
-  /** 开导出面板：缺省整本（缺省口径归 draftOf）。互斥不在这里抄一遍——判据在 `reader-surfaces` */
+  const localBook = sourceId === LOCAL_SOURCE_ID ? st.layout?.local : null
   const openExport = (): void => {
-    setExpDraft(draftOf(expTotal))
+    if (!actions.canExport) return
+    if (sourceId === LOCAL_SOURCE_ID) {
+      // 旧目录未报格式时仍可整本导出文字。TXT 直接取原件，保留编码和换行。
+      if (!localBook) return exportRun.start()
+      if (localBook.format === 'txt' || actions.imageOnly) return exportRun.start({ original: localBook.format })
+    } else {
+      setExpDraft(draftOf(expTotal))
+    }
     scene.toggle('export')
   }
   const closeMoyu = useCallback((): void => {
@@ -297,7 +303,7 @@ export function ReaderView({
     [session],
   )
 
-  const shownError = error ?? exportState.error
+  const shownError = error ?? (isMoyu ? null : exportState.error)
   /** 纸与墨：条底、控件、进度槽、跟读高亮都由这几个值槽派生（规则住样式层，行内只给值）。
    *  写在 .novel-rdr 根上而非 main 上——条是 main 的兄弟，写在 main 里条够不着。
    *  `paperLiveInk` 按纸色 memo：每推进一段都会重渲本组件，只在用户换纸色时重算。 */
@@ -313,6 +319,7 @@ export function ReaderView({
   const exportPanel =
     sceneState.surface === 'export' ? (
       <ExportPanel
+        local={localBook ?? null}
         draft={expDraft}
         activePreset={matchPreset(expDraft, currentChapter, expTotal)}
         valid={validRangeOf(expDraft, expTotal)}
@@ -323,10 +330,15 @@ export function ReaderView({
         onFrom={(v) => setExpDraft((d) => ({ ...d, from: v }))}
         onTo={(v) => setExpDraft((d) => ({ ...d, to: v }))}
         onPreset={(kind) => setExpDraft(applyPreset(kind, currentChapter, expTotal))}
-        onConfirm={() => {
-          const v = validRangeOf(expDraft, expTotal)
-          if (!v.ok) return
-          exportRun.start({ from: v.from, to: v.to, total: expTotal })
+        onConfirm={(original) => {
+          if (!actions.canExport) return
+          if (localBook) {
+            exportRun.start(original ? { original: localBook.format } : null)
+            closeCurrent()
+            return
+          }
+          const range = validRangeOf(expDraft, expTotal)
+          if (range.ok) exportRun.start({ from: range.from, to: range.to, total: expTotal })
         }}
         onClose={closeCurrent}
         onCancel={() => exportRun.cancel()}
@@ -365,6 +377,22 @@ export function ReaderView({
     ) : null
   const moyuOverlays = isMoyu ? (
     <>
+      {exportState.running && !exportPanel && (
+        <div className="novel-moyu-toast" role="status">
+          {t('reader.export.runningBytes', { kb: exportState.kb })}
+          <button type="button" className="novel-btn sm" onClick={() => exportRun.cancel()}>
+            {t('reader.export.cancel')}
+          </button>
+        </div>
+      )}
+      {exportState.error && (
+        <div className="novel-moyu-toast" role="alert">
+          {exportState.error.message}
+          <button type="button" className="novel-btn sm" onClick={() => setExportState(IDLE_EXPORT)}>
+            {t('common.close')}
+          </button>
+        </div>
+      )}
       {sceneState.mask && <div data-novel-ctrl-mask className="novel-moyu-overlay-mask" onClick={closeCurrent} />}
       {exportPanel !== null && <MoyuOverlayLayer onClose={closeCurrent}>{exportPanel}</MoyuOverlayLayer>}
       {prefsPanel !== null && <MoyuOverlayLayer onClose={closeCurrent}>{prefsPanel}</MoyuOverlayLayer>}

@@ -505,13 +505,10 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
       await settle(900)
 
       const download = s.page.waitForEvent('download', { timeout: 25_000 })
-      await s.page.click('button[title="导出（选择章节范围）"]')
-      await s.page.waitForSelector('[role="dialog"][aria-label="导出范围"]', { timeout: 8_000 })
-      expect(
-        await s.page.textContent('[role="dialog"][aria-label="导出范围"]'),
-        '图文书的导出只有文字，这句话必须在下手之前说',
-      ).toContain('TXT 文字导出，不包含图片')
-      await s.page.click('[role="dialog"][aria-label="导出范围"] button:has-text("确认下载")')
+      await s.page.getByRole('button', { name: '下载', exact: true }).click()
+      const panel = s.page.getByRole('dialog', { name: '整本下载' })
+      expect(await panel.textContent(), '图文书导出前说明 TXT 不含图片').toContain('TXT 文字导出，不包含图片')
+      await panel.getByRole('button', { name: '纯文本（TXT）' }).click()
       const file = await download
       const stream = await file.createReadStream()
       const chunks: Buffer[] = []

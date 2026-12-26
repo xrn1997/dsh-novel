@@ -44,7 +44,8 @@ export const SEG = {
   shelf: 'shelf',
   export: 'export',
   local: 'local',
-  /** 本地 EPUB 的三条读口（都带 `id=bookKey`）：补充文档 / 资源流 / 导入说明 */
+  /** 本地书读口都带 `id=bookKey`。原件与阅读器可内嵌的资源分开。 */
+  original: 'original',
   document: 'document',
   resource: 'resource',
   warnings: 'warnings',
@@ -128,6 +129,7 @@ export const ROUTES = {
   exportBook: route('GET', SEG.export),
   localImport: route('POST', SEG.local, SEG.import),
   local: route('DELETE', SEG.local),
+  localOriginal: route('GET', SEG.local, SEG.original),
   /** 补充文档（脚注/附录）的图文正文：`id=bookKey` + `documentId` */
   localDocument: route('GET', SEG.local, SEG.document),
   /** 本地资源（插图/封面）：`id=bookKey` + `resourceId`；只认不透明 ID，不接收路径 */
@@ -248,7 +250,7 @@ export const PARAMS = {
   to: 'to',
   /** 搜索任务快照的增量游标：只回 `groups[since..]`（完成序累积，见 SearchJobState） */
   since: 'since',
-  /** 本地三种读口（document/resource/warnings）的第二个 query 参数——`id` 一律是 bookKey（与 `DELETE local?id=` 同名；
+  /** 本地补充文档与资源的第二个 query 参数——`id` 一律是 bookKey（与 `DELETE local?id=` 同名；
    *  本地读口不用路径段，bookKey 的 `:`/`/` 不必编码）。 */
   documentId: 'documentId',
   resourceId: 'resourceId',
@@ -308,6 +310,7 @@ export const queries = {
     `${ROUTES.exportBook.path}?${encodeQuery({ [PARAMS.sourceId]: p.sourceId, [PARAMS.url]: p.url, [PARAMS.title]: p.title, [PARAMS.from]: p.from, [PARAMS.to]: p.to })}`,
   localImport: (p: { name: string }): string => `${ROUTES.localImport.path}?${encodeQuery({ [PARAMS.name]: p.name })}`,
   localDelete: (p: { id: string }): string => `${ROUTES.local.path}?${encodeQuery({ [PARAMS.id]: p.id })}`,
+  localOriginal: (p: { id: string }): string => `${ROUTES.localOriginal.path}?${encodeQuery({ [PARAMS.id]: p.id })}`,
   /** 本地三条读口：`id` 一律是 bookKey（本地书身份），第二个参数各自归 PARAMS 单点 */
   localDocument: (p: { id: string; documentId: string }): string =>
     `${ROUTES.localDocument.path}?${encodeQuery({ [PARAMS.id]: p.id, [PARAMS.documentId]: p.documentId })}`,

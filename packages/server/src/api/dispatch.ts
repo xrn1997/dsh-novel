@@ -169,7 +169,7 @@ type HandlerCtx = {
   params: readonly string[]
 }
 
-/** 48 条静态路由的穷尽分发表：漏接/多接 tsc 红；传输机械已下沉（`pipeBinary` / `openJobStream`），
+/** 静态路由的穷尽分发表：漏接/多接 tsc 红；传输机械已下沉（`pipeBinary` / `openJobStream`），
  *  臂体只留分流与错误落点。臂体可回 Promise，分派点一律 await。 */
 const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } = {
   health: ({ res }) => {
@@ -360,6 +360,9 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
       if (out.kind === 'empty-toc') {
         throw new ApiError('目录为空，无内容可导出', 422, 'EmptyToc')
       }
+      if (out.kind === 'no-text-layer') {
+        throw new ApiError('所选 PDF 页没有文字层，无法导出 TXT', 422, 'NoTextLayer')
+      }
       if (out.kind === 'bad-range') {
         throw new ApiError(`导出范围非法：from(${out.from}) > to(${out.to})`, 422, 'BadRange')
       }
@@ -421,6 +424,14 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     )
     // 格式分流、发布与自动上架由门面负责，回执使用 wire 的 LocalImportResponse。
     writeOk(res, await service.localImport(bytes, name))
+  },
+  localOriginal: async ({ res, service, url }) => {
+    const id = requireQuery(url, PARAMS.id)
+    if (url.searchParams.has(PARAMS.from) || url.searchParams.has(PARAMS.to)) {
+      throw new ApiError('原文件仅支持整本下载', 400, 'BadRequest')
+    }
+    const original = await service.getLocalOriginal(id)
+    pipeBinary(res, original, '本地书原文件')
   },
   localDocument: async ({ res, service, url }) => {
     const id = requireQuery(url, PARAMS.id)
@@ -658,6 +669,6 @@ async function route(
 /**
  * 三处「像业务判据」的归属是定过的，别当违规清理：
  * ① shelfPut / authRoute 按 body 形状分派动词：分派是传输关注点；值域与存在性全在门面（`ADR-0019` / `ADR-0036`）。
- * ② 导出区间裁剪与两条 422 归门面 `exportRange`（`ADR-0052`）；本层只留参数形态校验与流式机械。
+ * ② 导出区间裁剪与 422 判据归门面 `exportRange`（`ADR-0052`）；本层只留参数形态校验与流式机械。
  * ③ 流式面（导出 / 两条观察流）自己写响应头：不套 JSON 信封，是信封的两个有意豁免者。
  */

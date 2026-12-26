@@ -325,8 +325,9 @@ describe('全表烟雾：正确方法 → 落点（非未知路由 404）', () =
     expect(must(gone.json.error, '错误信封').message.startsWith('源不存在')).toBe(true)
   })
 
-  it('本地三读口参数齐全 → 404「本地产物不存在」（不是未知路由）', async () => {
+  it('本地读口参数齐全 → 404「本地产物不存在」（不是未知路由）', async () => {
     for (const r of [
+      `${ROUTES.localOriginal.path}?id=x`,
       `${ROUTES.localDocument.path}?id=x&documentId=d0`,
       `${ROUTES.localResource.path}?id=x&resourceId=r0`,
       `${ROUTES.localWarnings.path}?id=x`,
@@ -399,6 +400,7 @@ describe('负对照', () => {
         [`${ROUTES.localDocument.path}?id=x&documentId=d0`, 'GET', undefined],
         [`${ROUTES.localResource.path}?id=x&resourceId=r0`, 'GET', undefined],
         [`${ROUTES.localWarnings.path}?id=x`, 'GET', undefined],
+        [`${ROUTES.localOriginal.path}?id=x`, 'GET', undefined],
         [ROUTES.ttsSources.path, 'GET', undefined],
         [ROUTES.ttsEngines.path, 'GET', undefined],
         [ROUTES.ttsSynthesize.path, 'POST', { engineId: 'builtin:baidu', text: 'x', rate: 1 }],

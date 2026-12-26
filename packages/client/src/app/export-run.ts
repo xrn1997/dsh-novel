@@ -2,9 +2,10 @@ import { describeError } from './api.js'
 import { saveBlob, streamExport } from './download.js'
 import { zhTranslate } from '../copy/index.js'
 import type { CopyKey, Translate } from '../copy/index.js'
+import { LOCAL_SOURCE_ID, type LocalBookFormat } from '@dsh-novel/shared/wire.js'
 
 /**
- * 范围导出流编排：start(范围) / cancel / 状态三态 + 卸载 abort。
+ * 导出流编排：start(原件或 TXT) / cancel / 状态三态 + 卸载 abort。
  * 为什么收出来：导出时序必须可单测；编排自持、依赖经参数注入，视图只接线。
  */
 
@@ -118,7 +119,12 @@ function isAbort(e: unknown): boolean {
  *  就落成当前语言（与 job 层同口径：语言取生成时那一次）。 */
 function errorOf(e: unknown, t: Translate = zhTranslate): { code?: string; message: string } {
   const code = typeof e === 'object' && e !== null && 'code' in e && typeof e.code === 'string' ? e.code : undefined
-  const message = describeError(e, t)
+  const message =
+    code === 'InvalidOriginal'
+      ? t('reader.export.invalidOriginal')
+      : code === 'NoTextLayer'
+        ? t('reader.export.noPageText')
+        : describeError(e, t)
   return code === undefined ? { message } : { code, message }
 }
 
@@ -126,7 +132,7 @@ function errorOf(e: unknown, t: Translate = zhTranslate): { code?: string; messa
 export interface ExportRun {
   readonly state: ExportRunState
   /** 发起导出（带范围 = 部分导出；无参 = 全本。在途重复调用忽略——同钮再点是取消，不是重入） */
-  start: (range?: ExportRange | null) => void
+  start: (request?: ExportRange | { original: LocalBookFormat } | null) => void
   /** 取消在途导出（AbortError 静默：不算失败） */
   cancel: () => void
   /** 卸载收尾：abort 在途流，不许孤儿抓取 */
@@ -147,6 +153,7 @@ export function createExportRun(ctx: {
 }): ExportRun {
   const deps = ctx.deps ?? prodExportDeps
   const t = ctx.t ?? zhTranslate
+  const local = ctx.sourceId === LOCAL_SOURCE_ID
   let state: ExportRunState = IDLE_EXPORT
   let ctrl: AbortController | null = null
   /** 卸载后的迟到回包（进度 / 完成 / 失败 / finally）一律不许再写本实例或触发下载。 */
@@ -159,8 +166,10 @@ export function createExportRun(ctx: {
     get state(): ExportRunState {
       return state
     },
-    start: (range: ExportRange | null = null): void => {
+    start: (request = null): void => {
       if (state.running || disposed) return
+      const range = !local && request && 'from' in request ? request : null
+      const original = request && 'original' in request ? request.original : null
       const c = new AbortController()
       ctrl = c
       set({ running: true, kb: 0, total: '', range, error: null })
@@ -169,18 +178,22 @@ export function createExportRun(ctx: {
           sourceId: ctx.sourceId,
           bookKey: ctx.bookKey,
           title: ctx.title,
+          ...(original ? { original } : {}),
           // 无范围 = 全本：两个键缺席（不是显式 undefined），与零参数旧链接同一形状
           ...(range === null ? {} : { from: range.from, to: range.to }),
           onProgress: (bytes, total) => {
             if (disposed || ctrl !== c) return
-            set({ kb: Math.round(bytes / 1024), total: total ?? '' })
+            set({ kb: Math.round(bytes / 1024), total: local ? '' : (total ?? '') })
           },
           signal: c.signal,
         })
         .then(
           (blob) => {
-            if (disposed || ctrl !== c) return
-            deps.saveBlob(blob, exportFileName(ctx.title, range, t))
+            if (disposed || ctrl !== c || c.signal.aborted) return
+            if (original) {
+              if (blob instanceof File) deps.saveBlob(blob, blob.name)
+              else set({ error: { message: t('reader.export.invalidOriginal') } })
+            } else deps.saveBlob(blob, exportFileName(ctx.title, range, t))
           },
           (e: unknown) => {
             if (disposed || ctrl !== c) return

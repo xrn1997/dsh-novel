@@ -81,6 +81,7 @@ const ROUTE_IDENTITIES = {
   localImport: { method: 'POST', path: 'local/import' },
   local: { method: 'DELETE', path: 'local' },
   localDocument: { method: 'GET', path: 'local/document' },
+  localOriginal: { method: 'GET', path: 'local/original' },
   localResource: { method: 'GET', path: 'local/resource' },
   localWarnings: { method: 'GET', path: 'local/warnings' },
   ttsSources: { method: 'GET', path: 'tts/sources' },
@@ -117,8 +118,8 @@ const PARAM_IDENTITIES = {
 } as const
 
 describe('路由表计数钉死（总数只有一个家，别处不许手写）', () => {
-  it('静态路由 48 条、参数操作 10 条', () => {
-    expect(Object.keys(ROUTES)).toHaveLength(48)
+  it('静态路由 49 条、参数操作 10 条', () => {
+    expect(Object.keys(ROUTES)).toHaveLength(49)
     expect(Object.keys(paramOps)).toHaveLength(10)
   })
 
@@ -181,7 +182,8 @@ describe('路由表计数钉死（总数只有一个家，别处不许手写）'
       segs: ['search', 'job-cancel'],
     })
   })
-  it('导航与本地三读口：path 与 segs 同源（本地读口不用路径段——bookKey 里的 / 不必编码成段）', () => {
+  it('导航与本地读口：path 与 segs 同源（本地读口不用路径段——bookKey 里的 / 不必编码成段）', () => {
+    expect(ROUTES.localOriginal).toEqual({ method: 'GET', path: 'local/original', segs: ['local', 'original'] })
     expect(ROUTES.navigation).toEqual({ method: 'GET', path: 'navigation', segs: ['navigation'] })
     expect(ROUTES.localDocument).toEqual({ method: 'GET', path: 'local/document', segs: ['local', 'document'] })
     expect(ROUTES.localResource).toEqual({ method: 'GET', path: 'local/resource', segs: ['local', 'resource'] })
@@ -271,13 +273,14 @@ describe('queries（路径 + query 构造）', () => {
     )
     expect(queries.localDelete({ id: 'x1' })).toBe('local?id=x1')
   })
-  it('navigation / 本地三读口：参数名归 PARAMS，本地读口的 id 一律是 bookKey', () => {
+  it('navigation / 本地读口：参数名归 PARAMS，本地读口的 id 一律是 bookKey', () => {
     expect(queries.navigation({ sourceId: 's', url: 'https://a/1' })).toBe(
       'navigation?sourceId=s&url=https%3A%2F%2Fa%2F1',
     )
     expect(queries.localDocument({ id: 'local:x', documentId: 'd2' })).toBe('local/document?id=local%3Ax&documentId=d2')
     expect(queries.localResource({ id: 'local:x', resourceId: 'r0' })).toBe('local/resource?id=local%3Ax&resourceId=r0')
     expect(queries.localWarnings({ id: 'local:x' })).toBe('local/warnings?id=local%3Ax')
+    expect(queries.localOriginal({ id: 'local:x' })).toBe('local/original?id=local%3Ax')
   })
   it('ttsAudio：query 键归 PARAMS；ttsAudioUrl 与 resourceUrl 同形（前缀 + query 构造器）', () => {
     expect(queries.ttsAudio({ key: 'abc' })).toBe('tts/audio?key=abc')

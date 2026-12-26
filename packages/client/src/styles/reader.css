@@ -1223,12 +1223,15 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* 导出范围面板 */
+/* 下载面板 */
 .novel-export-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
   padding: 14px 16px;
+}
+.novel-export-formats {
+  flex-direction: column;
 }
 .novel-range-pair {
   display: grid;
@@ -1358,8 +1361,10 @@
   color: var(--novel-text);
   border-color: var(--novel-border-strong);
 }
-.novel-export-actions > .novel-btn.primary {
+.novel-export-actions:not(.novel-export-formats) > .novel-btn.primary {
   flex: 1;
+}
+.novel-export-actions > .novel-btn.primary {
   background: var(--novel-primary-fill);
   border-color: transparent;
   color: var(--novel-fg);

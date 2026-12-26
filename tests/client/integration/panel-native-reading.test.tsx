@@ -63,6 +63,15 @@ function showBook(local: LocalReading, contents: ChapterContent[], key: string =
     if (path === '/novel-api/tts/sources') return ok({ sources: [], hostSpeech: { state: 'absent' } })
     if (path === '/novel-api/navigation') return ok(nav)
     if (path === '/novel-api/local/warnings') return ok([])
+    if (path === '/novel-api/local/original') {
+      return new Response(new Uint8Array([37, 80, 68, 70]), {
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-disposition': `attachment; filename*=UTF-8''sample.${local.format}`,
+        },
+      })
+    }
+    if (path === '/novel-api/export') return new Response('正文')
     if (path === '/novel-api/chapter') return ok(contents[Number(query.get('index'))])
     throw new Error(`未预期的请求 ${method} ${path}`)
   })
@@ -352,6 +361,94 @@ describe('本地书的阅读版式', () => {
     await screen.findByRole('button', { name: '阅读 渡口' })
     expect(api.calls.filter((call) => call.body.progress)).toHaveLength(0)
   })
+
+  function captureDownloads(): string[] {
+    const names: string[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download)
+    })
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static override createObjectURL() {
+          return 'blob:download'
+        }
+        static override revokeObjectURL() {}
+      },
+    )
+    return names
+  }
+
+  it('摸鱼直接下载原件可在舞台内取消，附件校验失败也有提示', async () => {
+    setPref({ readingMode: 'moyu', moyuReveal: 'instant' })
+    showBook({ format: 'txt', content: 'text' }, [{ kind: 'text', text: '渡船停靠' }])
+    await enter()
+    const start = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: '更多操作' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: '导出记录' }))
+    }
+    await screen.findByText('渡船停靠')
+    const aborted = vi.fn()
+    vi.mocked(fetch).mockImplementationOnce(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            aborted()
+            reject(new DOMException('', 'AbortError'))
+          })
+        }),
+    )
+    await start()
+    fireEvent.click(await screen.findByRole('button', { name: '取消导出' }))
+    await waitFor(() => expect(aborted).toHaveBeenCalledOnce())
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('非附件'))
+    await start()
+    expect((await screen.findByRole('alert')).textContent).toContain('未收到与原书格式匹配的附件')
+  })
+
+  it.each(['txt', 'pdf'] as const)('本地 %s 只有原文件可下载时直接保存，不弹范围或格式选择', async (format) => {
+    const names = captureDownloads()
+    const api =
+      format === 'txt'
+        ? showBook({ format, content: 'text' }, [{ kind: 'text', text: '没有标题的一份手记' }])
+        : showBook({ format, content: 'pages', textLayer: 'none' }, [pdfPage(0, '')])
+    await enter()
+    const download = await screen.findByRole<HTMLButtonElement>('button', { name: '下载' })
+    await waitFor(() => expect(download.disabled).toBe(false))
+    fireEvent.click(download)
+    await waitFor(() => expect(names).toEqual([`sample.${format}`]))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(api.calls.filter((c) => c.path.endsWith('/local/original')).map((c) => c.query.get('id'))).toEqual([
+      'local:' + format,
+    ])
+    expect(api.calls.some((c) => c.path.endsWith('/export'))).toBe(false)
+  })
+
+  it.each(['html', 'docx', 'epub', 'markdown', 'pdf'] as const)(
+    '%s 只选输出格式，从非首页导出仍请求整本 TXT',
+    async (format) => {
+      const names = captureDownloads()
+      const api =
+        format === 'pdf'
+          ? showBook({ format, content: 'pages', textLayer: 'some' }, [pdfPage(0, '出发'), pdfPage(1, '')], format, 1)
+          : showBook({ format, content: 'rich' }, [rich, rich], format, 1)
+      await enter()
+      const download = await screen.findByRole<HTMLButtonElement>('button', { name: '下载' })
+      await waitFor(() => expect(download.disabled).toBe(false))
+      fireEvent.click(download)
+      const panel = within(screen.getByRole('dialog', { name: '整本下载' }))
+      const label = format === 'markdown' ? 'Markdown' : format.toUpperCase()
+      expect(panel.getByRole('button', { name: `原文件（${label}）` })).toBeTruthy()
+      expect(panel.queryByRole('spinbutton')).toBeNull()
+      expect(panel.queryByText(/共 .* [章页]/)).toBeNull()
+      fireEvent.click(panel.getByRole('button', { name: '纯文本（TXT）' }))
+      await waitFor(() => expect(names).toEqual(['渡口.txt']))
+      const query = api.calls.find((c) => c.path.endsWith('/export'))?.query
+      expect(query?.get('url')).toBe('local:' + format)
+      expect(query?.has('from')).toBe(false)
+      expect(query?.has('to')).toBe(false)
+    },
+  )
 
   it('文字重排读到扫描页仍可转到整本原版', async () => {
     setPref({ readingMode: 'page' })

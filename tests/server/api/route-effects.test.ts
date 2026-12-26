@@ -47,6 +47,7 @@ const ROUTE_EFFECTS: Record<RouteName, Effect> = {
   exportBook: 'read',
   localImport: 'write',
   local: 'write',
+  localOriginal: 'read',
   localDocument: 'read',
   localResource: 'read',
   localWarnings: 'read',
@@ -110,6 +111,6 @@ describe('/novel-api 副作用表（读写面各归各档）', () => {
       staticWrite: count(ROUTE_EFFECTS, 'write'),
       staticTask: count(ROUTE_EFFECTS, 'task'),
       paramWrite: count(PARAM_EFFECTS, 'write'),
-    }).toEqual({ staticRead: 27, staticWrite: 12, staticTask: 9, paramWrite: 10 })
+    }).toEqual({ staticRead: 28, staticWrite: 12, staticTask: 9, paramWrite: 10 })
   })
 })

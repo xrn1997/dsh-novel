@@ -1,4 +1,5 @@
 import { chapterTitleOrFallback } from '@dsh-novel/shared/chapter-text.js'
+import { pdfTextLayer } from '@dsh-novel/shared/wire.js'
 import type { TextSnapshot } from './book-content.js'
 
 /**
@@ -99,16 +100,17 @@ export type ExportPlan = {
   stream: AsyncGenerator<string>
 }
 
-/** 范围导出的 outcome 判别联合：两条失败结局是**值**不是异常——路由翻成 422 EmptyToc / BadRange。
+/** 范围导出的失败结局交给路由翻成 422。
  *  `bad-range` 带**裁剪后**的两个数：路由文案模板原样用它们，裁剪只在门内发生一次。 */
 export type ExportOutcome =
   | { kind: 'empty-toc' }
+  | { kind: 'no-text-layer' }
   | { kind: 'bad-range'; from: number; to: number }
   | { kind: 'plan'; plan: ExportPlan }
 
 /** 范围导出的**深动词**：一次目录读数定案——空目录、裁剪后的区间、以及由 `exportBook` 组装的实际流。
  *  缺省全本、越界裁剪与裁剪后倒置是同一判据（`ADR-0052`；`ADR-0036` 的导出条款随此窄翻案）。
- *  两条失败结局交回值，路由翻成 422；门内不写头、不碰状态码、不读配置。
+ *  文字覆盖只看裁剪后的页码区间。门内不写头、不碰状态码、不读配置。
  *  `exportBook` 自己的越界即抛仍是前置校验。`ExportPlan` / `ExportOutcome` 同住本文件：只由本动词产出。 */
 export function planExportRange(
   deps: ExportDeps,
@@ -122,6 +124,8 @@ export function planExportRange(
   const start = clip(from ?? 1)
   const end = clip(to ?? toc.length)
   if (start > end) return { kind: 'bad-range', from: start, to: end }
+  if (toc[start - 1]?.pdfHasText !== undefined && pdfTextLayer(toc, start, end) === 'none')
+    return { kind: 'no-text-layer' }
   return {
     kind: 'plan',
     plan: {

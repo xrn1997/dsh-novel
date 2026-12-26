@@ -10,7 +10,7 @@ import { planExportRange, type ExportOutcome } from './export.js'
 import { SourceJobs } from '../local/import-job.js'
 import { SearchJobs } from '../sources/search-job.js'
 import type { ImportFile, JobState } from '../local/import-job.js'
-import type { LocalResource } from '../local/localbooks.js'
+import type { LocalOriginal, LocalResource } from '../local/localbooks.js'
 import { LocalLifecycle } from '../local/local-lifecycle.js'
 import { SearchRunner } from './search-run.js'
 import type { ProbeOutcome } from '../sources/probe.js'
@@ -423,6 +423,10 @@ export class ReadingService {
   /** 本地图文书的补充文档（脚注/附录）。 */
   getLocalSupplement(bookKey: string, documentId: string): Promise<ChapterContent> {
     return this.localBooks.getSupplement(bookKey, documentId)
+  }
+
+  getLocalOriginal(bookKey: string): Promise<LocalOriginal> {
+    return this.localBooks.getOriginal(bookKey)
   }
 
   /** 本地资源读口（流/MIME/字节数；磁盘路径不出服务层） */

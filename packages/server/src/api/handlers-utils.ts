@@ -65,7 +65,7 @@ export function paramOf(params: readonly string[]): string {
  * 二进制响应头（安全口径单点）：MIME 用已验证事实、禁嗅探、同源 CORP、私有缓存。本地 SVG 额外附强 CSP：
  * 书内 SVG 按不可信文档对待，`sandbox` 连带禁脚本/表单/插件。
  * `accept-ranges: none` 把「不支持分段」写成明话；将来补 Range 改这一处与读流器。
- * 不拼路径、不设 content-disposition：两个读口只服务 `<img>` / `<audio>`，不提供原文下载。
+ * 原件仅允许作为附件下载，禁用缓存与活动内容。
  */
 export function resourceHeaders(mediaType: string, bytes: number): Record<string, string> {
   return {
@@ -84,10 +84,17 @@ export function resourceHeaders(mediaType: string, bytes: number): Record<string
  *  FileHandle 没人销毁会挂到 GC，Node 当未捕获错误抛。 */
 export function pipeBinary(
   res: ServerResponse,
-  resource: { mediaType: string; bytes: number; stream: Readable },
+  resource: { mediaType: string; bytes: number; stream: Readable; fileName?: string },
   label: string,
 ): void {
-  res.writeHead(200, resourceHeaders(resource.mediaType, resource.bytes))
+  const headers = resourceHeaders(resource.mediaType, resource.bytes)
+  if (resource.fileName !== undefined) {
+    headers['content-disposition'] =
+      `attachment; filename*=UTF-8''${encodeURIComponent(resource.fileName).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}`
+    headers['cache-control'] = 'private, no-store'
+    headers['content-security-policy'] = "default-src 'none'; sandbox"
+  }
+  res.writeHead(200, headers)
   const { stream } = resource
   res.on('close', () => stream.destroy())
   if (res.destroyed) stream.destroy()

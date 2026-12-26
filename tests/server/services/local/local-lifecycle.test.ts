@@ -133,6 +133,14 @@ function makeCopies(opts: FakeCopiesOptions = {}): { copies: LocalLifecycleCopie
     async getResource(): Promise<LocalResource> {
       return { mediaType: 'image/png', bytes: 3, stream: Readable.from([Buffer.alloc(3)]) }
     },
+    async getOriginal() {
+      return {
+        fileName: '书.txt',
+        mediaType: 'application/octet-stream',
+        bytes: 3,
+        stream: Readable.from([Buffer.alloc(3)]),
+      }
+    },
     async getImportWarnings(): Promise<LocalImportWarning[]> {
       return [{ code: 'epub-degraded-anchor', resource: null, message: '导入说明' }]
     },

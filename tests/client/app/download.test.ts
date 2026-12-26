@@ -61,6 +61,27 @@ describe('导出的 total 头解析', () => {
     expect(await totalsFor(null)).toEqual([null, null])
   })
 
+  it.each(['wrong.pdf', '..%2Fbook.docx', '%FF.docx'])('拒绝与 DOCX 原件不符或不安全的附件名 %s', async (name) => {
+    stubFetch(
+      new Response('body', {
+        headers: {
+          'content-type': 'application/octet-stream',
+          'content-disposition': `attachment; filename*=UTF-8''${name}`,
+        },
+      }),
+    )
+    await expect(
+      streamExport({
+        sourceId: '__local__',
+        bookKey: 'local:sample',
+        title: '书',
+        original: 'docx',
+        onProgress: vi.fn(),
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ code: 'InvalidOriginal' })
+  })
+
   it('首包前失败 → JSON 错误信封翻成 ApiClientError（不落字节）', async () => {
     stubFetch(
       new Response(JSON.stringify({ error: { code: 'NotFound', message: '没这本书' } }), {

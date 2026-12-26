@@ -10,8 +10,8 @@ import type {
 } from '@dsh-novel/shared/wire.js'
 import { LocalNotMountedError } from '../http/errors.js'
 import { log } from '../http/log.js'
-import { isLocalBookKey } from './localbooks.js'
-import type { LocalImportResult, LocalResource } from './localbooks.js'
+import { isLocalBookKey, LocalArtifactNotFoundError } from './localbooks.js'
+import type { LocalImportResult, LocalOriginal, LocalResource } from './localbooks.js'
 import type { AddBookInput } from './shelf.js'
 
 /**
@@ -41,6 +41,7 @@ export interface LocalLifecycleCopies {
   /** 章数读口：补数只要一个数，不走会造整套展示条目的 `getToc` */
   chapterCount(bookKey: string): Promise<number>
   getSupplement(bookKey: string, documentId: string): Promise<ChapterContent>
+  getOriginal(bookKey: string): Promise<LocalOriginal>
   getResource(bookKey: string, resourceId: string, signal?: AbortSignal): Promise<LocalResource>
   getImportWarnings(bookKey: string): Promise<LocalImportWarning[]>
   dispose?(): Promise<void>
@@ -205,6 +206,14 @@ export class LocalLifecycle {
   /** 补充文档（脚注/附录）图文正文：本地 EPUB 专有（「文档」这一层只有它有） */
   getSupplement(bookKey: string, documentId: string): Promise<ChapterContent> {
     return this.requireCopies().getSupplement(bookKey, documentId)
+  }
+
+  /** 只下载仍在架的本地书。未完成入架的孤立副本不能通过原件入口取出。 */
+  async getOriginal(bookKey: string): Promise<LocalOriginal> {
+    const copies = this.requireCopies()
+    if (this.parts.shelf.get(bookKey)?.sourceId !== LOCAL_SOURCE_ID)
+      throw new LocalArtifactNotFoundError('本地书不在书架上')
+    return copies.getOriginal(bookKey)
   }
 
   /** 本地资源读口（流 / MIME / 字节数；磁盘路径不出服务层） */

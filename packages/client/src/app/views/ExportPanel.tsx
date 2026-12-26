@@ -1,5 +1,6 @@
 import { Icon } from '../../ui/icons.js'
 import type { CSSProperties, ReactNode } from 'react'
+import type { LocalReading } from '@dsh-novel/shared/wire.js'
 import { plural, useCopy } from '../../copy/index.js'
 import type { ExportDraft, ExportPreset, RangeParse } from '../export-run.js'
 
@@ -13,10 +14,11 @@ const PRESETS: ReadonlyArray<{
 ]
 
 /**
- * 导出范围面板（⤓ 钮的第一步）：起止章输入 + 三档预设 + 确认/取消。
+ * 本地书点选格式即下载整本，网络书可选章节范围。
  * 校验与范围推导归 export-run 的 validRangeOf / applyPreset / matchPreset，本面板只负责呈现。
  */
 export function ExportPanel(props: {
+  local?: LocalReading | null
   draft: ExportDraft
   activePreset: ExportPreset | null
   valid: RangeParse
@@ -27,7 +29,7 @@ export function ExportPanel(props: {
   onFrom: (v: string) => void
   onTo: (v: string) => void
   onPreset: (kind: ExportPreset) => void
-  onConfirm: () => void
+  onConfirm: (original: boolean) => void
   onClose: () => void
   onCancel: () => void
   darkController: boolean
@@ -35,6 +37,15 @@ export function ExportPanel(props: {
   zIndex: number
 }): ReactNode {
   const t = useCopy()
+  const local = props.local
+  const heading = t(local ? 'reader.export.local' : 'reader.export.range')
+  const format = local?.format === 'markdown' ? t('shelf.markdown') : local?.format.toUpperCase()
+  const textHint =
+    local?.content === 'pages'
+      ? local.textLayer === 'some'
+        ? 'reader.export.mixedPages'
+        : 'reader.export.pdfText'
+      : 'reader.export.textOnly'
   const valid = props.valid
   const activePreset = props.activePreset
   const presetIdx = activePreset === null ? -1 : PRESETS.findIndex((p) => p.kind === activePreset)
@@ -43,7 +54,7 @@ export function ExportPanel(props: {
     <div
       data-novel-ctrl
       role="dialog"
-      aria-label={t('reader.export.range')}
+      aria-label={heading}
       className={[
         props.hostThemed ? 'novel-prefs-host' : '',
         !props.hostThemed && props.darkController ? 'novel-dark' : '',
@@ -60,11 +71,13 @@ export function ExportPanel(props: {
     >
       <div className="novel-panel-head">
         <span className="novel-panel-head-title">
-          {t('reader.export.range')}
+          {heading}
           <span className="novel-panel-head-sub">
-            {plural(t, props.total, 'reader.export.chapterCount.one', 'reader.export.chapterCount.other', {
-              total: props.total,
-            })}
+            {format
+              ? t('reader.export.source', { format })
+              : plural(t, props.total, 'reader.export.chapterCount.one', 'reader.export.chapterCount.other', {
+                  total: props.total,
+                })}
           </span>
         </span>
         <button
@@ -100,6 +113,26 @@ export function ExportPanel(props: {
               </button>
               <button type="button" className="novel-btn" onClick={props.onClose}>
                 {t('reader.export.collapse')}
+              </button>
+            </div>
+          </>
+        ) : format ? (
+          <>
+            <div className="novel-export-notice">
+              <Icon name="info" />
+              <span>
+                {local?.format === 'html' && <>{t('reader.export.originalHtml')} </>}
+                {t(textHint)}
+              </span>
+            </div>
+            <div className="novel-export-actions novel-export-formats">
+              <button type="button" className="novel-btn primary" onClick={() => props.onConfirm(true)}>
+                <Icon name="download" size={15} />
+                {t('reader.export.original', { format })}
+              </button>
+              <button type="button" className="novel-btn" onClick={() => props.onConfirm(false)}>
+                <Icon name="download" size={15} />
+                {t('reader.export.plain')}
               </button>
             </div>
           </>
@@ -181,7 +214,12 @@ export function ExportPanel(props: {
             </div>
 
             <div className="novel-export-actions">
-              <button type="button" className="novel-btn primary" disabled={!valid.ok} onClick={props.onConfirm}>
+              <button
+                type="button"
+                className="novel-btn primary"
+                disabled={!valid.ok}
+                onClick={() => props.onConfirm(false)}
+              >
                 <Icon name="download" size={15} />
                 {t('reader.export.download')}
               </button>

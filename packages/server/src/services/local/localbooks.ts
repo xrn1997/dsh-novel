@@ -32,7 +32,7 @@ import { openEpubArchive } from '@dsh-novel/epub/archive.js'
 import { importEpubArchive } from '@dsh-novel/epub/import.js'
 import type { EpubImportData } from '@dsh-novel/epub/import.js'
 import { warningListOf } from '@dsh-novel/epub/findings.js'
-import { LocalDocuments, isDocxArchive } from './documents.js'
+import { LocalDocuments, isDocxArchive, originalDocument } from './documents.js'
 import { decodeLocalMeta, isEpubMeta, LOCAL_META_SCHEMA_VERSION } from './local-meta.js'
 import type {
   LocalEpubMeta,
@@ -100,6 +100,21 @@ export interface LocalResource {
   readonly bytes: number
   /** 已成功打开的落盘资源流：打开失败即抛，响应头不会先发。调用方负责在断连/出错时销毁 */
   readonly stream: Readable
+}
+
+export type LocalOriginal = LocalResource & { fileName: string }
+
+/** 上传名只供下载时显示。保留匹配的扩展名（如 .htm），伪装过的容器按实际格式改正。 */
+function originalName(name: string, format: LocalBookFormat): string {
+  const { name: stem, ext } = path.win32.parse(name)
+  const extensions = LOCAL_BOOK_EXTENSIONS[format]
+  const suffix = extensions.some((e) => e === ext.toLowerCase()) ? ext : extensions[0]
+  const base = stem
+    .replace(/[\p{Cc}\p{Cf}<>:"|?*]/gu, '_')
+    .trim()
+    .slice(0, 180)
+    .toWellFormed()
+  return (base || 'book') + suffix
 }
 
 /** 本地导入上限（缺省 50MB）。**这个数是唯一主人**：传输层、门面回退与 `src/config.ts` 的 schema `.default()` 全走它——
@@ -331,6 +346,20 @@ export class LocalBooks {
   async getImportWarnings(bookKey: string): Promise<LocalImportWarning[]> {
     const meta = await this.metaOf(bookKey)
     return 'warnings' in meta ? meta.warnings.map((w) => ({ ...w })) : []
+  }
+
+  /** 原件只能从已发布的副本读，路径只由 UUID 和导入时识别的格式确定。 */
+  async getOriginal(bookKey: string): Promise<LocalOriginal> {
+    const meta = await this.metaOf(bookKey)
+    const id = this.idOf(bookKey)
+    const format = 'format' in meta ? meta.format : 'txt'
+    const file =
+      format === 'txt'
+        ? this.fileOf(id, 'txt')
+        : path.join(this.bookDirOf(id), format === 'epub' ? ORIGINAL_EPUB : originalDocument(format))
+    const fileName = originalName(meta.originalName, format)
+    const resource = await this.openResource(file, 'application/octet-stream', '原文件')
+    return { ...resource, fileName }
   }
 
   /** 资源读口：**只认不透明 ID**——先在持久化资源表里查（查不到 404），再按表里的相对名打开文件；路径从不来自请求。
