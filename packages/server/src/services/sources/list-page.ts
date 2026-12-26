@@ -2,7 +2,7 @@ import { listContextsOf } from '../bridge.js'
 import type { ItemContext, SubRuleEval } from '../bridge.js'
 import { buildSearchRequest } from '../http/request.js'
 import type { SourceEval } from './source-eval.js'
-import type { SourceRequest } from './source-request.js'
+import type { SourceRequest, SourceText } from './source-request.js'
 import type { NovelSource } from '../types.js'
 
 /**
@@ -32,15 +32,7 @@ export interface ListPageRequest {
 }
 
 /** 抓取半段：求值器与整段原文都交给面，列表规则求值与否由面按自己的判据定。 */
-export interface ListPageFetch {
-  /** 实际落地地址：相对链接与规则求值一律以它为基准（浏览器语义） */
-  landedUrl: string
-  /** 请求地址（未跟随重定向）：判「跳转过」比的是这一格 */
-  requestUrl: string
-  /** HTTP 响应状态码（透传自 `fetchText`；模拟桩可缺省） */
-  status?: number
-  /** 整段响应原文（详情形态与字段求值用） */
-  text: string
+export interface ListPageFetch extends SourceText {
   evalr: SourceEval
   /** 列表求值用的那一份（未绑 book）；详情形态请从 `evalr` 另取 */
   subEval: SubRuleEval
@@ -63,21 +55,14 @@ export async function fetchListPage(
   // 脚本出站也走源级外观：拿基础 fetcher 会让模板里的 @js 请求绕过限速（见 source-request 的头条裁决）
   const evalr = request.evalFor(source, page.jsTimeoutMs === undefined ? undefined : { jsTimeoutMs: page.jsTimeoutMs })
   const plan = buildSearchRequest(page.template, page.vars, source.baseUrl, { trimFirstPage: page.trimFirstPage })
-  const { text, landedUrl, status } = await request.fetchText(source, plan, {
+  const response = await request.fetchText(source, plan, {
     ...(page.timeoutMs === undefined ? {} : { timeoutMs: page.timeoutMs }),
     ...(page.signal === undefined ? {} : { signal: page.signal }),
     ...(page.allowError === undefined ? {} : { allowError: page.allowError }),
     ...(page.sharedVars === undefined ? {} : { vars: page.sharedVars }),
   })
   const subEval = evalr.subEval(page.sharedVars === undefined ? undefined : { vars: page.sharedVars })
-  return {
-    landedUrl,
-    requestUrl: plan.url,
-    text,
-    evalr,
-    subEval,
-    ...(status === undefined ? {} : { status }),
-  }
+  return { ...response, evalr, subEval }
 }
 
 /** 列表规则求值（`fetchListPage` 的下游）：空规则求值即空列表，不是失败。 */

@@ -1,8 +1,8 @@
 import { lruInsert, lruTouch } from '@dsh-novel/shared/lru.js'
 import type { Page } from '../bridge.js'
 import type { CookieJar } from '../http/cookies.js'
-import { FetchError } from '../http/errors.js'
-import { decodeBody, fetchTextPage, headerOf, overlayHeaders, scopedHeaders, splitUserAgent } from '../http/fetcher.js'
+import { DecodeError, FetchError, redactOutboundError } from '../http/errors.js'
+import { fetchTextPage, headerOf, overlayHeaders, scopedHeaders, splitUserAgent } from '../http/fetcher.js'
 import type { FetchedPage, Fetcher, FetchInit } from '../http/fetcher.js'
 import type { EgressPolicy } from '../http/egress.js'
 import { extraAllowedSitesOf } from '../http/url.js'
@@ -10,7 +10,7 @@ import { sameSiteForCookies, urlOfEntry } from '../http/cookies.js'
 import { applyLoginCheck, loginCheckOf } from './login-check.js'
 import { capabilitiesOf } from './capabilities.js'
 import { parseConcurrentRate, RateLimiter } from '../http/rate-limit.js'
-import { assembleRequest, fetchInitOf } from '../http/request.js'
+import { assembleRequest, canonUrl, fetchInitOf } from '../http/request.js'
 import type { RequestPlan } from '../http/request.js'
 import { createSourceEval } from './source-eval.js'
 import type { SourceEval } from './source-eval.js'
@@ -54,16 +54,23 @@ export interface ReadFetchOptions {
   /** 本次链路共享的变量表（供 `loginCheckJs` 的 `java.put` 与 `bookList` 共享）。 */
   vars?: Record<string, string>
 }
+export interface SourceText {
+  text: string
+  /** 钩子执行后实际发出的地址，可能带运行时票据，不可直接写入回执。 */
+  requestedUrl: string
+  /** 响应落地地址，供相对链接与规则求值使用。 */
+  landedUrl: string
+  /** 原地响应和仍需 POST 的跳转重用钩子执行前的请求规格，跳转到 GET 才使用落地地址。 */
+  revisitUrl: string
+  status?: number
+}
+
 export interface SourceRequest {
   fetcherFor(source: NovelSource): ScriptEvalSurface
   /** 书源求值面：源级 fetcher 与活预算的**唯一配对**。调用方只交源；`jsTimeoutMs` 仅按次覆盖，
    *  缺席即读当前配置。新面不该自己拼 `createSourceEval(request.fetcherFor(source), …)`。 */
   evalFor(source: NovelSource, opts?: { jsTimeoutMs?: number }): SourceEval
-  fetchText(
-    source: NovelSource,
-    plan: RequestPlan,
-    opts?: ReadFetchOptions,
-  ): Promise<{ text: string; landedUrl: string; status?: number }>
+  fetchText(source: NovelSource, plan: RequestPlan, opts?: ReadFetchOptions): Promise<SourceText>
   fetchPage(source: NovelSource, plan: RequestPlan, opts?: ReadFetchOptions): Promise<Page>
 }
 
@@ -331,29 +338,45 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
   const charsetOf = (plan: RequestPlan): string | undefined =>
     plan.webView || plan.webJs !== undefined ? 'utf-8' : plan.charset
 
+  const fetchText: SourceRequest['fetchText'] = async (source, plan, opts) => {
+    const prepared = await initFor(source, plan, opts)
+    const requestedUrl = prepared.plan.url
+    const { redirectedMethod, ...page } = await fetchTextPage(
+      readFetcherFor(source),
+      requestedUrl,
+      prepared.init,
+      charsetOf(prepared.plan),
+    ).catch((e: unknown) => {
+      // 改址后的请求可能携带临时凭据。抓取与解码错误分别带本跳和最终地址，以错误自己的地址脱敏。
+      if (requestedUrl !== plan.url && (e instanceof FetchError || e instanceof DecodeError)) {
+        throw redactOutboundError(e, e.url)
+      }
+      throw e
+    })
+    // 307/308 保留 POST，书号可能只在请求体里。重放原规格，由抓取层逐跳处理地址与头的作用域。
+    const moved = requestedUrl !== page.landedUrl && canonUrl(requestedUrl) !== canonUrl(page.landedUrl)
+    const useLanding = redirectedMethod !== 'POST' && (moved || (redirectedMethod === 'GET' && plan.method === 'POST'))
+    const revisitUrl = useLanding ? page.landedUrl : (plan.urlWithOptions ?? plan.url)
+    return { ...page, requestedUrl, revisitUrl }
+  }
+
   return {
     fetcherFor,
     evalFor,
-    async fetchText(source, plan, opts) {
-      // 钩子可能改地址：此后一切（请求 / charset / 诊断）都用生效后的计划。
-      const prepared = await initFor(source, plan, opts)
-      if (opts?.allowError === true) {
-        const page = await readFetcherFor(source).fetchPage(prepared.plan.url, prepared.init)
-        return { text: decodeBody(page, charsetOf(prepared.plan)), landedUrl: page.finalUrl, status: page.status }
-      }
-      // 文本面复用「抓取 + 解码」的单点 `fetchTextPage`，本缝不再抄第二遍组合
-      return fetchTextPage(readFetcherFor(source), prepared.plan.url, prepared.init, charsetOf(prepared.plan))
-    },
+    fetchText,
     async fetchPage(source, plan, opts) {
-      const prepared = await initFor(source, plan, opts)
-      const page = await readFetcherFor(source).fetchPage(prepared.plan.url, prepared.init)
-      return { url: page.finalUrl, requestedUrl: prepared.plan.url, body: decodeBody(page, charsetOf(prepared.plan)) }
+      const { text, landedUrl, requestedUrl } = await fetchText(source, plan, opts)
+      // 规则按落地地址解析；出错时只允许展示钩子执行前的地址。
+      return {
+        url: landedUrl,
+        body: text,
+        ...(requestedUrl === plan.url ? { requestedUrl } : { diagnosticUrl: plan.url }),
+      }
     },
   }
 }
 
-/** 读面的一次文本抓取：URL（可带 `,{option}` 后缀）→ 请求计划 → 守门源请求。门面与在线阅读共用这一条——书 URL 与目录地址
- *  可能是 POST 型 API 端点，裸抓带选项的 URL 会得 405；选项语义与解码仍归 `assembleRequest` 与 `SourceRequest.fetchText`。 */
+/** 只消费正文时的文本抓取；需要解相对链接的读面用 fetchPage 保留落地地址。 */
 export async function fetchSourceText(
   request: SourceRequest,
   source: NovelSource,

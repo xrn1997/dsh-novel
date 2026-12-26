@@ -18,7 +18,7 @@ import { fetchSearchPage } from '../sources/search-face.js'
 import { failureReceiptOf } from '../sources/failure.js'
 import type { SearchFaceResult } from '../sources/search-face.js'
 import { Shelf } from '../local/shelf.js'
-import { fetchSourceText } from '../sources/source-request.js'
+import { assembleRequest } from '../http/request.js'
 import type { SourceRequest } from '../sources/source-request.js'
 import { SourceRegistry } from '../sources/sources.js'
 import { withSourceRuntime } from '@dsh-novel/engine/source-runtime.js'
@@ -659,10 +659,10 @@ export class ReadingService {
         vars: {},
         book: { bookUrl: url, origin: s.baseUrl, ...(shelfBook === undefined ? {} : { shelfBook }) },
       })
-      const html = await fetchSourceText(this.sourceRequest, s, url)
+      const page = await this.sourceRequest.fetchPage(s, assembleRequest(url, {}, s.baseUrl))
       // 七字段与 tocUrl 共用**一次** init 求值：字段段是 bridge.detailFieldsFromContext，整次读取的单点是
       // bridge.detailReadOf；搜索面 info 形态与探针仍走 detailFieldsOf——那条路不付 tocUrl 求值。
-      const read = await detailReadOf(s, subEval, html, url)
+      const read = await detailReadOf(s, subEval, page.body, url, page.url)
       return { ...read.fields, tocUrl: read.tocUrl }
     })
   }

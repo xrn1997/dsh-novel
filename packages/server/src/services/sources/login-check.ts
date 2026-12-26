@@ -89,6 +89,8 @@ export async function applyLoginCheck(
       )
         return page
       return {
+        // 脚本能替换响应内容，已经跟随过的重定向仍属于这次请求。
+        ...page,
         raw: bodyChanged ? Buffer.from(newBody, 'utf8') : page.raw,
         finalUrl: newUrl,
         contentType: newContentType,

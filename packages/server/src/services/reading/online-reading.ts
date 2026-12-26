@@ -13,7 +13,7 @@ import { lruInsert, lruTouch } from '@dsh-novel/shared/lru.js'
 import { log } from '../http/log.js'
 import { followPages } from '../sources/pagination.js'
 import type { FollowResult } from '../sources/pagination.js'
-import { absUrlKeepOption, assembleRequest, canonUrl, stripUrlOption } from '../http/request.js'
+import { absUrlKeepOption, assembleRequest, canonUrl } from '../http/request.js'
 import type { Shelf } from '../local/shelf.js'
 import type { SourceEval } from '../sources/source-eval.js'
 import { fetchSourceText } from '../sources/source-request.js'
@@ -304,9 +304,10 @@ export class OnlineReading {
         // 零命中不得静默：把空正文当正常结果写进缓存会让整章 0 字节。报错带规则与落点（请求地址 + 实际落地地址）。
         if (!firstPage) return []
         const landed =
-          page.requestedUrl === undefined || page.requestedUrl === page.url
+          page.diagnosticUrl ??
+          (page.requestedUrl === undefined || page.requestedUrl === page.url
             ? page.url
-            : `${page.requestedUrl} → ${page.url}`
+            : `${page.requestedUrl} → ${page.url}`)
         throw new RuleEvalError(`正文规则零命中（段 ruleContent: ${ruleContent}；页面落点 ${landed}）`, {
           facet: 'content',
           segmentIndex: 0,
@@ -419,9 +420,9 @@ export class OnlineReading {
       bookUrl,
       async () => {
         signal.throwIfAborted()
-        const html = await fetchSourceText(this.parts.request, s, bookUrl, { signal })
+        const page = await this.fetchPage(s, bookUrl, signal)
         signal.throwIfAborted()
-        return html
+        return page
       },
       subEval,
     )
@@ -468,7 +469,7 @@ export class OnlineReading {
       // 逐章回退只服务「个别条目缺链接」；**每一条都回退** = ruleChapterUrl 整体失效，静默产出指向目录页自身的 toc 是拿合法形状冒充成功。
       if (out.length > 0 && fellBack === out.length) {
         throw new RuleEvalError(
-          `目录 URL 规则未取到任何章节地址（段 ruleChapterUrl: ${ruleChapterUrl}；${out.length} 条全部回退目录页 ${page.url}）`,
+          `目录 URL 规则未取到任何章节地址（段 ruleChapterUrl: ${ruleChapterUrl}；${out.length} 条全部回退目录页 ${page.diagnosticUrl ?? page.url}）`,
           {
             facet: 'toc',
             segmentIndex: 0,
@@ -539,17 +540,17 @@ export async function tocUrlOf(
   ruleTocUrl: string | null,
   ruleDetailInit: string | null,
   bookUrl: string,
-  detailHtml: () => Promise<string | null>,
+  detailPage: () => Promise<Page | null>,
   subEval: SubRuleEval,
 ): Promise<string> {
   if (ruleTocUrl === null) return bookUrl
   const direct = staticTocUrl(ruleTocUrl, bookUrl)
   if (direct !== null) return direct
-  const html = await detailHtml()
-  if (html === null) return bookUrl
-  // 解析 base 剥 `,{option}`（选项不属于链接解析域）
-  const dctx = await detailContextOf(ruleDetailInit, html, stripUrlOption(bookUrl), subEval)
-  return tocUrlFromContext(ruleTocUrl, dctx, bookUrl, subEval)
+  const page = await detailPage()
+  if (page === null) return bookUrl
+  // 规则与相对链接按本次落地地址解析，取不到时仍重放原书地址和选项。
+  const dctx = await detailContextOf(ruleDetailInit, page.body, page.url, subEval)
+  return tocUrlFromContext(ruleTocUrl, dctx, bookUrl, subEval, page.url)
 }
 
 /** 规则值折布尔的口径（本仓唯一实现）：空/字面 null 与整串 `false|no|not|0|0.0` 为假，其余非空为真。 */

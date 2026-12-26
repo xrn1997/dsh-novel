@@ -1,13 +1,11 @@
-import { interpolateUrl } from '@dsh-novel/engine/index.js'
 import { isJsForm } from '@dsh-novel/engine/grammar.js'
 // 死线守卫与它的中继错误按子模块直取：RegexDeadlineError 不在引擎公开面上（归属裁决见 engine/errors.ts）
 import { RegexDeadlineError } from '@dsh-novel/engine/errors.js'
 import { compileFullMatchUserRegex, guardedTest } from '@dsh-novel/engine/regex-guard.js'
 import type { ItemContext, SubRuleEval } from '../bridge.js'
-import { FetchError } from '../http/errors.js'
+import { FetchError, redactOutboundError } from '../http/errors.js'
 import { log } from '../http/log.js'
 import { isNativeSource } from './normalize.js'
-import { absUrlKeepOption, canonUrl } from '../http/request.js'
 import { resolveSearchTemplate } from './search-template.js'
 import { evalListRule, fetchListPage } from './list-page.js'
 import type { SourceRequest } from './source-request.js'
@@ -36,8 +34,7 @@ export type SearchFaceResult =
       /** 为什么是详情页：`pattern` = 落地地址整串命中 `bookUrlPattern`；`empty-list` = 列表规则零命中后的回落。**探针按这条分岔**：
        *  回落来的「零命中」可能只是这个词被停用，照旧换词重试；嗅探命中的是源的本性，重试没有意义。 */
       via: 'pattern' | 'empty-list'
-      /** 这条书目的地址——重定向过就用落地地址，否则用请求地址绝对化后的形态。**未重定向时保留 `,{option}` 后缀**：POST 型 API 详情页
-       *  的 book_id 就活在选项 body 里，剥掉后再也发不出同一个请求（与搜索结果 bookUrl、章节 URL 的 keepOption 同源）。 */
+      /** 书目的重访地址由源请求层给出。仍需 POST 的详情要保留选项正文中的书号。 */
       bookUrl: string
       landedUrl: string
       subEval: SubRuleEval
@@ -94,12 +91,8 @@ export async function fetchSearchPage(
     ...(jsTimeoutMs === undefined ? {} : { jsTimeoutMs }),
     ...(signal === undefined ? {} : { signal }),
   })
-  // 「重定向过」的判据是落地地址 ≠ 请求地址（本仓没有响应对象上的标志可比）
-  const redirected = canonUrl(page.landedUrl) !== canonUrl(page.requestUrl)
   const info = (via: 'pattern' | 'empty-list'): SearchFaceResult => {
-    const bookUrl = redirected
-      ? page.landedUrl
-      : (absUrlKeepOption(interpolateUrl(template, vars), page.landedUrl) ?? page.landedUrl)
+    const bookUrl = page.revisitUrl
     // 详情形态的求值上下文自带 `book` 绑定（详情规则常引用 `book.bookUrl`）：两个 adapter 都拿这一份 subEval，不再各自决定绑什么
     return {
       ok: true,
@@ -122,7 +115,9 @@ export async function fetchSearchPage(
   // 缺列表规则不是缺规则：空规则求值即得空列表，然后走②那条详情回落；书名规则仍是硬要求（空规则返回整页文本）。
   const contexts = await evalListRule(page, ruleBookList)
   if (page.status !== undefined && page.status >= 400 && contexts.length === 0) {
-    throw new FetchError(`请求失败 ${page.status}: ${page.requestUrl}`, { url: page.requestUrl, status: page.status })
+    // 脚本列表允许读错误页，未命中时补回抓取失败。实际请求地址可能带改址钩子生成的票据。
+    const { requestedUrl: url, status } = page
+    throw redactOutboundError(new FetchError(`请求失败 ${status}: ${url}`, { url, status }), url)
   }
   if (canInfo && contexts.length === 0 && (bookUrlPattern === null || bookUrlPattern.trim() === '')) {
     return info('empty-list')

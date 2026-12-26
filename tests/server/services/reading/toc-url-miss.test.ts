@@ -23,7 +23,7 @@ describe('tocUrl 模板插值的两种情形', () => {
       'https://api.example.com/book/chapter_list/100/{{$.book_id}}.txt',
       null,
       BOOK,
-      async () => JSON.stringify({ book_id: '9g7' }),
+      async () => ({ url: BOOK, body: JSON.stringify({ book_id: '9g7' }) }),
       subEval,
     )
     expect(url).toBe('https://api.example.com/book/chapter_list/100/9g7.txt')
@@ -34,7 +34,7 @@ describe('tocUrl 模板插值的两种情形', () => {
       'https://api.example.com/book/chapter_list/100/{{$.book_id}}.txt',
       null,
       BOOK,
-      async () => JSON.stringify({ other: 1 }),
+      async () => ({ url: BOOK, body: JSON.stringify({ other: 1 }) }),
       subEval,
     )
     expect(url).toBe(BOOK)
@@ -56,7 +56,7 @@ describe('tocUrl 是绝对 XPath 规则时不许被当静态 URL', () => {
     '<html><head><meta property="og:novel:read_url" content="https://www.heiyan.com/book/123313"></head></html>'
 
   it('绝对 XPath 规则照常求值（不许拿 bookUrl 冒充）', async () => {
-    const url = await tocUrlOf(RULE, null, BOOK, async () => HTML, subEval)
+    const url = await tocUrlOf(RULE, null, BOOK, async () => ({ url: BOOK, body: HTML }), subEval)
     expect(url).toBe('https://www.heiyan.com/chapter/123313')
   })
 
@@ -78,7 +78,7 @@ describe('tocUrl 是绝对 XPath 规则时不许被当静态 URL', () => {
     // `https://div/a/@href`（host 被认成标签名），「absUrl 解得出才短路」这道闸拦不住它——
     // `//` 家族在 tocUrl 位一律按绝对 XPath 不短路（单 `/` 仍走「解得出才短路」，见上面那条钉子）。
     const html = '<html><body><div><a href="/chapter/1">第一章</a></div></body></html>'
-    const url = await tocUrlOf('//div/a/@href', null, BOOK, async () => html, subEval)
+    const url = await tocUrlOf('//div/a/@href', null, BOOK, async () => ({ url: BOOK, body: html }), subEval)
     expect(url).toBe('https://api.example.com/chapter/1')
   })
 })

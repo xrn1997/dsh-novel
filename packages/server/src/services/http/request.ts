@@ -27,6 +27,8 @@ export interface RequestOption {
 /** 请求计划：模板 + 变量 + baseUrl 的**唯一**可执行形态。选项语义只在 assembleRequest 解释一遍，别处不再写副本。 */
 export interface RequestPlan {
   url: string
+  /** 携带选项的原始请求规格。已完成变量插值，尚未求动态头、执行改址脚本。 */
+  urlWithOptions?: string
   /** 插值并按请求 charset 编码（GET query 可能已重编码）后、绝对化前的规则 URL（供 `loginCheckJs` 的 `java.ruleUrl` 读取） */
   ruleUrl?: string
   /** 三态：GET（缺省）/ POST（带 body）/ HEAD（只看响应头、不带 body） */
@@ -50,12 +52,16 @@ export function parseUrlOption(template: string): { urlPart: string; option: Req
   // 切分口径：`\s*,\s*(?=\{)` 命中即**无条件切分** URL——选项 JSON 是否合法只决定「拿没拿到选项」，不决定 URL 干不干净。
   // 不要把整串（含 `,{…}`）当 URL 发出，否则站点 404（矩阵行 `b-split-unconditional`）。
   const urlPart = template.slice(0, m.index).trimEnd()
-  const option = parseOptionJson(template.slice(m.index + m[0].length))
-  if (option === undefined) {
+  const declared = parseObjectJson(template.slice(m.index + m[0].length))
+  if (declared === undefined) {
     // 留痕（同 normalize 的 header 口径）：让「选项没生效」可见，但不改变已切分的 URL。
     log.warn(`URL 选项不是合法 JSON，按无选项请求（URL 已切分）：${JSON.stringify(template)}`)
+    return { urlPart, option: undefined }
   }
-  return { urlPart, option }
+  // 未知键只在读取声明时留痕，核对重访地址不重复报告（矩阵行 `b-opt-unknown-keys`）。
+  const unknown = Object.keys(declared).filter((k) => !KNOWN_OPTION_KEYS.includes(k))
+  if (unknown.length > 0) log.warn(`URL 选项含本插件未实现的键，已忽略：${unknown.join('、')}`)
+  return { urlPart, option: optionOf(declared) }
 }
 
 /** 选项 JSON 的宽松引号解析归 `normalize.parseObjectJson` 单点。本插件实现的 URL 选项键集（书源格式更大）——
@@ -76,14 +82,7 @@ export const KNOWN_OPTION_KEYS: readonly string[] = [
  *  改 URL/头，对不执行它的链就是「静默发错请求」，必须继续当未实现键拒收。 */
 export const STRICT_OPTION_KEYS: readonly string[] = KNOWN_OPTION_KEYS.filter((k) => k !== 'js')
 
-function parseOptionJson(text: string): RequestOption | undefined {
-  const obj = parseObjectJson(text)
-  if (obj === undefined) return undefined
-  // 未知键留痕（宁吵不瞒）：静默丢弃会让人以为选项生效了。现量与键例见矩阵行 `b-opt-unknown-keys`。
-  const unknown = Object.keys(obj).filter((k) => !KNOWN_OPTION_KEYS.includes(k))
-  if (unknown.length > 0) {
-    log.warn(`URL 选项含本插件未实现的键，已忽略：${unknown.join('、')}`)
-  }
+function optionOf(obj: Record<string, unknown>): RequestOption {
   const option: RequestOption = {}
   if (typeof obj.method === 'string') option.method = obj.method
   if (typeof obj.body === 'string') {
@@ -168,6 +167,25 @@ function interpolateJsonBody(template: string, vars: Record<string, string | num
   })
 }
 
+/** 书架按完整地址识别同一本书。旧式插值若仍能重放本次请求，保留原有键序、引号与空白。
+ *  JSON 体需要不同的转义，或插值会连带改掉请求头/脚本时，才用实际的请求声明重建后缀。 */
+function revisitSuffix(
+  suffix: string,
+  option: RequestOption,
+  body: string | undefined,
+  vars: Record<string, string | number>,
+): string {
+  if (body === undefined || body === option.body) return suffix
+  const candidate = interpolateUrl(suffix, vars)
+  const decoded = parseObjectJson(candidate.slice(candidate.indexOf('{')))
+  if (decoded !== undefined && JSON.stringify(optionOf(decoded)) === JSON.stringify({ ...option, body })) {
+    return candidate
+  }
+  const { jsonBody, ...declared } = option
+  const specBody = jsonBody === true ? (JSON.parse(body) as unknown) : body
+  return `,${JSON.stringify({ ...declared, body: specBody })}`
+}
+
 /**
  * 选项语义的唯一主人：模板 + 变量 + baseUrl（null = 不做绝对化，@js ajax 用）→ 请求计划。method 判定 / body 插值 / POST 表单
  * 默认 urlencoded / headers / charset 全部只在这里解释一遍。相对 URL 按 baseUrl 解析。trimFirstPage：Native 分页语义——模板以
@@ -212,13 +230,19 @@ export function assembleRequest(
   // 插值前的模板可能含占位符，不能靠 JSON.parse 是否成功决定按哪种格式发送。
   const jsonBody = option?.body !== undefined && isJsonBodyText(option, plan.headers)
   // HEAD 是「只看响应头」的方法，**不发 body**：免得把表单体连同 urlencoded 头一起发出去，把元数据探测变成真的写请求。
-  if (option?.body !== undefined && method !== 'HEAD') {
-    if (jsonBody) {
-      plan.body = interpolateJsonBody(option.body, vars)
-    } else {
-      const raw = interpolateUrl(option.body, vars)
-      plan.body = option.charset === undefined ? raw : encodeFormCharset(raw, option.charset)
-    }
+  const body =
+    option?.body === undefined || method === 'HEAD'
+      ? undefined
+      : jsonBody
+        ? interpolateJsonBody(option.body, vars)
+        : interpolateUrl(option.body, vars)
+  if (body !== undefined) {
+    plan.body = jsonBody || option?.charset === undefined ? body : encodeFormCharset(body, option.charset)
+  }
+  if (option !== undefined) {
+    // 保存已插值、尚未按 charset 重编码的声明。重访时仍由本函数编码一次，不固化动态头或脚本改写后的地址。
+    const original = urlRulePart === withPageList || baseUrl === null ? url : (absUrl(withPageList, baseUrl) ?? url)
+    plan.urlWithOptions = original + revisitSuffix(template.slice(urlPart.length), option, body, vars)
   }
   if (option?.charset !== undefined) plan.charset = option.charset
   const retry = typeof option?.retry === 'number' ? option.retry : Number(option?.retry ?? 0)
@@ -283,12 +307,4 @@ export function canonUrl(u: string, base?: string): string {
   }
 }
 
-/** 搜索面入口：assembleRequest 的搜索专用薄壳 */
-export function buildSearchRequest(
-  template: string,
-  vars: Record<string, string | number>,
-  baseUrl: string,
-  opts?: { trimFirstPage?: boolean },
-): RequestPlan {
-  return assembleRequest(template, vars, baseUrl, opts)
-}
+export { assembleRequest as buildSearchRequest }

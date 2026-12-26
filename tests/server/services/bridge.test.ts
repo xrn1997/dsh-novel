@@ -558,7 +558,7 @@ describe('detailReadOf（详情 init 单次求值）', () => {
     const oldSeen: string[] = []
     const oldEval = counting(oldSeen)
     const oldFields = await detailFieldsOf(source, oldEval, HTML, stripUrlOption(BOOK))
-    const oldToc = await tocUrlOf(source.rules.ruleTocUrl, INIT, BOOK, async () => HTML, oldEval)
+    const oldToc = await tocUrlOf(source.rules.ruleTocUrl, INIT, BOOK, async () => ({ url: BOOK, body: HTML }), oldEval)
     expect(read.fields).toEqual(oldFields)
     expect(read.tocUrl).toBe(oldToc)
 

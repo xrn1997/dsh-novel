@@ -5,10 +5,10 @@ import { createFetcher } from '@dsh-novel/server/services/http/fetcher.js'
 import { TRUSTED_EGRESS } from '@dsh-novel/server/services/http/egress.js'
 import { RateLimiter } from '@dsh-novel/server/services/http/rate-limit.js'
 import { assembleRequest } from '@dsh-novel/server/services/http/request.js'
-import { createSourceRequest } from '@dsh-novel/server/services/sources/source-request.js'
+import { createSourceRequest, fetchSourceText } from '@dsh-novel/server/services/sources/source-request.js'
 import { html, must } from '../../../support/fixture.js'
 import { sourceFixture } from '../../../support/source-fixture.js'
-import { requestUrlOf } from '../../../support/fetch-input.js'
+import { requestBodyOf, requestUrlOf } from '../../../support/fetch-input.js'
 
 const webview = {
   fetch: vi.fn(async () => ({
@@ -38,13 +38,45 @@ describe('SourceRequest', () => {
     })
     const s = sourceFixture()
     const plan = assembleRequest('https://s.com/x', {}, s.baseUrl)
-    await expect(sr.fetchText(s, plan)).resolves.toEqual({ text: 'ok', landedUrl: 'https://s.com/x' })
+    await expect(sr.fetchText(s, plan)).resolves.toEqual({
+      text: 'ok',
+      requestedUrl: 'https://s.com/x',
+      landedUrl: 'https://s.com/x',
+      revisitUrl: 'https://s.com/x',
+    })
     await expect(sr.fetchPage(s, plan)).resolves.toMatchObject({
       url: 'https://s.com/x',
       requestedUrl: 'https://s.com/x',
       body: 'ok',
     })
     expect(seen).toEqual(['https://s.com/x', 'https://s.com/x'])
+  })
+
+  it.each([
+    { label: 'GBK 表单', body: 'q={{key}}', expected: 'q=%CA%E9%22', type: 'application/x-www-form-urlencoded' },
+    { label: 'JSON 对象', body: { q: '{{key}}' }, expected: '{"q":"书\\""}', type: 'application/json; charset=utf-8' },
+  ])('$label 的重访沿用插值与编码，动态头每次求值、不会写入书地址', async ({ body, expected, type }) => {
+    let issued = 0
+    const seen: Array<{ body: string; type: string | null; token: string | null }> = []
+    const fetcher = createFetcher({
+      egress: TRUSTED_EGRESS,
+      fetchImpl: async (input, init) => {
+        if (requestUrlOf(input).endsWith('/auth')) return html(JSON.stringify({ 'X-Auth': `token-${++issued}` }))
+        const headers = new Headers(init?.headers)
+        seen.push({ body: requestBodyOf(init), type: headers.get('Content-Type'), token: headers.get('X-Auth') })
+        return html('ok')
+      },
+    })
+    const sr = createSourceRequest({ fetcher, webview, cookieJar: new CookieJar(), jsTimeoutMs: () => 1000 })
+    const source = sourceFixture({ header: `@js:java.ajax('https://s.com/auth')` })
+    const spec = '/search,' + JSON.stringify({ method: 'POST', body, charset: 'gbk' })
+    const result = await sr.fetchText(source, assembleRequest(spec, { key: '书"' }, source.baseUrl))
+    expect(result.revisitUrl).not.toContain('token-')
+    await fetchSourceText(sr, source, result.revisitUrl)
+    expect(seen).toEqual([
+      { body: expected, type, token: 'token-1' },
+      { body: expected, type, token: 'token-2' },
+    ])
   })
 
   it('等待源级限速时取消，不再发起新的 WebView 导航', async () => {

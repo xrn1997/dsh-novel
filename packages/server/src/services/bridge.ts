@@ -13,6 +13,8 @@ import type { NormalizedRules, NovelSource } from './types.js'
 export interface Page {
   url: string
   requestedUrl?: string
+  /** 钩子改址时覆盖错误回执中的请求和落地地址，避免写出临时票据。 */
+  diagnosticUrl?: string
   body: string
   json?: unknown
 }
@@ -412,9 +414,8 @@ export async function tocUrlFromContext(
   dctx: { html: string; json?: unknown },
   bookUrl: string,
   subEval: SubRuleEval,
+  base: string,
 ): Promise<string> {
-  // 解析 base 剥 `,{option}`（选项不属于链接解析域）
-  const base = stripUrlOption(bookUrl)
   const v = await subEval(ruleTocUrl, { html: dctx.html, json: dctx.json, baseUrl: base }, 'detail', 'value')
   const href = firstUrlValue(v, 'detail')
   if (href === null) return bookUrl
@@ -430,13 +431,14 @@ export async function detailReadOf(
   subEval: SubRuleEval,
   html: string,
   bookUrl: string,
+  base = stripUrlOption(bookUrl),
 ): Promise<DetailRead> {
-  const base = stripUrlOption(bookUrl)
   const dctx = await detailContextOf(s.rules.ruleDetailInit, html, base, subEval)
   const fields = await detailFieldsFromContext(s, subEval, dctx, base)
   const ruleTocUrl = s.rules.ruleTocUrl
   if (ruleTocUrl === null) return { fields, tocUrl: bookUrl }
-  const tocUrl = staticTocUrl(ruleTocUrl, bookUrl) ?? (await tocUrlFromContext(ruleTocUrl, dctx, bookUrl, subEval))
+  const tocUrl =
+    staticTocUrl(ruleTocUrl, bookUrl) ?? (await tocUrlFromContext(ruleTocUrl, dctx, bookUrl, subEval, base))
   return { fields, tocUrl }
 }
 

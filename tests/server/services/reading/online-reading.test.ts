@@ -123,7 +123,7 @@ async function makeRig(
       const text = htmlOf(plan.url) ?? ''
       fetches.push(plan.url)
       await beforeFetch?.(plan.url)
-      return { text, landedUrl: plan.url }
+      return { text, requestedUrl: plan.url, landedUrl: plan.url, revisitUrl: plan.url }
     },
     fetchPage: async (_s, plan) => {
       const body = htmlOf(plan.url) ?? ''

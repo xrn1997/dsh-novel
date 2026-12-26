@@ -14,6 +14,8 @@ import type { SourceSession } from '@dsh-novel/engine/index.js'
 export interface FetchedPage {
   raw: Buffer
   finalUrl: string
+  /** 逐跳跟随后实际发出的方法。即使落地地址相同，302 和 307 的 POST 重访语义也不同。 */
+  redirectedMethod?: string
   /** Content-Type 头原文（无则 undefined） */
   contentType: string | undefined
   /** 从 Content-Type 提取的 charset（无则 undefined） */
@@ -289,6 +291,7 @@ export function createFetcher(opts?: FetcherOptions): Fetcher {
     res: Response,
     finalUrl: string,
     setCookie: string[],
+    redirectedMethod: string | undefined,
     read: () => Promise<Buffer>,
   ): Promise<FetchedPage> => {
     const contentType = res.headers.get('content-type') ?? undefined
@@ -297,6 +300,7 @@ export function createFetcher(opts?: FetcherOptions): Fetcher {
     return {
       raw: await read(),
       finalUrl,
+      ...(redirectedMethod === undefined ? {} : { redirectedMethod }),
       contentType,
       charset,
       status: res.status,
@@ -467,7 +471,7 @@ export function createFetcher(opts?: FetcherOptions): Fetcher {
             throw new FetchError(`请求失败 ${res.status}: ${currentUrl}`, { url: currentUrl, status: res.status })
           }
         }
-        return await finishPage(res, landed, setCookie, () =>
+        return await finishPage(res, landed, setCookie, hop > 0 ? method : undefined, () =>
           Promise.race([readBodyLimited(res, landed, init?.maxBytes, ctrl.signal), deadline]),
         )
       }
@@ -555,9 +559,14 @@ export async function fetchTextPage(
   url: string,
   init: FetchInit,
   declaredCharset?: string,
-): Promise<{ text: string; landedUrl: string }> {
+): Promise<{ text: string; landedUrl: string; status?: number; redirectedMethod?: string }> {
   const page = await fetcher.fetchPage(url, init)
-  return { text: decodeBody(page, declaredCharset), landedUrl: page.finalUrl }
+  return {
+    text: decodeBody(page, declaredCharset),
+    landedUrl: page.finalUrl,
+    ...(page.redirectedMethod === undefined ? {} : { redirectedMethod: page.redirectedMethod }),
+    ...(init.allowError === true ? { status: page.status } : {}),
+  }
 }
 
 function nonEmpty(s: string | undefined): string | undefined {
