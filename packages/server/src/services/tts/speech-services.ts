@@ -5,7 +5,7 @@ import { TtsSynthesisError } from '../http/errors.js'
 import { log } from '../http/log.js'
 import { wavBytesOf } from './drama-audio.js'
 import { profileOf } from './profile.js'
-import { abortReasonOf, guardSynthesis } from './tts-cancel.js'
+import { checkAborted, guardSynthesis } from './tts-cancel.js'
 import { assertAudioContentType } from './tts-request.js'
 import type { SpeechEngine } from './speech-registry.js'
 import type { TtsSynthesisPlan } from './tts.js'
@@ -21,9 +21,6 @@ function throwInvalidAudio(): never {
 }
 function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
-}
-function checkAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted) throw abortReasonOf(signal)
 }
 const FAILURE_CLASS_ENTRIES = {
   'sign-in-required': { code: 'TTS_ENGINE_UNAVAILABLE', summary: '宿主语音供应商需要重新登录' },

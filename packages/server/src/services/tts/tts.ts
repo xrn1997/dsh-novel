@@ -12,7 +12,7 @@ import { TtsEnginesDegradedError, TtsNotMountedError, TtsSynthesisError, redactO
 import { log } from '../http/log.js'
 import type { ValueSource } from '../sources/value-source.js'
 import { ttsCacheKey, type TtsAudioCache, type AudioResource } from './tts-cache.js'
-import { abortReasonOf, SpeechConfigurationChanged } from './tts-cancel.js'
+import { abortReasonOf, checkAborted, SpeechConfigurationChanged } from './tts-cancel.js'
 import type { TtsEngineRegistry } from './tts-engines.js'
 import type { ServiceReader } from './speech-services.js'
 import { SpeechRegistry } from './speech-registry.js'
@@ -105,18 +105,18 @@ interface InFlightSynthesis {
 export class TtsService {
   private readonly deps: TtsServiceDeps
   private readonly inFlight = new Map<string, InFlightSynthesis>()
+  private readonly shutdown = new AbortController()
+  private readonly pending = new Set<Promise<SynthesisReceipt>>()
   private readonly registry: SpeechRegistry
   constructor(deps: TtsServiceDeps) {
     this.registry = new SpeechRegistry(deps)
     this.deps = deps
   }
 
-  /** 卸载收尾：先中止全部在途合并槽（等待方各自 reject），再等它们收口；之后不会再有迟到的写缓存。 */
-  dispose(): Promise<void> {
-    const jobs = [...this.inFlight.values()]
-    this.inFlight.clear()
-    for (const job of jobs) job.ctrl.abort(new Error('插件已卸载'))
-    return Promise.allSettled(jobs.map((job) => job.promise)).then(() => undefined)
+  /** 封闸后不会再开新槽。等齐受理的请求和已无人等待、仍在收尾的合并槽（含已开始的写入）。 */
+  async dispose(): Promise<void> {
+    this.shutdown.abort(new Error('插件已卸载'))
+    await Promise.allSettled([...this.pending, ...Array.from(this.inFlight.values(), (job) => job.promise)])
   }
 
   /** 引擎源清单 + 宿主朗读服务健康：管理面与播放器的引擎选择面同读这一份。 */
@@ -134,14 +134,26 @@ export class TtsService {
    * `opts.signal` 每一跳之前先问一次（已取消就一个请求都不发），并经合并槽下传给 produce——跳段 / 停止 / 断连靠它掐掉没人等的在途合成。
    */
   async synthesize(p: SynthesisRequest, opts?: { signal?: AbortSignal }): Promise<SynthesisReceipt> {
-    const signal = opts?.signal
-    if (signal !== undefined && signal.aborted) throw abortReasonOf(signal)
+    const stop = this.shutdown.signal
+    checkAborted(stop)
+    const signal = opts?.signal === undefined ? stop : AbortSignal.any([stop, opts.signal])
+    // 先登记再读服务，目录、缓存、换键重试与降级共享同一条取消信号。
+    const task = Promise.resolve().then(() => this.synthesizeWithFallback(p, signal))
+    this.pending.add(task)
+    try {
+      return await task
+    } finally {
+      this.pending.delete(task)
+    }
+  }
+
+  private async synthesizeWithFallback(p: SynthesisRequest, signal: AbortSignal): Promise<SynthesisReceipt> {
     try {
       return await this.synthesizeOnce(p, signal)
     } catch (firstErr) {
       // 不变量 7：只有「可剥离的单片参数」+「上游拒收这一类参数」才进入旁白兜底；
       // 取消、鉴权、额度、断网、5xx 与没有可剥前提的请求一律原样上抛。
-      if (signal !== undefined && signal.aborted) throw abortReasonOf(signal)
+      checkAborted(signal)
       if (!canDegrade(p) || !isDegradableSynthesisError(firstErr)) throw firstErr
       const fallbackVoice = p.fallbackVoice
       // 降级要把**角色参数**剥干净：有旁白音色就切过去；没有旁白音色（用户没选）时省略 voice，
@@ -172,12 +184,12 @@ export class TtsService {
   }
 
   /** 一次「按给定请求」的合成：解析引擎 → 计划 → 缓存 → 合并 produce。降级重试复用这一条。 */
-  private async synthesizeOnce(p: SynthesisRequest, signal: AbortSignal | undefined): Promise<SynthesisReceipt> {
+  private async synthesizeOnce(p: SynthesisRequest, signal: AbortSignal): Promise<SynthesisReceipt> {
     for (let attempt = 0; ; attempt++) {
       try {
         return await this.synthesizeAttempt(p, signal)
       } catch (e) {
-        if (signal?.aborted) throw abortReasonOf(signal)
+        checkAborted(signal)
         if (!(e instanceof SpeechConfigurationChanged)) throw e
         if (attempt > 0) throw new TtsSynthesisError('TTS_ENGINE_UNAVAILABLE', '宿主朗读配置连续变化，请稍后重试')
         // 重读服务并重新查缓存，不能在旧键下重试合成。
@@ -185,13 +197,14 @@ export class TtsService {
     }
   }
 
-  private async synthesizeAttempt(p: SynthesisRequest, signal: AbortSignal | undefined): Promise<SynthesisReceipt> {
-    if (signal !== undefined && signal.aborted) throw abortReasonOf(signal)
+  private async synthesizeAttempt(p: SynthesisRequest, signal: AbortSignal): Promise<SynthesisReceipt> {
+    checkAborted(signal)
     const plan = await this.registry.plan(p, signal)
-    if (signal !== undefined && signal.aborted) throw abortReasonOf(signal)
+    checkAborted(signal)
     const key = ttsCacheKey({ engineId: p.engineId, request: plan.identity, text: p.text })
     // 命中只读侧车（`appliedRate` 是这份字节的事实）：打不开流，也不拿「引擎此刻能做什么」重算。
     const cached = await this.deps.cache.meta(key)
+    checkAborted(signal)
     // 补速按**这次请求**算，不按第一次写进侧车的那一格：模板不消费语速时键与 rate 无关，同一份字节会被不同倍率重放。
     if (cached !== null) {
       return {
@@ -200,8 +213,6 @@ export class TtsService {
         ...(cached.degraded === undefined ? {} : { degraded: cached.degraded }),
       }
     }
-    // 查缓存的窗口里被取消：磁盘上的字节是既定事实，但没必要再为一段没人听的内容发一次合成
-    if (signal !== undefined && signal.aborted) throw abortReasonOf(signal)
     const synthesized = await this.coalescedProduce(key, plan, signal)
     // 首合不另 pin：刚写入的条目按 mtime 本来就不参与本轮淘汰（ADR-0068）；pin 全量条目会让上限在 TTL 窗口内失效
     return { key: synthesized.key, playbackRate: residualOf(p.rate, synthesized.appliedRate) }
@@ -211,58 +222,45 @@ export class TtsService {
   private async coalescedProduce(
     key: string,
     plan: TtsSynthesisPlan,
-    signal: AbortSignal | undefined,
+    signal: AbortSignal,
   ): Promise<{ key: string; appliedRate: number }> {
-    // 循环重查：多个新调用方同时等待旧槽收口且旧槽 reject 时，先醒来的一方已建好新槽，后醒来者必须合并加入而非覆盖。
-    let job: InFlightSynthesis | undefined
+    // 旧槽可能仍在写缓存。成功就复用，失败才重查；先醒来者开槽，后醒来者合并。
     for (;;) {
-      job = this.inFlight.get(key)
-      if (job === undefined || !job.ctrl.signal.aborted) break
-      // 上一轮已被所有等待方放弃：它可能仍在写缓存。等它收口，成功就复用同一份结果，失败才起第二轮；
-      // 但新调用方自己的取消必须立刻生效——不能挂在旧槽收口上，也不把成功回执交给已取消的一方。
-      const stale = job
+      checkAborted(signal)
+      const job = this.inFlight.get(key) ?? this.startProduction(key, plan)
+      const stale = job.ctrl.signal.aborted
       try {
-        if (signal === undefined) return await stale.promise
-        if (signal.aborted) throw abortReasonOf(signal)
-        const caller = signal
-        return await new Promise<{ key: string; appliedRate: number }>((resolve, reject) => {
-          const onAbort = (): void => {
-            reject(abortReasonOf(caller))
-          }
-          caller.addEventListener('abort', onAbort, { once: true })
-          stale.promise.then(
-            (value) => {
-              caller.removeEventListener('abort', onAbort)
-              resolve(value)
-            },
-            (error: unknown) => {
-              caller.removeEventListener('abort', onAbort)
-              reject(error instanceof Error ? error : new Error(String(error)))
-            },
-          )
-        })
-      } catch {
-        if (signal?.aborted === true) throw abortReasonOf(signal)
-        if (this.inFlight.get(key) === stale) this.inFlight.delete(key)
+        return await this.waitForProduction(job, signal)
+      } catch (error) {
+        checkAborted(signal)
+        if (!stale) throw error
       }
     }
-    if (job === undefined) {
-      const ctrl = new AbortController()
-      const promise = (async (): Promise<{ key: string; appliedRate: number }> => {
+  }
+
+  private startProduction(key: string, plan: TtsSynthesisPlan): InFlightSynthesis {
+    const ctrl = new AbortController()
+    // 槽和首个等待方都登记后才发上游，卸载或末位等待方退出可同步中止。
+    const promise = Promise.resolve()
+      .then(async () => {
+        checkAborted(ctrl.signal)
         const audio = await plan.produce(ctrl.signal)
+        checkAborted(ctrl.signal) // 上游可能忽略取消；一旦进入 put 则等原子写收尾。
         await this.deps.cache.put(key, audio.bytes, audio.mediaType, audio.appliedRate)
         return { key, appliedRate: audio.appliedRate }
-      })()
-      const created: InFlightSynthesis = { ctrl, waiters: 0, promise }
-      this.inFlight.set(key, created)
-      // 无人等的那一侧失败由等待方 race 各自接走：finally 会透传原拒绝，必须在末尾收口以免悬成未处理拒绝。
-      void promise
-        .finally(() => {
-          if (this.inFlight.get(key) === created) this.inFlight.delete(key)
-        })
-        .catch(() => undefined)
-      job = created
-    }
+      })
+      .finally(() => {
+        this.inFlight.delete(key)
+      })
+    const job = { ctrl, waiters: 0, promise }
+    this.inFlight.set(key, job)
+    return job
+  }
+
+  private async waitForProduction(
+    job: InFlightSynthesis,
+    signal: AbortSignal,
+  ): Promise<{ key: string; appliedRate: number }> {
     job.waiters += 1
     let released = false
     const release = (abortReason?: Error): void => {
@@ -272,31 +270,18 @@ export class TtsService {
       // 只 abort 上游，条目留到 promise 真正收口再删：否则缓存写临界区会与新请求并发交错。
       if (job.waiters === 0 && abortReason !== undefined) job.ctrl.abort(abortReason)
     }
-    if (signal === undefined) {
-      try {
-        return await job.promise
-      } finally {
-        release()
-      }
+    const cancelled = Promise.withResolvers<never>()
+    const onAbort = (): void => {
+      const reason = abortReasonOf(signal)
+      release(reason)
+      cancelled.reject(reason)
     }
-    let onAbort: (() => void) | undefined
-    const cancelled = new Promise<never>((_, reject) => {
-      const abort = (): void => {
-        const reason = abortReasonOf(signal)
-        release(reason)
-        reject(reason)
-      }
-      if (signal.aborted) {
-        abort()
-        return
-      }
-      onAbort = abort
-      signal.addEventListener('abort', onAbort, { once: true })
-    })
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
     try {
-      return await Promise.race([job.promise, cancelled])
+      return await Promise.race([job.promise, cancelled.promise])
     } finally {
-      if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
+      signal.removeEventListener('abort', onAbort)
       release()
     }
   }

@@ -5,7 +5,7 @@ import { TtsSynthesisError, redactOutboundError } from '../http/errors.js'
 import { fetchInitOf, type RequestPlan } from '../http/request.js'
 import type { HttpTtsEngine } from '../types.js'
 import { readValue } from '../sources/value-source.js'
-import { abortReasonOf } from './tts-cancel.js'
+import { checkAborted } from './tts-cancel.js'
 import { assertAudioContentType, planTtsRequest, ruleCarriesSpeechRate } from './tts-request.js'
 import { profileOf } from './profile.js'
 import type { SpeechEngine } from './speech-registry.js'
@@ -62,13 +62,13 @@ export class HttpSpeechEngine {
 
   /** HTTP 支的计划：请求求值一次，键材料（求值后的 method/url/body）与 produce 在同一处产出——命中时只读键材料，不再求值。 */
   private async planHttp(engine: HttpTtsEngine, p: SynthesisRequest, signal?: AbortSignal): Promise<TtsSynthesisPlan> {
-    if (signal !== undefined && signal.aborted) throw abortReasonOf(signal)
+    checkAborted(signal)
     const plan = await planTtsRequest(
       engine,
       { text: p.text, rate: p.rate, ...(p.voice === undefined ? {} : { voice: p.voice }) },
-      { fetcher: this.deps.fetcher, jsTimeoutMs: readValue(this.deps.jsTimeoutMs) },
+      { fetcher: this.deps.fetcher, jsTimeoutMs: readValue(this.deps.jsTimeoutMs), signal },
     )
-    if (signal !== undefined && signal.aborted) throw abortReasonOf(signal)
+    checkAborted(signal)
     // 语速归谁：规则里写了 `speakSpeed` 就是引擎自己念的，这份字节记作「引擎应用了请求的那一档」；没写就是原速，
     // 记 1 并把整段倍率交给播放端——否则滑杆就是个假控件。
     const appliedRate = ruleCarriesSpeechRate(engine) ? p.rate : 1
@@ -100,7 +100,7 @@ export class HttpSpeechEngine {
     } catch (e) {
       if (e instanceof TtsSynthesisError) throw e
       // 取消不是上游失败：抓取层在取消时抛的就是 `signal.reason`，按同一份类型纪律交回——连败计数与错误信封都不该把作废当「引擎坏了」的证据。
-      if (signal !== undefined && signal.aborted) throw abortReasonOf(signal)
+      checkAborted(signal)
       // 请求失败属「上游」那一档：原始异常类型不外泄，原话带上——用户要看得到「HTTP 500」「请求超时」「响应超过上限」
       // 这类可行动的原因。地址除外：模板能把登录态求值进 URL，先经 `redactOutboundError` 摘掉，只留状态/超时/上限事实。
       // 引擎名用实体自己的 `name`；服务端错误原文一律中文、由 `describeError` 原样上屏，不另做投影。

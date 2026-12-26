@@ -12,6 +12,11 @@ export function abortReasonOf(signal: AbortSignal): Error {
   return reason instanceof Error ? reason : new Error(String(reason))
 }
 
+/** 每个异步边界重新读取取消位，始终以 Error 向调用方报告取消。 */
+export function checkAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw abortReasonOf(signal)
+}
+
 /**
  * 语音服务支（`cordis:speechSynthesis` 与宿主 `cordis:textToSpeech`）一次合成的等待上限。
  * HTTP 支的耐心由 fetcher（`TTS_FETCH_TIMEOUT_MS`）收口；服务支没有出站请求，也就没有第二个人替它收口——
@@ -28,7 +33,7 @@ export async function guardSynthesis<T>(
   run: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   // 已取消的调用一个字节都不发：合成有副作用（上游计费），取消了还发等于说谎
-  if (caller !== undefined && caller.aborted) throw abortReasonOf(caller)
+  checkAborted(caller)
   const ctrl = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   let abortByCaller: (() => void) | undefined
@@ -53,7 +58,7 @@ export async function guardSynthesis<T>(
     work.catch(() => undefined)
     return await Promise.race([work, cancelled, deadline])
   } catch (e) {
-    if (caller?.aborted === true) throw abortReasonOf(caller)
+    checkAborted(caller)
     throw e instanceof Error ? e : new Error(String(e))
   } finally {
     // 三条腿都在 settle 时收干净：留下的监听器会让下一次取消拒绝一条已经没人等的 promise

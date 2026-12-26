@@ -12,6 +12,7 @@ import type { RequestPlan } from '../http/request.js'
 import { createSourceEval } from '../sources/source-eval.js'
 import type { EvalSource, SourceEval } from '../sources/source-eval.js'
 import type { HttpTtsEngine } from '../types.js'
+import { checkAborted } from './tts-cancel.js'
 
 /**
  * legado HttpTTS 的请求求值：URL 规则（`{{…}}` 占位 / JS 段 / `,{JSON options}`）→ `RequestPlan`，外加「响应必须是音频」。
@@ -49,6 +50,7 @@ export interface TtsSpeechParams {
 export interface TtsRequestDeps {
   fetcher: Fetcher
   jsTimeoutMs: number
+  signal?: AbortSignal | undefined
 }
 
 function locOf(segmentIndex: number, segmentRaw: string): SegmentLoc {
@@ -164,6 +166,7 @@ async function evalSegment(o: {
 /** `{{…}}` 全量预求值：纯占位原样保留（交给 assembleRequest 的编码口径），其余进沙箱。 */
 async function evaluateTemplate(o: {
   template: string
+  signal: AbortSignal | undefined
   vars: { speakText: string; speakSpeed: number; speakVoice: string }
   header: Record<string, string>
   ev: SourceEval
@@ -173,6 +176,7 @@ async function evaluateTemplate(o: {
   let out = ''
   let segmentIndex = 0
   for (const part of parts) {
+    checkAborted(o.signal)
     if (part.kind === 'text') {
       out += part.text
       continue
@@ -220,7 +224,7 @@ function withoutHeader(headers: Record<string, string>, name: string): Record<st
 }
 
 /**
- * URL 规则 → 可执行请求计划（纯求值，不发请求）：结构校验 → `{{…}}` 沙箱预求值 → 选项复验 → `assembleRequest` → 绝对地址校验 →
+ * URL 规则 → 可执行请求计划（脚本可能发起请求）：结构校验 → `{{…}}` 沙箱预求值 → 选项复验 → `assembleRequest` → 绝对地址校验 →
  * 静态头/凭据头打底（选项头覆盖同名）。
  */
 export async function planTtsRequest(
@@ -243,16 +247,26 @@ export async function planTtsRequest(
   // 默认拒私网；局域网自建引擎的授权位在 PR-1b 接。传输（音频/订阅）仍走 trusted。
   const scriptFetcher: Fetcher = {
     ...deps.fetcher,
-    fetchPage: (url, init) => deps.fetcher.fetchPage(url, { ...init, egress: { mode: 'source' } }),
+    // 同一段表达式可以多次出站。每一次都要能在传输前拒绝，并能中断已发出的请求。
+    fetchPage: (url, init) => {
+      checkAborted(deps.signal)
+      return deps.fetcher.fetchPage(url, {
+        ...init,
+        egress: { mode: 'source' },
+        ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+      })
+    },
   }
   const ev = createSourceEval(scriptFetcher, source, { jsTimeoutMs: deps.jsTimeoutMs })
   const vars = { speakText: p.text, speakSpeed: p.rate * 10 - 5, speakVoice: p.voice ?? '' }
   const evaluated = await evaluateTemplate({
     template,
+    signal: deps.signal,
     vars,
     header: staticHeaders, // 脚本可见的 source.header 是源静态头（不含凭据头，同书源口径）
     ev,
   })
+  checkAborted(deps.signal)
   // JS 段可能产出新的选项串、也可能把原选项写成坏 JSON：按求值后的文本再验一次
   checkedOptionText(evaluated, true)
 

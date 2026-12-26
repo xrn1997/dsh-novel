@@ -17,6 +17,7 @@ import type { TtsServiceDeps } from '@dsh-novel/server/services/tts/tts.js'
 import { CORDIS_TTS_ENGINE_ID, HOST_TTS_SERVICE_ID } from '@dsh-novel/shared/wire.js'
 import { makeTempDir, trackService } from '../../../temp-dir.js'
 import { must, pick } from '../../../support/fixture.js'
+import { deferred, tick } from '../../../support/async.js'
 
 /**
  * 合成服务：缓存命中 → 回执；未命中 → 内置/注册表 HTTP 引擎或 cordis 服务 → 音频字节 → 入缓存。
@@ -89,6 +90,159 @@ async function setup(opts: {
 }
 
 const WAV = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x00, 0x01])
+
+describe('段合成卸载', () => {
+  const request = { engineId: 'builtin:baidu', text: '收尾', rate: 1 }
+
+  it.each([
+    '{{java.ajax("https://x.test/one")}}&q={{java.ajax("https://x.test/two")}}',
+    '{{java.ajax("https://x.test/one") + java.ajax("https://x.test/two")}}',
+  ])('订阅脚本首次请求中卸载，中止在途请求且后续脚本不得出站 %s', async (template) => {
+    const started = deferred<undefined>()
+    const release = deferred<undefined>()
+    const calls: FetchCall[] = []
+    const { svc, engines } = await setup({
+      fetcher: {
+        async fetchPage(url, init) {
+          calls.push({ url, init })
+          started.resolve(undefined)
+          await release.promise
+          return pageOf(Buffer.from('ok'), 'text/plain')
+        },
+      },
+    })
+    await engines.put('http:script', { name: '脚本', url: 'https://x.test/tts?t=' + template })
+    const pending = svc.synthesize({ ...request, engineId: 'http:script' })
+    await started.promise
+    const closing = svc.dispose()
+    release.resolve(undefined)
+    await Promise.all([closing, expect(pending).rejects.toThrow(/卸载/)])
+    expect(calls.map(({ url }) => url)).toEqual(['https://x.test/one'])
+    expect(calls[0]?.init?.signal?.aborted).toBe(true)
+  })
+
+  it('读到语音服务、计划尚未返回就卸载：不开始合成，卸载后拒绝新请求', async () => {
+    const reading = deferred<undefined>()
+    const synthesize = vi.fn(async () => ({ data: WAV, appliedRate: 1, contentType: 'audio/wav' }))
+    const { svc } = await setup({
+      fetcher: mockFetcher(() => pageOf(WAV, 'audio/mpeg')).fetcher,
+      speechSynthesis: () => {
+        reading.resolve(undefined)
+        return { ready: true, synthesize }
+      },
+    })
+    const input = { ...request, engineId: CORDIS_TTS_ENGINE_ID }
+    const pending = svc.synthesize(input)
+    await reading.promise
+    await Promise.all([svc.dispose(), expect(pending).rejects.toThrow(/卸载/)])
+    await expect(svc.synthesize(input)).rejects.toThrow(/卸载/)
+    expect(synthesize).not.toHaveBeenCalled()
+  })
+
+  it('缓存查询挂起时卸载：等查询收口，不发请求也不写音频', async () => {
+    const dir = await makeTempDir('novel-tts-')
+    const cache = new TtsAudioCache(path.join(dir, 'cache'), 10_000_000)
+    const checking = deferred<undefined>()
+    const release = deferred<undefined>()
+    cache.meta = async () => {
+      checking.resolve(undefined)
+      await release.promise
+      return null
+    }
+    const mock = mockFetcher(() => pageOf(WAV, 'audio/mpeg'))
+    const { svc } = await setup({ fetcher: mock.fetcher, dir, cache })
+    const pending = svc.synthesize(request)
+    await checking.promise
+    let closed = false
+    const closing = svc.dispose().then(() => {
+      closed = true
+    })
+    await tick()
+    const premature = closed
+    release.resolve(undefined)
+    await Promise.all([closing, expect(pending).rejects.toThrow(/卸载/)])
+    expect(premature).toBe(false)
+    expect(mock.calls).toHaveLength(0)
+    expect(cache.totalBytes).toBe(0)
+  })
+
+  it('同键新请求正在等已取消的旧槽：卸载后旧槽失败不得再开第二发', async () => {
+    const dir = await makeTempDir('novel-tts-')
+    const cache = new TtsAudioCache(path.join(dir, 'cache'), 10_000_000)
+    const queried = deferred<undefined>()
+    const first = deferred<FetchedPage>()
+    const fetching = deferred<undefined>()
+    const fetchPage = vi.fn(async () => {
+      fetching.resolve(undefined)
+      return first.promise
+    })
+    const { svc } = await setup({ dir, cache, fetcher: { fetchPage } })
+    const caller = new AbortController()
+    const old = svc.synthesize(request, { signal: caller.signal })
+    await fetching.promise
+    caller.abort(new Error('退场'))
+    await expect(old).rejects.toThrow('退场')
+    cache.meta = async () => {
+      queried.resolve(undefined)
+      return null
+    }
+    const next = svc.synthesize(request)
+    await queried.promise
+    await tick()
+    const closing = svc.dispose()
+    first.reject(new Error('旧请求收口'))
+    await Promise.all([closing, expect(next).rejects.toThrow(/卸载/)])
+    expect(fetchPage).toHaveBeenCalledTimes(1)
+  })
+
+  it('上游忽略取消并迟到返回音频：卸载后不能开始写缓存', async () => {
+    const dir = await makeTempDir('novel-tts-')
+    const cache = new TtsAudioCache(path.join(dir, 'cache'), 10_000_000)
+    const returning = deferred<FetchedPage>()
+    const started = deferred<undefined>()
+    const { svc } = await setup({
+      dir,
+      cache,
+      fetcher: {
+        fetchPage: () => {
+          started.resolve(undefined)
+          return returning.promise
+        },
+      },
+    })
+    const pending = svc.synthesize(request)
+    await started.promise
+    const closing = svc.dispose()
+    returning.resolve(pageOf(WAV, 'audio/mpeg'))
+    await Promise.all([closing, expect(pending).rejects.toThrow(/卸载/)])
+    expect(cache.totalBytes).toBe(0)
+  })
+
+  it('写缓存时卸载：等待者被取消，两次卸载都等到正在写的音频落地', async () => {
+    const dir = await makeTempDir('novel-tts-')
+    const cache = new TtsAudioCache(path.join(dir, 'cache'), 10_000_000)
+    const writing = deferred<string>()
+    const release = deferred<undefined>()
+    const put = cache.put.bind(cache)
+    cache.put = async (...args) => {
+      writing.resolve(args[0])
+      await release.promise
+      return put(...args)
+    }
+    const { svc } = await setup({ dir, cache, fetcher: mockFetcher(() => pageOf(WAV, 'audio/mpeg')).fetcher })
+    const pending = svc.synthesize(request)
+    const key = await writing.promise
+    let closed = 0
+    const closing = [svc.dispose(), svc.dispose()].map((done) => done.then(() => ++closed))
+    const stopped = expect(pending).rejects.toThrow(/卸载/)
+    await tick()
+    const premature = closed
+    release.resolve(undefined)
+    await Promise.all([...closing, stopped])
+    expect(premature).toBe(0)
+    expect((await svc.readAudio(key))?.bytes).toEqual(WAV)
+  })
+})
 
 describe('TtsService 合成与缓存', () => {
   it('内置百度引擎：请求走百度翻译合成口，音频入缓存；同参重放命中缓存不发请求', async () => {
