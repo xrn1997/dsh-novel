@@ -45,25 +45,28 @@ describe.skipIf(!ENABLED)('浏览器端到端：搜索→阅读、目录跳章�
     await browser.close()
   }, 90_000)
 
-  it('PDF 从书架导入，窄屏滚动原版可放大、翻页读扫描图，回到第一页仍能重排', async () => {
+  it('PDF 从书架导入，窄屏默认原版可放大、连续读扫描图，回到第一页仍能重排', async () => {
     const host = await startEpubHost()
     const s = await openPage(host, browser, { width: 390, height: 780 })
     const { page } = s
     try {
       expect(await uploadBytes(s, samplePdf(), '旅途.pdf', 'application/pdf')).toBe('receipt')
-      await page.click('button:has-text("开始阅读")')
-      await page.waitForSelector('text=Readable first page')
       const held = host.hold({ pathIncludes: 'resourceId=page-0' }, { status: 500 })
-      await page.click('button[aria-label="查看 PDF 原版"]')
-      await held.arrived
-      const firstPageHeight = () =>
-        page.evaluate(() => document.querySelector('[data-chapter="0"]')?.getBoundingClientRect().height ?? 0)
-      const before = await firstPageHeight()
-      held.release()
-      await page.waitForSelector('[data-chapter="0"] [role="alert"]')
+      const first = page.locator('[data-novel-page="0"]')
+      const firstPageHeight = () => first.evaluate((el) => el.getBoundingClientRect().height)
+      let before: number
+      try {
+        await page.click('button:has-text("开始阅读")')
+        await first.waitFor()
+        await held.arrived
+        before = await firstPageHeight()
+      } finally {
+        held.release()
+      }
+      await first.getByRole('alert').waitFor()
       expect(before).toBeGreaterThan(300)
       expect(await firstPageHeight()).toBeCloseTo(before, 0)
-      await page.click('[data-chapter="0"] button:has-text("重试")')
+      await first.getByRole('button', { name: '重试' }).click()
       const waitImage = async (alt: string): Promise<void> => {
         await page.waitForFunction(
           (label) =>
@@ -77,6 +80,11 @@ describe.skipIf(!ENABLED)('浏览器端到端：搜索→阅读、目录跳章�
       }
       await waitImage('第 1 页原版')
       expect(await firstPageHeight()).toBeCloseTo(before, 0)
+      expect(host.requests.filter((r) => r.path.includes('/novel-api/navigation'))).toHaveLength(1)
+      expect(host.requests.filter((r) => r.path.includes('/novel-api/local/resource')).map((r) => r.status)).toEqual([
+        500, 200,
+      ])
+      expect(host.progressPuts()).toEqual([])
       expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)).toBe(true)
       await page.click('button[aria-label="放大第 1 页"]')
       await page.waitForSelector('[role="dialog"] img')
@@ -84,10 +92,11 @@ describe.skipIf(!ENABLED)('浏览器端到端：搜索→阅读、目录跳章�
       await page.keyboard.press('Escape')
       await page.waitForSelector('[role="dialog"]', { state: 'detached' })
       await page.click('button[aria-label="阅读设置"]')
-      await page.click('button:has-text("翻页阅读")')
+      await page.getByRole('button', { name: '连续', exact: true }).click()
       await page.keyboard.press('Escape')
       await page.click('button[aria-label="下一页"]')
       await waitImage('第 2 页原版')
+      await expect.poll(() => page.getByRole('spinbutton', { name: '跳到页码' }).inputValue()).toBe('2')
       // 样本嵌入一幅黑白棋盘。解码成功仍可能拿到空白页，核对四个象限的实际亮度。
       const light = await page.evaluate(() => {
         const img = [...document.images].find((item) => item.alt === '第 2 页原版' && item.complete)
@@ -121,7 +130,13 @@ describe.skipIf(!ENABLED)('浏览器端到端：搜索→阅读、目录跳章�
       const host = await startEpubHost()
       const s = await openPage(host, browser)
       try {
-        expect(await uploadBytes(s, bytes, file, mime)).toBe('reader')
+        const result = await uploadBytes(s, bytes, file, mime)
+        if (file.endsWith('.html')) {
+          expect(result).toBe('receipt')
+          await s.page.getByText(/略过隐藏内容或不支持的嵌入内容/).waitFor()
+          await s.page.getByRole('button', { name: '开始阅读' }).click()
+        } else expect(result).toBe('reader')
+        await s.page.locator('[data-novel-layout="document"]').waitFor()
         await s.page.waitForSelector(`text=${expected}`)
         expect(appErrors(s)).toEqual([])
       } finally {
@@ -200,8 +215,11 @@ describe.skipIf(!ENABLED)('浏览器端到端：搜索→阅读、目录跳章�
         timeout: 20_000,
       })
 
-      // 进度回写是异步的：等一拍再回书架，读的是面板重新投影后的架位。
+      // 四个短章同屏。选中第三章后即使浏览器无法再向下滚动，重测也不能把进度改回第一章。
+      await expect.poll(() => host.progressPuts().at(-1)?.chapterIndex).toBe(2)
+      await s.page.setViewportSize({ width: 1050, height: 880 })
       await settle(800)
+      expect(host.progressPuts().at(-1)?.chapterIndex).toBe(2)
       await s.page.click('button[aria-label="书架"]')
       await s.page.waitForSelector('[data-novel-view="shelf"] .novel-card', { timeout: 10_000 })
       await s.page.waitForFunction(

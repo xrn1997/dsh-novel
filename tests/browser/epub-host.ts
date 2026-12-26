@@ -26,7 +26,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { chromium } from 'playwright'
 import type { Browser, BrowserContext, Page } from 'playwright'
 import { createApiHandler } from '@dsh-novel/server/api/dispatch.js'
-import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
+import { ReadingService, type ReadingServiceOptions } from '@dsh-novel/server/services/reading/reading.js'
 import { makeEpubFixture } from '../fixtures/epub.js'
 import { requestUrlOf } from '../support/fetch-input.js'
 import { makeTempDir, trackService } from '../temp-dir.js'
@@ -275,7 +275,9 @@ export interface EpubHost {
 }
 
 /** 起一台真服务 + 真路由的浏览器验收台 */
-export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch } = {}): Promise<EpubHost> {
+export async function startEpubHost(
+  opts: { fetchImpl?: typeof globalThis.fetch; tts?: ReadingServiceOptions['tts'] } = {},
+): Promise<EpubHost> {
   await assertBundleFresh()
   const shell = await fs.readFile(path.join(HERE, 'shell.html'), 'utf8')
   const missing: string[] = []
@@ -296,6 +298,7 @@ export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch 
     await ReadingService.create({
       dir: dataDir,
       fetchImpl: opts.fetchImpl ?? makeOfflineFetch(outbound),
+      ...(opts.tts === undefined ? {} : { tts: opts.tts }),
     }),
   )
   const requests: RequestRecord[] = []
