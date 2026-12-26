@@ -135,6 +135,7 @@ function createHost(): Host {
     },
     on: () => () => false,
     get: () => undefined,
+    inject: () => () => undefined,
     webServer: {
       register: (route: { path?: unknown; handler?: unknown }) => {
         if (typeof route.handler !== 'function') throw new Error('webServer.register 没拿到 handler')
@@ -144,7 +145,10 @@ function createHost(): Host {
         return () => undefined
       },
     },
-    tools: { register: () => () => undefined },
+    tools: {
+      register: () => () => undefined,
+      guard: () => () => undefined,
+    },
   }
   return {
     ctx,
