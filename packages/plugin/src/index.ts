@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
+import { injectAssociated } from '@dsh-novel/shared/host-services.js'
 import { createApiHandler } from '@dsh-novel/server/api/dispatch.js'
 import { ApiError, writeError } from '@dsh-novel/server/api/wire.js'
 import { AGENT_KEYS } from '@dsh-novel/shared/config-names.js'
@@ -148,11 +149,8 @@ function bareConnectionOf(ctx: Context): ConnectionLike | undefined {
 }
 
 /**
- * 准入面句柄的读取口（`ADR-0103`、`ADR-0164`）：**优先**用注入了 `connection` / `connection.authentication` 的子作用域
- * 取到的那一份（`injected`）。关联服务名保持点号：旧宿主只认点号，`0.4.0-alpha.1` 的 Cordis 仍会把点号归一化成冒号。
- * 原因不是省事：宿主把 `connection` 的关联服务 `connection.authentication`
- * 挡在注入门禁后——在没注入这两个名字的上下文里调解 `admit`，宿主实现内部读 `this.authentication` 会抛
- * 「cannot get property "connection.authentication" without inject」，身份门于是整面 503。
+ * 准入面句柄的读取口（`ADR-0103`、`ADR-0164`）。优先用注入了 `connection` 和 `connection:authentication`
+ * 的子作用域取到的句柄。否则 `admit` 内部访问 `this.authentication` 会触发注入门禁，请求返回 503。
  * 注入面缺席（老宿主没有这层门禁，或组合里没挂认证服务）时退回裸读；每次用时重查，服务晚到 / 中途卸装
  * 都跟着变。
  */
@@ -271,11 +269,9 @@ export function apply(ctx: Context, config?: NovelConfig): void {
     }
   }, 'dsh-novel: volatile config log')
 
-  // 准入面句柄（`ADR-0103`、`ADR-0164`）：宿主把 `connection` 的关联服务 `connection.authentication` 挡在注入门禁后，
-  // 裸读拿到的 `admit` 一调就抛「cannot get property ... without inject」（理由见 `connectionOf`）。
-  // 这里按名可选注入两名并在子作用域里取句柄：依赖缺席只挂起、等它出现；卸装 / 换实例时整块卸载重跑。
+  // 准入服务可晚到或替换。句柄只在对应的子作用域存活期间有效。
   let injectedConnection: ConnectionLike | null = null
-  ctx.inject(['connection', 'connection.authentication'], (scope) => {
+  injectAssociated(ctx, 'connection:authentication', (scope) => {
     const connection = bareConnectionOf(scope)
     if (connection === undefined) return
     injectedConnection = connection

@@ -10,6 +10,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { injectAssociated } from '@dsh-novel/shared/host-services.js'
 import type { AgentContext, ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { IWorkspaces } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {
@@ -372,14 +373,13 @@ export function patchMoyuHostPort(patch: Partial<MoyuHostPort>): void {
  * 可选订阅四项宿主新会话目录（Agent 预设 / 访问模式 / 模型目录 / 会话域）：`ctx.inject` 对缺席服务只挂起
  * 不抛错，服务到达时把命名空间的窄面并进端口、随服务退场而摘除——`ctx.get('remote')` 再取
  * 子命名空间会被注入门禁拦下（`tests/client/host-inject-guard.test.ts` 钉住）。
- * 关联服务名保持点号：旧宿主只认点号，`0.4.0-alpha.1` 的 Cordis 仍会把点号归一化成冒号。
  * 注入 fiber 是插件 fiber 的子代，插件拆除时自动收口。
  */
 export function watchMoyuLaunchFaces(ctx: Context): void {
   // 根 `remote` 与具体命名空间都要注入：宿主的 tracker 对「先 remote 再取子命名空间」逐层核注入名。
   // 各代 tracker 的回调时机不一（宽松代可能在缺席时就发）：与 `read()` 同一条纪律——拿不到就当
   // 缺席静默跳过，不抛、不误报接入失败（抛了会把 draft 生命周期一起带走）。
-  ctx.inject(['remote', 'remote.agentPresets'], (scope) => {
+  injectAssociated(ctx, 'remote:agentPresets', (scope) => {
     const face = (scope as unknown as { remote?: { agentPresets?: MoyuPresetFace } }).remote?.agentPresets
     if (face === undefined) return
     patchMoyuHostPort({
@@ -387,7 +387,7 @@ export function watchMoyuLaunchFaces(ctx: Context): void {
     })
     return () => patchMoyuHostPort({ agentPresets: undefined })
   })
-  ctx.inject(['remote', 'remote.permissionPresets'], (scope) => {
+  injectAssociated(ctx, 'remote:permissionPresets', (scope) => {
     const face = (scope as unknown as { remote?: { permissionPresets?: MoyuPermissionFace } }).remote?.permissionPresets
     if (face === undefined) return
     patchMoyuHostPort({ permissionPresets: { catalog: () => face.catalog() } })
@@ -395,13 +395,13 @@ export function watchMoyuLaunchFaces(ctx: Context): void {
   })
   // 模型目录住在 `remote.models`（由设置控制器的 ModelController 发布）：
   // 与其余目录同一条可选注入纪律，缺席只让模型 chip 隐藏。
-  ctx.inject(['remote', 'remote.models'], (scope) => {
+  injectAssociated(ctx, 'remote:models', (scope) => {
     const face = (scope as unknown as { remote?: { models?: MoyuModelsFace } }).remote?.models
     if (face === undefined) return
     patchMoyuHostPort({ modelsRemote: { catalog: () => face.catalog() } })
     return () => patchMoyuHostPort({ modelsRemote: undefined })
   })
-  ctx.inject(['remote', 'remote.session'], (scope) => {
+  injectAssociated(ctx, 'remote:session', (scope) => {
     const face = (scope as unknown as { remote?: { session?: MoyuSessionRemoteFace } }).remote?.session
     if (face === undefined) return
     // 旧宿主（`remote.models` 未落地）的模型目录仍挂在会话域：留着这条桥，模型 chip 不因换代消失。

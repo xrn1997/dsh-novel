@@ -106,6 +106,7 @@ function fakeCtx(
     skills?: boolean
     /** 旧宿主：`connection` 在，但没有可注入的 `connection.authentication`（无注入面 / 没挂认证服务）。 */
     oldHostConnection?: boolean
+    authenticationKey?: 'connection.authentication' | 'connection:authentication'
     /** 新宿主工具面：`ctx.tools.include` 存在（分面注册表代际判据），`agents` 目录与 `agent/created` 可推。 */
     generationTools?: boolean
   } = {},
@@ -173,7 +174,7 @@ function fakeCtx(
         ? skillsService
         : name === 'connection'
           ? options.connection
-          : name === 'connection.authentication'
+          : name === (options.authenticationKey ?? 'connection.authentication')
             ? options.connection === undefined || oldHostConnection
               ? undefined
               : { authenticate: () => undefined }
@@ -1034,10 +1035,11 @@ describe('Cordis 插件入口', () => {
     }
   })
 
-  it('/novel-api 身份门：无凭据与 owner 放行，非 owner 403，准入面故障 503', async () => {
+  const authenticationKeys = ['connection.authentication', 'connection:authentication'] as const
+  it.each(authenticationKeys)('/novel-api 仅提供 %s 时按调用者身份准入', async (authenticationKey) => {
     const dir = await makeTempDir('novel-entry-identity-')
     // options 由用例持有：准入面可以中途接上/摘掉，验「缺席只留 fence」与「在场按凭据判」两条腿。
-    const options: { connection?: FakeConnection } = {}
+    const options: { connection?: FakeConnection; authenticationKey: typeof authenticationKey } = { authenticationKey }
     let admission: unknown = { rejection: 401 }
     let broken = false
     const seenRequests: Array<{ headers: IncomingMessage['headers']; url?: string }> = []
@@ -1199,7 +1201,7 @@ describe('Cordis 插件入口', () => {
     }
   })
 
-  it('/novel-api 身份门（0.4.0-alpha.1 真 Cordis 冒号注册）：点号注入能解析 connection:authentication', async () => {
+  it('/novel-api 在真实 Cordis 下通过 connection:authentication 校验身份', async () => {
     const dir = await makeTempDir('novel-entry-identity-cordis04-')
     const registeredRoutes: FakeRoute[] = []
     class FakeHostConnection extends Service {
@@ -1231,7 +1233,7 @@ describe('Cordis 插件入口', () => {
       register: () => () => undefined,
       guard: () => () => undefined,
     })
-    // 真实 0.4.0-alpha.1 宿主由独立兄弟插件 fiber 以冒号注册关联子服务（挂在 root 上会绕过兄弟隔离）。
+    // 宿主由独立兄弟插件 fiber 以冒号注册关联子服务（挂在 root 上会绕过兄弟隔离）。
     root.plugin({
       name: 'host-auth-provider',
       apply(ctx) {
@@ -1294,25 +1296,6 @@ describe('Cordis 插件入口', () => {
         })
       }
       await fiber.dispose()
-    }
-  })
-
-  it('准入面注入键保持旧宿主也认的点号（不依赖新 Cordis 的归一化）', async () => {
-    const dir = await makeTempDir('novel-entry-identity-dot-')
-    const { ctx, disposeAll } = fakeCtx()
-    const seen: string[][] = []
-    const origInject = ctx.inject
-    ctx.inject = (deps, callback) => {
-      seen.push([...deps])
-      if (deps.some((dep) => dep.includes(':'))) return
-      return origInject(deps, callback)
-    }
-    try {
-      mount(ctx, { dataDir: dir })
-      expect(seen).toContainEqual(['connection', 'connection.authentication'])
-      expect(seen.flat().filter((dep) => dep.includes(':'))).toEqual([])
-    } finally {
-      disposeAll()
     }
   })
 })

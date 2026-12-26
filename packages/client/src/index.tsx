@@ -1,6 +1,7 @@
 import { installShortcuts } from './ui/shortcuts.js'
 import { speechHost } from './tts/SpeechPlugins.js'
 import type { Context } from '@deepseek-ai/cordis'
+import { injectAssociated } from '@dsh-novel/shared/host-services.js'
 import type { ReactNode } from 'react'
 import { setSettingsSurface } from './app/settings-surface.js'
 import type { ConfigForms } from './sources/config-settings.js'
@@ -185,8 +186,7 @@ export function apply(ctx: Context, config?: unknown): void {
   const liveSource = createLiveRefSource(config)
   const sources = liveSource === null ? [settingsSource] : [liveSource, settingsSource]
   ctx.effect(() => installTtsDefaults(sources), 'dsh-novel: tts defaults chain')
-  // 关联服务名保持点号：旧宿主只认点号，`0.4.0-alpha.1` 的 Cordis 仍会把点号归一化成冒号。
-  ctx.inject(['remote', 'remote.pluginManager'], (child) => {
+  injectAssociated(ctx, 'remote:pluginManager', (child) => {
     const manager = (child as unknown as { remote?: { pluginManager?: ReturnType<typeof speechHost.get>['manager'] } })
       .remote?.pluginManager
     if (typeof manager?.listBundles !== 'function') return
