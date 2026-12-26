@@ -208,12 +208,19 @@ describe('聚合搜索主链路：多源后台任务 → 相关性分档 → 按
     expect(must(beyond.job, '超前游标快照').added).toEqual([])
   })
 
-  it('⑤ 点名收窄：只搜点名的源，未被点名的站一个请求都不发', async () => {
+  it('界面显式空数组不限制参与集，整轮计数与缺省一致', async () => {
+    const snapshot = await runSearch('斗罗', [])
+    expect(snapshot).toMatchObject({ total: 3, done: 3, phase: 'done' })
+    expect(snapshot.added.map((g) => g.sourceName).sort()).toEqual(['A站', 'B站', '故障站'])
+  })
+
+  it('⑤ 点名收窄：重复 id 只请求一次，未知 id 跳过，未被点名的站一个请求都不发', async () => {
     const beforeA = searchesByHost.get('a.example') ?? 0
     const beforeB = searchesByHost.get('b.example') ?? 0
     const beforeFail = searchesByHost.get('fail.example') ?? 0
 
-    const snapshot = await runSearch('斗罗', [must(sourceIds['A站'], 'A 站 id')])
+    const a = must(sourceIds['A站'], 'A 站 id')
+    const snapshot = await runSearch('斗罗', [a, 'missing', a])
     expect(snapshot).toMatchObject({ total: 1, done: 1, phase: 'done' })
     expect(groupOf(snapshot, 'A站').hits).toHaveLength(2)
     expect(searchesByHost.get('a.example')).toBe(beforeA + 1)

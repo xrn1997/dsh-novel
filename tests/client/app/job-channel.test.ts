@@ -236,7 +236,7 @@ describe('任务观察通道：仪式的不变量（一份实现，一处证明�
     streams[0]?.onFrame(JSON.stringify({ job: { id: 'foreign', n: 1 } }))
     await flush()
     expect(regain).toHaveBeenCalledTimes(1)
-    expect(regain).toHaveBeenCalledWith({ id: 'old' })
+    expect(regain).toHaveBeenCalledWith({ id: 'old' }, 'mismatch')
     expect(applied).toEqual([]) // 别人的轮次一帧都没进业务
     expect(streams).toHaveLength(2) // 恢复策略交回新轮 → 通道从它重开
     expect(streams[0]?.signal.aborted).toBe(true)

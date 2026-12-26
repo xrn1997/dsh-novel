@@ -7,6 +7,7 @@ import { ApiClientError } from '../../../packages/client/src/app/api.js'
 import { CopyProvider, enTranslate } from '../../../packages/client/src/copy/index.js'
 import { CityBookSheet } from '../../../packages/client/src/shelf/views/CityBookSheet.js'
 import { CityView } from '../../../packages/client/src/shelf/views/CityView.js'
+import { SearchView } from '../../../packages/client/src/search/views/SearchView.js'
 import { panelShelf, resetPanelShelf } from '../../../packages/client/src/shelf/panel-shelf.js'
 import { cityStore, prefsStore, setPref } from '../../../packages/client/src/app/store.js'
 import { ROUTES, paramOps } from '@dsh-novel/shared/wire.js'
@@ -14,6 +15,7 @@ import type { ExploreBook, SearchGroup, SearchJobSnapshot } from '@dsh-novel/sha
 import { makeCoreDeps } from '../fake-deps.js'
 import type { DepsOverrides, FakeViewDeps } from '../fake-deps.js'
 import { must, pick } from '../../support/fixture.js'
+import { deferred } from '../../support/async.js'
 import { rect, stubLayout } from '../scroll-stub.js'
 
 /**
@@ -1096,6 +1098,83 @@ describe('CityBookSheet（书籍详情浮层：本源两动作 + 跨源那一次
     fireEvent.click(screen.getByRole('button', { name: /在其他源找这本/ }))
     await waitFor(() => expect(screen.getByText(/这一轮一家都没被问到/)).toBeTruthy(), { timeout: 2500 })
     expect(screen.queryByText(/没有一家按这个书名搜到/)).toBeNull()
+  })
+
+  it('跨源提交期间不显示恢复失败，换轮后不展示同词其他轮次的错误、命中和停止权', async () => {
+    const failed = (id: string): SearchJobSnapshot => ({
+      id,
+      keyword: '半城风月 沈念',
+      phase: 'failed',
+      error: `失败轮${id}`,
+      cancelled: false,
+      total: 1,
+      done: 1,
+      next: 1,
+      startedAt: 1,
+      finishedAt: 2,
+      added: [group('s9', `来源${id}`, [{ title: '半城风月', url: '/other' }])],
+    })
+    const current = deferred<{ job: SearchJobSnapshot }>()
+    const submit = deferred<{ jobId: string }>()
+    const stream = pushable()
+    const deps = makeCoreDeps({
+      ...stream.over,
+      apiGet: vi
+        .fn(async (path: string) => (path === ROUTES.shelf.path ? [] : current.promise))
+        .mockResolvedValueOnce({ job: failed('A') }),
+      apiSend: vi.fn(() => submit.promise),
+    })
+    const sheet = openSheet(<CityBookSheet book={aBook} {...own} deps={deps} onClose={noop} />)
+    await act(async () => {})
+    fireEvent.click(screen.getByRole('button', { name: /在其他源找这本/ }))
+    expect(screen.queryByText(/失败轮A/)).toBeNull()
+    await act(async () => submit.resolve({ jobId: 'B' }))
+    expect(screen.getByRole('button', { name: '停止' })).toBeTruthy()
+    const job = failed('C')
+    await act(async () => stream.frame(job))
+    // 已从帧确认换轮，浮层应立即放弃停止权，即使新快照迟迟没返回。
+    expect(screen.queryByText(/失败轮C|来源C/)).toBeNull()
+    expect(screen.queryByRole('button', { name: '停止' })).toBeNull()
+    sheet.unmount()
+    render(<SearchView deps={deps} />)
+    await act(async () => current.resolve({ job }))
+    expect(await screen.findByText(/失败轮C/)).toBeTruthy()
+    expect(deps.apiSend).toHaveBeenCalledTimes(1)
+  })
+
+  it('跨源提交失败不被迟到的恢复读覆盖，重试后只显示本轮失败', async () => {
+    const restore = deferred<{ job: SearchJobSnapshot }>()
+    const stream = pushable()
+    const deps = makeCoreDeps({
+      ...stream.over,
+      apiGet: vi.fn(() => restore.promise),
+      apiSend: vi.fn().mockRejectedValueOnce(new Error('提交断线')).mockResolvedValueOnce({ jobId: 'B' }),
+    })
+    openSheet(<CityBookSheet book={aBook} {...own} deps={deps} onClose={noop} />)
+    const button = screen.getByRole('button', { name: /在其他源找这本/ })
+    fireEvent.click(button)
+    expect(await screen.findByText(/提交断线/)).toBeTruthy()
+    const job: SearchJobSnapshot = {
+      id: 'A',
+      keyword: '半城风月 沈念',
+      phase: 'failed',
+      error: '上轮失败',
+      total: 1,
+      done: 0,
+      next: 0,
+      startedAt: 1,
+      finishedAt: 2,
+      cancelled: false,
+      added: [],
+    }
+    await act(async () => restore.resolve({ job }))
+    expect(screen.getByText(/提交断线/)).toBeTruthy()
+    expect(screen.queryByText(/上轮失败/)).toBeNull()
+    fireEvent.click(button)
+    await screen.findByRole('button', { name: '停止' })
+    await act(async () => stream.frame({ ...job, id: 'B', error: '本轮失败' }))
+    expect(screen.getByText(/本轮失败/)).toBeTruthy()
+    expect(screen.queryByText(/提交断线/)).toBeNull()
   })
 
   // 搜索面只有一个槽、观察者跟随最近一轮（`ADR-0046`）：浮层挂载时的恢复读交回的很可能是

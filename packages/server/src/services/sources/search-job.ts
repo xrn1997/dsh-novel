@@ -12,7 +12,7 @@ import type { RecentHeld } from '../jobs/recent-job.js'
  * 任务面板看见），身份、终态与取消都只在本模块与 `RecentJob` / `job-holder` 里。
  */
 
-/** 运行器契约：门面把 `SearchRunner.run` 包进来——持有者不认识门面。返回值一律 `unknown`：整轮结果经 `emit` 收。 */
+/** 运行器契约：SearchRunner.prepareJob 提供已圈定参与集的运行体。整轮结果经 `emit` 收。 */
 export type SearchJobRun = (
   emit: (group: SearchGroup) => void,
   /** 协作式取消：运行器每取一个条目查一次 */

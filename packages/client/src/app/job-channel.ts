@@ -16,6 +16,7 @@ import type { JobEnvelope } from '@dsh-novel/shared/wire.js'
 /** 一帧快照的读面值：`null` = 服务端说这一轮不存在（与「读失败」不是一件事）。帧体形状归 wire——
  *  它就是 `JobEnvelope` 的 `job` 槽，别在这层再定义第二份帧形状。 */
 export type JobFrame<Job> = JobEnvelope<Job>['job']
+type RecoveryReason = 'mismatch' | 'receipt'
 
 /** 推送读面：订阅本轮的通知流（帧体形状归 wire；连接结束 / 断线 / abort 即 settle）。 */
 export type JobSubscribe<Round> = (round: Round, onFrame: (data: string) => void, signal: AbortSignal) => Promise<void>
@@ -31,8 +32,8 @@ export interface JobChannelSpec<Job, Round> {
   /** 身份判据：这一帧说的还是手里这一轮吗。恒 true = 无条件整帧替换（发现面）；按轮次 id 比 =
    *  有累积器的观察者；任务状态镜像没有这一维。 */
   sameRound: (round: Round, job: Job) => boolean
-  /** 身份不符时的恢复策略（缺省 = 收手）：交回新的轮次 token，通道从它重开；`null` = 收手。 */
-  regain?: (round: Round) => Promise<Round | null>
+  /** 异轮帧已证实换轮，写回执只提示需要核实。交回新轮次则重开通道，缺省或 null 收手。 */
+  regain?: (round: Round, reason: RecoveryReason) => Promise<Round | null>
   /** 读面失败（推送断线不报，那是回落）：返回「还继续看吗」。true = 抖动继续，false = 收手。 */
   onReadError: (round: Round, error: unknown) => boolean
 }
@@ -105,14 +106,14 @@ export function createJobChannel<Job, Round>(
     }
     if (gen !== g) return
     if (job !== null && !spec.sameRound(round, job)) {
-      await recover(round)
+      await recover(round, 'mismatch')
       return
     }
     if (spec.apply(round, job)) arm(delayOf())
   }
 
   /** 身份不符：先撤通道（旧连接属旧轮），再问调用方的恢复策略；代际已变则以那一次为准。 */
-  async function recover(round: Round): Promise<void> {
+  async function recover(round: Round, reason: RecoveryReason): Promise<void> {
     current = null
     drop()
     const g = gen
@@ -120,7 +121,7 @@ export function createJobChannel<Job, Round>(
     let next: Round | null = null
     if (regain !== undefined) {
       try {
-        next = await regain(round)
+        next = await regain(round, reason)
       } catch {
         // 恢复读面抖动：按原轮次重开通道（SSE 订阅 / 轮询会再试），不让异常变成未处理的 rejection。
         if (gen === g) start(round)
@@ -148,7 +149,7 @@ export function createJobChannel<Job, Round>(
             const job = frameOf<Job>(data)
             if (job === undefined) return // 坏帧不致命：下一帧或轮询兜底
             if (job !== null && !spec.sameRound(round, job)) {
-              void recover(round)
+              void recover(round, 'mismatch')
               return
             }
             running = spec.apply(round, job)
@@ -184,7 +185,7 @@ export function createJobChannel<Job, Round>(
     start,
     stop,
     regain(round) {
-      if (current !== null && current.round === round && spec.regain !== undefined) void recover(round)
+      if (current !== null && current.round === round && spec.regain !== undefined) void recover(round, 'receipt')
     },
   }
 }

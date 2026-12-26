@@ -49,31 +49,22 @@ export function CityBookSheet({
   onClose: () => void
 }): ReactNode {
   const t = useCopy()
-  // 恢复读只落快照、不开观察通道：本层只认自己 POST 回来的 ownId，恢复读到的那轮一条都展示不了。
+  // 观察权归 useSearchJob；本层只决定何时开始展示跨源反馈。
   const search = useSearchJob(deps, t, { resume: false })
   /** 按过那颗钮才算「要跨源」：在那之前搜索面持有的轮次不是本浮层的读数，一条都不列 */
   const [asked, setAsked] = useState(false)
-  /** 本浮层最近一次成功 POST 回来的轮次 id（同关键词的别人那轮不认）。 */
-  const [ownId, setOwnId] = useState<string | null>(null)
   const [coverFailed, setCoverFailed] = useState(false)
 
   useEffect(() => {
     setCoverFailed(false)
   }, [book.coverUrl, book.name])
 
-  /** 跨源那一次的关键词，本层只在这里向 `sheetKeyword` 取一次；本轮身份认 `ownId`，不是这个串。 */
   const keyword = sheetKeyword(book)
-  /** 本轮身份守卫：服务端只有一个槽、观察者跟随最近一轮，本层只认自己 POST 回来的
-   *  jobId——关键词相同也不是身份。**不顺手 cancel**：那是别人正在看的轮次。 */
-  const round = search.round
-  const ownRound = round !== null && ownId !== null && round.id === ownId ? round : null
+  const ownRound = asked ? search.round : null
   const groups = ownRound?.groups ?? []
   const start = (): void => {
     setAsked(true)
-    // 迟到回包由 `useSearchJob` 的起跑序号挡住；这里拿到非 null 即本轮，`ownRound` 再比一次 id。
-    void search.submit(keyword).then((id) => {
-      if (id !== null) setOwnId(id)
-    })
+    void search.submit(keyword)
   }
   /** 零命中判据：**至少一家干净答了**，且答了的那些家全都零条命中——否则「没有一家搜到」
    *  会与一整屏未响应同屏，把「没答」念成「没搜到」。 */
@@ -119,7 +110,7 @@ export function CityBookSheet({
       </div>
       <button className="novel-btn novel-city-cross-btn" onClick={start}>
         <Icon name="search" className="novel-city-searchicon" />
-        <span>{asked && ownRound?.running === true ? t('city.findElsewhere.running') : t('city.findElsewhere')}</span>
+        <span>{ownRound?.running === true ? t('city.findElsewhere.running') : t('city.findElsewhere')}</span>
       </button>
       {asked ? (
         <>
@@ -134,12 +125,7 @@ export function CityBookSheet({
                       n: ownRound.total,
                     })}
               </span>
-              <button
-                className="novel-btn sm"
-                onClick={() => {
-                  search.cancel()
-                }}
-              >
+              <button className="novel-btn sm" onClick={search.cancel}>
                 {t('city.cross.stop')}
               </button>
             </div>

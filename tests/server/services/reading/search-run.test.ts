@@ -153,4 +153,27 @@ describe('SearchRunner（聚合搜索编排缝）', () => {
     expect(all.groups.map((g) => g.sourceId)).toEqual(['ai'])
     expect(calls).toEqual(['ai'])
   })
+
+  it('AI 本轮计数与执行使用同一批书源，重复点名不重复请求，下轮按新清单取数', async () => {
+    const a = src('a', { aiSearch: true })
+    const b = src('b', { aiSearch: true })
+    let active = [a, src('plain')]
+    const calls: string[] = []
+    const runner = new SearchRunner({
+      sources: () => {
+        const snapshot = active
+        active = [b]
+        return snapshot
+      },
+      searchOne: async (s) => {
+        calls.push(s.id)
+        return groupOf(s)
+      },
+      parallelStep: () => 2,
+    })
+    const opts = { sourceIds: ['b', 'plain', 'a', 'missing', 'a'] }
+    expect(await runner.searchForAi('书', opts)).toEqual({ eligible: 1, groups: [groupOf(a)] })
+    expect(await runner.searchForAi('书', opts)).toEqual({ eligible: 1, groups: [groupOf(b)] })
+    expect(calls).toEqual(['a', 'b'])
+  })
 })

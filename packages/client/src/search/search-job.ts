@@ -22,7 +22,7 @@ const COALESCE_MS = 150
  * （`job.id` 与本轮 id）、换轮恢复、大轮次的 UI 合并。
  * **轮次身份与游标不可分开**：服务端单槽 + 数字游标，旧游标读回来的是新轮按旧游标切的片。
  * 回包先过 `sameRound`；不一致即换轮（丢旧累积、`since=0` 重读、重开观察）。旧观察者
- * **跟随最近一轮**——服务端只保留一轮，跟随是唯一能收敛的语义。
+ * 在搜索页跟随当前槽；书城只观察自己提交的轮次，失去该轮即收手。
  */
 
 /** 本轮视图态（由服务端快照 + 本地累积得出；`running` 就是 UI 的「还在跑吗」判据） */
@@ -60,8 +60,7 @@ export interface SearchJobView {
   cancel: () => void
   /** 读面/写面层面的失败——与「某源未响应」（分组里的 error）不同层 */
   error: string | null
-  /** 起跑一轮；成功 resolve 本轮 jobId，失败或被后一次提交取代时 resolve null。调用方拿 id 认领
-   *  自己的轮次——服务端单槽跟随最近一轮，关键词不是身份。 */
+  /** 起跑一轮；成功 resolve 本轮 jobId，失败或被后一次提交取代时 resolve null。 */
   submit: (keyword: string) => Promise<string | null>
 }
 
@@ -69,11 +68,11 @@ export function useSearchJob(
   deps: JobWatchDeps,
   t: Translate = zhTranslate,
   opts?: {
-    /** 挂载恢复是否开观察通道（缺省 true）。浮层只认自己 POST 回来的轮次，恢复读到的是别人的——
-     *  快照读照做，但流/轮询纯属白占连接，故关掉。 */
+    /** 默认跟随当前槽。false 只读一次挂载快照，之后只观察和停止自己提交的轮次。 */
     resume?: boolean
   },
 ): SearchJobView {
+  const followSlot = opts?.resume !== false
   const acc = useRef<Acc | null>(null)
   const publishTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingPublish = useRef<Acc | null>(null)
@@ -99,25 +98,32 @@ export function useSearchJob(
     })
   }
 
-  const flushPublish = (): void => {
+  const clearPublish = (): void => {
     if (publishTimer.current !== null) {
       clearTimeout(publishTimer.current)
       publishTimer.current = null
     }
-    const pending = pendingPublish.current
-    if (pending === null) return
     pendingPublish.current = null
+  }
+
+  const flushPublish = (): void => {
+    const pending = pendingPublish.current
+    clearPublish()
+    if (pending === null) return
     setRoundNow(pending)
+  }
+
+  const clearRound = (): void => {
+    clearPublish()
+    acc.current = null
+    setRound(null)
+    setError(null)
   }
 
   const publish = (a: Acc, running: boolean, immediate = false): void => {
     a.running = running
     if (immediate || !running || a.groups.length <= COALESCE_AFTER_GROUPS) {
-      if (publishTimer.current !== null) {
-        clearTimeout(publishTimer.current)
-        publishTimer.current = null
-      }
-      pendingPublish.current = null
+      clearPublish()
       setRoundNow(a)
       return
     }
@@ -173,6 +179,10 @@ export function useSearchJob(
       publish(stale, false)
       return null
     }
+    if (!followSlot && job.id !== stale.id) {
+      clearRound()
+      return null
+    }
     return installSnapshot(job)
   }
 
@@ -185,7 +195,11 @@ export function useSearchJob(
         subscribe: (a, onFrame, signal) => deps.apiEventStream(queries.searchJobStream(a.since), onFrame, signal),
         apply: (a, job) => apply(a, job),
         sameRound: (a, job) => job.id === a.id,
-        regain: (a) => rebaseline(a),
+        regain: (a, reason) => {
+          if (followSlot || reason === 'receipt') return rebaseline(a)
+          clearRound()
+          return Promise.resolve(null)
+        },
         onReadError: (a, e) => {
           // 读不到就收手（读不到还转圈只会刷屏）
           if (acc.current !== a || !aliveNow()) return false
@@ -202,6 +216,11 @@ export function useSearchJob(
     const kw = keyword.trim()
     if (kw === '' || !aliveNow()) return Promise.resolve(null)
     const mine = ++submitSeq.current
+    if (!followSlot) {
+      // 本次提交尚未拿到身份，旧轮的分组、错误与停止权一起撤下。提交自身的失败仍可见。
+      channel.stop()
+      clearRound()
+    }
     return (async () => {
       try {
         const { jobId } = await deps.apiSend<JobStarted>(ROUTES.searchJob, bodies.searchJob(kw))
@@ -234,16 +253,19 @@ export function useSearchJob(
         return
       } // 首屏读不到就是没有：静默（真去搜时会再报错）
       if (mount.signal.aborted || job === null || acc.current !== null) return // 提交先回来 → 不覆盖新一轮
+      if (!followSlot) {
+        // 首次提交后，迟到的恢复快照连提交失败也不能覆盖。只读快照不授予停止权。
+        if (submitSeq.current === 0) apply(emptyRound(job.id, job.keyword), job, true)
+        return
+      }
       const next = installSnapshot(job)
-      if (next !== null && opts?.resume !== false) channel.start(next)
+      if (next !== null) channel.start(next)
     })()
     return () => {
       mount.abort()
       alive.current = false // 只停「看」，服务端那轮继续跑
       channel.stop()
-      if (publishTimer.current !== null) clearTimeout(publishTimer.current)
-      publishTimer.current = null
-      pendingPublish.current = null
+      clearPublish()
     }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 

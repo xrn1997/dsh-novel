@@ -1,6 +1,7 @@
 import type { SearchGroup, SearchPlan } from '@dsh-novel/shared/wire.js'
 import type { NovelSource } from '../types.js'
 import { aiParticipates, participates } from '../sources/participation.js'
+import type { SearchJobRun } from '../sources/search-job.js'
 
 /**
  * 聚合搜索的编排缝：参与集 / 收窄约定 / 分批循环都在这里，门面只持有 `SearchRunner` 并把
@@ -33,56 +34,61 @@ export class SearchRunner {
     this.parts = parts
   }
 
-  /** 搜索参与计划：参与者 id 清单只在这里投影一次（客户端分批 / 进度 / 后台任务同源）。 */
+  /** 仅在入口解释筛选：缺省不限，界面空数组也不限，AI 显式空数组为零家。
+   *  按注册表顺序取交集，重复点名不会增加请求，复杂度为源数与点名数之和。 */
+  private select(caller: 'ui' | 'ai', ids?: readonly string[], signal?: AbortSignal): NovelSource[] {
+    signal?.throwIfAborted()
+    const eligible = caller === 'ai' ? aiParticipates : participates
+    const want = ids === undefined || (caller === 'ui' && ids.length === 0) ? null : new Set(ids)
+    return this.parts.sources().filter((source) => (want === null || want.has(source.id)) && eligible(source))
+  }
+
+  /** 搜索参与计划只对外投影 id，执行循环直接使用选中的书源。 */
   plan(): SearchPlan {
+    return { sourceIds: this.select('ui').map((source) => source.id) }
+  }
+
+  /** 计数与执行绑定到同一批源；任务槽、终态与取消仍由 SearchJobs 持有。 */
+  prepareJob(keyword: string, sourceIds?: readonly string[]): { total: number; run: SearchJobRun } {
+    const sources = this.select('ui', sourceIds)
     return {
-      sourceIds: this.parts
-        .sources()
-        .filter((s) => participates(s))
-        .map((s) => s.id),
+      total: sources.length,
+      run: (onGroup, shouldStop, signal) => this.execute(keyword, sources, { onGroup, shouldStop, signal }),
     }
   }
 
-  /**
-   * AI 工具面的收窄：只问 aiParticipates 的源；`sourceIds` 缺省 = 全部 AI 候选，
-   * 显式空数组 = 零请求（不能落回 UI 的「空即全部」约定，`ADR-0097` 决定 3）。
-   */
   async searchForAi(
     keyword: string,
     opts?: { sourceIds?: string[]; signal?: AbortSignal },
   ): Promise<{ eligible: number; groups: SearchGroup[] }> {
-    opts?.signal?.throwIfAborted()
-    const plan = this.parts
-      .sources()
-      .filter((s) => aiParticipates(s))
-      .map((s) => s.id)
-    const want = opts?.sourceIds
-    // 空数组不折「没点名」：want 传了就是一次收窄请求，收窄到空就是零请求（eligible 0）
-    const ids = want === undefined ? plan : plan.filter((id) => want.includes(id))
-    if (ids.length === 0) return { eligible: 0, groups: [] }
-    const groups = await this.run(keyword, {
-      sourceIds: ids,
-      ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
-    })
-    return { eligible: ids.length, groups }
+    const { sourceIds, ...run } = opts ?? {}
+    const sources = this.select('ai', sourceIds, run.signal)
+    const groups = await this.execute(keyword, sources, run)
+    return { eligible: sources.length, groups }
+  }
+
+  async run(keyword: string, opts?: SearchRunOptions): Promise<SearchGroup[]> {
+    const { sourceIds, ...run } = opts ?? {}
+    return this.execute(keyword, this.select('ui', sourceIds, run.signal), run)
   }
 
   /**
-   * 聚合搜索的**唯一循环**：按参与集与 `sourceIds` 过滤，按 `parallelStep` 分批；
-   * `onGroup` 按完成序增量交付，返回值仍按参搜源序。UI 面的空 `sourceIds` 读作「未限定」。
+   * 唯一执行循环：参与集已经确定，空集始终零请求。按完成序增量交付，返回值仍按参搜源序。
    */
-  async run(keyword: string, opts?: SearchRunOptions): Promise<SearchGroup[]> {
-    const want = opts?.sourceIds
-    const signal = opts?.signal
+  private async execute(
+    keyword: string,
+    sources: readonly NovelSource[],
+    opts: Omit<SearchRunOptions, 'sourceIds'>,
+  ): Promise<SearchGroup[]> {
+    const { signal, shouldStop, onGroup } = opts
     signal?.throwIfAborted() // 已取消的调用一条源都不问
-    const wantSet = want === undefined || want.length === 0 ? null : new Set(want)
-    const sources = this.parts.sources().filter((s) => participates(s) && (wantSet === null || wantSet.has(s.id)))
+    if (sources.length === 0) return []
     // new Array 是**稀疏**的：按完成序回填，中途停止会留洞——类型照实写，收尾 filter 才是洞的唯一出口
     const groups = new Array<SearchGroup | undefined>(sources.length)
     const step = this.parts.parallelStep()
     // 游标式有界 worker 池：批内一个超时慢源不会再让其余槽位空等整批（按批 Promise.all 的队头阻塞）。
     let cursor = 0
-    const stopped = (): boolean => opts?.shouldStop?.() === true || signal?.aborted === true
+    const stopped = (): boolean => shouldStop?.() === true || signal?.aborted === true
     const worker = async (): Promise<void> => {
       for (;;) {
         if (stopped()) return
@@ -92,11 +98,11 @@ export class SearchRunner {
         if (s === undefined) return
         const group = await this.parts.searchOne(s, keyword, signal)
         groups[index] = group
-        opts?.onGroup?.(group, index)
+        onGroup?.(group, index)
       }
     }
-    const workers = Math.max(1, Math.min(step, sources.length))
-    if (sources.length > 0) await Promise.all(Array.from({ length: workers }, worker))
+    const workers = Math.min(step, sources.length)
+    await Promise.all(Array.from({ length: workers }, worker))
     // 取消（signal）与「用户停 UI 搜索」（shouldStop）不同：后者保留已搜到的命中，前者在工具面必须**抛**。
     signal?.throwIfAborted()
     return groups.filter((g): g is SearchGroup => g !== undefined)

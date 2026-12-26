@@ -541,29 +541,11 @@ export class ReadingService {
     return this.searchRunner.plan()
   }
 
-  /** 提交一轮**后台**搜索：参与集判定与 `total` 同源；运行体是 `SearchRunner.run` 的同一份循环。 */
+  /** 提交后台搜索：参与集和运行体由 SearchRunner 一次确定。 */
   startSearchJob(keyword: string, opts?: { sourceIds?: string[] }): JobStarted {
     this.assertCanStart()
-    const want = opts?.sourceIds
-    const plan = this.searchRunner.plan().sourceIds
-    const ids = want === undefined || want.length === 0 ? plan : plan.filter((id) => want.includes(id))
-    // 点名了源却一个都不在参与集：与一次性 `search` 同口径（零请求、total 0）。算出来的空数组不能喂回
-    // runner 的「空即未限定」约定，否则后台任务会去搜全部参与源，而任务读数写着 0。
-    return this.searchJobs.start(
-      keyword,
-      ids.length,
-      ids.length === 0
-        ? () => Promise.resolve()
-        : (emit, shouldStop, signal) =>
-            this.searchRunner.run(keyword, {
-              sourceIds: ids,
-              onGroup: (g): void => {
-                emit(g)
-              },
-              shouldStop,
-              signal,
-            }),
-    )
+    const job = this.searchRunner.prepareJob(keyword, opts?.sourceIds)
+    return this.searchJobs.start(keyword, job.total, job.run)
   }
 
   /** 停止本轮搜索：立即落终态并经 AbortSignal 中止在途请求，已搜出的命中留在读面，终态后不再计入新结果。
