@@ -2,12 +2,14 @@ import { memo, useMemo, type ReactNode, type RefObject } from 'react'
 import type { ChapterContent, LinkRole, ReadingTarget } from '@dsh-novel/shared/wire.js'
 import { chapterBodyProjection } from '../../app/util.js'
 import { ChapterBody } from './ChapterBody.js'
+import { originalPage, PdfPageView, type PdfPresentation } from './PdfPageView.js'
 
 /** 已载章块：memo 以 (content, name, bookKey, onNavigate) 为界，父视图的 loading/currentChapter
  *  变化不再重渲历史章节。章身份写在 `data-chapter` 上，「从本段听」由阅读器一处监听按它归属。 */
 export const ChapterShell = memo(function ChapterShell(props: {
   index: number
   content: ChapterContent
+  pdf?: PdfPresentation
   name: string
   bookKey: string
   onNavigate: (target: ReadingTarget, role: LinkRole) => void
@@ -15,7 +17,8 @@ export const ChapterShell = memo(function ChapterShell(props: {
   listenParagraph: number | null
 }): ReactNode {
   const { index, content, name, bookKey, onNavigate, chapterRefs, listenParagraph } = props
-  const body = useMemo(() => chapterBodyProjection(content, name), [content, name])
+  const page = originalPage(content, props.pdf)
+  const body = useMemo(() => (page ? null : chapterBodyProjection(content, name)), [content, name, page])
   return (
     <div
       ref={(el) => {
@@ -25,14 +28,16 @@ export const ChapterShell = memo(function ChapterShell(props: {
     >
       {/* h2 不是 h3：阅读器这一屏没有更高的标题占位，从 h3 起等于给读屏一份断了头的大纲 */}
       <h2 className="novel-rdr-mark">{name}</h2>
-      {/* 正文两种形态都在 ChapterBody；送渲染前剥一次重复章名——只这一处剥 */}
-      <ChapterBody
-        content={body.content}
-        bookKey={bookKey}
-        onNavigate={onNavigate}
-        paragraphBase={body.paragraphBase}
-        listenParagraph={listenParagraph}
-      />
+      {page && props.pdf && <PdfPageView page={page} name={name} bookKey={bookKey} view={props.pdf} />}
+      {body && (
+        <ChapterBody
+          content={body.content}
+          bookKey={bookKey}
+          onNavigate={onNavigate}
+          paragraphBase={body.paragraphBase}
+          listenParagraph={listenParagraph}
+        />
+      )}
     </div>
   )
 })

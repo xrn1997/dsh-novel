@@ -2,7 +2,7 @@ import { useSearchShortcut } from '../../ui/shortcuts.js'
 import { Icon } from '../../ui/icons.js'
 import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
-import { LOCAL_SOURCE_ID, queries } from '@dsh-novel/shared/wire.js'
+import { LOCAL_BOOK_EXTENSIONS, LOCAL_SOURCE_ID, queries } from '@dsh-novel/shared/wire.js'
 import { describeError } from '../../app/api.js'
 import { plural, useCopy } from '../../copy/index.js'
 import { prodShelfDeps } from '../../app/deps.js'
@@ -48,7 +48,7 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
   const plain = useStoreValue(prefsStore, (p) => p.readingMode === 'moyu')
   const playingBookKey = useStoreValue(ttsPlayer, (s) => (s.playing ? s.bookKey : null))
   const [imgFailed, setImgFailed] = useState<Record<string, boolean>>({})
-  // 本地书导入（TXT / EPUB 按内容分流，服务端说了算）：隐藏 file input + 上传后直进阅读器
+  // 文件选择器提示可选扩展名，真实格式和有损导入说明以服务端回执为准。
   const [importError, setImportError] = useState<string | null>(null)
   /** 导入回执现场（**只在有持久警告时**）：服务端回执原样持有；有警告时不自动进阅读器。 */
   const [imported, setImported] = useState<LocalImportResponse | null>(null)
@@ -247,17 +247,18 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
               <span className="novel-shelf-sort">{t('shelf.sortNote')}</span>
             </div>
           )}
-          {/* 隐藏 file input（布局零参与）：触发方只有引导卡。accept 收 TXT 与 EPUB——分流按**内容**。 */}
           <input
             ref={fileRef}
             type="file"
-            accept=".txt,.epub"
+            aria-label={t('shelf.import')}
+            accept={Object.values(LOCAL_BOOK_EXTENSIONS).flat().join(',')}
             className="novel-file-hidden"
             onChange={(e) => {
               const f = e.target.files?.[0]
               e.target.value = ''
               if (f === undefined) return
               setImportError(null)
+              setImported(null)
               void deps.apiUpload<LocalImportResponse>(queries.localImport({ name: f.name }), f).then(
                 (book) => {
                   if (!aliveRef.current) {
@@ -272,8 +273,7 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
                   navigate({ name: 'reader', sourceId: book.sourceId, bookKey: book.bookKey, title: book.title })
                 },
                 (err: unknown) => {
-                  // 导入失败的具体原因由服务端给（固定版式 / 加密条目 / 读不成 EPUB / 超限），原样透出；
-                  // 换成「导入失败」一句泛话，用户与我们都无从下手。非 ZIP 字节照 TXT 解码链导入。
+                  // 透出服务端给出的损坏、加密、超限等具体原因。
                   const text = describeError(err, t)
                   if (aliveRef.current) setImportError(text)
                   else deps.pushError(t('shelf.notice.importFailed', { detail: text }))
@@ -286,7 +286,11 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
             它读的是 `search-surface` 的全局镜像，轮询单实例住常驻状态层——书架不自己轮询。 */}
         <SearchRoundBar />
         {/* 错误面：导入/加载两处场景内提示；删除错误在确认模态内就地呈现，不散落页面流 */}
-        {importError === null ? null : <div className="novel-err novel-note-sm">{importError}</div>}
+        {importError === null ? null : (
+          <div role="alert" className="novel-err novel-note-sm">
+            {importError}
+          </div>
+        )}
         {/* 导入回执（只在有持久警告时）：书名/作者/封面直接用服务端回执，不是本地猜的。 */}
         {imported === null ? null : (
           <div className="novel-import-note" role="status">

@@ -278,11 +278,11 @@ export function chapterFileName(index: number, rawTitle: string): string {
   return `${String(index + 1).padStart(4, '0')}_${clipped}.ts`
 }
 
-export function extractMoyuTurnBlocks(content: ChapterContent): MoyuTurnBlock[] {
+export function extractMoyuTurnBlocks(content: ChapterContent, chapterName = ''): MoyuTurnBlock[] {
   const lines = chapterContentLines(content)
   const starts = playUnitStarts(lines)
   if (content.kind === 'text') {
-    return lines.flatMap((line, index) =>
+    const blocks: MoyuTurnBlock[] = lines.flatMap((line, index) =>
       line.text.trim() === ''
         ? []
         : [
@@ -294,6 +294,17 @@ export function extractMoyuTurnBlocks(content: ChapterContent): MoyuTurnBlock[] 
             },
           ],
     )
+    // PDF 以现有插图卡提供原页，扫描页即使没有可朗读的段落也能展开。
+    if (content.pdfPage) {
+      blocks.push({
+        kind: 'image',
+        ...content.pdfPage,
+        alt: chapterName,
+        nodeId: content.pdfPage.resourceId,
+        paragraphIndex: 0,
+      })
+    }
+    return blocks
   }
 
   const pids = playUnitStartsByNode(lines, starts)

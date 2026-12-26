@@ -393,6 +393,7 @@ export interface ShutdownDeps {
   webview: WebViewRuntime
   /** 听书在途合成中止（TTS 未挂载时缺席）：同步中止、返回收口 promise。 */
   disposeTts?: () => Promise<void>
+  disposeLocal?: () => Promise<void>
   /** 书架 / 朗读引擎注册表封闸（卸载后旧实例拒绝新写入）。 */
   disposeShelf?: () => Promise<void>
   disposeTtsEngines?: () => Promise<void>
@@ -407,6 +408,7 @@ export async function runReadingShutdown(d: ShutdownDeps): Promise<void> {
   d.dramaExporter.cancel('插件已卸载')
   // 听书在途合成同样先中止（同步 abort），等待收口放到末尾与其他资源一起带超时。
   const ttsSettled = d.disposeTts?.()
+  const localSettled = d.disposeLocal?.().catch((e: unknown) => log.error('卸载前本地书写入收尾失败：', e))
   // 导演是默认关闭的可选后台复核：卸载时先封写回闸，再等它收口（最多一个超时窗口）。
   d.director.dispose()
   d.derived.clearCarry()
@@ -414,6 +416,8 @@ export async function runReadingShutdown(d: ShutdownDeps): Promise<void> {
   await d.jobs.drain().catch((e: unknown) => {
     log.error('卸载前落盘失败（书源任务收尾）：', e)
   })
+  // 本地副本和架位是一笔写入，必须在书架最后一次 flush 与封闸之前一起收尾。
+  await localSettled
   try {
     await d.flush()
   } catch (e) {

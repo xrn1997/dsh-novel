@@ -66,6 +66,36 @@ export default defineConfig([
     },
   },
   {
+    // PDFium 从自身安装目录加载 WASM。其余解析依赖随独立 Node worker 一同打包。
+    entry: { 'pdf-worker': '../server/src/services/local/pdf-worker.ts' },
+    outDir: 'lib',
+    format: ['esm'] as 'esm'[],
+    platform: 'node',
+    target: 'es2024',
+    fixedExtension: false,
+    clean: false,
+    dts: false,
+    deps: {
+      onlyBundle: false as const,
+      neverBundle: (s) => s === '@hyzyla/pdfium',
+      alwaysBundle: (s) => s !== '@hyzyla/pdfium',
+    },
+  },
+  {
+    entry: { 'markup-worker': '../server/src/services/local/markup-worker.ts' },
+    outDir: 'lib',
+    format: ['esm'] as 'esm'[],
+    platform: 'node',
+    target: 'es2024',
+    fixedExtension: false,
+    clean: false,
+    dts: false,
+    deps: {
+      onlyBundle: false as const,
+      alwaysBundle: () => true,
+    },
+  },
+  {
     // client 半：CJS 单文件闭合工厂（三段式 banner/intro/footer——宿主 ./client 导出契约）
     entry: { client: '../client/src/index.tsx' },
     outDir: 'lib',

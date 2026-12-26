@@ -82,6 +82,8 @@ jobs:
           check() { grep -Fqx "$1" tarball-files.txt || { echo "tarball missing $1"; exit 1; }; }
           for p in \
             package/lib/index.js \
+            package/lib/pdf-worker.js \
+            package/lib/markup-worker.js \
             package/lib/client.js \
             package/lib/index.d.ts \
             package/lib/client.d.ts \

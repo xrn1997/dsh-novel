@@ -38,7 +38,7 @@ export interface JobWatchDeps {
 /** 把任务观察嵌进界面的读者：搜索结果页、书籍详情浮层、书城 */
 export type JobViewDeps = ClientCoreDeps & JobWatchDeps
 
-/** 需要原始字节上传的读者（本地书导入：TXT / EPUB 按内容分流） */
+/** 本地书以原始字节上传，解析格式由服务端判定。 */
 export interface ShelfDeps extends ClientCoreDeps {
   apiUpload: typeof apiUpload
 }

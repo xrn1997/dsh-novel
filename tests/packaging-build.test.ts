@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
+import { writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { Worker } from 'node:worker_threads'
+import { once } from 'node:events'
+import { samplePdf } from './fixtures/local-documents.js'
+import { makeTempDir } from './temp-dir.js'
 
 // 构建产物自检（先 pnpm build 或 pnpm test:pack）——常规集已排除本文件
 const LIB = 'packages/plugin/lib'
@@ -54,6 +60,31 @@ function runClientBundle(js: string): {
 }
 
 describe.skipIf(!hasLib)('构建产物（先跑 pnpm build 或 pnpm test:pack）', () => {
+  it('发布包的独立线程能解析 Markdown 和渲染 PDF 扫描页', async () => {
+    const dir = await makeTempDir('novel-workers-')
+    const file = resolve(dir, 'book.md')
+    const output = resolve(dir, 'text')
+    writeFileSync(file, '# 起点\n\n读一段**文字**。')
+    const markup = new Worker(resolve(LIB, 'markup-worker.js'), {
+      workerData: { format: 'markdown', file, output, maxChapters: 10, maxBytes: 1024, depth: 32, nodes: 100 },
+    })
+    try {
+      await once(markup, 'message')
+      expect(readFileSync(output, 'utf8')).toBe('读一段文字。')
+    } finally {
+      await markup.terminate()
+    }
+    const pdf = new Worker(resolve(LIB, 'pdf-worker.js'))
+    try {
+      const original = resolve(dir, 'book.pdf')
+      writeFileSync(original, samplePdf())
+      pdf.postMessage({ kind: 'render', file: original, index: 1 })
+      const response: unknown[] = await once(pdf, 'message')
+      expect(response[0]).toMatchObject({ kind: 'image' })
+    } finally {
+      await pdf.terminate()
+    }
+  }, 20_000)
   it('host 半：ESM、含插件身份与 API 前缀、无 ModuleLoader 泄染', () => {
     const js = readFileSync(`${LIB}/index.js`, 'utf8')
     expect(js).toContain('@xrn1997/dsh-novel')

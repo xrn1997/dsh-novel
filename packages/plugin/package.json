@@ -43,6 +43,8 @@
   "icon": "./icon.svg",
   "files": [
     "lib/index.js",
+    "lib/pdf-worker.js",
+    "lib/markup-worker.js",
     "lib/index.d.ts",
     "lib/client.js",
     "lib/client.js.map",
@@ -92,6 +94,7 @@
     "playwright-core": "1.66.0"
   },
   "dependencies": {
+    "@hyzyla/pdfium": "3.0.1",
     "iconv-lite": "^0.7.3"
   },
   "devDependencies": {

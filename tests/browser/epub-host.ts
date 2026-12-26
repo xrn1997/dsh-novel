@@ -207,7 +207,7 @@ export async function launchBrowser(): Promise<Browser> {
 
 // ── 故障注入 ────────────────────────────────────────────────────────────────
 
-/** 命中条件：路径**包含**给定串（`/novel-api/local/resource` 这类片段足够定位；全路径更精确） */
+/** 按路径和查询串匹配，可用资源标识区分预读的相邻页面。 */
 export interface FaultMatch {
   pathIncludes: string
   method?: string
@@ -301,9 +301,9 @@ export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch 
   const requests: RequestRecord[] = []
   const faults: Fault[] = []
 
-  const takeFault = (method: string, pathname: string): Fault | null => {
+  const takeFault = (method: string, path: string): Fault | null => {
     const hit = faults.find(
-      (f) => pathname.includes(f.match.pathIncludes) && (f.match.method === undefined || f.match.method === method),
+      (f) => path.includes(f.match.pathIncludes) && (f.match.method === undefined || f.match.method === method),
     )
     if (hit === undefined) return null
     if (hit.kind === 'hold') {
@@ -365,7 +365,7 @@ export async function startEpubHost(opts: { fetchImpl?: typeof globalThis.fetch 
     // 二进制上传（本地书导入）只记长度：整本 EPUB 进日志既无用又危险，形状与大小已足够断言
     rec.body = wantsText && raw.length > 0 ? raw.toString('utf8') : null
 
-    const fault = takeFault(method, url.pathname)
+    const fault = takeFault(method, rec.path)
     if (fault !== null) {
       rec.fault = fault.kind
       if (fault.kind === 'hold') {

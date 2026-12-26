@@ -1259,6 +1259,13 @@ describe('MoyuStage', () => {
     expect(view.container.querySelector('img')).toBeNull()
   })
 
+  it('扫描版 PDF 没有文字时仍能从资源卡预览本页', () => {
+    const scan: ChapterContent = { kind: 'text', text: '', pdfPage: { resourceId: 'page-0', width: 900, height: 1200 } }
+    setup({ prefs: { moyuReveal: 'instant' }, readerState: { chapters: [scan, null, null] } })
+    fireEvent.click(screen.getByRole('button', { name: /page-0 · 点击预览/ }))
+    expect(screen.getByRole('img').getAttribute('src')).toContain('resourceId=page-0')
+  })
+
   it('measures the nearest novel main port instead of covering host chrome', async () => {
     const fixture = setup({ prefs: { moyuReveal: 'instant' } })
     fixture.unmount()

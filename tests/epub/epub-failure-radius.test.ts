@@ -37,6 +37,9 @@ const BOOK_REJECTIONS: readonly { file: string; sites: number }[] = [
   { file: 'packages/epub/src/package-nav.ts', sites: 12 },
   { file: 'packages/epub/src/package-opf.ts', sites: 10 },
   { file: 'packages/epub/src/xml.ts', sites: 1 },
+  // ADR-0193 只允许包结构缺失和无法生成可读索引中止导入。单页、单条元数据失败不能走这里。
+  { file: 'packages/server/src/services/local/documents.ts', sites: 2 },
+  { file: 'packages/server/src/services/local/pdf.ts', sites: 1 },
 ]
 
 /** 出口所在的文件不数名册：它内部那一句就是这条唯一的路，由「书级异常只能在出口里构造」那条盯 */

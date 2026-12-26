@@ -20,6 +20,7 @@ import { identityOf } from '@dsh-novel/server/services/tts/book-identity.js'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { makeTempDir, trackService } from '../../../temp-dir.js'
 import { must } from '../../../support/fixture.js'
+import { deferred, tick } from '../../../support/async.js'
 
 /**
  * 本地书生命周期的直测：**假 adapter** 驱动，失败注入就是让假副本库的 `remove` 拒绝。
@@ -152,6 +153,56 @@ function localRow(bookKey: string, extra: Partial<ShelfBook> = {}): ShelfBook {
 }
 
 describe('LocalLifecycle · 导入即落架', () => {
+  it.each(['import', 'single', 'batch', 'local'])('卸载等已受理的 %s 写完副本和架位，拒绝新写入', async (kind) => {
+    const shelf = new FakeShelf()
+    const { copies } = makeCopies()
+    const receipt = await copies.import(Buffer.from('x'), '原件.epub')
+    const key = receipt.bookKey
+    const started = deferred<undefined>()
+    const release = deferred<undefined>()
+    const wait = async () => {
+      started.resolve(undefined)
+      await release.promise
+    }
+    const books = new LocalLifecycle({
+      shelf,
+      copies: {
+        ...copies,
+        async import() {
+          await wait()
+          return receipt
+        },
+        async remove() {
+          await wait()
+          return true
+        },
+      },
+    })
+    if (kind !== 'import') shelf.books.push(localRow(key))
+    const pending =
+      kind === 'import'
+        ? books.importBook(Buffer.from('x'), '原件.epub')
+        : kind === 'single'
+          ? books.removeBook(key)
+          : kind === 'batch'
+            ? books.removeBooks([key])
+            : books.removeLocalBook(key)
+    await started.promise
+    let closed = 0
+    const closing = [books.dispose(), books.dispose()].map((task) => task.then(() => ++closed))
+    await tick()
+    const whileWriting = closed
+    release.resolve(undefined)
+    await Promise.all([pending, ...closing])
+    expect(whileWriting).toBe(0)
+    expect(closed).toBe(2)
+    expect(shelf.get(key) !== undefined).toBe(kind === 'import')
+    await expect(books.importBook(Buffer.from('x'), '迟到.epub')).rejects.toThrow(/卸载/)
+    await expect(books.removeBooks([key])).rejects.toThrow(/卸载/)
+    await expect(books.removeBook(key)).rejects.toThrow(/卸载/)
+    await expect(books.removeLocalBook(key)).rejects.toThrow(/卸载/)
+  })
+
   it('副本发布成功后入架：书目字段走既有 SHELF_META，章数由 chapterCount 投影；回执带格式/编码/告警', async () => {
     const shelf = new FakeShelf()
     const { copies } = makeCopies()

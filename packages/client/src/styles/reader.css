@@ -1459,7 +1459,63 @@
   font-size: var(--novel-fs-sm);
   text-align: left;
 }
-/* 插图：按可信宽高比先占位，加载完成/失败都不收缩框（失败只换内容）。 */
+/* PDF 页图与错误提示用同一个定位框。极端长宽比也给重试按钮留空间。 */
+.novel-pdf-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: var(--novel-fig-ratio);
+  min-height: 96px;
+  max-height: min(220vh, 2400px);
+  break-inside: avoid;
+}
+.novel-book-track .novel-pdf-frame {
+  height: var(--novel-book-page-h);
+  min-height: 0;
+  max-height: none;
+}
+.novel-pdf-page,
+.novel-pdf-error {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.novel-pdf-page {
+  display: block;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: zoom-in;
+}
+.novel-pdf-page img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.novel-pdf-zoom {
+  max-height: 68vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.novel-pdf-zoom img {
+  --novel-pdf-scale: 1;
+  display: block;
+  max-width: none;
+  width: calc(100% * var(--novel-pdf-scale));
+  max-height: calc(2400px * var(--novel-pdf-scale));
+  height: auto;
+  object-fit: contain;
+}
+.novel-pdf-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--novel-sp-3);
+  font-size: var(--novel-fs-sm);
+  padding: var(--novel-sp-5);
+}
+/* 插图按可信宽高比占位，加载完成或失败都不收缩框。 */
 .novel-fig {
   display: block;
   margin: var(--novel-sp-5) auto;

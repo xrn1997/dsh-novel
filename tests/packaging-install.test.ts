@@ -83,6 +83,8 @@ function hasDependency(name: string): boolean {
 function expectMounted() {
   expect(claimedBundles()).toContain(PLUGIN_ID)
   expect(existsSync(path.join(installedDir(), 'lib', 'client.js'))).toBe(true)
+  expect(existsSync(path.join(installedDir(), 'lib', 'pdf-worker.js'))).toBe(true)
+  expect(existsSync(path.join(installedDir(), 'lib', 'markup-worker.js'))).toBe(true)
   expect(existsSync(path.join(installedDir(), 'cordis.patch.yml'))).toBe(true)
 }
 

@@ -8,13 +8,43 @@ import type { EpubChapterRef, EpubDocumentRef, EpubResourceRef } from '@dsh-nove
  * 本地书顶层元数据（`local/<uuid>.json`）的**存储形状与版本化读 codec**。为什么单独一层：这份文件跨版本读——升级后要能打开旧书，
  * 格式演进要能拿旧形状做一次显式归一；「磁盘形状 → 当前内存形状」收在一处，加读面字段才有唯一落点。
  *
- * ① **schemaVersion 缺席 = TXT**（旧书零迁移，`ADR-0014`）；`schemaVersion: 2` = EPUB，它同时是发布完成的**提交标记**。版本号或
+ * ① **schemaVersion 缺席 = TXT**（旧书零迁移），v2 = EPUB，v3 = 按字节索引的文档。顶层元数据是发布完成的**提交标记**。版本号或
  *   format 认不出时给具名拒绝，**不猜**。② **旧形状只读时归一，不回写磁盘**：归一结果只进内存形状；加读面字段时在解码的归一
  *   分支给旧书默认值并加「旧 meta + 新字段」用例。章序列/文档表/资源表的**元素形状**仍 import 自 `epub/import.ts`。
  */
 
 /** 当前 EPUB 元数据版本：抬它之前先确认读 codec 认识新形状（或写了迁移），否则存量书会被具名拒绝。 */
 export const LOCAL_META_SCHEMA_VERSION = 2
+
+/** 文档只存一份 UTF-8 正文。索引区间是字节位置，不能拿去切 TXT 的 UTF-16 字符串。 */
+export const DOCUMENT_META_VERSION = 3
+export const MAX_DOCUMENT_CHAPTERS = 30_000
+export const MAX_DOCUMENT_BYTES = 128 * 1024 * 1024
+const documentFormat = z.enum(['markdown', 'html', 'docx', 'pdf'])
+const documentMeta = z.object({
+  schemaVersion: z.literal(DOCUMENT_META_VERSION),
+  format: documentFormat,
+  title: z.string().min(1),
+  author: z.string().nullable(),
+  originalName: z.string(),
+  importedAt: z.number(),
+  encoding: z.string().nullable(),
+  chapters: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        start: z.int().nonnegative(),
+        end: z.int().nonnegative().max(MAX_DOCUMENT_BYTES),
+        page: z.object({ width: z.int().positive(), height: z.int().positive() }).optional(),
+      }),
+    )
+    .min(1)
+    .max(MAX_DOCUMENT_CHAPTERS),
+  warnings: z.array(z.object({ code: z.string(), message: z.string(), resource: z.string().nullable() })),
+})
+export type StoredDocumentMeta = z.infer<typeof documentMeta>
+export type DocumentFormat = StoredDocumentMeta['format']
+export type DocumentSpan = StoredDocumentMeta['chapters'][number]
 
 /** 章节偏移表项：字符偏移区间 [start, end)，name 为标题行原文（或兜底「正文」）。 */
 export interface ChapterSpan {
@@ -76,11 +106,11 @@ export interface LocalEpubMeta {
   warnings: LocalImportWarning[]
 }
 
-export type LocalMeta = LocalTextMeta | LocalEpubMeta
+export type LocalMeta = LocalTextMeta | LocalEpubMeta | StoredDocumentMeta
 
-/** 内存形状的格式判别（不是存储版本判别——版本分流在解码里）：归一后 EPUB 恒带 `format`、TXT 恒不带。 */
+/** 只有旧 TXT 没有格式字段。 */
 export function isEpubMeta(meta: LocalMeta): meta is LocalEpubMeta {
-  return (meta as { format?: unknown }).format === 'epub'
+  return 'format' in meta && meta.format === 'epub'
 }
 
 /** 未知版本：版本号或 format 不认识。与「书不存在」分列——这不是 404，是读到了不认识的存储形状。 */
@@ -110,9 +140,28 @@ export function decodeLocalMeta(raw: unknown, bookKey: string): LocalMeta {
   }
   const version = stored.schemaVersion
   if (version === undefined) return textMetaOf(stored, bookKey)
+  if (version === DOCUMENT_META_VERSION) {
+    if (!documentFormat.safeParse(stored.format).success) {
+      throw new LocalMetaVersionError(
+        `本地书元数据版本 ${version} 的 format 不认识: ${describe(stored.format)}: ${bookKey}`,
+      )
+    }
+    const doc = documentMeta.safeParse(stored)
+    if (
+      !doc.success ||
+      doc.data.chapters.some(
+        (c, i, all) =>
+          c.start !== (all[i - 1]?.end ?? 0) ||
+          c.end < c.start ||
+          (doc.data.format === 'pdf') !== (c.page !== undefined),
+      )
+    )
+      throw new LocalMetaFormatError(`本地书文档索引损坏: ${bookKey}`)
+    return doc.data
+  }
   if (version !== LOCAL_META_SCHEMA_VERSION) {
     throw new LocalMetaVersionError(
-      `本地书元数据版本不认识: ${describe(version)}（本版本认识：无版本号的 TXT、${LOCAL_META_SCHEMA_VERSION} 的 EPUB）: ${bookKey}`,
+      `本地书元数据版本不认识: ${describe(version)}（本版本认识：无版本号的 TXT、${LOCAL_META_SCHEMA_VERSION} 的 EPUB、${DOCUMENT_META_VERSION} 的文档）: ${bookKey}`,
     )
   }
   if (stored.format !== 'epub') {

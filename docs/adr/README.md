@@ -21,7 +21,7 @@
 | 浏览器半 / 面板 / 状态 | [`0046`](./0046-panel-shelf-projection.md)（面板期投影与可丢弃投影）、[`0114`](./0114-feature-first-directories.md)（feature-first 目录）、[`0085`](./0085-client-job-channel-owns-the-ceremony.md)（任务观察通道）、[`0137`](./0137-settings-tab-in-novel-panel.md)（设置入口）、[`0037`](./0037-modal-contract-and-single-reader-surface.md)（浮层与焦点）、[`0045`](./0045-reader-scene-controller.md)（阅读场景） |
 | 宿主 / 打包 / 发布 | [`0020`](./0020-host-contract-boundaries.md)（前缀 / peer / 类型镜像）、[`0021`](./0021-platform-modules-intersection.md)（平台模块交集）、[`0049`](./0049-release-artifact-channel.md)（Release tarball）、[`0109`](./0109-host-contract-types-borrowed.md)（type-only 借）、[`0184`](./0184-install-gate-in-engines-dsh.md)（安装闸 / 真机账本）、[`0034`](./0034-host-observability-legs.md)（宿主日志与控制台） |
 | 文档与门 | [`0053`](./0053-typescript-strict-tiers-and-lint-ownership.md)（严格档位与 lint 归属）、[`0179`](./0179-four-docs-and-meta-test-retirement.md)（四份文档与元测试退役）、[`0099`](./0099-compat-gates-two-piece.md)（书源兼容判据） |
-| 本地导入 / EPUB | [`0056`](./0056-epub-html-named-entities.md)（XML 实体处理）、[`0061`](./0061-import-failure-radius-by-subject.md)（失败范围）、[`0063`](./0063-radius-declared-by-subject.md)（拒收与留痕）、[`0178`](./0178-large-txt-import-worker.md)（大 TXT 导入） |
+| 本地导入 / EPUB | [`0056`](./0056-epub-html-named-entities.md)（XML 实体处理）、[`0061`](./0061-import-failure-radius-by-subject.md)（失败范围）、[`0063`](./0063-radius-declared-by-subject.md)（拒收与留痕）、[`0178`](./0178-large-txt-import-worker.md)（大 TXT 导入）、[`0193`](./0193-local-document-index.md)（PDF 双视图与结构化文档） |
 | 阅读位置 / 跟读 | [`0089`](./0089-reader-position-lines-start-below-the-topbar.md)（顶条遮挡）、[`0106`](./0106-viewport-top-gap-attribution-follows-next-item.md)（块间空档）、[`0094`](./0094-reader-relocation-reveals-paragraph.md)（回到阅读器）、[`0116`](./0116-mode-anchor-in-reader-session.md)（切换模式）、[`0128`](./0128-follow-yield-single-home.md)（用户接管）、[`0188`](./0188-moyu-listen-follow-paragraph.md)（摸鱼跟段） |
 
 <details>
@@ -42,7 +42,7 @@
 | [`0011`](./0011-registry-edit-flush-only.md) | 生效中 | 注册表为什么不暴露 `setX` / `persist`（配方抛错时的写入由 0181 收窄） |
 | [`0012`](./0012-cache-epoch-and-slot.md) | 生效中 | 缓存为什么靠指纹入文件名，且没有清缓存入口是设计 |
 | [`0013`](./0013-single-atomic-write-queue.md) | 生效中 | 落盘为什么只有一条排队写（同步小文件是例外），以及为什么不许「先删再写」（凭据文件的自家单写链由 0185/0186 收窄，失败账已删除） |
-| [`0014`](./0014-local-books-split-by-content.md) | 生效中 | 本地书为什么按内容分流、两条路互不兜底 |
+| [`0014`](./0014-local-books-split-by-content.md) | 生效中 | 本地容器按内容分流，失败不回退，发布与入架不建事务。新增格式分流见 `0193` |
 | [`0015`](./0015-one-door-for-request-and-outbound.md) | 生效中 | 请求组装与出站为什么各只有一个门口，URL 为什么要带选项 |
 | [`0016`](./0016-error-two-tier-and-origin-fence.md) | 生效中 | 错误到 HTTP 为什么是两分法，fence 为什么放行无 Referer、又为什么要钉 Host 名单（含别名逃生口的代价） |
 | [`0017`](./0017-degrade-with-boundary.md) | 生效中 | 哪些失败允许降级留痕，哪些必须炸（这条边界在哪）（「零命中不得静默」的适用面已由 `0031` 收窄到首屏） |
@@ -80,7 +80,7 @@
 | [`0059`](./0059-sandbox-rejection-guard-scope.md) | 生效中 | 进程级未处理 rejection 防线为什么只收沙箱 realm 的 promise、非沙箱来源为什么交回宿主 |
 | [`0061`](./0061-import-failure-radius-by-subject.md) | 生效中 | 导入失败的半径为什么等于判据的主语：结构文档之外不许整本拒收 |
 | [`0063`](./0063-radius-declared-by-subject.md) | 生效中 | 半径为什么由主语声明、整本拒为什么只留一组具名出口：痕按名字发、名册按处数数、落盘发事实 |
-| [`0065`](./0065-local-import-entry-judgements.md) | 生效中 | 本地导入入口为什么认 UMD 容器头、声明 EPUB 而内容非 ZIP 的字节为什么拒收而不是当 TXT |
+| [`0065`](./0065-local-import-entry-judgements.md) | 生效中 | MOBI、UMD、损坏容器与不可读文本的拒收判据。`0193` 取代 PDF 拒收，扩展格式判别 |
 | [`0067`](./0067-config-page-via-settings-remote.md) | 生效中 | 值域由宿主 schema 校验，宿主客户端包只借类型（`0109`）。服务缺席仍保留设置页（`0137`）。`0192` 改用 `configForms` 订阅和保存，取代直接读写 `remote.settings` |
 | [`0068`](./0068-tts-audio-cache-owns-its-capacity.md) | 生效中 | 段音频缓存为什么独立容量账，又为什么与页面缓存共用同一套修剪纪律 |
 | [`0069`](./0069-tts-cache-key-is-the-evaluated-request.md) | 生效中 | 段音频缓存键为什么取求值后的实际请求，而不是原始速率 / 音色参数（支持 `prepareSynthesis` 的服务按配置指纹取快照键已由 `0183` 收窄） |
@@ -171,5 +171,6 @@
 | [`0190`](./0190-agent-policy-via-host-hooks.md) | 生效中 | 小说工具授权为什么改由宿主 `tools/pre-execute` 与 `ctx.tools.guard` 承担，审批前校验、结构化拒绝与审批后复核如何分工 |
 | [`0191`](./0191-skill-load-from-session-log.md) | 生效中 | 技能加载状态为什么以会话日志为唯一事实源并从日志水合，技能名与正文标记为什么用于核验来源 |
 | [`0192`](./0192-shared-settings-form.md) | 生效中 | 小说设置与听书为什么共用宿主表单，过期草稿如何避免误写权限 |
+| [`0193`](./0193-local-document-index.md) | 生效中 | 本地文档以页或章节索引同一份文字，PDF 原版按需渲染。收窄 `0014` 和 `0065` |
 
 </details>

@@ -1,9 +1,10 @@
 /**
  * 真浏览器端到端主流程（`DSH_BROWSER_GATE=1` 打开；默认整门跳过）。
  *
- * 两条用户真实路径，全部过真路由与真 bundle：
+ * 用户真实路径，全部过真路由与真 bundle：
  * ① 书架搜索 → 点结果即加架并开始阅读 → 返回书架看到架位；
  * ② 书架开书 → 目录跳到第 3 章 → 返回书架看到「读至第 3 章」。
+ * ③ 书架导入文档 → 打开正文，PDF 覆盖重排、原版、失败重试和扫描页。
  *
  * 底座同 `tests/browser/epub-host.ts`（真服务 + 真 `lib/client.js` + 已装浏览器）；
  * 假站点只答注入的 fetchImpl，任何真实出站都会以 599 暴露。断言只读屏幕可见结果与真请求记录，
@@ -12,6 +13,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Browser } from 'playwright'
 import { BROWSER_GATE_ENABLED } from '../tests/support/browser-gate.js'
+import { samplePdf, sampleDocx } from '../tests/fixtures/local-documents.js'
 import {
   ONLINE_BOOK,
   ONLINE_CHAPTERS,
@@ -21,6 +23,7 @@ import {
   seedShelf,
   settle,
   startEpubHost,
+  uploadBytes,
 } from '../tests/browser/epub-host.js'
 import type { PageSession } from '../tests/browser/epub-host.js'
 
@@ -41,6 +44,93 @@ describe.skipIf(!ENABLED)('浏览器端到端：搜索→阅读、目录跳章�
   afterAll(async () => {
     await browser.close()
   }, 90_000)
+
+  it('PDF 从书架导入，窄屏滚动原版可放大、翻页读扫描图，回到第一页仍能重排', async () => {
+    const host = await startEpubHost()
+    const s = await openPage(host, browser, { width: 390, height: 780 })
+    const { page } = s
+    try {
+      expect(await uploadBytes(s, samplePdf(), '旅途.pdf', 'application/pdf')).toBe('receipt')
+      await page.click('button:has-text("开始阅读")')
+      await page.waitForSelector('text=Readable first page')
+      const held = host.hold({ pathIncludes: 'resourceId=page-0' }, { status: 500 })
+      await page.click('button[aria-label="查看 PDF 原版"]')
+      await held.arrived
+      const firstPageHeight = () =>
+        page.evaluate(() => document.querySelector('[data-chapter="0"]')?.getBoundingClientRect().height ?? 0)
+      const before = await firstPageHeight()
+      held.release()
+      await page.waitForSelector('[data-chapter="0"] [role="alert"]')
+      expect(before).toBeGreaterThan(300)
+      expect(await firstPageHeight()).toBeCloseTo(before, 0)
+      await page.click('[data-chapter="0"] button:has-text("重试")')
+      const waitImage = async (alt: string): Promise<void> => {
+        await page.waitForFunction(
+          (label) =>
+            [...document.images].some(
+              (img) =>
+                img.alt === label && img.complete && img.naturalWidth > 0 && img.getBoundingClientRect().width > 0,
+            ),
+          alt,
+          { timeout: 15_000 },
+        )
+      }
+      await waitImage('第 1 页原版')
+      expect(await firstPageHeight()).toBeCloseTo(before, 0)
+      expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)).toBe(true)
+      await page.click('button[aria-label="放大第 1 页"]')
+      await page.waitForSelector('[role="dialog"] img')
+      await page.click('[role="dialog"] button:has-text("放大")')
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('[role="dialog"]', { state: 'detached' })
+      await page.click('button[aria-label="阅读设置"]')
+      await page.click('button:has-text("翻页阅读")')
+      await page.keyboard.press('Escape')
+      await page.click('button[aria-label="下一页"]')
+      await waitImage('第 2 页原版')
+      // 样本嵌入一幅黑白棋盘。解码成功仍可能拿到空白页，核对四个象限的实际亮度。
+      const light = await page.evaluate(() => {
+        const img = [...document.images].find((item) => item.alt === '第 2 页原版' && item.complete)
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 4
+        const ctx = canvas.getContext('2d')
+        if (!ctx || !img) throw new Error('缺少原版图像或画布')
+        ctx.drawImage(img, 0, 0, 4, 4)
+        const pixels = ctx.getImageData(0, 0, 4, 4).data
+        return [0, 3, 12, 15].map((i) => (pixels[i * 4] ?? 0) > 128)
+      })
+      expect(light).toEqual([false, true, true, false])
+      await page.click('button[aria-label="上一页"]')
+      await waitImage('第 1 页原版')
+      await page.click('button[aria-label="切换到文字重排"]')
+      await page.waitForSelector('text=Readable first page')
+      expect(appErrors(s)).toEqual([])
+    } finally {
+      await s.close()
+      await host.stop()
+    }
+  }, 90_000)
+
+  it.each([
+    ['散记.md', 'text/markdown', Buffer.from('# 夜航\n\n归**帆**'), '归帆'],
+    ['散记.html', 'text/html', Buffer.from('<h1>夜航</h1><p>归帆</p><script>throw Error("script")</script>'), '归帆'],
+    ['散记.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', sampleDocx(), '山川入眼'],
+  ] as const)(
+    '从书架上传 %s 后阅读正文',
+    async (file, mime, bytes, expected) => {
+      const host = await startEpubHost()
+      const s = await openPage(host, browser)
+      try {
+        expect(await uploadBytes(s, bytes, file, mime)).toBe('reader')
+        await s.page.waitForSelector(`text=${expected}`)
+        expect(appErrors(s)).toEqual([])
+      } finally {
+        await s.close()
+        await host.stop()
+      }
+    },
+    60_000,
+  )
 
   it('搜索命中 → 点结果加架并阅读 → 返回书架看到架位', async () => {
     const host = await startEpubHost()

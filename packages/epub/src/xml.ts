@@ -3,7 +3,8 @@ import { decodeHTML, decodeHTMLAttribute, decodeHTMLStrict } from 'entities'
 import iconv from 'iconv-lite'
 import type { AnyNode, CDATA, Element, Text } from 'domhandler'
 import { encodingKnown } from '@dsh-novel/shared/encoding.js'
-import { EpubDocumentError, EpubResourceError, rejectBook } from './errors.js'
+// 也供本地文档 worker 的原生 TypeScript 入口使用。包导出让源码和发布产物解析到同一份异常类型。
+import { EpubDocumentError, EpubResourceError, rejectBook } from '@dsh-novel/epub/errors.js'
 
 /**
  * EPUB 的**只读 XML 面**（包、导航、以及正文层的 XHTML/SVG 共用）：唯一解码入口、静态闸门 + 只读解析、

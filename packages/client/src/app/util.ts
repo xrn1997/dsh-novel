@@ -356,7 +356,7 @@ export function displayChapterTitle(name: string | null | undefined, chapterInde
  * 剥掉等于让导航锚点消失，落位差一整段——静默是本仓最高罪。
  */
 export function stripLeadingTitle(content: ChapterContent, chapterName: string): ChapterContent {
-  if (content.kind !== 'text') return content
+  if (content.kind !== 'text' || content.pdfPage) return content
   const key = chapterName.replace(/\s+/g, '')
   if (key === '') return content
   const lines = content.text.split('\n')

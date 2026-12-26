@@ -89,8 +89,7 @@ export const SETTINGS_ZH = {
   'config.field.cacheMaxBytes.label': '磁盘缓存上限',
   'config.field.cacheMaxBytes.meaning': '目录与正文缓存的上限，超了按最久未用淘汰。填 0 = 不留缓存，每次读数都重新抓。',
   'config.field.localImportMaxBytes.label': '本地文件导入上限',
-  'config.field.localImportMaxBytes.meaning':
-    'TXT / EPUB 本地导入共用的大小上限；流读与解析按同一个数判，不会出现「读进来了却拒不解析」。',
+  'config.field.localImportMaxBytes.meaning': '所有本地书共用的文件大小上限，上传和解析使用同一个值。',
   'config.field.agentTools.label': 'AI 工具暴露',
   'config.agent.deny': '禁止',
   'config.agent.ask': '每次询问',
@@ -102,7 +101,7 @@ export const SETTINGS_ZH = {
   'config.field.agentRead.label': '读取在线正文',
   'config.field.agentRead.meaning': '将指定在线章节的文字提供给模型。',
   'config.field.agentLocalRead.label': '读取本地书',
-  'config.field.agentLocalRead.meaning': '允许读取本地 TXT 和 EPUB 的目录及章节文字，内容可能发送给模型。',
+  'config.field.agentLocalRead.meaning': '允许读取本地书的目录及章节文字，内容可能发送给模型。PDF 原页图片不会发送。',
   'config.field.agentShelfRead.label': '查看书架',
   'config.field.agentShelfRead.meaning': '列出书架上的书和阅读进度，包括本地书。',
   'config.field.agentShelfWrite.label': '加入书架与保存进度',
@@ -296,7 +295,7 @@ export const SETTINGS_EN: Record<keyof typeof SETTINGS_ZH, string> = {
     'Upper limit for the table-of-contents and chapter cache; least recently used entries are evicted first. 0 = keep no cache, so every read fetches again.',
   'config.field.localImportMaxBytes.label': 'Local file import limit',
   'config.field.localImportMaxBytes.meaning':
-    'Size limit shared by TXT / EPUB local imports; streaming and parsing judge by the same number, so a file is never read in and then refused at parse time.',
+    'File size limit for all local books. Uploads and parsing use the same limit.',
   'config.field.agentTools.label': 'AI tool exposure',
   'config.agent.deny': 'Deny',
   'config.agent.ask': 'Ask every time',
@@ -308,7 +307,8 @@ export const SETTINGS_EN: Record<keyof typeof SETTINGS_ZH, string> = {
   'config.field.agentRead.label': 'Read online chapters',
   'config.field.agentRead.meaning': 'Send the requested online chapter text to the model.',
   'config.field.agentLocalRead.label': 'Read local books',
-  'config.field.agentLocalRead.meaning': 'Local TXT and EPUB contents and chapter text may be sent to the model.',
+  'config.field.agentLocalRead.meaning':
+    'Local book contents lists and chapter text may be sent to the model. PDF page images stay local.',
   'config.field.agentShelfRead.label': 'View bookshelf',
   'config.field.agentShelfRead.meaning': 'List titles and reading progress, including local books.',
   'config.field.agentShelfWrite.label': 'Add books and save progress',

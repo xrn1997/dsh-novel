@@ -48,7 +48,7 @@ export function useMoyuTurnProjections(
         return cached
       }
       const body = chapterBodyProjection(content, chapterName)
-      const projected = extractMoyuTurnBlocks(body.content).map((block) => ({
+      const projected = extractMoyuTurnBlocks(body.content, chapterName).map((block) => ({
         ...block,
         paragraphIndex: block.paragraphIndex + body.paragraphBase,
       }))

@@ -86,17 +86,18 @@ export async function importEpub(
 ): Promise<EpubImportData> {
   const archive = await openEpubArchive(bytes, limits)
   try {
-    return await orchestrate(archive, outputDir, limits)
+    return await importEpubArchive(archive, outputDir, limits)
   } finally {
     // 失败时归档自己已关（archive.ts 口径③），这里是两条路径共用的收尾；关闭是幂等的
     archive.close()
   }
 }
 
-async function orchestrate(
+/** 本地书按归档内的清单区分 EPUB 与 DOCX。复用已经安全检查的句柄，关闭由打开方负责。 */
+export async function importEpubArchive(
   archive: EpubArchive,
   outputDir: string,
-  limits: Partial<EpubLimits>,
+  limits: Partial<EpubLimits> = {},
 ): Promise<EpubImportData> {
   const budget: EpubLimits = { ...DEFAULT_EPUB_LIMITS, ...limits }
   const domLimits: XmlLimits = { depth: budget.xmlDepth, nodes: budget.xmlNodes }

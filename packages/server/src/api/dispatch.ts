@@ -404,7 +404,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
       if (!resGone()) res.end()
     })
   },
-  // ── 本地书（TXT / EPUB）面 ────────────────────────────────────────────
+  // ── 本地书 ──────────────────────────────────────────────────────────
   local: async ({ res, service, url }) => {
     // id 在 query（测试钉死），不是路径段——路径段里出现 'id' 不匹配任何表项
     const id = requireQuery(url, PARAMS.id)
@@ -419,7 +419,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
       max,
       (m) => `文件超过 ${formatByteLimit(m)} 上限：可在插件设置的「本地文件导入上限」（localImportMaxBytes）调大`,
     )
-    // 分流（TXT/EPUB 按内容）、发布与自动上架全归门面；回执就是 wire 的 LocalImportResponse
+    // 格式分流、发布与自动上架由门面负责，回执使用 wire 的 LocalImportResponse。
     writeOk(res, await service.localImport(bytes, name))
   },
   localDocument: async ({ res, service, url }) => {
@@ -431,8 +431,11 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     const id = requireQuery(url, PARAMS.id)
     const resourceId = requireQuery(url, PARAMS.resourceId)
     // 资源读口只认不透明 ID（查资源表 → 打开文件）：查不到/文件不在都在**发头之前**抛（404）
-    const resource = await service.getLocalResource(id, resourceId)
-    pipeBinary(res, resource, `本地资源（${resourceId}）`)
+    await withDisconnectAbort(res, async (signal) => {
+      const resource = await service.getLocalResource(id, resourceId, signal)
+      if (signal.aborted) resource.stream.destroy()
+      else pipeBinary(res, resource, `本地资源（${resourceId}）`)
+    })
   },
   localWarnings: async ({ res, service, url }) => {
     // 导入说明按需查看（不随每次取章重复携带）

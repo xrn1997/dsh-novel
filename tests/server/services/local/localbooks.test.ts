@@ -320,9 +320,9 @@ describe('格式判定与 TXT 存量', () => {
     expect(r).toMatchObject({ format: 'epub', title: '图文样本', chapterCount: 2, encoding: null })
   })
 
-  it('ZIP 魔数即走 EPUB 路径：没有 mimetype 的普通 ZIP 报错，不做 TXT 兜底', async () => {
+  it('ZIP 预检后按清单分流：缺 mimetype 的 EPUB 报错，不做 TXT 兜底', async () => {
     const { lb, dir } = await mk()
-    // 缺 mimetype 不是「不是 EPUB 的文件」，而是 EPUB 路径上的失败（包层点名它）——分流只看魔数，
+    // 已按容器清单识别 EPUB，缺 mimetype 由包层点名。
     // 落回 TXT 会让一个 ZIP 被 GBK 解成一整本乱码并以 200 入架（失败冒充成功）
     const err: unknown = await lb
       .import(makeEpubFixture('epub-missing-mimetype'), '缺身份.epub')
@@ -634,6 +634,65 @@ describe('EPUB 发布、重启读取与资源读口', () => {
     expect(await fs.readFile(metaFile, 'utf8')).toBe(before)
   })
 
+  it('文档发布后首读复用本次生成的索引，删除时同步失效', async () => {
+    const { lb, dir } = await mk()
+    const { bookKey, warnings } = await lb.import(Buffer.from('<h1>起</h1><p>海风</p><img alt="灯塔">'), '海.html')
+    const file = path.join(dir, 'local', bookKey.slice('local:'.length) + '.json')
+    const expected = warnings.slice()
+    expect(expected).toHaveLength(1)
+    warnings.length = 0
+    await fs.writeFile(file, '{损坏的元数据')
+    expect(await textOf(lb, bookKey, 0)).toContain('海风')
+    expect(await lb.getImportWarnings(bookKey)).toEqual(expected)
+    await lb.remove(bookKey)
+    await expect(lb.getToc(bookKey)).rejects.toBeInstanceOf(LocalArtifactNotFoundError)
+  })
+
+  it('文档索引以 UTF-8 字节为界，破坏区间、页图归属或正文时拒绝交回错误文字', async () => {
+    const { dir } = await mk()
+    const id = '55555555-5555-4555-8555-555555555555'
+    const key = `local:${id}`
+    const file = path.join(dir, 'local', id + '.json')
+    const body = path.join(dir, 'local', id, 'content.utf8')
+    await fs.mkdir(path.dirname(body))
+    await fs.writeFile(body, '水📚火')
+    const first = { name: '甲', start: 0, end: 3 }
+    const next = { name: '乙', start: 3, end: 10 }
+    const doc = {
+      schemaVersion: 3,
+      format: 'markdown',
+      title: '书',
+      author: null,
+      originalName: '书.md',
+      importedAt: 1,
+      encoding: 'utf-8',
+      chapters: [first, next],
+      warnings: [],
+    }
+    for (const bad of [
+      { ...doc, chapters: [] },
+      { ...doc, chapters: [{ ...first, start: 1 }, next] },
+      { ...doc, chapters: [first, { ...next, start: 4 }] },
+      { ...doc, chapters: [first, { ...next, start: 2 }] },
+      { ...doc, chapters: [first, { ...next, end: 1 }] },
+      { ...doc, chapters: [first, { ...next, end: Number.MAX_SAFE_INTEGER }] },
+      { ...doc, format: 'pdf' },
+      { ...doc, chapters: [{ ...first, page: { width: 1, height: 1 } }] },
+      { ...doc, format: 'pdf', chapters: [{ ...first, page: { width: 1, height: 0 } }] },
+    ]) {
+      await fs.writeFile(file, JSON.stringify(bad))
+      const books = await LocalBooks.create(dir)
+      await expect(books.getToc(key)).rejects.toBeInstanceOf(LocalMetaFormatError)
+    }
+    await fs.writeFile(file, JSON.stringify(doc))
+    const books = await LocalBooks.create(dir)
+    expect(await textOf(books, key, 0)).toBe('水')
+    expect(await textOf(books, key, 1)).toBe('📚火')
+    await fs.truncate(body, 6)
+    await expect(textOf(books, key, 1)).rejects.toThrow(/截断/)
+    expect(await textOf(books, key, 0)).toBe('水')
+  })
+
   it('不认识的 schemaVersion / format：具名拒绝，不静默落进 TXT 分支', async () => {
     const { lb, dir } = await mk()
     const writeMeta = async (id: string, meta: unknown): Promise<void> => {
@@ -653,10 +712,10 @@ describe('EPUB 发布、重启读取与资源读口', () => {
     }
     // 未来版本：磁盘上有、本版本不认识——静默当 TXT 会拿偏移表读文档索引（存量书全部打不开）
     const future = '44444444-4444-4444-8444-444444444444'
-    await writeMeta(future, { ...base, schemaVersion: 3 })
+    await writeMeta(future, { ...base, schemaVersion: 999 })
     const futureErr: unknown = await lb.getToc(`local:${future}`).catch((e: unknown) => e)
     expect(futureErr).toBeInstanceOf(LocalMetaVersionError)
-    expect((futureErr as Error).message).toMatch(/版本不认识.*3/s)
+    expect((futureErr as Error).message).toMatch(/版本不认识.*999/s)
 
     // 版本认识、format 不认识：同一类拒绝（不猜它是哪种格式）
     const wrongFormat = '55555555-5555-4555-8555-555555555555'
@@ -778,7 +837,7 @@ describe('本地文件的终点判据：坏字节不许冒充可读文本', () =
     expect(r.encoding).toBe('gbk')
   })
 
-  it('%PDF- 与 BOOKMOBI 具名魔数：明确拒收并点名是哪一种容器（不再落成一本乱码书）', async () => {
+  it('损坏的 PDF 与不支持的 BOOKMOBI 具名拒收，不回退文本', async () => {
     const lb = await mk()
     const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.from('%\xe2\xe3\xcf\xd3\n'), Buffer.alloc(512)])
     await expect(lb.import(pdf, 'scan.pdf')).rejects.toThrow(/PDF/)

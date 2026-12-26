@@ -38,7 +38,7 @@ export const PROBE_ERROR_KINDS: Record<ProbeErrorCode, ProbeErrorKind> = {
   Error: 'network',
 }
 
-/** 本地书（TXT/EPUB）的保留源 id——跨半契约常量的唯一主人：client 与测试直接 import，服务半 re-export；改名只改这一行。 */
+/** 所有本地格式共用保留源 id。客户端与测试直接引用，服务端再导出。 */
 export const LOCAL_SOURCE_ID = '__local__'
 
 // ── 书源面 ──────────────────────────────────────────────────────────────

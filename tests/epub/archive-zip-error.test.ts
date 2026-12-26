@@ -81,7 +81,7 @@ describe('EPUB 归档底层 error', () => {
       (e: unknown) => e,
     )
     if (!(err instanceof Error)) throw new Error('预期 Error 拒绝值')
-    expectEpubError(err, /EPUB 归档底层读取失败/)
+    expectEpubError(err, /ZIP 归档底层读取失败/)
     expect(zip.closed, '失败路径关归档').toBe(true)
     await expect(archive.read('mimetype')).rejects.toThrow(/已关闭/)
   })

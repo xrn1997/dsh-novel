@@ -41,8 +41,9 @@ export interface LocalLifecycleCopies {
   /** 章数读口：补数只要一个数，不走会造整套展示条目的 `getToc` */
   chapterCount(bookKey: string): Promise<number>
   getSupplement(bookKey: string, documentId: string): Promise<ChapterContent>
-  getResource(bookKey: string, resourceId: string): Promise<LocalResource>
+  getResource(bookKey: string, resourceId: string, signal?: AbortSignal): Promise<LocalResource>
   getImportWarnings(bookKey: string): Promise<LocalImportWarning[]>
+  dispose?(): Promise<void>
 }
 
 /** 架位 adapter：只声明本生命周期用到的动词（书架的其余语义不在这条缝上）。 */
@@ -71,18 +72,46 @@ export interface LocalLifecycleParts {
 
 export class LocalLifecycle {
   private readonly parts: LocalLifecycleParts
+  private readonly writes = new Set<Promise<unknown>>()
+  private closing: Promise<void> | null = null
 
   constructor(parts: LocalLifecycleParts) {
     this.parts = parts
   }
 
+  /** 先封住写入口并停止解析，再等副本回收或架位变更结束，才能把同一目录交给下个实例。 */
+  dispose(): Promise<void> {
+    this.closing ??= Promise.resolve().then(async () => {
+      try {
+        await this.parts.copies?.dispose?.()
+      } finally {
+        await Promise.allSettled(this.writes)
+      }
+    })
+    return this.closing
+  }
+
+  private async write<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.closing) throw new Error('插件已卸载，拒绝本地书写入')
+    const task = Promise.resolve().then(operation)
+    this.writes.add(task)
+    try {
+      return await task
+    } finally {
+      this.writes.delete(task)
+    }
+  }
+
   /**
    * 导入即落架：副本发布成功后才入架；入架失败则回收**本次**副本再原样抛错。
    *
-   * 回收的必要性：发布出去的 EPUB 是一整棵目录、TXT 是两件文件——不回滚就留一份「长得像书但没人
-   * 认识」的副本（书架里没有它，用户既看不到也删不掉）。回收只碰本次 uuid 的路径（由副本库负责）。
+   * 回收只碰本次 uuid 的路径，避免留下用户在书架上看不到也删不掉的副本。
    */
-  async importBook(bytes: Buffer, name: string): Promise<LocalImportResponse> {
+  importBook(bytes: Buffer, name: string): Promise<LocalImportResponse> {
+    return this.write(() => this.publishToShelf(bytes, name))
+  }
+
+  private async publishToShelf(bytes: Buffer, name: string): Promise<LocalImportResponse> {
     const copies = this.requireCopies()
     const imported = await copies.import(bytes, name)
     let book: ShelfBook
@@ -111,12 +140,16 @@ export class LocalLifecycle {
   }
 
   /** 删一本：先副本、后架位（口径②）。本地键即使不在架也不去动磁盘——幽灵键不该删别人的文件。 */
-  async removeBook(bookKey: string): Promise<RemoveReceipt> {
-    return { removed: await this.removeShelfAndCopies(bookKey, false) }
+  removeBook(bookKey: string): Promise<RemoveReceipt> {
+    return this.write(() => this.removeShelfAndCopies(bookKey, false))
   }
 
   /** 批量删：按本清理，已成功删掉磁盘副本的条同步移出架位，失败的那本保留在架上可重试。 */
-  async removeBooks(bookKeys: readonly string[]): Promise<BatchRemoved> {
+  removeBooks(bookKeys: readonly string[]): Promise<BatchRemoved> {
+    return this.write(() => this.removeBatch(bookKeys))
+  }
+
+  private async removeBatch(bookKeys: readonly string[]): Promise<BatchRemoved> {
     const copies = this.parts.copies
     const uniq = [...new Set(bookKeys)]
     const shelfReady: string[] = []
@@ -141,9 +174,11 @@ export class LocalLifecycle {
   }
 
   /** 删本地书：点名的是磁盘上的本地书，**即使不在架也要清副本**；架位有就一并移走。 */
-  async removeLocalBook(bookKey: string): Promise<RemoveReceipt> {
-    this.requireCopies()
-    return { removed: await this.removeShelfAndCopies(bookKey, true) }
+  removeLocalBook(bookKey: string): Promise<RemoveReceipt> {
+    return this.write(() => {
+      this.requireCopies()
+      return this.removeShelfAndCopies(bookKey, true)
+    })
   }
 
   /**
@@ -173,11 +208,11 @@ export class LocalLifecycle {
   }
 
   /** 本地资源读口（流 / MIME / 字节数；磁盘路径不出服务层） */
-  getResource(bookKey: string, resourceId: string): Promise<LocalResource> {
-    return this.requireCopies().getResource(bookKey, resourceId)
+  getResource(bookKey: string, resourceId: string, signal?: AbortSignal): Promise<LocalResource> {
+    return this.requireCopies().getResource(bookKey, resourceId, signal)
   }
 
-  /** 本地导入告警（阅读器按需重看导入说明）：非 EPUB 恒空数组 */
+  /** 本地导入告警供阅读器按需重看。 */
   getImportWarnings(bookKey: string): Promise<LocalImportWarning[]> {
     return this.requireCopies().getImportWarnings(bookKey)
   }
@@ -205,12 +240,12 @@ export class LocalLifecycle {
 
   /** 单个删入口的合成：副本先走完，再移架位；任一命中即算删过（回执口径与单删/本地删一致）。
    *  架位真被移走后把**那一条**与剩余书架交给连带清理钩子。 */
-  private async removeShelfAndCopies(bookKey: string, localEvenIfOffShelf: boolean): Promise<boolean> {
+  private async removeShelfAndCopies(bookKey: string, localEvenIfOffShelf: boolean): Promise<RemoveReceipt> {
     const entry = this.parts.shelf.get(bookKey)
     const localRemoved = (await this.removeCopies([bookKey], localEvenIfOffShelf)) > 0
     const shelfRemoved = this.parts.shelf.remove(bookKey)
     if (shelfRemoved && entry !== undefined) await this.notifyRemoved([entry])
-    return shelfRemoved || localRemoved
+    return { removed: shelfRemoved || localRemoved }
   }
 
   /** 连带清理的单一出口：钩子缺席 / 没删到架位都不调用；失败只留痕，不影响删书回执。 */

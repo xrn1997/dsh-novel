@@ -1,6 +1,6 @@
 # 架构
 
-本文件是**结构、依赖方向、不变量与术语**的唯一规则家。它不写：流程与门（`AGENTS.md`）、决策的 why（`docs/adr/`）、用户用法（`README.md`）、路由与值形状的原文（`packages/shared/src/wire.ts` 与同目录 `wire-*` 模块）。代码与测试是最终真相；与本文冲突时改本文。
+本文约定结构、依赖方向、不变量与术语，以代码和测试为准。流程与门见 `AGENTS.md`，决策见 `docs/adr/`，用法见 `README.md`，线上契约见 `packages/shared/src/wire.ts` 与同目录 `wire-*` 模块。
 
 本文的边界不是约定：「Node 半与依赖方向」「浏览器半」两节由 `eslint.config.ts` 的 `boundaries/dependencies` 判；值依赖环与动态 import 白名单由 `tests/boundaries.test.ts` 判；构建期纯度由 `packages/plugin/tsdown.config.ts` 的 `dsh-novel-bundle-purity` 判。
 
@@ -35,7 +35,7 @@ packages/
   plugin/   发布包：@xrn1997/dsh-novel；入口、cordis patch、locale、icon、tsdown 与两份单文件声明
 ```
 
-**为什么这样拆、仍然只发布一个包**：`shared` / `engine` / `epub` / `server` / `client` 都是 `private: true` 的 workspace 包，用 `package.json` + `tsconfig` 锁方向；只有 `packages/plugin` 是发布包，它把 Node 半与浏览器半分别打成 `lib/index.js` / `lib/client.js`，npm 上仍只有一个 `@xrn1997/dsh-novel`。根 `package.json` 只是 workspace 工具链与门禁入口。
+`shared`、`engine`、`epub`、`server`、`client` 都是私有 workspace 包，由包清单与 tsconfig 锁定依赖方向。只有 `packages/plugin` 发布为 `@xrn1997/dsh-novel`，含 `lib/index.js`、`lib/client.js` 及 Node 侧工作线程。根包负责工具链与门禁。
 
 **workspace 包 ≠ DSH 组件**：DSH 的「组件」是 `cordis.patch.yml` 里的一条 `insert` row（独立 Loader entry / fiber，可单独启停），一个发布包可声明多条；`packages/*` 是构建期内部拆包，DSH 看不到。
 
@@ -71,7 +71,7 @@ packages/plugin/src/index.ts  组合根：配置解析 → 部件装配 → 三�
 - **错误**：认不出的规则语法在解析期抛 `UnsupportedRuleError`，带段级定位（`packages/engine/src/errors.ts`）；服务层只做投影，不吞错。
 - **校验**：配置 schema 由宿主 `schemastery` 提供（Cordis 装配契约）；HTTP body 由 `packages/shared` 的构造器与 `body-readers.ts` 成对保证。
 - **取值规约**：取位失败 → Miss、解析到空集合 → 空 List，两种值绝不折叠；唯一实现 `packages/engine/src/select.ts` 的 `reducePicked`。
-- **失败半径**：一份文档 / 一条声明 / 一处资源读不出，后果只作用在那一格；判据只住 `packages/epub/src/findings.ts` 的 `FINDING_RADII`，整本拒收只走 `rejectBook` / `bookError`。
+- **失败半径**：一份文档 / 一条声明 / 一处资源读不出，后果只作用在那一格；EPUB 判据只住 `packages/epub/src/findings.ts` 的 `FINDING_RADII`，整本拒收只走 `rejectBook` / `bookError`。
 - **后台任务**：任务态、终态、取消与整轮结果都在本仓持有者（`packages/server/src/services/jobs`、`.../reading/search-run.ts`）；**不登记宿主 `ctx.jobs`**——这些任务由插件 UI 触发、没有会话归属，登记会被所有会话的任务面板看见；写任务一槽、搜索一槽、分类轮次一槽（后提交即替换），任务态不持久化；取消只走插件自己的 wire 路由。
 - **数据根**：运行时数据全住 `$DSH_HOME/novel/`（未设 `DSH_HOME` 时 `~/.dsh/novel/`；`dataDir` 可改）：源清单、凭据文件（`secrets.json`）、书架与进度、页面缓存、本地书副本、听书音频缓存。
 - **落盘**：源清单、书架与凭据文件是内存活体 + 按文件名排队的原子写；凭据写入确认后才报成功，业务清单按条剥 auth；「不存在」与「损坏」不折叠；删书先删本地副本，失败则架位保留可重试。卸载时拒绝新任务，书源注册表封闸后等已受理的编辑落盘。同一 Node 环境按真实目录交接，模块重载后也等交接完成再读盘；创建期同样登记占位，卸载信号取消未完成初始化。
@@ -118,7 +118,7 @@ packages/client/src/
 架位凭 `bookKey` 认，不是一本书的全局身份；在线书的 `bookKey` 是命中行 URL，本地书是本地 id。阅读进度以 Node 半为真相，客户端只持可丢弃投影；连续滚动、翻页与摸鱼共用同一条阅读位置出口，模式只决定呈现方式。
 
 **本地书导入**
-按文件内容分流：ZIP 魔数走 EPUB，其余走 TXT 解码，两条路互不兜底。有损导入按失败半径逐格留痕（`GET /local/warnings`），只有书级故障整本拒收。删本地书先删磁盘副本，失败则架位保留可重试。
+`LocalBooks` 先认 PDF 签名与 ZIP 魔数，ZIP 共用归档预检，按包内结构区分 EPUB 与 DOCX。Markdown 和 HTML 按扩展名识别，普通文本走 TXT。容器损坏不回退到文本。`LocalDocuments` 在工作线程抽取新增格式的正文，v3 索引按 UTF-8 字节区间读取，保留旧 TXT 与 EPUB 读口。PDF 以页为章，重排与按需渲染的原版共用进度，扫描页自动显示原版。损失经 `GET /local/warnings` 留痕。
 
 **听书**
 起播参数按来源链读时求值（链序 = 优先级），逐格失败半径；合成按缓存键命中即回执、同键在途合并、取消位沿合并槽下传。朗读源按真实能力位分 T0 / T1 / T2。演员表与跨源图谱按书籍身份共用，可选章节导演只做默认关闭的后台复核。
@@ -132,7 +132,7 @@ packages/client/src/
 1. **I1 契约单源**：路由名 / 方法 / 值形状 / body 构造器只住 `wire.ts` 与 `wire-*`；body 读口只住 `body-readers.ts`；`wire` 家族零外部运行时依赖。
 2. **I2 书目字段集**：加 / 改书架元数据字段 = 改 `packages/shared/src/wire.ts` 的 `SHELF_META` + `pickShelfMeta`；工具面投影由 `tests/server/tools/schema-contract.test.ts` 的 `_ShelfWire` 逼你选投影或排除，别在各处写逐字段 `typeof` 筛键的抄本。
 3. **I3 宁炸不猜**：认不出的规则语法在解析期抛 `UnsupportedRuleError`，带段级定位；空结果冒充失败是最高罪。判「不适用」必须写理由。
-4. **I4 失败半径等于判据的主语**：一份文档 / 一条声明 / 一处资源读不出，后果只能作用在那一格，**每格都留痕**；判据只住 `FINDING_RADII`，整本拒收只走 `rejectBook` / `bookError` 两个具名出口。
+4. **I4 失败半径等于判据的主语**：一份文档 / 一条声明 / 一处资源读不出，后果只能作用在那一格，**每格都留痕**；EPUB 判据只住 `FINDING_RADII`，整本拒收只走 `rejectBook` / `bookError` 两个具名出口。
 5. **I5 取值规约**：取位失败 → Miss、解析到空集合 → 空 List，两种值绝不折叠；唯一实现 `reducePicked`。
 6. **I6 两半隔离与纯度**：浏览器半运行时 import 只认平台模块表与构建期内联依赖；宿主契约类型只许 `import type`；读宿主可选服务只经 `ctx.get`；两半只在 `packages/shared/src` 相交。
 7. **I7 前缀**：对外注册名一律带插件专属前缀（路由前缀 / 工具名 / 技能名 / locale 命名空间 / DOM 标记）；工具名字集合由 `tests/server/tools/tools.test.ts` 钉住。
@@ -163,6 +163,7 @@ packages/client/src/
 - **段级定位**：规则错误必须带段号与片段，不许只给一句「解析失败」。
 - **失败半径**：一份文档 / 一条声明 / 一处资源读不出时，后果只作用在那一格（`FINDING_RADII`）。
 - **架位**：书架上的一条记录，凭 `bookKey` 认；不是一本书的全局身份。禁用「书」指代架位。
+- **原版页图**是 PDF 某一页按需渲染的图片。资源标识只在所属架位内有效。文字重排、听书和导出仍取同一章的文字层。
 - **单位律**：条 / 本 / 家三种身份不许互读——逐源行数条、作品视图数本、参与集数家。
 - **参与集**：一次聚合搜索 / 浏览被允许参与的源集合（界面 / 发现面 / AI 工具面各一个谓词）。
 - **作品视图**：搜索结果按「书」归并后的呈现层视图；不碰书的身份与架位。禁用「合并结果」指它。

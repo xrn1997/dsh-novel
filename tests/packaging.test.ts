@@ -143,7 +143,14 @@ describe('包形态声明', () => {
     // 所以那份 map 是**产物的一部分**，必须显式随包发布；除此之外不许再带别的 map。
     expect(files).not.toContain('lib')
     expect(files).toEqual(
-      expect.arrayContaining(['lib/index.js', 'lib/index.d.ts', 'lib/client.js', 'lib/client.d.ts']),
+      expect.arrayContaining([
+        'lib/index.js',
+        'lib/index.d.ts',
+        'lib/client.js',
+        'lib/client.d.ts',
+        'lib/pdf-worker.js',
+        'lib/markup-worker.js',
+      ]),
     )
     expect(files).toContain('lib/client.js.map')
     for (const entry of files.filter((file) => file.endsWith('.map'))) {
@@ -374,8 +381,11 @@ describe('依赖边界：宿主语音服务的类型只借不依赖', () => {
     return readFileSync(file, 'utf8').replace(/\s+/g, ' ')
   }
 
-  it('大 TXT worker 的 iconv-lite 有运行时依赖声明（eval worker 里的 require 不会被打包器内联）', () => {
+  it('本地书 worker 能从发布包解析 TXT 编码库和 PDFium 的 WASM', () => {
     expect(recordAt(pkg, 'dependencies')['iconv-lite']).toBe('^0.7.3')
+    expect(textAt(pkg, 'dependencies', '@hyzyla/pdfium')).toBe(
+      textAt(jsonOf('packages/server/package.json'), 'dependencies', '@hyzyla/pdfium'),
+    )
   })
 
   it('`dsh-xiaomi-tts` 只以 type-only import/re-export 出现，且留在 devDependencies', () => {

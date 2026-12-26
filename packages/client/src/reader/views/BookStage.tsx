@@ -19,6 +19,7 @@ import type { PageCount, ParagraphHorizontalSpan } from '../reader-pagination.js
 import type { PageAnimation, PageColumns } from '../../app/store.js'
 import { chapterBodyProjection } from '../../app/util.js'
 import { ChapterBody } from './ChapterBody.js'
+import { originalPage, PdfPageView, type PdfPresentation } from './PdfPageView.js'
 import type { ChapterContent, LinkRole, ReadingTarget } from '@dsh-novel/shared/wire.js'
 
 export interface BookStageProps {
@@ -26,6 +27,7 @@ export interface BookStageProps {
   totalChapters: number
   chapterName: string
   content: ChapterContent | null
+  pdf?: PdfPresentation
   loading: boolean
   failed?: boolean
   tocReady?: boolean
@@ -185,7 +187,6 @@ export function BookStage(props: BookStageProps): ReactNode {
     fontSize,
     lineHeight,
     measure,
-    columnMode = 'auto',
     animation,
     initialRatio,
     takeModeAnchor,
@@ -205,6 +206,8 @@ export function BookStage(props: BookStageProps): ReactNode {
     probeParagraphRef,
   } = props
   const t = useCopy()
+  const page = originalPage(content, props.pdf)
+  const columnMode = page ? 'single' : (props.columnMode ?? 'auto')
 
   const stageRef = useRef<HTMLDivElement | null>(null)
   const trackRef = useRef<HTMLDivElement | null>(null)
@@ -367,8 +370,8 @@ export function BookStage(props: BookStageProps): ReactNode {
   }, [])
 
   const body = useMemo(
-    () => (content === null ? null : chapterBodyProjection(content, chapterName)),
-    [content, chapterName],
+    () => (content === null || page ? null : chapterBodyProjection(content, chapterName)),
+    [content, chapterName, page],
   )
 
   // 注册翻页模式阅读探针：供「听书」按钮精准从当前页第一段起播
@@ -483,6 +486,7 @@ export function BookStage(props: BookStageProps): ReactNode {
   }, [
     content,
     chapterIndex,
+    page,
     layout.columnWidth,
     layout.columnGap,
     layout.columnsPerSpread,
@@ -721,7 +725,17 @@ export function BookStage(props: BookStageProps): ReactNode {
                     data-chapter={chapterIndex}
                     className={chapterClass}
                   >
-                    <h2 className="novel-rdr-mark">{chapterName}</h2>
+                    {page && props.pdf ? (
+                      <PdfPageView
+                        key={page.resourceId}
+                        page={page}
+                        name={chapterName}
+                        bookKey={bookKey}
+                        view={props.pdf}
+                      />
+                    ) : (
+                      <h2 className="novel-rdr-mark">{chapterName}</h2>
+                    )}
                     {body !== null && (
                       <ChapterBody
                         content={body.content}

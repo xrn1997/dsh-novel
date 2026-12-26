@@ -19,6 +19,7 @@ import { ttsErrorMessage } from '../../tts/tts-error.js'
 import { displayChapterTitle, isDarkPaper, paperInk, paperLiveInk, centerInScroller } from '../../app/util.js'
 import { ErrorBanner } from '../../ui/bits.js'
 import { BookStage } from './BookStage.js'
+import { usePdfPresentation } from './PdfPageView.js'
 import { ChapterShell } from './ReaderChapterShell.js'
 import { ListenFromButton, useListenFromParagraph } from './listen-from-paragraph.js'
 import { ExportPanel } from '../../app/views/ExportPanel.js'
@@ -83,6 +84,11 @@ export function ReaderView({
   } = tts
   const { yielded: followYielded, takeOver: takeOverReading, moyuPort } = follow
   const currentChapterContent = chapters[currentChapter] ?? null
+  const pdf = usePdfPresentation(bookKey, currentChapterContent, () => {
+    takeOverReading()
+    // 之前的书页高度也会随版式改变。用现有导航机制把当前页重新放在视口内。
+    session.requestJump(currentChapter)
+  })
 
   /** 角落浮层、注释载荷、Esc 归属、离开一问与入架写入归 `client/reader/reader-scene.ts`；视图只持它的
    *  投影与命令，外加一份导出范围草稿（缺省/档位/校验归 `export-run`）。 */
@@ -416,6 +422,7 @@ export function ReaderView({
         importNotesCount={importNotes?.length ?? 0}
         exportState={exportState}
         listening={listen.showing}
+        pdfToggle={isMoyu ? null : pdf.button}
         exportPanel={isMoyu ? null : exportPanel}
         prefsPanel={isMoyu ? null : prefsPanel}
         onExitToShelf={() => {
@@ -441,6 +448,7 @@ export function ReaderView({
         onListen={togglePill}
       />
       {/* 错误重试要真的重拉：会话错误走 session.retry，导出错误才复位导出态。 */}
+      {pdf.dialog}
       {shownError !== null && (
         <ErrorBanner
           error={shownError}
@@ -500,6 +508,7 @@ export function ReaderView({
             totalChapters={toc?.length ?? 0}
             chapterName={displayChapterTitle(toc?.[currentChapter]?.name, currentChapter, t)}
             content={currentChapterContent}
+            pdf={pdf.view}
             loading={loadingIdx !== null}
             failed={error !== null}
             tocReady={toc !== null}
@@ -517,7 +526,9 @@ export function ReaderView({
             listenFollowing={listen.showing && !followYielded}
             locateTick={pagedLocateTick}
             paperDark={isDarkPaper(prefs.paperColor)}
-            keyboardBlocked={sceneState.surface !== null || sceneState.askShelf || (listen.showing && ttsSettingsOpen)}
+            keyboardBlocked={
+              pdf.expanded || sceneState.surface !== null || sceneState.askShelf || (listen.showing && ttsSettingsOpen)
+            }
             onNavigate={onBodyNavigate}
             onChangeChapter={onPagedChangeChapter}
             onReportRatio={onPagedReportRatio}
@@ -548,6 +559,7 @@ export function ReaderView({
                   key={i}
                   index={i}
                   content={content}
+                  pdf={pdf.view}
                   name={displayChapterTitle(toc?.[i]?.name, i, t)}
                   bookKey={bookKey}
                   onNavigate={onBodyNavigate}

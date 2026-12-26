@@ -46,7 +46,7 @@ export const CHAPTER_RE =
   /^\s*(?:第[0-9零一二三四五六七八九十百千万亿两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+[章卷回节集部篇]|[章卷回节集部篇][0-9零一二三四五六七八九十百千万亿两壹贰叁肆伍陆柒捌玖拾佰仟萬億]+|序章|楔子|番外|尾声|后记|Chapter\s*\d+)\s*[:：.、\s]*(.*)$/
 
 /** 按标题行切章，返回字符偏移表（start=标题行之后，end=下一标题行之前/EOF） */
-export function splitChapters(text: string): ChapterSpan[] {
+export function splitChapters(text: string, maxTitleLength = Infinity): ChapterSpan[] {
   const spans: ChapterSpan[] = []
   let segStart = 0
   let name: string | null = null
@@ -58,7 +58,7 @@ export function splitChapters(text: string): ChapterSpan[] {
     const lineEnd = nl === -1 ? len : nl
     const rawLine = text.slice(offset, lineEnd)
     const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
-    if (CHAPTER_RE.test(line)) {
+    if (line.length <= maxTitleLength && CHAPTER_RE.test(line)) {
       if (name !== null)
         spans.push({ name, start: segStart, end: Math.max(segStart, offset - 1) }) // 上一段：结束于本行行首前
       else if (offset > 0 && text.slice(0, offset).trim() !== '') {

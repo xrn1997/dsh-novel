@@ -45,13 +45,13 @@ export async function addShelfSeat(
 /**
  * 删除确认文案（书架卡片 ✕ 流程与多选「删除所选」流程）。
  * 本地书删除的服务端真相：shelf DELETE 对 local: 前缀连带删 dataDir/local/ 下**这份导入的全部落盘物**
- * （TXT 是原文 + 元数据；EPUB 是原文 + 派生的文档/资源整棵目录）——导入时落盘的拷贝，插件不持有
+ * （包括原文、元数据和各格式的派生产物）——导入时落盘的拷贝，插件不持有
  * 用户原始文件的路径，原始文件永远不动。文案必须把这个区分说清：不点名「副本 + 原始文件不受影响」，
  * 用户会误以为删除动了自己硬盘上的原件（或反过来以为副本还在）。
  */
 
 /** 删除确认文案：confirm=确认行（含书名）；warn=本地书的副本连删说明（在线书为 null）。
- *  文案刻意不说「txt」：本地书现在有 TXT 与 EPUB 两种，落盘形态不同，用户要认的是
+ *  各种格式的本地书落盘形态不同，用户要认的是
  *  「数据目录里的那份副本」这件事本身（服务端删的是整个 uuid 副本，两种格式一致）。 */
 export function deleteBookCopy(
   title: string,
@@ -141,7 +141,9 @@ export function shelfSourceTag(b: ShelfEntry, t: Translate = zhTranslate): { tex
 
 /** 导入回执的格式标签（**从服务端回执的 `format` 来**，不按书名/后缀猜）：它认的是服务端那次导入的元数据。 */
 export function localImportLabel(b: LocalImportResponse, t: Translate = zhTranslate): string {
-  const format = b.format === 'epub' ? 'EPUB' : 'TXT'
+  if (b.format === 'pdf')
+    return plural(t, b.chapterCount, 'shelf.importPdf.one', 'shelf.importPdf.other', { n: b.chapterCount })
+  const format = b.format === 'markdown' ? t('shelf.markdown') : b.format.toUpperCase()
   return plural(t, b.chapterCount, 'shelf.importFormat.one', 'shelf.importFormat.other', { format, n: b.chapterCount })
 }
 

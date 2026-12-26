@@ -83,9 +83,18 @@ export type ContentNode =
   | { kind: 'break'; id: string }
   | { kind: 'rule'; id: string }
 
-/** 章节正文：文字面是纯文本章（TXT/在线/存量缓存），图文面是导入期规范化后的树；不做自动猜测，客户端按 kind 分支。
+/** PDF 一页对应一章。原版只暴露页图的资源标识和占位尺寸，不把上传文件送进浏览器。 */
+export interface PdfPage {
+  resourceId: string
+  width: number
+  height: number
+}
+
+/** 章节正文：文字面可带 PDF 原页，空文字层仍可读原版。图文面是导入期规范化后的树。
  *  rich 不另存文字——第二份文本会与树分叉（导出/AI/阅读器读到不同正文）。 */
-export type ChapterContent = { kind: 'text'; text: string } | { kind: 'rich'; documentId: string; nodes: ContentNode[] }
+export type ChapterContent =
+  | { kind: 'text'; text: string; pdfPage?: PdfPage }
+  | { kind: 'rich'; documentId: string; nodes: ContentNode[] }
 
 /** 目录条目：`target` 为 null 只用于有子节点的分组标题（如只有卷名）。叶条目指向「阅读单元 + 文档内锚点」；
  *  同一 XHTML 的多个锚点是各自跳转的条目，不复制成多章。 */
@@ -121,10 +130,21 @@ export interface LocalImportWarning {
   resource: string | null
 }
 
-/** 本地导入回执：`ShelfBook` + 章数/格式/编码/告警；`encoding=null` = 不适用（EPUB 各文档可能各自编码）。 */
+/** 文件选择器与服务端的文本扩展名提示共用这份表。容器仍以实际文件内容为准。 */
+export const LOCAL_BOOK_EXTENSIONS = {
+  txt: ['.txt'],
+  epub: ['.epub'],
+  pdf: ['.pdf'],
+  markdown: ['.md', '.markdown'],
+  html: ['.html', '.htm', '.xhtml'],
+  docx: ['.docx'],
+} as const
+export type LocalBookFormat = keyof typeof LOCAL_BOOK_EXTENSIONS
+
+/** 本地导入回执：`ShelfBook` + 章数/格式/编码/告警。没有整本字符编码的格式返回 null。 */
 export type LocalImportResponse = ShelfBook & {
   chapterCount: number
-  format: 'txt' | 'epub'
+  format: LocalBookFormat
   encoding: string | null
   warnings: LocalImportWarning[]
 }

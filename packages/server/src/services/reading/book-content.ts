@@ -144,5 +144,5 @@ export class BookContent {
 
 /** text 过行规约；rich 原样（结构映射由 shared/chapter-text 的投影负责）。幂等，重复过手无害。 */
 function normalizeText(content: ChapterContent): ChapterContent {
-  return content.kind === 'text' ? { kind: 'text', text: normalizeChapterText(content.text) } : content
+  return content.kind === 'text' ? { ...content, text: normalizeChapterText(content.text) } : content
 }

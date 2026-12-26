@@ -268,14 +268,15 @@ describe('ShelfView 接线（deps seam 驱动）', () => {
     navigate({ name: 'shelf' })
   })
 
-  it('导入入口收 .txt 与 .epub（accept 是用户唯一的格式提示）', async () => {
+  it('导入入口可选 TXT、EPUB、PDF、Markdown、HTML 和 DOCX', async () => {
     const deps = coreDeps({ apiGet: vi.fn(async () => []) })
     render(createElement(ShelfView, { deps }))
-    const input = document.querySelector('.novel-file-hidden') as HTMLInputElement
+    const input = screen.getByLabelText<HTMLInputElement>('导入本地书籍', { selector: 'input' })
     // 卡片随空架加载完成才渲染（加载中是骨架）
-    await waitFor(() => expect(screen.getByText('导入 TXT / EPUB')).toBeTruthy())
-    expect(input.accept).toContain('.txt')
-    expect(input.accept).toContain('.epub')
+    await screen.findByRole('button', { name: '导入本地书籍' })
+    expect(input.accept.split(',')).toEqual(
+      expect.arrayContaining(['.txt', '.epub', '.pdf', '.md', '.markdown', '.htm', '.html', '.docx']),
+    )
   })
 
   it('导入带回持久警告：不自动跳阅读器，就地把服务端书名/作者与格式交代清楚', async () => {

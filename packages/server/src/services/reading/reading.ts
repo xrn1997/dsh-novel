@@ -247,6 +247,7 @@ export class ReadingService {
       planStore: this.planStore,
       webview: this.webview,
       disposeTts: () => this.tts?.service.dispose() ?? Promise.resolve(),
+      disposeLocal: () => this.localBooks.dispose(),
       disposeShelf: () => this.shelf.dispose(),
       disposeTtsEngines: () => this.tts?.engines.dispose() ?? Promise.resolve(),
       flush: () => this.flush(),
@@ -413,7 +414,7 @@ export class ReadingService {
   }
   // ── 本地书动词 ──
 
-  /** 本地导入（TXT / EPUB 按**内容**分流）+ 自动上架：导入即落架与入架失败的回收归本地书生命周期，
+  /** 本地导入 + 自动上架：导入即落架与入架失败的回收归本地书生命周期，
    *  门面只委托并回显 wire 的 `LocalImportResponse`。 */
   async localImport(bytes: Buffer, name: string): Promise<LocalImportResponse> {
     return this.localBooks.importBook(bytes, name)
@@ -425,8 +426,8 @@ export class ReadingService {
   }
 
   /** 本地资源读口（流/MIME/字节数；磁盘路径不出服务层） */
-  getLocalResource(bookKey: string, resourceId: string): Promise<LocalResource> {
-    return this.localBooks.getResource(bookKey, resourceId)
+  getLocalResource(bookKey: string, resourceId: string, signal?: AbortSignal): Promise<LocalResource> {
+    return this.localBooks.getResource(bookKey, resourceId, signal)
   }
 
   /** 本地导入告警（阅读器按需重看导入说明）：非 EPUB 恒空数组 */

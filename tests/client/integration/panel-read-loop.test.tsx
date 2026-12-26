@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NovelView } from '../../../packages/client/src/app/views/NovelView.js'
 import { navigate, routeStore } from '../../../packages/client/src/app/store.js'
-import { planarNavigation } from '@dsh-novel/shared/wire.js'
+import { planarNavigation, resourceUrl } from '@dsh-novel/shared/wire.js'
 import type { BookNavigation, ChapterContent, ChapterEntry, ShelfEntry } from '@dsh-novel/shared/wire.js'
 
 /**
@@ -126,5 +126,56 @@ describe('面板级读链路（真实 api 层 + fetch 边界）', () => {
     await waitFor(() => expect(screen.getAllByText(/正文一段/).length).toBeGreaterThan(0))
     const called = fetchMock.mock.calls.map((call) => urlOf(call[0]))
     expect(called.some((url) => url.includes('/novel-api/local/import'))).toBe(true)
+  })
+
+  it.each(['正文可重排', ''])('PDF 阅读器显示原页，可重排时支持来回切换，图像失败能重试（%s）', async (text) => {
+    const book = { ...entry, bookKey: 'local:pdf', sourceId: '__local__', title: '纸页', sourceName: null }
+    const page = { resourceId: 'page-0', width: 900, height: 1200 }
+    const toc = [{ name: '第 1 页', url: 'local:pdf#0' }]
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = urlOf(input)
+      if (url.includes('/shelf')) return ok(init?.method === 'PUT' ? book : [book])
+      if (url.includes('/local/warnings')) return ok([])
+      if (url.includes('/navigation')) return ok({ chapters: toc, items: planarNavigation(toc) })
+      if (url.includes('/chapter')) return ok({ kind: 'text', text, pdfPage: page })
+      throw new Error(`未预期的请求 ${url}`)
+    })
+    render(createElement(NovelView))
+    fireEvent.click(await screen.findByText('纸页'))
+    if (text) {
+      await screen.findByText(text)
+      fireEvent.click(screen.getByRole('button', { name: '查看 PDF 原版' }))
+    }
+    const img = await screen.findByRole('img', { name: '第 1 页原版' })
+    expect(img.getAttribute('src')).toBe(resourceUrl(book.bookKey, page.resourceId))
+    if (!text) expect(screen.queryByRole('button', { name: '切换到文字重排' })).toBeNull()
+    fireEvent.click(img)
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }))
+    fireEvent.error(img)
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    await screen.findByRole('img', { name: '第 1 页原版' })
+    if (text) {
+      fireEvent.click(screen.getByRole('button', { name: '切换到文字重排' }))
+      await screen.findByText(text)
+      expect(screen.queryByRole('img', { name: '第 1 页原版' })).toBeNull()
+    }
+  })
+
+  it('PDF 上传被拒时留在书架并展示具体的失败原因', async () => {
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) =>
+      urlOf(input).includes('/local/import')
+        ? new Response(JSON.stringify({ ok: false, error: { code: 'BadRequest', message: 'PDF 需要密码' } }), {
+            status: 400,
+          })
+        : ok([]),
+    )
+    render(createElement(NovelView))
+    const picker = await screen.findByLabelText('导入本地书籍', { selector: 'input' })
+    fireEvent.change(picker, { target: { files: [new File(['%PDF-'], 'encrypted.pdf')] } })
+    await screen.findByText(/PDF 需要密码/)
+    expect(routeStore.get().route.name).toBe('shelf')
   })
 })

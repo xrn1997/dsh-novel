@@ -101,7 +101,7 @@ export function apiSend<T>(target: RouteTarget<WriteMethod>, body?: unknown, sig
   return request<T>(target.path, target.method, body, signal)
 }
 
-/** 原始字节上传（本地书导入 TXT / EPUB，UI）：octet-stream body，响应仍走信封 */
+/** 书架导入本地书。请求传原始字节，响应仍走信封。 */
 export async function apiUpload<T>(pathWithQuery: string, body: Blob): Promise<T> {
   let res: Response
   try {

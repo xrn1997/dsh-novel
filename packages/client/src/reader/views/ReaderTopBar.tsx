@@ -29,6 +29,7 @@ export function ReaderTopBar(props: {
   importNotesCount: number
   exportState: ExportRunState
   listening: boolean
+  pdfToggle?: ReactNode
   /** 导出面板（视图给）：只在非摸鱼模式下渲染，且必须是工具栏的子元素。 */
   exportPanel: ReactNode
   /** Aa 面板（视图给）：同样挂在工具栏内部。 */
@@ -132,6 +133,7 @@ export function ReaderTopBar(props: {
         </span>
       </button>
       <div className="novel-rdr-acts">
+        {props.pdfToggle}
         {/* 导入说明入口：**只在真有持久告警的本地书上出现**；面板只读，不重复取数、不写进度。 */}
         {hasImportNotes && (
           <button
