@@ -1,5 +1,5 @@
 import { isEngineError } from '@dsh-novel/engine/index.js'
-import type { JobState } from '@dsh-novel/shared/wire.js'
+import { JobRunningError } from '../jobs/job-holder.js'
 import { LocalArtifactNotFoundError, LocalFileTooLargeError, LocalImportError } from '../local/localbooks.js'
 import { EpubImportError } from '@dsh-novel/epub/errors.js'
 import { CredentialStoreReadOnlyError } from '../cache/vault.js'
@@ -124,14 +124,6 @@ export class BookNotOnShelfError extends Error {
     super(`书架里没有这本书: ${bookKey}`)
     this.name = new.target.name
     this.bookKey = bookKey
-  }
-}
-
-/** 运行中重复提交任务：路由层映射 409。类住在错误分类学单点；不要反向 import（errors → import-job 会与探针状态单点合成值环）。 */
-export class JobRunningError extends Error {
-  constructor(running: JobState) {
-    super(`已有任务在运行（${running.kind === 'import' ? '导入' : '验证'} ${running.done}/${running.total}）`)
-    this.name = 'JobRunningError'
   }
 }
 

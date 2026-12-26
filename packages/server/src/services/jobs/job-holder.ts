@@ -1,5 +1,5 @@
 import { assertNever } from '@dsh-novel/shared/assert-never.js'
-import type { JobProgress } from '@dsh-novel/shared/wire.js'
+import type { JobProgress, JobState } from '@dsh-novel/shared/wire.js'
 
 /**
  * 本仓任务持有者共用的终态 / 信号 / 保留期机械（`SourceJobs` / `SearchJobs` / `ExploreJobs`）。
@@ -9,6 +9,41 @@ import type { JobProgress } from '@dsh-novel/shared/wire.js'
 
 /** 任务终态词汇（持有者与测试共读这一份联合类型） */
 export type JobOutcomeStatus = 'completed' | 'killed' | 'failed'
+
+/** 目录和 PDF 页图按键共享一次读取，最后一个读者退场后才能取消上游。 */
+export interface SharedRead<T> {
+  abort(reason: unknown): void
+  promise: Promise<T>
+  waiters: number
+}
+
+export function waitForRead<T>(flight: SharedRead<T>, signal?: AbortSignal): Promise<T> {
+  flight.waiters++
+  if (signal === undefined) return flight.promise
+  return new Promise((resolve, reject) => {
+    const abort = (): void => {
+      const reason: unknown = signal.reason
+      if (--flight.waiters === 0) flight.abort(reason)
+      reject(reason instanceof Error ? reason : new Error(String(reason)))
+    }
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+    // 等待者全部离开后仍消费上游的迟到失败。
+    void flight.promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+  })
+}
+
+/** 单任务槽被占或后台工作队列已满。调用方可稍后重试。 */
+export class JobRunningError extends Error {
+  constructor(running: JobState | string) {
+    super(
+      typeof running === 'string'
+        ? running
+        : `已有任务在运行（${running.kind === 'import' ? '导入' : '验证'} ${running.done}/${running.total}）`,
+    )
+    this.name = new.target.name
+  }
+}
 
 /** 三个持有者的任务状态共有的终态三格；快照形状与槽政策仍各归各的 module。 */
 export interface JobTerminalState {

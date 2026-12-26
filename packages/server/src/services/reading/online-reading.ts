@@ -11,6 +11,7 @@ import type { ChapterReadOptions, TextSnapshot } from './book-content.js'
 import { ChapterNotFoundError, RuleMissingError, SourceNotFoundError } from '../http/errors.js'
 import { lruInsert, lruTouch } from '@dsh-novel/shared/lru.js'
 import { log } from '../http/log.js'
+import { type SharedRead, waitForRead } from '../jobs/job-holder.js'
 import { followPages } from '../sources/pagination.js'
 import type { FollowResult } from '../sources/pagination.js'
 import { absUrlKeepOption, assembleRequest, canonUrl } from '../http/request.js'
@@ -55,29 +56,6 @@ function makeTocMemo(memoKey: string, chapters: ChapterEntry[]): TocMemo {
   return { memoKey, chapters, canonicalUrls: new Set(chapters.map((c) => canonUrl(c.url))) }
 }
 
-interface TocFlight {
-  abort(reason: unknown): void
-  promise: Promise<TocMemo>
-  waiters: number
-}
-
-/** 等待者各自退场；只有结算前最后一个等待者取消才会中止共享抓取。无信号的读者等到结算。 */
-function waitForToc(flight: TocFlight, signal?: AbortSignal): Promise<TocMemo> {
-  flight.waiters++
-  if (signal === undefined) return flight.promise
-  return new Promise((resolve, reject) => {
-    const abort = (): void => {
-      const reason: unknown = signal.reason
-      if (--flight.waiters === 0) flight.abort(reason)
-      reject(reason instanceof Error ? reason : new Error(String(reason)))
-    }
-    if (signal.aborted) abort()
-    else signal.addEventListener('abort', abort, { once: true })
-    // 等待者全部离开后仍消费上游的迟到失败。
-    void flight.promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
-  })
-}
-
 /** 目录内存缓存上限：读面一次只读一本，留几本给换书/返回；超出按最久未用淘汰。 */
 const TOC_MEMO_LIMIT = 8
 
@@ -97,7 +75,7 @@ function redactUrlsIn(text: string): string {
 }
 
 export class OnlineReading {
-  private readonly tocInflight = new Map<string, TocFlight>()
+  private readonly tocInflight = new Map<string, SharedRead<TocMemo>>()
   private readonly tocMemo = new Map<string, TocMemo>()
   /** 按目录槽（memoKey）计序：refresh 写回即 +1。普通读只在自己起飞后该槽没发生 refresh 写回时才允许覆盖内存目录——
    *  晚到的旧结果不能把刚刷新的那一份盖回去；按槽隔离，不让 B 书的刷新误杀无关 A 书的回写。 */
@@ -147,7 +125,7 @@ export class OnlineReading {
     }
     const key = tocReadKey(sourceId, bookUrl, epoch, refresh)
     const inflight = this.tocInflight.get(key)
-    if (inflight !== undefined) return waitForToc(inflight, signal)
+    if (inflight !== undefined) return waitForRead(inflight, signal)
     const ctrl = new AbortController()
     const forget = (): void => {
       if (this.tocInflight.get(key) === flight) this.tocInflight.delete(key)
@@ -171,7 +149,7 @@ export class OnlineReading {
         return memo
       })
       .finally(forget)
-    const flight: TocFlight = {
+    const flight: SharedRead<TocMemo> = {
       promise,
       waiters: 0,
       abort(reason) {
@@ -181,7 +159,7 @@ export class OnlineReading {
       },
     }
     this.tocInflight.set(key, flight)
-    return waitForToc(flight, signal)
+    return waitForRead(flight, signal)
   }
 
   /** 将正文读取绑定到发起时的目录；刷新后仍可取原地址。替换规则或删除源则中断，不能交给另一代规则解释。 */

@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { JobRunningError } from '../http/errors.js'
 import { SourceIntake } from '../sources/intake.js'
-import { settleTerminal } from '../jobs/job-holder.js'
+import { JobRunningError, settleTerminal } from '../jobs/job-holder.js'
 import type { JobOutcomeStatus } from '../jobs/job-holder.js'
 import { SourceProber, reviewDueOf } from '../sources/probe.js'
 import type { ProbeResult } from '../sources/probe.js'
@@ -20,7 +19,6 @@ import type { JobIssue, JobStarted, JobState } from '@dsh-novel/shared/wire.js'
 export type JobKind = JobState['kind']
 export type ImportFile = { name: string; text: string }
 
-/** 类住在错误分类学单点（errors.ts）；re-export 保持既有 import 路径可用 */
 export { JobRunningError }
 
 const ISSUE_CAP = 200
