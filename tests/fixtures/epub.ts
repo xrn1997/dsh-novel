@@ -122,7 +122,7 @@ function recordOf(buf: Buffer, name: string): CentralRecord {
 }
 
 /** 破坏中央目录 偏移 16 的 CRC32 字段：内容没坏但校验值对不上——读端必须报 CRC，不许把坏数据当正文 */
-function breakCrc(buf: Buffer, name: string): Buffer {
+export function breakCrc(buf: Buffer, name: string): Buffer {
   const r = recordOf(buf, name)
   buf.writeUInt32LE((buf.readUInt32LE(r.offset + FIELD.crc) ^ 0xffffffff) >>> 0, r.offset + FIELD.crc)
   return buf
@@ -176,7 +176,7 @@ function breakLocalHeaderSignature(buf: Buffer, name: string): Buffer {
 }
 
 /** 砍掉末尾的 EOCD（22 字节、无归档注释）：归档再也定位不到中央目录 */
-function cutEndOfCentralDirectory(buf: Buffer): Buffer {
+export function cutEndOfCentralDirectory(buf: Buffer): Buffer {
   return buf.subarray(0, buf.length - 22)
 }
 
@@ -1515,6 +1515,31 @@ const FIXTURES: Record<string, () => Buffer> = {
   }), [
     ['OEBPS/ch1.xhtml', xhtmlOf('第一章', '<p id="a">甲<img src="images/fig.png" alt="坏图"/></p>')],
     ['OEBPS/images/fig.png', TRUNCATED_PNG],
+  ])),
+
+  /** SVG 不带固有尺寸，既作封面又作带目录锚点的插图。填充让累积解压预算能区分读取一次和两次。 */
+  'epub3-shared-unsized-svg': () => zipOf(pkgEntries(opfOf({
+    title: '共用无尺寸封面',
+    manifest: itemXml('ch1', 'ch1.xhtml') + itemXml('nav', 'nav.xhtml', { attrs: ' properties="nav"' })
+      + itemXml('cover', 'cover.svg', { type: 'image/svg+xml', attrs: ' properties="cover-image"' }),
+    spine: itemrefXml('ch1'),
+  }), [
+    ['OEBPS/ch1.xhtml', xhtmlOf('第一章', '<p>正文</p><img id="map" src="cover.svg" alt="地图"/>')],
+    ['OEBPS/nav.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
+      + '<body><nav epub:type="toc"><ol><li><a href="ch1.xhtml#map">地图</a></li></ol></nav></body></html>'],
+    ['OEBPS/cover.svg', '<svg xmlns="http://www.w3.org/2000/svg">' + ' '.repeat(8192)
+      + '<rect width="30" height="40" fill="red"/></svg>'],
+  ])),
+
+  /** 同一无尺寸 SVG 按插图出现两次，又是整页内联 SVG 的唯一引用。 */
+  'epub3-unsized-figures': () => zipOf(pkgEntries(opfOf({
+    title: '无尺寸插图',
+    manifest: TWO_CHAPTER_MANIFEST + itemXml('fig', 'fig.svg', { type: 'image/svg+xml' }),
+    spine: TWO_CHAPTER_SPINE,
+  }), [
+    ['OEBPS/ch1.xhtml', xhtmlOf('正文', '<p>甲<img src="fig.svg" alt="左"/><img src="fig.svg" alt="右"/></p>')],
+    ['OEBPS/ch2.xhtml', xhtmlOf('图形页', '<svg xmlns="http://www.w3.org/2000/svg"><image href="fig.svg"/></svg>')],
+    ['OEBPS/fig.svg', '<svg xmlns="http://www.w3.org/2000/svg"><circle cx="5" cy="5" r="5"/></svg>'],
   ])),
 
   /** 声明为封面的资源字节损坏：导入失败（不造一个「有效封面 URL」糊过去） */

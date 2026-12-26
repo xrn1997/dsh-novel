@@ -30,7 +30,6 @@ import type {
   EpubDocumentRef,
   EpubImportData,
   EpubResourceRef,
-  RegisteredResource,
   ScannedDocument,
 } from './import-support.js'
 
@@ -240,60 +239,49 @@ async function orchestrate(
    * 而封面失败是整本拒，那句报错必须带真正原因，不能指向导入已失败、用户看不到的告警面。
    */
   type Registration =
-    | { readonly ok: true; readonly resource: RegisteredResource }
+    | { readonly ok: true; readonly resource: EpubResourceRef }
     | { readonly ok: false; readonly reason: string }
 
   // ── 资源登记（按书内路径去重，含失败结果与 SVG 包装别名，防止坏图被多次重复解压计入体积）──
   const byPath = new Map<string, Registration>()
   const resources: Record<string, EpubResourceRef> = {}
+  const coverCandidate = pkg.coverCandidates[0]
+  const hasSize = (ref: EpubResourceRef): ref is EpubResourceRef & { width: number; height: number } =>
+    ref.width !== null && ref.height !== null
 
   /**
-   * 登记一份资源。**资源级**失败（`EpubResourceError`）在这里收口：留一条点名资源的痕，把原因交回调用方。
-   * 容器级失败（字节读不出、写不出产物）仍上抛——那是整本书的事实，不是一张图的事实。
+   * 只缓存资源自身的验证结果。引用处按用途判断可否绑定、逐处留痕，首个引用的要求不会影响后续引用。
+   * 只收资源级失败，容器级失败（字节读不出、写不出产物）仍上抛。
    */
-  const register = async (
-    srcPath: string,
-    context: string,
-    requireSize: boolean,
-    noteFailure = true,
-  ): Promise<Registration> => {
+  const register = async (srcPath: string): Promise<Registration> => {
     const hit = byPath.get(srcPath)
     if (hit !== undefined) return hit
+    let result: Registration
     try {
-      return await registerOnce(srcPath, context, requireSize, noteFailure)
+      result = await registerOnce(srcPath)
     } catch (e) {
       if (!(e instanceof EpubResourceError)) throw e
-      // 封面那一路传 `false`：失败立刻变整本拒，痕不会出现在任何告警面上——原因直接进 rejectBook 的报错句。
-      if (noteFailure) warnings.add('elementDropped', WARN_IMAGE_DROPPED, srcPath, e.message)
-      const failed: Registration = { ok: false, reason: e.message }
-      byPath.set(srcPath, failed)
-      return failed
+      result = { ok: false, reason: e.message }
     }
+    byPath.set(srcPath, result)
+    return result
   }
 
-  const registerOnce = async (
-    srcPath: string,
-    context: string,
-    requireSize: boolean,
-    noteFailure: boolean,
-  ): Promise<Registration> => {
-    const hit = byPath.get(srcPath)
-    if (hit !== undefined) return hit
+  const registerOnce = async (srcPath: string): Promise<Registration> => {
     const item = manifestByPath.get(srcPath)
-    if (item === undefined) throw new EpubResourceError(`${context}引用的资源不在 manifest 里：${srcPath}`)
-    const what = `${srcPath}（${context}）`
+    if (item === undefined) throw new EpubResourceError(`引用的资源不在 manifest 里：${srcPath}`)
     // manifest 有、归档无：这是「这一条引用指不到资源」，与 spine / 目录 / 正文链接的半径一致；封面会把它升成书级。
-    if (!archiveNames.has(srcPath)) throw new EpubResourceError(`${what}：归档里没有这一条（这一处读不出）`)
+    if (!archiveNames.has(srcPath)) throw new EpubResourceError(`${srcPath}：归档里没有这一条（这一处读不出）`)
     // 被加密的资源在读字节/验格式**之前**拒绝：按字节报错会把原因说成「图片损坏」，去换图是白费力气。
     if (pkg.encryptedPaths.has(srcPath)) {
-      throw new EpubResourceError(`${what}：资源被加密（本插件不提供解密，正文里用到的它读不出）`)
+      throw new EpubResourceError(`${srcPath}：资源被加密（本插件不提供解密）`)
     }
     // SVG 是 XML 文档（要解析成树），按 **XML 类别**的字节上限读；光栅图只做魔数与容器核对，按条目上限读。
     // 用 entryBytes 一把抓会让 SVG 默认能到 32 MiB（预算表 XML 那条是 8 MiB），解析器前的闸等于没有。
     const cap = item.mediaType === SVG_MEDIA_TYPE ? budget.xmlBytes : budget.entryBytes
     const raw = await archive.read(srcPath, cap)
     const { facts, findings: imageFindings } = validateImage(raw, {
-      what,
+      what: srcPath,
       path: srcPath,
       declaredMediaType: item.mediaType,
       imagePixels: budget.imagePixels,
@@ -305,14 +293,9 @@ async function orchestrate(
       // 单图包装：要的是它包着的那张栅格（同书内引用），按那份资源登记；包装本身不落盘
       const inner = manifestByPath.get(facts.path)
       if (inner !== undefined && inner.mediaType === SVG_MEDIA_TYPE) {
-        throw new EpubResourceError(`${what}：SVG 包装指向的还是 SVG（包装只允许包一张栅格图）`)
+        throw new EpubResourceError(`${srcPath}：SVG 包装指向的还是 SVG（包装只允许包一张栅格图）`)
       }
-      const innerReg = await register(facts.path, context, requireSize, noteFailure)
-      byPath.set(srcPath, innerReg)
-      return innerReg
-    }
-    if (requireSize && (facts.width === null || facts.height === null)) {
-      throw new EpubResourceError(`${what}：SVG 缺少可用的宽高（width/height/viewBox 都没有），插图的占位尺寸无从确定`)
+      return register(facts.path)
     }
     // 落盘的是**验证后的产物**：光栅原样、SVG 是重建后的静态文本——bytes 记落盘字节数，不是原条目大小。
     const payload = facts.kind === 'raster' ? raw : Buffer.from(facts.content, 'utf8')
@@ -325,53 +308,50 @@ async function orchestrate(
       width: facts.width,
       height: facts.height,
     }
-    await writeInto(outputDir, ref.file, payload)
-    const registered: RegisteredResource = { ref, width: facts.width, height: facts.height }
-    const okReg: Registration = { ok: true, resource: registered }
-    byPath.set(srcPath, okReg)
-    resources[id] = ref
-    return okReg
+    // 无尺寸的独立 SVG 只有封面能使用。封面声明已经确定，此处即可决定落盘并释放字节，包装只会指向栅格。
+    if (hasSize(ref) || srcPath === coverCandidate?.path) {
+      await writeInto(outputDir, ref.file, payload)
+      resources[id] = ref
+    }
+    return { ok: true, resource: ref }
   }
 
-  // 图片绑定：键是「出处文档 + 原始 src」（`../` 的基准是文档）。值是**三态**：绑定成功 / 已读不出并留痕（'failed'）/
-  // 从未清点到（内部一致性被破坏）。后两态不许折叠：把「已经丢了」读成「清点漏了」会把真缺陷报成 500，反之亦然。
-  type ImageOutcome = { readonly resourceId: string; readonly width: number; readonly height: number } | 'failed'
+  type ImageOutcome =
+    | { readonly resourceId: string; readonly width: number; readonly height: number }
+    | { readonly path: string; readonly reason: string }
+
+  // 普通插图与整页图都要有占位尺寸。缺尺寸是本次绑定失败，资源本身仍可能是合法封面。
+  const bindImage = async (path: string): Promise<ImageOutcome> => {
+    const result = await register(path)
+    if (!result.ok) return { path, reason: result.reason }
+    const ref = result.resource
+    if (!hasSize(ref)) return { path, reason: `${path}：图片宽高未知（插图的占位尺寸无从确定）` }
+    return { resourceId: ref.id, width: ref.width, height: ref.height }
+  }
+
+  // 同一文档的同一个 src 只绑定一次，失败的处数按实际出现次数计算。
   const imageOutcomes = new Map<string, ImageOutcome>()
   for (const doc of docs.values()) {
     for (const src of doc.images) {
       const key = imageKey(doc.path, src)
-      if (imageOutcomes.has(key)) continue
-      const cls = classifyHref(src, doc.path)
-      if (cls.kind !== 'internal') {
-        // 正文用的书外图片：这一处表达不出来（本插件只加载书内资源）——该处不留，但要点名这张图与出处
-        warnings.add(
-          'elementDropped',
-          WARN_IMAGE_DROPPED,
-          src,
-          cls.kind === 'unresolvable'
-            ? `${doc.path}：正文图片的引用解不开（这一处不留，文字与锚点位置照留）：${cls.reason}`
-            : `${doc.path}：正文引用了书外图片（本插件只加载书内资源）`,
-        )
-        imageOutcomes.set(key, 'failed')
-        continue
+      let outcome = imageOutcomes.get(key)
+      if (outcome === undefined) {
+        const cls = classifyHref(src, doc.path)
+        outcome =
+          cls.kind === 'internal'
+            ? await bindImage(cls.href.path)
+            : {
+                path: src,
+                reason:
+                  cls.kind === 'unresolvable'
+                    ? `正文图片的引用解不开（这一处不留，文字与锚点位置照留）：${cls.reason}`
+                    : '正文引用了书外图片（本插件只加载书内资源）',
+              }
+        imageOutcomes.set(key, outcome)
       }
-      const registration = await register(cls.href.path, `引用处 ${doc.path}`, true)
-      if (!registration.ok) {
-        imageOutcomes.set(key, 'failed')
-        continue
+      if ('reason' in outcome) {
+        warnings.add('elementDropped', WARN_IMAGE_DROPPED, outcome.path, outcome.reason, doc.path)
       }
-      const registered = registration.resource
-      if (registered.width === null || registered.height === null) {
-        warnings.add(
-          'elementDropped',
-          WARN_IMAGE_DROPPED,
-          cls.href.path,
-          `${cls.href.path}：图片宽高未知（插图的占位尺寸无从确定）`,
-        )
-        imageOutcomes.set(key, 'failed')
-        continue
-      }
-      imageOutcomes.set(key, { resourceId: registered.ref.id, width: registered.width, height: registered.height })
     }
   }
 
@@ -559,21 +539,16 @@ async function orchestrate(
       warnings.add('blankDocument', WARN_EMPTY_DOC, docPath, `${EMPTY_SVG_ONLY_ACTION}（${why}）`)
       return null
     }
-    const registration = await register(cls.href.path, `SVG 图形页 ${docPath}`, true)
-    // register 已点名那张资源；这一页除了它什么都没有，按空页落（不整本拒）。原因在这里重述而不是写「见上」：
-    // 整本只剩这一页时书会被拒，用户看不到导入说明，那句指路就落空了。
-    if (!registration.ok) {
+    const bound = await bindImage(cls.href.path)
+    // 整本只剩这一页时书会被拒，用户看不到导入说明，所以空页原因也要写明这张图的问题。
+    if ('reason' in bound) {
+      warnings.add('elementDropped', WARN_IMAGE_DROPPED, bound.path, bound.reason, docPath)
       warnings.add(
         'blankDocument',
         WARN_EMPTY_DOC,
         docPath,
-        `${EMPTY_SVG_ONLY_ACTION}（那张图读不出：${registration.reason}）`,
+        `${EMPTY_SVG_ONLY_ACTION}（那张图读不出：${bound.reason}）`,
       )
-      return null
-    }
-    const registered = registration.resource
-    if (registered.width === null || registered.height === null) {
-      warnings.add('blankDocument', WARN_EMPTY_DOC, docPath, `${EMPTY_SVG_ONLY_ACTION}（那张图宽高未知）`)
       return null
     }
     warnings.add(
@@ -586,10 +561,8 @@ async function orchestrate(
     const image: ContentNode = {
       kind: 'image',
       id: ids.node(),
-      resourceId: registered.ref.id,
       alt: '',
-      width: registered.width,
-      height: registered.height,
+      ...bound,
     }
     // 被顶替的容器各自留着锚点，必须有落点（否则绑到不存在的 ID，落位退化成章首）：由内到外逐层包 div，身份一一承接。
     return [
@@ -613,8 +586,8 @@ async function orchestrate(
         const hit = imageOutcomes.get(imageKey(doc.path, src.trim()))
         // 清点漏了一项是我们的账坏了，不是读者的书坏了：500（同上一处，也同 `localbooks.ts` 的 readDocument）
         if (hit === undefined) throw new Error(`${doc.path}：图片 ${src} 没有在扫描期清点到（内部一致性被破坏）`)
-        // 'failed' = 这张图读不出、已经留过痕：文档层据此把**这一处**去掉（alt 文字与锚点位置另算）
-        return hit === 'failed' ? null : hit
+        // 绑定失败已留痕，文档层保留替代文字与锚点。
+        return 'reason' in hit ? null : hit
       },
       nextNodeId: () => ids.node(),
     }
@@ -671,15 +644,14 @@ async function orchestrate(
   }
 
   // ── 封面：EPUB3 的 cover-image 优先，其次 EPUB2 的 meta name="cover"；无封面不是失败；声明了却读不出才是失败 ─────
-  const coverCandidate = pkg.coverCandidates[0]
   const coverResourceId =
     coverCandidate === undefined
       ? null
       : await (async () => {
-          const registration = await register(coverCandidate.path, 'EPUB 封面声明', false, false)
+          const registration = await register(coverCandidate.path)
           // 封面是**书级**事实：声明了却读不出不能只留痕，原因必须写进这句报错（导入失败时用户看不到导入告警）。
           if (!registration.ok) rejectBook(`EPUB 声明的封面（${coverCandidate.path}）读不出：${registration.reason}`)
-          return registration.resource.ref.id
+          return registration.resource.id
         })()
 
   const chapters: EpubChapterRef[] = [...docs.values()]

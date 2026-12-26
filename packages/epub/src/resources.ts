@@ -94,7 +94,7 @@ export interface SvgWrapperFacts {
 export type ImageFacts = RasterFacts | SvgFacts | SvgWrapperFacts
 
 export interface ImageValidationOptions {
-  /** 唯一标签：报错点名它（调用方拼好「资源名 + 引用处文档」），也用作 SVG 解析预算里的点名 */
+  /** 资源自身的标签，供报错和 SVG 解析预算点名。引用处由绑定时另记。 */
   readonly what: string
   /** 资源自身的书内路径（解析 SVG 内部 href 的基准） */
   readonly path: string

@@ -590,6 +590,31 @@ describe('EPUB2 命名锚点与声明形态', () => {
 })
 
 describe('SVG：独立插图重建、包装封面解析成栅格', () => {
+  it('无尺寸 SVG 共用时只解压一次，封面可读，正文降级保留替代文字与锚点', async () => {
+    const { book, dir } = await importOf('epub3-shared-unsized-svg', { totalBytes: 14 * 1024 })
+    const cover = must(book.resources[must(book.coverResourceId, '封面 ID')], '封面资源')
+    expect(cover).toMatchObject({ mediaType: 'image/svg+xml', width: null, height: null })
+    expect(await fs.readFile(path.join(dir, cover.file), 'utf8')).toContain('<rect')
+    const content = await readDocument(dir, book, pick(book.chapters, 0).documentId)
+    expect(chapterContentToText(content)).toBe('正文\n地图')
+    const target = must(pick(book.items, 0).target, '地图的目录目标')
+    expect(collectIds(nodesOf(content))).toContain(must(target.anchorId, '地图锚点'))
+    expect(droppedOf(book)).toEqual([expect.stringMatching(/cover\.svg.*宽高/)])
+  })
+
+  it('无尺寸 SVG 只用于正文时逐处留痕，图形页留空，不写无引用的资源', async () => {
+    const { book, dir } = await importOf('epub3-unsized-figures')
+    const first = await readDocument(dir, book, pick(book.chapters, 0).documentId)
+    const second = await readDocument(dir, book, pick(book.chapters, 1).documentId)
+    expect(chapterContentToText(first)).toBe('甲左右')
+    expect(nodesOf(second)).toEqual([])
+    const drops = book.findings.filter((f) => f.code === 'epub-image-dropped')
+    expect(drops).toMatchObject([{ resource: 'OEBPS/fig.svg', count: 3 }])
+    expect(warningsOf(book).find((w) => w.code === 'epub-empty-document')?.message).toMatch(/宽高/)
+    expect(book.resources).toEqual({})
+    expect(await fs.readdir(dir)).not.toContain('resources')
+  })
+
   it('插图为重建后的 SVG 资源（落盘内容与返回的 content 一致）', async () => {
     const { book, dir } = await importOf('epub3-svg-figure')
     expect(Object.keys(book.resources)).toHaveLength(2)

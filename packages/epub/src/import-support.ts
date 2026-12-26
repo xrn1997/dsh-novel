@@ -38,7 +38,7 @@ export interface EpubResourceRef {
   readonly file: string
   readonly mediaType: string
   readonly bytes: number
-  /** 光栅图的**显示**宽高（EXIF 旋转已折算）；SVG 为 null */
+  /** 光栅图的**显示**宽高（EXIF 旋转已折算）；SVG 缺少固有尺寸时为 null */
   readonly width: number | null
   readonly height: number | null
 }
@@ -99,13 +99,6 @@ export interface ScannedDocument {
   readonly readable: boolean
   readonly links: readonly string[]
   readonly images: readonly string[]
-}
-
-/** 已登记资源：`width/height` 是验证结果的显示宽高（SVG 可能为 null） */
-export interface RegisteredResource {
-  readonly ref: EpubResourceRef
-  readonly width: number | null
-  readonly height: number | null
 }
 
 // ── 走文档树的小工具（标题与正文各读一次文档，DOM 用完即弃）───────────────────────
