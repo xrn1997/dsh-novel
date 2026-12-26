@@ -443,7 +443,7 @@ export class ListenSession {
     // 解析链唯一实现：显式入参 > 本书存档 > 生效缺省；音色只跟存档引擎走（与摸鱼待机卡同源）。
     const { engineId, voice: storedVoice, rate, volume } = resolveListenPrefs(p, stored, defaults)
     const [units, narrator] = await Promise.all([
-      this.platform.fetchUnits(p.sourceId, p.bookKey, chapterIndex),
+      this.platform.fetchUnits(p.sourceId, p.bookKey, chapterIndex, 'start'),
       p.voice === undefined
         ? this.platform.narratorOf(p.bookKey, engineId).catch(() => undefined)
         : Promise.resolve(undefined),

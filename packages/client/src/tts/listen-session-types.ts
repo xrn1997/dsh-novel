@@ -50,7 +50,7 @@ export const TTS_MAX_CONSECUTIVE_FAILURES = 5
 /** 起播失败码：码是契约，译文由调用方按 code 映射。
  *  `TTS_NO_VOICES` = 直出源等过语音表仍无可用音色；`TTS_CHAPTER_LOAD` = 手动跳章 / 跳段跨章时
  *  章正文拉不到（自动推进的同种失败由 `finishChapter` 收口成暂停）。 */
-export type TtsPlayerErrorCode = 'TTS_CHAPTERS_EMPTY' | 'TTS_NO_VOICES' | 'TTS_CHAPTER_LOAD'
+export type TtsPlayerErrorCode = 'TTS_CHAPTERS_EMPTY' | 'TTS_NO_VOICES' | 'TTS_CHAPTER_LOAD' | 'TTS_PDF_NO_TEXT'
 
 /** 跳章载入结局：`moved` 也含空章；失败与「被更新的导航作废」不许折成同一个值。 */
 export type MoveOutcome = 'moved' | 'out-of-range' | 'superseded' | 'failed'
@@ -332,7 +332,7 @@ export type Debounced<A extends unknown[]> = ((...args: A) => void) & { flush():
 /** 会话的全部外界接触面：内容、书架、落盘、合成、出声输出、直出能力读数、时钟与宿主面。 */
 export interface ListenPlatform {
   fetchChapters(sourceId: string, bookKey: string): Promise<ChapterEntry[]>
-  fetchUnits(sourceId: string, bookKey: string, index: number): Promise<string[]>
+  fetchUnits(sourceId: string, bookKey: string, index: number, purpose?: 'start'): Promise<string[]>
   shelfEntryOf(bookKey: string): Promise<ShelfEntry | null>
   /** 本书在该引擎作用域下的旁白音色：`undefined` = 该源没有分作用域记录，沿用存档的通用音色。 */
   narratorOf(bookKey: string, engineId: string): Promise<string | null | undefined>

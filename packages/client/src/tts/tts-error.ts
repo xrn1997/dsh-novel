@@ -13,6 +13,8 @@ import { TtsPlayerError } from './listen-session.js'
 export function ttsErrorMessage(t: Translate, error: unknown): string {
   if (error instanceof TtsPlayerError) {
     switch (error.code) {
+      case 'TTS_PDF_NO_TEXT':
+        return t('reader.pdf.noTextListen')
       case 'TTS_CHAPTERS_EMPTY':
         return t('tts.error.chaptersEmpty')
       case 'TTS_NO_VOICES':

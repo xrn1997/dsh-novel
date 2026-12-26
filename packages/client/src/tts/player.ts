@@ -1,4 +1,4 @@
-import { chapterContentToText, splitParagraphs } from '@dsh-novel/shared/chapter-text.js'
+import { chapterContentToText, isScannedPdfPage, splitParagraphs } from '@dsh-novel/shared/chapter-text.js'
 import { ROUTES, TTS_RESERVED_ID_PREFIX, bodies, queries } from '@dsh-novel/shared/wire.js'
 import type {
   BookNavigation,
@@ -19,7 +19,7 @@ import { BytesOutput } from './bytes-output.js'
 import type { AudioFace } from './bytes-output.js'
 import { DirectOutput } from './direct-output.js'
 import type { DirectSpeechFace } from './direct-output.js'
-import { ListenSession, voiceTableOf } from './listen-session.js'
+import { ListenSession, TtsPlayerError, voiceTableOf } from './listen-session.js'
 import { createListenBranches } from './playback-branches.js'
 import { knownTierOf } from './cast-tier.js'
 import { readerPresence } from './reader-presence.js'
@@ -239,8 +239,10 @@ const prodListenPlatform: ListenPlatform = {
     const nav = await apiGet<BookNavigation>(queries.navigation({ sourceId, url: bookKey }))
     return nav.chapters
   },
-  fetchUnits: async (sourceId, bookKey, index) => {
+  fetchUnits: async (sourceId, bookKey, index, purpose) => {
     const content = await apiGet<ChapterContent>(queries.chapter({ sourceId, url: bookKey, index }))
+    // 自选起播章可能还没预取。接管旧播放前核实实际页，连播和预取仍按空章处理。
+    if (purpose === 'start' && isScannedPdfPage(content)) throw new TtsPlayerError('TTS_PDF_NO_TEXT')
     return splitParagraphs(chapterContentToText(content))
   },
   /**

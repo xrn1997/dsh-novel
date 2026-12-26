@@ -42,6 +42,7 @@ export interface TtsBarProps {
   onLocate: () => void
   /** 「从阅读位置起播」只发出起播意图，阅读器负责接回跟读和落位。 */
   onStartFromReading: () => void
+  readingStart?: 'page' | 'unavailable' | 'paragraph'
   /** 条根 ref：跟读自动跟随要量它的高度，作为「正文看得见的底界」（条贴视口底，目标段不许藏它下面） */
   rootRef?: Ref<HTMLDivElement>
   /** 听书设置卡片开关变化通知：供阅读器在卡片打开时让出翻页快捷键 */
@@ -54,6 +55,7 @@ export function TtsBar({
   pushError,
   onLocate,
   onStartFromReading,
+  readingStart,
   rootRef,
   onPanelOpenChange,
 }: TtsBarProps): ReactNode {
@@ -161,11 +163,13 @@ export function TtsBar({
                   <button
                     type="button"
                     className="novel-chip"
+                    disabled={readingStart === 'unavailable'}
+                    title={readingStart === 'unavailable' ? t('reader.pdf.noTextListen') : undefined}
                     onClick={() => {
                       onStartFromReading()
                     }}
                   >
-                    {t('tts.fromReading')}
+                    {t(readingStart === 'page' ? 'reader.pdf.fromPage' : 'tts.fromReading')}
                   </button>
                   <button
                     type="button"

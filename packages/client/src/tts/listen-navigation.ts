@@ -28,6 +28,13 @@ export interface NavigationPeer {
   setChapterLoading(loading: boolean): void
 }
 
+/** 已知的扫描页没有播放位置。沿方向跳过它们，越界时仍由原来的章首、书尾判据收口。 */
+function adjacentChapter(run: PlayerRun, index: number, direction: 1 | -1): number {
+  let target = index + direction
+  while (run.chapters[target]?.pdfHasText === false) target += direction
+  return target
+}
+
 /**
  * 章节导航与段间推进：段内滑杆、前后跳章、跨章载入（正文 + 计划 + 预取交接）、章尾收口与段失败径。
  * 会话只暴露命令并转发，不再与播放执行器共改一套散字段。
@@ -56,7 +63,7 @@ export class ChapterNavigator {
       return
     }
     if (delta === 1) await this.skipChapter(1)
-    else await this.moveChapter(run, st.chapterIndex - 1, 'manual', 'last')
+    else await this.moveChapter(run, adjacentChapter(run, st.chapterIndex, -1), 'manual', 'last')
   }
 
   /** 章内滑杆的落点：夹紧到本章段域并起播，与跳段同一条径（落盘、代际抬升、重取当前段）。 */
@@ -100,6 +107,8 @@ export class ChapterNavigator {
     const st = this.peer.state.get()
     if (run === null || !st.active || run.chapters.length === 0) return
     const target = clampIndex(index, run.chapters.length - 1)
+    // 明确选页时先拒绝扫描页，不清除现有声音、定时器或存档。
+    if (run.chapters[target]?.pdfHasText === false) throw new TtsPlayerError('TTS_PDF_NO_TEXT')
     if (target === st.chapterIndex) {
       this.seekParagraph(0)
       return
@@ -111,7 +120,8 @@ export class ChapterNavigator {
   async skipChapter(delta: 1 | -1): Promise<void> {
     const run = this.peer.currentRun()
     if (run === null || !this.peer.state.get().active) return
-    await this.moveChapter(run, this.peer.state.get().chapterIndex + delta, 'manual', 'first')
+    const target = adjacentChapter(run, this.peer.state.get().chapterIndex, delta)
+    await this.moveChapter(run, target, 'manual', 'first')
   }
 
   /** 段播完（出声层的 ended / onend）→ 下一段；章尾按定时与下一章是否可载收口。 */
@@ -134,7 +144,7 @@ export class ChapterNavigator {
       this.peer.pauseListening()
       return
     }
-    let target = this.peer.state.get().chapterIndex + 1
+    let target = adjacentChapter(run, this.peer.state.get().chapterIndex, 1)
     while (target < run.chapters.length) {
       const loadBefore = run.loadSeq
       const outcome = await this.moveChapter(run, target, 'auto', 'first')
@@ -145,7 +155,7 @@ export class ChapterNavigator {
         return
       }
       if (this.peer.state.get().paragraphCount > 0) return
-      target = this.peer.state.get().chapterIndex + 1
+      target = adjacentChapter(run, this.peer.state.get().chapterIndex, 1)
     }
     if (this.peer.currentRun() === run) this.peer.pauseListening()
   }
