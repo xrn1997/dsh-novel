@@ -1853,6 +1853,7 @@ describe('本地 EPUB 门面：导入回执、图文读取、导航与资源', (
 
     const txt = await svc.localImport(Buffer.from('第1章 A\n内容\n第2章 B\n尾', 'utf8'), 'y.txt')
     expect(await svc.getNavigation('__local__', txt.bookKey)).toEqual({
+      local: { format: 'txt', content: 'text' },
       chapters: [
         { name: '第1章 A', url: `${txt.bookKey}#0` },
         { name: '第2章 B', url: `${txt.bookKey}#1` },

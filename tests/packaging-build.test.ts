@@ -5,6 +5,9 @@ import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { once } from 'node:events'
+import { chapterContentToText } from '@dsh-novel/shared/chapter-text.js'
+import type { ChapterContent } from '@dsh-novel/shared/wire.js'
+import type { MarkupJob } from '@dsh-novel/server/services/local/documents.js'
 import { samplePdf } from './fixtures/local-documents.js'
 import { makeTempDir } from './temp-dir.js'
 
@@ -63,14 +66,32 @@ describe.skipIf(!hasLib)('构建产物（先跑 pnpm build 或 pnpm test:pack）
   it('发布包的独立线程能解析 Markdown 和渲染 PDF 扫描页', async () => {
     const dir = await makeTempDir('novel-workers-')
     const file = resolve(dir, 'book.md')
-    const output = resolve(dir, 'text')
+    const output = resolve(dir, 'content.jsonl')
     writeFileSync(file, '# 起点\n\n读一段**文字**。')
     const markup = new Worker(resolve(LIB, 'markup-worker.js'), {
-      workerData: { format: 'markdown', file, output, maxChapters: 10, maxBytes: 1024, depth: 32, nodes: 100 },
+      workerData: {
+        format: 'markdown',
+        file,
+        output,
+        maxChapters: 10,
+        maxBytes: 4096,
+        maxChapterBytes: 2048,
+        depth: 32,
+        nodes: 100,
+      } satisfies MarkupJob,
     })
     try {
-      await once(markup, 'message')
-      expect(readFileSync(output, 'utf8')).toBe('读一段文字。')
+      const response: unknown[] = await once(markup, 'message')
+      const body = readFileSync(output, 'utf8')
+      const chapter = JSON.parse(body) as ChapterContent
+      if (chapter.kind !== 'rich') throw new Error('文档工作线程未生成图文正文')
+      expect(response[0]).toMatchObject({
+        data: { chapters: [{ name: '起点', documentId: chapter.documentId, start: 0, end: Buffer.byteLength(body) }] },
+      })
+      expect(chapter.nodes).toMatchObject([
+        { tag: 'p', children: [{ text: '读一段' }, { tag: 'strong' }, { text: '。' }] },
+      ])
+      expect(chapterContentToText(chapter)).toBe('读一段文字。')
     } finally {
       await markup.terminate()
     }

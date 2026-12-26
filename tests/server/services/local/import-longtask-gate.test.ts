@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { zipSync, strToU8 } from 'fflate'
+import { chapterContentToText } from '@dsh-novel/shared/chapter-text.js'
 import { LocalBooks } from '@dsh-novel/server/services/local/localbooks.js'
 import { sampleDocx, samplePdf } from '../../../fixtures/local-documents.js'
 
@@ -56,8 +57,10 @@ describe.skipIf(!ON)('导入长任务门（DSH_IMPORT_PERF=1）', () => {
         'READ_HTML',
         JSON.stringify({ firstReadMs: firstRead.totalMs, firstReadLagMs: firstRead.maxLagMs, jumpMs: jump.totalMs }),
       )
-      expect(firstRead.value).toEqual({ kind: 'text', text })
-      expect(jump.value).toEqual(firstRead.value)
+      for (const { value } of [firstRead, jump]) {
+        expect(value).toMatchObject({ kind: 'rich', nodes: [{ kind: 'element', tag: 'p' }] })
+        expect(chapterContentToText(value)).toBe(text)
+      }
       expect(maxLagMs).toBeLessThan(50)
     } finally {
       await lb.dispose()
@@ -85,10 +88,12 @@ describe.skipIf(!ON)('导入长任务门（DSH_IMPORT_PERF=1）', () => {
         }),
       )
       expect(value.chapterCount).toBe(5_000)
-      expect(await lb.getChapterContent(value.bookKey, 4_999)).toEqual({
-        kind: 'text',
-        text: [text, text, text].join('\n'),
+      const last = await lb.getChapterContent(value.bookKey, 4_999)
+      expect(last).toMatchObject({
+        kind: 'rich',
+        nodes: Array.from({ length: 3 }, () => ({ kind: 'element', tag: 'p' })),
       })
+      expect(chapterContentToText(last)).toBe([text, text, text].join('\n'))
       expect(maxLagMs).toBeLessThan(50)
     } finally {
       await lb.dispose()

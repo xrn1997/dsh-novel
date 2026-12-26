@@ -1,4 +1,4 @@
-/** 本地图文面：书身份、EPUB 内容树、目录与导入回执。 */
+/** 本地图文面：书身份、内容树、目录与导入回执。 */
 import type { ChapterEntry } from './wire-values-search.js'
 import type { ShelfBook } from './wire-values-shelf.js'
 
@@ -10,7 +10,7 @@ export interface BookIdentity {
   schemaVersion: number
 }
 
-// ── 本地图文面（EPUB 导入；身份锚在保留源 id LOCAL_SOURCE_ID）──────────────────────
+// ── 本地图文面（身份锚在保留源 id LOCAL_SOURCE_ID）──────────────────────
 // 图文正文、目录导航与导入回执的唯一跨半形状：Node 半导入/读取与浏览器半阅读器/书架消费同一份。
 
 /** 图文树元素白名单（唯一字面量来源）：原书 b/i 与结构容器在导入期已规范为 strong/em/div；认不出的标签在导入期拒或降级，这里不兜底。 */
@@ -83,7 +83,7 @@ export type ContentNode =
   | { kind: 'break'; id: string }
   | { kind: 'rule'; id: string }
 
-/** PDF 一页对应一章。原版只暴露页图的资源标识和占位尺寸，不把上传文件送进浏览器。 */
+/** PDF 一页对应一章。阅读时只暴露页图的资源标识和占位尺寸。 */
 export interface PdfPage {
   resourceId: string
   width: number
@@ -94,7 +94,7 @@ export interface PdfPage {
  *  rich 不另存文字——第二份文本会与树分叉（导出/AI/阅读器读到不同正文）。 */
 export type ChapterContent =
   | { kind: 'text'; text: string; pdfPage?: PdfPage }
-  | { kind: 'rich'; documentId: string; nodes: ContentNode[] }
+  | { kind: 'rich'; documentId: string; nodes: ContentNode[]; titleInBody?: true }
 
 /** 目录条目：`target` 为 null 只用于有子节点的分组标题（如只有卷名）。叶条目指向「阅读单元 + 文档内锚点」；
  *  同一 XHTML 的多个锚点是各自跳转的条目，不复制成多章。 */
@@ -105,11 +105,19 @@ export interface NavigationItem {
   children: NavigationItem[]
 }
 
+/** 本地副本能提供的正文。PDF 文字覆盖从页索引统计，单页能否朗读仍以实际正文为准。 */
+export type LocalReading =
+  | { format: 'txt'; content: 'text' }
+  | { format: Exclude<LocalBookFormat, 'txt' | 'pdf'>; content: 'rich' }
+  | { format: 'pdf'; content: 'pages'; textLayer: 'all' | 'some' | 'none' }
+
 /** 目录读面两列表：`chapters` 是线性阅读序列（进度/逐章 API/导出范围按它），`items` 是展示树；两者不一一对应——
  *  界面与导入说明都不得宣称叶条数 = 章数。 */
 export interface BookNavigation {
   chapters: ChapterEntry[]
   items: NavigationItem[]
+  /** 在线源和旧响应没有这一格，沿用小说阅读偏好。 */
+  local?: LocalReading
 }
 
 /** 线性目录 → 平面导航树（唯一实现）：无原生目录的书（本地 TXT、在线源）逐章一叶、无分组；`id` 是稳定 opaque 串
@@ -140,6 +148,22 @@ export const LOCAL_BOOK_EXTENSIONS = {
   docx: ['.docx'],
 } as const
 export type LocalBookFormat = keyof typeof LOCAL_BOOK_EXTENSIONS
+
+/** 同一份 PDF 页索引驱动目录、下载面板与流式 TXT 的首包前校验。区间为 1 基含端。 */
+export function pdfTextLayer(
+  chapters: readonly ChapterEntry[],
+  from = 1,
+  to = chapters.length,
+): 'all' | 'some' | 'none' {
+  let text = false
+  let scan = false
+  for (let i = from - 1; i < to; i++) {
+    if (chapters[i]?.pdfHasText === false) scan = true
+    else text = true
+    if (scan && text) return 'some'
+  }
+  return text ? 'all' : 'none'
+}
 
 /** 本地导入回执：`ShelfBook` + 章数/格式/编码/告警。没有整本字符编码的格式返回 null。 */
 export type LocalImportResponse = ShelfBook & {

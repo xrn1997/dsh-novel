@@ -120,7 +120,7 @@ export const ROUTES = {
   book: route('GET', SEG.book),
   toc: route('GET', SEG.toc),
   chapter: route('GET', SEG.chapter),
-  /** 目录导航：`chapters` 线性（与 toc 同形）+ `items` 展示树（EPUB 原生 nav/NCX，其他书由 toc 派生）；入参沿用 toc 的 sourceId+url。 */
+  /** 目录导航：`chapters` 线性（与 toc 同形），`items` 展示树含 EPUB 原生导航或文档的章内标题。入参沿用 toc 的 sourceId+url。 */
   navigation: route('GET', SEG.navigation),
   shelf: route('GET', SEG.shelf),
   /** 书架批量删除：body `{ keys }`（bookKey 走 JSON body，无需编码）；一趟删一批，本地书连带删副本 invariant 同单删。 */

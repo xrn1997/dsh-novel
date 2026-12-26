@@ -144,6 +144,10 @@ export const SEARCH_JOB_RETENTION_MS = 30 * 60 * 1000
 export interface ChapterEntry {
   name: string
   url: string
+  /** 仅供导航的自动分段名或截短标题，导出时不另加章头。 */
+  generatedName?: true
+  /** 仅 PDF 有此项，标明这一页是否有文字。 */
+  pdfHasText?: boolean
   isVip?: boolean
   isVolume?: boolean
   isPay?: boolean

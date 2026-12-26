@@ -5,46 +5,101 @@ import { warningListOf } from '@dsh-novel/epub/findings.js'
 import type { EpubChapterRef, EpubDocumentRef, EpubResourceRef } from '@dsh-novel/epub/import.js'
 
 /**
- * 本地书顶层元数据（`local/<uuid>.json`）的**存储形状与版本化读 codec**。为什么单独一层：这份文件跨版本读——升级后要能打开旧书，
- * 格式演进要能拿旧形状做一次显式归一；「磁盘形状 → 当前内存形状」收在一处，加读面字段才有唯一落点。
+ * 本地书元数据（`local/<uuid>.json`）的存储格式与读取规则。插件升级后仍需打开旧书，因此集中处理不同格式的元数据。
  *
- * ① **schemaVersion 缺席 = TXT**（旧书零迁移），v2 = EPUB，v3 = 按字节索引的文档。顶层元数据是发布完成的**提交标记**。版本号或
- *   format 认不出时给具名拒绝，**不猜**。② **旧形状只读时归一，不回写磁盘**：归一结果只进内存形状；加读面字段时在解码的归一
- *   分支给旧书默认值并加「旧 meta + 新字段」用例。章序列/文档表/资源表的**元素形状**仍 import 自 `epub/import.ts`。
+ * ① `schemaVersion` 标识本地书元数据的存储格式。TXT 省略该字段，EPUB 写入 2，PDF、Markdown、HTML 和 DOCX 写入 3。
+ *   顶层元数据是副本发布完成的标记。无法识别 `schemaVersion` 或 `format` 时，报错并指出具体字段。
+ * ② 读取旧书时只在内存中补齐字段，不回写磁盘。新增字段时为旧书提供默认值并补测试。
+ *   EPUB 章序列、文档表和资源表的元素类型来自 `epub/import.ts`。
  */
 
-/** 当前 EPUB 元数据版本：抬它之前先确认读 codec 认识新形状（或写了迁移），否则存量书会被具名拒绝。 */
+/** EPUB 副本的元数据版本。变更前须确保读取逻辑仍能处理旧副本，或提供迁移。 */
 export const LOCAL_META_SCHEMA_VERSION = 2
 
-/** 文档只存一份 UTF-8 正文。索引区间是字节位置，不能拿去切 TXT 的 UTF-16 字符串。 */
+/** PDF、Markdown、HTML 和 DOCX 的本地书元数据版本。正文索引按 UTF-8 字节记录左闭右开区间。 */
 export const DOCUMENT_META_VERSION = 3
 export const MAX_DOCUMENT_CHAPTERS = 30_000
 export const MAX_DOCUMENT_BYTES = 128 * 1024 * 1024
-const documentFormat = z.enum(['markdown', 'html', 'docx', 'pdf'])
-const documentMeta = z.object({
+export const MAX_RICH_CHAPTER_BYTES = 2 * 1024 * 1024
+const richFormat = z.enum(['markdown', 'html', 'docx'])
+const span = z.object({
+  start: z.int().nonnegative(),
+  end: z.int().nonnegative().max(MAX_DOCUMENT_BYTES),
+})
+const base = z.object({
   schemaVersion: z.literal(DOCUMENT_META_VERSION),
-  format: documentFormat,
   title: z.string().min(1),
   author: z.string().nullable(),
   originalName: z.string(),
   importedAt: z.number(),
   encoding: z.string().nullable(),
-  chapters: z
-    .array(
-      z.object({
-        name: z.string().min(1),
-        start: z.int().nonnegative(),
-        end: z.int().nonnegative().max(MAX_DOCUMENT_BYTES),
-        page: z.object({ width: z.int().positive(), height: z.int().positive() }).optional(),
-      }),
-    )
-    .min(1)
-    .max(MAX_DOCUMENT_CHAPTERS),
   warnings: z.array(z.object({ code: z.string(), message: z.string(), resource: z.string().nullable() })),
 })
-export type StoredDocumentMeta = z.infer<typeof documentMeta>
+const pdfSpan = span.extend({
+  name: z.string().min(1),
+  page: z.object({ width: z.int().positive(), height: z.int().positive() }),
+})
+const richSpan = span.extend({ documentId: z.string().regex(/^d\d+$/) })
+const richChapter = richSpan.extend({
+  name: z.string().min(1).max(512),
+  generatedName: z.literal(true).optional(),
+  titleInBody: z.literal(true).optional(),
+  // 只存章内标题。目录树根就是线性章表，不在磁盘和 worker 消息里重复整份章名。
+  headings: z
+    .array(
+      z.object({ id: z.string().regex(/^[na]\d+$/), label: z.string().min(1).max(512), level: z.int().min(1).max(9) }),
+    )
+    .optional(),
+})
+const richMeta = base.extend({
+  format: richFormat,
+  chapters: z.array(richChapter).min(1).max(MAX_DOCUMENT_CHAPTERS),
+  supplements: z.record(z.string().regex(/^d\d+$/), richSpan),
+  resources: z.record(
+    z.string().regex(/^r\d+$/),
+    z.object({
+      file: z.string().regex(/^r\d+\.(jpg|png|gif|webp)$/),
+      mediaType: z.enum(['image/jpeg', 'image/png', 'image/gif', 'image/webp']),
+    }),
+  ),
+})
+const pdfMeta = base.extend({
+  format: z.literal('pdf'),
+  chapters: z.array(pdfSpan).min(1).max(MAX_DOCUMENT_CHAPTERS),
+})
+export type PdfSpan = z.infer<typeof pdfSpan>
+export type RichSpan = z.infer<typeof richSpan>
+export type RichChapter = z.infer<typeof richChapter>
+export type RichMeta = z.infer<typeof richMeta>
+export type StoredDocumentMeta = RichMeta | z.infer<typeof pdfMeta>
 export type DocumentFormat = StoredDocumentMeta['format']
-export type DocumentSpan = StoredDocumentMeta['chapters'][number]
+
+function validIndex(meta: StoredDocumentMeta): boolean {
+  let end = 0
+  if (meta.format === 'pdf') {
+    for (const page of meta.chapters) {
+      if (page.start !== end || page.end < end) return false
+      end = page.end
+    }
+    return true
+  }
+  // 主章依序写出，补充文档紧跟在后，二者互不重叠、不能冒用彼此的 ID。
+  const ids = new Set<string>()
+  const check = (item: RichSpan): boolean => {
+    if (ids.has(item.documentId) || item.start !== end || item.end <= end || item.end - end > MAX_RICH_CHAPTER_BYTES)
+      return false
+    ids.add(item.documentId)
+    end = item.end
+    return true
+  }
+  return (
+    meta.chapters.every(check) &&
+    Object.entries(meta.supplements).every(([id, doc]) => id === doc.documentId && check(doc)) &&
+    Object.entries(meta.resources).every(
+      ([id, ref]) => ref.file === id + '.' + (ref.mediaType === 'image/jpeg' ? 'jpg' : ref.mediaType.slice(6)),
+    )
+  )
+}
 
 /** 章节偏移表项：字符偏移区间 [start, end)，name 为标题行原文（或兜底「正文」）。 */
 export interface ChapterSpan {
@@ -141,32 +196,23 @@ export function decodeLocalMeta(raw: unknown, bookKey: string): LocalMeta {
   const version = stored.schemaVersion
   if (version === undefined) return textMetaOf(stored, bookKey)
   if (version === DOCUMENT_META_VERSION) {
-    if (!documentFormat.safeParse(stored.format).success) {
+    if (stored.format !== 'pdf' && !richFormat.safeParse(stored.format).success) {
       throw new LocalMetaVersionError(
-        `本地书元数据版本 ${version} 的 format 不认识: ${describe(stored.format)}: ${bookKey}`,
+        `本地书 ${bookKey} 的元数据格式无法识别（schemaVersion=${version}，format=${describe(stored.format)}）`,
       )
     }
-    const doc = documentMeta.safeParse(stored)
-    if (
-      !doc.success ||
-      doc.data.chapters.some(
-        (c, i, all) =>
-          c.start !== (all[i - 1]?.end ?? 0) ||
-          c.end < c.start ||
-          (doc.data.format === 'pdf') !== (c.page !== undefined),
-      )
-    )
-      throw new LocalMetaFormatError(`本地书文档索引损坏: ${bookKey}`)
+    const doc = (stored.format === 'pdf' ? pdfMeta : richMeta).safeParse(stored)
+    if (!doc.success || !validIndex(doc.data)) throw new LocalMetaFormatError(`本地书文档索引损坏: ${bookKey}`)
     return doc.data
   }
   if (version !== LOCAL_META_SCHEMA_VERSION) {
     throw new LocalMetaVersionError(
-      `本地书元数据版本不认识: ${describe(version)}（本版本认识：无版本号的 TXT、${LOCAL_META_SCHEMA_VERSION} 的 EPUB、${DOCUMENT_META_VERSION} 的文档）: ${bookKey}`,
+      `当前插件版本不认识本地书 ${bookKey} 的元数据格式（schemaVersion=${describe(version)}）。TXT 省略该字段，EPUB 使用 ${LOCAL_META_SCHEMA_VERSION}，PDF、Markdown、HTML 和 DOCX 使用 ${DOCUMENT_META_VERSION}。`,
     )
   }
   if (stored.format !== 'epub') {
     throw new LocalMetaVersionError(
-      `本地书元数据版本 ${LOCAL_META_SCHEMA_VERSION} 的 format 不认识: ${describe(stored.format)}: ${bookKey}`,
+      `本地书 ${bookKey} 的元数据格式无法识别（schemaVersion=${version}，format=${describe(stored.format)}）`,
     )
   }
   return epubMetaOf(stored, bookKey)
@@ -217,8 +263,8 @@ function textMetaOf(stored: Record<string, unknown>, bookKey: string): LocalText
 }
 
 /**
- * EPUB v2 → 内存形状。两处历史落盘形态在这里归一：告警有事实清单就按当下口径重排，没有就用旧读面写下的投影——两者都不会静默
- * 变成「没有痕」。投影不回写盘。文档索引/序列/导航的形状归导入层，这里只验容器在不在。
+ * 读取 EPUB 副本的元数据。有导入记录时按当前规则生成告警，否则保留旧副本中已有的告警。结果不回写磁盘。
+ * 文档索引、阅读序列与导航的结构由导入层校验，这里只检查容器是否存在。
  */
 function epubMetaOf(stored: Record<string, unknown>, bookKey: string): LocalEpubMeta {
   const chapters = epubChapters.safeParse(stored.chapters)

@@ -2,7 +2,7 @@ import { closeSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { parentPort } from 'node:worker_threads'
 import { PDFiumLibrary, type PDFiumDocument, type PDFiumPage } from '@hyzyla/pdfium'
 import { PNG } from 'pngjs'
-import type { DocumentSpan } from './local-meta.js'
+import type { PdfSpan } from './local-meta.js'
 import type { PdfIndex, PdfRequest, PdfResponse } from './pdf.js'
 
 /** 独立 Node 入口。一次只打开一份 PDF，一页用完立即释放，WASM 与 PNG 压缩都不占用宿主事件循环。
@@ -57,7 +57,7 @@ class PageIssues {
 function indexPages(doc: PDFiumDocument, job: Extract<PdfRequest, { kind: 'index' }>): PdfIndex {
   const count = doc.getPageCount()
   if (count < 1 || count > job.maxPages) throw new Error(`PDF 页数须在 1 到 ${job.maxPages} 之间`)
-  const chapters: DocumentSpan[] = []
+  const chapters: PdfSpan[] = []
   const missing = new PageIssues()
   const broken = new PageIssues()
   let hasReadablePage = false

@@ -12,13 +12,20 @@ import {
 } from './text-import.js'
 export { LocalImportError, decodeLocalText, splitChapters } from './text-import.js'
 import { Readable } from 'node:stream'
-import { LOCAL_BOOK_EXTENSIONS, LOCAL_SOURCE_ID, planarNavigation, resourceUrl } from '@dsh-novel/shared/wire.js'
+import {
+  LOCAL_BOOK_EXTENSIONS,
+  LOCAL_SOURCE_ID,
+  pdfTextLayer,
+  planarNavigation,
+  resourceUrl,
+} from '@dsh-novel/shared/wire.js'
 import type {
   BookNavigation,
   ChapterContent,
   ChapterEntry,
   LocalImportWarning,
   LocalBookFormat,
+  NavigationItem,
   ShelfBook,
 } from '@dsh-novel/shared/wire.js'
 import { openEpubArchive } from '@dsh-novel/epub/archive.js'
@@ -219,7 +226,7 @@ export class LocalBooks {
       const { meta, book } = await this.prepareDirectory(buf, name, format, staging, bookKey)
       await fs.rename(staging, this.bookDirOf(id))
       await writeJsonAtomic(this.fileOf(id, 'json'), meta)
-      // v3 写入形状就是读面形状。原子发布成功后交给已有的有界缓存，首章不再重读整份目录。
+      // PDF、Markdown、HTML 和 DOCX 的索引可直接用于阅读。发布成功后缓存，首次开书时省去重读目录。
       if (meta.format !== 'epub') lruInsert(this.metaCache, bookKey, meta, MAX_CACHED_BOOKS)
       return {
         bookKey,
@@ -257,7 +264,7 @@ export class LocalBooks {
     }
   }
 
-  /** 目录：线性阅读序列（TXT 的旧响应一字不改；EPUB 按 spine 的章序列、名字取文档标题） */
+  /** 线性阅读序列。EPUB 按 spine 的章序列、名字取文档标题。 */
   async getToc(bookKey: string): Promise<ChapterEntry[]> {
     return this.tocOf(await this.metaOf(bookKey), bookKey)
   }
@@ -267,26 +274,57 @@ export class LocalBooks {
     return (await this.metaOf(bookKey)).chapters.length
   }
 
-  /** EPUB 读持久化的原生目录树，其他格式按线性序列派生平面导航。
-   *  `chapters` 是线性阅读序列（进度/逐章 API/导出范围按它），`items` 是展示树——两者不是一一对应。 */
+  /** 仅从已解码的副本索引派生阅读能力。PDF 零长度区间仍占物理页，不为了统计覆盖率打开原件。 */
   async getNavigation(bookKey: string): Promise<BookNavigation> {
     const meta = await this.metaOf(bookKey)
     const chapters = this.tocOf(meta, bookKey)
-    return { chapters, items: isEpubMeta(meta) ? meta.navigation : planarNavigation(chapters) }
+    if (isEpubMeta(meta)) return { chapters, items: meta.navigation, local: { format: 'epub', content: 'rich' } }
+    const items = planarNavigation(chapters)
+    if (!('format' in meta)) return { chapters, items, local: { format: 'txt', content: 'text' } }
+    if (meta.format === 'pdf') {
+      return { chapters, items, local: { format: 'pdf', content: 'pages', textLayer: pdfTextLayer(chapters) } }
+    }
+    for (const [index, chapter] of meta.chapters.entries()) {
+      const root = items[index]
+      if (!root || !chapter.headings) continue
+      const stack: { level: number; item: NavigationItem }[] = []
+      for (const heading of chapter.headings) {
+        while (stack.length && (stack.at(-1)?.level ?? 0) >= heading.level) stack.pop()
+        const item: NavigationItem = {
+          id: heading.id,
+          label: heading.label,
+          target: { kind: 'chapter', index, anchorId: heading.id },
+          children: [],
+        }
+        const parent = stack.at(-1)?.item ?? root
+        parent.children.push(item)
+        stack.push({ level: heading.level, item })
+      }
+    }
+    return { chapters, items, local: { format: meta.format, content: 'rich' } }
   }
 
-  /** TXT 从解码缓存切片，EPUB 按章读文档树，v3 文档按章读字节区间。 */
+  /** TXT 从解码缓存切片，EPUB 按章读文档树，PDF、Markdown、HTML 和 DOCX 按索引读取正文的字节区间。 */
   async getChapterContent(bookKey: string, index: number): Promise<ChapterContent> {
     const meta = await this.metaOf(bookKey)
     if (!('format' in meta)) return { kind: 'text', text: await this.textChapter(bookKey, index, meta) }
     if (isEpubMeta(meta)) return this.readDocument(bookKey, meta, chapterAt(meta.chapters, index).documentId)
-    return this.documents.chapter(this.bookDirOf(this.idOf(bookKey)), chapterAt(meta.chapters, index), index)
+    return this.documents.chapter(
+      this.bookDirOf(this.idOf(bookKey)),
+      chapterAt<StoredDocumentMeta['chapters'][number]>(meta.chapters, index),
+      index,
+    )
   }
 
   /** 补充文档（脚注/附录）：按文档 ID 读规范化 JSON——正文流之外的东西不计章号 */
   async getSupplement(bookKey: string, documentId: string): Promise<ChapterContent> {
-    const meta = await this.epubMetaOf(bookKey)
-    return this.readDocument(bookKey, meta, documentId)
+    const meta = await this.metaOf(bookKey)
+    if (isEpubMeta(meta)) return this.readDocument(bookKey, meta, documentId)
+    if ('supplements' in meta && Object.hasOwn(meta.supplements, documentId)) {
+      const doc = meta.supplements[documentId]
+      if (doc) return this.documents.rich(this.bookDirOf(this.idOf(bookKey)), doc)
+    }
+    throw new LocalArtifactNotFoundError(`本地书里没有这份文档: ${documentId}`)
   }
 
   /** 导入告警（导入说明可重看）：旧 TXT 没有告警 */
@@ -300,7 +338,7 @@ export class LocalBooks {
   async getResource(bookKey: string, resourceId: string, signal?: AbortSignal): Promise<LocalResource> {
     signal?.throwIfAborted()
     const meta = await this.metaOf(bookKey)
-    if (!isEpubMeta(meta)) {
+    if (!('resources' in meta)) {
       if ('format' in meta) {
         const image = await this.documents.image(this.bookDirOf(this.idOf(bookKey)), meta, resourceId, signal)
         if (image) return { mediaType: 'image/png', bytes: image.length, stream: Readable.from([image]) }
@@ -310,13 +348,17 @@ export class LocalBooks {
     // 表是 JSON.parse 的普通对象：必须只认**自有键**——继承成员会让 `ref.file` 取到 undefined，`path.resolve` 抛 TypeError（500）而不是 404
     const ref = Object.hasOwn(meta.resources, resourceId) ? meta.resources[resourceId] : undefined
     if (ref === undefined) throw new LocalArtifactNotFoundError(`本地书没有这份资源: ${resourceId}`)
+    return this.openResource(this.artifactPath(bookKey, ref.file), ref.mediaType, resourceId)
+  }
+
+  private async openResource(file: string, mediaType: string, resourceId: string): Promise<LocalResource> {
     // open 与 stat 必须收在**同一个 try**：分开写时 stat 抛错既不关 fd，又绕过 ENOENT→404 落到 classify 的 other
     let handle: Awaited<ReturnType<typeof fs.open>> | null = null
     try {
-      handle = await fs.open(this.artifactPath(bookKey, ref.file), 'r')
+      handle = await fs.open(file, 'r')
       const { size } = await handle.stat()
       // 成功路径不关句柄：流的所有权随返回值交给调用方（断连/出错由它销毁）
-      return { mediaType: ref.mediaType, bytes: size, stream: handle.createReadStream() }
+      return { mediaType, bytes: size, stream: handle.createReadStream() }
     } catch (e) {
       await handle?.close().catch(() => undefined)
       // 文件不在（被清掉/损坏）：与「资源 ID 查不到」同一种读数——404，而不是把 500 丢给用户
@@ -349,8 +391,19 @@ export class LocalBooks {
   // ── 内部：读取 ────────────────────────────────────────────────────────
 
   private tocOf(meta: LocalMeta, bookKey: string): ChapterEntry[] {
-    const names = isEpubMeta(meta) ? meta.chapters.map((c) => c.label) : meta.chapters.map((c) => c.name)
-    return names.map((name, i) => ({ name, url: `${bookKey}#${i}` }))
+    if ('format' in meta && meta.format === 'pdf') {
+      return meta.chapters.map((page, i) => ({
+        name: page.name,
+        url: `${bookKey}#${i}`,
+        pdfHasText: page.end > page.start,
+      }))
+    }
+    if (isEpubMeta(meta)) return meta.chapters.map((c, i) => ({ name: c.label, url: `${bookKey}#${i}` }))
+    // TXT 的真实章名占据首行，只有无标题文本或第一章前的引言从偏移 0 开始。
+    return meta.chapters.map((c, i): ChapterEntry => {
+      const generated = 'documentId' in c ? c.generatedName : c.start === 0
+      return { name: c.name, url: `${bookKey}#${i}`, ...(generated ? { generatedName: true } : {}) }
+    })
   }
 
   /** 派生产物读取：坏形状（不是图文树 / documentId 与文档表对不上）即报错，不拿错内容冒充成功 */
@@ -431,12 +484,6 @@ export class LocalBooks {
     }
     p.then(clear, clear)
     return p
-  }
-
-  private async epubMetaOf(bookKey: string): Promise<LocalEpubMeta> {
-    const meta = await this.metaOf(bookKey)
-    if (!isEpubMeta(meta)) throw new LocalArtifactNotFoundError(`本地书不是 EPUB（没有文档与资源表）: ${bookKey}`)
-    return meta
   }
 
   /** 落盘产物的绝对路径：相对名只可能来自本仓写入的元数据，仍然夹紧在本书目录内——元数据即使被改写也走不出 `local/<uuid>/`。 */

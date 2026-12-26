@@ -54,7 +54,13 @@ export type _BookSourceWire = Assert<Eq<keyof MergedSource, (typeof BOOK_SOURCE_
 export type _ChapterWire = Assert<
   Eq<
     keyof ChapterEntry,
-    Extract<(typeof CHAPTER_FIELDS)[number], 'name' | 'url'> | 'isVip' | 'isVolume' | 'isPay' | 'updateTime'
+    | Extract<(typeof CHAPTER_FIELDS)[number], 'name' | 'url'>
+    | 'isVip'
+    | 'isVolume'
+    | 'isPay'
+    | 'updateTime'
+    | 'generatedName'
+    | 'pdfHasText'
   >
 >
 /** 工具刻意**不投影**的书目元数据（超集会被 harness 拒）；投影字段的唯一住址是 `shelf-item.ts`。

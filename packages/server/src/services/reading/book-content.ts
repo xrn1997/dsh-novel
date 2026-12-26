@@ -12,7 +12,7 @@ import { ChapterNotFoundError, LocalNotMountedError } from '../http/errors.js'
  * 且正文文字规约必须对两条路一致——只在线路做规约会让本地 TXT 把 CRLF、连续空行
  * 留在导出与 AI 读到的正文里。
  * 文字规约是本读面的**契约**：两个适配器的 `chapterContent` 出口都过
- * `normalizeChapterText`（幂等），EPUB 的 rich 树不解释。
+ * `normalizeChapterText`（幂等），rich 树原样保留。
  *
  * 刻意**不**把本地书塞进 `OnlineReading`（`ADR-0047`）：在线那条只认识 HTTP 与文件缓存，
  * 本地适配器不认识它们；本模块只拥有「按来源分流 + 文字规约」，不拥有两边各自的取数语义。
@@ -26,7 +26,7 @@ export interface BookContentLocal {
 /** 章号只在这份目录内有意义。单章读和范围导出都从同一份目录取标题、地址和翻页边界。 */
 export interface TextSnapshot {
   readonly chapters: readonly ChapterEntry[]
-  read(index: number, signal?: AbortSignal): Promise<string>
+  read(index: number, signal?: AbortSignal, heading?: string): Promise<string>
 }
 
 export interface ChapterReadOptions {
@@ -62,7 +62,7 @@ export class BookContent {
     return this.parts.online.toc(sourceId, bookUrl, opts)
   }
 
-  /** 目录导航：本地 EPUB 读原生 nav/NCX；其余按线性目录派生平面树（派生单点在 wire）。 */
+  /** 本地导航由副本索引提供，在线书按线性目录派生平面树。 */
   async navigation(sourceId: string, bookUrl: string, signal?: AbortSignal): Promise<BookNavigation> {
     signal?.throwIfAborted()
     if (this.isLocal(sourceId)) return this.requireLocal().getNavigation(bookUrl)
@@ -70,7 +70,7 @@ export class BookContent {
     return { chapters, items: planarNavigation(chapters) }
   }
 
-  /** 章节正文（图文面）：本地 EPUB 返回 rich；TXT 与在线返回 text。
+  /** 章节正文（图文面）：EPUB 和可重排文档返回 rich，TXT、PDF 和在线书返回 text。
    *  text 一律在这里过行规约——这是两个适配器共同的出口契约，调用方不必知道来源。 */
   async chapterContent(
     sourceId: string,
@@ -89,13 +89,20 @@ export class BookContent {
   async textSnapshot(sourceId: string, bookKey: string, signal?: AbortSignal): Promise<TextSnapshot> {
     signal?.throwIfAborted()
     if (this.isLocal(sourceId)) {
-      // 本地书按内容寻址，同一本的章序固定。rich 仍从统一文字投影导出。
+      // 同一本地副本的章序固定。rich 仍从统一文字投影导出。
       const local = this.requireLocal()
       return {
         chapters: await local.getToc(bookKey),
-        read: async (index, signal) => {
+        read: async (index, signal, heading) => {
           signal?.throwIfAborted()
-          return chapterContentToText(normalizeText(await local.getChapterContent(bookKey, index)))
+          const content = normalizeText(await local.getChapterContent(bookKey, index))
+          const text = chapterContentToText(content)
+          // 只有导出已为这章写出同名章头时才去重。助手和听书仍看完整投影，长标题也不被截断。
+          if (heading && content.kind === 'rich' && content.titleInBody) {
+            if (text === heading) return ''
+            if (text.startsWith(heading + '\n')) return text.slice(heading.length + 1)
+          }
+          return text
         },
       }
     }

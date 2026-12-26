@@ -2,10 +2,10 @@ import { Worker } from 'node:worker_threads'
 import { rejectBook } from '@dsh-novel/epub/errors.js'
 import type { LocalImportWarning } from '@dsh-novel/shared/wire.js'
 import { JobRunningError, type SharedRead, waitForRead } from '../jobs/job-holder.js'
-import { MAX_DOCUMENT_BYTES, MAX_DOCUMENT_CHAPTERS, type DocumentSpan } from './local-meta.js'
+import { MAX_DOCUMENT_BYTES, MAX_DOCUMENT_CHAPTERS, type PdfSpan } from './local-meta.js'
 
 export interface PdfIndex {
-  chapters: DocumentSpan[]
+  chapters: PdfSpan[]
   warnings: LocalImportWarning[]
   title: string | null
   author: string | null

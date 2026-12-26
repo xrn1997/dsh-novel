@@ -302,6 +302,7 @@ describe('格式判定与 TXT 存量', () => {
     expect(await again.getChapterContent(`local:${id}`, 1)).toEqual({ kind: 'text', text: '内容二' })
     expect(await textOf(again, `local:${id}`, 1)).toBe('内容二')
     expect(await again.getNavigation(`local:${id}`)).toEqual({
+      local: { format: 'txt', content: 'text' },
       chapters: [
         { name: '第1章 起', url: `local:${id}#0` },
         { name: '第2章 续', url: `local:${id}#1` },
@@ -487,6 +488,7 @@ describe('EPUB 发布、重启读取与资源读口', () => {
     expect(await textOf(again, r.bookKey, 0)).toBe(chapterContentToText(content))
 
     const nav = await again.getNavigation(r.bookKey)
+    expect(nav.local).toEqual({ format: 'epub', content: 'rich' })
     expect(nav.chapters.map((c) => c.name)).toEqual(['第一章', '第二章']) // 线性序列 = 进度/导出口径
     expect(nav.items.map((i) => i.label)).toEqual(['第一卷']) // 展示树 = 原生目录
     expect(pick(nav.items, 0).children.map((c) => c.label)).toEqual(['甲', '乙', '丙'])
@@ -656,14 +658,14 @@ describe('EPUB 发布、重启读取与资源读口', () => {
     const body = path.join(dir, 'local', id, 'content.utf8')
     await fs.mkdir(path.dirname(body))
     await fs.writeFile(body, '水📚火')
-    const first = { name: '甲', start: 0, end: 3 }
-    const next = { name: '乙', start: 3, end: 10 }
+    const first = { name: '甲', start: 0, end: 3, page: { width: 2, height: 3 } }
+    const next = { name: '乙', start: 3, end: 10, page: { width: 3, height: 2 } }
     const doc = {
       schemaVersion: 3,
-      format: 'markdown',
+      format: 'pdf',
       title: '书',
       author: null,
-      originalName: '书.md',
+      originalName: '书.pdf',
       importedAt: 1,
       encoding: 'utf-8',
       chapters: [first, next],
@@ -676,8 +678,8 @@ describe('EPUB 发布、重启读取与资源读口', () => {
       { ...doc, chapters: [first, { ...next, start: 2 }] },
       { ...doc, chapters: [first, { ...next, end: 1 }] },
       { ...doc, chapters: [first, { ...next, end: Number.MAX_SAFE_INTEGER }] },
-      { ...doc, format: 'pdf' },
-      { ...doc, chapters: [{ ...first, page: { width: 1, height: 1 } }] },
+      { ...doc, format: 'markdown' },
+      { ...doc, chapters: [{ ...first, page: undefined }] },
       { ...doc, format: 'pdf', chapters: [{ ...first, page: { width: 1, height: 0 } }] },
     ]) {
       await fs.writeFile(file, JSON.stringify(bad))
@@ -688,9 +690,49 @@ describe('EPUB 发布、重启读取与资源读口', () => {
     const books = await LocalBooks.create(dir)
     expect(await textOf(books, key, 0)).toBe('水')
     expect(await textOf(books, key, 1)).toBe('📚火')
+    expect((await books.getNavigation(key)).local).toEqual({ format: 'pdf', content: 'pages', textLayer: 'all' })
     await fs.truncate(body, 6)
     await expect(textOf(books, key, 1)).rejects.toThrow(/截断/)
     expect(await textOf(books, key, 0)).toBe('水')
+  })
+
+  it('图文索引必须绑定相应文档，局部正文截断或损坏不能伪装为纯文本', async () => {
+    const { lb, dir } = await mk()
+    const { bookKey } = await lb.import(Buffer.from('# 水\n\n江水\n\n# 火\n\n📚火'), '书.md')
+    const id = bookKey.slice('local:'.length)
+    const file = path.join(dir, 'local', id + '.json')
+    const body = path.join(dir, 'local', id, 'content.jsonl')
+    const meta = JSON.parse(await fs.readFile(file, 'utf8')) as {
+      chapters: { documentId: string; start: number; end: number }[]
+    }
+    const first = pick(meta.chapters, 0)
+    const second = pick(meta.chapters, 1)
+    const fresh = await LocalBooks.create(dir)
+    expect(await textOf(fresh, bookKey, 1)).toBe('📚火')
+    for (const changes of [
+      { chapters: [first, { ...second, start: second.start + 1 }] },
+      { chapters: [first, { ...second, end: second.start }] },
+      { chapters: [first, { ...second, documentId: first.documentId }] },
+      { chapters: [first, { ...second, documentId: undefined }] },
+      { resources: { r0: { mediaType: 'image/png', file: '../original.md' } } },
+      { supplements: { [second.documentId]: second } },
+    ]) {
+      await fs.writeFile(file, JSON.stringify({ ...meta, ...changes }))
+      const reload = await LocalBooks.create(dir)
+      await expect(reload.getToc(bookKey)).rejects.toBeInstanceOf(LocalMetaFormatError)
+    }
+    await fs.writeFile(file, JSON.stringify(meta))
+    const original = await fs.readFile(body, 'utf8')
+    await fs.writeFile(body, original.replace(second.documentId, first.documentId))
+    await expect(fresh.getChapterContent(bookKey, 1)).rejects.toThrow(/损坏|错位/)
+    await fs.writeFile(body, original.replaceAll('"tag":"p"', '"tag":"a"'))
+    await expect(fresh.getChapterContent(bookKey, 1)).rejects.toThrow(/损坏|错位/)
+    await fs.writeFile(body, original)
+    await fs.truncate(body, second.start + 1)
+    await expect(fresh.getChapterContent(bookKey, 1)).rejects.toThrow(/截断/)
+    expect(await textOf(fresh, bookKey, 0)).toBe('江水')
+    await fs.unlink(body)
+    await expect(fresh.getChapterContent(bookKey, 0)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('不认识的 schemaVersion / format：具名拒绝，不静默落进 TXT 分支', async () => {

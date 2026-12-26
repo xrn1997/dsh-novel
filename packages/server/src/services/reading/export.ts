@@ -71,20 +71,22 @@ export async function* exportBook(deps: ExportDeps, opts: ExportOptions): AsyncG
       throw new Error(`导出范围越界：[${from}, ${to}] 不在 [1, ${toc.length}] 内（裁剪归门面 exportRange）`)
     }
     const chapterName = chapterTitleOrFallback(chapter.name, i)
+    const header = chapter.generatedName ? '' : `《${opts.title}》· ${chapterName}\n\n`
     let text: string
     try {
-      text = await deps.read(i, opts.signal)
+      text = await deps.read(i, opts.signal, header ? chapter.name : undefined)
     } catch (e) {
       if (isAborted(opts.signal)) return
       // 失败即停：HTTP 首包后状态码不可改，用文本标记告知文件不完整；重跑只补缺章。
       // 章号用绝对 i+1（不是段内序号）——与目录、阅读器进度同一套坐标
       const reason = e instanceof Error ? e.message.split('\n')[0] : String(e)
-      yield `\n[导出中断于第 ${i + 1} 章《${chapterName}》：${reason}]\n`
+      const where = chapter.pdfHasText === undefined ? `第 ${i + 1} 章《${chapterName}》` : chapterName
+      yield `\n[导出中断于${where}：${reason}]\n`
       return
     }
     if (isAborted(opts.signal)) return
-    yield `《${opts.title}》· ${chapterName}\n\n${text}\n\n`
-    if (i < to - 1) await sleep(opts.delayMs, opts.signal) // 段内 k-1 次：段末章后不睡
+    yield `${header}${chapter.pdfHasText === false ? '[本页无文字层]' : text}\n\n`
+    if (i < to - 1 && opts.delayMs > 0) await sleep(opts.delayMs, opts.signal)
   }
 }
 

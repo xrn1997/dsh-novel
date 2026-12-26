@@ -30,7 +30,7 @@ import type { BookDerivedStateCoordinator } from './book-derived-state.js'
 import { directorModelsOf, importTtsEnginesFromUrl, requireEnginesOf, requireTtsParts } from '../tts/tts.js'
 import type { TtsParts } from '../tts/tts.js'
 import { type ChapterPlanRequest, TtsPlan } from './tts-plan.js'
-import { searchGroupBaseOf, TTS_RATE } from '@dsh-novel/shared/wire.js'
+import { LOCAL_SOURCE_ID, searchGroupBaseOf, TTS_RATE } from '@dsh-novel/shared/wire.js'
 import type { AudioResource } from '../tts/tts-cache.js'
 import { PlanStore } from '../tts/plan-store.js'
 import { BookGraphStore } from '../tts/graph/book-graph-store.js'
@@ -420,7 +420,7 @@ export class ReadingService {
     return this.localBooks.importBook(bytes, name)
   }
 
-  /** 补充文档（脚注/附录）图文正文：本地 EPUB 专有（「文档」这一层只有它有） */
+  /** 本地图文书的补充文档（脚注/附录）。 */
   getLocalSupplement(bookKey: string, documentId: string): Promise<ChapterContent> {
     return this.localBooks.getSupplement(bookKey, documentId)
   }
@@ -430,7 +430,7 @@ export class ReadingService {
     return this.localBooks.getResource(bookKey, resourceId, signal)
   }
 
-  /** 本地导入告警（阅读器按需重看导入说明）：非 EPUB 恒空数组 */
+  /** 本地导入告警，供阅读器按需重看导入说明。 */
   getLocalImportWarnings(bookKey: string): Promise<LocalImportWarning[]> {
     return this.localBooks.getImportWarnings(bookKey)
   }
@@ -688,7 +688,7 @@ export class ReadingService {
     return chapterContentToText(await this.getChapterContent(sourceId, bookKey, chIndex, opts))
   }
 
-  /** 章节正文（图文面）：本地 EPUB 返回规范化图文树（按需读该章 JSON），其余返回文字章；分流与规约归 `BookContent`，文字面经 `chapterContentToText`。 */
+  /** 章节正文（图文面）：图文树与文字章的分流及规约归 `BookContent`，文字面经 `chapterContentToText`。 */
   getChapterContent(
     sourceId: string,
     bookKey: string,
@@ -724,11 +724,12 @@ export class ReadingService {
     return planExportRange(
       {
         chapters: book.chapters,
-        read: (index, signal) => withSourceRuntime(() => book.read(index, signal)),
+        read: (index, signal, heading) => withSourceRuntime(() => book.read(index, signal, heading)),
       },
       from,
       to,
-      opts,
+      // 本地仅读副本，无需套用网络书源的抓取间隔。
+      sourceId === LOCAL_SOURCE_ID ? { ...opts, delayMs: 0 } : opts,
     )
   }
 
