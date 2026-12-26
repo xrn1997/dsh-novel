@@ -600,6 +600,8 @@ describe('内部跳转（不是 <a>，不走 raw href）', () => {
     expect(btn.textContent).toContain('段一')
     expect(btn.textContent).toContain('段二')
     expect(btn.textContent).toContain('行内')
+    expect(btn.querySelector('[data-pidx="0"]')?.textContent).toBe('段一')
+    expect(btn.querySelector('[data-pidx="1"]')?.textContent).toBe('段二')
     expect(container.querySelectorAll('[data-novel-node="l9"]')).toHaveLength(1) // 锚点身份不拆成两份
     fireEvent.click(btn)
     expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'chapter', index: 2, anchorId: null }, 'normal')

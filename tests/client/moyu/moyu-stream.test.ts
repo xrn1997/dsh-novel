@@ -11,7 +11,20 @@ import {
   nextPhase,
 } from '../../../packages/client/src/moyu/stream.js'
 import type { VisibleMoyuBlock } from '../../../packages/client/src/moyu/stream.js'
-import type { ChapterContent } from '@dsh-novel/shared/wire.js'
+import type { ChapterContent, ContentNode, ContentTag } from '@dsh-novel/shared/wire.js'
+
+function element(id: string, tag: ContentTag, ...children: (ContentNode | string)[]): ContentNode {
+  return {
+    kind: 'element',
+    id,
+    tag,
+    children: children.map((child) => (typeof child === 'string' ? { kind: 'text', text: child } : child)),
+    rowSpan: null,
+    colSpan: null,
+    start: null,
+    value: null,
+  }
+}
 
 function paraBlock(text: string, ordinal: number, live = false): VisibleMoyuBlock {
   return {
@@ -171,6 +184,85 @@ describe('Moyu stream projection', () => {
     ])
   })
 
+  it('《渡口》的嵌套引文、列表、表格和预格式代码按原行起听，同文行各有自己的段号', () => {
+    const rich: ChapterContent = {
+      kind: 'rich',
+      documentId: 'ferry',
+      nodes: [
+        element('quote', 'blockquote', element('notice', 'p', '雾散后，', element('wait', 'strong', '等船'), '。')),
+        element('banks', 'ol', element('east', 'li', '东岸'), element('west', 'li', '西岸')),
+        element(
+          'schedule',
+          'table',
+          element('head', 'tr', element('h1', 'th', '渡次'), element('h2', 'th', '时刻')),
+          element('first', 'tr', element('a1', 'td', '甲'), element('a2', 'td', '06:15')),
+        ),
+        element('pre', 'pre', element('code', 'code', 'if ready:\n    go()\n\n    go()')),
+        element('route', 'p', { kind: 'image', id: 'map', resourceId: 'r1', alt: '航线', width: 10, height: 8 }),
+        element('end', 'p', '东岸'),
+      ],
+    }
+    expect(extractMoyuTurnBlocks(rich).map((b) => [b.kind === 'image' ? b.alt : b.text, b.paragraphIndex])).toEqual([
+      ['雾散后，等船。', 0],
+      ['东岸', 1],
+      ['西岸', 2],
+      ['渡次\t时刻', 3],
+      ['甲\t06:15', 4],
+      ['if ready:', 5],
+      ['    go()', 6],
+      ['    go()', 7],
+      ['航线', 8],
+      ['东岸', 9],
+    ])
+  })
+
+  it('跨块内链保留换行与点击目标，表格多段按原行拼列，不吞掉后文的段号', () => {
+    const target = { kind: 'chapter', index: 1, anchorId: 'west' } as const
+    const rich: ChapterContent = {
+      kind: 'rich',
+      documentId: 'cross-block',
+      nodes: [
+        element('long', 'p', '甲'.repeat(301)),
+        {
+          kind: 'link',
+          id: 'destination',
+          target,
+          role: 'normal',
+          children: [
+            element('q', 'blockquote', element('p', 'p', '候船', { kind: 'break', id: 'br' }, '候船')),
+            element('pre', 'pre', '    go()'),
+            element(
+              'table',
+              'table',
+              element(
+                'row',
+                'tr',
+                element('a', 'td', element('a1', 'p', '甲'), element('a2', 'p', '甲')),
+                element('b', 'td', element('b1', 'p', '06:15'), element('b2', 'p', '06:15')),
+              ),
+            ),
+          ],
+        },
+        element('tail', 'p', '候船'),
+      ],
+    }
+    const blocks = extractMoyuTurnBlocks(rich).slice(1)
+    expect(blocks.map((b) => [b.kind === 'image' ? b.alt : b.text, b.paragraphIndex, b.nodeId])).toEqual([
+      ['候船', 2, 'p'],
+      ['候船', 3, null],
+      ['    go()', 4, 'pre'],
+      ['甲', 5, 'a1'],
+      ['甲\t06:15', 6, 'a2'],
+      ['06:15', 7, 'b2'],
+      ['候船', 8, 'tail'],
+    ])
+    for (const block of blocks.slice(0, -1)) {
+      if (block.kind !== 'paragraph') throw new Error('expected linked paragraph')
+      expect(block.segments).toContainEqual(expect.objectContaining({ kind: 'link', target, nodeId: 'destination' }))
+      expect(block.segments?.map((s) => s.text).join('')).toBe(block.text)
+    }
+  })
+
   it('keeps <br> continuation, pre multi-line and root-level text: 原书文字一个字都不删', () => {
     const rich: ChapterContent = {
       kind: 'rich',
@@ -270,7 +362,41 @@ describe('Moyu stream projection', () => {
     ).toEqual(['前文', '甲', 'root-link', '乙', '后文'])
   })
 
-  it('preserves literal marker-like text in rich paragraphs via markerSalt isolation', () => {
+  it('根级链接有硬换行和插图时，每一行都能起听，图片只出一次', () => {
+    const target = { kind: 'supplement', documentId: 'notes', anchorId: 'n1' } as const
+    const rich: ChapterContent = {
+      kind: 'rich',
+      documentId: 'root-multiline',
+      nodes: [
+        element('before', 'p', '见下'),
+        {
+          kind: 'link',
+          id: 'note',
+          role: 'noteref',
+          target,
+          children: [
+            element('first', 'strong', '原文'),
+            { kind: 'break', id: 'newline' },
+            { kind: 'text', text: '底图' },
+            { kind: 'image', id: 'map', resourceId: 'map.png', alt: '航线', width: 10, height: 8 },
+            { kind: 'text', text: '注释' },
+          ],
+        },
+        element('after', 'p', '注释'),
+      ],
+    }
+    const blocks = extractMoyuTurnBlocks(rich)
+    const linked = { kind: 'link', nodeId: 'note', role: 'noteref', target }
+    expect(blocks).toMatchObject([
+      { text: '见下', paragraphIndex: 0 },
+      { kind: 'paragraph', text: '原文', paragraphIndex: 1, segments: [{ ...linked, text: '原文' }] },
+      { kind: 'paragraph', text: '底图注释', paragraphIndex: 2, segments: [{ ...linked, text: '底图注释' }] },
+      { kind: 'image', nodeId: 'map', paragraphIndex: 2 },
+      { text: '注释', paragraphIndex: 3 },
+    ])
+  })
+
+  it('preserves literal marker-like text in rich paragraphs', () => {
     const literal = '前文\uE000moyu-0-0\uE001后文'
     const rich: ChapterContent = {
       kind: 'rich',
@@ -581,8 +707,13 @@ describe('Moyu stream projection', () => {
       ],
     }
     const blocks = extractMoyuTurnBlocks(rich)
-    expect(blocks.flatMap((block) => (block.kind === 'paragraph' ? [block.text] : []))).toEqual(['甲', '乙', '图注'])
-    expect(blocks.flatMap((block) => (block.kind === 'image' ? [block.resourceId] : []))).toEqual(['a.png', 'b.png'])
+    expect(blocks.map((b) => [b.kind === 'image' ? b.resourceId : b.text, b.paragraphIndex])).toEqual([
+      ['甲', 0],
+      ['a.png', 1],
+      ['乙', 2],
+      ['图注', 3],
+      ['b.png', 3],
+    ])
   })
 })
 

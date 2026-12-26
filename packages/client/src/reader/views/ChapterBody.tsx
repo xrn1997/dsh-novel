@@ -8,7 +8,7 @@ import { paragraphSlotOf } from '../reader-paragraph.js'
 import type { ChapterContent, ContentNode, ContentTag, LinkRole, ReadingTarget } from '@dsh-novel/shared/wire.js'
 
 /**
- * 图文正文渲染器：EPUB 白名单树的**唯一呈现实现**（文字章原样过，图文章按白名单显式映射）。
+ * 图文正文渲染器：本地图文树的**唯一呈现实现**（文字章原样过，图文章按白名单显式映射）。
  *
  * 三条硬边界：① **没有 HTML 注入入口**（书内文本一律当 React 子节点，不碰 dangerouslySetInnerHTML，
  * 也不把书内字符串写进 style/onError/src）；② **属性逐个明确赋值**（不展开外部对象——展开一次，
@@ -172,8 +172,8 @@ function ElementNode({ node, ctx }: { node: Extract<ContentNode, { kind: 'elemen
   }
   // 链接里的块级子节点降级成 span——非法嵌套会让浏览器重排 DOM，节点落点不再由渲染决定。
   const downgrade = ctx.inLink && !PHRASING_TAGS.has(node.tag)
-  // 段号只给**起行**的块元素（判据在共享行清单里）；降级成 span 的块不再是块，不带段号
-  const paragraph = downgrade ? undefined : ctx.pids.get(node.id)
+  // 链接里的块改用 span 后仍独占一行，沿用文字投影的段号和跟读高亮。
+  const paragraph = ctx.pids.get(node.id)
   const live = paragraph !== undefined && ctx.liveNode !== null && node.id === ctx.liveNode
   // 行上下文先去纯空白文本：它既会触发 React 的非法嵌套告警，也会把一段连续的裸 tr 拆成多个 tbody
   // （见 tableChildren）。`<table>` 再按 HTML 的解析规矩把裸 `tr` 收进一层 `<tbody>`。
@@ -196,7 +196,7 @@ function ElementNode({ node, ctx }: { node: Extract<ContentNode, { kind: 'elemen
     'data-novel-node': node.id,
   }
   if (paragraph !== undefined) attrs['data-pidx'] = String(paragraph)
-  if (downgrade) attrs.className = 'novel-ref-part'
+  if (downgrade) attrs.className = live ? 'novel-ref-part novel-tts-live' : 'novel-ref-part'
   else if (live) attrs.className = 'novel-tts-live'
   if (cell && node.rowSpan !== null) attrs.rowSpan = node.rowSpan
   if (cell && node.colSpan !== null) attrs.colSpan = node.colSpan

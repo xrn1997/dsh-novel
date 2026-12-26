@@ -1266,6 +1266,61 @@ describe('MoyuStage', () => {
     expect(screen.getByRole('img').getAttribute('src')).toContain('resourceId=page-0')
   })
 
+  it.each(['航线', ''])('图文内链只有插图（alt="%s"）时，资源卡可跳转且不伪造正文段', (alt) => {
+    const target = { kind: 'chapter', index: 2, anchorId: 'dock' } as const
+    const rich: ChapterContent = {
+      kind: 'rich',
+      documentId: 'route',
+      nodes: [
+        {
+          kind: 'link',
+          id: 'map-link',
+          role: 'normal',
+          target,
+          children: [{ kind: 'image', id: 'map', resourceId: 'route.png', alt, width: 320, height: 180 }],
+        },
+        { kind: 'break', id: 'next' },
+        { kind: 'text', text: '到达西岸' },
+      ],
+    }
+    const view = setup({ prefs: { moyuReveal: 'instant' }, readerState: { chapters: [rich, null, null] } })
+    const card = screen.getByRole('button', { name: /route\.png/ })
+    expect(card.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(card)
+    expect(screen.getByAltText(alt).getAttribute('src')).toContain('resourceId=route.png')
+    expect(screen.getByText('到达西岸').getAttribute('data-pidx')).toBe('1')
+    expect(view.container.querySelector('[data-pidx="0"]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: alt || 'route.png' }))
+    expect(view.onNavigate).toHaveBeenCalledWith(target, 'normal')
+  })
+
+  it('跨段链接的星号脚注仍能点击，纯符号不单占播放单元', () => {
+    const target = { kind: 'supplement', documentId: 'notes', anchorId: 'n1' } as const
+    const rich: ChapterContent = {
+      kind: 'rich',
+      documentId: 'note',
+      nodes: [
+        {
+          kind: 'link',
+          id: 'fn',
+          role: 'noteref',
+          target,
+          children: [
+            { kind: 'text', text: '注释' },
+            { kind: 'break', id: 'break' },
+            { kind: 'text', text: '***' },
+          ],
+        },
+        { kind: 'break', id: 'after' },
+        { kind: 'text', text: '正文继续' },
+      ],
+    }
+    const view = setup({ prefs: { moyuReveal: 'instant' }, readerState: { chapters: [rich, null, null] } })
+    expect(screen.getByText('正文继续').getAttribute('data-pidx')).toBe('1')
+    fireEvent.click(screen.getByRole('button', { name: '***' }))
+    expect(view.onNavigate).toHaveBeenCalledWith(target, 'noteref')
+  })
+
   it('measures the nearest novel main port instead of covering host chrome', async () => {
     const fixture = setup({ prefs: { moyuReveal: 'instant' } })
     fixture.unmount()

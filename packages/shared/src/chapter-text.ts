@@ -7,7 +7,7 @@ import type { ChapterContent, ContentNode } from './wire.js'
  *
  * 两个分支：① `text` 行内逐字通过，只做空白行规约（`normalizeChapterText`，幂等），不解释尖括号、
  * 不解实体——再解释一次会吃掉小说里合法的标签字样；② `rich` 只遍历本树，不追链接目标（会绕圈重复整本），
- * 不输出资源/节点 ID 与任何存储路径。
+ * 文字输出不含资源/节点 ID 与任何存储路径。展示读口可另取行内链接和图片的来源。
  *
  * 结构映射（正文契约按 `\n` 分段）：块级元素各自落一行，行内只留文字；表格行以 `\n` 分隔、单元格以制表符
  * 分列；`<br>` 落成换行；分隔线不发明字符但同样收行（`a<hr/>b` → `a\nb`）；图片输出 `[图片：替代文字]`
@@ -72,6 +72,11 @@ export function imagePlaceholderOf(alt: string): string {
   return trimmed === '' ? '[图片]' : `[图片：${trimmed}]`
 }
 
+/** 扫描页仍可看原图，但没有可用于起听的文字层。未载入的页要等读到正文才能判断。 */
+export function isScannedPdfPage(content: ChapterContent | null | undefined): boolean {
+  return content?.kind === 'text' && !!content.pdfPage && !content.text.trim()
+}
+
 export function chapterContentToText(content: ChapterContent): string {
   // text 分支只做空白行规约：不套 contentToText/htmlToText（头注 ①）
   if (content.kind === 'text') return normalizeChapterText(content.text)
@@ -104,141 +109,168 @@ export function normalizeChapterInlineWhitespace(text: string): string {
   return text.replace(SOURCE_WS, ' ')
 }
 
-/** 行规约：行内空白折单空格、逐行 trim、丢空行，只在非 pre 行调用。跨节点的连续空白只有拼行后才看得出，故折第二次是必要的。 */
-function collapseLines(block: string): string {
-  return block
-    .split('\n')
-    .map((line) => normalizeChapterInlineWhitespace(line).trim())
-    .filter((line) => line !== '')
-    .join('\n')
+type Link = Extract<ContentNode, { kind: 'link' }>
+type Image = Extract<ContentNode, { kind: 'image' }>
+type ElementNode = Extract<ContentNode, { kind: 'element' }>
+
+/** 仅展示需要的来源。片段拼回的文字严格等于原行，图片的文字仍是共享占位。 */
+export interface ChapterLinePart {
+  readonly text: string
+  readonly link?: Link
+  readonly image?: Image
 }
 
-/** 行内上下文的一段：`soft` 并入当前行的可折叠文本；`block` 是已定形的块行清单（pre 逐字、表格行、块级子树）。
- *  块行须以清单传递，否则列关系与逐字空白会被外层规约吃掉。 */
-type Segment = { kind: 'soft'; text: string } | { kind: 'block'; lines: ChapterContentLine[] }
+export interface RichChapterLine extends ChapterContentLine {
+  /** 只给带链接或图片的行分配片段。 */
+  readonly parts?: readonly ChapterLinePart[]
+  /** 片段不在块内。硬断行的续行也可能没有 nodeId，不能据它判断。 */
+  readonly root?: true
+}
 
-/** 块级节点 → 块行清单：表格行制表符分列，其余按子树块序列；行内上下文与块序列共用这一处判据。 */
-function blockSegment(node: Extract<ContentNode, { kind: 'element' }>, verbatim: boolean): Segment {
-  const lines = node.tag === 'tr' ? rowLines(node, verbatim) : flowLines(node.children, verbatim || node.tag === 'pre')
-  // 块投影的首行「始于」这个块；更内层块已认领时不动——嵌套共用一行时段号归内层（真正承载锚点的元素）。
+/** 和文字、语音共用同一趟拼行，只在需要交互的读口保留来源。 */
+export function richChapterLines(content: Extract<ChapterContent, { kind: 'rich' }>): RichChapterLine[] {
+  return flowLines(content.nodes, false, { root: true })
+}
+
+interface InlineContext {
+  readonly root: boolean
+  readonly link?: Link
+}
+
+/** 块行按自己的规约落定，尤其是 pre、表格和被链接包裹的块，不再交外层折空白。 */
+function blockLines(node: ElementNode, verbatim: boolean, source?: InlineContext): RichChapterLine[] {
+  const nested = source?.root ? { ...source, root: false } : source
+  const lines =
+    node.tag === 'tr'
+      ? rowLines(node, verbatim, nested)
+      : flowLines(node.children, verbatim || node.tag === 'pre', nested)
+  // 嵌套共用一行时段号归内层（真正承载锚点的元素）。
   const first = lines[0]
-  if (first !== undefined && first.nodeId === null) lines[0] = { text: first.text, nodeId: node.id }
-  return { kind: 'block', lines }
+  if (first !== undefined && first.nodeId === null) lines[0] = { ...first, nodeId: node.id }
+  return lines
 }
 
-/** 块序列 → 行清单：行内内容拼成一行，块级元素各自成行；pre 子树内 `verbatim` 不做行规约。 */
-function flowLines(nodes: readonly ContentNode[], verbatim: boolean): ChapterContentLine[] {
-  const lines: ChapterContentLine[] = []
+/** 软文本合并，硬断行收行，块级边界在收行后原样插入子树。非 pre 逐行折空白、trim 并丢空行。 */
+function flowLines(
+  nodes: readonly ContentNode[],
+  verbatim: boolean,
+  source?: InlineContext,
+  stray = false,
+): RichChapterLine[] {
+  const lines: RichChapterLine[] = []
   let inline = ''
-  /** 收当前行：非 pre 折空白、trim 并丢空行（块级边界与源码排版缩进都不留痕），pre 逐字保留 */
-  const flush = (): void => {
-    const line = verbatim ? inline : collapseLines(inline)
-    // 逐字内容里的换行是行边界（pre 的换行原样带出），行规约过的内容已无空行
-    if (line !== '') for (const text of line.split('\n')) lines.push({ text, nodeId: null })
+  let parts: ChapterLinePart[] | undefined
+  let afterBreak = false
+  let trimNext = !verbatim
+  const flush = (hard = false): void => {
+    const text = verbatim ? inline : inline.trimEnd()
+    if (text !== '' || (verbatim && (hard || afterBreak))) {
+      const line: RichChapterLine = { text, nodeId: null }
+      if (parts) {
+        const last = parts.at(-1)
+        if (last && text.length !== inline.length) {
+          parts.pop()
+          if (last.text !== ' ') parts.push({ ...last, text: last.text.trimEnd() })
+        }
+        lines.push(source?.root ? { ...line, parts, root: true } : { ...line, parts })
+      } else lines.push(line)
+    }
     inline = ''
+    parts = undefined
+    afterBreak = hard
+    trimNext = !verbatim
   }
-  /** 落一段：软文本并入当前行；块行先收行、再原样入列（不再过行规约） */
-  const put = (seg: Segment): void => {
-    if (seg.kind === 'soft') {
-      inline += seg.text
-      return
-    }
-    flush()
-    // 纯空白的块整份不收（与收行同一条「空行不是内容」）；有内容的块连它内部的空行一起保留
-    if (seg.lines.some((line) => line.text.trim() !== '')) lines.push(...seg.lines)
+  const put = (value: string, link?: Link, image?: Image): void => {
+    // 源码空白在文字节点内已收口，这里只合并跨节点的连续空白。pre 的空行和缩进逐字留。
+    const text = trimNext ? value.trimStart() : value
+    if (text === '') return
+    // 只检查新片段的末尾，避免每拼一次都把累计字符串重新展平。
+    trimNext = !verbatim && text.endsWith(' ')
+    if (!parts && (link || image)) parts = inline === '' ? [] : [{ text: inline }]
+    if (parts) parts.push({ text, ...(link && { link }), ...(image && { image }) })
+    inline += text
   }
-  for (const node of nodes) {
-    if (node.kind === 'rule') {
-      flush()
-      continue
+  const multiline = (value: string, link?: Link, image?: Image): void => {
+    for (const [index, part] of value.split('\n').entries()) {
+      if (index > 0) flush(true)
+      put(verbatim ? part : normalizeChapterInlineWhitespace(part), link, image)
     }
-    if (node.kind === 'element' && BLOCK_TAGS.has(node.tag)) {
-      put(blockSegment(node, verbatim))
-      continue
-    }
-    for (const seg of inlineSegments(node, verbatim)) put(seg)
   }
+  const visit = (node: ContentNode, origin?: InlineContext): void => {
+    if (node.kind === 'text') {
+      if (verbatim && node.text.includes('\n')) multiline(node.text, origin?.link)
+      else put(verbatim ? node.text : normalizeChapterInlineWhitespace(node.text), origin?.link)
+    } else if (node.kind === 'image') {
+      multiline(imagePlaceholderOf(node.alt), origin?.link, origin ? node : undefined)
+    } else if (node.kind === 'break') {
+      flush(true)
+    } else if (node.kind === 'rule' || (node.kind === 'element' && BLOCK_TAGS.has(node.tag))) {
+      const block = node.kind === 'rule' ? [] : blockLines(node, verbatim, origin)
+      if (stray) {
+        // 非规范的表格行里，单元格外的块仍按旧口径两侧加换行，作为末列的普通文字收口。
+        flush(true)
+        for (const [index, line] of block.entries()) {
+          if (index > 0) flush(true)
+          if (line.parts) {
+            for (const part of line.parts) multiline(part.text, part.link, part.image)
+          } else multiline(line.text)
+        }
+        flush(true)
+      } else {
+        flush()
+        if (block.some((line) => line.text.trim() !== '')) {
+          for (const line of block) lines.push(line)
+        }
+      }
+    } else {
+      const nested = origin && node.kind === 'link' ? { ...origin, link: node } : origin
+      for (const child of node.children) visit(child, nested)
+    }
+  }
+  for (const node of nodes) visit(node, source)
   flush()
   return lines
 }
 
-/** 行内节点 → 片段序列：叶子落软文本，链接与行内元素继续下钻，故子树里的块级节点仍按块取值。
- *  片段自身不 trim（行首尾空白归外层），否则会吃掉渲染上真实存在的空格。 */
-function inlineSegments(node: ContentNode, verbatim: boolean): Segment[] {
-  // 分隔线在行内同样是**边界**（`a<hr/>b` 收行成 `a\nb`），空块行只收行、不发明字符
-  if (node.kind === 'rule') return [{ kind: 'block', lines: [] }]
-  if (node.kind === 'element' && BLOCK_TAGS.has(node.tag)) return [blockSegment(node, verbatim)]
-  if (node.kind === 'text')
-    return [{ kind: 'soft', text: verbatim ? node.text : normalizeChapterInlineWhitespace(node.text) }]
-  if (node.kind === 'image') return [{ kind: 'soft', text: imagePlaceholderOf(node.alt) }]
-  if (node.kind === 'break') return [{ kind: 'soft', text: '\n' }] // 硬断行，但仍是行内文本
-  // 链接与（非块级）元素：只留文字——链接的 target 是跳转意图，不在这里展开（头注 ②）；role 同理
-  const out: Segment[] = []
-  let soft = ''
-  const pushSoft = (): void => {
-    if (soft !== '') {
-      out.push({ kind: 'soft', text: soft })
-      soft = ''
-    }
-  }
-  for (const child of node.children) {
-    for (const seg of inlineSegments(child, verbatim)) {
-      if (seg.kind === 'soft') {
-        soft += seg.text
-        continue
-      }
-      pushSoft()
-      out.push(seg)
-    }
-  }
-  pushSoft()
-  return out
-}
-
-/** 表格行：单元格以制表符分界；行内杂散文字（非规范 XHTML）纯空白丢弃、其余整体并入末列（不为它猜列序）。
- *  制表符在各格收口后拼上，整行不再过行规约。 */
-function rowLines(row: Extract<ContentNode, { kind: 'element' }>, verbatim: boolean): ChapterContentLine[] {
-  const cells: ChapterContentLine[][] = []
-  let stray = ''
+/** 单元格先各自收口，杂散内容整体并入末列（不为它猜列序）。 */
+function rowLines(row: ElementNode, verbatim: boolean, source?: InlineContext): RichChapterLine[] {
+  const cells: RichChapterLine[][] = []
+  const stray: ContentNode[] = []
   for (const child of row.children) {
-    if (child.kind === 'element' && CELL_TAGS.has(child.tag)) {
-      cells.push(flowLines(child.children, verbatim))
-      continue
-    }
-    stray += segmentsToText(inlineSegments(child, verbatim))
+    if (child.kind === 'element' && CELL_TAGS.has(child.tag)) cells.push(flowLines(child.children, verbatim, source))
+    else stray.push(child)
   }
-  const tail = verbatim ? stray : collapseLines(stray)
-  if (tail !== '') cells.push(tail.split('\n').map((text) => ({ text, nodeId: null })))
+  if (stray.length > 0) {
+    const tail = flowLines(stray, verbatim, source, true)
+    if (tail.length > 0) cells.push(tail)
+  }
   return joinCells(cells)
 }
 
-/** 单元格行清单 → 整行清单：与 `cells.join('\t')` 同形——分隔符接上一格末行、下一格首行并入同一行；
- *  空单元格仍占一个分隔符；合并行沿用前一格的起始块身份。 */
-function joinCells(cells: readonly ChapterContentLine[][]): ChapterContentLine[] {
-  const out: ChapterContentLine[] = []
-  const append = (sep: string, text: string, nodeId: string | null): void => {
+/** 前一格末行和下一格首行合并，保留前格起始块身份。空单元格也占一个制表符。 */
+function joinCells(cells: readonly RichChapterLine[][]): RichChapterLine[] {
+  const out: RichChapterLine[] = []
+  let parts: ChapterLinePart[] | undefined
+  for (const cell of cells) {
+    const head = cell[0] ?? { text: '', nodeId: null }
     const last = out.at(-1)
-    if (last === undefined) out.push({ text: sep + text, nodeId })
-    else out[out.length - 1] = { text: last.text + sep + text, nodeId: last.nodeId }
-  }
-  for (const [index, cell] of cells.entries()) {
-    const sep = index === 0 ? '' : '\t'
-    const head = cell[0]
-    if (head === undefined) {
-      append(sep, '', null)
-      continue
+    if (last === undefined) out.push(head)
+    else {
+      const text = last.text + '\t' + head.text
+      if (!parts && (last.parts || head.parts)) parts = last.parts?.slice() ?? [{ text: last.text }]
+      if (parts) {
+        parts.push({ text: '\t' })
+        for (const part of head.parts ?? [{ text: head.text }]) parts.push(part)
+      }
+      out[out.length - 1] = parts ? { text, nodeId: last.nodeId, parts } : { text, nodeId: last.nodeId }
     }
-    append(sep, head.text, head.nodeId)
-    out.push(...cell.slice(1))
-  }
-  return out
-}
-
-/** 片段序列 → 一段文本（块两侧留换行）；只给没有别的落点的杂散内容用。 */
-function segmentsToText(segments: readonly Segment[]): string {
-  let out = ''
-  for (const seg of segments) {
-    out += seg.kind === 'soft' ? seg.text : `\n${seg.lines.map((line) => line.text).join('\n')}\n`
+    if (cell.length > 1) {
+      parts = undefined
+      for (let i = 1; i < cell.length; i++) {
+        const line = cell[i]
+        if (line) out.push(line)
+      }
+    }
   }
   return out
 }
@@ -261,7 +293,7 @@ export function splitParagraphs(text: string): string[] {
   for (const line of text.split('\n')) {
     const para = line.trim()
     if (para === '' || NOT_READ_ALOUD.test(para)) continue
-    units.push(...splitLongParagraph(para))
+    for (const unit of splitLongParagraph(para)) units.push(unit)
   }
   return units
 }

@@ -80,16 +80,19 @@ function MoyuIllustration({
   block,
   bookKey,
   t,
+  onNavigate,
 }: {
   block: Extract<MoyuTurnBlock, { kind: 'image' }>
   bookKey: string
   t: Translate
+  onNavigate: MoyuBodyProps['onNavigate']
 }): ReactNode {
   const [open, setOpen] = useState(false)
   const [failed, setFailed] = useState(false)
-  const name = block.alt === '' ? block.resourceId : block.alt
+  const name = block.alt.trim() === '' ? block.resourceId : block.alt
+  const link = block.link
   return (
-    <div className="novel-moyu-illust-wrap">
+    <div className="novel-moyu-illust-wrap" data-novel-node={block.nodeId}>
       <button
         type="button"
         className="novel-moyu-illust-card"
@@ -115,7 +118,13 @@ function MoyuIllustration({
             <img src={resourceUrl(bookKey, block.resourceId)} alt={block.alt} onError={() => setFailed(true)} />
           )}
           <div className="novel-moyu-illust-foot">
-            <span>{block.alt}</span>
+            {link ? (
+              <button type="button" className="novel-moyu-link" onClick={() => onNavigate(link.target, link.role)}>
+                {name}
+              </button>
+            ) : (
+              <span>{block.alt}</span>
+            )}
             <button type="button" className="novel-moyu-mini-btn" onClick={() => setOpen(false)}>
               {t('reader.moyu.image.collapse')}
             </button>
@@ -157,6 +166,7 @@ const MoyuParagraph = memo(function MoyuParagraph({
       return (
         <button
           key={`s-${index}`}
+          data-novel-node={segment.nodeId}
           type="button"
           className="novel-moyu-link"
           onClick={() => onNavigate(segment.target, segment.role)}
@@ -179,13 +189,13 @@ const MoyuParagraph = memo(function MoyuParagraph({
   const className = ['novel-moyu-p', ttsLive ? 'is-tts-live' : ''].filter(Boolean).join(' ')
   if (tag === 'li') {
     return (
-      <li className={className} data-pidx={block.paragraphIndex}>
+      <li className={className} data-pidx={block.paragraphIndex} data-novel-node={block.nodeId}>
         {content}
       </li>
     )
   }
   return (
-    <p className={className} data-pidx={block.paragraphIndex}>
+    <p className={className} data-pidx={block.paragraphIndex} data-novel-node={block.nodeId}>
       {content}
     </p>
   )
@@ -241,7 +251,7 @@ export function MoyuBody({
 
   const renderFormattedParagraph = (item: MoyuFormattedParagraph, tag: 'p' | 'li'): ReactNode => (
     <MoyuParagraph
-      key={`${tag}-${item.block.nodeId ?? item.block.paragraphIndex}`}
+      key={`${tag}-${item.block.nodeId ?? item.block.paragraphIndex}-${item.paragraphOrdinal}`}
       block={item.block}
       text={item.text}
       boldPrefixLen={item.boldPrefixLen}
@@ -265,10 +275,19 @@ export function MoyuBody({
     }
     if (node.kind === 'hr') return <hr key={`hr-${turnIndex}-${index}`} />
     if (node.kind === 'image')
-      return <MoyuIllustration key={`i-${node.block.nodeId}`} block={node.block} bookKey={bookKey} t={t} />
+      return (
+        <MoyuIllustration
+          key={`i-${node.block.nodeId}`}
+          block={node.block}
+          bookKey={bookKey}
+          t={t}
+          onNavigate={stableNavigate}
+        />
+      )
     return (
       <button
         key={`l-${node.block.nodeId}`}
+        data-novel-node={node.block.nodeId}
         type="button"
         className="novel-moyu-link"
         onClick={() => onNavigate(node.block.target, node.block.role)}

@@ -6,6 +6,7 @@ import {
   chapterTitleOrFallback,
   playUnitStarts,
   playUnitStartsByNode,
+  richChapterLines,
   splitParagraphs,
 } from '@dsh-novel/shared/chapter-text.js'
 import type { ChapterContent, ContentNode, ContentTag } from '@dsh-novel/shared/wire.js'
@@ -316,6 +317,37 @@ describe('chapterContentLines（行清单：文本 + 起行块）', () => {
       nodes: [node('bq1', 'blockquote', [node('p1', 'p', [t('引文')])])],
     })
     expect(lines).toEqual([{ text: '引文', nodeId: 'p1' }])
+  })
+
+  it('按单元格拼多段表格时只给真实内链和图片保留来源，不改变文字、块锚和起段号', () => {
+    const image: ContentNode = { kind: 'image', id: 'img', alt: '甲', resourceId: 'r1', width: 8, height: 10 }
+    const content: ChapterContent = {
+      kind: 'rich',
+      documentId: 'd',
+      nodes: [
+        node('row', 'tr', [
+          node('left', 'td', [node('a', 'p', [t('……')]), node('b', 'p', [t('甲')])]),
+          node('gap', 'td', []),
+          node('right', 'td', [node('c', 'p', [link([t('  甲\n')])]), node('d', 'p', [t('[图片：甲]'), image])]),
+        ]),
+        node('end', 'p', [t('甲')]),
+      ],
+    }
+    const expected = [
+      { text: '……', nodeId: 'a' },
+      { text: '甲\t\t甲', nodeId: 'b' },
+      { text: '[图片：甲][图片：甲]', nodeId: 'd' },
+      { text: '甲', nodeId: 'end' },
+    ]
+    const lines = richChapterLines(content)
+    expect(chapterContentLines(content)).toEqual(expected)
+    expect(lines.map(({ text, nodeId }) => ({ text, nodeId }))).toEqual(expected)
+    expect(playUnitStarts(lines)).toEqual([0, 0, 1, 2])
+    expect(lines[1]?.parts?.filter((p) => p.link)).toMatchObject([{ text: '甲', link: { id: 'l0' } }])
+    expect(lines[2]?.parts).toEqual([{ text: '[图片：甲]' }, { text: '[图片：甲]', image }])
+    for (const line of lines) {
+      if (line.parts) expect(line.parts.map((p) => p.text).join('')).toBe(line.text)
+    }
   })
 
   it('行清单的文本 join 等于 chapterContentToText（同一趟遍历，投影输出不变）', () => {
