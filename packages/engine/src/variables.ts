@@ -27,7 +27,7 @@ export function resolveJsonData(ctx: EvalContext): unknown {
  * `@put:{k1:"v1", k2:"ruleOrJsonPath"}` 值语义（钉死：put = 先按当前取值口径求值、再存其字符串）：
  * 规则形态的值按子规则求值（基内容 = 当前链值，未起链则整页原文），Value 存文本、List 按 `\n` 拼接、
  * Miss 不落盘（@get 自然 Miss，Miss≠空串）；`$.` / `@json:` 开头走 JSONPath 同一条取值出口；其余按字面存，
- * **裸值**再先对当前 JSON 条目做键访问（引号是显式字面量记号，不参与这层推断）。js 形态的值在同步子环路
+ * **裸值**仍先对原始 JSON 条目做键访问（引号是显式字面量记号，不参与这层推断）。js 形态的值在同步子环路
  * 里求值不了 → 如实抛，不静默取空。
  *
  * pairs 解析（手写小 parser，不用 JSON.parse——值不保证是严格 JSON）：`{` 开头 `}` 结尾；顶层逗号切分
@@ -113,7 +113,7 @@ export function evalPut(
   ctx: EvalContext,
   loc: SegmentLoc,
   facet: Facet,
-  subEval?: (rule: string) => EngineValue,
+  subEval?: (rule: string | { path: string; loc: SegmentLoc }) => EngineValue,
 ): EngineValue {
   const pairs = parsePairs(pairsRaw, loc, facet)
   // 先全部求值进 staged，全成功才落盘 ctx.vars——中途抛错不留下半截写入
@@ -122,9 +122,9 @@ export function evalPut(
     if (res.kind === 'miss') return
     staged[key] = res.kind === 'list' ? res.items.join('\n') : engineValueToString(res, 'inner')
   }
-  /** JSONPath 值：数据源与 JSONPath 段同口径 */
+  /** 显式路径与单括号插值共用当前链值。仅在独立调用 evalPut 时直接读入参。 */
   const putJsonPath = (key: string, path: string): void => {
-    putString(key, evalJsonPath(path, resolveJsonData(ctx), loc, facet))
+    putString(key, subEval?.({ path, loc }) ?? evalJsonPath(path, resolveJsonData(ctx), loc, facet))
   }
   for (const [key, value, quoted] of pairs) {
     if (value.startsWith('$.')) {
@@ -140,7 +140,7 @@ export function evalPut(
       }
       putString(key, subEval(value))
     } else {
-      // 键值直接访问口径：**裸值** = 对当前 JSON 条目按键取值（`@put:{img:pic}` → vars.img = 条目.pic）；
+      // 键值直接访问口径：**裸值** = 对原始 JSON 条目按键取值（`@put:{img:pic}` → vars.img = 条目.pic）；
       // 键不存在 / 非 JSON 上下文 → 字面存。带双引号的值是用户显式写的字面量，**不做这层推断**
       // （`@put:{img:"pic"}` 存 'pic'）——引号是「我要字面量」的唯一记号。
       const data = quoted ? null : resolveJsonData(ctx)

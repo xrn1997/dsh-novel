@@ -139,9 +139,9 @@ export interface JsOutcome {
   logs: string[]
 }
 
-/** 规则递归求值回调（由求值层注入，避免循环依赖）。用途不作第三参外传——要强制列表时由
- *  `subRuleOf` 的 `forceUsage` 在构造期定；baseUrl 由外层 EvalContext 经 `{...ctx, html}` 继承。 */
-export type EvaluateRef = (sub: SubRule, data: unknown) => EngineValue
+/** 规则递归求值回调。用途由 subRuleOf 决定。来源区分默认 result 与脚本显式指定的内容，
+ *  即使两份原文相同，也只有默认 result 可以沿用求值链上的 JSON 对象或列表。 */
+export type EvaluateRef = (sub: SubRule, data: unknown, origin: 'result' | 'content') => EngineValue
 
 /** 求值层 → 沙箱的唯一调用描述符。字段按名传递；不要改回位置元组——加一格要同时改两处 yield 与
  *  driveSync 的下标。 */

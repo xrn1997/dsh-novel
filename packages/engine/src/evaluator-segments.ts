@@ -9,7 +9,7 @@ import { evalAllInOne } from './allinone.js'
 import { evalGetVar } from './variables.js'
 import { engineValueToString } from './js-utils.js'
 import { RuleEvalError } from './errors.js'
-import { hitsOf, tryParseJson } from './evaluator-support.js'
+import { hitsOf, isMissOrEmptyList, tryParseJson } from './evaluator-support.js'
 
 // ── 链段求值策略接口与可插拔注册表 ──────────────────────────────────
 
@@ -31,7 +31,7 @@ class CssSegmentEvaluator implements SegmentEvaluator<'css'> {
     session: EvaluationSession,
     loc: SegmentLoc,
   ): EngineValue {
-    if (cur?.kind === 'miss') return cur
+    if (cur !== null && isMissOrEmptyList(cur)) return cur
     return evalCss(seg, session.$(), session.requireNodes(cur, loc), loc, session.facet, cur === null)
   }
 }
@@ -44,7 +44,7 @@ class XPathSegmentEvaluator implements SegmentEvaluator<'xpath'> {
     session: EvaluationSession,
     loc: SegmentLoc,
   ): EngineValue {
-    if (cur?.kind === 'miss') return cur
+    if (cur !== null && isMissOrEmptyList(cur)) return cur
     const ctxNodes = cur === null ? session.$().root() : session.requireNodes(cur, loc)
     // 链首段（cur === null）的当前内容就是整段上下文原文：单 `/` 的片段 / 整页起点裁决要看原文（cheerio
     // 把片段也包成 html，DOM 分不出两者）。其余段的单 `/` 仍从当前节点走子步，故只在链首段给原文。
@@ -60,7 +60,7 @@ class DefaultSegmentEvaluator implements SegmentEvaluator<'default'> {
     session: EvaluationSession,
     loc: SegmentLoc,
   ): EngineValue {
-    if (cur?.kind === 'miss') return cur
+    if (cur !== null && isMissOrEmptyList(cur)) return cur
     const propName =
       seg.mode === 'attr'
         ? seg.arg

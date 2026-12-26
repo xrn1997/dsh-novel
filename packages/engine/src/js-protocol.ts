@@ -31,8 +31,8 @@ function evalRule(d: BridgeDeps, sub: SubRule, content?: unknown): EngineValue {
       script: d.code,
     })
   }
-  const base = content === undefined || content === null ? d.contentBase ?? d.result : content
-  return d.evaluateRef(sub, base)
+  const base = content ?? d.contentBase
+  return base === null ? d.evaluateRef(sub, d.result, 'result') : d.evaluateRef(sub, base, 'content')
 }
 
 function evalSubRule(d: BridgeDeps, rule: unknown, content?: unknown): EngineValue {

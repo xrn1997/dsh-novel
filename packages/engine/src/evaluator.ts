@@ -5,14 +5,15 @@ import { RuleCompiler, defaultRuleCompiler } from './compiler.js'
 import type { compileExtendedRule } from './compiler.js'
 import { bindRegexRow } from './regex-row.js'
 import { evalPut, resolveJsonData } from './variables.js'
+import { evalJsonPath } from './jsonpath.js'
 import { evalJs, processSession } from './js-sandbox.js'
-import type { EvaluateRef, JsCall, JsHost } from './js-sandbox.js'
+import type { JsCall, JsHost } from './js-sandbox.js'
 import { wireSessionVars } from './stores.js'
 import { combine } from './combine.js'
 import { applyReplaces } from './replace.js'
 import { loadHtml } from './dom.js'
 import { engineValueToString, textOf } from './js-utils.js'
-import { isJsonRule } from './mode.js'
+import { isJsonContent, isJsonRule } from './mode.js'
 import { subRuleOf, type SubRule } from './compiler.js'
 import { splitJsReplaceTail } from './grammar.js'
 import { RuleEvalError, UnsupportedRuleError } from './errors.js'
@@ -62,6 +63,7 @@ export type ChainSegment = Exclude<
 >
 
 type JsOutcome = Awaited<ReturnType<typeof evalJs>>
+type EvalSubRule = (parsed: ParsedRule, ctx: EvalContext, seed: EngineValue | null) => EngineValue
 
 /** extended Plan 的求值面类型：以 `compileExtendedRule` 的返回值为单点，不在求值面抄第二份形状。 */
 type ExtendedPlan = ReturnType<typeof compileExtendedRule>
@@ -89,36 +91,45 @@ export class EvaluationSession {
   readonly facet: Facet
   readonly usage: RuleUsage
   private readonly compileRule: (rule: string, facet: Facet, usage: RuleUsage, modeHint?: 'json') => ParsedRule
-  private readonly evalParsedSync: (parsed: ParsedRule, ctx: EvalContext, facet: Facet) => EngineValue
-  readonly evaluateRef: EvaluateRef
+  private readonly evalParsedSync: EvalSubRule
 
   constructor(
     ctx: EvalContext,
     facet: Facet,
     usage: RuleUsage,
     compileRule: (rule: string, facet: Facet, usage: RuleUsage, modeHint?: 'json') => ParsedRule,
-    evalParsedSync: (parsed: ParsedRule, ctx: EvalContext, facet: Facet) => EngineValue,
+    evalParsedSync: EvalSubRule,
   ) {
     this.ctx = ctx
     this.facet = facet
     this.usage = usage
     this.compileRule = compileRule
     this.evalParsedSync = evalParsedSync
-    // 子规则对「给定数据」求值：data 作为子规则的 html 上下文（与 host.result 同源）。json 必须摘掉：
-    // 外层是 JSON 页时子规则拿到 HTML 片段，留着 ctx.json 会让 isJsonRule 把 `div.x` 判成 JSONPath 而静默 Miss。
-    this.evaluateRef = (sub, data) =>
-      // 句柄自带原文：片段一换，`$()` 就按新 html 重解析，这里不用再清 dom。
-      this.evalSubRule(sub, { ...this.ctx, html: textOf(data ?? ''), json: undefined })
   }
 
-  evalSubRule(sub: SubRule, subCtx: EvalContext): EngineValue {
-    const parsed = this.compileRule(sub.rule, this.facet, sub.usage, isJsonRule(sub.rule, subCtx) ? 'json' : undefined)
-    return this.evalParsedSync(parsed, subCtx, this.facet)
+  evalSubRule(sub: SubRule | { path: string; loc: SegmentLoc }, cur: EngineValue | null): EngineValue {
+    // 空态是子链的输入。仍要编译子规则、读取独立变量，并让同步桥拒绝递归脚本。
+    const empty = cur !== null && isMissOrEmptyList(cur) ? cur : null
+    // JSON 单值插值取首项。其余列表仍按原有换行拼合规则作为整段内容交给选择器。
+    const first = cur?.kind === 'list' ? cur.items[0] : undefined
+    const useFirst = first !== undefined && ('path' in sub || isJsonContent({ html: first }))
+    const html = cur === null ? null : useFirst ? first : engineValueToString(cur, 'outer')
+    if ('path' in sub) {
+      // 单括号直接走 JSONPath，保留所在模板的段号和整页解析缓存。
+      const value = evalJsonPath(sub.path, html === null ? this.jsonData() : tryParseJson(html), sub.loc, this.facet)
+      return empty ?? value
+    }
+    const subCtx = html === null ? this.ctx : { ...this.ctx, html, json: undefined }
+    // 同时给出 HTML 和 JSON 时，显式 JSONPath 仍读 json，裸选择器按当前 HTML 判模式。
+    const modeCtx =
+      subCtx.json !== undefined && subCtx.html?.trimStart().startsWith('<') ? { html: subCtx.html } : subCtx
+    const parsed = this.compileRule(sub.rule, this.facet, sub.usage, isJsonRule(sub.rule, modeCtx) ? 'json' : undefined)
+    return this.evalParsedSync(parsed, subCtx, empty)
   }
 
   $(): CheerioAPI {
     // 服务层可以对同一片段预解析一次、多条字段规则共用（subEval 的装配缝）。句柄只在**原文同串**时
-    // 生效：派生上下文换了片段（evaluateRef / literalSubCtx）就自动按新 html 重解析，不靠调用点记得清。
+    // 生效：子规则换了片段就自动按新 html 重解析，不靠调用点记得清。
     if (this.api === null) {
       const handle = this.ctx.dom
       this.api = handle !== undefined && handle.html === this.ctx.html ? handle.api() : loadHtml(this.ctx.html ?? '')
@@ -160,21 +171,20 @@ export class EvaluationSession {
     return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : undefined
   }
 
-  literalJsonData(cur: EngineValue | null): unknown {
-    if (cur?.kind === 'value') return tryParseJson(cur.text)
-    if (cur?.kind === 'list') {
-      const first = cur.items.at(0)
-      if (first !== undefined) return tryParseJson(first)
+  jsCall(code: string, prev: EngineValue | null, loc: SegmentLoc): JsCall {
+    return {
+      code,
+      host: this.jsHostOf(prev),
+      ctx: this.ctx,
+      loc,
+      facet: this.facet,
+      evaluateRef: (sub, data, origin) =>
+        this.evalSubRule(sub, origin === 'result' ? prev : { kind: 'value', text: textOf(data) }),
+      opts: { scriptForm: true },
     }
-    return this.jsonData()
   }
 
-  literalSubCtx(cur: EngineValue | null): EvalContext {
-    if (cur?.kind === 'value') return { ...this.ctx, html: cur.text }
-    return this.ctx
-  }
-
-  jsHostOf(prev: EngineValue | null): JsHost {
+  private jsHostOf(prev: EngineValue | null): JsHost {
     const kind = prev === null ? 'page' : prev.kind
     return {
       result: prev === null ? this.pageText() : engineValueToString(prev, 'outer'),
@@ -300,17 +310,13 @@ export class RuleEvaluator {
     return driveAsync(this.ruleGen(parsed, ctx, facet, collect))
   }
 
-  private runParsedSync(parsed: ParsedRule, ctx: EvalContext, facet: Facet): EngineValue {
-    return driveSync(this.ruleGen(parsed, ctx, facet, null), facet)
-  }
-
   private createSession(ctx: EvalContext, facet: Facet, usage: RuleUsage): EvaluationSession {
     return new EvaluationSession(
       ctx,
       facet,
       usage,
       (rule, f, u, modeHint) => this.compiler.compile(rule, f, u, modeHint),
-      (parsed, subCtx, subFacet) => this.runParsedSync(parsed, subCtx, subFacet),
+      (parsed, subCtx, seed) => driveSync(this.ruleGen(parsed, subCtx, facet, null, seed), facet),
     )
   }
 
@@ -319,16 +325,17 @@ export class RuleEvaluator {
     ctx: EvalContext,
     facet: Facet,
     collect: TraceStep[] | null,
+    initial: EngineValue | null = null,
   ): Generator<JsCall, EngineValue, JsOutcome> {
     wireSessionVars(ctx, ctx.session ?? processSession)
     const session = this.createSession(ctx, facet, parsed.usage)
     const pieces = parsed.pieces
     if (pieces === undefined) {
-      const values = yield* this.pieceGen(parsed, 0, session, collect, null)
+      const values = yield* this.pieceGen(parsed, 0, session, collect, initial)
       return finalizePiece(parsed, values, facet, session, true)
     }
-    // 片级尾：片 1 从 null 起步；片 n 用片 n-1 的结果做种子（从该片链首段继续）。最后一片才收 html/all 拼接。
-    let seed: EngineValue | null = null
+    // 首片承接子规则的空态，其余片接上片的结果。最后一片才收 html/all 拼接。
+    let seed = initial
     let value: EngineValue | null = null
     let offset = 0
     for (let index = 0; index < pieces.length; index++) {
@@ -476,7 +483,7 @@ export class RuleEvaluator {
             const rewritten: EngineValue = yield* interpolateTemplate(code, cur, session, loc, {
               doubleBraceOnly: true,
             })
-            if (rewritten.kind === 'miss') {
+            if (isMissOrEmptyList(rewritten)) {
               cur = rewritten
               if (collect) collect.push(stepOf(seg, loc, rewritten))
               continue
@@ -491,15 +498,7 @@ export class RuleEvaluator {
           let out: EngineValue = cur ?? { kind: 'miss', detail: '空链值' }
           let jsLogs: string[] | undefined
           if (jsCode !== undefined && jsCode.trim() !== '') {
-            const outcome: JsOutcome = yield {
-              code: jsCode,
-              host: session.jsHostOf(prev),
-              ctx: session.ctx,
-              loc,
-              facet: session.facet,
-              evaluateRef: session.evaluateRef,
-              opts: { scriptForm: true },
-            }
+            const outcome: JsOutcome = yield session.jsCall(jsCode, prev, loc)
             out = outcome.value
             jsLogs = outcome.logs
           }
@@ -519,12 +518,14 @@ export class RuleEvaluator {
           continue
         }
         if (seg.kind === 'put') {
-          evalPut(seg.pairsRaw, session.ctx, loc, session.facet, (rule) =>
-            session.evaluateRef(
+          evalPut(seg.pairsRaw, session.ctx, loc, session.facet, (rule) => {
+            if (typeof rule !== 'string') return session.evalSubRule(rule, cur)
+            const fragment = cur === null ? null : engineValueToString(cur, 'inner')
+            return session.evalSubRule(
               subRuleOf(rule, session.facet),
-              cur === null ? session.pageText() : engineValueToString(cur, 'inner'),
-            ),
-          )
+              fragment === null ? null : { kind: 'value', text: fragment },
+            )
+          })
           if (collect) collect.push(putStepOf(loc, cur))
           continue
         }

@@ -14,7 +14,6 @@ import { engineValueToString, messageOf } from './js-utils.js'
 import { splitLiteral } from './literal.js'
 import { lastNonPutSegment, subRuleOf } from './compiler.js'
 import { evalGetVar } from './variables.js'
-import { evalJsonPath } from './jsonpath.js'
 import { evalJs } from './js-sandbox.js'
 import { JsSandboxError, RuleEvalError, UnsupportedRuleError, isEngineError } from './errors.js'
 
@@ -28,7 +27,6 @@ export function* interpolateTemplate(
   opts?: { doubleBraceOnly?: boolean },
 ): Generator<JsCall, EngineValue, JsOutcome> {
   let out = ''
-  let missPart: EngineValue | null = null
   for (const part of splitLiteral(raw, opts)) {
     let piece: EngineValue
     switch (part.kind) {
@@ -39,33 +37,22 @@ export function* interpolateTemplate(
         piece = evalGetVar(part.text, session.ctx)
         break
       case 'jsonpath':
-        piece = evalJsonPath(part.text, session.literalJsonData(cur), loc, session.facet)
+        piece = session.evalSubRule({ path: part.text, loc }, cur)
         break
       case 'rule': {
-        piece = session.evalSubRule(subRuleOf(part.text, session.facet), session.literalSubCtx(cur))
+        piece = session.evalSubRule(subRuleOf(part.text, session.facet), cur)
         break
       }
       case 'js': {
-        const outcome: JsOutcome = yield {
-          code: part.text,
-          host: session.jsHostOf(cur),
-          ctx: session.ctx,
-          loc,
-          facet: session.facet,
-          evaluateRef: session.evaluateRef,
-          opts: { scriptForm: true },
-        }
+        const outcome: JsOutcome = yield session.jsCall(part.text, cur, loc)
         piece = outcome.value
         break
       }
     }
-    if (piece.kind === 'miss') {
-      missPart = piece
-      break
-    }
+    if (isMissOrEmptyList(piece)) return piece
     out += engineValueToString(piece, 'inner')
   }
-  return missPart ?? { kind: 'value', text: out }
+  return { kind: 'value', text: out }
 }
 
 export async function driveAsync(gen: Generator<JsCall, EngineValue, JsOutcome>): Promise<EngineValue> {

@@ -47,7 +47,7 @@ function hasTopLevelAt(rule: string): boolean {
   return false
 }
 
-function isJsonContent(ctx: EvalContext): boolean {
+export function isJsonContent(ctx: EvalContext): boolean {
   if (ctx.json !== undefined) return true
   const text = ctx.html?.trimStart() ?? ''
   return text.startsWith('{') || text.startsWith('[')
