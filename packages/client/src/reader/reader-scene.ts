@@ -114,9 +114,9 @@ export class ReaderScene {
   }
 
   /** 正文内链：先由会话采点/消费返回项，再按目标分流。`backlink` 本身就是「回正文」，会话据此不压新栈。 */
-  bodyLink(target: ReadingTarget, role: LinkRole): void {
-    const entry = this.deps.session.followLink(target, role)
-    if (target.kind === 'supplement') this.openNote(target, entry)
+  bodyLink(target: ReadingTarget, role: LinkRole, sourceNode?: string): void {
+    if (target.kind === 'supplement') this.openNote(target, this.deps.session.followLink(target, role))
+    else this.deps.session.followLink(target, role, sourceNode)
   }
 
   /** 注释面板里点到主序列：面板退场、由会话跳。这条退场**不消费返回项**（返回项归这次跟随，会话自己采与消费）。 */

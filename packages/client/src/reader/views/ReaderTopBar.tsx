@@ -5,6 +5,7 @@ import type { ExportRunState } from '../../app/export-run.js'
 import { plural, useCopy } from '../../copy/index.js'
 import { displayChapterTitle } from '../../app/util.js'
 import type { ReaderSurface } from '../reader-surfaces.js'
+import type { PageActions } from '../reading-layout.js'
 
 /**
  * 阅读器顶条（sticky 控制器层）：返回 / 书名与章读数 / 导入说明 / 下载 / Aa / 目录 / 听书 + 章进度。
@@ -29,6 +30,7 @@ export function ReaderTopBar(props: {
   importNotesCount: number
   exportState: ExportRunState
   listening: boolean
+  actions?: PageActions
   pdfToggle?: ReactNode
   /** 导出面板（视图给）：只在非摸鱼模式下渲染，且必须是工具栏的子元素。 */
   exportPanel: ReactNode
@@ -66,6 +68,21 @@ export function ReaderTopBar(props: {
     onListen,
   } = props
   const t = useCopy()
+  const canExport = props.actions?.canExport !== false || exportState.running
+  const canListen = props.actions?.canListen !== false || listening
+  const listenLabel = t(props.actions?.original && canListen && !listening ? 'reader.pdf.fromPage' : 'tts.listen')
+  const pending = props.actions?.pending === true
+  const listenTitle = canListen
+    ? listenLabel
+    : t(
+        pending
+          ? 'reader.tocLoading'
+          : props.actions?.imageOnly
+            ? 'reader.pdf.noTextBook'
+            : props.actions?.scan
+              ? 'reader.pdf.noTextListen'
+              : 'common.loading',
+      )
   const exportLabel = exportState.running
     ? t('reader.export.toolbarRunning', { kb: exportState.kb })
     : t('reader.download')
@@ -77,7 +94,10 @@ export function ReaderTopBar(props: {
         : plural(t, Number(exportState.total), 'reader.export.whole.one', 'reader.export.whole.other', {
             total: exportState.total,
           })
-      : t('reader.export.rangeToolbar', { from: exportState.range.from, to: exportState.range.to })
+      : t('reader.export.rangeToolbar', {
+          from: exportState.range.from,
+          to: exportState.range.to,
+        })
     : t('reader.export.open')
   return (
     <div
@@ -152,7 +172,8 @@ export function ReaderTopBar(props: {
           type="button"
           className={exportState.running ? 'novel-rdr-ctl is-running' : 'novel-rdr-ctl'}
           onClick={onExport}
-          title={exportTitle}
+          title={canExport ? exportTitle : t('reader.tocLoading')}
+          disabled={!canExport}
           aria-label={exportLabel}
         >
           <Icon name="download" />
@@ -166,6 +187,7 @@ export function ReaderTopBar(props: {
           className="novel-rdr-ctl novel-rdr-ctl-aa"
           aria-expanded={surface === 'prefs'}
           aria-label={t('reader.settings')}
+          disabled={pending}
           onClick={onTogglePrefs}
           title={t('reader.settings')}
         >
@@ -188,12 +210,13 @@ export function ReaderTopBar(props: {
           type="button"
           className={listening ? 'novel-rdr-ctl novel-tts-on' : 'novel-rdr-ctl'}
           aria-pressed={listening}
-          aria-label={t('tts.listen')}
-          title={t('tts.listen')}
+          aria-label={listenLabel}
+          title={listenTitle}
+          disabled={!canListen}
           onClick={onListen}
         >
           <Icon name="listen" />
-          <span className="novel-rdr-label">{t('tts.listen')}</span>
+          <span className="novel-rdr-label">{listenLabel}</span>
         </button>
         {prefsPanel}
       </div>

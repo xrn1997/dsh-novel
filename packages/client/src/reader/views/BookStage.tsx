@@ -4,18 +4,25 @@ import type { CSSProperties, ReactNode, RefObject } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useIsomorphicLayoutEffect } from '../../app/use-isomorphic-layout-effect.js'
 import { useCopy } from '../../copy/index.js'
+import {
+  captureSpreadAnchor,
+  elementLeftForParagraph,
+  findLiveParagraphElement,
+  findAnchorElement,
+} from '../reader-geometry.js'
+import type { JumpTarget } from '../reader-session-types.js'
+import type { ReadingProbe } from '../reading-probe.js'
 import { listenParagraphElement } from '../reader-paragraph.js'
 import {
   classifyClickZone,
   computePageCount,
   computeSpreadLayout,
-  firstParagraphInSpread,
   pageRangeOfSpread,
   ratioForSpread,
   spreadForElementLeft,
   spreadForRatio,
 } from '../reader-pagination.js'
-import type { PageCount, ParagraphHorizontalSpan } from '../reader-pagination.js'
+import type { PageCount } from '../reader-pagination.js'
 import type { PageAnimation, PageColumns } from '../../app/store.js'
 import { chapterBodyProjection } from '../../app/util.js'
 import { ChapterBody } from './ChapterBody.js'
@@ -38,6 +45,8 @@ export interface BookStageProps {
   columnMode?: PageColumns
   animation: PageAnimation
   initialRatio: number
+  pageTarget?: JumpTarget | null
+  onTargetPlaced?: (target: JumpTarget) => void
   /** 模式从滚动切到翻页时的取口：给当前章号，返回那一章切换前采到的段号（取走即清）；null = 没有可消费的锚。 */
   takeModeAnchor?: (chapterIndex: number) => number | null
   listenParagraph: number | null
@@ -47,7 +56,7 @@ export interface BookStageProps {
   /** 初始舞台尺寸（供无水合 SSR 浏览器几何门注入目标视口实测尺寸；生产态由 useLayoutEffect 实测覆盖）。 */
   initialStageSize?: { width: number; height: number } | undefined
   keyboardBlocked: boolean
-  onNavigate: (target: ReadingTarget, role: LinkRole) => void
+  onNavigate: (target: ReadingTarget, role: LinkRole, sourceNode: string) => void
   onChangeChapter: (nextChapter: number) => void
   onReportRatio: (ratio: number) => void
   onUserIntent: () => void
@@ -55,7 +64,7 @@ export interface BookStageProps {
   onViewportShift?: () => void
   chapterRefs: RefObject<Array<HTMLDivElement | null>>
   bodyRef: RefObject<HTMLDivElement | null>
-  probeParagraphRef?: RefObject<(() => number) | null>
+  probePositionRef?: RefObject<ReadingProbe | null>
 }
 
 interface TurnMotion {
@@ -101,72 +110,6 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-function elementLeftForParagraph(el: Element, trackLeft: number, listenParagraph: number): number {
-  const rects = typeof el.getClientRects === 'function' ? Array.from(el.getClientRects()) : []
-  const valid = rects.filter((r) => r.width > 0 || r.height > 0)
-  if (valid.length === 0) return el.getBoundingClientRect().left - trackLeft
-  const first = valid[0]
-  const last = valid[valid.length - 1]
-  if (first === undefined || last === undefined) return el.getBoundingClientRect().left - trackLeft
-  // 超长段落若跨页且被二次切分为多个播放单元，念到后续单元时自动切到后半段所在页
-  const raw = el.getAttribute('data-pidx')
-  const startPid = raw === null ? Number.NaN : Number(raw)
-  if (Number.isInteger(startPid) && listenParagraph > startPid && last.left > first.left + 8) {
-    return last.left - trackLeft
-  }
-  return first.left - trackLeft
-}
-
-function findLiveParagraphElement(track: HTMLElement, listenParagraph: number): Element | null {
-  return track.querySelector('.novel-tts-live') ?? listenParagraphElement(track, listenParagraph)
-}
-
-const spansCache = new WeakMap<HTMLElement, { epoch: number; spans: ParagraphHorizontalSpan[] }>()
-
-function paragraphSpansInTrack(track: HTMLElement, epoch?: number): ParagraphHorizontalSpan[] {
-  if (epoch !== undefined) {
-    const cached = spansCache.get(track)
-    if (cached !== undefined && cached.epoch === epoch) return cached.spans
-  }
-  const trackLeft = track.getBoundingClientRect().left
-  const spans: ParagraphHorizontalSpan[] = []
-  for (const el of track.querySelectorAll('[data-pidx]')) {
-    const raw = el.getAttribute('data-pidx')
-    const pid = raw === null ? Number.NaN : Number(raw)
-    if (!Number.isInteger(pid)) continue
-    const rects = typeof el.getClientRects === 'function' ? el.getClientRects() : null
-    if (rects !== null && rects.length > 0) {
-      let minLeft = Number.POSITIVE_INFINITY
-      let maxRight = Number.NEGATIVE_INFINITY
-      for (const r of Array.from(rects)) {
-        if (r.width === 0 && r.height === 0) continue
-        if (r.left < minLeft) minLeft = r.left
-        if (r.right > maxRight) maxRight = r.right
-      }
-      if (Number.isFinite(minLeft) && Number.isFinite(maxRight)) {
-        spans.push({ paragraphIndex: pid, left: minLeft - trackLeft, right: maxRight - trackLeft })
-        continue
-      }
-    }
-    const box = el.getBoundingClientRect()
-    spans.push({ paragraphIndex: pid, left: box.left - trackLeft, right: box.right - trackLeft })
-  }
-  if (epoch !== undefined) spansCache.set(track, { epoch, spans })
-  return spans
-}
-
-function captureSpreadAnchor(
-  track: HTMLElement,
-  spread: number,
-  stride: number,
-  contentWidth: number,
-  epoch?: number,
-): number | null {
-  const spans = paragraphSpansInTrack(track, epoch)
-  if (spans.length === 0) return null
-  return firstParagraphInSpread(spans, spread, stride, contentWidth)
-}
-
 /**
  * 翻页阅读舞台：基于 CSS multi-column 实现厚实精装书质感 + 自适应单/双页摊开阅读。
  * - 支持自动（宽屏 ≥860px 双页 / 窄屏单页）、单页、双页三种分栏模式
@@ -189,6 +132,8 @@ export function BookStage(props: BookStageProps): ReactNode {
     measure,
     animation,
     initialRatio,
+    pageTarget,
+    onTargetPlaced,
     takeModeAnchor,
     listenParagraph,
     listenFollowing,
@@ -203,10 +148,10 @@ export function BookStage(props: BookStageProps): ReactNode {
     onViewportShift,
     chapterRefs,
     bodyRef,
-    probeParagraphRef,
+    probePositionRef,
   } = props
   const t = useCopy()
-  const page = originalPage(content, props.pdf)
+  const page = originalPage(content)
   const columnMode = page ? 'single' : (props.columnMode ?? 'auto')
 
   const stageRef = useRef<HTMLDivElement | null>(null)
@@ -231,6 +176,8 @@ export function BookStage(props: BookStageProps): ReactNode {
   const spreadIndexRef = useRef<number>(0)
   spreadIndexRef.current = spreadIndex
   const measuredChapterRef = useRef<number>(-1)
+  // 空白加载帧会使当前测量失效，但不会抹掉上一次真正落页的章。
+  const lastLandedChapter = useRef<number | null>(null)
   const listenRef = useRef<{ following: boolean; paragraph: number | null }>({
     following: listenFollowing,
     paragraph: listenParagraph,
@@ -245,6 +192,7 @@ export function BookStage(props: BookStageProps): ReactNode {
   /** 段落跨度缓存代际：每次测量 effect 重跑（内容 / 排版 / 尺寸变化）即作废旧缓存。 */
   const spansEpochRef = useRef(0)
   const initialParagraphRef = useRef<number | null>(null)
+  const consumedTarget = useRef<JumpTarget | null>(null)
   const takeModeAnchorRef = useRef(takeModeAnchor)
   takeModeAnchorRef.current = takeModeAnchor
   /** 当前屏的段落锚点：同章重排（字号/行距/栏宽/窗口尺寸/单双页切换）按它重新定位，避免向下取整漂移。 */
@@ -375,18 +323,25 @@ export function BookStage(props: BookStageProps): ReactNode {
   )
 
   // 注册翻页模式阅读探针：供「听书」按钮精准从当前页第一段起播
-  useEffect(() => {
-    if (probeParagraphRef === undefined) return
-    probeParagraphRef.current = () => {
+  useIsomorphicLayoutEffect(() => {
+    if (probePositionRef === undefined) return
+    const measure: ReadingProbe = () => {
       const track = trackRef.current
-      if (track === null) return 0
-      const spans = paragraphSpansInTrack(track, spansEpochRef.current)
-      return firstParagraphInSpread(spans, spreadIndexRef.current, layout.stride, layout.contentWidth)
+      if (track === null || measuredChapterRef.current !== chapterIndex) return null
+      const paragraphIndex = captureSpreadAnchor(
+        track,
+        spreadIndexRef.current,
+        layout.stride,
+        layout.contentWidth,
+        spansEpochRef.current,
+      )
+      return paragraphIndex === null ? null : { chapterIndex, paragraphIndex }
     }
+    probePositionRef.current = measure
     return () => {
-      probeParagraphRef.current = null
+      if (probePositionRef.current === measure) probePositionRef.current = null
     }
-  }, [probeParagraphRef, layout.stride, layout.contentWidth])
+  }, [probePositionRef, chapterIndex, layout.stride, layout.contentWidth])
 
   // 内容、章号、字号、行距、尺寸变化后测量多栏总宽度并站定目标屏
   useEffect(() => {
@@ -419,7 +374,16 @@ export function BookStage(props: BookStageProps): ReactNode {
       initialParagraphRef.current = null
       let targetSpread: number
       let alignedToListen = false
-      if (land === 'end') {
+      const target = pageTarget?.index === chapterIndex && pageTarget !== consumedTarget.current ? pageTarget : null
+      if (target) {
+        consumedTarget.current = target
+        const element = findAnchorElement(track, target.anchorId)
+        const first = element?.getClientRects()[0] ?? element?.getBoundingClientRect()
+        targetSpread = first
+          ? spreadForElementLeft(first.left - track.getBoundingClientRect().left, layout.stride, nextCount.totalSpreads)
+          : 0
+        anchorParagraphRef.current = captureSpreadAnchor(track, targetSpread, layout.stride, layout.contentWidth, epoch)
+      } else if (land === 'end') {
         targetSpread = nextCount.totalSpreads - 1
         const captured = captureSpreadAnchor(track, targetSpread, layout.stride, layout.contentWidth, epoch)
         if (captured !== null) anchorParagraphRef.current = captured
@@ -475,9 +439,11 @@ export function BookStage(props: BookStageProps): ReactNode {
       const landedRatio = ratioForSpread(targetSpread, nextCount.totalSpreads)
       ratioRef.current = landedRatio
       setLayoutVersion((v) => v + 1)
-      // 跨章落位（start/end）或跨章听书定位（alignedToListen）：会话先写过 offset 0，这里补上真实页位；
-      // 回翻落末页时尤其必要（requestJump 固定写 0，视觉已到末页但存档还在章首）。
-      if (land === 'start' || land === 'end' || alignedToListen) onReportRatio(landedRatio)
+      // 跨章后才补报真实页位。初次测量、切版和同章重排均不应覆盖原阅读比例。
+      const crossed = lastLandedChapter.current !== null && lastLandedChapter.current !== chapterIndex
+      lastLandedChapter.current = chapterIndex
+      if (target) onTargetPlaced?.(target)
+      if (target || land === 'start' || land === 'end' || (alignedToListen && crossed)) onReportRatio(landedRatio)
     }
     const raf = requestAnimationFrame(measureTrack)
     return () => {
@@ -487,6 +453,8 @@ export function BookStage(props: BookStageProps): ReactNode {
     content,
     chapterIndex,
     page,
+    pageTarget,
+    onTargetPlaced,
     layout.columnWidth,
     layout.columnGap,
     layout.columnsPerSpread,
@@ -699,7 +667,11 @@ export function BookStage(props: BookStageProps): ReactNode {
           </span>
           <div className="novel-book-viewport" style={{ width: layout.contentWidth, height: pageHeight }}>
             {/* 静态正文裁剪盒：仅裁剪静态多栏轨道，外层 viewport 保持 overflow:visible 避免切掉翻页顶底角 */}
-            <div className="novel-book-track-clip" style={{ width: layout.contentWidth, height: pageHeight }}>
+            <div
+              className="novel-book-track-clip"
+              data-novel-spread
+              style={{ width: layout.contentWidth, height: pageHeight }}
+            >
               {content === null ? (
                 failed && !loading ? null : !tocReady || loading ? (
                   <div className="novel-rdr-loading">{!tocReady ? t('reader.tocLoading') : t('common.loading')}</div>
@@ -733,7 +705,7 @@ export function BookStage(props: BookStageProps): ReactNode {
                         bookKey={bookKey}
                         view={props.pdf}
                       />
-                    ) : (
+                    ) : content.kind === 'rich' && content.titleInBody ? null : (
                       <h2 className="novel-rdr-mark">{chapterName}</h2>
                     )}
                     {body !== null && (

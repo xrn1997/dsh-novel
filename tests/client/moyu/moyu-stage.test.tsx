@@ -53,6 +53,7 @@ const chapters: ChapterContent[] = [
 
 function state(over: Partial<ReaderSessionState> = {}): ReaderSessionState {
   return {
+    layout: null,
     toc: chapters.map((_, index) => ({ name: `第${index + 1}章`, url: `u${index + 1}` })),
     navigation: null,
     chapters,
@@ -107,7 +108,7 @@ function setup(
   const retry = vi.fn()
   const toggle = vi.fn()
   const exitToShelf = vi.fn()
-  const session = { requestJump }
+  const session = { requestJump, waitingForShelf: false, pageTargetPlaced: vi.fn() }
   const scene = { toggle, exitToShelf }
   const onOpenExport = vi.fn()
   const onListen = vi.fn()
@@ -137,6 +138,7 @@ function setup(
     importNotesCount: 0,
     onOpenExport,
     onListen,
+    onStartFromReading: vi.fn(),
     onListenFrom,
     onClose,
     onNavigate,
@@ -703,6 +705,71 @@ describe('MoyuStage', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(view.onClose).not.toHaveBeenCalled()
     expect(active()).toBeNull()
+  })
+
+  it('听书中浏览扫描页，摸鱼设置不能从无文字的阅读位置重播', () => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: {
+        layout: { local: { format: 'pdf', content: 'pages', textLayer: 'some' }, plan: { view: 'moyu', mode: 'moyu' } },
+        chapters: [
+          { kind: 'text', text: '', pdfPage: { resourceId: 'p-1', width: 720, height: 960 } },
+          ...chapters.slice(1),
+        ],
+      },
+      listenScope: { showing: true, active: true, chapterIndex: 1, paragraphIndex: 0 },
+    })
+    openListenDock(view)
+    fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
+    const restart = screen.getByRole<HTMLButtonElement>('button', { name: '从阅读位置起播' })
+    expect(restart.disabled).toBe(true)
+    const panel = restart.closest<HTMLElement>('[role="dialog"]')
+    if (!panel) throw new Error('听书设置没有打开')
+    expect(within(panel).getByRole<HTMLButtonElement>('button', { name: '下一章' }).disabled).toBe(false)
+  })
+
+  it('摸鱼设置切换起播章后按目标页判断扫描页', () => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: {
+        layout: { local: { format: 'pdf', content: 'pages', textLayer: 'some' }, plan: { view: 'moyu', mode: 'moyu' } },
+        chapters: [
+          { kind: 'text', text: '开场', pdfPage: { resourceId: 'p-1', width: 720, height: 960 } },
+          { kind: 'text', text: '', pdfPage: { resourceId: 'p-2', width: 720, height: 960 } },
+        ],
+      },
+    })
+    openListenDock(view)
+    fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
+    const start = () => screen.getByRole<HTMLButtonElement>('button', { name: '开始朗读' })
+    expect(start().disabled).toBe(false)
+    fireEvent.change(screen.getByLabelText('起播章'), { target: { value: '1' } })
+    expect(start().disabled).toBe(true)
+    expect(screen.getByText(/本页没有文字层/)).toBeTruthy()
+  })
+
+  it.each(['none', 'some'] as const)('扫描页在摸鱼的快捷菜单、轮尾和控制卡保持一致，整书文字覆盖为 %s', (textLayer) => {
+    const view = setup({
+      prefs: { moyuReveal: 'instant' },
+      readerState: {
+        layout: { local: { format: 'pdf', content: 'pages', textLayer }, plan: { view: 'moyu', mode: 'moyu' } },
+        chapters: [{ kind: 'text', text: '', pdfPage: { resourceId: 'p-1', width: 720, height: 960 } }],
+      },
+    })
+    const disabled = (role: string, name: string) => screen.getByRole<HTMLButtonElement>(role, { name }).disabled
+    expect(disabled('button', '朗读本章')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }))
+    // 即使没有文字层也能下载完整 PDF，听书仍按当前页的文字判定。
+    expect(disabled('menuitem', '导出记录')).toBe(false)
+    expect(disabled('menuitem', '语音朗读（听书）')).toBe(true)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    openListenDock(view)
+    expect(disabled('button', '开始朗读')).toBe(true)
+    expect(
+      screen.getByText(textLayer === 'none' ? /整本 PDF 没有文字层/ : /本页没有文字层，无法从本页起听/),
+    ).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
+    expect(disabled('button', '开始朗读')).toBe(true)
   })
 
   it('routes menu commands to ReaderScene and shows the mapped error code chip', () => {

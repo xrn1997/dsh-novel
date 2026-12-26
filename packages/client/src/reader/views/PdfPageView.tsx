@@ -3,51 +3,44 @@ import { resourceUrl, type ChapterContent, type PdfPage } from '@dsh-novel/share
 import { useCopy } from '../../copy/index.js'
 import { Dialog } from '../../ui/dialog.js'
 import { Icon } from '../../ui/icons.js'
+import type { PageActions } from '../reading-layout.js'
 
 interface Sheet {
   src: string
   name: string
 }
 export interface PdfPresentation {
-  original: boolean
   expand: (sheet: Sheet) => void
 }
 
 /** 纯呈现选择。切换版式不改章节内容，播放、导出、助手始终读取同一份文字层。 */
-export function originalPage(content: ChapterContent | null, mode?: PdfPresentation): PdfPage | null {
-  return content?.kind === 'text' && (mode?.original || !content.text) ? (content.pdfPage ?? null) : null
+export function originalPage(content: ChapterContent | null): PdfPage | null {
+  return content?.kind === 'text' && !content.text.trim() ? (content.pdfPage ?? null) : null
 }
 
-export function usePdfPresentation(bookKey: string, content: ChapterContent | null, onSwitch: () => void) {
+export function usePdfPresentation(bookKey: string, actions: PageActions, onSwitch: () => void) {
   const t = useCopy()
-  const [originalKey, setOriginalKey] = useState<string | null>(null)
   const [selected, setSelected] = useState<(Sheet & { bookKey: string }) | null>(null)
-  const original = originalKey === bookKey
+  const { original, scan } = actions
   const view = useMemo<PdfPresentation>(
     () => ({
-      original,
       expand: (sheet) => setSelected({ ...sheet, bookKey }),
     }),
-    [bookKey, original],
+    [bookKey],
   )
-  const current = content?.kind === 'text' && content.pdfPage ? content : null
-  const scan = current?.text === ''
-  const label = scan ? t('reader.pdf.noText') : t(original ? 'reader.pdf.reflow' : 'reader.pdf.original')
+  const label = scan && original ? t('reader.pdf.noText') : t(original ? 'reader.pdf.reflow' : 'reader.pdf.original')
   const expanded = selected?.bookKey === bookKey
   return {
     view,
     expanded,
-    button: current ? (
+    button: actions.pdfPage ? (
       <button
         type="button"
         className="novel-rdr-ctl"
         aria-label={label}
         title={label}
-        disabled={scan}
-        onClick={() => {
-          setOriginalKey(original ? null : bookKey)
-          onSwitch()
-        }}
+        disabled={scan && original}
+        onClick={onSwitch}
       >
         <Icon name={original && !scan ? 'book' : 'file'} />
         <span className="novel-rdr-label">
@@ -96,6 +89,7 @@ export function PdfPageView({
             width={page.width}
             height={page.height}
             alt={alt}
+            draggable={false}
             loading="lazy"
             onError={() => setFailed(true)}
           />

@@ -1,5 +1,6 @@
 import { MOYU_MODAL } from '../../ui/shortcuts.js'
 import type { CSSProperties, ReactNode } from 'react'
+import { isScannedPdfPage } from '@dsh-novel/shared/chapter-text.js'
 
 import { displayChapterTitle } from '../../app/util.js'
 import { ctxMenuItemsOf } from './moyu-preview-view.js'
@@ -18,7 +19,7 @@ import type { MoyuStageModel } from './MoyuStage.js'
 
 /** 舞台外壳：根层与顶栏 / 文件坞 / 各菜单 / 浮层。正文流与输入座归 `MoyuChat` / `MoyuComposer`。 */
 export function MoyuStageChrome({ stage: props }: { stage: MoyuStageModel }): ReactNode {
-  const { t } = props.reader
+  const { t, actions } = props.reader
 
   const rawChapterName = props.reader.toc?.[props.dock.currentChapter]?.name ?? ''
   const currentChapterLabel = displayChapterTitle(rawChapterName, props.dock.currentChapter, t)
@@ -148,6 +149,10 @@ export function MoyuStageChrome({ stage: props }: { stage: MoyuStageModel }): Re
       />
 
       <MoyuListenMenu
+        actions={actions}
+        startIsScan={isScannedPdfPage(
+          props.reader.state.chapters[props.audio.readout.idleSettingsBinding.chapterIndex],
+        )}
         controller={props.overlay.controller}
         listen={props.audio.listen}
         readout={props.audio.readout}
@@ -156,11 +161,12 @@ export function MoyuStageChrome({ stage: props }: { stage: MoyuStageModel }): Re
         listenBtnRef={props.overlay.listenBtnRef}
         listenSettingsBtnRef={props.overlay.listenSettingsBtnRef}
         reportTtsError={props.audio.reportTtsError}
-        resumeFollow={props.reader.resumeFollow}
+        onStartFromReading={props.audio.onStartFromReading}
         locateLiveParagraph={props.reader.locateLiveParagraph}
       />
 
       <MoyuChromeMenus
+        actions={actions}
         t={t}
         menu={props.overlay.menu}
         setMenu={props.overlay.setMenu}

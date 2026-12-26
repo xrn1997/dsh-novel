@@ -33,6 +33,7 @@ import { ReaderView } from '../../../packages/client/src/reader/views/ReaderView
 import { makeReaderDeps } from '../fake-deps.js'
 import type { DepsOverrides, FakeReaderDeps } from '../fake-deps.js'
 import { readerRouteGet, readerRouteGetMock } from '../reader/reader-fakes.js'
+import { deferred } from '../../support/async.js'
 import { must } from '../../support/fixture.js'
 import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from './tts-fakes.js'
 
@@ -1268,28 +1269,16 @@ describe('定位到正在念的段', () => {
       chapterIndex: 2,
       paragraphIndex: 0,
     })
-    // 卡住阅读器的自动预取（章 1）：章 2 因此不在已载窗口，定位只能走显式导航。
-    let release = (): void => {
-      throw new Error('章正文闸未就绪')
-    }
-    const deps = readerDeps(
-      {},
-      new Map([
-        [
-          1,
-          new Promise<void>((resolve) => {
-            release = resolve
-          }),
-        ],
-      ]),
-    )
+    // 跟读可以先于预取发出请求。直接挡住目标章，并且只认点击后送出的进度。
+    const target = deferred<undefined>()
+    const deps = readerDeps({}, new Map([[2, target.promise]]))
     const { container } = renderReader(deps)
     await waitFor(() => expect(container.querySelector('[data-chapter="0"]')).not.toBeNull())
     expect(ttsPlayer.get().chapterIndex).toBe(2)
     expect(container.querySelector('[data-chapter="2"]'), '章 2 还没载').toBeNull()
 
+    deps.apiSend.mockClear()
     fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' }))
-    // `requestJump` 的 commit('jump') 立即写阅读进度：这是「按了有反应」的可观测证据。
     await waitFor(() =>
       expect(
         deps.apiSend.mock.calls.some(([, body]) => {
@@ -1299,12 +1288,12 @@ describe('定位到正在念的段', () => {
       ).toBe(true),
     )
 
-    release()
+    target.resolve(undefined)
     await waitFor(() => expect(container.querySelector('[data-chapter="2"]')).not.toBeNull())
     expect(container.querySelector('[data-chapter="2"] .novel-tts-live')?.textContent).toBe('第三章第一段。')
   })
 
-  it('章到货后最终落位顶对齐在命中段，而不是被「章首对齐」拉回去', async () => {
+  it.each([2400, 1850])('章到货后定位到命中段，读到屏底夹取时仍从该段起播（内容高 %i）', async (height) => {
     chapterNames = ['第一章', '第二章', '第三章']
     chapterTexts = [['第一章第一段。'], ['第二章第一段。'], ['第三章第一段。', '第三章第二段。', '第三章第三段。']]
     await startListening({
@@ -1314,16 +1303,24 @@ describe('定位到正在念的段', () => {
       chapterIndex: 2,
       paragraphIndex: 1,
     })
-    // 阅读器的真实滚动容器：可视高 600、内容高 2400。jsdom 没有排版引擎，替身要自己保一条
+    // 阅读器的真实滚动容器：可视高 600。jsdom 没有排版引擎，替身要自己保一条
     // 几何关系——章块的「内容坐标」固定，rect 随容器 scrollTop 平移。静态矩形下「先落位再
     // 跳章」与「先跳章再落位」的两次加法可交换，量不出本次回归（最终都是章首高度 + 顶对齐位移）。
     const scrollport = document.createElement('div')
     scrollport.style.overflowY = 'auto'
     Object.defineProperty(scrollport, 'clientHeight', { value: 600, configurable: true })
-    Object.defineProperty(scrollport, 'scrollHeight', { value: 2400, configurable: true })
+    Object.defineProperty(scrollport, 'scrollHeight', { value: height, configurable: true })
+    let scrollTop = 0
+    Object.defineProperty(scrollport, 'scrollTop', {
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = Math.min(height - 600, Math.max(0, value))
+      },
+      configurable: true,
+    })
     document.body.append(scrollport)
     const chapterTop = [0, 800, 1500]
-    const chapterHeight = [800, 700, 900]
+    const chapterHeight = [800, 700, height - 1500]
     const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: Element,
     ): DOMRect {
@@ -1338,21 +1335,8 @@ describe('定位到正在念的段', () => {
       return pidx === null ? rect(0, 0) : rect(top + 100 + Number(pidx) * 100 - scrollport.scrollTop, 20)
     })
     try {
-      // 卡住阅读器的自动预取（章 1）：章 2 因此不在已载窗口，定位只能走显式导航。
-      let release = (): void => {
-        throw new Error('章正文闸未就绪')
-      }
-      const deps = readerDeps(
-        {},
-        new Map([
-          [
-            1,
-            new Promise<void>((resolve) => {
-              release = resolve
-            }),
-          ],
-        ]),
-      )
+      const target = deferred<undefined>()
+      const deps = readerDeps({}, new Map([[2, target.promise]]))
       const { container } = render(createElement(ReaderView, { sourceId: 's1', bookKey: 'k1', title: '书一', deps }), {
         container: scrollport,
       })
@@ -1360,11 +1344,15 @@ describe('定位到正在念的段', () => {
       expect(container.querySelector('[data-chapter="2"]'), '章 2 还没载').toBeNull()
 
       fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' }))
-      release()
+      target.resolve(undefined)
       await waitFor(() => expect(container.querySelector('[data-chapter="2"]')).not.toBeNull())
       // 命中段是第三章第二段：内容坐标 1500 + 100 + 1×100 = 1700，高 20。顶对齐即
       // 1700（落到带顶）。章首对齐那条路会给 1500——差的就是「先落位再顶对齐」。
-      await waitFor(() => expect(scrollport.scrollTop).toBe(1700))
+      await waitFor(() => expect(scrollport.scrollTop).toBe(Math.min(1700, height - 600)))
+      await waitFor(() => expect(readingProbeNow()?.()).toEqual({ chapterIndex: 2, paragraphIndex: 1 }))
+      fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
+      fireEvent.click(screen.getByRole('button', { name: '从阅读位置起播' }))
+      await waitFor(() => expect(ttsPlayer.get()).toMatchObject({ chapterIndex: 2, paragraphIndex: 1 }))
     } finally {
       rectSpy.mockRestore()
       scrollport.remove()
@@ -1398,6 +1386,51 @@ describe('剥重复章名后的段号（ReaderView 接线）', () => {
 })
 
 describe('阅读探针', () => {
+  it('翻页正文尚未到达时不虚构第零段，让起播层按书架记录回退', async () => {
+    const { setPref } = await import('../../../packages/client/src/app/store.js')
+    chapterNames = ['第一章']
+    chapterTexts = [['第一章第一段。']]
+    setPref({ readingMode: 'page' })
+    let release = (): void => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { container, unmount } = renderReader(readerDeps({}, new Map([[0, gate]])))
+    try {
+      await waitFor(() => expect(screen.getByLabelText('下一页')).toBeTruthy())
+      expect(must(readingProbeNow(), 'probe')()).toBeNull()
+      release()
+      await waitFor(() => expect(container.querySelector('[data-pidx]')).not.toBeNull())
+      await waitFor(() => expect(must(readingProbeNow(), 'probe')()).toEqual({ chapterIndex: 0, paragraphIndex: 0 }))
+    } finally {
+      unmount()
+      release()
+      setPref({ readingMode: 'scroll' })
+    }
+  })
+
+  it('摸鱼切到第二章的轨迹页，从阅读位置起播仍以当前阅读章兜底', async () => {
+    const { setPref } = await import('../../../packages/client/src/app/store.js')
+    chapterNames = ['第一章', '第二章']
+    chapterTexts = [['第一章第一段。'], ['第二章第一段。']]
+    setPref({ readingMode: 'moyu', moyuReveal: 'instant' })
+    await startListening({ sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 0, paragraphIndex: 0 })
+    const { container, unmount } = renderReader(readerDeps())
+    try {
+      fireEvent.click(await screen.findByRole('button', { name: '下一章' }))
+      await waitFor(() => expect(container.querySelector('[data-turn-index="1"]')).not.toBeNull())
+      fireEvent.click(screen.getByRole('tab', { name: '轨迹' }))
+      expect(must(readingProbeNow(), 'probe')()).toBeNull()
+      fireEvent.click(must(container.querySelector<HTMLElement>('[data-composer-stat="listen"]'), 'listen dock cell'))
+      fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
+      fireEvent.click(screen.getByRole('button', { name: '从阅读位置起播' }))
+      await waitFor(() => expect(ttsPlayer.get().chapterIndex).toBe(1))
+    } finally {
+      unmount()
+      setPref({ readingMode: 'scroll', moyuReveal: 'stream' })
+    }
+  })
+
   it('挂载注册、卸载注销', async () => {
     const deps = readerDeps()
     const { container, unmount } = renderReader(deps)
@@ -1635,12 +1668,12 @@ describe('翻页模式与听书联动集成', () => {
       fireEvent.click(screen.getByLabelText('下一页'))
       await waitFor(() => expect(container.querySelector('[data-chapter="1"]')).not.toBeNull())
 
-      let sampled: { chapterIndex: number; paragraphIndex: number } | null = null
-      act(() => {
-        const probe = readingProbeNow()
-        sampled = probe === null ? null : probe()
-      })
-      expect(sampled, '探针读的是眼前这一页').toEqual({ chapterIndex: 1, paragraphIndex: 0 })
+      await waitFor(() =>
+        expect(must(readingProbeNow(), 'probe')(), '探针读的是眼前这一页').toEqual({
+          chapterIndex: 1,
+          paragraphIndex: 0,
+        }),
+      )
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0))
       })

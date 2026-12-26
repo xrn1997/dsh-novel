@@ -18,6 +18,7 @@ import { contrastRatio, panelDocument } from './panel-theme.js'
 const ENABLED = BROWSER_GATE_ENABLED
 
 const state: ReaderSessionState = {
+  layout: null,
   toc: [
     { name: '第一章', url: 'u1' },
     { name: '第二章', url: 'u2' },
@@ -57,7 +58,7 @@ function markup(
   text?: string,
   listenParagraph = 1,
 ): string {
-  const session = { requestJump: () => {} }
+  const session = { requestJump: () => {}, waitingForShelf: false, pageTargetPlaced: () => {} }
   const scene = { toggle: () => {}, exitToShelf: () => {} }
   // 听书控制器的进料：真播放层的 store 先落到「正在听」状态，使第四格渲染出在听态读数。
   if (listening) {
@@ -109,6 +110,7 @@ function markup(
           importNotesCount={0}
           onOpenExport={() => {}}
           onListen={() => {}}
+          onStartFromReading={() => {}}
           onListenFrom={() => {}}
           onClose={() => {}}
           onNavigate={() => {}}

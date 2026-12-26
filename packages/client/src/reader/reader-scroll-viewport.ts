@@ -35,7 +35,7 @@ export interface ScrollViewportHost {
   commit(cause: 'restore' | 'jump' | 'cross' | 'scroll', chapterIndex: number, offsetRatio: number): void
   clearPendingJump(): void
   clearPendingReveal(): void
-  /** 恢复落位帧后若挂着精确段落位，补一拍 DOM 版本让绑定重测。 */
+  /** 恢复落位帧后补一拍 DOM 版本，让绑定重测段落落位和短章补载。 */
   onRestoreSettled(): void
 }
 
@@ -63,8 +63,8 @@ export class ReaderScrollViewport {
   private viewportSeen = false
   /** 存档恢复的双帧落位尚未完成（`open` 置真、落位帧清）。 */
   private restoring = false
-  /** 翻页 → 滚动刚复位时的锁定滚动位。 */
-  private modeSwitchScrollLock: number | null = null
+  /** 记录程序落位后的真实滚动位和目标所在的章内比例。书尾整章同屏时两者不一定重合。 */
+  private landing: { top: number; index: number; ratio: number | null } | null = null
   /** 程序化 reveal / 恢复写 scrollTop 的同拍滚动事件由它挡住。 */
   private holdViewport = false
   private backfillBudget = BACKFILL_MAX_CHAPTERS
@@ -120,7 +120,7 @@ export class ReaderScrollViewport {
     this.pendingScrollFixes = []
     this.viewportSeen = false
     this.restoring = false
-    this.modeSwitchScrollLock = null
+    this.landing = null
     this.holdViewport = false
     this.backfillBudget = BACKFILL_MAX_CHAPTERS
     this.lastVisibleBeforePrefs = null
@@ -128,16 +128,42 @@ export class ReaderScrollViewport {
 
   /** 翻页 / 摸鱼切换：滚动补偿与锁定作废（待跳迁移由会话负责）。 */
   clearForModeSwitch(): void {
+    this.cancelPendingFrame()
     this.pendingScrollFixes = []
     this.lastVisibleBeforePrefs = null
     this.restoring = false
-    this.modeSwitchScrollLock = null
+    this.landing = null
     this.holdViewport = false
   }
 
-  /** 撤销在途落位时解锁滚动读数（读者接管）。 */
+  /** 新定位替代旧落点。滚轮、触摸等意图本身不改位置，等真实滚动再解锁。 */
   clearScrollLock(): void {
-    this.modeSwitchScrollLock = null
+    this.landing = null
+  }
+
+  private atLanding(): boolean {
+    if (!this.landing) return false
+    const { port } = this.host
+    const top = port.scrollTop()
+    // 窗口变高或内容变短时，浏览器会把原滚动位截到新的上限。离开底部才算向上翻。
+    return (
+      Math.abs(top - this.landing.top) <= 1 ||
+      (top < this.landing.top && top >= port.scrollHeight() - port.viewHeight() - 1)
+    )
+  }
+
+  /** 进度、目录、返回栈和听书探针共用同一道读数线。前插或重排后按新章高换算。 */
+  readingInset(): number {
+    const at = this.landing
+    if (!at || !this.atLanding()) return this.topInset
+    return Math.max(this.topInset, this.landingInset())
+  }
+
+  private landingInset(): number {
+    const at = this.landing
+    if (!at || at.ratio === null) return this.topInset
+    const anchor = this.anchorOf(at.index)
+    return anchor ? anchor.start + anchor.height * at.ratio - this.host.port.scrollTop() : this.topInset
   }
 
   /** 是否还挂着待结算的滚动补偿（前插 / 裁章）。 */
@@ -255,21 +281,34 @@ export class ReaderScrollViewport {
         return 'done'
       }
     }
-    // 所有落位都对齐到带顶（带顶已扣掉顶条）。
-    const delta = top - bandTop
     host.clearPendingReveal()
+    this.place(target.index, host.port.scrollTop() + top, target.write ? 'jump' : 'restore')
+    return 'done'
+  }
+
+  private setTop(px: number): void {
     this.holdViewport = true
     try {
-      host.port.setScrollTop(Math.ceil(Math.max(0, host.port.scrollTop() + delta)))
+      this.host.port.setScrollTop(Math.ceil(Math.max(0, px)))
     } finally {
       this.holdViewport = false
     }
+  }
+
+  /** 目标在最后一屏时浏览器会截短滚动距离。保留该目标，不让后续 resize 或 scroll 改记前一章。
+   *  若原读数线在章前留白里，只固定滚动位。把留白当作章首会在下次排版时把标题顶上去。 */
+  private rememberLanding(anchor: ChapterAnchor, target: number): number {
+    // 按目标的原始坐标保存，顶条以下才可见。scrollTop 向上取整产生的亚像素不算已读。
+    const ratio = ratioWithin(anchor, Math.max(target, this.topInset))
+    this.landing = { top: this.host.port.scrollTop(), index: anchor.index, ratio: target < anchor.start ? null : ratio }
+    return ratio
+  }
+
+  private place(index: number, target: number, cause: 'jump' | 'restore'): void {
+    this.setTop(target - this.topInset)
     this.recalcAnchors()
-    const anchor = this.anchorOf(target.index)
-    if (anchor !== undefined) {
-      host.commit(target.write ? 'jump' : 'restore', target.index, ratioWithin(anchor, this.contentTop()))
-    }
-    return 'done'
+    const anchor = this.anchorOf(index)
+    if (anchor) this.host.commit(cause, index, this.rememberLanding(anchor, target))
   }
 
   /** 存档恢复的双帧落位：布局落定后按锚点顶对齐（扣顶条），落位帧之后视口才成为可读证据。 */
@@ -285,12 +324,14 @@ export class ReaderScrollViewport {
           restoreRatio,
           this.host.port.scrollHeight(),
           this.host.port.viewHeight(),
+          this.topInset,
         )
-        // 向上取整防 Chromium 对小数 scrollTop 向下截断后 contentTop 落在章前 <1px 处引发跨章倒退。
-        this.host.port.setScrollTop(Math.ceil(Math.max(0, at - this.topInset)))
+        this.setTop(at)
+        this.landing = { top: this.host.port.scrollTop(), index, ratio: restoreRatio }
         this.restoring = false
         this.viewportSeen = true
-        if (this.host.pendingRevealTarget() !== null) this.host.onRestoreSettled()
+        // 短章可能根本不会发出 scroll。恢复锁释放后总要给预取和回溯一次测量机会。
+        this.host.onRestoreSettled()
       })
     })
   }
@@ -304,49 +345,37 @@ export class ReaderScrollViewport {
     if (this.anchorsNow.length === 0) return
     const a = this.anchorOf(chapterIndex)
     if (a === undefined) return
-    const maxScroll = Math.max(0, host.port.scrollHeight() - host.port.viewHeight())
-    let desired: number | null = null
-    if (
-      anchor !== null &&
-      anchor !== undefined &&
-      anchor.chapterIndex === chapterIndex &&
-      anchor.paragraphIndex >= 0 &&
-      a.height > 0
-    ) {
+    let ratio = offsetRatio
+    if (anchor?.chapterIndex === chapterIndex && anchor.paragraphIndex >= 0 && a.height > 0) {
       const geo = host.port.targetOffsetOfParagraph?.(chapterIndex, anchor.paragraphIndex) ?? null
       if (geo !== null) {
-        const paraContentTop = host.port.scrollTop() + geo.top
-        if (paraContentTop >= a.start - 1 && paraContentTop <= a.start + a.height + 1) {
-          desired = Math.ceil(Math.max(0, paraContentTop - this.topInset))
-        }
+        const top = host.port.scrollTop() + geo.top
+        if (top >= a.start - 1 && top <= a.start + a.height + 1) ratio = ratioWithin(a, top)
       }
     }
-    if (desired === null) {
-      const raw = a.start + Math.min(1, Math.max(0, offsetRatio)) * a.height
-      desired = Math.ceil(Math.max(0, raw - this.topInset))
-    }
-    const targetTop = Math.min(maxScroll, desired)
-    this.holdViewport = true
-    try {
-      host.port.setScrollTop(targetTop)
-    } finally {
-      this.holdViewport = false
-    }
+    this.setTop(
+      anchorTop(this.anchorsNow, chapterIndex, ratio, host.port.scrollHeight(), host.port.viewHeight(), this.topInset),
+    )
     this.viewportSeen = true
-    this.modeSwitchScrollLock = host.port.scrollTop()
+    this.landing = { top: host.port.scrollTop(), index: chapterIndex, ratio }
   }
 
   /** 排版复位：把「变化前视口顶所在节点」拉回同一相对位置，并喂一次视口读数。 */
-  applyTypesetRelocation(): void {
+  applyTypesetRelocation(preserveProgress = false): void {
     const snap = this.lastVisibleBeforePrefs
-    if (snap === null) return
-    const off = this.host.port.targetOffset(snap.index, snap.nodeId)
-    if (off === null) return
-    this.host.port.setScrollTop(
-      Math.ceil(Math.max(0, this.host.port.scrollTop() + off + snap.offsetWithinNode - this.topInset)),
-    )
+    const off = snap ? this.host.port.targetOffset(snap.index, snap.nodeId) : null
+    if (snap === null || off === null) {
+      if (preserveProgress && !this.restoring) this.scrollToSavedPosition()
+      return
+    }
+    const target = this.host.port.scrollTop() + off + snap.offsetWithinNode
+    const keep = preserveProgress || this.atLanding()
+    this.setTop(target - this.topInset)
+    this.recalcAnchors()
+    const anchor = this.anchorOf(snap.index)
+    if (keep && anchor) this.rememberLanding(anchor, target)
     this.captureVisibleBeforePrefs()
-    this.handleViewportChange({ layoutChanged: true })
+    this.handleViewportChange()
   }
 
   /** 在 `setPref` 同步调用栈里采旧 DOM 可见节点（排版复位用；翻页模式由调用方跳过）。 */
@@ -413,10 +442,19 @@ export class ReaderScrollViewport {
     if (this.anchorsNow.length === 0) return
     this.viewportSeen = true
     if (this.host.pendingJumpTarget() !== null || this.host.pendingRevealTarget() !== null) return
-    if (this.modeSwitchScrollLock !== null) {
-      if (Math.abs(this.host.port.scrollTop() - this.modeSwitchScrollLock) <= 1) return
-      this.modeSwitchScrollLock = null
+    if (this.landing && this.atLanding()) {
+      const { port } = this.host
+      // 重排后目标可能越过顶条或屏底。用未截断的偏移判断，只摆视口，不产生进度。
+      if (measured && !this.hasPendingScrollFixes()) {
+        const inset = this.landingInset()
+        if (inset < this.topInset - 1 || inset >= port.viewHeight())
+          this.setTop(port.scrollTop() + inset - this.topInset)
+      }
+      this.landing.top = port.scrollTop()
+      this.checkBackfill()
+      return
     }
+    this.landing = null
     let at = locateChapter(this.anchorsNow, this.contentTop())
     if (at.chapterIndex !== this.host.currentPositionNow().chapterIndex && !measured) {
       this.recalcAnchors()
@@ -441,12 +479,8 @@ export class ReaderScrollViewport {
       offsetWithinNode = 0
     }
     if (off === null) return
-    // 让出顶条：目标落在看得见的顶（与恢复同一条口径），向上取整避开亚像素截断退章。
-    port.setScrollTop(Math.ceil(Math.max(0, port.scrollTop() + off + offsetWithinNode - this.topInset)))
     this.host.clearPendingJump() // 清目标不推进 DOM 版本：这是测量自己的产物
-    this.recalcAnchors()
-    const anchor = this.anchorOf(jump.index)
-    if (anchor !== undefined) this.host.commit('jump', jump.index, ratioWithin(anchor, this.contentTop()))
+    this.place(jump.index, port.scrollTop() + off + offsetWithinNode, 'jump')
   }
 
   private settleReveal(): void {
@@ -465,6 +499,7 @@ export class ReaderScrollViewport {
   private applyScrollFixes(): void {
     const fixes = this.pendingScrollFixes
     if (fixes.length === 0) return
+    const locked = this.atLanding()
     this.pendingScrollFixes = []
     for (const fix of fixes) {
       const delta = this.anchorDelta(fix.keep)
@@ -479,5 +514,6 @@ export class ReaderScrollViewport {
       const a = fix.index === undefined ? undefined : this.anchorOf(fix.index)
       if (a !== undefined) this.host.port.setScrollTop(Math.ceil(Math.max(0, this.host.port.scrollTop() + a.height)))
     }
+    if (locked && this.landing) this.landing.top = this.host.port.scrollTop()
   }
 }

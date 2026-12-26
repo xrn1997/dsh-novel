@@ -3,11 +3,13 @@ import { describeError } from '../app/api.js'
 import { zhTranslate } from '../copy/index.js'
 import type { Translate } from '../copy/index.js'
 import { prunableChapters, visibleChapters } from './reader-load.js'
-import { createStore, prefsStore, type ReadingMode } from '../app/store.js'
-import type { ChapterContent, ChapterEntry, LinkRole, NavigationItem, ReadingTarget } from '@dsh-novel/shared/wire.js'
+import { createStore, prefsStore } from '../app/store.js'
+import { changeLayout, readingLayout, typesetKey, type LayoutChange, type ReadingLayout } from './reading-layout.js'
+import type { ChapterContent, LinkRole, NavigationItem, ReadingTarget } from '@dsh-novel/shared/wire.js'
 import {
   KEEP_AHEAD,
   KEEP_BEHIND,
+  PIDX_ANCHOR_PREFIX,
   initialReaderState,
   type JumpTarget,
   type PendingReveal,
@@ -41,15 +43,10 @@ export class ReaderSession implements ScrollViewportHost {
   private readonly viewport: ReaderScrollViewport
   private bookKey = ''
   private sourceId = ''
-  private tocNow: ChapterEntry[] | null = null
-  private navigationNow: NavigationItem[] | null = null
-  private chaptersNow: Array<ChapterContent | null> = []
+  /** 仅作稀疏窗口的成员索引，目录和正文始终从同一版状态读取。 */
   private readonly mountedSet = new Set<number>()
-  private domRevision = 0
-  /** 待定位目标：渲染落地后由滚动视口定位并清零（不是渲染态）。 */
+  /** 导航只排一份完整目标。跨版式仍保留章内位置，直到实际承接它的视口完成定位。 */
   private pendingJumpNow: JumpTarget | null = null
-  /** 无滚动视口的跳章待办：在途加载释放后必须补拉。 */
-  private pendingPagedJump: number | null = null
   /** 按听书段落位的待办：与 pendingJumpNow 分开，落位时先结导航、再结这条。 */
   private pendingReveal: PendingReveal | null = null
   private inflight: number | null = null
@@ -76,8 +73,7 @@ export class ReaderSession implements ScrollViewportHost {
   private prefsUnsub: (() => void) | null = null
   /** 切换前从旧模式的探针采下章号和段号（ADR-0116 / ADR-0127）。 */
   private modeAnchor: ReaderRevealTarget | null = null
-  private lastReadingMode: ReadingMode = prefsStore.get().readingMode
-  /** 上次采样时的排版三量指纹。 */
+  /** 上次采样时的排版指纹。 */
   private lastTypesetKey: string | null = null
 
   constructor(deps: ReaderSessionDeps, port: ReaderPort, saveDebounceMs = 2000, t: Translate = zhTranslate) {
@@ -98,11 +94,16 @@ export class ReaderSession implements ScrollViewportHost {
   }
 
   get pendingJump(): JumpTarget | null {
-    return this.pendingJumpNow
+    return this.paged ? null : this.pendingJumpNow
   }
 
   get currentPosition(): { chapterIndex: number; offsetRatio: number } {
     return { chapterIndex: this.position.chapterIndex, offsetRatio: this.position.offsetRatio }
+  }
+
+  /** 目录已经显示，书架还没给出开书位置。自动跟章不能抢走开书定位。 */
+  get waitingForShelf(): boolean {
+    return this.inflight === RESTORE_SLOT
   }
 
   get onShelf(): 'unknown' | 'on' | 'off' {
@@ -126,7 +127,7 @@ export class ReaderSession implements ScrollViewportHost {
   subscribe = (cb: () => void): (() => void) => this.store.subscribe(cb)
 
   chapters(): Array<ChapterContent | null> {
-    return this.chaptersNow
+    return this.state.chapters
   }
 
   isMounted(index: number): boolean {
@@ -138,11 +139,11 @@ export class ReaderSession implements ScrollViewportHost {
   }
 
   pendingJumpTarget(): JumpTarget | null {
-    return this.pendingJumpNow
+    return this.pendingJump
   }
 
   pendingRevealTarget(): PendingReveal | null {
-    return this.pendingReveal
+    return this.paged ? null : this.pendingReveal
   }
 
   failedChapter(): number | null {
@@ -157,13 +158,17 @@ export class ReaderSession implements ScrollViewportHost {
     this.pendingJumpNow = null
   }
 
+  /** 已卸载舞台的回调不能清掉后来点的同一处链接。 */
+  readonly pageTargetPlaced = (target: JumpTarget): void => {
+    if (this.paged && this.pendingJumpNow === target) this.pendingJumpNow = null
+  }
+
   clearPendingReveal(): void {
     this.pendingReveal = null
   }
 
   onRestoreSettled(): void {
-    this.domRevision += 1
-    this.store.set({ domRevision: this.domRevision })
+    this.publishDom()
   }
 
   requestChapter(
@@ -179,15 +184,13 @@ export class ReaderSession implements ScrollViewportHost {
   /** 进入一本书：目录 → 存档恢复；无存档/书架拉不到 → 从头。 */
   async open(sourceId: string, bookKey: string, relocation: ReaderRestoreTarget | null = null): Promise<void> {
     const gen = ++this.generation
+    // 未声明本地版式的读口也允许调用方在首次开书前就指定无滚动视口。
+    const presetPaged = this.state.toc === null && this.paged
     this.viewport.reset()
     this.modeAnchor = null
-    this.lastReadingMode = prefsStore.get().readingMode
     this.subscribePrefs()
     this.sourceId = sourceId
     this.bookKey = bookKey
-    this.tocNow = null
-    this.navigationNow = null
-    this.chaptersNow = []
     this.mountedSet.clear()
     this.position = { chapterIndex: 0, offsetRatio: 0 }
     this.trialPosition = null
@@ -201,31 +204,23 @@ export class ReaderSession implements ScrollViewportHost {
     this.failedIndex = null
     this.returnStack = []
     this.pendingJumpNow = null
-    this.pendingPagedJump = null
     this.pendingReveal = null
     this.onShelfNow = 'pending'
     this.save.cancel()
-    this.domRevision += 1
-    this.store.set({
-      toc: null,
-      navigation: null,
-      chapters: [],
-      loadingIdx: null,
-      error: null,
-      domRevision: this.domRevision,
-      currentChapter: 0,
-      returnDepth: 0,
-    })
+    this.publishDom(initialReaderState())
     try {
       const nav = await this.deps.fetchNavigation(sourceId, bookKey)
       if (gen !== this.generation) return
       const toc = nav.chapters
-      this.tocNow = toc
-      this.navigationNow = nav.items
+      const prefs = prefsStore.get()
+      const mode = !nav.local && presetPaged && prefs.readingMode === 'scroll' ? 'page' : prefs.readingMode
+      const layout = readingLayout(bookKey, nav.local ?? null, mode)
+      this.lastTypesetKey = typesetKey(layout.plan, prefs)
+      this.setPaged(layout.plan.mode !== 'scroll')
       const blank = new Array<ChapterContent | null>(toc.length).fill(null)
       // 先预约再发布目录。预取必须等存档，主动导航可立即接管。
       this.inflight = RESTORE_SLOT
-      this.publishChapters(blank, { toc, navigation: nav.items })
+      this.publishDom({ chapters: blank, toc, navigation: nav.items, layout })
       let restoreIndex = 0
       let restoreRatio = 0
       let restore = false
@@ -256,8 +251,6 @@ export class ReaderSession implements ScrollViewportHost {
       if (this.inflight !== RESTORE_SLOT) return this.finishEarlyNavigation()
       this.inflight = null
       this.commit('restore', restoreIndex, restoreRatio)
-      // 有存档 → 载入后走双帧落位，落位完成前视口读数是进入前的旧值。
-      this.viewport.markRestoring(restore && !this.paged && this.inRange(restoreIndex))
       await this.load(restoreIndex, restoreRatio, restore ? { restore: true } : undefined)
     } catch (e) {
       if (gen !== this.generation) return
@@ -271,14 +264,12 @@ export class ReaderSession implements ScrollViewportHost {
     restoreRatio = 0,
     opts?: { keepViewport?: boolean; restore?: boolean; prefetch?: boolean },
   ): Promise<void> {
-    const toc = this.tocNow
-    if (toc === null || index < 0 || index >= toc.length) return
+    if (!this.inRange(index)) return
     const wantsPrefetch = opts?.prefetch === true
     const isTarget = (): boolean =>
-      this.pendingPagedJump === index ||
       this.pendingJumpNow?.index === index ||
       this.pendingReveal?.index === index ||
-      (this.paged && this.position.chapterIndex === index)
+      this.position.chapterIndex === index
     if (this.inflight !== null) {
       if (wantsPrefetch || this.inflight === index || this.preemptibleLoad === null) return
       if (this.preemptibleLoad === 'restore' && !isTarget()) return
@@ -292,21 +283,30 @@ export class ReaderSession implements ScrollViewportHost {
     const isBackground = (): boolean => followsTarget && !isTarget()
     this.inflight = index
     this.preemptibleLoad = wantsPrefetch ? 'prefetch' : opts?.restore === true ? 'restore' : null
+    // 有存档 → 取得在途槽后才冻结视口读数，载入后走双帧落位。
+    if (opts?.restore) this.viewport.markRestoring(!this.paged)
     this.store.set({ loadingIdx: index })
     let failed = false
     try {
       const content = await this.deps.fetchChapter(this.sourceId, this.bookKey, index, ctrl.signal)
       if (gen !== this.generation || loadToken !== this.loadSeq) return
-      if (opts?.keepViewport === true && this.pendingJumpNow === null) this.viewport.pushPrependFix(index)
-      const next = [...this.chaptersNow]
+      // 在翻页阶段发出的相邻章预取可能在切回滚动后才返回，按落地时的视口补偿。
+      const prepend = opts?.keepViewport === true || (wantsPrefetch && index < this.position.chapterIndex)
+      if (prepend && !this.paged && this.pendingJumpNow === null) this.viewport.pushPrependFix(index)
+      const next = [...this.state.chapters]
       next[index] = content
       this.mountedSet.add(index)
       const background = isBackground()
-      if (this.pendingPagedJump === index) this.pendingPagedJump = null
-      if (background) this.publishChapters(next)
+      // 普通翻章只等正文到达。内链和目录定位还要等舞台测量后确认。
+      if (this.paged) {
+        if (this.pendingJumpNow?.index === index && this.pendingJumpNow !== this.state.pageTarget)
+          this.pendingJumpNow = null
+        if (this.pendingReveal?.index === index) this.pendingReveal = null
+      }
+      if (background) this.publishDom({ chapters: next })
       else {
         this.failedIndex = null
-        this.publishChapters(next, { error: null })
+        this.publishDom({ chapters: next, error: null })
       }
       this.pruneToViewport()
       if (opts?.restore === true && this.viewport.isRestoring()) {
@@ -322,7 +322,7 @@ export class ReaderSession implements ScrollViewportHost {
       }
       this.failedIndex = index
       const jump = this.pendingJumpNow
-      if (jump !== null && jump.index === index) this.pendingJumpNow = null
+      if (!this.paged && jump !== null && jump.index === index) this.pendingJumpNow = null
       if (this.pendingReveal?.index === index) this.pendingReveal = null
       if (!this.paged && this.position.chapterIndex === index) {
         this.viewport.recalcAnchors()
@@ -343,16 +343,13 @@ export class ReaderSession implements ScrollViewportHost {
   }
 
   private settlePendingLoad(failed: boolean): void {
-    const jump = this.pendingJumpNow ?? (failed ? this.pendingReveal : null)
-    if (jump !== null) {
-      if (jump.index === this.failedIndex) return
-      if (!this.mounted(jump.index)) void this.load(jump.index)
-      return
-    }
-    const pagedIndex = this.pendingPagedJump
-    if (pagedIndex !== null && !this.mounted(pagedIndex)) {
-      if (pagedIndex === this.failedIndex) this.pendingPrefetch = null
-      else void this.load(pagedIndex)
+    // 滚动正文到达后由视口测量、结算跟读。无新 DOM 的失败分支和无滚动视口的版式须在这里续载。
+    const index =
+      this.pendingJumpNow?.index ??
+      (this.paged ? this.position.chapterIndex : failed ? this.pendingReveal?.index : null)
+    if (index != null && !this.mounted(index)) {
+      if (index === this.failedIndex) this.pendingPrefetch = null
+      else void this.load(index)
       return
     }
     const prefetch = this.pendingPrefetch
@@ -364,11 +361,12 @@ export class ReaderSession implements ScrollViewportHost {
   }
 
   retry(): void {
-    if (this.failedIndex !== null) {
-      void this.load(this.failedIndex)
-      return
-    }
-    void this.open(this.sourceId, this.bookKey)
+    const index = this.failedIndex
+    if (index === null) return void this.open(this.sourceId, this.bookKey)
+    // 存档章首次读取失败时尚未落位。沿用当前会话的比例，别让重试后的首帧把章首写回书架。
+    if (index === this.position.chapterIndex && !this.pendingJumpNow && !this.pendingReveal && !this.mounted(index)) {
+      void this.load(index, this.position.offsetRatio, { restore: true })
+    } else void this.load(index)
   }
 
   async joinShelf(addSeat: () => Promise<void>): Promise<boolean> {
@@ -398,7 +396,8 @@ export class ReaderSession implements ScrollViewportHost {
     this.loadSeq += 1
     this.loadAbort?.abort()
     this.loadAbort = null
-    this.pendingPagedJump = null
+    this.pendingJumpNow = null
+    this.pendingReveal = null
     this.save.flush()
   }
 
@@ -422,22 +421,21 @@ export class ReaderSession implements ScrollViewportHost {
 
   setPaged(paged: boolean): void {
     if (this.paged === paged) return
-    const pagedTarget = this.pendingPagedJump
-    const scrollTarget = this.pendingJumpNow
     this.paged = paged
     this.viewport.clearForModeSwitch()
-    this.pendingPagedJump = null
     if (!paged) {
       // 切换时正文未到，滚动视口还量不到锚点。仅恢复仍由开书持有的定位。
       if (this.preemptibleLoad === 'restore') this.viewport.markRestoring(true)
-      if (pagedTarget !== null && !this.mounted(pagedTarget)) {
-        this.setPendingJump({ index: pagedTarget, anchorId: null, offsetWithinNode: 0 })
-      }
+      if (this.pendingJumpNow) this.setPendingJump(this.pendingJumpNow)
       return
     }
-    this.pendingJumpNow = null
-    if (scrollTarget !== null && !this.mounted(scrollTarget.index)) this.pendingPagedJump = scrollTarget.index
-    this.pendingReveal = null
+    // 加载中仍保留原段号和 write。若正文到达前切回滚动，仍须按原听书动作结算。
+    const reveal = this.pendingReveal
+    if (reveal) {
+      if (reveal.index !== this.position.chapterIndex) this.commit('restore', reveal.index, 0)
+      this.modeAnchor = { index: reveal.index, paragraphIndex: reveal.paragraphIndex }
+      if (this.mounted(reveal.index)) this.pendingReveal = null
+    }
   }
 
   scrollToSavedPosition(anchor?: { chapterIndex: number; paragraphIndex: number } | null): void {
@@ -466,7 +464,7 @@ export class ReaderSession implements ScrollViewportHost {
     const target = this.pendingReveal?.index ?? this.pendingJumpNow?.index
     const dropped = prunableChapters(
       this.mountedSet,
-      this.chaptersNow.length,
+      this.state.chapters.length,
       at,
       { behind: KEEP_BEHIND, ahead: KEEP_AHEAD },
       isVisible,
@@ -474,12 +472,12 @@ export class ReaderSession implements ScrollViewportHost {
     if (dropped.length === 0) return
     const behind = dropped.filter((i) => i < at)
     if (!this.paged && behind.length > 0 && this.pendingJumpNow === null) this.viewport.pushDropFix(at, behind)
-    const next = [...this.chaptersNow]
+    const next = [...this.state.chapters]
     for (const i of dropped) {
       next[i] = null
       this.mountedSet.delete(i)
     }
-    this.publishChapters(next)
+    this.publishDom({ chapters: next })
   }
 
   /** 落盘位置唯一出口：恢复不写、试读暂存、在架防抖、导航与跨章立即刷出。 */
@@ -491,8 +489,9 @@ export class ReaderSession implements ScrollViewportHost {
     ) {
       return
     }
+    if (this.position.chapterIndex !== chapterIndex) this.modeAnchor = null
     this.position = { chapterIndex, offsetRatio }
-    if (this.store.get().currentChapter !== chapterIndex) this.store.set({ currentChapter: chapterIndex })
+    if (this.state.currentChapter !== chapterIndex) this.store.set({ currentChapter: chapterIndex })
     this.pruneToViewport()
     if (cause !== 'restore') this.savePosition(this.position, cause !== 'scroll')
   }
@@ -512,21 +511,26 @@ export class ReaderSession implements ScrollViewportHost {
     this.viewport.feedViewport(layoutChanged)
   }
 
+  readingInset(): number {
+    return this.paged ? 0 : this.viewport.readingInset()
+  }
+
   // ── 跳章 / 落位 / 内链返回 ─────────────────────────────────────────────────
 
-  requestJump(index: number, anchorId: string | null = null): void {
-    this.jumpTo({ index, anchorId, offsetWithinNode: 0 })
+  requestJump(index: number, anchorId?: string | null): void {
+    this.jumpTo({ index, anchorId: anchorId ?? null, offsetWithinNode: 0 }, anchorId !== undefined)
   }
 
   reveal(target: ReaderRevealTarget, opts: { mode: RevealMode; write: boolean; bottomInset?: number }): void {
-    if (this.tocNow !== null && !this.inRange(target.index)) return
+    const ready = this.state.toc !== null
+    if (ready && !this.inRange(target.index)) return
     if (this.paged) {
       // 翻页模式的段落定位归 BookStage；这里只处理跨章（回到章首）。
       this.pagedJumpTo(target.index, opts.write)
       return
     }
     this.selectChapter(target.index)
-    this.viewport.clearScrollLock()
+    if (opts.mode !== 'follow') this.viewport.clearScrollLock()
     this.pendingJumpNow = null
     this.pendingReveal = {
       ...target,
@@ -534,22 +538,20 @@ export class ReaderSession implements ScrollViewportHost {
       write: opts.write,
       bottomInset: Math.max(0, opts.bottomInset ?? 0),
     }
-    if (this.tocNow !== null && this.mounted(target.index) && !this.viewport.hasPendingScrollFixes()) {
+    if (ready && this.mounted(target.index) && !this.viewport.hasPendingScrollFixes()) {
       this.viewport.settle(this.pendingReveal)
       return
     }
-    if (opts.write && this.tocNow !== null) this.commit('jump', target.index, 0)
-    this.domRevision += 1
-    this.store.set({ domRevision: this.domRevision })
-    if (this.tocNow !== null && !this.mounted(target.index)) void this.load(target.index)
+    if (opts.write && ready) this.commit('jump', target.index, 0)
+    this.publishDom()
+    if (ready && !this.mounted(target.index)) void this.load(target.index)
   }
 
   cancelJump(): void {
-    this.viewport.clearScrollLock()
     const hadJump = this.pendingJumpNow !== null
     this.pendingJumpNow = null
-    if (!this.paged || this.pendingPagedJump !== this.position.chapterIndex) this.pendingPagedJump = null
     this.pendingReveal = null
+    if (this.paged && this.state.pageTarget) this.store.set({ pageTarget: null })
     if (!hadJump || this.paged || this.viewport.isRestoring()) return
     this.viewport.recalcAnchors()
     const at = this.viewport.locateTop()
@@ -557,13 +559,20 @@ export class ReaderSession implements ScrollViewportHost {
     this.commit('cross', at.chapterIndex, at.offsetRatio)
   }
 
-  followLink(target: ReadingTarget, role: LinkRole): VisibleNode | null {
+  followLink(target: ReadingTarget, role: LinkRole, sourceNode?: string): VisibleNode | null {
     if (target.kind === 'chapter' && !this.inRange(target.index)) return null
     let entry: VisibleNode | null = null
     if (role === 'backlink') {
       if (this.returnStack.length > 0) this.returnStack.pop()
+    } else if (sourceNode && this.state.layout?.plan.mode === 'page') {
+      // 跨屏段落的起点可能在几屏之前。用引用本身的节点，重排后仍能找到点击处。
+      entry = this.pushReturn({ index: this.position.chapterIndex, nodeId: sourceNode, offsetWithinNode: 0 })
     } else {
-      const here = this.port.currentNode()
+      // 摸鱼和没有来源节点的翻页导航取当前屏的段号。
+      const anchor = this.paged ? this.deps.paragraphAt?.() : null
+      const here = anchor
+        ? { index: anchor.index, nodeId: PIDX_ANCHOR_PREFIX + String(anchor.paragraphIndex), offsetWithinNode: 0 }
+        : this.port.currentNode()
       if (here !== null) entry = this.pushReturn(here)
     }
     this.markReturnDepth()
@@ -586,11 +595,18 @@ export class ReaderSession implements ScrollViewportHost {
 
   closeSupplement(entry: VisibleNode | null): void {
     if (!this.returnTopIs(entry)) return
+    // 注释浮层没有移动正文时只消费返回项。跨屏长段的起点可能在前一屏。
+    const here = this.state.layout?.plan.mode === 'page' ? this.deps.paragraphAt?.() : null
+    if (here && entry?.index === here.index && entry.nodeId === PIDX_ANCHOR_PREFIX + String(here.paragraphIndex)) {
+      this.returnStack.pop()
+      this.markReturnDepth()
+      return
+    }
     this.goBack()
   }
 
   activeNavId(): string | null {
-    const items = this.navigationNow
+    const items = this.state.navigation
     if (items === null) return null
     const chapter = this.position.chapterIndex
     const candidates: Array<{ id: string; anchorId: string | null }> = []
@@ -605,13 +621,14 @@ export class ReaderSession implements ScrollViewportHost {
     }
     walk(items)
     if (candidates.length === 0) return null
+    if (this.state.layout?.plan.view === 'pdf') return candidates[0]?.id ?? null
     const offsets = this.port.targetOffsets(
       chapter,
       candidates.map((c) => c.anchorId),
     )
     let best: { id: string; off: number } | null = null
     let below: { id: string; off: number } | null = null
-    const inset = this.viewport.topInset
+    const inset = this.readingInset()
     for (const [i, candidate] of candidates.entries()) {
       const off = offsets[i]
       if (off === null || off === undefined) continue
@@ -637,27 +654,28 @@ export class ReaderSession implements ScrollViewportHost {
     if (this.state.error !== null) this.store.set({ error: null })
   }
 
-  private pagedJumpTo(index: number, write: boolean): void {
+  private pagedJumpTo(index: number, write: boolean, target?: JumpTarget): void {
     if (!this.inRange(index)) return
     this.viewport.clearScrollLock()
-    this.pendingJumpNow = null
     this.pendingReveal = null
+    const pageTarget = this.state.layout?.plan.view === 'pdf' ? null : (target ?? null)
     const opening = this.inflight === RESTORE_SLOT
     this.selectChapter(index)
     const loaded = this.mounted(index)
-    this.pendingPagedJump = loaded ? null : index
+    this.pendingJumpNow = pageTarget ?? (loaded ? null : { index, anchorId: null, offsetWithinNode: 0 })
+    if (this.state.pageTarget || pageTarget) this.store.set({ pageTarget })
     if (opening || index !== this.position.chapterIndex) this.commit(write ? 'jump' : 'restore', index, 0)
     if (!loaded) void this.load(index)
   }
 
-  private jumpTo(target: JumpTarget): void {
+  private jumpTo(target: JumpTarget, explicitTarget = true): void {
     if (!this.inRange(target.index)) return
     this.viewport.clearScrollLock()
     this.viewport.clearScrollFixes()
     this.pendingReveal = null
     this.viewport.resetBackfillBudget()
     if (this.paged) {
-      this.pagedJumpTo(target.index, true)
+      this.pagedJumpTo(target.index, true, explicitTarget ? target : undefined)
       return
     }
     this.selectChapter(target.index)
@@ -667,8 +685,8 @@ export class ReaderSession implements ScrollViewportHost {
   }
 
   private inRange(index: number): boolean {
-    const toc = this.tocNow
-    return toc !== null && index >= 0 && index < toc.length
+    const { toc } = this.state
+    return toc !== null && Number.isInteger(index) && index >= 0 && index < toc.length
   }
 
   private pushReturn(snapshot: VisibleNode): VisibleNode {
@@ -687,23 +705,21 @@ export class ReaderSession implements ScrollViewportHost {
 
   private markReturnDepth(): void {
     const depth = this.returnStack.length
-    if (this.store.get().returnDepth !== depth) this.store.set({ returnDepth: depth })
+    if (this.state.returnDepth !== depth) this.store.set({ returnDepth: depth })
   }
 
   private setPendingJump(target: JumpTarget): void {
     this.pendingJumpNow = target
-    this.domRevision += 1
-    this.store.set({ domRevision: this.domRevision })
+    this.publishDom()
   }
 
   private mounted(index: number): boolean {
     return this.mountedSet.has(index)
   }
 
-  private publishChapters(chapters: Array<ChapterContent | null>, patch: Partial<ReaderSessionState> = {}): void {
-    this.chaptersNow = chapters
-    this.domRevision += 1
-    this.store.set({ chapters, domRevision: this.domRevision, ...patch })
+  /** 章块变动和定位待办必须随同一份快照发布，视口按版本测量一次。 */
+  private publishDom(patch?: Partial<ReaderSessionState>): void {
+    this.store.set({ ...patch, domRevision: this.state.domRevision + 1 })
   }
 
   // ── 渲染后拍点 / 排版 / 偏好订阅 ───────────────────────────────────────────
@@ -713,26 +729,62 @@ export class ReaderSession implements ScrollViewportHost {
   }
 
   applyTypesetRelocation(): void {
-    this.viewport.applyTypesetRelocation()
+    this.viewport.applyTypesetRelocation(this.state.layout?.local?.content === 'rich')
   }
 
   private subscribePrefs(): void {
     if (this.prefsUnsub !== null) return
-    const initial = prefsStore.get()
-    this.lastTypesetKey = `${initial.fontSize}:${initial.lineHeight}:${initial.measure}`
+    let mode = prefsStore.get().readingMode
     this.prefsUnsub = prefsStore.subscribe(() => {
-      const next = prefsStore.get()
-      const modeChanged = next.readingMode !== this.lastReadingMode
-      if (modeChanged) {
-        this.lastReadingMode = next.readingMode
-        this.modeAnchor = this.deps.paragraphAt?.() ?? null
-      }
-      const typeset = `${next.fontSize}:${next.lineHeight}:${next.measure}`
-      if (!modeChanged && typeset === this.lastTypesetKey) return
-      this.lastTypesetKey = typeset
+      const next = prefsStore.get().readingMode
+      const changed = next !== mode
+      mode = next
+      const layout = this.state.layout
+      if (layout) this.applyLayout(changed ? readingLayout(this.bookKey, layout.local, mode) : layout)
+    })
+  }
+
+  configureLayout(change: LayoutChange): void {
+    const { layout } = this.state
+    if (!layout) return
+    const content = this.state.chapters[this.position.chapterIndex] ?? null
+    const next = changeLayout(layout, this.bookKey, prefsStore.get().readingMode, content, change)
+    if (next) this.applyLayout(next)
+  }
+
+  /** 在旧 DOM 还在场的同步栈采点。只有版式跨越滚动边界时才替换视口。 */
+  private applyLayout(layout: ReadingLayout): void {
+    const previous = this.state.layout?.plan
+    const { plan } = layout
+    const modeChanged = plan.mode !== previous?.mode
+    const typeset = typesetKey(plan, prefsStore.get())
+    if (modeChanged) {
+      // 切回同页文字时仍可使用进入原版前的段号。原版自身没有段落测量值。
+      if (previous?.view !== 'pdf') this.modeAnchor = this.deps.paragraphAt?.() ?? null
+      this.setPaged(plan.mode !== 'scroll')
+    } else if (typeset !== this.lastTypesetKey) {
       if (this.paged) this.viewport.clearVisibleBeforePrefs()
       else this.viewport.captureVisibleBeforePrefs()
-    })
+    }
+    this.lastTypesetKey = typeset
+    if (layout === this.state.layout) return
+    if (!modeChanged) {
+      this.store.set({ layout })
+      return
+    }
+    this.store.set({ layout, pageTarget: this.transferPageTarget(layout.plan) })
+  }
+
+  private transferPageTarget(plan: ReadingLayout['plan']): JumpTarget | null {
+    if (plan.mode === 'scroll' || plan.view === 'pdf') return null
+    // 未完成的主动定位优先于旧视口采点。章首内链也要等新舞台确认。
+    if (this.pendingJumpNow) return this.pendingJumpNow
+    if (plan.view !== 'moyu') return null
+    // 从章中切入摸鱼时定位到已读段，章首仍按用户的输出节奏。
+    const index = this.position.chapterIndex
+    const paragraph = this.takeModeAnchorFor(index)
+    if (paragraph === null || paragraph <= 0) return null
+    return { index, anchorId: PIDX_ANCHOR_PREFIX + String(paragraph), offsetWithinNode: 0 }
   }
 }
 

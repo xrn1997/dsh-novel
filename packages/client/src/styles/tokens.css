@@ -44,7 +44,8 @@
      快照），派生色只准住本层，所以按宿主公式在 token 层混出来。 */
   --novel-deep-diving: color-mix(in srgb, var(--novel-business) 55%, var(--novel-text-3));
   --novel-shimmer: color-mix(in srgb, var(--novel-text) 45%, transparent);
-  --novel-fg: var(--dsw-alias-label-primary-foreground, #0f1115);
+  /* 宿主没提供按钮前景色时，填充回退到主文字色，前景随主题回退到基面色。 */
+  --novel-fg: var(--dsw-alias-label-primary-foreground, var(--novel-bg));
   /* 压在实心按钮上的字色：宿主真名 label-on-color（两态同名）。 */
   --novel-on-solid: var(--dsw-alias-label-on-color, #fff);
   /* 内链色：宿主真名 alias-link（两态自动跟随）。 */
@@ -236,6 +237,11 @@
   /* 插图预留宽高比：ChapterBody 由 wire 的可信 width/height 行内写入，规则读本值；
      值槽在此在册是 token 自足守卫的硬要求——「行内写、样式读」的这一路也必须词表里有名。 */
   --novel-fig-ratio: 4 / 3;
+  --novel-paragraph-gap: 0.8em;
+  --novel-pdf-ratio: 1;
+  --novel-pdf-factor: 1;
+  --novel-pdf-scale: 1;
+  --novel-pdf-sheet-ink: #252932;
   /* 浮层层级单表（控制器层三级由 CTRL_Z 同名钉住，防两处各写各的数） */
   --novel-z-status: 5;
   --novel-z-mask: 10;
@@ -274,4 +280,19 @@
 .novel-rdr-bar,
 .novel-tts-bar {
   background: color-mix(in srgb, var(--novel-paper-ink) 6%, var(--novel-paper));
+}
+/* 文档排版的线条和底色跟随纸张，原版工具条跟随宿主。 */
+.novel-rdr[data-novel-layout="document"] {
+  --novel-doc-rule: color-mix(in srgb, currentColor 18%, transparent);
+  --novel-doc-tint: color-mix(in srgb, currentColor 5%, transparent);
+  --novel-doc-heading: color-mix(in srgb, currentColor 9%, transparent);
+  --novel-doc-quote: color-mix(in srgb, var(--novel-live-ink) 65%, currentColor);
+}
+.novel-rdr[data-novel-layout="pdf"] {
+  --novel-paper: var(--novel-bg);
+  --novel-paper-ink: var(--novel-text);
+  --novel-live-ink: var(--novel-brand-strong);
+  --novel-pdf-canvas: color-mix(in srgb, var(--novel-paper) 90%, var(--novel-paper-ink));
+  --novel-pdf-line: color-mix(in srgb, currentColor 18%, transparent);
+  --novel-pdf-hint: color-mix(in srgb, currentColor 80%, transparent);
 }

@@ -7,6 +7,7 @@ import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react'
 import type { Translate } from '../../copy/index.js'
 import type { Prefs } from '../../app/store.js'
 import type { ReaderScene } from '../../reader/reader-scene.js'
+import type { PageActions } from '../../reader/reading-layout.js'
 import type { ListenScope } from '../../tts/listen-scope.js'
 import type { ListenStartOptions } from '../../tts/player.js'
 import type { ChapterEntry } from '@dsh-novel/shared/wire.js'
@@ -23,6 +24,7 @@ import type { PreviewTarget } from './types.js'
 
 /** 菜单的 props 面：字段名沿用舞台上原来的变量名，调用点按同一个字面量构造。 */
 export interface MoyuChromeMenusProps {
+  actions: PageActions
   /** 文案取词口（舞台传 `useCopy()` 的结果，菜单不自己取词）。 */
   t: Translate
   menu: MoyuMenuKey
@@ -84,6 +86,7 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
     onClose,
     scene,
     onOpenExport,
+    actions,
     importNotesCount,
     listen,
     onListen,
@@ -161,6 +164,7 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
           type="button"
           role="menuitem"
           className="novel-moyu-menu-item"
+          disabled={actions.pending}
           onClick={() => {
             setMenu(null)
             scene.toggle('prefs')
@@ -176,6 +180,8 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
           type="button"
           role="menuitem"
           className="novel-moyu-menu-item"
+          disabled={!actions.canExport}
+          title={actions.pending ? t('reader.tocLoading') : undefined}
           onClick={() => {
             setMenu(null)
             onOpenExport()
@@ -207,6 +213,8 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
           type="button"
           role="menuitem"
           className="novel-moyu-menu-item"
+          disabled={!listen.showing && !actions.canListen}
+          title={!listen.showing && actions.scan ? t('reader.pdf.noTextListen') : undefined}
           onClick={() => {
             setMenu(null)
             if (listen.showing) onListen()

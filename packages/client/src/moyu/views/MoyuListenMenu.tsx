@@ -5,6 +5,7 @@ import { Icon } from '../../ui/icons.js'
 import type { ReactNode, RefObject } from 'react'
 import { useCopy } from '../../copy/index.js'
 import type { ListenScope } from '../../tts/listen-scope.js'
+import type { PageActions } from '../../reader/reading-layout.js'
 import type { ListenReadout } from './use-moyu-listen-readout.js'
 import { listenFaceOf, segmentLabel, timerChoiceLabel } from '../../tts/listen-readout.js'
 import { useTimerReadout } from '../../tts/use-timer-readout.js'
@@ -23,7 +24,6 @@ import { engineTierOf } from '../../tts/cast-tier.js'
 import { runListen, toggleListenPlayback } from '../../tts/listen-actions.js'
 import {
   pauseListening,
-  playFromReadingPosition,
   refreshListenPlan,
   setListenRate,
   setListenTimer,
@@ -51,6 +51,8 @@ export interface MoyuListenDraft {
 
 /** 菜单的 props 面：只保留舞台独有的会话 / 读数与 DOM 锚点，其余从播放层与控制器自取。 */
 export interface MoyuListenMenuProps {
+  actions: PageActions
+  startIsScan: boolean
   controller: MoyuStageController
   listen: ListenScope
   readout: ListenReadout
@@ -59,13 +61,14 @@ export interface MoyuListenMenuProps {
   listenBtnRef: RefObject<HTMLButtonElement | null>
   listenSettingsBtnRef: RefObject<HTMLButtonElement | null>
   reportTtsError: (cause: unknown) => void
-  resumeFollow: () => void
+  onStartFromReading: () => void
   locateLiveParagraph: () => void
 }
 
 /** 听书弹层视图：自持播放层与控制器弹层状态；`MoyuMenu` 关闭时回 `null`。 */
 export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
   const {
+    actions,
     controller,
     listen,
     readout,
@@ -74,7 +77,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
     listenBtnRef,
     listenSettingsBtnRef,
     reportTtsError,
-    resumeFollow,
+    onStartFromReading,
     locateLiveParagraph,
   } = props
   const t = useCopy()
@@ -99,6 +102,10 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
     startMoyuListen,
     listenSources,
   } = readout
+  const canStart =
+    idleSettingsBinding.chapterIndex === currentChapter
+      ? actions.canListen
+      : !actions.pending && !actions.imageOnly && !props.startIsScan
 
   // 定时读数自己每秒滴答：只在弹层组件内重渲染，不把整座舞台根部带着 1Hz 重绘。
   const timerReadout = useTimerReadout(tts, t)
@@ -128,6 +135,9 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
         <div
           className={`novel-moyu-listen${listenPanelOpen ? ` is-settings${listenSettingsView === 'cast' ? ' is-cast' : ''}` : ''}`}
         >
+          {!listen.showing && !canStart && (actions.imageOnly || props.startIsScan) && (
+            <div role="status">{t(actions.imageOnly ? 'reader.pdf.noTextBook' : 'reader.pdf.noTextListen')}</div>
+          )}
           {listenPanelOpen ? (
             <TtsSettingsPanel
               label={listenSettingsView === 'cast' ? t('tts.cast.drawerTitle') : t('tts.settings')}
@@ -185,10 +195,9 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                           <button
                             type="button"
                             className="novel-chip"
-                            onClick={() => {
-                              resumeFollow()
-                              runListen(playFromReadingPosition(), reportTtsError)
-                            }}
+                            disabled={!actions.canListen}
+                            title={actions.scan ? t('reader.pdf.noTextListen') : undefined}
+                            onClick={onStartFromReading}
                           >
                             {t('tts.fromReading')}
                           </button>
@@ -216,6 +225,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                           <button
                             type="button"
                             className="novel-moyu-listen-inline-start"
+                            disabled={!canStart}
                             onClick={() => {
                               startMoyuListen(false)
                             }}
@@ -226,6 +236,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                             <button
                               type="button"
                               className="novel-chip"
+                              disabled={!actions.canListen}
                               onClick={() => {
                                 startMoyuListen(true)
                               }}
@@ -337,6 +348,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                     data-dialog-initial
                     className="novel-moyu-listen-btn novel-moyu-listen-start"
                     aria-label={t('reader.moyu.listen.start')}
+                    disabled={!canStart}
                     onClick={() => {
                       startMoyuListen(false)
                     }}

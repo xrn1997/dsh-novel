@@ -34,8 +34,10 @@ export interface ReaderFrameScheduler {
   cancel(handle: number): void
 }
 
-/** 绑定要驱动的那一半会话（`ReaderSession` 结构上满足它）：DOM 侧只认识这两枚命令 */
+/** 绑定要驱动的那一半会话（`ReaderSession` 结构上满足它）。 */
 export interface ReaderDomTarget {
+  /** 视口内实际取段的高度。书尾无法顶对齐时，仍以指定的落点为准。 */
+  readingInset?(): number
   /** 渲染后拍点：落位 → 重测锚点 → 结算滚动补偿 → 预取/回溯补载（次序归会话） */
   afterRender(): void
   /** 视口喂入：scroll / resize / 内容尺寸变化都并进会话的同一条合帧 */
@@ -203,7 +205,7 @@ export class ReaderBinding {
     this.source = opts.source
     this.frames = opts.frames ?? RAF_FRAMES
     this.host = opts.host ?? PROD_HOST
-    this.topInset = () => opts.topInset?.() ?? 0
+    this.topInset = () => this.target?.readingInset?.() ?? opts.topInset?.() ?? 0
     this.onUserIntent = () => {
       opts.onUserIntent?.()
     }

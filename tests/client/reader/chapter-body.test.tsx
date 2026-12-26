@@ -566,9 +566,13 @@ describe('内部跳转（不是 <a>，不走 raw href）', () => {
     expect(note.getAttribute('href')).toBeNull()
     expect(note.getAttribute('data-novel-role')).toBe('noteref')
     fireEvent.click(note)
-    expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'supplement', documentId: 'd9', anchorId: 'a2' }, 'noteref')
+    expect(onNavigate).toHaveBeenLastCalledWith(
+      { kind: 'supplement', documentId: 'd9', anchorId: 'a2' },
+      'noteref',
+      'l1',
+    )
     fireEvent.click(screen.getByRole('button', { name: '回正文' }))
-    expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'chapter', index: 3, anchorId: 'x1' }, 'backlink')
+    expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'chapter', index: 3, anchorId: 'x1' }, 'backlink', 'l2')
   })
 
   it('链接里套块级子节点：按钮内不出现流级元素，文字与跳转一个不丢', () => {
@@ -604,7 +608,7 @@ describe('内部跳转（不是 <a>，不走 raw href）', () => {
     expect(btn.querySelector('[data-pidx="1"]')?.textContent).toBe('段二')
     expect(container.querySelectorAll('[data-novel-node="l9"]')).toHaveLength(1) // 锚点身份不拆成两份
     fireEvent.click(btn)
-    expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'chapter', index: 2, anchorId: null }, 'normal')
+    expect(onNavigate).toHaveBeenLastCalledWith({ kind: 'chapter', index: 2, anchorId: null }, 'normal', 'l9')
   })
 
   it('链接含块级内容时链接自己是块级容器（收缩包裹会让插图占位塌成 0）', () => {

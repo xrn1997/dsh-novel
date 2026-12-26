@@ -2,6 +2,7 @@ import { useShortcut } from '../../ui/shortcuts.js'
 import { skipKey } from '../../app/util.js'
 import type { ReactNode } from 'react'
 import { useReaderLifecycle } from '../reader-lifecycle.js'
+import { useIsomorphicLayoutEffect } from '../../app/use-isomorphic-layout-effect.js'
 import type { CSSProperties } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { LOCAL_SOURCE_ID, queries } from '@dsh-novel/shared/wire.js'
@@ -20,6 +21,7 @@ import { displayChapterTitle, isDarkPaper, paperInk, paperLiveInk, centerInScrol
 import { ErrorBanner } from '../../ui/bits.js'
 import { BookStage } from './BookStage.js'
 import { usePdfPresentation } from './PdfPageView.js'
+import { PdfStage } from './PdfStage.js'
 import { ChapterShell } from './ReaderChapterShell.js'
 import { ListenFromButton, useListenFromParagraph } from './listen-from-paragraph.js'
 import { ExportPanel } from '../../app/views/ExportPanel.js'
@@ -61,6 +63,7 @@ export function ReaderView({
     mode,
     session,
     state: st,
+    actions,
     listen,
     follow,
     anchors,
@@ -69,7 +72,10 @@ export function ReaderView({
   } = useReaderLifecycle(sourceId, bookKey, title, deps)
   const { isPaged, isMoyu } = mode
   const { toc, navigation, chapters, loadingIdx, error, currentChapter, returnDepth } = st
-  const { bodyRef, sentinelRef, chapterRefs, barRef, ttsBarRef, pagedProbeParagraphRef, moyuProbePositionRef } = anchors
+  const plan = st.layout?.plan
+  const documentStyle = plan?.view === 'document' ? plan.style : null
+  const style = documentStyle ?? prefs
+  const { bodyRef, sentinelRef, chapterRefs, barRef, ttsBarRef, stageProbeRef } = anchors
   const {
     settingsOpen: ttsSettingsOpen,
     setSettingsOpen: setTtsSettingsOpen,
@@ -84,10 +90,9 @@ export function ReaderView({
   } = tts
   const { yielded: followYielded, takeOver: takeOverReading, moyuPort } = follow
   const currentChapterContent = chapters[currentChapter] ?? null
-  const pdf = usePdfPresentation(bookKey, currentChapterContent, () => {
-    takeOverReading()
-    // 之前的书页高度也会随版式改变。用现有导航机制把当前页重新放在视口内。
-    session.requestJump(currentChapter)
+  const pdf = usePdfPresentation(bookKey, actions, () => {
+    scene.close()
+    session.configureLayout({ choice: actions.original ? 'novel' : 'pdf' })
   })
 
   /** 角落浮层、注释载荷、Esc 归属、离开一问与入架写入归 `client/reader/reader-scene.ts`；视图只持它的
@@ -178,16 +183,16 @@ export function ReaderView({
       : { topInset: () => barRef.current?.getBoundingClientRect().height ?? 0, bottomInset: followBottomInset }),
     liveActive: listen.showing && listen.busy,
     suppressed: isMoyu || sceneState.surface !== null || sceneState.askShelf || ttsSettingsOpen,
-    enabled: !isMoyu,
-    resetKey: `${prefs.readingMode}:${prefs.fontSize}:${prefs.lineHeight}:${prefs.measure}:${bookKey}`,
+    enabled: !isMoyu && !actions.original,
+    resetKey: `${plan?.view}:${plan?.mode}:${style.fontSize}:${style.lineHeight}:${style.measure}:${bookKey}`,
   })
   const clearFrom = listenFrom.clear
   /** 正文内链回调：scene 稳定，回调身份不能每次渲染都换（ChapterShell 的 memo 依赖它）。 */
   const onBodyNavigate = useCallback(
-    (target: ReadingTarget, role: LinkRole): void => {
+    (target: ReadingTarget, role: LinkRole, sourceNode?: string): void => {
       clearFrom()
       takeOverReading()
-      scene.bodyLink(target, role)
+      scene.bodyLink(target, role, sourceNode)
     },
     [scene, takeOverReading, clearFrom],
   )
@@ -201,7 +206,7 @@ export function ReaderView({
     if (sceneState.surface !== 'toc') return
     setNavActive(session.activeNavId())
   }, [sceneState.surface, session])
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     recomputeNavActive()
   }, [recomputeNavActive, currentChapter, navigation])
   /** 打开抽屉或点「定位当前章」即把当前项摆到视野中间（扣除吸顶头高度）——**只滚抽屉自己**，不借 `scrollIntoView`（见 util.ts）。 */
@@ -299,11 +304,11 @@ export function ReaderView({
   const paper = useMemo(
     () =>
       ({
-        '--novel-paper': prefs.paperColor,
-        '--novel-paper-ink': paperInk(prefs.paperColor),
-        '--novel-live-ink': paperLiveInk(prefs.paperColor),
+        '--novel-paper': style.paperColor,
+        '--novel-paper-ink': paperInk(style.paperColor),
+        '--novel-live-ink': paperLiveInk(style.paperColor),
       }) as CSSProperties,
-    [prefs.paperColor],
+    [style.paperColor],
   )
   const exportPanel =
     sceneState.surface === 'export' ? (
@@ -332,7 +337,7 @@ export function ReaderView({
     ) : null
   const prefsPanel =
     sceneState.surface === 'prefs' ? (
-      <PrefsPanel zIndex={CTRL_Z.panel} onClose={closeCurrent} hostThemed={isMoyu} />
+      <PrefsPanel session={session} zIndex={CTRL_Z.panel} onClose={closeCurrent} hostThemed={isMoyu} />
     ) : null
   const importNotesPanel =
     sceneState.surface === 'importNotes' && hasImportNotes ? (
@@ -371,10 +376,11 @@ export function ReaderView({
     <div
       ref={readerRoot}
       data-novel-view="reader"
+      data-novel-layout={plan?.view}
       className={['novel-rdr', isPaged ? 'is-paged' : '', isPaged && listen.showing ? 'is-tts-open' : '']
         .filter(Boolean)
         .join(' ')}
-      style={paper}
+      style={actions.original ? undefined : paper}
     >
       {isMoyu && (
         <MoyuStage
@@ -390,13 +396,14 @@ export function ReaderView({
           importNotesCount={importNotes?.length ?? 0}
           onOpenExport={openExport}
           onListen={listenWith}
+          onStartFromReading={startFromReading}
           onListenFrom={fromMoyuParagraph}
           onClose={closeMoyu}
           onNavigate={onBodyNavigate}
           onTtsError={(cause) => deps.pushError(ttsErrorMessage(t, cause))}
           apiGet={deps.apiGet}
           overlays={moyuOverlays}
-          probePositionRef={moyuProbePositionRef}
+          probePositionRef={stageProbeRef}
           follow={moyuPort}
         />
       )}
@@ -422,6 +429,7 @@ export function ReaderView({
         importNotesCount={importNotes?.length ?? 0}
         exportState={exportState}
         listening={listen.showing}
+        actions={actions}
         pdfToggle={isMoyu ? null : pdf.button}
         exportPanel={isMoyu ? null : exportPanel}
         prefsPanel={isMoyu ? null : prefsPanel}
@@ -502,7 +510,19 @@ export function ReaderView({
       )}
       {/* 阅读区：纸铺满这一层；翻页模式走 BookStage，滚动模式走连续正文列；0 宽 sticky 抽屉槽同行。 */}
       <div className="novel-rdr-main">
-        {isPaged ? (
+        {plan?.view === 'pdf' ? (
+          <PdfStage
+            bookKey={bookKey}
+            plan={plan}
+            state={st}
+            view={pdf.view}
+            keyboardBlocked={
+              pdf.expanded || sceneState.surface !== null || sceneState.askShelf || (listen.showing && ttsSettingsOpen)
+            }
+            onUserIntent={handleUserIntent}
+            session={session}
+          />
+        ) : isPaged ? (
           <BookStage
             chapterIndex={currentChapter}
             totalChapters={toc?.length ?? 0}
@@ -522,6 +542,8 @@ export function ReaderView({
               session.currentPosition.chapterIndex === currentChapter ? session.currentPosition.offsetRatio : 0
             }
             takeModeAnchor={takeModeAnchorFor}
+            pageTarget={st.pageTarget ?? null}
+            onTargetPlaced={session.pageTargetPlaced}
             listenParagraph={listen.chapterIndex === currentChapter ? listen.paragraphIndex : null}
             listenFollowing={listen.showing && !followYielded}
             locateTick={pagedLocateTick}
@@ -536,18 +558,20 @@ export function ReaderView({
             onViewportShift={listenFrom.clear}
             chapterRefs={chapterRefs}
             bodyRef={bodyRef}
-            probeParagraphRef={pagedProbeParagraphRef}
+            probePositionRef={stageProbeRef}
           />
         ) : isMoyu ? null : (
           /* 正文层：字号/行距/栏宽由 prefs 行内固定——永不接宿主 token；字色走 --novel-paper-ink */
           <div
             ref={bodyRef}
             className="novel-rdr-body"
+            data-novel-wrap-code={documentStyle?.wrapCode}
             style={
               {
-                fontSize: prefs.fontSize,
-                lineHeight: prefs.lineHeight,
-                '--novel-measure': `${prefs.measure}px`,
+                fontSize: style.fontSize,
+                lineHeight: style.lineHeight,
+                '--novel-measure': `${style.measure}px`,
+                '--novel-paragraph-gap': documentStyle && `${documentStyle.paragraphGap}em`,
               } as CSSProperties
             }
           >
@@ -625,6 +649,7 @@ export function ReaderView({
           pushError={deps.pushError}
           onLocate={locateListen}
           onStartFromReading={startFromReading}
+          readingStart={!actions.canListen ? 'unavailable' : actions.original ? 'page' : 'paragraph'}
           rootRef={ttsBarRef}
           onPanelOpenChange={setTtsSettingsOpen}
         />

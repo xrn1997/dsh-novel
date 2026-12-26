@@ -1401,6 +1401,19 @@
   margin: 0.5em 0;
   padding-left: 2em;
 }
+.novel-body ul {
+  list-style: disc outside;
+}
+.novel-body ol {
+  list-style: decimal outside;
+}
+.novel-body :is(li, blockquote, th, td) p,
+.novel-notes .novel-body p {
+  text-indent: 0;
+}
+.novel-body :is(th, td, li) p:last-child {
+  margin-bottom: 0;
+}
 .novel-body li {
   margin: var(--novel-sp-1) 0;
 }
@@ -1455,8 +1468,10 @@
   vertical-align: top;
 }
 .novel-body caption {
-  color: var(--novel-text-3);
-  font-size: var(--novel-fs-sm);
+  color: inherit;
+  font-size: 0.9em;
+  font-weight: 600;
+  padding-block: 0.5em;
   text-align: left;
 }
 /* PDF 页图与错误提示用同一个定位框。极端长宽比也给重试按钮留空间。 */
@@ -1552,6 +1567,12 @@
   text-decoration: underline;
   text-decoration-style: dotted;
   text-underline-offset: 0.18em;
+}
+/* 上下标自身行高为零；脚注按钮须有可点击、可聚焦的行框。 */
+.novel-body :is(sup, sub) .novel-ref {
+  line-height: 1.25;
+  min-width: 1.2em;
+  text-align: center;
 }
 /* 含块级内容的链接本身是块级容器，且**宽度要显式写满**（否则插图框塌成 0）。 */
 .novel-ref-block {

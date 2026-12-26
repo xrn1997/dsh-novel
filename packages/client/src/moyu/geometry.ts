@@ -1,3 +1,6 @@
+import type { ChapterContent, ContentNode } from '@dsh-novel/shared/wire.js'
+import { NOVEL_NODE_ATTR, novelNodes } from '../app/util.js'
+import { findAnchorElement } from '../reader/reader-geometry.js'
 import type { ReadingPosition } from '../reader/reading-probe.js'
 import { crossedIndex, spanRelativeTo } from '../reader/viewport-top.js'
 
@@ -137,6 +140,32 @@ export function moyuReadingPositionAt(
   const at = crossedIndex(marked, (item) => item)
   if (at === -1) return null
   return { chapterIndex, paragraphIndex: marked[at]?.pid ?? 0 }
+}
+
+/** 对话流省略了行内样式、书签和结构容器。只有跳到被省略的节点时才查原树，
+ *  行内锚点取所在段，容器取首个可见后代，空锚点跟随下一段。 */
+export function moyuAnchorElement(turn: HTMLElement, content: ChapterContent, anchorId: string | null): Element {
+  const direct = findAnchorElement(turn, anchorId)
+  if (direct || content.kind !== 'rich') return direct ?? turn
+  const visible = new Map(novelNodes(turn).map((el) => [el.getAttribute(NOVEL_NODE_ATTR), el]))
+  let reached = false
+  const seek = (nodes: ContentNode[], owner: Element | null): Element | null => {
+    for (const node of nodes) {
+      if (node.kind === 'text') continue
+      const element = visible.get(node.id)
+      if (node.id === anchorId) {
+        if (owner) return owner
+        reached = true
+      }
+      if (reached && element) return element
+      if ('children' in node) {
+        const hit = seek(node.children, element ?? owner)
+        if (hit) return hit
+      }
+    }
+    return null
+  }
+  return seek(content.nodes, null) ?? turn
 }
 
 /* ── 听书跟段（把正在念的段带进可视带）────────────────────────────────── */

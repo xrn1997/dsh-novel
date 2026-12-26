@@ -1,0 +1,146 @@
+/* 原版自管滚动与页内缩放。底部播放条参与正常布局，始终为完整页留出实际可用区域。 */
+.novel-rdr[data-novel-layout="pdf"] {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.novel-rdr[data-novel-layout="pdf"] .novel-rdr-main {
+  flex: 1 1 0;
+  align-items: stretch;
+}
+.novel-pdf-stage {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  color: var(--novel-paper-ink);
+}
+.novel-pdf-tools,
+.novel-pdf-controls {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-size: var(--novel-fs-sm);
+  font-variant-numeric: tabular-nums;
+  gap: 3px;
+}
+.novel-pdf-tools {
+  flex-wrap: wrap;
+  padding: 5px 8px;
+  gap: 4px 18px;
+  border-bottom: 1px solid var(--novel-pdf-line);
+}
+.novel-pdf-controls input,
+.novel-pdf-controls button {
+  font: inherit;
+  line-height: 1;
+  background: transparent;
+  color: inherit;
+  border: none;
+  border-radius: var(--novel-r-sm);
+  padding: 0 8px;
+  min-height: 30px;
+}
+.novel-pdf-controls input {
+  border: 1px solid var(--novel-pdf-line);
+  min-height: 26px;
+  text-align: center;
+  padding: 0 2px;
+  width: 6ch;
+  appearance: textfield;
+}
+.novel-pdf-controls input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.novel-pdf-controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.novel-pdf-controls button:hover:not(:disabled) {
+  background: var(--novel-hover);
+}
+.novel-pdf-controls button[aria-pressed="true"] {
+  background: var(--novel-brand-soft);
+  font-weight: 600;
+}
+.novel-pdf-controls button:disabled,
+.novel-rdr-ctl:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.novel-pdf-notice {
+  font-size: var(--novel-fs-sm);
+  text-align: center;
+  padding: 4px 12px;
+  color: var(--novel-pdf-hint);
+}
+.novel-pdf-port {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  container-type: size;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--novel-pdf-canvas);
+}
+.novel-pdf-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: 12px;
+  gap: 16px;
+}
+.novel-pdf-sheet {
+  --novel-pdf-fit: min(100cqw - 24px, (100cqh - 24px) * var(--novel-pdf-ratio));
+  flex: none;
+  --novel-pdf-width: max(1px, calc(var(--novel-pdf-fit) * var(--novel-pdf-factor)));
+  --novel-pdf-inset: max(0px, (100cqh - 24px - var(--novel-pdf-width) / var(--novel-pdf-ratio)) / 2);
+  width: var(--novel-pdf-width);
+  box-shadow: var(--novel-elevation-prominent);
+  background: var(--novel-static-white);
+  color: var(--novel-pdf-sheet-ink);
+}
+/* 两端让最外一页也能到达中线，窄栏里两张横页加起来可能还没有视口高。 */
+.novel-pdf-sheet:first-child {
+  margin-block-start: var(--novel-pdf-inset);
+}
+.novel-pdf-sheet:last-child {
+  margin-block-end: var(--novel-pdf-inset);
+}
+.novel-pdf-port[data-novel-fit="width"] .novel-pdf-sheet {
+  --novel-pdf-fit: calc(100cqw - 24px);
+}
+.novel-pdf-sheet .novel-pdf-frame {
+  min-height: 0;
+  max-height: none;
+}
+.novel-pdf-sheet .novel-pdf-page img {
+  user-select: none;
+  cursor: grab;
+}
+.novel-pdf-sheet .novel-pdf-page img:active {
+  cursor: grabbing;
+}
+@container novel-reader (max-width: 460px) {
+  .novel-pdf-tools {
+    gap: 4px;
+    padding-inline: 4px;
+  }
+  .novel-pdf-controls {
+    gap: 1px;
+  }
+  .novel-pdf-controls button {
+    padding-inline: 5px;
+    min-width: 28px;
+  }
+}

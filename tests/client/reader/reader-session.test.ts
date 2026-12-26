@@ -10,7 +10,7 @@ import type {
 } from '../../../packages/client/src/reader/reader-session.js'
 import type { ChapterAnchor } from '../../../packages/client/src/reader/progress.js'
 import { DEFAULT_PREFS, setPref } from '../../../packages/client/src/app/store.js'
-import type { ChapterContent, ChapterEntry, NavigationItem, ShelfBook } from '@dsh-novel/shared/wire.js'
+import type { ChapterContent, ChapterEntry, LocalReading, NavigationItem, ShelfBook } from '@dsh-novel/shared/wire.js'
 import { fakePort } from './reader-fakes.js'
 import { shelfEntry } from '../../support/shelf-fixture.js'
 import { deferred, tick } from '../../support/async.js'
@@ -83,6 +83,7 @@ function makeSession(opts?: {
   chapters?: Record<number, string | Promise<string>>
   /** 目录展示树（缺省 = 由线性目录派生的平面导航） */
   navigation?: NavigationItem[]
+  local?: LocalReading
   failChapter?: number
   debounceMs?: number
   /** 视口帧调度（缺省不传 = 会话的立即执行缺省，与既有内联 deps 同口径） */
@@ -97,7 +98,11 @@ function makeSession(opts?: {
   const saves: Array<[number, number]> = []
   const totals: number[] = []
   const deps: ReaderSessionDeps = {
-    fetchNavigation: async () => ({ chapters: toc, items: opts?.navigation ?? planarNavigation(toc) }),
+    fetchNavigation: async () => ({
+      chapters: toc,
+      items: opts?.navigation ?? planarNavigation(toc),
+      ...(opts?.local && { local: opts.local }),
+    }),
     fetchChapter: async (_s, _b, i) => {
       fetched.push(i)
       if (opts?.failChapter === i) throw new Error(`第 ${i} 章拉取失败`)
@@ -205,6 +210,29 @@ describe('ReaderSession.open（目录 → 存档恢复 → 载后定位）', () 
     body.resolve('存档章')
     await opening
     h.session.feedViewport()
+    h.session.dispose()
+    expect(h.port.top).toBe(1200)
+    expect(h.saves).toEqual([])
+  })
+
+  it('翻页转滚动时存档章失败仍显示错误并可重试', async () => {
+    const body = deferred<string>()
+    const chapters = { 1: body.promise }
+    const h = makeSession({ shelf: [shelfBook({ chapterIndex: 1, offsetRatio: 0.5, updatedAt: 5 })], chapters })
+    h.session.setPaged(true)
+    const opening = h.session.open('src', 'https://s.com/book/1')
+    await tick()
+    h.session.setPaged(false)
+    body.reject(new Error('存档章读取失败'))
+    await opening
+    expect(h.session.state.error?.message).toContain('存档章读取失败')
+    chapters[1] = Promise.resolve('存档正文')
+    h.port.anchors = [{ index: 1, start: 0, height: 2400 }]
+    h.session.retry()
+    await tick()
+    expect(h.session.state.error).toBeNull()
+    expect(h.session.state.chapters[1]).toMatchObject({ text: '存档正文' })
+    h.session.feedViewport(true)
     h.session.dispose()
     expect(h.port.top).toBe(1200)
     expect(h.saves).toEqual([])
@@ -910,6 +938,67 @@ describe('ReaderSession 预取与目录直达', () => {
     const loaded = session.state.chapters.map((c, i) => (c === null ? null : i)).filter((x) => x !== null)
     expect(loaded).toEqual([10]) // 回归：已载集只留视口所在的连续区间
     expect(session.state.currentChapter).toBe(10)
+  })
+
+  it('前章重排变短使落点越过顶条时重新对齐，保留章号且不写进度', async () => {
+    const h = makeSession({ topInset: () => 40 })
+    await h.session.open('src', 'https://s.com/book/1')
+    await h.session.load(1)
+    await h.session.load(2)
+    h.port.height = 400
+    h.port.anchors = [
+      { index: 0, start: 0, height: 1000 },
+      { index: 1, start: 1000, height: 300 },
+    ]
+    h.port.chapterOff = 1000
+    h.session.requestJump(1)
+    h.session.afterRender()
+    expect(h.port.top).toBe(960)
+    h.saves.length = 0
+    h.port.anchors = [
+      { index: 0, start: 0, height: 600 },
+      { index: 1, start: 600, height: 300 },
+      { index: 2, start: 900, height: 1200 },
+    ]
+    h.session.feedViewport(true)
+    h.session.feedViewport()
+    expect(h.port.top).toBe(560)
+    expect(h.session.state.currentChapter).toBe(1)
+    h.session.dispose()
+    expect(h.saves).toEqual([])
+  })
+
+  it.each(['目录', '听书定位', '浮窗返回'])('%s落在屏底短章，重测保留章段直到实际滚动', async (action) => {
+    const h = makeSession({ topInset: () => 40 })
+    try {
+      await h.session.open('src', 'https://s.com/book/1')
+      await h.session.load(1)
+      h.port.height = 600
+      h.port.scrollH = 1000
+      h.port.anchors = [
+        { index: 0, start: 0, height: 800 },
+        { index: 1, start: 800, height: 200 },
+      ]
+      const set = h.port.setScrollTop.bind(h.port)
+      h.port.setScrollTop = (px) => set(Math.min(400, px))
+      h.port.chapterOff = 800
+      h.port.paragraphOffs.set('1:2', { top: 900, height: 25 })
+      if (action === '目录') h.session.requestJump(1)
+      else h.session.reveal({ index: 1, paragraphIndex: 2 }, { mode: 'locate', write: action !== '浮窗返回' })
+      h.session.afterRender()
+      expect(h.port.top).toBe(400)
+      h.session.feedViewport(true)
+      h.session.feedViewport()
+      const ratio = action === '目录' ? 0 : 0.5
+      expect(h.session.currentPosition).toEqual({ chapterIndex: 1, offsetRatio: ratio })
+      if (action === '浮窗返回') expect(h.saves).toEqual([])
+      else expect(h.saves.at(-1)).toEqual([1, ratio])
+      h.port.top = 360
+      h.session.feedViewport()
+      expect(h.saves.at(-1)).toEqual([0, 0.5])
+    } finally {
+      h.session.dispose()
+    }
   })
 
   it('目录跳章在途时的视口读数不许推翻导航命令', async () => {
@@ -1853,8 +1942,97 @@ describe('ReaderSession 排版前采点与复位', () => {
 })
 
 describe('ReaderSession 模式切换锚点', () => {
+  it('翻页中关闭脚注且引用段仍在当前屏，不跳回跨屏长段的开头', async () => {
+    const h = makeSession({ paragraphAt: () => ({ index: 0, paragraphIndex: 3 }) })
+    h.session.setPaged(true)
+    await h.session.open('src', 'https://s.com/book/1')
+    const entry = h.session.followLink({ kind: 'supplement', documentId: 'd3', anchorId: null }, 'noteref')
+    expect(h.session.state.returnDepth).toBe(1)
+    h.session.closeSupplement(entry)
+    expect(h.session.state.returnDepth).toBe(0)
+    expect(h.session.state.pageTarget).toBeNull()
+    h.session.dispose()
+    expect(h.saves).toEqual([])
+  })
+
   afterEach(() => {
     setPref({ readingMode: DEFAULT_PREFS.readingMode })
+  })
+
+  it('滚动补载占用在途槽时切入翻页，听书目标仍能接着加载', async () => {
+    setPref({ readingMode: 'page' })
+    const gate = deferred<string>()
+    const h = makeSession({ local: { format: 'markdown', content: 'rich' }, chapters: { 1: gate.promise } })
+    await h.session.open('__local__', 'local:listen-pending')
+    expect(h.session.state.layout?.plan.view).toBe('document')
+    const pending = h.session.load(1)
+    h.session.reveal({ index: 2, paragraphIndex: 3 }, { mode: 'locate', write: true })
+    h.session.configureLayout({ choice: 'novel' })
+    expect(h.session.state.layout?.plan.mode).toBe('page')
+    gate.resolve('补载完成')
+    await pending
+    await tick()
+    expect(h.session.state.currentChapter).toBe(2)
+    expect(h.session.state.chapters[2]).toEqual(text(2))
+    expect(h.session.takeModeAnchorFor(2)).toBe(3)
+    h.session.dispose()
+  })
+
+  it.each(['scroll', 'page', 'moyu'] as const)('内链从 %s 发起后连续切换版式，保留未落位的子标题', async (initial) => {
+    setPref({ readingMode: initial })
+    const gate = deferred<string>()
+    const h = makeSession({ chapters: { 2: gate.promise }, paragraphAt: () => ({ index: 0, paragraphIndex: 3 }) })
+    await h.session.open('src', 'https://s.com/book/1')
+    h.session.requestJump(2, 'east')
+    setPref({ readingMode: initial === 'page' ? 'moyu' : 'page' })
+    const expected = { index: 2, anchorId: 'east', offsetWithinNode: 0 }
+    expect(h.session.state.pageTarget).toEqual(expected)
+    setPref({ readingMode: 'scroll' })
+    expect(h.session.pendingJump).toEqual(expected)
+    gate.resolve('东岸')
+    await tick()
+    h.port.anchors = [{ index: 2, start: 0, height: 1000 }]
+    h.port.targetOffs.set('east', 640)
+    h.session.afterRender()
+    expect(h.port.top).toBe(640)
+    expect(h.saves.at(-1)).toEqual([2, 0.64])
+    h.session.dispose()
+  })
+
+  it('从浮窗回阅读器时连续切入翻页再返回，未到的听书段仍只定位、不写进度', async () => {
+    const gate = deferred<string>()
+    const h = makeSession({ chapters: { 2: gate.promise } })
+    await h.session.open('src', 'https://s.com/book/1')
+    h.session.reveal({ index: 2, paragraphIndex: 1 }, { mode: 'locate', write: false })
+    setPref({ readingMode: 'page' })
+    setPref({ readingMode: 'scroll' })
+    gate.resolve('第一段\n第二段')
+    await tick()
+    h.port.anchors = [{ index: 2, start: 0, height: 1000 }]
+    h.port.paragraphOffs.set('2:1', { top: 640, height: 20 })
+    h.session.afterRender()
+    expect(h.session.currentPosition).toEqual({ chapterIndex: 2, offsetRatio: 0.64 })
+    expect(h.saves).toEqual([])
+    h.session.dispose()
+  })
+
+  it('同一处锚点只有当前舞台可以签收，落位后切版不重放', async () => {
+    setPref({ readingMode: 'page' })
+    const h = makeSession()
+    await h.session.open('src', 'https://s.com/book/1')
+    h.session.requestJump(0, 'east')
+    const first = h.session.state.pageTarget
+    if (!first) throw new Error('没有收到首次定位')
+    h.session.requestJump(0, 'east')
+    h.session.pageTargetPlaced(first)
+    setPref({ readingMode: 'moyu' })
+    const latest = h.session.state.pageTarget
+    if (!latest) throw new Error('迟到的回执清掉了新定位')
+    expect(latest.anchorId).toBe('east')
+    h.session.pageTargetPlaced(latest)
+    setPref({ readingMode: 'scroll' })
+    expect(h.session.pendingJump).toBeNull()
+    h.session.dispose()
   })
 
   it('prefs 同步栈里采段锚（不分模式）；取走即清，章号不符不消费', async () => {
@@ -2116,6 +2294,33 @@ describe('ReaderSession 翻页模式（无滚动视口）', () => {
     await new Promise((r) => setTimeout(r, 0))
     expect(h.fetched).toContain(1)
     expect(h.session.state.error).toBeNull()
+  })
+
+  it('切回滚动后才完成的前页预取保留正文位置，不把上页当成新的在读章', async () => {
+    const prev = deferred<string>()
+    const h = makeSession({
+      shelf: [shelfBook({ chapterIndex: 1, offsetRatio: 0.42, updatedAt: 3 })],
+      chapters: { 0: prev.promise },
+    })
+    h.session.setPaged(true)
+    await h.session.open('src', 'https://s.com/book/1')
+    h.session.prefetchChapter(0)
+    h.port.anchors = [{ index: 1, start: 0, height: 1000 }]
+    h.port.height = 320
+    h.session.setPaged(false)
+    h.session.scrollToSavedPosition()
+    const before = h.port.top
+    prev.resolve('第一页')
+    await vi.waitFor(() => expect(h.session.state.chapters[0]).not.toBeNull())
+    h.port.anchors = [
+      { index: 0, start: 0, height: 1200 },
+      { index: 1, start: 1250, height: 1000 },
+    ]
+    h.session.afterRender()
+    expect(h.port.top).toBe(before + 1250)
+    h.session.feedViewport()
+    expect(h.session.currentPosition).toEqual({ chapterIndex: 1, offsetRatio: 0.42 })
+    expect(h.saves).toEqual([])
   })
 
   it('切回滚动时按页内比例摆 scrollTop', async () => {

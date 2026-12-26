@@ -57,7 +57,7 @@ const TAG_OF: Record<ContentTag, string> = {
 interface Ctx {
   bookKey: string
   documentId: string
-  onNavigate: (target: ReadingTarget, role: LinkRole) => void
+  onNavigate: (target: ReadingTarget, role: LinkRole, sourceNode: string) => void
   inLink: boolean
   /** 富文本块节点的起始段号（`playUnitStartsByNode` 从共享行清单挑行）；文字章不用这张表。 */
   pids: ReadonlyMap<string, number>
@@ -115,7 +115,7 @@ function renderNode(node: ContentNode, index: number, ctx: Ctx): ReactNode {
           id={domNodeId(ctx, node.id)}
           data-novel-node={node.id}
           data-novel-role={node.role}
-          onClick={() => ctx.onNavigate(node.target, node.role)}
+          onClick={() => ctx.onNavigate(node.target, node.role, node.id)}
         >
           {node.children.map((child, i) => renderNode(child, i, { ...ctx, inLink: true }))}
         </button>
@@ -262,8 +262,8 @@ export const ChapterBody = memo(function ChapterBody({
 }: {
   content: ChapterContent
   bookKey: string
-  /** 内部跳转：目标 + 链接角色（normal | noteref | backlink）。去哪儿由上层决定 */
-  onNavigate: (target: ReadingTarget, role: LinkRole) => void
+  /** 内部跳转同时交出引用节点，供翻页阅读返回原屏。 */
+  onNavigate: Ctx['onNavigate']
   /** 本章首行之前的播放单元数（被呈现层剥掉的重复章名）；不补这个偏移，「从本段听」会系统性早一段。 */
   paragraphBase?: number
   /** 正在念的播放单元号（null = 本章不在听）；高亮命中判据归 `paragraphSlotOf` */

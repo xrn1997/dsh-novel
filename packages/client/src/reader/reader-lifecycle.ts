@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { RefObject } from 'react'
-import { queries } from '@dsh-novel/shared/wire.js'
+import { LOCAL_SOURCE_ID, queries } from '@dsh-novel/shared/wire.js'
 import { describeError } from '../app/api.js'
 import { useCopy } from '../copy/index.js'
 import { readPanelShelf, shelfWrites } from '../shelf/panel-shelf.js'
@@ -8,6 +8,7 @@ import type { ReaderDeps } from '../app/deps.js'
 import { prefsStore, useStore } from '../app/store.js'
 import type { Prefs } from '../app/store.js'
 import { ReaderSession } from './reader-session.js'
+import { pageActions, type PageActions, typesetKey as readingTypesetKey } from './reading-layout.js'
 import type { ReaderRevealTarget } from './reader-session.js'
 import type { ReaderSessionState } from './reader-session-types.js'
 import { createReaderBinding } from './reader-binding.js'
@@ -17,7 +18,7 @@ import { enterReader } from '../tts/reader-presence.js'
 import { createFollowController } from '../tts/follow-controller.js'
 import type { FollowController, MoyuFollowPort } from '../tts/follow-controller.js'
 import { readingProbeNow, setReadingProbe } from './reading-probe.js'
-import type { ReadingPosition } from './reading-probe.js'
+import type { ReadingProbe } from './reading-probe.js'
 import { useListenScope } from '../tts/use-listen-scope.js'
 import type { ListenScope } from '../tts/listen-scope.js'
 import { ttsErrorMessage } from '../tts/tts-error.js'
@@ -39,8 +40,7 @@ export interface ReaderAnchors {
   chapterRefs: RefObject<Array<HTMLDivElement | null>>
   barRef: RefObject<HTMLDivElement | null>
   ttsBarRef: RefObject<HTMLDivElement | null>
-  pagedProbeParagraphRef: RefObject<(() => number) | null>
-  moyuProbePositionRef: RefObject<(() => ReadingPosition | null) | null>
+  stageProbeRef: RefObject<ReadingProbe | null>
 }
 
 /** 跟读面：让位状态与动作用同一个窄口暴露，视图不拿整个控制器。 */
@@ -74,6 +74,7 @@ export interface ReaderLifecycle {
   mode: ReaderMode
   session: ReaderSession
   state: ReaderSessionState
+  actions: PageActions
   listen: ListenScope
   follow: ReaderFollowSurface
   anchors: ReaderAnchors
@@ -95,14 +96,6 @@ export function useReaderLifecycle(
 ): ReaderLifecycle {
   const t = useCopy()
   const prefs = useStore(prefsStore)
-  const isScrollView = prefs.readingMode === 'scroll'
-  const isPaged = prefs.readingMode === 'page'
-  const isMoyu = prefs.readingMode === 'moyu'
-  const sessionPaged = !isScrollView
-  /** 排版三量的指纹：模式切换也会让 effect 重跑，但模式切换不归 `applyTypesetRelocation`。 */
-  const typesetKey = `${prefs.fontSize}:${prefs.lineHeight}:${prefs.measure}`
-  const typesetKeyRef = useRef(typesetKey)
-  const prevSessionPagedForTypesetRef = useRef(sessionPaged)
   /** 听书范围按原语窄订阅一次算完（`tts/use-listen-scope`）：整店订阅会让每段推进都重渲顶层。 */
   const listen = useListenScope(bookKey)
   const bodyRef = useRef<HTMLDivElement | null>(null) // 正文层：锚点测量基准
@@ -117,9 +110,8 @@ export function useReaderLifecycle(
   const [ttsSettingsOpen, setTtsSettingsOpen] = useState<boolean>(false)
   /** 翻页模式下「定位到正在念的段」脉冲计数：即便当前已在跟随态，点击定位仍触发一次校准。 */
   const [pagedLocateTick, setPagedLocateTick] = useState<number>(0)
-  const pagedProbeParagraphRef = useRef<(() => number) | null>(null)
-  const moyuProbePositionRef = useRef<(() => ReadingPosition | null) | null>(null)
-  const wasPagedRef = useRef(sessionPaged)
+  const stageProbeRef = useRef<ReadingProbe | null>(null)
+  const wasPagedRef = useRef(false)
   /** 顶条（sticky）：它的高度就是滚动视口顶的固定遮挡，阅读位置一律按「条下方第一行」算。 */
   const barRef = useRef<HTMLDivElement | null>(null)
   const topInset = useCallback((): number => barRef.current?.getBoundingClientRect().height ?? 0, [])
@@ -234,6 +226,20 @@ export function useReaderLifecycle(
     () => session.state,
   )
   const { toc, chapters, currentChapter, domRevision } = st
+  const plan = st.layout?.plan
+  // 在线书可在目录响应前建立阅读探针。本地书等副本声明就绪，避免误注册滚动读数。
+  const mode = plan?.mode ?? (sourceId === LOCAL_SOURCE_ID ? null : prefs.readingMode)
+  const isScrollView = mode === 'scroll'
+  const waitingForShelf = session.waitingForShelf
+  const isPaged = mode === 'page'
+  const isPdf = plan?.view === 'pdf'
+  const isMoyu = plan ? plan.view === 'moyu' : prefs.readingMode === 'moyu'
+  const currentChapterContent = chapters[currentChapter] ?? null
+  const actions = pageActions(st.layout, currentChapterContent, sourceId)
+  const sessionPaged = !isScrollView
+  const typesetKey = readingTypesetKey(plan, prefs)
+  const typesetKeyRef = useRef(typesetKey)
+  const prevSessionPagedForTypesetRef = useRef(sessionPaged)
 
   const followBottomInset = useCallback((): number => ttsBarRef.current?.getBoundingClientRect().height ?? 0, [])
 
@@ -243,6 +249,13 @@ export function useReaderLifecycle(
       target?: { chapterIndex: number; paragraphIndex: number },
       overrides?: Omit<ListenStartOptions, 'target'>,
     ): void => {
+      if (actions.pending) return
+      if (actions.imageOnly || ((target?.chapterIndex ?? currentChapter) === currentChapter && !actions.canListen)) {
+        if (actions.imageOnly || actions.scan) {
+          deps.pushError(t(actions.imageOnly ? 'reader.pdf.noTextBook' : 'reader.pdf.noTextListen'))
+        }
+        return
+      }
       followControllerRef.current?.resume()
       setPagedLocateTick((n) => n + 1)
       void startFromReadingPosition({
@@ -255,7 +268,18 @@ export function useReaderLifecycle(
         deps.pushError(ttsErrorMessage(t, cause))
       })
     },
-    [sourceId, bookKey, title, currentChapter, deps, t],
+    [
+      sourceId,
+      bookKey,
+      title,
+      currentChapter,
+      deps,
+      t,
+      actions.pending,
+      actions.canListen,
+      actions.imageOnly,
+      actions.scan,
+    ],
   )
   const fromParagraph = useCallback(
     (chapterIndex: number, paragraphIndex: number): void => {
@@ -270,14 +294,14 @@ export function useReaderLifecycle(
     [startListeningAt, listen.showing],
   )
   const startFromReading = useCallback((): void => {
-    startListeningAt()
-  }, [startListeningAt])
+    startListeningAt(isPdf ? { chapterIndex: currentChapter, paragraphIndex: 0 } : undefined)
+  }, [startListeningAt, currentChapter, isPdf])
   const onListenPill = (): void => {
     if (listen.showing) {
       toggleListenPlayback()
       return
     }
-    startListeningAt()
+    startFromReading()
   }
   const onMoyuListen = (options?: ListenStartOptions): void => {
     if (listen.showing) {
@@ -322,11 +346,6 @@ export function useReaderLifecycle(
   /** 阅读器子树在场信号（迷你条的可见性判据）：挂载记一笔、卸载撤一笔。 */
   useEffect(() => enterReader(bookKey), [bookKey])
 
-  // 模式开关先于开会话：翻页模式没有滚动视口，会话里的恢复/跳章/预取必须走无 pendingJump 的路径。
-  useEffect(() => {
-    session.setPaged(sessionPaged)
-  }, [session, sessionPaged])
-
   // 进入：开会话；卸载：关会话。「回阅读器」的一次性重定位在这里按书键取走（消费即摘）。
   useEffect(() => {
     chapterRefs.current = []
@@ -342,33 +361,20 @@ export function useReaderLifecycle(
   }, [follow, session, sourceId, bookKey, chapterRefs, relocationRef])
 
   /** 滚动由 binding 注册探针，翻页和摸鱼在这里注册各自的测量方法。播放层只读章段，不区分模式（ADR-0127）。 */
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isScrollView) {
-      wasPagedRef.current = true
-      if (isPaged) {
-        setReadingProbe(() => {
-          return {
-            chapterIndex: session.currentPosition.chapterIndex,
-            paragraphIndex: pagedProbeParagraphRef.current?.() ?? 0,
-          }
-        })
-        return () => {
-          setReadingProbe(null)
-        }
-      }
-      if (isMoyu) {
-        setReadingProbe(() => {
-          const measure = moyuProbePositionRef.current
-          return measure === null ? null : measure()
-        })
-        return () => {
-          setReadingProbe(null)
-        }
-      }
-      return
+      wasPagedRef.current = mode !== null
+      setReadingProbe(() => stageProbeRef.current?.() ?? null)
+      return () => setReadingProbe(null)
     }
     const shouldRestore = wasPagedRef.current
     wasPagedRef.current = false
+    // 切回滚动时在播段只作定位。把它当作一次新起播，会将同页的原进度覆盖成章首。
+    if (shouldRestore && !follow.getSnapshot()) {
+      const live = ttsPlayer.get()
+      if (live.active && live.bookKey === bookKey)
+        follow.onRelocation({ index: live.chapterIndex, paragraphIndex: live.paragraphIndex })
+    }
     const anchor = shouldRestore ? session.takeModeAnchor() : null
     const scrollAnchor = anchor === null ? null : { chapterIndex: anchor.index, paragraphIndex: anchor.paragraphIndex }
     binding.mount(
@@ -384,10 +390,9 @@ export function useReaderLifecycle(
     return () => {
       binding.unmount()
     }
-  }, [binding, session, isScrollView, isPaged, isMoyu])
+  }, [binding, session, isScrollView, mode, bookKey, follow])
 
   /** 翻页与摸鱼模式预取相邻章（N±1）：本章正文到位后静默拉取前后各一章。 */
-  const currentChapterContent = chapters[currentChapter] ?? null
   useEffect(() => {
     if (!sessionPaged || toc === null || currentChapterContent === null) return
     if (currentChapter + 1 < toc.length) {
@@ -400,8 +405,8 @@ export function useReaderLifecycle(
    *  摸鱼模式由 `MoyuChat` 独占 `follow.syncPlayback`，此处不清空共享基线；
    *  依赖不含 `followYielded`，避免异步重起播前 `resume()` 触发一次按旧播放章的瞬时回跳。 */
   useEffect(() => {
-    if (isMoyu) return
-    if (!isPaged || !listen.showing) {
+    if (isMoyu || waitingForShelf) return
+    if ((!isPaged && !isPdf) || !listen.showing) {
       follow.syncPlayback(null)
       return
     }
@@ -419,6 +424,8 @@ export function useReaderLifecycle(
   }, [
     isMoyu,
     isPaged,
+    isPdf,
+    waitingForShelf,
     listen.showing,
     listen.chapterIndex,
     listen.paragraphIndex,
@@ -429,10 +436,10 @@ export function useReaderLifecycle(
     setPagedLocateTick,
   ])
 
-  /** 播放推进时自动跟随。滚动模式由 follow-controller 驱动 session.reveal；翻页模式由上方跨章 effect +
-   *  BookStage 页内同步接管，避免在会话里留下挂起的纵向 pendingReveal。 */
+  /** 滚动跟读等开书位置确定后再接管。回阅读器先消费点击快照，正文到达时再核对最新播放段。
+   *  没有推进时由 follow-controller 去重，避免把只定位的恢复记成新进度。 */
   useEffect(() => {
-    if (!isScrollView) return
+    if (!isScrollView || waitingForShelf) return
     const live = ttsPlayer.get()
     follow.onPlayback(
       {
@@ -443,11 +450,20 @@ export function useReaderLifecycle(
       },
       followBottomInset(),
     )
-  }, [isScrollView, follow, listen.showing, listen.chapterIndex, listen.paragraphIndex, followBottomInset])
+  }, [
+    isScrollView,
+    waitingForShelf,
+    currentChapterContent,
+    follow,
+    listen.showing,
+    listen.chapterIndex,
+    listen.paragraphIndex,
+    followBottomInset,
+  ])
 
   /** 字号/行距/栏宽变化 → 排版复位：触发归 lifecycle（提交后的 effect 知道新排版落定），采点、复位算式
    *  与 miss/重采分支归会话的 `applyTypesetRelocation`。 */
-  useEffect(() => {
+  useLayoutEffect(() => {
     const wasPaged = prevSessionPagedForTypesetRef.current
     prevSessionPagedForTypesetRef.current = sessionPaged
     if (sessionPaged || wasPaged) {
@@ -473,6 +489,7 @@ export function useReaderLifecycle(
     mode: { isScrollView, isPaged, isMoyu, sessionPaged },
     session,
     state: st,
+    actions,
     listen,
     follow: { yielded: followYielded, takeOver: takeOverReading, moyuPort: moyuFollow },
     anchors: {
@@ -481,8 +498,7 @@ export function useReaderLifecycle(
       chapterRefs,
       barRef,
       ttsBarRef,
-      pagedProbeParagraphRef,
-      moyuProbePositionRef,
+      stageProbeRef,
     },
     tts: {
       settingsOpen: ttsSettingsOpen,

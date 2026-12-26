@@ -36,9 +36,10 @@ export const MEASURES: Array<{ px: number; labelKey: CopyKey }> = [
   { px: 680, labelKey: 'prefs.measure.standard' },
   { px: 820, labelKey: 'prefs.measure.wide' },
 ]
+export const WHITE_PAPER = '#ffffff'
 export const PAPER_PRESETS: Array<{ nameKey: CopyKey; color: string }> = [
   { nameKey: 'prefs.paper.cream', color: '#f7f3e8' },
-  { nameKey: 'prefs.paper.white', color: '#ffffff' },
+  { nameKey: 'prefs.paper.white', color: WHITE_PAPER },
   { nameKey: 'prefs.paper.green', color: '#e8f0e8' },
   { nameKey: 'prefs.paper.pink', color: '#f0e8e8' },
   { nameKey: 'prefs.paper.night', color: '#111315' },

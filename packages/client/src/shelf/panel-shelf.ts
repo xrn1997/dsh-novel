@@ -3,6 +3,7 @@ import type { ListenState, ShelfBook, ShelfEntry } from '@dsh-novel/shared/wire.
 import type { RowActionDeps } from '../app/deps.js'
 import type { ShelfFilterKey } from './shelf-model.js'
 import { createStore } from '../app/store.js'
+import { forgetBookLayout } from '../reader/reading-layout.js'
 
 /**
  * 面板期书架投影：书架读取面、落架账与筛选/关键字在**面板存活期**共用一份（`ADR-0046`）。
@@ -203,6 +204,7 @@ async function removePanelShelfBooks(send: ShelfSender, target: string | Readonl
   try {
     if (typeof target === 'string') await send(paramOps.shelfDelete.at(target))
     else await send(ROUTES.shelfBatchDelete, bodies.keys([...keys]))
+    for (const key of keys) if (key.startsWith('local:')) forgetBookLayout(key)
     if (!pendingWrites.has(removal)) return
     // 删除只作废它之前发出的写入。后发的入架可能还在途中。
     for (const write of pendingWrites) {

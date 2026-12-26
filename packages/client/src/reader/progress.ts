@@ -41,10 +41,12 @@ export function anchorTop(
   offsetRatio: number,
   scrollHeight: number,
   clientHeight: number,
+  topInset = 0,
 ): number {
   const a = anchors.find((x) => x.index === chapterIndex)
   if (a === undefined) return 0
-  const raw = a.start + Math.min(1, Math.max(0, offsetRatio)) * a.height
+  // 先让出顶条再夹取。短章靠近书尾时，反过来会从已经夹到屏底的读数里再扣一次顶条。
+  const raw = a.start + Math.min(1, Math.max(0, offsetRatio)) * a.height - topInset
   return Math.min(Math.max(0, scrollHeight - clientHeight), Math.max(0, raw))
 }
 

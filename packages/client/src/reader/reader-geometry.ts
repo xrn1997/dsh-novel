@@ -1,6 +1,8 @@
+import { PIDX_ANCHOR_PREFIX } from './reader-session-types.js'
 import type { ChapterAnchor } from './progress.js'
 import type { ReadingPosition } from './reading-probe.js'
 import type { ReaderPort, VisibleNode } from './reader-session.js'
+import { firstParagraphInSpread, type ParagraphHorizontalSpan } from './reader-pagination.js'
 import { listenParagraphElement } from './reader-paragraph.js'
 import {
   contentOriginTop,
@@ -20,7 +22,6 @@ import type { ItemSpan } from './viewport-top.js'
  * 有两套坐标系与一条读取顺序；放在视图闭包里时唯一能证它的方式是整页渲染并改写原型方法，
  * 而它一旦错，症状是进度静默错位。几何因此可在假元素上直接测，视图只剩 ref 接线。
  */
-const PIDX_ANCHOR_PREFIX = 'pidx:'
 const HEAD_ANCHOR = 'pidx:head'
 
 function chapterHeadingElement(block: Element): Element | null {
@@ -49,7 +50,7 @@ function pidxElementsOf(block: Element): Map<string, Element> {
   return byPidx
 }
 
-function findAnchorElement(block: Element, anchorId: string | null): Element | null {
+export function findAnchorElement(block: Element, anchorId: string | null): Element | null {
   if (anchorId === null) return block
   if (anchorId === HEAD_ANCHOR) return chapterHeadingElement(block)
   const parsed = parsePidxAnchor(anchorId)
@@ -108,7 +109,16 @@ export function createReaderGeometry(source: ReaderGeometrySource): ReaderPort {
     targetOffsets: (index, anchorIds) => {
       const block = source.chapters()[index]
       if (block === null || block === undefined) return anchorIds.map(() => null)
-      const viewTop = portViewTop(source.port())
+      const spread = block.closest('[data-novel-spread]')?.getBoundingClientRect()
+      const viewTop = spread ? 0 : portViewTop(source.port())
+      // 翻页轨道横向移动。以首个排版片段判所属页，同屏标题距离为零，前后页分别为负、正。
+      const offset = (el: Element | null | undefined): number | null => {
+        if (!el) return null
+        if (!spread) return el.getBoundingClientRect().top - viewTop
+        const first = el.getClientRects()[0] ?? el.getBoundingClientRect()
+        if (first.left >= spread.right) return first.left - spread.left
+        return Math.min(0, first.left - spread.left)
+      }
       const byId = new Map<string, Element>()
       for (const el of novelNodes(block)) {
         const id = el.getAttribute(NOVEL_NODE_ATTR)
@@ -117,18 +127,11 @@ export function createReaderGeometry(source: ReaderGeometrySource): ReaderPort {
       const needsPidx = anchorIds.some((id) => id !== null && id.startsWith(PIDX_ANCHOR_PREFIX))
       const byPidx = needsPidx ? pidxElementsOf(block) : null
       return anchorIds.map((anchorId) => {
-        if (anchorId === null) return block.getBoundingClientRect().top - viewTop
-        if (anchorId === HEAD_ANCHOR) {
-          const target = chapterHeadingElement(block)
-          return target === null ? null : target.getBoundingClientRect().top - viewTop
-        }
+        if (anchorId === null) return offset(block)
+        if (anchorId === HEAD_ANCHOR) return offset(chapterHeadingElement(block))
         const parsed = parsePidxAnchor(anchorId)
-        if (parsed !== null) {
-          const target = byPidx?.get(parsed.raw) ?? listenParagraphElement(block, parsed.pidx)
-          return target === null ? null : target.getBoundingClientRect().top - viewTop
-        }
-        const target = byId.get(anchorId)
-        return target === undefined ? null : target.getBoundingClientRect().top - viewTop
+        if (parsed !== null) return offset(byPidx?.get(parsed.raw) ?? listenParagraphElement(block, parsed.pidx))
+        return offset(byId.get(anchorId))
       })
     },
     currentNode: () =>
@@ -172,8 +175,8 @@ export function isFlowNovelNode({ tagName, className, inTableCell }: NovelNodeSh
 }
 
 /** 视口顶所在的正文节点：先按章块过 `crossedIndex` 判章，再在同一章内判节点（与进度锚点、听书探针
- *  同口径，含空档归下一项）；图文章按 `data-novel-node` 并过滤短语与单元格子元素，
- *  文字章按章标题与 `data-pidx`（带 `pidx:` 前缀）；两者都没有 → null。 */
+ *  同口径，含空档归下一项）。独立章标题也参与定位，避免在章首调字号时跟着首段滚动。
+ *  图文正文按 `data-novel-node` 并过滤短语与单元格，纯文字按 `data-pidx`。 */
 export function currentNodeOf(blocks: ReadonlyArray<HTMLElement | null>, viewTop: number): VisibleNode | null {
   const chapterIndex = crossedIndex(blocks, (block) => {
     const rect = block.getBoundingClientRect()
@@ -184,6 +187,11 @@ export function currentNodeOf(blocks: ReadonlyArray<HTMLElement | null>, viewTop
   if (block === null || block === undefined) return null
 
   const nodes: Array<{ nodeId: string } & ItemSpan> = []
+  const heading = chapterHeadingElement(block)
+  if (heading !== null) {
+    const rect = heading.getBoundingClientRect()
+    nodes.push({ nodeId: HEAD_ANCHOR, ...spanRelativeTo(rect.top, rect.bottom, viewTop) })
+  }
   const richNodes = novelNodes(block)
   if (richNodes.length > 0) {
     const flowNodes = richNodes.filter((el) =>
@@ -203,11 +211,6 @@ export function currentNodeOf(blocks: ReadonlyArray<HTMLElement | null>, viewTop
       nodes.push({ nodeId, ...spanRelativeTo(rect.top, rect.bottom, viewTop) })
     }
   } else {
-    const heading = chapterHeadingElement(block)
-    if (heading !== null) {
-      const rect = heading.getBoundingClientRect()
-      nodes.push({ nodeId: HEAD_ANCHOR, ...spanRelativeTo(rect.top, rect.bottom, viewTop) })
-    }
     for (const [raw, el] of pidxElementsOf(block)) {
       const rect = el.getBoundingClientRect()
       nodes.push({ nodeId: `${PIDX_ANCHOR_PREFIX}${raw}`, ...spanRelativeTo(rect.top, rect.bottom, viewTop) })
@@ -249,4 +252,71 @@ export function readingPositionAt(blocks: readonly (Element | null)[], viewTop: 
   const at = crossedIndex(marked, (item) => item)
   const paragraphIndex = at === -1 ? 0 : (marked[at]?.pid ?? 0)
   return { chapterIndex, paragraphIndex }
+}
+
+/** 横向分栏阅读使用轨道起点作原点，同一代排版的读屏探针和翻页共用测量。 */
+export function elementLeftForParagraph(el: Element, trackLeft: number, listenParagraph: number): number {
+  const rects = typeof el.getClientRects === 'function' ? Array.from(el.getClientRects()) : []
+  const valid = rects.filter((r) => r.width > 0 || r.height > 0)
+  if (valid.length === 0) return el.getBoundingClientRect().left - trackLeft
+  const first = valid[0]
+  const last = valid[valid.length - 1]
+  if (first === undefined || last === undefined) return el.getBoundingClientRect().left - trackLeft
+  // 超长段落若跨页且被二次切分为多个播放单元，念到后续单元时自动切到后半段所在页
+  const raw = el.getAttribute('data-pidx')
+  const startPid = raw === null ? Number.NaN : Number(raw)
+  if (Number.isInteger(startPid) && listenParagraph > startPid && last.left > first.left + 8) {
+    return last.left - trackLeft
+  }
+  return first.left - trackLeft
+}
+
+export function findLiveParagraphElement(track: HTMLElement, listenParagraph: number): Element | null {
+  return track.querySelector('.novel-tts-live') ?? listenParagraphElement(track, listenParagraph)
+}
+
+const spansCache = new WeakMap<HTMLElement, { epoch: number; spans: ParagraphHorizontalSpan[] }>()
+
+function paragraphSpansInTrack(track: HTMLElement, epoch?: number): ParagraphHorizontalSpan[] {
+  if (epoch !== undefined) {
+    const cached = spansCache.get(track)
+    if (cached !== undefined && cached.epoch === epoch) return cached.spans
+  }
+  const trackLeft = track.getBoundingClientRect().left
+  const spans: ParagraphHorizontalSpan[] = []
+  for (const el of track.querySelectorAll('[data-pidx]')) {
+    const raw = el.getAttribute('data-pidx')
+    const pid = raw === null ? Number.NaN : Number(raw)
+    if (!Number.isInteger(pid)) continue
+    const rects = typeof el.getClientRects === 'function' ? el.getClientRects() : null
+    if (rects !== null && rects.length > 0) {
+      let minLeft = Number.POSITIVE_INFINITY
+      let maxRight = Number.NEGATIVE_INFINITY
+      for (const r of Array.from(rects)) {
+        if (r.width === 0 && r.height === 0) continue
+        if (r.left < minLeft) minLeft = r.left
+        if (r.right > maxRight) maxRight = r.right
+      }
+      if (Number.isFinite(minLeft) && Number.isFinite(maxRight)) {
+        spans.push({ paragraphIndex: pid, left: minLeft - trackLeft, right: maxRight - trackLeft })
+        continue
+      }
+    }
+    const box = el.getBoundingClientRect()
+    spans.push({ paragraphIndex: pid, left: box.left - trackLeft, right: box.right - trackLeft })
+  }
+  if (epoch !== undefined) spansCache.set(track, { epoch, spans })
+  return spans
+}
+
+export function captureSpreadAnchor(
+  track: HTMLElement,
+  spread: number,
+  stride: number,
+  contentWidth: number,
+  epoch?: number,
+): number | null {
+  const spans = paragraphSpansInTrack(track, epoch)
+  if (spans.length === 0) return null
+  return firstParagraphInSpread(spans, spread, stride, contentWidth)
 }

@@ -440,8 +440,16 @@ describe('BookStage interactions and animation modes', () => {
     })
     try {
       const onReportRatio = vi.fn()
-      const view = render(
+      // 先让第一章跟读落页，随后真正跨章。切换排版也会首次挂载，不能据此认作跨章。
+      const view = render(stage({ totalChapters: 2, listenParagraph: 2, listenFollowing: true, onReportRatio }))
+      await act(async () => {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      })
+      expect(onReportRatio).not.toHaveBeenCalled()
+      view.rerender(
         stage({
+          chapterIndex: 1,
+          chapterName: '第二章',
           totalChapters: 2,
           listenParagraph: 2,
           listenFollowing: true,

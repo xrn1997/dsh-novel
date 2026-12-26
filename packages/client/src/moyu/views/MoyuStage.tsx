@@ -11,7 +11,7 @@ import { ttsPlayer } from '../../tts/player.js'
 import { listenFaceOf } from '../../tts/listen-readout.js'
 import { useTtsSources } from '../../tts/use-tts-sources.js'
 import type { RefObject } from 'react'
-import type { ReadingPosition } from '../../reader/reading-probe.js'
+import type { ReadingProbe } from '../../reader/reading-probe.js'
 import type { ReaderScene, ReaderSceneState } from '../../reader/reader-scene.js'
 import type { ReaderSession, ReaderSessionState } from '../../reader/reader-session.js'
 import type { Prefs } from '../../app/store.js'
@@ -24,6 +24,7 @@ import { useChapterIndex } from './moyu-chapter-index.js'
 import { moyuDraftAudioOverrides, useMoyuListenReadout } from './use-moyu-listen-readout.js'
 import { useMoyuComposer } from './MoyuComposer.js'
 import { useListenFromParagraph } from '../../reader/views/listen-from-paragraph.js'
+import { pageActions } from '../../reader/reading-layout.js'
 import { useDialogContract } from '../../ui/dialog.js'
 import { useMoyuDockMetrics } from './use-moyu-dock-metrics.js'
 import { useMoyuChapterNav } from './use-moyu-chapter-nav.js'
@@ -52,8 +53,8 @@ export { EscStopSequence, deriveMoyuEscState, escLayerOf, measureMoyuStageRect }
 export type { MoyuEscAction, MoyuEscState, MoyuLayerSource, MoyuStageRect } from '../stage-chrome.js'
 export { MoyuOverlayLayer } from './moyu-parts.js'
 export interface MoyuStageProps {
-  /** 舞台只调跳章这一个会话动词；整个 ReaderSession 的声明会把可调用面放大成「什么都能做」。 */
-  session: Pick<ReaderSession, 'requestJump'>
+  /** 舞台只需跳章和开书是否已就绪。 */
+  session: Pick<ReaderSession, 'requestJump' | 'waitingForShelf' | 'pageTargetPlaced'>
   sourceId: string
   bookKey: string
   title: string
@@ -66,6 +67,7 @@ export interface MoyuStageProps {
   importNotesCount: number
   onOpenExport: () => void
   onListen: (options?: ListenStartOptions) => void
+  onStartFromReading: () => void
   /** 「从本段听」：独立于 onListen 的开关语义，始终按显式章段起播。 */
   onListenFrom: (
     chapterIndex: number,
@@ -80,10 +82,8 @@ export interface MoyuStageProps {
   overlays?: ReactNode
   /** 文件坞初值（测试缝）：缺省恒收起，不看屏宽——章节列表类导航面在三种阅读方式里都是按需面。 */
   defaultDockOpen?: boolean
-  /** 阅读位置量法的出口（与翻页模式的 `BookStage.probeParagraphRef` 同一形态）：舞台把
-   *  「此刻在哪一章哪一段」写进来，阅读器在同一个探针槽里注册——三种阅读方式都由阅读器回答
-   *  「你在哪」，播放层不按模式分支。 */
-  probePositionRef?: RefObject<(() => ReadingPosition | null) | null>
+  /** 与翻页舞台共用阅读位置探针槽。 */
+  probePositionRef?: RefObject<ReadingProbe | null>
   /** 跟读让位状态的窄口（见 `MoyuFollowPort`）：舞台不自己存「用户接管过没有」。 */
   follow: MoyuFollowPort
 }
@@ -401,6 +401,7 @@ function useStageModel(props: MoyuStageProps) {
   } = useMoyuChat({
     controller,
     session,
+    pageTarget: state.pageTarget ?? null,
     bookKey,
     currentChapter,
     toc,
@@ -655,6 +656,7 @@ function useStageModel(props: MoyuStageProps) {
       clockRef: clockRef,
       copyPath: composer.copyPath,
       currentContent: currentContent,
+      actions: pageActions(state.layout, currentContent, props.sourceId),
       currentLoadError: currentLoadError,
       currentProjection: currentProjection,
       elapsed: elapsed,
@@ -675,7 +677,6 @@ function useStageModel(props: MoyuStageProps) {
       readingSlot,
       remainingAria,
       remainingMinutes,
-      resumeFollow: resumeFollow,
       revealed: revealed,
       revealMemory: revealMemory,
       scene: scene,
@@ -698,6 +699,7 @@ function useStageModel(props: MoyuStageProps) {
       listenLiveSegments,
       listenRate,
       onListen: onListen,
+      onStartFromReading: props.onStartFromReading,
       reportTtsError,
       startMoyuListen,
       startMoyuListenFrom,

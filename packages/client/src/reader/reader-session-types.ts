@@ -1,4 +1,5 @@
 import type { ChapterAnchor } from './progress.js'
+import type { ReadingLayout } from './reading-layout.js'
 
 import type { BookNavigation, ChapterContent, ChapterEntry, NavigationItem, ShelfBook } from '@dsh-novel/shared/wire.js'
 
@@ -11,7 +12,7 @@ import type { BookNavigation, ChapterContent, ChapterEntry, NavigationItem, Shel
 
 /** 依赖束：网络面（测试注入假实现）+ 帧调度（视图 = rAF 双帧，测试 = 同步执行） */
 export interface ReaderSessionDeps {
-  /** 目录读面：线性 chapters（进度/导出口径）+ 展示树 items（EPUB 原生 nav/NCX，其他书为平面派生） */
+  /** 线性章节用于进度与导出，展示树还可包含 EPUB 导航和文档内的小标题。 */
   fetchNavigation(sourceId: string, bookKey: string): Promise<BookNavigation>
   fetchChapter(sourceId: string, bookKey: string, index: number, signal?: AbortSignal): Promise<ChapterContent>
   fetchShelf(): Promise<ShelfBook[]>
@@ -56,6 +57,9 @@ export interface VisibleNode {
   offsetWithinNode: number
 }
 
+/** 运行期用的段号锚点，翻页和滚动之间的返回位置共用。 */
+export const PIDX_ANCHOR_PREFIX = 'pidx:'
+
 /** 待定位目标：章号 + 可空章内锚点 + 锚点内像素偏移（可为负 = 线在锚点上方的空档里）。章首直达恒 offsetWithinNode: 0，
  *  只有「回到链接来源」带非零偏移（落回采点时的同一相对处，而不是节点顶）。 */
 export interface JumpTarget {
@@ -90,8 +94,8 @@ export interface ReaderPort {
   /** 目标（章 + 可空锚点）相对视口顶的偏移；`anchorId` 为 null = 该章块顶。
    *  目标节点不在 DOM → null（不落位、不清待定位目标，等下一轮）。 */
   targetOffset(index: number, anchorId: string | null): number | null
-  /** 一批目标的偏移：一次建章内节点索引服务全部导航候选（逐个 `targetOffset` 会对同一棵子树
-   *  重复扫描）；找不到的一律给 null。 */
+  /** 目录按阅读方向批量测距，滚动量距视口顶的偏移，翻页量距当前屏的横向偏移。
+   *  一次建章内节点索引服务全部导航候选，找不到的一律给 null。 */
   targetOffsets(index: number, anchorIds: ReadonlyArray<string | null>): Array<number | null>
   /** 视口顶所在正文节点；该章没有可定位节点（文字章）或量不到 → null */
   currentNode(): VisibleNode | null
@@ -111,6 +115,10 @@ export interface PendingReveal extends ReaderRevealTarget {
 }
 
 export interface ReaderSessionState {
+  /** 导航与有效版式一起发布，避免按上一本书的几何恢复。 */
+  layout: ReadingLayout | null
+  /** 内链或目录交给翻页 / 摸鱼视口的一次定位。新对象表示用户再次点击同一锚点。 */
+  pageTarget?: JumpTarget | null
   toc: ChapterEntry[] | null
   /** 目录展示树（同一份读面里的另一列表；高亮与跳转按它，章数/进度仍按 toc） */
   navigation: NavigationItem[] | null
@@ -150,6 +158,8 @@ export type RequestChapter = (
 
 export function initialReaderState(): ReaderSessionState {
   return {
+    layout: null,
+    pageTarget: null,
     toc: null,
     navigation: null,
     chapters: [],

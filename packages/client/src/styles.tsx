@@ -19,6 +19,8 @@ import moyuStageCss from './styles/moyu-stage.css?inline'
 import moyuTrajectoryCss from './styles/moyu-trajectory.css?inline'
 import overlaysCss from './styles/overlays.css?inline'
 import readerCss from './styles/reader.css?inline'
+import documentCss from './styles/document.css?inline'
+import pdfCss from './styles/pdf.css?inline'
 import searchCss from './styles/search.css?inline'
 import shelfCss from './styles/shelf.css?inline'
 import shellCss from './styles/shell.css?inline'
@@ -56,7 +58,7 @@ export const MOYU_CSS =
   moyuFill(moyuStageCss) + moyuFill(moyuComposerCss) + moyuFill(moyuTrajectoryCss) + moyuFill(moyuOverlaysCss)
 export const SOURCES_CSS = sourcesCss
 export const SEARCH_CSS = searchCss
-export const READER_CSS = readerCss
+export const READER_CSS = readerCss + documentCss + pdfCss
 export const SHELF_CSS = shelfCss
 export const OVERLAYS_CSS = overlaysCss
 export const CITY_CSS = cityCss

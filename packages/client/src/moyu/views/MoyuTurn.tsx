@@ -3,6 +3,7 @@ import type { ReactNode, RefObject } from 'react'
 import type { Translate } from '../../copy/index.js'
 import type { ChapterEntry, LinkRole, ReadingTarget } from '@dsh-novel/shared/wire.js'
 import type { ReaderSessionState } from '../../reader/reader-session.js'
+import { pageActions } from '../../reader/reading-layout.js'
 import type { Prefs } from '../../app/store.js'
 import type { ListenScope } from '../../tts/listen-scope.js'
 import type { ListenFace } from '../../tts/listen-readout.js'
@@ -319,6 +320,7 @@ export function MoyuTurn(props: MoyuTurnProps): ReactNode {
               type="button"
               className="novel-moyu-msg-action"
               aria-label={tailListenLabel}
+              disabled={!listen.showing && !pageActions(state.layout, content ?? null).canListen}
               onClick={() => {
                 if (!listen.showing) {
                   startMoyuListen(true)

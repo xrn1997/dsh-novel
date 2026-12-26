@@ -5,7 +5,8 @@ import { displayChapterTitle, skipKey } from '../../app/util.js'
 import { useIsomorphicLayoutEffect } from '../../app/use-isomorphic-layout-effect.js'
 import type { Prefs } from '../../app/store.js'
 import type { ReadingPosition } from '../../reader/reading-probe.js'
-import type { ReaderSession } from '../../reader/reader-session.js'
+import type { JumpTarget } from '../../reader/reader-session.js'
+import { moyuAnchorElement } from '../geometry.js'
 import type { ListenScope } from '../../tts/listen-scope.js'
 import type { MoyuFollowPort } from '../../tts/follow-controller.js'
 import type { MoyuStageController } from './moyu-stage-controller.js'
@@ -30,7 +31,7 @@ import { moyuRevealSecondsOf } from '../reveal.js'
 import { durationParts } from '../stage-chrome.js'
 import { moyuChapterPath } from '../stream.js'
 import { estimateRevealSecondsOf, tokOf } from '../metrics.js'
-import type { MoyuStageModel } from './MoyuStage.js'
+import type { MoyuStageModel, MoyuStageProps } from './MoyuStage.js'
 
 function controlOwnsKey(target: EventTarget | null): boolean {
   return (
@@ -42,7 +43,8 @@ function controlOwnsKey(target: EventTarget | null): boolean {
 
 export interface MoyuChatInput {
   controller: MoyuStageController
-  session: Pick<ReaderSession, 'requestJump'>
+  session: MoyuStageProps['session']
+  pageTarget: JumpTarget | null
   bookKey: string
   currentChapter: number
   toc: ChapterEntry[] | null
@@ -93,6 +95,7 @@ export function useMoyuChat(input: MoyuChatInput) {
   const {
     controller,
     session,
+    pageTarget,
     bookKey,
     currentChapter,
     toc,
@@ -174,7 +177,9 @@ export function useMoyuChat(input: MoyuChatInput) {
     wasListenPanelOpenRef.current = listenPanelOpen
   }, [menu, listenPanelOpen, wasListenPanelOpenRef, listenSettingsBtnRef])
 
+  const waitingForShelf = session.waitingForShelf
   useEffect(() => {
+    if (waitingForShelf) return
     const follow = followRef.current
     if (!listen.showing) {
       follow.syncPlayback(null)
@@ -199,6 +204,7 @@ export function useMoyuChat(input: MoyuChatInput) {
     currentChapter,
     bookKey,
     session,
+    waitingForShelf,
     followRef,
     pendingScrollTurnRef,
   ])
@@ -275,6 +281,45 @@ export function useMoyuChat(input: MoyuChatInput) {
    * 即时直出落在章首让人从头上读。跳章的落位见下面 `pendingScrollTurnRef` 那一段。
    */
   const followTailRef = useRef(prefs.moyuReveal === 'stream')
+  const consumedTarget = useRef<JumpTarget | null>(null)
+
+  // 打开内链时目标可能还没揭示。先补齐本轮，再在对话区内定位一次，避免后续贴底覆盖它。
+  useIsomorphicLayoutEffect(() => {
+    if (!pageTarget || pageTarget.index !== currentChapter || !currentContent || consumedTarget.current === pageTarget)
+      return
+    pendingScrollTurnRef.current = null
+    followTailRef.current = false
+    if (streaming || revealed < currentProjection.total) {
+      completeReveal()
+      return
+    }
+    const container = conversationRef.current
+    if (!container || activeTab !== 'chat') return
+    const turn = container.querySelector<HTMLElement>(`[data-turn-index="${currentChapter}"]`)
+    if (!turn) return
+    const target = moyuAnchorElement(turn, currentContent, pageTarget.anchorId)
+    consumedTarget.current = pageTarget
+    container.scrollTop = Math.ceil(
+      container.scrollTop + target.getBoundingClientRect().top - container.getBoundingClientRect().top,
+    )
+    setShowToBottom(!isPinnedToTail(container))
+    sampleReadingPosition()
+    session.pageTargetPlaced(pageTarget)
+  }, [
+    pageTarget,
+    session,
+    currentChapter,
+    currentContent,
+    streaming,
+    revealed,
+    currentProjection.total,
+    completeReveal,
+    conversationRef,
+    activeTab,
+    pendingScrollTurnRef,
+    setShowToBottom,
+    sampleReadingPosition,
+  ])
 
   useEffect(() => {
     const target = pendingScrollTurnRef.current
