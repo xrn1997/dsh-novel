@@ -36,6 +36,7 @@ function makeScene(
 ): Harness {
   const session = {
     onShelf: over.onShelf ?? 'off',
+    exitAfterShelfCheck: (exit: () => void) => exit(),
     joinShelf: async (addSeat: () => Promise<void>) => {
       await addSeat()
       return true

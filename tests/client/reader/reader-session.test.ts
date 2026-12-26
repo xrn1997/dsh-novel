@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { planarNavigation } from '@dsh-novel/shared/wire.js'
 import { ReaderSession } from '../../../packages/client/src/reader/reader-session.js'
+import { ReaderScene } from '../../../packages/client/src/reader/reader-scene.js'
+import { zhTranslate } from '../../../packages/client/src/copy/index.js'
 import type {
   ReaderSessionDeps,
   ReaderViewportFeed,
@@ -11,7 +13,7 @@ import { DEFAULT_PREFS, setPref } from '../../../packages/client/src/app/store.j
 import type { ChapterContent, ChapterEntry, NavigationItem, ShelfBook } from '@dsh-novel/shared/wire.js'
 import { fakePort } from './reader-fakes.js'
 import { shelfEntry } from '../../support/shelf-fixture.js'
-import { deferred } from '../../support/async.js'
+import { deferred, tick } from '../../support/async.js'
 import { last, must, pick } from '../../support/fixture.js'
 
 /**
@@ -75,10 +77,10 @@ interface FakeHarness {
 }
 
 function makeSession(opts?: {
-  shelf?: ShelfBook[]
+  shelf?: ShelfBook[] | Promise<ShelfBook[]>
   /** 书架读不到（抛）：在架读数必须停在 'unknown' 而不是假装「不在架上」 */
   shelfError?: boolean
-  chapters?: Record<number, string>
+  chapters?: Record<number, string | Promise<string>>
   /** 目录展示树（缺省 = 由线性目录派生的平面导航） */
   navigation?: NavigationItem[]
   failChapter?: number
@@ -99,7 +101,8 @@ function makeSession(opts?: {
     fetchChapter: async (_s, _b, i) => {
       fetched.push(i)
       if (opts?.failChapter === i) throw new Error(`第 ${i} 章拉取失败`)
-      return { kind: 'text', text: opts?.chapters?.[i] ?? `正文${i}` }
+      const body = opts?.chapters?.[i] ?? `正文${i}`
+      return { kind: 'text', text: typeof body === 'string' ? body : await body }
     },
     fetchShelf: async () => {
       if (opts?.shelfError) throw new Error('书架拉不到')
@@ -132,6 +135,173 @@ const shelfBook = (progress: ShelfBook['progress'], totalChapters?: number): She
 })
 
 describe('ReaderSession.open（目录 → 存档恢复 → 载后定位）', () => {
+  it.each(['载入存档章时', '恢复首帧前', '恢复两帧之间'])('%s跳章，旧恢复不能拉回视口或改写进度', async (stage) => {
+    const chapter = deferred<ChapterContent>()
+    const frames: Array<() => void> = []
+    const saves: Array<[number, number]> = []
+    const port = fakePort({
+      anchors: [
+        { index: 0, start: 0, height: 400 },
+        { index: 1, start: 400, height: 800 },
+        { index: 2, start: 1600, height: 1600 },
+      ],
+      chapterOff: 1600,
+    })
+    const session = new ReaderSession(
+      {
+        fetchNavigation: async () => ({ chapters: toc, items: planarNavigation(toc) }),
+        fetchChapter: async (_s, _b, i) => (i === 1 ? chapter.promise : text(i)),
+        fetchShelf: async () => [shelfBook({ chapterIndex: 1, offsetRatio: 0.5, updatedAt: 5 })],
+        saveProgress: (i, r) => {
+          saves.push([i, r])
+        },
+        saveTotalChapters: () => {},
+        afterFrames: (cb) => frames.push(cb),
+      },
+      port,
+    )
+    const opening = session.open('src', 'https://s.com/book/1')
+    await tick()
+    expect(session.state.loadingIdx).toBe(1)
+    if (stage === '载入存档章时') {
+      session.requestChapter(0) // 视口的补载请求没有主动跳章的优先权
+      expect(session.state.loadingIdx).toBe(1)
+    } else {
+      chapter.resolve(text(1))
+      await opening
+      if (stage === '恢复两帧之间') must(frames.shift(), '恢复首帧')()
+    }
+    session.requestJump(2)
+    if (stage === '载入存档章时') chapter.resolve(text(1))
+    await opening
+    await tick()
+    session.afterRender()
+    expect(port.top).toBe(1600)
+    while (frames.length > 0) must(frames.shift(), '已排定的恢复帧')()
+    session.feedViewport()
+    expect(port.top).toBe(1600)
+    expect(session.currentPosition).toEqual({ chapterIndex: 2, offsetRatio: 0 })
+    expect(last(saves)).toEqual([2, 0])
+    if (stage === '载入存档章时') expect(session.state.chapters[1]).toBeNull()
+    port.top = 2000
+    session.feedViewport()
+    expect(session.currentPosition).toEqual({ chapterIndex: 2, offsetRatio: 0.25 })
+    session.dispose()
+  })
+
+  it('存档章载入中从翻页切回滚动，正文挂载后恢复章内位置', async () => {
+    const body = deferred<string>()
+    const h = makeSession({
+      shelf: [shelfBook({ chapterIndex: 1, offsetRatio: 0.5, updatedAt: 5 })],
+      chapters: { 1: body.promise },
+    })
+    h.session.setPaged(true)
+    const opening = h.session.open('src', 'https://s.com/book/1')
+    await tick()
+    expect(h.session.state.loadingIdx).toBe(1)
+    h.session.setPaged(false)
+    h.session.scrollToSavedPosition()
+    h.port.anchors = [{ index: 1, start: 0, height: 2400 }]
+    body.resolve('存档章')
+    await opening
+    h.session.feedViewport()
+    h.session.dispose()
+    expect(h.port.top).toBe(1200)
+    expect(h.saves).toEqual([])
+  })
+
+  it('翻页连跳先载目标章，迟到存档只补在架信息并保存最后一次跳章', async () => {
+    const shelf = deferred<ShelfBook[]>()
+    const h = makeSession({ shelf: shelf.promise })
+    h.session.setPaged(true)
+    const opening = h.session.open('src', 'https://s.com/book/1')
+    await Promise.resolve()
+    expect(h.session.state.toc).toHaveLength(3)
+    h.session.requestJump(0)
+    h.session.requestJump(2)
+    await tick()
+    expect(h.session.state.chapters[2]).toEqual(text(2))
+    expect(h.saves).toEqual([])
+    shelf.resolve([shelfBook({ chapterIndex: 1, offsetRatio: 0.5, updatedAt: 5 })])
+    await opening
+    expect(h.session.state.currentChapter).toBe(2)
+    expect(h.session.currentPosition).toEqual({ chapterIndex: 2, offsetRatio: 0 })
+    expect(h.fetched).toEqual([0, 2])
+    expect(h.session.onShelf).toBe('on')
+    expect(h.totals).toEqual([3])
+    expect(h.saves).toEqual([[2, 0]])
+  })
+
+  it('存档在途时主动选择首章并切回滚动，试读只在入架后写这一章', async () => {
+    const shelf = deferred<ShelfBook[]>()
+    const h = makeSession({ shelf: shelf.promise })
+    h.session.setPaged(true)
+    const opening = h.session.open('src', 'https://s.com/book/1')
+    await Promise.resolve()
+    h.session.requestJump(0)
+    h.session.setPaged(false)
+    shelf.resolve([])
+    await opening
+    expect(h.session.onShelf).toBe('off')
+    expect(h.saves).toEqual([])
+    expect(h.fetched).toEqual([0])
+    await h.session.joinShelf(async () => {})
+    expect(h.saves).toEqual([[0, 0]])
+  })
+
+  it.each(['在架', '试读', '查询失败', '切书'])(
+    '查架期间跳章后马上退出，按最后的在架结果处理进度（%s）',
+    async (status) => {
+      const shelf = deferred<ShelfBook[]>()
+      const h = makeSession({ shelf: shelf.promise })
+      const bookKey = 'https://s.com/book/1'
+      const navigate = vi.fn(() => h.session.dispose())
+      const scene = new ReaderScene({
+        session: h.session,
+        sourceId: 'src',
+        bookKey,
+        title: '斗罗',
+        tocLength: () => 3,
+        navigate,
+        addSeat: async () => ({ ok: true, bookKey }),
+        pushOk: vi.fn(),
+        t: zhTranslate,
+      })
+      h.session.setPaged(true)
+      const opening = h.session.open('src', bookKey)
+      await Promise.resolve()
+      h.session.requestJump(2)
+      await tick()
+      scene.exitToShelf()
+      expect(navigate).not.toHaveBeenCalled()
+      if (status === '切书') h.session.dispose()
+      if (status === '查询失败') shelf.reject(new Error('架位未知'))
+      else shelf.resolve(status === '试读' ? [] : [shelfBook({ chapterIndex: 1, offsetRatio: 0.5, updatedAt: 1 })])
+      await opening
+      expect(scene.state.askShelf).toBe(status === '试读')
+      if (status === '试读') {
+        expect(h.saves).toEqual([])
+        await scene.joinAndBack()
+      }
+      expect(h.saves).toEqual(status === '切书' ? [] : [[2, 0]])
+      expect(navigate).toHaveBeenCalledTimes(status === '切书' ? 0 : 1)
+    },
+  )
+
+  it('换书后旧档晚到不覆盖新书的恢复位置，也不补写上一本的跳章', async () => {
+    const shelf = deferred<ShelfBook[]>()
+    const h = makeSession({ shelf: shelf.promise })
+    h.session.setPaged(true)
+    const opening = h.session.open('src', 'old')
+    await Promise.resolve()
+    h.session.requestJump(2)
+    const next = h.session.open('src', 'https://s.com/book/1')
+    shelf.resolve([shelfBook({ chapterIndex: 1, offsetRatio: 0.5, updatedAt: 5 })])
+    await Promise.all([opening, next])
+    expect(h.session.currentPosition).toEqual({ chapterIndex: 1, offsetRatio: 0.5 })
+    expect(h.session.state.chapters[1]).toEqual(text(1))
+    expect(h.saves).toEqual([])
+  })
   it('无存档：从第 0 章开读', async () => {
     const h = makeSession()
     await h.session.open('src', 'https://s.com/book/1')

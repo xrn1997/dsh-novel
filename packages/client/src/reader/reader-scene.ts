@@ -129,11 +129,13 @@ export class ReaderScene {
    *  不静默代劳（书城把「加入书架」与「读这本」分成两个动作）；不问会丢进度：不在架的
    *  书进度 PUT 被判 `NOT_ON_SHELF`，这一屏读到哪儿就此消失。 */
   exitToShelf(): void {
-    if (this.deps.session.onShelf === 'off') {
-      this.set({ joinError: null, askShelf: true })
-      return
-    }
-    this.deps.navigate({ name: 'shelf' })
+    this.deps.session.exitAfterShelfCheck(() => {
+      if (this.deps.session.onShelf === 'off') {
+        this.set({ joinError: null, askShelf: true })
+        return
+      }
+      this.deps.navigate({ name: 'shelf' })
+    })
   }
 
   /** 「加入书架并返回」：写成功后才离开（失败把话留在问它的那一层）。书目字段只带阅读器问得到的
