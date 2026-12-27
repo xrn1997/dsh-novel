@@ -40,7 +40,7 @@ export function isDocxArchive(archive: EpubArchive): boolean {
 }
 
 type MarkupInput =
-  | { format: 'html' | 'markdown'; file: string }
+  | { format: 'html' | 'markdown'; file: string; xhtml: boolean }
   | { format: 'docx'; types: Uint8Array; document: Uint8Array }
 export interface DocxPartRequest {
   part: string
@@ -95,7 +95,11 @@ export class LocalDocuments {
       const data = await this.pdf.index(file, path.join(dir, TEXT))
       return { ...base, ...data, format: 'pdf', title: data.title ?? fallback, encoding: null }
     }
-    const input = typeof source === 'string' ? { format: source, file } : await readDocx(source)
+    // 保留源文件的 XML 语法信息，落盘格式和文件名仍与既有 HTML 副本兼容。
+    const input =
+      typeof source === 'string'
+        ? { format: source, file, xhtml: source === 'html' && name.toLowerCase().endsWith('.xhtml') }
+        : await readDocx(source)
     const result = await this.parse(
       {
         ...input,

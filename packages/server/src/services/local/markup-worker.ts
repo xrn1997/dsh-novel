@@ -5,7 +5,16 @@ import type { AnyNode, Element } from 'domhandler'
 import iconv from 'iconv-lite'
 import { Marked, marked } from 'marked'
 import { isScalar, isSeq, parseDocument } from 'yaml'
-import { isTextNode, xmlBudget } from '@dsh-novel/epub/xml.js'
+import {
+  descendants,
+  firstDescendant,
+  isCdataNode,
+  isTextNode,
+  localName,
+  parseXml,
+  textOf,
+  xmlBudget,
+} from '@dsh-novel/epub/xml.js'
 import { EpubDocumentError } from '@dsh-novel/epub/errors.js'
 import { convertXhtml, hasVisibleContent, scanXhtml, type ImageBinding } from '@dsh-novel/epub/documents.js'
 import { DEFAULT_EPUB_LIMITS } from '@dsh-novel/epub/archive.js'
@@ -162,21 +171,72 @@ function degradeBrokenSupplements(nodes: ContentNode[], valid: ReadonlySet<strin
   }
 }
 
+/** 声明在文件头内预读。借 HTML 解析器排除注释、脚本里的示例标签，不在任意正文里搜索 charset。
+ *  BOM 优先，其次为 XHTML 的 XML 声明和 HTML 的 meta，最后才按普通文本探测。 */
+function decodeHtml(bytes: Buffer, xhtml: boolean, result: RichDocument): { text: string; encoding: string } {
+  const prefix = bytes.subarray(0, 4096)
+  const probe = decodeLocalText(prefix, iconv)
+  const bom = probe.encoding === 'utf-8-bom' ? 'utf-8' : probe.encoding.startsWith('utf-16') ? probe.encoding : null
+  const head = bom ? probe.text : prefix.toString('latin1')
+  const declarations: string[] = []
+  const xml = xhtml && /^<\?xml\s[^>]*?\bencoding\s*=\s*["']([^"']+)["']/i.exec(head)?.[1]
+  if (xml) declarations.push(xml)
+  if (/<meta[\s/>]/i.test(head)) {
+    for (const meta of load(head)('head > meta').toArray()) {
+      const attrs = meta.attribs
+      if (attrs.charset !== undefined) declarations.push(attrs.charset)
+      else if (attrs['http-equiv']?.trim().toLowerCase() === 'content-type') {
+        const charset = /(?:^|;)\s*charset\s*=\s*["']?([^;"'\s]+)/i.exec(attrs.content ?? '')?.[1]
+        if (charset) declarations.push(charset)
+      }
+    }
+  }
+  let declared: TextDecoder | undefined
+  for (const label of declarations) {
+    let decoder: TextDecoder
+    try {
+      decoder = new TextDecoder(label.trim(), { fatal: true })
+    } catch {
+      result.loss('markup-encoding', '无法识别字符编码声明，已忽略该声明')
+      continue
+    }
+    const prior = bom ?? declared?.encoding
+    if (prior && prior !== decoder.encoding && !(prior.startsWith('utf-16') && /^utf-16$/i.test(label.trim())))
+      result.loss('markup-encoding', '字符编码声明与文件头或先前声明冲突，已忽略该声明')
+    declared ??= decoder
+  }
+  if (!bom && declared) {
+    try {
+      return { text: declared.decode(bytes), encoding: declared.encoding }
+    } catch {
+      result.loss('markup-encoding', '文件内容与声明的字符编码不符，已重新探测编码')
+    }
+  }
+  return decodeLocalText(bytes, iconv)
+}
+
 function parseMarkup(job: Extract<MarkupJob, { format: 'html' | 'markdown' }>, result: RichDocument): void {
-  const { text, encoding } = decodeLocalText(readFileSync(job.file), iconv)
+  const bytes = readFileSync(job.file)
+  const { text, encoding } =
+    job.format === 'html' ? decodeHtml(bytes, job.xhtml, result) : decodeLocalText(bytes, iconv)
   assertReadableDecodedText(text)
   result.encoding = encoding
   const { html, footnotes } =
     job.format === 'markdown'
       ? parseMarkdown(markdownBody(text, result), job.maxChapters, result)
       : { html: text, footnotes: [] }
-  const $ = load(html)
-  const body = $('body').first().get(0)
+  const budget = xmlBudget('正文', job, 'content')
+  const root = job.xhtml ? parseXml(html, budget) : load(html)('html').get(0)
+  if (!root || localName(root.name) !== 'html') throw new Error('HTML 缺少正文')
+  const body = firstDescendant(root, 'body', budget)
   if (!body) throw new Error('HTML 缺少正文')
-  result.title ??= $('head title').first().text().trim().slice(0, 512) || null
-  result.author ??= $('head meta[name="author"]').first().attr('content')?.trim().slice(0, 512) || null
-  const root = $('html').first().get(0)
-  if (!root) throw new Error('HTML 缺少正文')
+  const head = firstDescendant(root, 'head', budget)
+  if (head) {
+    const title = firstDescendant(head, 'title', budget)
+    if (title) result.title ??= textOf(title, budget).trim().slice(0, 512) || null
+    const author = descendants(head, 'meta', budget).find((meta) => meta.attribs.name === 'author')
+    result.author ??= author?.attribs.content?.trim().slice(0, 512) || null
+  }
   let nodes = 0
   const overBudget = new Error('文档层级或节点数超过导入预算')
   let atFront = true
@@ -198,17 +258,18 @@ function parseMarkup(job: Extract<MarkupJob, { format: 'html' | 'markdown' }>, r
       if (node.data.trim()) atFront = false
       return true
     }
+    if (isCdataNode(node)) {
+      if (textOf(node, budget).trim()) atFront = false
+      return true
+    }
     if (!('attribs' in node)) return false
-    const tag = node.name.toLowerCase()
+    const tag = localName(node.name).toLowerCase()
     // <picture> 内的 <source> 仅用于响应式候选，兜底 <img> 在同容器内，不误报活动内容。
     if (tag === 'source' && parentTag === 'picture') return false
     if (OMIT.has(tag) || hidden(node)) {
       result.loss('markup-skipped', '已略过隐藏内容或不支持的嵌入内容')
       return false
     }
-    // 单文件文章的定义列表在白名单中降为分组与独立段，保住术语和释义的朗读边界。
-    if (tag === 'dl') node.name = 'div'
-    if (tag === 'dt' || tag === 'dd') node.name = 'p'
     const wasFront = atFront
     node.children = node.children.filter((child) => keep(child, depth + 1, tag))
     const heading = /^h[1-6]$/.test(tag)
@@ -216,7 +277,7 @@ function parseMarkup(job: Extract<MarkupJob, { format: 'html' | 'markdown' }>, r
       wasFront &&
       (heading || tag === 'p') &&
       node.children.every(isTextNode) &&
-      result.isTitlePageField(node.attribs.class ?? '', $(node).text())
+      result.isTitlePageField(node.attribs.class ?? '', textOf(node, budget))
     ) {
       if (node.attribs.id) titleAnchors.add(node.attribs.id)
       atFront = true
@@ -230,8 +291,7 @@ function parseMarkup(job: Extract<MarkupJob, { format: 'html' | 'markdown' }>, r
     }
     // Markdown 标题默认没有 id，给常用的 #章节名 链接建本篇别名。重复标题以 -1、-2 区分。
     if (job.format === 'markdown' && heading && !node.attribs.id) {
-      const slug = $(node)
-        .text()
+      const slug = textOf(node, budget)
         .trim()
         .toLowerCase()
         .replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '')
@@ -245,7 +305,6 @@ function parseMarkup(job: Extract<MarkupJob, { format: 'html' | 'markdown' }>, r
     return true
   }
   if (!keep(body, 0)) throw new Error('文档没有可读正文')
-  const budget = xmlBudget('正文', job, 'content')
   const scan = scanXhtml(root, budget, () => result.anchor())
   if (scan.duplicates.length) result.loss('markup-anchor', '重复锚点取首次出现的位置', scan.duplicates.length)
   const images = new Map<string, ImageBinding | null>()

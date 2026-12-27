@@ -71,6 +71,7 @@ describe.skipIf(!hasLib)('构建产物（先跑 pnpm build 或 pnpm test:pack）
     const markup = new Worker(resolve(LIB, 'markup-worker.js'), {
       workerData: {
         format: 'markdown',
+        xhtml: false,
         file,
         output,
         maxChapters: 10,

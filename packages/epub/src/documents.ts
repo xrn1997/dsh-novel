@@ -150,6 +150,10 @@ const TAG_ALIASES: ReadonlyMap<string, ContentTag> = new Map<string, ContentTag>
   ['figcaption', 'div'],
   ['address', 'div'],
   ['center', 'div'],
+  // 定义列表的术语和释义各自成段，EPUB 和单文件文章共用朗读与导出边界。
+  ['dl', 'div'],
+  ['dt', 'p'],
+  ['dd', 'p'],
 ])
 
 export function contentTag(local: string): ContentTag | null {

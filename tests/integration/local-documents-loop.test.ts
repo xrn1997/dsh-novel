@@ -1,5 +1,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { strToU8, unzipSync, zipSync } from 'fflate'
+import iconv from 'iconv-lite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import {
@@ -18,7 +20,7 @@ import type {
   LocalImportWarning,
   ShelfEntry,
 } from '@dsh-novel/shared/wire.js'
-import { breakCrc, cutEndOfCentralDirectory, IMAGE_SAMPLES } from '../fixtures/epub.js'
+import { breakCrc, cutEndOfCentralDirectory, IMAGE_SAMPLES, makeEpubFixture } from '../fixtures/epub.js'
 import { complexDocx, multiColumnPdf, richDocx, sampleDocx, samplePdf } from '../fixtures/local-documents.js'
 import { errorOf, startServer, valueOf } from '../server/api/helpers.js'
 import { makeTempDir, trackService } from '../temp-dir.js'
@@ -176,6 +178,68 @@ describe('本地文档从上传、重启到删除', () => {
     expect(splitParagraphs(await richText(book.bookKey, 0))[listen.paragraphIndex]).toBe('甲\t06:15')
     await remove(book.bookKey)
   }, 20_000)
+
+  it.each(['XHTML', 'html', 'epub'])('%s 的字面正文与脚本后的段落在重启和导出后仍在', async (ext) => {
+    const literal = ext === 'html' ? '沿江 &amp; &lt;往事&gt;' : '<![CDATA[沿江 & <往事>]]>'
+    const script = ext === 'html' ? '<script src="notes.js"></script>' : '<script src="notes.js"/>'
+    const markup = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>手记</title></head><body><p>开篇</p><pre>${literal}</pre>${script}<p>尾声。</p></body></html>`
+    const file =
+      ext === 'epub'
+        ? Buffer.from(
+            zipSync(
+              {
+                ...unzipSync(makeEpubFixture('zip-baseline')),
+                'OEBPS/ch1.xhtml': strToU8(markup),
+              },
+              { level: 0 },
+            ),
+          )
+        : Buffer.from(markup)
+    const book = await importAndReload(`手记.${ext}`, file)
+    expect(book.warnings.map((w) => w.code)).toContain(
+      ext === 'epub' ? 'epub-removed-active-content' : 'markup-skipped',
+    )
+    const expected = '开篇\n沿江 & <往事>\n尾声。'
+    expect(await richText(book.bookKey, 0)).toBe(expected)
+    const exported = await (
+      await api(`export?sourceId=__local__&url=${encodeURIComponent(book.bookKey)}&title=Book`)
+    ).text()
+    expect(exported).toContain(expected)
+    await remove(book.bookKey)
+  })
+
+  it.each([
+    ['繁体.html', '<!--<meta charset="utf-8">--><meta charset="Big5">', '臺灣繁體中文小說', 'big5', false],
+    [
+      '旧网页.htm',
+      '<meta content="text/html; charset=windows-1252" http-equiv="Content-Type">',
+      'résumé coût été',
+      'windows-1252',
+      false,
+    ],
+    ['同字节.html', '<meta charset=gbk>', '漏', 'gbk', false],
+    ['同字节.html', '<meta charset=utf-8>', '©', 'utf-8', false],
+    ['声明.xhtml', '<?xml version="1.0" encoding="GBK"?>', '漏', 'gbk', false],
+    ['未知.html', '<meta charset=unlisted>', '文字', 'utf-8', true],
+    ['冲突.html', '<meta charset=gbk>', '©', 'utf-8-bom', true],
+  ] as const)(
+    '%s 使用声明与 BOM 解码为 %s 对应的正文 %s，无法采信的声明留痕',
+    async (name, declaration, text, encoding, warning) => {
+      const html = name.endsWith('.xhtml')
+        ? `${declaration}<html xmlns="http://www.w3.org/1999/xhtml"><body><p>${text}</p></body></html>`
+        : `<html><head>${declaration}</head><body><p>${text}</p></body></html>`
+      const bytes = encoding === 'utf-8-bom' ? Buffer.from('\uFEFF' + html) : iconv.encode(html, encoding)
+      const book = await importAndReload(name, bytes)
+      expect(book.encoding).toBe(encoding)
+      expect(await richText(book.bookKey, 0)).toBe(text)
+      expect(book.warnings.map((w) => w.code)).toEqual(warning ? ['markup-encoding'] : [])
+      const exported = await (
+        await api(`export?sourceId=__local__&url=${encodeURIComponent(book.bookKey)}&title=Book`)
+      ).text()
+      expect(exported.trim()).toBe(text)
+      await remove(book.bookKey)
+    },
+  )
 
   it('HTML 在过滤隐藏内容后绑定跨章锚点，仅发布校验通过的内嵌图片', async () => {
     const png = IMAGE_SAMPLES.png.toString('base64')

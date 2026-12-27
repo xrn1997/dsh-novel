@@ -89,6 +89,11 @@ function shape(nodes: readonly ContentNode[]): unknown[] {
 }
 
 describe('元素白名单映射', () => {
+  it('术语与释义保留各自的朗读与导出边界', () => {
+    const { nodes, warnings } = convert('<dl><dt>车站</dt><dd>东城</dd><dt>发车</dt><dd>九时</dd></dl>')
+    expect(chapterContentToText({ kind: 'rich', documentId: 'd0', nodes })).toBe('车站\n东城\n发车\n九时')
+    expect(warnings).toEqual([])
+  })
   it('b/i 规范成 strong/em，结构容器规范成 div，未知无害容器保留子内容', () => {
     const { nodes } = convert(
       '<p><b>粗</b><i>斜</i><strong>粗二</strong><em>斜二</em></p>' +
@@ -336,10 +341,11 @@ describe('元素白名单映射', () => {
   })
 
   it('宽文档（未知容器上提出十几万节点）逐项追加：不撞函数参数上限', () => {
-    // `<dl>` 不在白名单里 → 子内容上提。一棵足够宽的 dl（节点数**在**预算内）
-    // 就会让 `push(...nodes)` 抛裸 RangeError——那是宿主异常，服务层按类分流时会把它漏成 500。
+    // 自定义容器的子内容上提。节点数在预算内，宽度足以让 push(...nodes) 抛 RangeError。
     const pairs = 70_000
-    const { nodes } = convert('<dl>' + '<dt>a</dt><dd>b</dd>'.repeat(pairs) + '</dl>')
+    const { nodes } = convert(
+      '<book-list>' + '<book-term>a</book-term><book-detail>b</book-detail>'.repeat(pairs) + '</book-list>',
+    )
     expect(nodes).toHaveLength(pairs * 2)
   })
 
