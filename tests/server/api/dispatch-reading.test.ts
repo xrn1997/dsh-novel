@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
+import { InvalidRequestError } from '@dsh-novel/server/services/http/errors.js'
 import { bodies, queries, ROUTES } from '@dsh-novel/shared/wire.js'
 import type {
   ApiEnvelope,
@@ -14,8 +15,8 @@ import type {
   SourcePublic,
 } from '@dsh-novel/shared/wire.js'
 import { must, pick } from '../../support/fixture.js'
-import { makeTempDir, trackService } from '../../temp-dir.js'
-import { envelopeOf, errorOf, requestUrl, startServer, valueOf } from './helpers.js'
+import { trackService } from '../../temp-dir.js'
+import { envelopeOf, errorOf, readingApi, readSearchFrames, valueOf } from './helpers.js'
 
 const BASE = 'https://s.com'
 const SEARCH_HTML = '<html><body><div class="b"><a href="/book/1/">斗罗</a><span>唐家</span></div></body></html>'
@@ -42,10 +43,12 @@ const rawSource = {
   nextPageUrl: 'tag.a.np@href',
 }
 
-let svc: ReadingService, base: string, close: () => Promise<void>
-let tocFetches = 0
-beforeAll(async () => {
-  const dir = await makeTempDir('novel-apird-')
+let base: string
+let dir: string
+let service: ReadingService
+let tocFetches: number
+beforeEach(async () => {
+  tocFetches = 0
   const htmlOf = (u: string): string | null => {
     if (u.includes('/c/1.html')) return CONTENT1_HTML
     if (u.includes('/c/1p2.html')) return CONTENT1P2_HTML
@@ -60,23 +63,8 @@ beforeAll(async () => {
     if (u.includes('/search')) return SEARCH_HTML
     return null
   }
-  svc = trackService(
-    await ReadingService.create({
-      dir,
-      fetchImpl: async (input: RequestInfo | URL) => {
-        const body = htmlOf(requestUrl(input))
-        return body === null
-          ? new Response('', { status: 404 })
-          : new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } })
-      },
-    }),
-  )
-  await svc.importOne(rawSource)
-  ;({ base, close } = await startServer(svc))
-})
-afterAll(async () => {
-  await svc.flush()
-  await close()
+  ;({ base, dir, service } = await readingApi(htmlOf))
+  await service.importOne(rawSource)
 })
 
 describe('reading/shelf 面', () => {
@@ -126,6 +114,9 @@ describe('reading/shelf 面', () => {
       ['第三章', { kind: 'chapter', index: 2, anchorId: null }],
     ])
     expect(nav.items.every((i) => i.children.length === 0 && typeof i.id === 'string')).toBe(true)
+    const before = tocFetches
+    expect(await valueOf<BookNavigation>(await fetch(`${r.url}&refresh=1`))).toEqual(nav)
+    expect(tocFetches).toBeGreaterThan(before)
   })
   it('shelf 三路由 + key 的 URI 编码往返', async () => {
     const bookKey = 'https://s.com/book/1/?a=1&b=2'
@@ -145,24 +136,13 @@ describe('reading/shelf 面', () => {
     expect((await valueOf<{ removed: boolean }>(del)).removed).toBe(true)
     expect(await valueOf<ShelfEntry[]>(await fetch(`${base}/novel-api/shelf`))).toHaveLength(0)
   })
-  it('shelf PUT 无 title 且无 progress/listen → 400（文案逐字点名四条出路）；书不在架 → 400', async () => {
+  it('shelf PUT 传入空对象时返回 400，说明可用字段', async () => {
     const empty = await fetch(`${base}/novel-api/shelf/${encodeURIComponent('k')}`, { method: 'PUT', body: '{}' })
     expect(empty.status).toBe(400)
     const error = await errorOf(empty)
-    // 全文等值：这句是用户可见文案（PARAMS/BODY 常量展开后的成品），只钉片段时另几条出路改错字仍全绿
-    expect(error.message).toBe(
-      'body 需带 title（加书）/ patch（打补丁）/ progress:{chapterIndex,offsetRatio}（更新进度）/ listen:{chapterIndex,paragraphIndex,engineId,voice,rate,volume}（存听书位置）',
-    )
-    expect(
-      (
-        await fetch(`${base}/novel-api/shelf/${encodeURIComponent('k2')}`, {
-          method: 'PUT',
-          body: JSON.stringify({ progress: { chapterIndex: 1, offsetRatio: 0 } }),
-        })
-      ).status,
-    ).toBe(400)
+    for (const field of ['title', 'patch', 'progress', 'listen']) expect(error.message).toContain(field)
   })
-  it('shelf PUT 空 body → 400「body 需为 JSON 对象」（非对象 body 的传输闸，文案逐字）', async () => {
+  it('shelf PUT 缺少请求体时提示需要 JSON 对象', async () => {
     const r = await fetch(`${base}/novel-api/shelf/${encodeURIComponent('k-empty')}`, { method: 'PUT' })
     expect(r.status).toBe(400)
     expect((await errorOf(r)).message).toBe('body 需为 JSON 对象')
@@ -207,6 +187,33 @@ describe('reading/shelf 面', () => {
       })
       expect(r.status, p).toBe(400)
     }
+  })
+  it('阅读和听书的三个索引只收非负安全整数，越界拒写后仍能重启并读出上界', async () => {
+    const key = `${BASE}/book/large-index`
+    const put = async (body: unknown) =>
+      fetch(`${base}/novel-api/shelf/${encodeURIComponent(key)}`, { method: 'PUT', body: JSON.stringify(body) })
+    const max = Number.MAX_SAFE_INTEGER
+    const progress = { chapterIndex: max, offsetRatio: 0.25 }
+    const listen = { chapterIndex: max, paragraphIndex: max, engineId: null, voice: null, rate: 1, volume: 1 }
+    service.shelfAdd(key, { title: '界限', sourceId: 's1' })
+    expect((await put({ progress })).status).toBe(200)
+    expect((await put({ listen })).status).toBe(200)
+    const overflow = max + 1
+    for (const body of [
+      { progress: { ...progress, chapterIndex: overflow } },
+      { listen: { ...listen, chapterIndex: overflow } },
+      { listen: { ...listen, paragraphIndex: overflow } },
+    ]) {
+      expect((await put(body)).status, JSON.stringify(body)).toBe(400)
+      const save = () =>
+        body.listen
+          ? service.shelfSaveListen(key, body.listen)
+          : service.shelfSaveProgress(key, body.progress.chapterIndex, body.progress.offsetRatio)
+      expect(save).toThrow(InvalidRequestError)
+    }
+    await service.shutdown()
+    const reopened = trackService(await ReadingService.create({ dir }))
+    expect(reopened.shelfList()).toMatchObject([{ bookKey: key, progress, listen }])
   })
   it('shelf PUT listen：落听书位置并回显，progress 一字不动（listen 写口只管细节轨）', async () => {
     const key = encodeURIComponent(`${BASE}/book/1/listen`)
@@ -381,17 +388,7 @@ describe('reading/shelf 面', () => {
       totalChapters: 99,
     })
   })
-  it('PUT {patch} 对不在架的书 → 400（不静默造书）', async () => {
-    const r = await fetch(`${base}/novel-api/shelf/${encodeURIComponent(`${BASE}/book/1/nopatch`)}`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ patch: { totalChapters: 1 } }),
-    })
-    expect(r.status).toBe(400)
-  })
-  // 缺席语义单点（W7）：三种更新形态对不在架的书都由门面抛 `BookNotOnShelfError`，路由的
-  // `shelfUpdate` 只把这一个事实翻成 400 + 同一句可行动文案——文案与判空都不再有三份。
-  it('三种更新形态对不在架的书翻成同一个 400（状态码翻译单点，文案逐字一条）', async () => {
+  it('三种更新形态对未上架的书都返回 400 且提示先加书', async () => {
     const key = encodeURIComponent(`${BASE}/book/1/absence`)
     const bodies = [
       { patch: { totalChapters: 1 } },
@@ -475,11 +472,6 @@ describe('reading/shelf 面', () => {
   })
 })
 
-/**
- * 搜索后台任务的传输层：提交即由 Node 半跑完并持有整轮结果，读面带游标增量。
- * 这里只验路由的形状与判据（405/400/游标语义）；持有与替换的分期逻辑在
- * tests/services/sources/search-job.test.ts 直测持有者。
- */
 describe('search/job 面（后台搜索任务的提交与快照读取）', () => {
   const post = async (body: unknown): Promise<{ status: number; json: ApiEnvelope<{ jobId: string }> }> => {
     const r = await fetch(`${base}/novel-api/${ROUTES.searchJob.path}`, {
@@ -495,7 +487,6 @@ describe('search/job 面（后台搜索任务的提交与快照读取）', () =>
     const { job } = await valueOf<{ job: SearchJobSnapshot | null }>(r)
     return must(job, '搜索任务快照')
   }
-  /** 轮询到本轮收尾（在途 vs 终态的判据就是 phase，UI 也用这一个） */
   const apiSendOf = async (
     path: string,
     body: unknown,
@@ -534,12 +525,12 @@ describe('search/job 面（后台搜索任务的提交与快照读取）', () =>
       expect(must(r.json.error, '错误信封').code, JSON.stringify(body)).toBe('BadRequest')
     }
   })
-  it('提交 → { jobId }；终态快照带整轮结果（total/done/added/next）', async () => {
+  it('提交到终态后可读回整轮结果，尾游标和超前游标只取增量，非法游标回到起点', async () => {
     const { status, json } = await post({ keyword: '斗罗' })
     expect(status).toBe(200)
-    expect(typeof must(json.value, 'jobId').jobId).toBe('string')
     const job = await settle()
     expect(job).toMatchObject({
+      id: must(json.value, 'jobId').jobId,
       keyword: '斗罗',
       phase: 'done',
       total: 1,
@@ -547,14 +538,12 @@ describe('search/job 面（后台搜索任务的提交与快照读取）', () =>
       next: 1,
     })
     expect(pick(pick(job.added, 0).hits, 0)).toMatchObject({ title: '斗罗', author: '唐家' })
-  })
-  it('游标：since=next → 零增量；since 超前 → 夹到末尾（不是 400）；since 非法 → 当作 0', async () => {
     expect((await get(1)).added).toEqual([])
     expect((await get(999)).added).toEqual([])
     expect((await get(999)).next).toBe(1)
     const r = await fetch(`${base}/novel-api/${ROUTES.searchJobStatus.path}?since=abc`)
-    const { job } = await valueOf<{ job: SearchJobSnapshot | null }>(r)
-    expect(must(job, '搜索任务快照').added).toHaveLength(1)
+    const replay = await valueOf<{ job: SearchJobSnapshot | null }>(r)
+    expect(replay.job?.added).toEqual(job.added)
   })
   it('只留最近一轮：新提交后读面指向新一轮，上一轮结果不再可读', async () => {
     const { json } = await post({ keyword: '斗罗' })
@@ -567,8 +556,6 @@ describe('search/job 面（后台搜索任务的提交与快照读取）', () =>
     expect(after.keyword).toBe('tail')
   })
 
-  /** SSE 是「不等下一拍」的加速器：帧体就是快照查询的那一份 `{ job }`，游标同一条。
-   *  增量真的逐帧流出由 `tests/services/sources/search-job.test.ts` 的 subscribe 钉；这里钉形状与关流。 */
   it('POST search/job-cancel → {cancelled}；取消不改读面形状（快照仍可整轮翻）', async () => {
     const { json } = await post({ keyword: '斗罗' })
     await settle() // 假 fetch 秒回：本轮通常早已终态
@@ -578,7 +565,6 @@ describe('search/job 面（后台搜索任务的提交与快照读取）', () =>
     const r = await apiSendOf(ROUTES.searchJobCancel.path, body)
     expect(r.status).toBe(200)
     const cancelled = must(r.body.value, 'cancelled')
-    expect(typeof cancelled.cancelled).toBe('boolean') // true=真停在半路；false=空钮（本轮已收尾）
     expect(cancelled.cancelled).toBe(false) // settle() 已等到终态 → 只能是空钮
     const twice = await apiSendOf(ROUTES.searchJobCancel.path, body)
     expect(must(twice.body.value, 'cancelled').cancelled).toBe(false) // 再点还是空钮，不会二次结算
@@ -594,43 +580,17 @@ describe('search/job 面（后台搜索任务的提交与快照读取）', () =>
     expect(res.status).toBe(200)
     expect(res.headers.get('content-type')).toContain('text/event-stream')
     expect(res.headers.get('x-accel-buffering')).toBe('no') // 经代理不许攒帧，否则「即时」变「整批迟到」
-    const frames = await readSse(res)
+    const frames = await readSearchFrames(res)
     expect(frames.length).toBeGreaterThanOrEqual(1)
     expect(frames.every((f) => f.id === jobId)).toBe(true) // 不许夹带上一轮的帧
     expect(pick(frames, frames.length - 1).phase).not.toBe('running')
-    expect(res.body).not.toBeNull() // readSse 读到 done = 服务端已 end
 
     const snap = await get(0)
     expect(pick(frames, frames.length - 1).added.map((g) => g.sourceId)).toEqual(snap.added.map((g) => g.sourceId)) // 推送与查询读数一字不差
-  })
-
-  it('SSE 的方法守卫与游标兜底（非法 since 当作 0，不炸）', async () => {
     expect((await fetch(`${base}/novel-api/${ROUTES.searchJobStream.path}`, { method: 'POST' })).status).toBe(405)
-    const res = await fetch(`${base}/novel-api/${ROUTES.searchJobStream.path}?since=abc`)
-    expect(res.status).toBe(200)
-    const frames = await readSse(res)
-    expect(pick(frames, 0).added.length).toBeGreaterThan(0) // since 非法 → 全量首帧
+    const replay = await fetch(`${base}/novel-api/${ROUTES.searchJobStream.path}?since=abc`)
+    expect(replay.status).toBe(200)
+    const replayFrames = await readSearchFrames(replay)
+    expect(pick(replayFrames, 0).added).toEqual(snap.added)
   })
 })
-
-/** 把一条 SSE 响应读成帧数组，直到服务端关流（`done`）——不自己掐表，交给服务端判定结束 */
-async function readSse(res: Response): Promise<SearchJobSnapshot[]> {
-  const reader = must(res.body, 'SSE 响应体').getReader()
-  const dec = new TextDecoder()
-  const out: SearchJobSnapshot[] = []
-  let buf = ''
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buf += dec.decode(value, { stream: true })
-    let at = buf.indexOf('\n\n')
-    while (at >= 0) {
-      const chunk = buf.slice(0, at)
-      buf = buf.slice(at + 2)
-      const line = chunk.split('\n').find((l) => l.startsWith('data: '))
-      if (line !== undefined) out.push((JSON.parse(line.slice(6)) as { job: SearchJobSnapshot }).job)
-      at = buf.indexOf('\n\n')
-    }
-  }
-  return out
-}

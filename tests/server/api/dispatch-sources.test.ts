@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { bodies, ROUTES } from '@dsh-novel/shared/wire.js'
 import type { ImportFileBody, JobState, SourceProbeReply, SourcePublic } from '@dsh-novel/shared/wire.js'
@@ -17,7 +17,7 @@ const rawSource = {
 const SEARCH_HTML = '<html><body><div class="b"><a href="/book/1/">斗罗</a></div></body></html>'
 
 let svc: ReadingService, base: string, close: () => Promise<void>
-beforeAll(async () => {
+beforeEach(async () => {
   const dir = await makeTempDir('novel-api-')
   svc = trackService(
     await ReadingService.create({
@@ -27,9 +27,9 @@ beforeAll(async () => {
   )
   ;({ base, close } = await startServer(svc))
 })
-afterAll(async () => {
-  await svc.flush()
+afterEach(async () => {
   await close()
+  await svc.shutdown()
 })
 
 /** 提交导入 → 轮询 job-status 至收尾 → 返回 JobState（新任务面的统一驱动方式，UI 同款） */
@@ -151,12 +151,10 @@ describe('sources 面（后台任务版）', () => {
     expect(pick(list, 0)).toMatchObject({ name: 'S', status: 'unverified', hasHeader: false, hasAuth: false })
     expect(pick(list, 0)).not.toHaveProperty('raw')
     expect(pick(list, 0)).not.toHaveProperty('auth')
-  })
-  it('job done 后结果保留：再查 job-status 仍拿到同一份汇总（重开 UI 可恢复）', async () => {
-    const { job } = await valueOf<{ job: JobState | null }>(await fetch(`${base}/novel-api/sources/job-status`))
-    const current = must(job, '任务快照')
-    expect(current).toMatchObject({ kind: 'import', phase: 'done' })
-    expect(current.counts.ok).toBe(1)
+
+    // 重开面板仍能取回刚结束的同一份汇总。
+    const current = await valueOf<{ job: JobState | null }>(await fetch(`${base}/novel-api/sources/job-status`))
+    expect(current.job).toEqual(job)
   })
   it('坏文件点名：fileErrors 有记录，好文件照常导入', async () => {
     const job = await importAndDone([
@@ -170,6 +168,7 @@ describe('sources 面（后台任务版）', () => {
     expect(job.counts.ok).toBe(1)
   })
   it('POST /sources/:id/probe → ProbeResult 并落状态', async () => {
+    await svc.importOne(rawSource)
     const list = await valueOf<SourcePublic[]>(await fetch(`${base}/novel-api/sources`))
     const r = await fetch(`${base}/novel-api/sources/${pick(list, 0).id}/probe`, { method: 'POST' })
     const probe = await valueOf<SourceProbeReply>(r)
@@ -193,21 +192,19 @@ describe('sources 面（后台任务版）', () => {
         })
       ).status,
     ).toBe(400)
-    const list = await valueOf<SourcePublic[]>(await fetch(`${base}/novel-api/sources`))
-    const unprobed = list.filter((s) => s.status !== 'verified').map((s) => s.id)
-    if (unprobed.length > 0) {
-      const r = await fetch(`${base}/novel-api/sources/batch-probe`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ids: unprobed }),
-      })
-      expect(r.status).toBe(200)
-      const job = await pollDone(base)
-      expect(job.kind).toBe('batch-probe')
-      expect(job.counts.ok).toBe(unprobed.length)
-      const after = await valueOf<SourcePublic[]>(await fetch(`${base}/novel-api/sources`))
-      expect(after.every((s) => s.status === 'verified')).toBe(true)
-    }
+    const { sourceId } = await svc.importOne(rawSource)
+    const unprobed = [must(sourceId, '待验证书源')]
+    const r = await fetch(`${base}/novel-api/sources/batch-probe`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ids: unprobed }),
+    })
+    expect(r.status).toBe(200)
+    const job = await pollDone(base)
+    expect(job.kind).toBe('batch-probe')
+    expect(job.counts.ok).toBe(unprobed.length)
+    const after = await valueOf<SourcePublic[]>(await fetch(`${base}/novel-api/sources`))
+    expect(after).toMatchObject([{ id: sourceId, status: 'verified' }])
   })
   it('运行中再提交 → 409 JobRunning（gated 探针把任务钉在 running）', async () => {
     let release = (): void => {}
@@ -269,6 +266,7 @@ describe('sources 面（后台任务版）', () => {
     expect((await post(null)).status).toBe(400)
   })
   it('POST /sources/:id/enabled：置位翻转 + GET 可见 + persist；未知 id 404；非法 body 400', async () => {
+    await svc.importOne(rawSource)
     const list = await valueOf<SourcePublic[]>(await fetch(`${base}/novel-api/sources`))
     const id = pick(list, 0).id
     const r = await fetch(`${base}/novel-api/sources/${id}/enabled`, {
@@ -285,7 +283,6 @@ describe('sources 面（后台任务版）', () => {
         '启停后的源',
       ).enabled,
     ).toBe(false)
-    // 持久化：服务重启（重 load）后仍停用——registry.persist 已在路由内
     expect(
       (
         await fetch(`${base}/novel-api/sources/${id}/enabled`, {
@@ -315,6 +312,7 @@ describe('sources 面（后台任务版）', () => {
     ).toBe(400)
   })
   it('POST /sources/:id/ai-search：置位翻转 + GET 可见；未知 id 404；非法 body 400', async () => {
+    await svc.importOne(rawSource)
     const list = await valueOf<SourcePublic[]>(await fetch(`${base}/novel-api/sources`))
     const id = pick(list, 0).id
     expect(pick(list, 0).aiSearch).toBe(false) // 导入缺省不加入 AI 搜索
@@ -454,17 +452,15 @@ describe('sources 面（后台任务版）', () => {
     expect(job.counts.ok).toBe(1)
   })
   it('POST /sources/batch-delete：多 id + 未知 id + 重复 id → 实删计数；空/非法 → 400', async () => {
-    const list = await valueOf<SourcePublic[]>(await fetch(`${base}/novel-api/sources`))
-    const ids = list.map((s) => s.id)
-    const x = pick(ids, 0)
-    const y = pick(ids, 1)
+    const x = must((await svc.importOne(rawSource)).sourceId, '待删除书源一')
+    const y = must((await svc.importOne({ ...rawSource, bookSourceUrl: 'https://s2.com' })).sourceId, '待删除书源二')
     const r = await fetch(`${base}/novel-api/sources/batch-delete`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ids: [x, 'fake-uuid', x, y] }), // 未知跳过 + 重复幂等
     })
     expect(r.status).toBe(200)
-    expect((await valueOf<{ removed: number }>(r)).removed).toBe(Math.min(2, list.length))
+    expect((await valueOf<{ removed: number }>(r)).removed).toBe(2)
     expect(
       (
         await fetch(`${base}/novel-api/sources/batch-delete`, {
@@ -485,8 +481,8 @@ describe('sources 面（后台任务版）', () => {
     ).toBe(400)
   })
   it('POST /sources/:id/auth 录入形态 → hasAuth 位翻转，凭据不外泄', async () => {
+    await svc.importOne(rawSource)
     const list = await valueOf<SourcePublic[]>(await fetch(`${base}/novel-api/sources`))
-    if (list.length === 0) return // 前序批量删空则跳过（auth 语义在 sources.test 有专测）
     const first = pick(list, 0)
     const r = await fetch(`${base}/novel-api/sources/${first.id}/auth`, {
       method: 'POST',

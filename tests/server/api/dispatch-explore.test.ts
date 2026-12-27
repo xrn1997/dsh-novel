@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { bodies, PARAMS, ROUTES } from '@dsh-novel/shared/wire.js'
 import type { ExploreSnapshot, ExploreSources } from '@dsh-novel/shared/wire.js'
@@ -21,7 +21,7 @@ const LIST_HTML =
   '<p><a href="/zuozhe/a">青衫客</a></p></div></body></html>'
 
 let svc: ReadingService, base: string, close: () => Promise<void>, sourceId: string
-beforeAll(async () => {
+beforeEach(async () => {
   const dir = await makeTempDir('novel-api-explore-')
   svc = trackService(
     await ReadingService.create({
@@ -36,9 +36,9 @@ beforeAll(async () => {
   sourceId = imported.id
   ;({ base, close } = await startServer(svc))
 })
-afterAll(async () => {
-  await svc.flush()
+afterEach(async () => {
   await close()
+  await svc.shutdown()
 })
 
 /** 提交一轮（body 一次带齐两个点名：哪个源、哪一类）——浏览轴是「先选源、逛它自己的分类」 */
@@ -119,7 +119,7 @@ describe('书城发现面', () => {
       expect(job.phase).toBe('done')
       expect(job.sourceId).toBe(sourceId) // 单源一轮：帧里带着点名的那个源
       expect(job.books.map((b) => b.name)).toContain('剑起长安')
-      // 「关流」要有上界：真没收尾时给一句明确断言，而不是把整个用例拖成超时（超时还会连带挂住 afterAll）
+      // 「关流」要有上界：真没收尾时给一句明确断言，而不是把整个用例拖成超时（超时还会连带挂住 afterEach）
       const closed = await Promise.race([sse.next(), new Promise((r) => setTimeout(() => r('还在等'), 2000))])
       expect(closed).toBeNull()
     } finally {
@@ -157,14 +157,8 @@ describe('书城发现面', () => {
     const r = await submit()
     const { jobId } = await valueOf<{ jobId: string }>(r)
     expect(typeof jobId).toBe('string')
-    let job: ExploreSnapshot | null = null
-    for (let i = 0; i < 100 && job?.phase === undefined; i++) {
-      await new Promise((res) => setTimeout(res, 5))
-      const s = await fetch(`${base}/novel-api/${ROUTES.exploreListStatus.path}`)
-      job = (await valueOf<{ job: ExploreSnapshot | null }>(s)).job
-      if (job?.phase !== 'running') break
-    }
-    const snapshot = must(job, '分类轮次快照')
+    const snapshot = await settle()
+    expect(snapshot.id).toBe(jobId)
     expect(snapshot.phase).toBe('done')
     expect(snapshot.sourceId).toBe(sourceId)
     expect(snapshot.kind).toBe('玄幻')

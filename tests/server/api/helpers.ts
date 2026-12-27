@@ -1,9 +1,12 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import type { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
+import { onTestFinished } from 'vitest'
+import { makeTempDir } from '../../temp-dir.js'
+import { requestUrlOf as requestUrl } from '../../support/fetch-input.js'
+import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { createApiHandler } from '@dsh-novel/server/api/dispatch.js'
 import type { ApiHandlerOptions } from '@dsh-novel/server/api/dispatch.js'
-import type { ApiEnvelope, ApiErrorBody, JobState } from '@dsh-novel/shared/wire.js'
+import type { ApiEnvelope, ApiErrorBody, JobState, SearchJobSnapshot } from '@dsh-novel/shared/wire.js'
 
 /** 起真 http.Server（127.0.0.1:0）承载 dispatch——忠实覆盖 Node 原生 req/res 语义 */
 export async function startServer(
@@ -47,17 +50,71 @@ export async function errorOf(res: Response): Promise<ApiErrorBody> {
 }
 
 /** 抓取替身的入参判形；实现与 services 面共用同一份。 */
-export { requestUrlOf as requestUrl } from '../../support/fetch-input.js'
+export { requestUrl }
 
 /** 轮询 `sources/job-status` 到导入任务终态。`api` 由调用方注入：各套件各有自己的 server base。 */
 export async function waitImport(
   api: (path: string, init?: RequestInit) => Promise<Response>,
   jobId: string,
 ): Promise<JobState> {
-  for (let i = 0; i < 500; i += 1) {
-    const { job } = await valueOf<{ job: JobState | null }>(await api('sources/job-status'))
-    if (job !== null && job.id === jobId && job.phase !== 'running') return job
+  return completedJob<JobState>(jobId, async () => valueOf(await api('sources/job-status')))
+}
+
+/** 整轮消费至服务端关流。流中途切轮的时序由专门的逐帧用例验证。 */
+export async function readSearchFrames(res: Response): Promise<SearchJobSnapshot[]> {
+  const frames: SearchJobSnapshot[] = []
+  for (const event of (await res.text()).split(/\r?\n\r?\n/)) {
+    const data = event
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5))
+      .join('\n')
+    if (data !== '') frames.push((JSON.parse(data) as { job: SearchJobSnapshot }).job)
+  }
+  return frames
+}
+
+type FixturePage = string | Response | null
+
+/** 每条用户流程独占一个服务和数据目录，只替换站点响应。 */
+export async function readingApi(htmlOf: (url: string) => FixturePage | Promise<FixturePage> = () => null) {
+  const dir = await makeTempDir('novel-flow-')
+  const service = await ReadingService.create({
+    dir,
+    fetchImpl: async (input) => {
+      const body = await htmlOf(requestUrl(input))
+      if (body instanceof Response) return body
+      return body === null
+        ? new Response('', { status: 404 })
+        : new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+    },
+  })
+  onTestFinished(() => service.shutdown())
+  const { base, close } = await startServer(service)
+  onTestFinished(close)
+  const api = (path: string, init?: RequestInit) => fetch(`${base}/novel-api/${path}`, init)
+  const importSource = async (source: unknown) => {
+    const { jobId } = await valueOf<{ jobId: string }>(
+      await api('sources/import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ files: [{ name: 's.json', text: JSON.stringify(source) }] }),
+      }),
+    )
+    return waitImport(api, jobId)
+  }
+  return { dir, api, importSource, service, base }
+}
+
+/** 只等待本次提交的任务，避免把上一轮终态当作本次结果。 */
+export async function completedJob<T extends { id: string; phase: string }>(
+  jobId: string,
+  read: () => Promise<{ job: T | null }>,
+): Promise<T> {
+  for (let i = 0; i < 500; i++) {
+    const { job } = await read()
+    if (job?.id === jobId && job.phase !== 'running') return job
     await new Promise((resolve) => setTimeout(resolve, 5))
   }
-  throw new Error('导入任务未在限时内收尾')
+  throw new Error(`后台任务 ${jobId} 未在限时内收尾`)
 }
