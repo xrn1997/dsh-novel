@@ -89,6 +89,36 @@ async function remove(key: string): Promise<void> {
 }
 
 describe('本地文档从上传、重启到删除', () => {
+  it('Markdown 折叠区保留开合与段落边界，原件逐字节下载，TXT 包含完整正文', async () => {
+    const file = Buffer.from(
+      [
+        '<details>',
+        '<summary>工具记录</summary>',
+        '<pre><code>第一行&#10;&#10;  &lt;结果&gt; &amp; 42</code></pre>',
+        '</details>',
+        '',
+        '<details open><summary>补充说明</summary>仅作参考。</details>',
+        '',
+        '后续**回答**。',
+      ].join('\r\n'),
+    )
+    const { bookKey } = await importAndReload('记录.md', file)
+    const original = await api(queries.localOriginal({ id: bookKey }))
+    expect(Buffer.from(await original.arrayBuffer())).toEqual(file)
+    const content = await richChapter(bookKey)
+    const text = '工具记录\n第一行\n\n  <结果> & 42\n补充说明\n仅作参考。\n后续回答。'
+    expect(chapterContentToText(content)).toBe(text)
+    expect([...playUnitStartsByNode(chapterContentLines(content)).values()]).toEqual([0, 1, 3, 4, 5])
+    const exported = await api(queries.exportBook({ sourceId: '__local__', url: bookKey, title: '记录' }))
+    expect((await exported.text()).trimEnd()).toBe(text)
+    const elements = allNodes(content.nodes).filter((node) => node.kind === 'element')
+    expect(elements.filter((node) => node.tag === 'summary')).toHaveLength(2)
+    const folds = elements.filter((node) => node.tag === 'details')
+    expect(folds).toHaveLength(2)
+    expect(folds[0]).not.toHaveProperty('open')
+    expect(folds[1]).toMatchObject({ open: true })
+  })
+
   it('Markdown 的小标题可定位，图文与朗读、导出都取同一章正文', async () => {
     const file = Buffer.from(
       [

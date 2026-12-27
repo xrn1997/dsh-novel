@@ -47,14 +47,32 @@ function pidxElementsOf(block: Element): Map<string, Element> {
   return byPidx
 }
 
+/** 折叠时只有第一个 summary 及其子节点仍可见。只看图文正文的折叠区，不改变宿主容器。 */
+function collapsedParent(el: Element): HTMLDetailsElement | null {
+  const selector = `details[${NOVEL_NODE_ATTR}]:not([open])`
+  let group = el.parentElement?.closest<HTMLDetailsElement>(selector)
+  while (group?.querySelector(':scope > summary')?.contains(el)) {
+    group = group.parentElement?.closest<HTMLDetailsElement>(selector)
+  }
+  return group ?? null
+}
+
+/** 内链与跟读先逐层打开遮住目标的折叠区，再量位置。读屏探针和批量测距不展开。 */
+export function revealTarget(target: Element | null): Element | null {
+  if (target) {
+    for (let parent = collapsedParent(target); parent; parent = collapsedParent(parent)) parent.open = true
+  }
+  return target
+}
+
 export function findAnchorElement(block: Element, anchorId: string | null): Element | null {
   if (anchorId === null) return block
   if (anchorId === HEAD_ANCHOR) return chapterHeadingElement(block)
   const parsed = parsePidxAnchor(anchorId)
   if (parsed !== null) {
-    return pidxElementsOf(block).get(parsed.raw) ?? listenParagraphElement(block, parsed.pidx)
+    return revealTarget(pidxElementsOf(block).get(parsed.raw) ?? listenParagraphElement(block, parsed.pidx))
   }
-  return findNovelNode(block, anchorId)
+  return revealTarget(findNovelNode(block, anchorId))
 }
 
 export interface ReaderGeometrySource {
@@ -110,7 +128,7 @@ export function createReaderGeometry(source: ReaderGeometrySource): ReaderPort {
       const viewTop = spread ? 0 : portViewTop(source.port())
       // 翻页轨道横向移动。以首个排版片段判所属页，同屏标题距离为零，前后页分别为负、正。
       const offset = (el: Element | null | undefined): number | null => {
-        if (!el) return null
+        if (!el || collapsedParent(el)) return null
         if (!spread) return el.getBoundingClientRect().top - viewTop
         const first = el.getClientRects()[0] ?? el.getBoundingClientRect()
         if (first.left >= spread.right) return first.left - spread.left
@@ -134,11 +152,13 @@ export function createReaderGeometry(source: ReaderGeometrySource): ReaderPort {
     currentNode: () =>
       currentNodeOf(source.chapters(), portViewTop(source.port()) + clampTopInset(source.topInset?.())),
     /** 听书段 → 屏上块：段号命中判据归 `client/reader/reader-paragraph.ts`，这里只把块几何换成相对视口顶的偏移。 */
-    targetOffsetOfParagraph: (index, paragraphIndex) => {
+    targetOffsetOfParagraph: (index, paragraphIndex, mode) => {
       const block = source.chapters()[index]
       if (block === null || block === undefined) return null
       const target = listenParagraphElement(block, paragraphIndex)
       if (target === null) return null
+      if (mode === 'reveal') revealTarget(target)
+      else if (collapsedParent(target)) return null
       const rect = target.getBoundingClientRect()
       return { top: rect.top - portViewTop(source.port()), height: rect.height }
     },
@@ -181,7 +201,7 @@ export function currentNodeOf(blocks: ReadonlyArray<HTMLElement | null>, viewTop
     const candidates = flowNodes.length > 0 ? flowNodes : richNodes
     for (const el of candidates) {
       const nodeId = el.getAttribute(NOVEL_NODE_ATTR)
-      if (nodeId === null) continue
+      if (nodeId === null || collapsedParent(el)) continue
       const rect = el.getBoundingClientRect()
       nodes.push({ nodeId, ...spanRelativeTo(rect.top, rect.bottom, viewTop) })
     }
@@ -220,7 +240,7 @@ export function readingPositionAt(blocks: readonly (Element | null)[], viewTop: 
   for (const p of block.querySelectorAll('[data-pidx]')) {
     const raw = p.getAttribute('data-pidx')
     const value = raw === null ? Number.NaN : Number(raw)
-    if (!Number.isInteger(value)) continue
+    if (!Number.isInteger(value) || collapsedParent(p)) continue
     const rect = p.getBoundingClientRect()
     marked.push({ pid: value, ...spanRelativeTo(rect.top, rect.bottom, viewTop) })
   }
@@ -247,7 +267,9 @@ export function elementLeftForParagraph(el: Element, trackLeft: number, listenPa
 }
 
 export function findLiveParagraphElement(track: HTMLElement, listenParagraph: number): Element | null {
-  return track.querySelector('[data-pidx][aria-current="true"]') ?? listenParagraphElement(track, listenParagraph)
+  return revealTarget(
+    track.querySelector('[data-pidx][aria-current="true"]') ?? listenParagraphElement(track, listenParagraph),
+  )
 }
 
 const spansCache = new WeakMap<HTMLElement, { epoch: number; spans: ParagraphHorizontalSpan[] }>()
@@ -262,7 +284,7 @@ function paragraphSpansInTrack(track: HTMLElement, epoch?: number): ParagraphHor
   for (const el of track.querySelectorAll('[data-pidx]')) {
     const raw = el.getAttribute('data-pidx')
     const pid = raw === null ? Number.NaN : Number(raw)
-    if (!Number.isInteger(pid)) continue
+    if (!Number.isInteger(pid) || collapsedParent(el)) continue
     const rects = typeof el.getClientRects === 'function' ? el.getClientRects() : null
     if (rects !== null && rects.length > 0) {
       let minLeft = Number.POSITIVE_INFINITY

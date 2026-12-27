@@ -37,6 +37,8 @@ const blockTags = new Set<ContentTag>([
   'h5',
   'h6',
   'blockquote',
+  'details',
+  'summary',
   'pre',
   'table',
   'ul',

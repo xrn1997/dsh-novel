@@ -7,6 +7,7 @@ import { useCopy, zhTranslate } from '../../copy/index.js'
 import type { Translate } from '../../copy/index.js'
 import type { ClientCoreDeps } from '../../app/deps.js'
 import { findNovelNode, centerInScroller } from '../../app/util.js'
+import { revealTarget } from '../reader-geometry.js'
 import { ChapterBody } from './ChapterBody.js'
 import { ErrorBanner } from '../../ui/bits.js'
 import type { ChapterContent, LinkRole, ReadingTarget, SupplementTarget } from '@dsh-novel/shared/wire.js'
@@ -114,7 +115,7 @@ export function ReaderNotes({
       root.scrollTop = 0
       return
     }
-    centerInScroller(root, anchor)
+    centerInScroller(root, revealTarget(anchor))
   }, [state, current.anchorId])
 
   const follow = (t: ReadingTarget, role: LinkRole): void => {

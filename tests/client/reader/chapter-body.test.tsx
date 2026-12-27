@@ -26,7 +26,7 @@ function element(
   id: string,
   tag: ContentTag,
   children: ContentNode[],
-  over: { rowSpan?: number; colSpan?: number; start?: number; value?: number } = {},
+  over: { rowSpan?: number; colSpan?: number; start?: number; value?: number; open?: true } = {},
 ): ContentNode {
   return {
     kind: 'element',
@@ -37,6 +37,7 @@ function element(
     colSpan: over.colSpan ?? null,
     start: over.start ?? null,
     value: over.value ?? null,
+    ...(over.open ? { open: true } : {}),
   }
 }
 
@@ -131,6 +132,38 @@ describe('剥重复章名后的段号（正文投影 + ChapterBody 偏移）', (
 })
 
 describe('图文面（kind:rich）：白名单 React 映射', () => {
+  it('折叠区按原文初始化，点击摘要独立开合，不影响段号和后续文字', () => {
+    const content = doc([
+      element('d1', 'details', [
+        element('s1', 'summary', [text('工具记录')]),
+        element('pre1', 'pre', [text('第一行\n\n  <结果> & 42')]),
+      ]),
+      element(
+        'd2',
+        'details',
+        [element('s2', 'summary', [text('补充说明')]), element('p2', 'p', [text('仅作参考。')])],
+        { open: true },
+      ),
+      element('p3', 'p', [text('后续回答。')]),
+    ])
+    const view = (listenParagraph: number | null) => (
+      <ChapterBody content={content} bookKey={bookKey} onNavigate={() => {}} listenParagraph={listenParagraph} />
+    )
+    const { rerender } = render(view(null))
+    const first = screen.getByText('工具记录')
+    const second = screen.getByText('补充说明')
+    expect(first.closest('details')?.open).toBe(false)
+    expect(second.closest('details')?.open).toBe(true)
+    fireEvent.click(first)
+    fireEvent.click(second)
+    rerender(view(5))
+    expect(first.closest('details')?.open).toBe(true)
+    expect(second.closest('details')?.open).toBe(false)
+    expect(screen.getByText('后续回答。').getAttribute('aria-current')).toBe('true')
+    fireEvent.click(first)
+    expect(first.closest('details')?.open).toBe(false)
+  })
+
   it('元素照名字映射（p/strong/em/h*/blockquote/pre/code/sup/sub/ul/ol/li）', () => {
     const { container } = render(
       <ChapterBody
@@ -651,6 +684,8 @@ describe('白名单逐标签渲染（编译期挡得住删标签，挡不住渲�
     ol: 1,
     li: 1,
     blockquote: 1,
+    details: 1,
+    summary: 1,
     pre: 1,
     code: 1,
     sup: 1,
@@ -667,7 +702,7 @@ describe('白名单逐标签渲染（编译期挡得住删标签，挡不住渲�
 
   it('白名单标签逐个渲染出自己的元素，子内容一字不丢', () => {
     const tags = Object.keys(RENDER_CASES) as ContentTag[]
-    expect(tags, '夹具自己得真遍历到标签（空表会让下面全绿却什么都没测）').toHaveLength(27)
+    expect(tags, '夹具自己得真遍历到标签（空表会让下面全绿却什么都没测）').toHaveLength(29)
     for (const tag of tags) {
       const { container, unmount } = render(
         <ChapterBody

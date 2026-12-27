@@ -320,6 +320,7 @@ const node: z.ZodType<ContentNode> = z.lazy(() =>
       id,
       children: z.array(node),
       tag: z.custom<ContentTag>((tag) => typeof tag === 'string' && contentTag(tag) === tag),
+      open: z.literal(true).exactOptional(),
       rowSpan: z.int().positive().nullable(),
       colSpan: z.int().positive().nullable(),
       start: z.int().nullable(),

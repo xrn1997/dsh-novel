@@ -30,6 +30,8 @@ export type ContentTag =
   | 'ol'
   | 'li'
   | 'blockquote'
+  | 'details'
+  | 'summary'
   | 'pre'
   | 'code'
   | 'sup'
@@ -66,6 +68,8 @@ export type ContentNode =
       kind: 'element'
       id: string
       tag: ContentTag
+      /** 仅保留 details 的初始展开标志，交互状态由阅读器管理。 */
+      open?: true
       children: ContentNode[]
       rowSpan: number | null
       colSpan: number | null

@@ -9,6 +9,7 @@ import {
   elementLeftForParagraph,
   findLiveParagraphElement,
   findAnchorElement,
+  revealTarget,
 } from '../reader-geometry.js'
 import type { JumpTarget } from '../reader-session-types.js'
 import type { ReadingProbe } from '../reading-probe.js'
@@ -102,7 +103,7 @@ function insideEditableOrControl(target: EventTarget | null): boolean {
   ) {
     return true
   }
-  return target.closest('button, a[href], [role="button"], [role="link"], [role="dialog"]') !== null
+  return target.closest('button, a[href], summary, [role="button"], [role="link"], [role="dialog"]') !== null
 }
 
 function prefersReducedMotion(): boolean {
@@ -353,19 +354,10 @@ export function BookStage(props: BookStageProps): ReactNode {
       setSpreadIndex(0)
       return
     }
-    // 在 effect 落地（DOM 已重排）时立刻抬代际：rAF 测量前若有读探针 / 翻页事件进来，会按新 DOM 重算而不是命中旧跨度。
-    spansEpochRef.current += 1
-    const epoch = spansEpochRef.current
+    const track = trackRef.current
+    if (!track) return
     const measureTrack = (): void => {
-      const track = trackRef.current
-      if (track === null) return
-      const nextCount = computePageCount(
-        track.scrollWidth,
-        layout.columnWidth,
-        layout.columnGap,
-        layout.columnsPerSpread,
-      )
-      setPageCount(nextCount)
+      const epoch = spansEpochRef.current
       const isSameChapterReflow = measuredChapterRef.current === chapterIndex
       const pending = pendingLandRef.current
       const land = pending !== null && pending.chapter === chapterIndex ? pending.at : 'ratio'
@@ -375,9 +367,19 @@ export function BookStage(props: BookStageProps): ReactNode {
       let targetSpread: number
       let alignedToListen = false
       const target = pageTarget?.index === chapterIndex && pageTarget !== consumedTarget.current ? pageTarget : null
+      // 定位可能展开多层折叠区。展开后再读轨道总宽度，目标页才不会被旧页数截断。
+      const element = target ? findAnchorElement(track, target.anchorId) : null
+      const pendingElement =
+        !target && pendingPara !== null ? revealTarget(listenParagraphElement(track, pendingPara)) : null
+      const nextCount = computePageCount(
+        track.scrollWidth,
+        layout.columnWidth,
+        layout.columnGap,
+        layout.columnsPerSpread,
+      )
+      setPageCount(nextCount)
       if (target) {
         consumedTarget.current = target
-        const element = findAnchorElement(track, target.anchorId)
         const first = element?.getClientRects()[0] ?? element?.getBoundingClientRect()
         targetSpread = first
           ? spreadForElementLeft(first.left - track.getBoundingClientRect().left, layout.stride, nextCount.totalSpreads)
@@ -406,7 +408,7 @@ export function BookStage(props: BookStageProps): ReactNode {
           targetSpread = spreadForRatio(ratioRef.current, nextCount.totalSpreads)
         }
       } else if (pendingPara !== null) {
-        const el = listenParagraphElement(track, pendingPara)
+        const el = pendingElement
         if (el !== null) {
           const leftInTrack = elementLeftForParagraph(el, track.getBoundingClientRect().left, pendingPara)
           targetSpread = spreadForElementLeft(leftInTrack, layout.stride, nextCount.totalSpreads)
@@ -445,8 +447,17 @@ export function BookStage(props: BookStageProps): ReactNode {
       if (target) onTargetPlaced?.(target)
       if (target || land === 'start' || land === 'end' || (alignedToListen && crossed)) onReportRatio(landedRatio)
     }
-    const raf = requestAnimationFrame(measureTrack)
+    // toggle 不冒泡。开合与其它重排共用测量，先使段落跨度缓存失效，同帧多层展开只量一次。
+    let raf = 0
+    const schedule = (): void => {
+      spansEpochRef.current += 1
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(measureTrack)
+    }
+    schedule()
+    track.addEventListener('toggle', schedule, true)
     return () => {
+      track.removeEventListener('toggle', schedule, true)
       cancelAnimationFrame(raf)
     }
   }, [
@@ -548,6 +559,10 @@ export function BookStage(props: BookStageProps): ReactNode {
 
   const onBookClick = (event: React.MouseEvent<HTMLDivElement>): void => {
     if (interactiveTarget(event.target)) return
+    if (event.target instanceof Element && event.target.closest('summary')) {
+      onUserIntent()
+      return
+    }
     const selection = typeof window !== 'undefined' ? window.getSelection()?.toString() : ''
     if (selection !== undefined && selection.length > 0) return
     const rect = event.currentTarget.getBoundingClientRect()

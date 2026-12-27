@@ -100,6 +100,88 @@ describe.skipIf(!BROWSER_GATE_ENABLED)('本地书的原生阅读', () => {
     })
   }, 30_000)
 
+  it('Markdown 折叠区可开合，原件保留折叠，内链能定位到收起的正文', async () => {
+    await withReader(560, async (s) => {
+      const { page } = s
+      const file = Buffer.from(
+        [
+          '# 航行日志',
+          '',
+          '[跳到记录](#log)',
+          '',
+          '<details>',
+          '<summary>航线</summary>',
+          '<details><summary>查看记录</summary>',
+          '<pre id="log"><code>第一行&#10;&#10;  &lt;航速&gt; 12 &amp; 13</code></pre>',
+          '</details>',
+          '</details>',
+          '',
+          '接下来的正文。',
+        ].join('\r\n'),
+      )
+      await upload(s, file, '日志.md', 'text/markdown')
+      const chapter = page.locator('[data-chapter="0"]')
+      const summary = chapter.getByText('航线', { exact: true })
+      const inner = chapter.getByText('查看记录', { exact: true })
+      const code = chapter.locator('pre')
+      await summary.waitFor()
+      expect(await inner.isVisible()).toBe(false)
+      await summary.click()
+      await inner.click()
+      expect(await code.innerText()).toBe('第一行\n\n  <航速> 12 & 13')
+      await inner.click()
+      await summary.click()
+      expect(await code.isVisible()).toBe(false)
+      expect(await chapter.getByText('接下来的正文。').isVisible()).toBe(true)
+      await button(page, '下载').click()
+      const [download] = await Promise.all([page.waitForEvent('download'), button(page, '原文件（Markdown）').click()])
+      expect(download.suggestedFilename()).toBe('日志.md')
+      expect(await readFile(await download.path())).toEqual(file)
+      await chapter.getByRole('button', { name: '跳到记录' }).click()
+      await expect.poll(() => code.isVisible()).toBe(true)
+    })
+  }, 30_000)
+
+  it('Markdown 折叠区开合重算页数，翻页阅读能直接跳到收起的末段', async () => {
+    await withReader(920, async (s) => {
+      const { page } = s
+      const file = Buffer.from(
+        [
+          '# 航行日志',
+          '',
+          '[去末段](#last)',
+          '',
+          '<details><summary>查看航线</summary>',
+          '<p>港口和灯塔的距离越来越远。</p>'.repeat(90),
+          '<p id="last">抵达目的地。</p></details>',
+        ].join('\n'),
+      )
+      await upload(s, file, '航线.md', 'text/markdown')
+      await change(page, '小说排版')
+      await change(page, '翻页阅读')
+      const chapter = page.locator('[data-novel-book-stage] [data-chapter="0"]')
+      const summary = chapter.getByText('查看航线', { exact: true })
+      const next = button(page, '下一页')
+      await summary.waitFor()
+      expect(await next.isEnabled()).toBe(false)
+      await summary.click({ position: { x: 6, y: 10 } })
+      await expect.poll(() => next.isEnabled()).toBe(true)
+      await summary.press('Space')
+      await expect.poll(() => next.isEnabled()).toBe(false)
+      await chapter.getByRole('button', { name: '去末段' }).click()
+      const last = chapter.getByText('抵达目的地。', { exact: true })
+      await expect
+        .poll(() =>
+          last.evaluate((el) => {
+            const r = el.getBoundingClientRect()
+            return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+          }),
+        )
+        .toBe(true)
+      expect(await next.isEnabled()).toBe(false)
+    })
+  }, 30_000)
+
   it('窄栏里的 Markdown 保留表格、引用、缩进，长代码可折行，切换版式不写进度', async () => {
     await withReader(360, async (s, host) => {
       const { page } = s

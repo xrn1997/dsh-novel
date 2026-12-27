@@ -30,6 +30,9 @@ const BLOCK_TAGS: ReadonlySet<string> = new Set([
   'h5',
   'h6',
   'blockquote',
+  // 折叠只影响阅读器显示。标题、正文和后续段落在朗读、导出时仍各自成行。
+  'details',
+  'summary',
   'pre',
   'ul',
   'ol',

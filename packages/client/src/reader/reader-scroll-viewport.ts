@@ -257,7 +257,7 @@ export class ReaderScrollViewport {
       if (host.inflightChapter() === null) host.requestChapter(target.index)
       return 'pending'
     }
-    const geometry = host.port.targetOffsetOfParagraph?.(target.index, target.paragraphIndex) ?? null
+    const geometry = host.port.targetOffsetOfParagraph?.(target.index, target.paragraphIndex, 'reveal') ?? null
     const top = geometry?.top ?? host.port.targetOffset(target.index, null)
     if (top === null) {
       host.clearPendingReveal()
@@ -343,7 +343,7 @@ export class ReaderScrollViewport {
     if (a === undefined) return
     let ratio = offsetRatio
     if (anchor?.chapterIndex === chapterIndex && anchor.paragraphIndex >= 0 && a.height > 0) {
-      const geo = host.port.targetOffsetOfParagraph?.(chapterIndex, anchor.paragraphIndex) ?? null
+      const geo = host.port.targetOffsetOfParagraph?.(chapterIndex, anchor.paragraphIndex, 'reveal') ?? null
       if (geo !== null) {
         const top = host.port.scrollTop() + geo.top
         if (top >= a.start - 1 && top <= a.start + a.height + 1) ratio = ratioWithin(a, top)

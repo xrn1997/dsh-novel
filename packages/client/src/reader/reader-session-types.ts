@@ -100,8 +100,12 @@ export interface ReaderPort {
   /** 视口顶所在正文节点；该章没有可定位节点（文字章）或量不到 → null */
   currentNode(): VisibleNode | null
   /** 章内某个播放单元（`[data-pidx]` 块）相对视口顶的偏移与高度；块不在 DOM → null。
-   *  可选：纯文本测试端口可以不给（会话退回章首）。 */
-  targetOffsetOfParagraph?(index: number, paragraphIndex: number): { top: number; height: number } | null
+   *  仅实际定位传 reveal，测量下一段不展开折叠区。纯文本测试端口可以不给（会话退回章首）。 */
+  targetOffsetOfParagraph?(
+    index: number,
+    paragraphIndex: number,
+    mode?: 'reveal',
+  ): { top: number; height: number } | null
 }
 
 /** 一次精确落位的现场：目标 + 落点策略。`write` 决定这一跳算不算阅读动作（`ADR-0094`）；

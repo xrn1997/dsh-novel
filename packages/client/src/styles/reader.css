@@ -1422,6 +1422,18 @@
 .novel-body li {
   margin: var(--novel-sp-1) 0;
 }
+.novel-body details {
+  margin-block: 0.8em;
+  text-indent: 0;
+}
+.novel-body details > summary {
+  display: list-item;
+  cursor: pointer;
+  font-weight: 600;
+}
+.novel-body details[open] > summary {
+  margin-bottom: 0.5em;
+}
 .novel-body blockquote {
   margin: 0.8em 0;
   padding-left: var(--novel-sp-5);

@@ -91,6 +91,21 @@ function geometryOf(parts: { port: FakePort; sentinel?: FakeNode | null; chapter
 }
 
 describe('createReaderGeometry（ReaderPort 的纯几何实现）', () => {
+  it('Markdown 折叠区只为实际定位的朗读段展开，目录和下一段测距保留开合状态', () => {
+    const chapter = document.createElement('div')
+    chapter.innerHTML = `<details data-novel-node="fold">
+      <summary data-novel-node="title" data-pidx="0">细节</summary>
+      <p data-novel-node="body" data-pidx="1">正文</p>
+    </details>`
+    const g = createReaderGeometry({ port: () => null, sentinel: () => null, chapters: () => [chapter] })
+    expect(g.targetOffsets(0, ['title', 'body', 'pidx:1'])).toEqual([0, null, null])
+    expect(g.targetOffsetOfParagraph?.(0, 1)).toBeNull()
+    expect(g.targetOffsetOfParagraph?.(0, 0, 'reveal')).not.toBeNull()
+    expect(g.targetOffsets(0, ['body'])).toEqual([null])
+    expect(g.targetOffsetOfParagraph?.(0, 1, 'reveal')).not.toBeNull()
+    expect(g.targetOffsets(0, ['body'])).toEqual([0])
+  })
+
   it('measureAnchors：章块相对内容原点的偏移 + 渲染高度', () => {
     const c0 = block(100, 200)
     const c1 = block(300, 100)

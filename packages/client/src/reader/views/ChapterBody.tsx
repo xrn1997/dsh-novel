@@ -38,6 +38,8 @@ const TAG_OF: Record<ContentTag, string> = {
   ol: 'ol',
   li: 'li',
   blockquote: 'blockquote',
+  details: 'details',
+  summary: 'summary',
   pre: 'pre',
   code: 'code',
   sup: 'sup',
@@ -197,6 +199,7 @@ function ElementNode({ node, ctx }: { node: Extract<ContentNode, { kind: 'elemen
     colSpan?: number
     start?: number
     value?: number
+    open?: true
   } = {
     id: domNodeId(ctx, node.id),
     'data-novel-node': node.id,
@@ -211,6 +214,8 @@ function ElementNode({ node, ctx }: { node: Extract<ContentNode, { kind: 'elemen
   if (cell && node.colSpan !== null) attrs.colSpan = node.colSpan
   if (!downgrade && node.tag === 'ol' && node.start !== null) attrs.start = node.start
   if (!downgrade && node.tag === 'li' && node.value !== null) attrs.value = node.value
+  // 只传入文档的初始值。开合由原生控件负责，跟读刷新不覆盖读者的操作。
+  if (tag === 'details' && node.open === true) attrs.open = true
   const el = createElement(tag, attrs, ...children)
   // 宽表套一层滚动容器（宽度归容器，滚动归样式层）：表格本体不缩，宿主不被撑宽。
   return node.tag === 'table' && !downgrade ? <div className="novel-table-wrap">{el}</div> : el

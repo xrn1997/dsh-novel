@@ -1,4 +1,5 @@
 import type { AnyNode, Element } from 'domhandler'
+import { PHRASING_TAGS } from '@dsh-novel/shared/content-tags.js'
 import type { ContentNode, ContentTag, LinkRole, ReadingTarget } from '@dsh-novel/shared/wire.js'
 import {
   FindingLog,
@@ -24,7 +25,7 @@ import {
  *
  * ① **两遍走**（调用方编排）：`scanXhtml` 只建映射（原书 id → opaque 锚点 ID、链接），`convertXhtml` 才铸节点、
  *   绑目标；锚点 ID 在第一遍铸好，两遍之间不依赖「遍历顺序一致」这种脆弱约定。
- * ② **原书属性不上树**：只有 `id`（转 opaque 锚点 ID）、表格 rowSpan/colSpan、ol start、li value 进节点；
+ * ② **原书属性不上树**：只有 `id`（转 opaque 锚点 ID）、表格 rowSpan/colSpan、ol start、li value、details open 进节点；
  *   `class`/`title`/`data-*` 静默丢弃，**事件属性与 style 剥除并记告警**。
  * ③ **可见内容不许静默消失**：白名单元素照转，未知元素保留子内容（带锚点的另包一层 span 留住它），
  *   活动/交互元素连子树剥除但**必须记告警**。**正文内联 SVG 是「剥离 + 告警」不是报错**（资源侧 SVG 另说）；
@@ -120,6 +121,8 @@ const CONTENT_TAGS: ReadonlySet<string> = new Set<ContentTag>([
   'ol',
   'li',
   'blockquote',
+  'details',
+  'summary',
   'pre',
   'code',
   'sup',
@@ -464,6 +467,25 @@ function convertChildren(children: readonly AnyNode[], ctx: Ctx): ContentNode[] 
   return out
 }
 
+/** summary 后的裸文本也需要独立的跟读落点。只包连续的行内内容，保留段间空白和原锚点。 */
+function detailsChildren(children: ContentNode[], ctx: Ctx): ContentNode[] {
+  const result: ContentNode[] = []
+  let inline: ContentNode[] = []
+  const flush = (): void => {
+    if (hasVisibleContent(inline)) result.push({ ...containerNode(ctx.nextNodeId(), inline), tag: 'p' })
+    else for (const child of inline) result.push(child)
+    inline = []
+  }
+  for (const child of children) {
+    if (child.kind === 'rule' || (child.kind === 'element' && !PHRASING_TAGS.has(child.tag))) {
+      flush()
+      result.push(child)
+    } else inline.push(child)
+  }
+  flush()
+  return result
+}
+
 function convertElement(el: Element, ctx: Ctx): ContentNode[] {
   const name = localName(el.name)
   // 内联 SVG 是可见图形：连子树剥除（口径见头注③）；告警由 `warnStrippedInlineSvg` 统一发，这里只记数。
@@ -493,7 +515,9 @@ function convertElement(el: Element, ctx: Ctx): ContentNode[] {
     const children = convertChildren(el.children, ctx)
     return anchorId === null ? children : [elementNode('span', anchorId, children, el)]
   }
-  return [elementNode(tag, anchorId ?? ctx.nextNodeId(), convertChildren(el.children, ctx), el)]
+  const id = anchorId ?? ctx.nextNodeId()
+  const children = convertChildren(el.children, ctx)
+  return [elementNode(tag, id, tag === 'details' ? detailsChildren(children, ctx) : children, el)]
 }
 
 /** 结构容器节点（div，四类结构参数恒 null）。元素节点的形状（含「只留明确字段」）只写在这里：`elementNode` 在其上加 tag 与结构参数。 */
@@ -525,6 +549,7 @@ function elementNode(
     colSpan: cell ? positiveInt(attrCi(el, 'colspan')) : null,
     start: tag === 'ol' ? intAttr(attrCi(el, 'start')) : null,
     value: tag === 'li' ? intAttr(attrCi(el, 'value')) : null,
+    ...(tag === 'details' && attrCi(el, 'open') !== null ? { open: true } : {}),
   }
 }
 
