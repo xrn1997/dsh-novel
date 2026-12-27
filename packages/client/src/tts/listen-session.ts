@@ -644,11 +644,7 @@ export class ListenSession {
     const run = this.current
     if (run !== null) {
       const branch = this.branchOf(st.mode)
-      if (this.chapterLoading) {
-        // 章正文在途：暂停必须抬播放代际，否则新章载入完成后会按 resumeToken 自动起播。
-        // 旧图已被换章入口 stop，这里不必再 pause 它。
-        run.playSeq += 1
-      } else if (run.planState.fragments !== null && branch.fragments !== undefined) {
+      if (!this.chapterLoading && run.planState.fragments !== null && branch.fragments !== undefined) {
         // 分片模式：图自己记 (fragmentIndex, offsetSec)，暂停不抬播放代际（续播要接同一份现场）。
         // 语速改成新档、防抖重启还没落地时暂停：活图仍挂着相对旧基准 `fragmentRateBase` 的倍率，
         // 而新回执已按新档合成——保留现场续播会把两层倍率相乘（2x × 2x = 4x）。
@@ -660,9 +656,8 @@ export class ListenSession {
           run.fragmentPaused = branch.fragments.pause()
         }
       } else {
+        // 跳章等待时旧字节音频仍在播。作废新章自动起播的 resumeToken，并暂停所有旧介质。
         run.playSeq += 1
-        // 暂停住分支：字节型停元素保留现场，直出型撤平台队列（本层播放单位是整段，半句续播与段号对不上）。
-        // 收口到**两条**分支：切引擎窗口里旧介质可能还在响。
         this.platform.branches.pauseAll()
       }
     }

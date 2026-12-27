@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BROWSER_TTS_ENGINE_ID, ROUTES, TTS_DEFAULTS, ttsAudioUrl } from '@dsh-novel/shared/wire.js'
 import type { RouteTarget, ShelfEntry, WriteMethod } from '@dsh-novel/shared/wire.js'
 import { shelfEntry } from '../../support/shelf-fixture.js'
+import { deferred } from '../../support/async.js'
 import { apiGet, apiSend } from '../../../packages/client/src/app/api.js'
 import { panelShelf } from '../../../packages/client/src/shelf/panel-shelf.js'
 import {
@@ -1031,33 +1032,41 @@ describe('常驻播放层：跳章、回退链与从阅读位置起播', () => {
     expect(ttsPlayer.get().timerEndAt, '换起播点后定时重新武装').not.toBeNull()
   })
 
-  it('章正文在途时按继续不接：界面已是新章时不许旧章那段继续出声', async () => {
+  it.each([false, true])('跳章等待时暂停=%s：停住旧音频、忽略在途继续，落地后只播新章', async (pause) => {
     await start({ chapterIndex: 0, paragraphIndex: 0 })
     await microtasks()
     const realGet = vi.mocked(apiGet).getMockImplementation()
     if (realGet === undefined) throw new Error('apiGet 缺实现')
-    let release = (): void => {
-      throw new Error('章正文闸未就绪')
-    }
+    const gate = deferred<undefined>()
     vi.mocked(apiGet).mockImplementation(async (path: string) => {
-      if (path.startsWith('chapter') && indexOfPath(path) === 1) {
-        await new Promise<void>((resolve) => {
-          release = resolve
-        })
-      }
+      if (path.startsWith('chapter') && indexOfPath(path) === 1) await gate.promise
       return realGet(path)
     })
-    void skipChapter(1)
+    const previous = activeAudio()
+    const lateEnd = previous.onended
+    const jumping = skipChapter(1)
     await microtasks()
     expect(ttsPlayer.get().loading).toBe(true)
+    expect(previous.paused).toBe(false)
+    if (pause) {
+      pauseListening()
+      expect(previous.paused).toBe(true)
+      lateEnd?.()
+    }
     // 此刻 st.paragraphIndex 还是上一章的那一个：照它起播就是「读数已换章、声音还是旧段」
     resumeListening()
     await microtasks()
     expect(ttsPlayer.get().playing).toBe(false)
-    release()
-    await microtasks(40)
+    gate.resolve(undefined)
+    await jumping
     expect(ttsPlayer.get().chapterIndex).toBe(1)
+    if (pause) {
+      expect(FakeAudio.instances.every((a) => a.paused)).toBe(true)
+      resumeListening()
+      await microtasks()
+    }
     expect(ttsPlayer.get().playing).toBe(true)
+    expect(FakeAudio.instances.filter((a) => !a.paused)).toHaveLength(1)
     expect(activeAudio().src).toBe(ttsAudioUrl(keyOf('第二章第一段。')))
   })
 
