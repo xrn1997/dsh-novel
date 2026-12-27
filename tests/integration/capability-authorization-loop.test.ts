@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { DEFAULT_CAPABILITIES } from '@dsh-novel/server/services/sources/capabilities.js'
 import { bodies, paramOps, queries } from '@dsh-novel/shared/wire.js'
@@ -104,7 +104,10 @@ async function probe(id: string): Promise<SourceProbeReply> {
   return valueOf<SourceProbeReply>(await api(paramOps.sourceProbe.at(id).path, { method: 'POST' }))
 }
 
-beforeAll(async () => {
+beforeEach(async () => {
+  calls.length = 0
+  lanId = ''
+  webId = ''
   dir = await makeTempDir('novel-int-caps-')
   svc = trackService(await ReadingService.create({ dir, fetchImpl: fakeFetch() }))
   ;({ base, close } = await startServer(svc))
@@ -128,13 +131,13 @@ beforeAll(async () => {
   }
 })
 
-afterAll(async () => {
-  await svc.flush()
+afterEach(async () => {
   await close()
+  await svc.shutdown()
 })
 
 describe('能力授权主链路：默认拒 → 授权 → 撤销；未授权 WebView 仍拒', () => {
-  it('① 默认最小授权：私网探针被拒，且抓取边界一条出站都没发', async () => {
+  it('默认最小授权：私网探针被拒，且抓取边界一条出站都没发', async () => {
     expect(await capabilitiesOfSource(lanId)).toEqual(DEFAULT_CAPABILITIES)
     expect(await capabilitiesOfSource(webId)).toEqual(DEFAULT_CAPABILITIES)
 
@@ -146,7 +149,7 @@ describe('能力授权主链路：默认拒 → 授权 → 撤销；未授权 We
     expect(calls.length, '拒绝必须发生在出站之前').toBe(before)
   })
 
-  it('② 授予 net:private → 同一探针可达且状态转 verified；撤销 → 立即再次被拒', async () => {
+  it('授予 net:private → 同一探针可达且状态转 verified；撤销 → 立即再次被拒', async () => {
     const granted = await grant(lanId, { net: 'private' })
     expect(granted).toEqual({ ...DEFAULT_CAPABILITIES, net: 'private' })
 
@@ -164,7 +167,7 @@ describe('能力授权主链路：默认拒 → 授权 → 撤销；未授权 We
     expect(calls.length, '撤销后不再出站').toBe(beforeAgain)
   })
 
-  it('③ 未授权 WebView：章节要求真浏览器时 502 拒绝，不启动浏览器也不出站', async () => {
+  it('未授权 WebView：章节要求真浏览器时 502 拒绝，不启动浏览器也不出站', async () => {
     const res = await api(queries.chapter({ sourceId: webId, url: WEB_BOOK, index: 0 }))
     expect(res.status).toBe(502)
     const error = await errorOf(res)
@@ -173,7 +176,7 @@ describe('能力授权主链路：默认拒 → 授权 → 撤销；未授权 We
     expect(calls.some((url) => url.includes('/c/1.html'))).toBe(false)
   })
 
-  it('④ 授权写口边界：非法位 400 且状态不变；空 body 是幂等读', async () => {
+  it('授权写口边界：非法位 400 且状态不变；空 body 是幂等读', async () => {
     const badNet = await api(paramOps.sourceCapabilities.at(lanId).path, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -200,7 +203,7 @@ describe('能力授权主链路：默认拒 → 授权 → 撤销；未授权 We
     expect(await valueOf<SourceCapabilities>(idempotent)).toEqual(DEFAULT_CAPABILITIES)
   })
 
-  it('⑤ 授权跨重启保留，撤销也跨重启保留（不是只活在内存里）', async () => {
+  it('授权跨重启保留，撤销也跨重启保留（不是只活在内存里）', async () => {
     expect(await grant(lanId, { net: 'private', webview: true })).toMatchObject({ net: 'private', webview: true })
     await svc.flush()
 
@@ -231,7 +234,7 @@ describe('能力授权主链路：默认拒 → 授权 → 撤销；未授权 We
     }
   })
 
-  it('⑥ 导出不泄露能力字段：公开投影只带能力表，盘上 raw 不含 capabilities', async () => {
+  it('导出不泄露能力字段：公开投影只带能力表，盘上 raw 不含 capabilities', async () => {
     const granted = await grant(lanId, { net: 'private', webview: true })
     expect(granted).toMatchObject({ net: 'private', webview: true })
 

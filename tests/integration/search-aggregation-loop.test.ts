@@ -1,13 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { mergeBooks } from '@dsh-novel/shared/merge-by-book.js'
 import { summarizeRound } from '@dsh-novel/shared/round-summary.js'
 import { bodies, ROUTES } from '@dsh-novel/shared/wire.js'
 import type { JobEnvelope, SearchGroup, SearchJobSnapshot, SearchPlan, SourcePublic } from '@dsh-novel/shared/wire.js'
 import { must, pick } from '../support/fixture.js'
 import { deferred } from '../support/async.js'
-import { makeTempDir, trackService } from '../temp-dir.js'
-import { requestUrl, startServer, valueOf, waitImport } from '../server/api/helpers.js'
+import { completedJob, readingApi, readSearchFrames, valueOf } from '../server/api/helpers.js'
 
 /**
  * 聚合搜索主链路（只走 `/novel-api`）：多源导入 → 参与计划 → 后台任务 → 增量快照。
@@ -50,20 +48,10 @@ function sourceOf(name: string, base: string): Record<string, unknown> {
   }
 }
 
-let svc: ReadingService
-let base = ''
-let close: () => Promise<void>
-const sourceIds: Record<string, string> = {}
-/** 每站被真正发出的搜索请求数：用来证明「拒绝 / 收窄」发生在出站之前。 */
-const searchesByHost = new Map<string, number>()
+let api: Awaited<ReturnType<typeof readingApi>>['api']
+let sourceIds: Record<string, string>
+let searches: string[]
 let holdB: Promise<void> | undefined
-
-const api = (path: string, init?: RequestInit): Promise<Response> => fetch(`${base}/novel-api/${path}`, init)
-
-function noteSearch(url: string): void {
-  const host = new URL(url).host
-  searchesByHost.set(host, (searchesByHost.get(host) ?? 0) + 1)
-}
 
 /** 提交一轮后台搜索并等到终态；返回终态快照（`since=0` 的整轮读面）。 */
 async function runSearch(keyword: string, ids?: string[]): Promise<SearchJobSnapshot> {
@@ -74,12 +62,7 @@ async function runSearch(keyword: string, ids?: string[]): Promise<SearchJobSnap
       body: JSON.stringify(bodies.searchJob(keyword, ids)),
     }),
   )
-  for (let i = 0; i < 500; i += 1) {
-    const { job } = await valueOf<JobEnvelope<SearchJobSnapshot>>(await api('search/job-status?since=0'))
-    if (job !== null && job.id === jobId && job.phase !== 'running') return job
-    await new Promise((resolve) => setTimeout(resolve, 5))
-  }
-  throw new Error('搜索任务未在限时内收尾')
+  return completedJob<SearchJobSnapshot>(jobId, async () => valueOf(await api('search/job-status?since=0')))
 }
 
 function groupOf(snapshot: SearchJobSnapshot, host: string): SearchGroup {
@@ -89,56 +72,27 @@ function groupOf(snapshot: SearchJobSnapshot, host: string): SearchGroup {
   )
 }
 
-beforeAll(async () => {
-  const dir = await makeTempDir('novel-int-search-')
-  svc = trackService(
-    await ReadingService.create({
-      dir,
-      fetchImpl: async (input: RequestInfo | URL) => {
-        const url = new URL(requestUrl(input))
-        noteSearch(url.toString())
-        if (url.host === 'a.example') {
-          return new Response(SEARCH_A, { headers: { 'content-type': 'text/html; charset=utf-8' } })
-        }
-        if (url.host === 'b.example') {
-          if (holdB !== undefined) await holdB
-          return new Response(SEARCH_B, { headers: { 'content-type': 'text/html; charset=utf-8' } })
-        }
-        if (url.host === 'fail.example') {
-          return new Response('site down', { status: 500, headers: { 'content-type': 'text/plain' } })
-        }
-        return new Response('', { status: 404 })
-      },
-    }),
-  )
-  ;({ base, close } = await startServer(svc))
-
-  const started = await valueOf<{ jobId: string }>(
-    await api('sources/import', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(
-        bodies.import([
-          { name: 'a.json', text: JSON.stringify(sourceOf('A站', A)) },
-          { name: 'b.json', text: JSON.stringify(sourceOf('B站', B)) },
-          { name: 'fail.json', text: JSON.stringify(sourceOf('故障站', FAIL)) },
-        ]),
-      ),
-    }),
-  )
-  expect(await waitImport(api, started.jobId)).toMatchObject({
+beforeEach(async () => {
+  searches = []
+  holdB = undefined
+  const site = await readingApi(async (address) => {
+    const { host } = new URL(address)
+    searches.push(host)
+    if (host === 'a.example') return SEARCH_A
+    if (host === 'b.example') {
+      if (holdB !== undefined) await holdB
+      return SEARCH_B
+    }
+    return host === 'fail.example' ? new Response('site down', { status: 500 }) : null
+  })
+  api = site.api
+  const job = await site.importSource([sourceOf('A站', A), sourceOf('B站', B), sourceOf('故障站', FAIL)])
+  expect(job).toMatchObject({
     kind: 'import',
     phase: 'done',
     counts: { ok: 3, failed: 0 },
   })
-  for (const source of await valueOf<SourcePublic[]>(await api('sources'))) {
-    sourceIds[source.name] = source.id
-  }
-})
-
-afterAll(async () => {
-  await svc.flush()
-  await close()
+  sourceIds = Object.fromEntries((await valueOf<SourcePublic[]>(await api('sources'))).map((s) => [s.name, s.id]))
 })
 
 describe('聚合搜索主链路：多源后台任务 → 相关性分档 → 按书归并 → 游标读快照', () => {
@@ -215,17 +169,11 @@ describe('聚合搜索主链路：多源后台任务 → 相关性分档 → 按
   })
 
   it('⑤ 点名收窄：重复 id 只请求一次，未知 id 跳过，未被点名的站一个请求都不发', async () => {
-    const beforeA = searchesByHost.get('a.example') ?? 0
-    const beforeB = searchesByHost.get('b.example') ?? 0
-    const beforeFail = searchesByHost.get('fail.example') ?? 0
-
     const a = must(sourceIds['A站'], 'A 站 id')
     const snapshot = await runSearch('斗罗', [a, 'missing', a])
     expect(snapshot).toMatchObject({ total: 1, done: 1, phase: 'done' })
     expect(groupOf(snapshot, 'A站').hits).toHaveLength(2)
-    expect(searchesByHost.get('a.example')).toBe(beforeA + 1)
-    expect(searchesByHost.get('b.example')).toBe(beforeB)
-    expect(searchesByHost.get('fail.example')).toBe(beforeFail)
+    expect(searches).toEqual(['a.example'])
   })
 
   it('搜索切轮时，已连接的 SSE 直接收到新轮和它的首组，不因旧轮收尾而断开', async () => {
@@ -239,16 +187,15 @@ describe('聚合搜索主链路：多源后台任务 → 相关性分档 → 按
           body: JSON.stringify(bodies.searchJob('甲')),
         }),
       )
-      await vi.waitFor(() => expect(svc.searchJobSnapshot()).toMatchObject({ id: jobId, done: 2, phase: 'running' }))
+      await expect
+        .poll(async () => (await valueOf<JobEnvelope<SearchJobSnapshot>>(await api('search/job-status'))).job)
+        .toMatchObject({ id: jobId, done: 2, phase: 'running' })
       const stream = await api(ROUTES.searchJobStream.path, { signal: AbortSignal.timeout(5000) })
       const next = await runSearch('斗罗', [must(sourceIds['A站'], 'A站')])
-      const frames = (await stream.text())
-        .trim()
-        .split('\n\n')
-        .map((line) => (JSON.parse(line.slice('data: '.length)) as JobEnvelope<SearchJobSnapshot>).job)
+      const frames = await readSearchFrames(stream)
       expect(frames[0]).toMatchObject({ id: jobId, phase: 'running', next: 2 })
       expect(frames[1]).toMatchObject({ id: next.id, phase: 'running', next: 0 })
-      expect(frames.flatMap((job) => (job?.id === next.id ? job.added : []))).toEqual(next.added)
+      expect(frames.flatMap((job) => (job.id === next.id ? job.added : []))).toEqual(next.added)
       expect(frames.at(-1)).toMatchObject({ id: next.id, phase: 'done' })
     } finally {
       holdB = undefined
@@ -267,7 +214,7 @@ describe('聚合搜索主链路：多源后台任务 → 相关性分档 → 按
       const status = async () =>
         must((await valueOf<JobEnvelope<SearchJobSnapshot>>(await api(ROUTES.searchJobStatus.path))).job, '搜索快照')
       const { jobId } = await valueOf<{ jobId: string }>(await post(ROUTES.searchJob.path, bodies.searchJob('斗罗')))
-      await vi.waitFor(async () => expect(await status()).toMatchObject({ id: jobId, done: 2, phase: 'running' }))
+      await expect.poll(status).toMatchObject({ id: jobId, done: 2, phase: 'running' })
       expect((await post(ROUTES.searchJobCancel.path, {})).status).toBe(400)
       expect(await valueOf(await stop(old.id))).toEqual({ cancelled: false })
       const before = await status()
@@ -281,9 +228,8 @@ describe('聚合搜索主链路：多源后台任务 → 相关性分档 → 按
   })
 
   it('⑥ 点名的源全不在参与集：total=0 且零请求，不落回「空即全部」', async () => {
-    const before = [...searchesByHost.values()].reduce((sum, n) => sum + n, 0)
     const snapshot = await runSearch('斗罗', ['not-a-participant'])
     expect(snapshot).toMatchObject({ total: 0, done: 0, phase: 'done', added: [] })
-    expect([...searchesByHost.values()].reduce((sum, n) => sum + n, 0)).toBe(before)
+    expect(searches).toEqual([])
   })
 })
