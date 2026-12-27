@@ -78,11 +78,9 @@ export class ChapterDirectorPlugin {
   /** 「开着但没选模型」只 warn 一次：这是配置状态，不是每章都要刷的重复错误。 */
   private warnedMissingRoute = false
   /** 在途去重：同 `planKey` 不重复起飞；`finally` 清空。 */
-  private readonly inFlight = new Map<string, Promise<void>>()
+  private readonly inFlight = new Map<string, { plan: TtsChapterPlan; task: Promise<void> }>()
   /** 在途请求的取消控制器：`dispose()` 立即中止，卸载后不再继续 LLM 流。 */
   private readonly controllers = new Set<AbortController>()
-  /** 还在途的计划键：卸载时要把它们的 `directorPending` 落回 false，别让「在跑」跨进程挂着。 */
-  private readonly pendingPlanKeys = new Set<string>()
   /** 插件已卸载：晚到的模型回执只许丢弃，不许在卸载后再写图 / 计划。 */
   private disposed = false
 
@@ -115,16 +113,16 @@ export class ChapterDirectorPlugin {
     const llm = this.llm?.(config.route)
     if (llm === undefined) return false
     if (selectDirectorCandidates(plan, config.maxFragments).length === 0) return false
-    if (this.inFlight.has(plan.planKey)) return true
+    const pending = this.inFlight.get(plan.planKey)
+    // 删书再加可能生成同键同版本的新计划。旧回执不会交给它，也不要留下永远等待的标记。
+    if (pending !== undefined) return pending.plan === plan
     if (this.inFlight.size >= MAX_CONCURRENT_DIRECTOR) return false
     const task: Promise<void> = this.run(plan, config, catalog, llm).catch((error: unknown) => {
       this.warn(`章节导演任务失败（保留规则版）：${plan.planKey}`, error)
     })
-    this.inFlight.set(plan.planKey, task)
-    this.pendingPlanKeys.add(plan.planKey)
+    this.inFlight.set(plan.planKey, { plan, task })
     const settleSlot = (): void => {
-      this.pendingPlanKeys.delete(plan.planKey)
-      if (this.inFlight.get(plan.planKey) === task) this.inFlight.delete(plan.planKey)
+      if (this.inFlight.get(plan.planKey)?.task === task) this.inFlight.delete(plan.planKey)
     }
     // 两个分支都收口：warn 自身若抛（注入的日志缝），也不能把这里变成 unhandled rejection。
     void task.then(settleSlot, settleSlot)
@@ -137,6 +135,7 @@ export class ChapterDirectorPlugin {
     config: DirectorLiveConfig
     catalog: DirectorCatalog
     signal?: AbortSignal
+    check?: () => void
   }): Promise<DirectorOrganizeSummary> {
     if (this.isDisposed()) throw new DirectorUnavailableError('插件已卸载，无法执行 AI 整理')
     if (params.config.route === null) {
@@ -201,6 +200,7 @@ export class ChapterDirectorPlugin {
     // 期间用户完全可能刚切换过性别。重读落空（无图 / 读失败）才沿用 catalog 的约束。
     const graphKey = params.plan.storageKey ?? params.plan.identityKey ?? params.plan.bookKey
     const fresh = await this.graphStore.peekRecord(graphKey)
+    params.check?.()
     if (this.isDisposed()) throw new DirectorUnavailableError('插件已卸载，AI 整理结果已丢弃')
     // 回执与取消可能同时到：取消是写盘前的硬闸（调度层只抑制响应，拦不住已落的约束）。
     if (params.signal?.aborted === true || controller.signal.aborted) {
@@ -243,7 +243,7 @@ export class ChapterDirectorPlugin {
   /** 测试与卸载等待面：等在途任务全部收口（生产不依赖它，`schedule` 已 fire-and-forget）。 */
   async settle(): Promise<void> {
     while (this.inFlight.size > 0) {
-      await Promise.all([...this.inFlight.values()])
+      await Promise.all([...this.inFlight.values()].map(({ task }) => task))
     }
   }
 
@@ -259,12 +259,11 @@ export class ChapterDirectorPlugin {
     }
     this.controllers.clear()
     // 在途计划的「复核中」旗标随卸载落回 false：否则缓存里的计划会一直带着 true 被复听取走
-    for (const planKey of this.pendingPlanKeys) {
+    for (const planKey of this.inFlight.keys()) {
       this.planStore.patch(planKey, (live) =>
         live.directorPending === true ? { ...live, directorPending: false } : live,
       )
     }
-    this.pendingPlanKeys.clear()
   }
 
   /** 在途任务数（测试断言去重；生产不读）。 */
@@ -316,8 +315,7 @@ export class ChapterDirectorPlugin {
 
     // 卸载后的迟到回执：一行都不写（图、计划都随插件生命周期作废）。
     if (this.isDisposed()) return
-    const latest = this.planStore.get(plan.planKey)
-    if (latest === null || latest.planVersion !== plan.planVersion) return
+    if (this.planStore.get(plan.planKey) !== plan) return
     const validFragmentIds = new Set(plan.fragments.map((fragment) => fragment.id))
     const validEntityIds = this.entityIdSet(plan, catalog)
     const parsed = parseDirectorResponse(raw, validFragmentIds, validEntityIds)
@@ -340,7 +338,7 @@ export class ChapterDirectorPlugin {
     const graphKey = plan.storageKey ?? plan.identityKey ?? plan.bookKey
     // 同显式整理：写盘前重读现状；后台路径的请求快照同样可能落后于用户此间的性别切换。
     const fresh = await this.graphStore.peekRecord(graphKey)
-    if (this.isDisposed()) return
+    if (this.isDisposed() || this.planStore.get(plan.planKey) !== plan) return
     const liveCatalog: DirectorCatalog = fresh === null ? catalog : { ...catalog, constraints: fresh.constraints }
     const genderLocked = userGenderLockLookup(
       liveCatalog.constraints,
@@ -372,7 +370,7 @@ export class ChapterDirectorPlugin {
     // 写图期间可能发生插件卸载、用户纠错或换参：已卸载/失效计划一律不落回。
     if (this.isDisposed()) return
     const current = this.planStore.get(plan.planKey)
-    if (current === null || current.planVersion !== plan.planVersion) {
+    if (current !== plan) {
       // 约束已经写进图谱、计划却已作废：顾问约束不许留下来当长期噪音
       await this.revertDirectorConstraints(graphKey, changes.constraints)
       return
@@ -685,7 +683,7 @@ export class ChapterDirectorPlugin {
 
   private clearPending(plan: TtsChapterPlan): void {
     const current = this.planStore.get(plan.planKey)
-    if (current === null || current.planVersion !== plan.planVersion) return
+    if (current !== plan) return
     this.planStore.patch(plan.planKey, (live) =>
       live.planVersion === current.planVersion ? { ...live, directorPending: false } : live,
     )

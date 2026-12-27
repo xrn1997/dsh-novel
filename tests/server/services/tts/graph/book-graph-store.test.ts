@@ -536,7 +536,7 @@ describe('BookGraphStore · 身份换轨迁移（改书名 / 作者）', () => {
       fromStorageKey: oldKey,
       toStorageKey: newKey,
       targetIdentity: newIdentity,
-      dropSource: true,
+      shouldDropSource: () => true,
     })
 
     const migrated = await new BookGraphStore(dir).loadOrCreate(newIdentity, 'https://a/1')
@@ -566,7 +566,7 @@ describe('BookGraphStore · 身份换轨迁移（改书名 / 作者）', () => {
       fromStorageKey: oldKey,
       toStorageKey: newKey,
       targetIdentity: newIdentity,
-      dropSource: false,
+      shouldDropSource: () => false,
     })
 
     const target = await store.loadOrCreate(newIdentity, 'https://a/2')
@@ -594,7 +594,7 @@ describe('BookGraphStore · 身份换轨迁移（改书名 / 作者）', () => {
           fromStorageKey: oldKey,
           toStorageKey: newKey,
           targetIdentity: newIdentity,
-          dropSource: true,
+          shouldDropSource: () => true,
         }),
       ).rejects.toThrow('disk full')
 

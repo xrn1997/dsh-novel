@@ -509,18 +509,18 @@ describe('并发去重与旧 planKey 迟到丢弃', () => {
     expect((await graphStore.loadOrCreate(identity, BOOK_KEY)).constraints).toEqual([])
   })
 
-  it('期间计划已被更高版本替换：不拿旧回执覆盖新计划', async () => {
+  it.each([1, 2])('计划已重建为版本 %i（同键重加或升级），不拿旧回执覆盖它', async (planVersion) => {
     const plan = basePlan()
     const llm = controlledClient()
     const { planStore, plugin } = setup({ llm: () => llm.client })
     planStore.set(plan)
     plugin.schedule(plan, live, { entities, constraints: [] })
-    const newer = { ...plan, planVersion: 2, fragments: plan.fragments.map((item) => ({ ...item })) }
+    const newer = { ...plan, planVersion, fragments: plan.fragments.map((item) => ({ ...item })) }
     planStore.set(newer)
     llm.resolve(answerOf({ fragmentId: 'ch2:p0:f0', speakerName: '林三', confidence: 0.95 }))
     await plugin.settle()
     const after = must(planStore.get(plan.planKey), '计划')
-    expect(after.planVersion).toBe(2)
+    expect(after.planVersion).toBe(planVersion)
     expect(after.fragments).toEqual(newer.fragments)
   })
 

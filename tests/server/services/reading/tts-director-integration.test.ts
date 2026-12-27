@@ -1,4 +1,7 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { readFile, readdir } from 'node:fs/promises'
+import path from 'node:path'
+import { deferred } from '../../../support/async.js'
 import { resolveConfig } from '@dsh-novel/server/config.js'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import type { DirectorLlmClient } from '@dsh-novel/server/services/tts/director/llm-bridge.js'
@@ -90,17 +93,13 @@ function controlledClient(): {
   }
 }
 
-let svc: ReadingService
-let bookKey: string
-let sourceId: string
-const llm = controlledClient()
-
-beforeAll(async () => {
+async function makeDirector(fetcher = fetchImpl) {
+  const llm = controlledClient()
   const dir = await makeTempDir('novel-director-reading-')
-  svc = trackService(
+  const svc = trackService(
     await ReadingService.create({
       dir,
-      fetchImpl,
+      fetchImpl: fetcher,
       config: resolveConfig({
         ttsDirectorEnabled: true,
         ttsDirectorProvider: 'test-provider',
@@ -112,8 +111,8 @@ beforeAll(async () => {
     }),
   )
   const imported = await svc.importOne(rawSource)
-  sourceId = must(imported.sourceId, '导入源 id')
-  bookKey = BOOK_URL
+  const sourceId = must(imported.sourceId, '导入源 id')
+  const bookKey = BOOK_URL
   svc.shelfAdd(bookKey, { sourceId, title: '导演之书', author: '某作者' })
   await svc.ttsEnginePut('http:director', {
     name: '导演引擎',
@@ -124,14 +123,95 @@ beforeAll(async () => {
       { id: 'v2', name: '白桦' },
     ],
   })
-})
+  return { svc, bookKey, sourceId, llm, dir }
+}
 
-afterAll(async () => {
-  await svc.flush()
-})
+async function derivedFiles(dir: string): Promise<string[]> {
+  const files = await readdir(dir, { recursive: true })
+  const data = files.filter(
+    (file) => /^tts-(graph|plans)$/.test(file.split(path.sep)[0] ?? '') && file.endsWith('.json'),
+  )
+  return Promise.all(data.sort().map(async (file) => file + (await readFile(path.join(dir, file), 'utf8'))))
+}
 
 describe('ReadingService × 章节导演', () => {
+  it('读取演员表期间移除作品，旧书名不会重新出现在同作者的改名候选中', async () => {
+    const { svc, bookKey, sourceId } = await makeDirector()
+    const engineId = 'http:director'
+    const cast = svc.ttsBookCast({ bookKey, engineId })
+    await Promise.all([svc.removeBook(bookKey), expect(cast).rejects.toThrow(/书架/)])
+    const other = `${BASE}/new/`
+    svc.shelfAdd(other, { sourceId, title: '导演之书续篇', author: '某作者' })
+    expect((await svc.ttsBookCast({ bookKey: other, engineId })).titleRewriteSuggestions).toEqual([])
+  })
+
+  it('跨源共享同一章计划，来回切换与移除一个架位都只返回当前书键', async () => {
+    const { svc, bookKey, sourceId } = await makeDirector()
+    const other = `${BASE}/same-title/`
+    svc.shelfAdd(other, { sourceId, title: '导演之书', author: '某作者' })
+    const plan = (key: string) => svc.ttsPlanChapter({ bookKey: key, chapterIndex: 1, engineId: 'builtin:baidu' })
+    const first = await plan(bookKey)
+    expect(await plan(other)).toMatchObject({ planKey: first.planKey, bookKey: other })
+    expect(await plan(bookKey)).toMatchObject({ planKey: first.planKey, bookKey })
+    await svc.removeBook(bookKey)
+    expect(await plan(other)).toMatchObject({ planKey: first.planKey, bookKey: other })
+  })
+
+  it('改名迁移未完成时重新加入原作，两个架位都保留用户的听书偏好', async () => {
+    const { svc, bookKey, sourceId } = await makeDirector()
+    const other = `${BASE}/other/`
+    const engine = 'http:director'
+    await svc.ttsSaveCast({ bookKey, engine, mode: 'single' })
+    svc.shelfPatch(bookKey, { title: '修订版' })
+    svc.shelfAdd(other, { sourceId, title: '导演之书', author: '某作者' })
+    await svc.flush()
+    for (const key of [bookKey, other]) {
+      expect(await svc.ttsBookCast({ bookKey: key, engineId: engine, lite: true }), key).toMatchObject({
+        mode: 'single',
+      })
+    }
+  })
+
+  it.each(['移除', '移除再加', '改名再改回'])('%s后，迟到的正文不能写回旧章计划和图谱', async (action) => {
+    const started = deferred<undefined>()
+    const resume = deferred<undefined>()
+    const { svc, bookKey, sourceId, dir } = await makeDirector(async (input) => {
+      if (requestUrl(input).includes('/c/2.html')) {
+        started.resolve(undefined)
+        await resume.promise
+      }
+      return fetchImpl(input)
+    })
+    const pending = svc.ttsPlanChapter({ bookKey, chapterIndex: 1, engineId: 'builtin:baidu' })
+    await started.promise
+    if (action === '改名再改回') {
+      svc.shelfPatch(bookKey, { title: '另一部作品' })
+      svc.shelfPatch(bookKey, { title: '导演之书' })
+      await svc.flush()
+    } else {
+      await svc.removeBook(bookKey)
+      if (action === '移除再加') svc.shelfAdd(bookKey, { sourceId, title: '导演之书', author: '某作者' })
+    }
+    const before = await derivedFiles(dir)
+    resume.resolve(undefined)
+    await expect(pending).rejects.toThrow(/书架|身份/)
+    await svc.flush()
+    expect(await derivedFiles(dir)).toEqual(before)
+  })
+
+  it('AI 整理等待模型期间移除最后一个架位，不写回迟到的角色', async () => {
+    const { svc, bookKey, llm, dir } = await makeDirector()
+    const pending = svc.ttsOrganizeCast({ bookKey, engine: 'http:director', chapterIndex: 1 })
+    await vi.waitFor(() => expect(llm.calls.length).toBe(1))
+    await svc.removeBook(bookKey)
+    llm.resolve(JSON.stringify({ newEntities: [{ name: '药老', gender: 'male' }] }))
+    await expect(pending).rejects.toThrow(/书架/)
+    await svc.flush()
+    expect(await derivedFiles(dir)).toEqual([])
+  })
+
   it('先返回带 directorPending 的规则计划，模型迟到才抬 planVersion 修补', async () => {
+    const { svc, bookKey, llm } = await makeDirector()
     const params = {
       bookKey,
       chapterIndex: 0,
@@ -139,7 +219,8 @@ describe('ReadingService × 章节导演', () => {
       voice: 'v1',
       mode: 'expressive' as const,
     }
-    const first = await svc.ttsPlanChapter(params)
+    const [first, concurrent] = await Promise.all([svc.ttsPlanChapter(params), svc.ttsPlanChapter(params)])
+    expect(concurrent).toMatchObject({ planKey: first.planKey, directorPending: true })
     expect(first.directorPending, '规则计划立刻返回，后台导演在途').toBe(true)
     expect(llm.calls, '排了一次后台请求').toHaveLength(1)
     const target = must(
@@ -177,6 +258,7 @@ describe('ReadingService × 章节导演', () => {
   })
 
   it('directorCatalogOf 过滤掉已剔除与未准入的实体，不塞给导演名册', async () => {
+    const { svc, bookKey, llm } = await makeDirector()
     await svc.ttsPlanChapter({
       bookKey,
       chapterIndex: 1,
@@ -222,6 +304,8 @@ describe('ReadingService × 章节导演', () => {
   })
 
   it('ttsOrganizeCast 整理未确认实体与别名、写入导演约束并递增 graphRevision', async () => {
+    const { svc, bookKey, llm } = await makeDirector()
+    await svc.ttsPlanChapter({ bookKey, chapterIndex: 1, engineId: 'http:director', mode: 'expressive' })
     const beforeCast = await svc.ttsBookCast({ bookKey, engineId: 'http:director' })
     const beforeRev = beforeCast.graphRevision
     const callsBefore = llm.calls.length

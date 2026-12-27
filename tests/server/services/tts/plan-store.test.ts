@@ -2,30 +2,13 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { buildPlanKey, PlanStore } from '@dsh-novel/server/services/tts/plan-store.js'
-import type { TtsChapterPlan } from '@dsh-novel/shared/wire.js'
+import { chapterPlan as planOf } from '../../../support/shelf-fixture.js'
 import { makeTempDir } from '../../../temp-dir.js'
 
 /**
  * 章计划内存缓存：键是九元组的确定性哈希，值是整章计划；容量有界（LRU），
  * 按书失效给用户纠错 / 改配置留出口。
  */
-
-function planOf(patch: Partial<TtsChapterPlan> = {}): TtsChapterPlan {
-  return {
-    planKey: 'k0',
-    planVersion: 1,
-    bookKey: 'book-1',
-    identityKey: 'identity-1',
-    chapterIndex: 3,
-    effectiveTier: 'T1',
-    mode: 'multi',
-    profileFingerprint: 'fp',
-    fragments: [],
-    castSummary: [],
-    generatedAt: 1,
-    ...patch,
-  }
-}
 
 describe('buildPlanKey', () => {
   const input = {

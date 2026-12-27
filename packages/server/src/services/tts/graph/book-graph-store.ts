@@ -522,13 +522,13 @@ export class BookGraphStore {
    * 计划键含身份串，换轨后不可复用（由门面失效）；**用户的人工纠错与音色锁必须活下来**，
    * 所以图谱是合并而不是丢弃：约束按 id 并集（同 id 保留目标），实体目标缺则整条搬、
    * 两边都有时只补目标缺的引擎锁（不搬历史计数，避免同一本书的提及数翻倍）。
-   * `dropSource = true`（旧键已无其它架位引用）时，合并成功后删掉旧文件。
+   * 合并成功后再判断旧键是否仍有架位引用，只有已离架才删旧文件。
    */
   async migrateIdentity(opts: {
     fromStorageKey: string
     toStorageKey: string
     targetIdentity: BookIdentity
-    dropSource: boolean
+    shouldDropSource: () => boolean
   }): Promise<void> {
     if (opts.fromStorageKey === opts.toStorageKey || this.disposed) return
     const source = await this.withKey(opts.fromStorageKey, async () => {
@@ -583,16 +583,7 @@ export class BookGraphStore {
       target.updatedAt = Date.now()
       await this.persist(target)
     })
-    if (opts.dropSource && !this.isDisposed()) {
-      // 删源也走源键的串行链并作废排程：另一条架位若正在 recordChapterEntities(源键)，
-      // 链外删除会被它读到旧快照后写回，旧图谱复活并与新键分裂。
-      this.deleteEpochs.set(opts.fromStorageKey, (this.deleteEpochs.get(opts.fromStorageKey) ?? 0) + 1)
-      this.communityScheduled.delete(opts.fromStorageKey)
-      await this.withKey(opts.fromStorageKey, async () => {
-        this.cache.delete(opts.fromStorageKey)
-        if (this.dir !== null) await fs.rm(this.fileOf(opts.fromStorageKey), { force: true })
-      })
-    }
+    if (!this.isDisposed() && opts.shouldDropSource()) await this.deleteGraph(opts.fromStorageKey)
   }
 
   /**

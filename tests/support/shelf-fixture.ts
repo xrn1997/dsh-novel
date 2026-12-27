@@ -1,7 +1,6 @@
-import type { ShelfEntry } from '@dsh-novel/shared/wire.js'
+import type { ShelfEntry, TtsChapterPlan } from '@dsh-novel/shared/wire.js'
 
-/** 书架条目的最小夹具（听书面用例共用）：只写判据关心的格，其余给稳定的缺省。
- *  两处用例曾各抄一份（`tts-bar` / `tts-mini`）；字段集由 `ShelfEntry` 钉，抄本会各自漂移。 */
+/** 阅读与听书共用的书架夹具，非关键字段取稳定缺省值。 */
 export function shelfEntry(over: Partial<ShelfEntry> = {}): ShelfEntry {
   return {
     sourceId: 's1',
@@ -11,5 +10,22 @@ export function shelfEntry(over: Partial<ShelfEntry> = {}): ShelfEntry {
     progress: { chapterIndex: 0, offsetRatio: 0, updatedAt: 0 },
     addedAt: 0,
     ...over,
+  }
+}
+
+export function chapterPlan(patch: Partial<TtsChapterPlan> = {}): TtsChapterPlan {
+  return {
+    planKey: 'k0',
+    planVersion: 1,
+    bookKey: 'book-1',
+    identityKey: 'identity-1',
+    chapterIndex: 3,
+    effectiveTier: 'T1',
+    mode: 'multi',
+    profileFingerprint: 'fp',
+    fragments: [],
+    castSummary: [],
+    generatedAt: 1,
+    ...patch,
   }
 }

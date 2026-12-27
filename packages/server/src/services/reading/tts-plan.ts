@@ -7,7 +7,6 @@ import { castGenderScoreOf, genderOfCastScore } from '@dsh-novel/shared/cast-gen
 import { chapterContentToText, splitParagraphs } from '@dsh-novel/shared/chapter-text.js'
 import { NARRATOR_ENTITY_ID, isTtsMode, ttsModesForTier } from '@dsh-novel/shared/wire.js'
 import type {
-  BookIdentity,
   CancelReceipt,
   ChapterContent,
   TtsBookCastView,
@@ -239,13 +238,13 @@ export class TtsPlan {
     const engineId = params.engineId.trim()
     if (engineId === '') throw new InvalidRequestError(`${label}需带非空 engineId`)
 
-    const shelfBook = this.deps.shelf.get(bookKey)
-    if (shelfBook === undefined) throw new BookNotOnShelfError(bookKey)
+    const { shelfBook, identity, check } = this.castTargetOf(bookKey)
     const tts = this.requireTts()
-    const identity = identityOf(shelfBook.title, shelfBook.author ?? null)
     const source = await tts.service.planningSource(engineId)
+    check()
     const { profile, voices, scope } = source
     const graph = await this.deps.graphStore.loadCasting(identity, bookKey, engineId, scope, voices)
+    check()
     const requestedMode: TtsMode = params.mode ?? graph.preferredMode ?? 'expressive'
     if (!isTtsMode(requestedMode)) throw new InvalidRequestError('章计划的 mode 需为 single / multi / expressive')
     const mode = clampTtsMode(requestedMode, profile.tier)
@@ -255,6 +254,7 @@ export class TtsPlan {
     const paragraphs = splitParagraphs(
       chapterContentToText(await this.deps.getChapterContent(shelfBook.sourceId, bookKey, chapterIndex)),
     )
+    check()
     const narratorVoice = this.narratorOf(graph, scope, params.voice?.trim() ?? '', voices)
     const castChapter = (caster: SlotCaster, carry?: ChapterCarryState) => {
       const draft = planChapter({
@@ -298,12 +298,13 @@ export class TtsPlan {
       narratorVoice,
       designOnly,
       castChapter,
+      check,
     }
   }
 
   /** 播放独占计划缓存、跨章滑窗、导演与章实体记账。命中计划时只补记滑窗，不重新选角。 */
   async planChapter(params: ChapterPlanRequest): Promise<TtsChapterPlan> {
-    const { bookKey, chapterIndex, identityKey, source, graph, mode, paragraphs, narratorVoice, castChapter } =
+    const { bookKey, chapterIndex, identityKey, source, graph, mode, paragraphs, narratorVoice, castChapter, check } =
       await this.prepareChapter(params, 'playback')
     const { scope, voices, profile } = source
     const { storageKey } = graph
@@ -332,14 +333,13 @@ export class TtsPlan {
     // 选角器按书隔离（`castSlotCasterFor` 的容量淘汰与 LRU 次序）：A 书的「近期别声」不会串到 B 书
     const castKey = JSON.stringify([storageKey, scope])
     const caster = this.castSlotCasterFor(castKey)
-    const cached = await this.deps.planStore.load(planKey, storageKey)
+    // 并发首播可能同时读到磁盘缺席。生成前同步复查，避免替换已经交给后台导演的计划对象。
+    const cached = (await this.deps.planStore.load(planKey, storageKey)) ?? this.deps.planStore.get(planKey)
+    check()
     if (cached !== null) {
-      // 命中即同一份计划：选角（含分引擎锁 / 画像拟合 / 滑窗）已经落在这份对象上，
-      // 不再用占位哈希重算——那会把用户锁定音色悄悄换掉。旁白改变由 graphRevision
-      // 的写入（PUT /tts/cast）换键，不是在这里二次指派。
-      // 但这一章的指派必须补记进滑窗：缓存命中不该绕过「近期别声」的避让集。
+      // 指派和历史按作品共享，播放位置仍属于本次请求的架位。
       caster.observe(cached.fragments, chapterIndex)
-      return cached
+      return cached.bookKey === bookKey ? cached : { ...cached, bookKey }
     }
 
     // 跨章 carry：只接相邻章（上一章就是 chapterIndex - 1）；跳章 / 导出隔离一律冷启动
@@ -403,6 +403,7 @@ export class TtsPlan {
     // 选角读全局提及数 / 定档：这次入图后，其它章已生成的计划依据的是旧历史。
     // 只保留刚完成的这一份，其余按书失效——复听旧章才会按最新历史重排，而不是拿回
     // 「无历史」时的指派（章实记录刻意不动 graphRevision，计划键看不到这层变化）。
+    check()
     if (outcome.changed) this.deps.planStore.invalidateBook(storageKey, planKey)
     return plan
   }
@@ -456,8 +457,9 @@ export class TtsPlan {
 
   /** 导出独立选角，不读写播放滑窗、计划缓存或章节历史。 */
   private async prepareDrama(p: TtsDramaExportStartBody): Promise<DramaExportStart> {
-    const { bookKey, chapterIndex, engineId, graph, source, narratorVoice, designOnly, castChapter } =
+    const { bookKey, chapterIndex, engineId, graph, source, narratorVoice, designOnly, castChapter, check } =
       await this.prepareChapter(p, 'export')
+    check()
     const { hasVoiceDesign } = source.profile
     const cast = castChapter(new SlotCaster())
     const entities: Record<string, DramaVoiceEntity> = {}
@@ -507,14 +509,16 @@ export class TtsPlan {
     const engineId = p.engine.trim()
     if (bookKey === '') throw new InvalidRequestError('选角写口需带非空 bookKey')
     if (engineId === '') throw new InvalidRequestError('选角写口需带非空 engineId')
-    const { identity, storageKey } = this.castTargetOf(bookKey)
+    const { identity, storageKey, check } = this.castTargetOf(bookKey)
     const { scope, voices } = await this.castSource(engineId)
+    check()
     // 宁炸不猜：没有目录就没有可信作用域，写下的旁白 / 角色锁永远读不回来。让用户先把这一源配好。
     // 但 `mode` 是**与引擎无关**的全局偏好：清单没取回、引擎刚被删时也得能存，不能跟着一起拒。
     const needsScope = p.narratorVoiceId !== undefined || p.voiceLock !== undefined
     if (scope === null && needsScope)
       throw new TtsSynthesisError('TTS_ENGINE_UNAVAILABLE', `朗读源未就绪，暂不能保存该源的角色音色：${engineId}`)
     await this.deps.graphStore.loadCasting(identity, bookKey, engineId, scope, voices)
+    check()
     // 旁白与角色锁共用同一个作用域：`voiceScope` 只跟着旁白一起写，避免存下指向另一目录的音色。
     const narrator =
       scope !== null && p.narratorVoiceId !== undefined ? { narratorVoiceId: p.narratorVoiceId, voiceScope: scope } : {}
@@ -524,8 +528,10 @@ export class TtsPlan {
         ...(p.mode === undefined ? {} : { preferredMode: p.mode }),
       })
     }
+    check()
     if (p.voiceLock !== undefined && scope !== null)
       await this.deps.graphStore.setEntityVoiceLock(storageKey, p.voiceLock.entityId, scope, p.voiceLock.voiceId)
+    check()
     this.deps.planStore.invalidateBook(storageKey)
     return this.castViewOf(bookKey, engineId)
   }
@@ -539,8 +545,9 @@ export class TtsPlan {
     const engineId = p.engine.trim()
     if (bookKey === '') throw new InvalidRequestError('纠错写口需带非空 bookKey')
     if (engineId === '') throw new InvalidRequestError('纠错写口需带非空 engineId')
-    const { identity, storageKey } = this.castTargetOf(bookKey)
+    const { identity, storageKey, check } = this.castTargetOf(bookKey)
     await this.deps.graphStore.loadOrCreate(identity, bookKey)
+    check()
     if (p.action === 'remove') {
       await this.deps.graphStore.removeConstraint(storageKey, p.constraintId)
     } else {
@@ -554,6 +561,7 @@ export class TtsPlan {
       }
       await this.deps.graphStore.appendConstraint(storageKey, constraint)
     }
+    check()
     this.deps.planStore.invalidateBook(storageKey)
     return this.castViewOf(bookKey, engineId)
   }
@@ -567,15 +575,13 @@ export class TtsPlan {
     const engineId = p.engine.trim()
     if (bookKey === '') throw new InvalidRequestError('AI 整理需带非空 bookKey')
     if (engineId === '') throw new InvalidRequestError('AI 整理需带非空 engineId')
-    const shelfBook = this.deps.shelf.get(bookKey)
-    if (shelfBook === undefined) throw new BookNotOnShelfError(bookKey)
+    const { shelfBook, identity, storageKey, check } = this.castTargetOf(bookKey)
     const route = directorRouteOf(this.deps.live)
     if (route === null) {
       throw new InvalidRequestError('请先在设置 → 听书 → 章节导演里选择服务商与模型')
     }
-    const identity = identityOf(shelfBook.title, shelfBook.author ?? null)
-    const storageKey = storageKeyOf(identity, bookKey)
     const graph = await this.deps.graphStore.loadOrCreate(identity, bookKey)
+    check()
     const targetChapter = p.chapterIndex ?? shelfBook.listen?.chapterIndex ?? shelfBook.progress.chapterIndex
     if (!Number.isInteger(targetChapter) || targetChapter < 0) {
       throw new InvalidRequestError('AI 整理的 chapterIndex 需为非负整数')
@@ -591,6 +597,7 @@ export class TtsPlan {
       log.warn(`AI 整理读取第 ${targetChapter} 章正文失败，仅整理现有名册：`, e)
     }
 
+    check()
     let draftFragments: TtsPlanFragment[] = []
     let castSummary: TtsChapterPlan['castSummary'] = []
     if (paragraphs.length > 0) {
@@ -641,6 +648,7 @@ export class TtsPlan {
     }
 
     const summary = await this.deps.director.organize({
+      check,
       plan,
       config: {
         enabled: true,
@@ -652,6 +660,7 @@ export class TtsPlan {
       ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
     })
 
+    check()
     this.deps.planStore.invalidateBook(storageKey)
     return {
       view: await this.castViewOf(bookKey, engineId),
@@ -660,20 +669,27 @@ export class TtsPlan {
   }
 
   /** 选角目标：书必须在架上（身份与 storageKey 都从架位元数据来）。 */
-  private castTargetOf(bookKey: string): { identity: BookIdentity; storageKey: string } {
+  private castTargetOf(bookKey: string) {
     const shelfBook = this.deps.shelf.get(bookKey)
     if (shelfBook === undefined) throw new BookNotOnShelfError(bookKey)
     const identity = identityOf(shelfBook.title, shelfBook.author ?? null)
-    return { identity, storageKey: storageKeyOf(identity, bookKey) }
+    return {
+      shelfBook,
+      identity,
+      storageKey: storageKeyOf(identity, bookKey),
+      check: this.deps.derived.guard(shelfBook),
+    }
   }
 
   /** 把磁盘记录投影成 wire 视图：当前引擎的锁 / 缺锁标记 / 改名候选都在这一处翻；`lite` 只读旁白与模式。 */
   private async castViewOf(bookKey: string, engineId: string, opts?: { lite?: boolean }): Promise<TtsBookCastView> {
     if (bookKey === '') throw new InvalidRequestError('选角视图需带非空 bookKey')
     if (engineId === '') throw new InvalidRequestError('选角视图需带非空 engineId')
-    const { identity, storageKey } = this.castTargetOf(bookKey)
+    const { identity, storageKey, check } = this.castTargetOf(bookKey)
     const { scope, profile, voices } = await this.castSource(engineId)
+    check()
     const record = await this.deps.graphStore.loadCasting(identity, bookKey, engineId, scope, voices)
+    check()
     const mode =
       profile === null
         ? (record.preferredMode ?? 'expressive')
@@ -737,6 +753,7 @@ export class TtsPlan {
         }
       })
     const titleRewriteSuggestions = await this.deps.graphStore.findTitleRewriteCandidates(identity)
+    check()
     const constraints: TtsCastConstraintView[] = record.constraints.map((constraint) => ({
       id: constraint.id,
       kind: constraint.kind,
