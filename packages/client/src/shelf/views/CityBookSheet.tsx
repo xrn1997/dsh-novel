@@ -130,7 +130,9 @@ export function CityBookSheet({
             </div>
           ) : null}
           {search.error === null ? null : (
-            <div className="novel-err novel-note-sm">{t('city.cross.interrupted', { detail: search.error })}</div>
+            <div role="alert" className="novel-err novel-note-sm">
+              {t('city.cross.interrupted', { detail: search.error })}
+            </div>
           )}
           {/* 收口的三种说法互不冒充：被停止 ≠ 问完了没货，一家没被问到 ≠ 搜了没命中。 */}
           {ownRound !== null && !ownRound.running && ownRound.cancelled ? (
@@ -237,7 +239,7 @@ function SheetRow({
   const t = useCopy()
   const url = row.url
   return (
-    <div className="novel-city-srcrow">
+    <div className="novel-city-srcrow" role="group" aria-label={row.sourceName}>
       {showSource ? <span className="novel-city-srcrow-who">{row.sourceName}</span> : null}
       {row.listed === null ? null : <span className="novel-city-srcrow-last">{row.listed}</span>}
       {!showLast || row.lastChapterName === null ? null : (

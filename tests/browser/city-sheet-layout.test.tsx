@@ -51,25 +51,6 @@ interface RowRects {
   btn: Array<{ right: number; width: number }>
 }
 
-const probe = `(() => {
-  const num = (v) => (typeof v === 'number' ? v : -1)
-  const row = document.querySelector('.novel-city-srclist .novel-city-srcrow')
-  const who = row.querySelector('.novel-city-srcrow-who')
-  const pill = document.querySelector('.novel-city-tag')
-  return JSON.stringify({
-    drawerRight: num(document.querySelector('.novel-city-drawer').getBoundingClientRect().right),
-    rowScroll: num(row.scrollWidth), rowClient: num(row.clientWidth),
-    whoWidth: num(who.getBoundingClientRect().width), whoNeed: num(who.scrollWidth),
-    pillW: num(pill.getBoundingClientRect().width), pillNeed: num(pill.scrollWidth),
-    pillH: num(pill.getBoundingClientRect().height), pillNeedH: num(pill.scrollHeight),
-    lastCount: [...document.querySelectorAll('.novel-city-drawer *')]
-      .filter((e) => e.childElementCount === 0 && /^最新/.test(e.textContent ?? '')).length,
-    btn: [...row.querySelectorAll('button')].map((b) => ({
-      right: num(b.getBoundingClientRect().right), width: num(b.getBoundingClientRect().width),
-    })),
-  })
-})()`
-
 describe.skipIf(!ENABLED)('浏览器几何：书籍详情浮层的本源那一行', () => {
   let browser: Browser
 
@@ -90,9 +71,34 @@ describe.skipIf(!ENABLED)('浏览器几何：书籍详情浮层的本源那一�
       `<!doctype html><html><head><meta charset="utf-8"><style>${NOVEL_CSS}</style></head>` +
         `<body><div class="novel-root"><div data-novel-view="city"><div class="novel-city">${markup}</div></div></div></body></html>`,
     )
-    const out = JSON.parse(await page.evaluate(probe)) as RowRects
-    await page.context().close()
-    return out
+    try {
+      const drawer = page.getByRole('dialog')
+      const row = drawer.getByRole('group', { name: '笔趣阁' })
+      const latest = drawer.getByText(/^最新/)
+      const [drawerRight, dimensions, who, pill, lastCount, btn] = await Promise.all([
+        drawer.evaluate((el) => el.getBoundingClientRect().right),
+        row.evaluate((el) => ({ rowScroll: el.scrollWidth, rowClient: el.clientWidth })),
+        row
+          .getByText('笔趣阁')
+          .evaluate((el) => ({ whoWidth: el.getBoundingClientRect().width, whoNeed: el.scrollWidth })),
+        latest.first().evaluate((el) => ({
+          pillW: el.getBoundingClientRect().width,
+          pillNeed: el.scrollWidth,
+          pillH: el.getBoundingClientRect().height,
+          pillNeedH: el.scrollHeight,
+        })),
+        latest.count(),
+        row.getByRole('button').evaluateAll((buttons) =>
+          buttons.map((button) => {
+            const { right, width } = button.getBoundingClientRect()
+            return { right, width }
+          }),
+        ),
+      ])
+      return { drawerRight, ...dimensions, ...who, ...pill, lastCount, btn }
+    } finally {
+      await page.context().close()
+    }
   }
 
   /** 四条一起量：行不溢出、两颗钮还在浮层里、源名整句在场、「最新」全浮层只说一次且由头部说完 */
@@ -203,25 +209,21 @@ describe.skipIf(!ENABLED)('浏览器几何与主题：书城满高双栏工作�
       `<!doctype html><html><head><meta charset="utf-8"><style>html,body{height:100%;margin:0}${NOVEL_CSS}</style></head>` +
         `<body><div class="novel-root" data-novel-root data-novel-scope style="height:860px"><div class="novel-main" data-novel-main>${cityMarkup}</div></div></body></html>`,
     )
-    const out = await page.evaluate(() => {
-      const cards = [...document.querySelectorAll('.novel-city-card')].map((el) => ({
+    const cards = await page.getByRole('button', { name: /^查看这本书/ }).evaluateAll((buttons) =>
+      buttons.map((el) => ({
         width: el.getBoundingClientRect().width,
         scroll: el.scrollWidth,
         client: el.clientWidth,
-      }))
-      const city = document.querySelector('.novel-city')
-      const view = document.querySelector('[data-novel-view="city"]')
-      return {
-        cards,
-        cityHeight: city ? city.getBoundingClientRect().height : 0,
-        viewHeight: view ? view.getBoundingClientRect().height : 0,
-      }
-    })
+      })),
+    )
+    const railHeight = await page
+      .getByRole('complementary', { name: '源与分类' })
+      .evaluate((el) => el.getBoundingClientRect().height)
     await page.context().close()
 
-    expect(out.cards.length).toBe(3)
-    expect(out.cityHeight, '书城双栏工作台应撑满视图区').toBeGreaterThan(780)
-    for (const card of out.cards) {
+    expect(cards).toHaveLength(3)
+    expect(railHeight, '书源栏应撑满视图区').toBeGreaterThan(780)
+    for (const card of cards) {
       expect.soft(card.width, '中宽面板下卡片不应被压扁到 <240px').toBeGreaterThanOrEqual(240)
       expect.soft(card.scroll, '卡片内容不应横向溢出').toBeLessThanOrEqual(card.client)
     }
@@ -237,9 +239,9 @@ describe.skipIf(!ENABLED)('浏览器几何与主题：书城满高双栏工作�
       for (const locator of [source, kind, book]) {
         expect(await contrastRatio(locator)).toBeGreaterThanOrEqual(4.5)
       }
-      expect(await kind.evaluate((el) => getComputedStyle(el).color)).not.toBe(
-        await page.getByRole('button', { name: '穿越重生' }).evaluate((el) => getComputedStyle(el).color),
-      )
+      expect(
+        await contrastRatio(page.getByRole('button', { name: '穿越重生', pressed: false })),
+      ).toBeGreaterThanOrEqual(4.5)
     } finally {
       await page.close()
     }

@@ -218,7 +218,7 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
               </button>
               {/* 分类只长在**选中的那个源**下面：归属由嵌套说，不再另起一列、也不再写一遍源名 */}
               {on ? (
-                <div className="novel-city-kids" ref={kidsRef}>
+                <div className="novel-city-kids" role="group" aria-label={s.name} ref={kidsRef}>
                   <div className="novel-city-searchbox sm">
                     <Icon name="search" className="novel-city-searchicon" />
                     <input
@@ -299,17 +299,30 @@ export function CityView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): Re
               {headKind === null ? null : <div className="novel-city-note">{t('city.orderNote')}</div>}
             </div>
           ) : null}
-          {sourcesError === null ? null : <div className="novel-err novel-note-sm novel-city-err">{sourcesError}</div>}
+          {sourcesError === null ? null : (
+            <div role="alert" className="novel-err novel-note-sm novel-city-err">
+              {sourcesError}
+            </div>
+          )}
           {/* 抓失败说在这一条横幅上：已到的书单留在原位、尾行只报跑到哪儿。
               被停止的那一轮到不了这里——`useExploreJob` 已把「任务已取消」那句咽掉，停止不是失败。 */}
-          {error === null ? null : <div className="novel-err novel-note-sm novel-city-err">{error}</div>}
+          {error === null ? null : (
+            <div role="alert" className="novel-err novel-note-sm novel-city-err">
+              {error}
+            </div>
+          )}
           {sources !== null && cityEmptyState(sources.length) === 'no-sources' ? (
             <EmptyState title={t('city.noSources')} hint={t('city.noSources.hint')} />
           ) : (
             <>
               {empty === null ? (
                 <div className="novel-city-gridwrap">
-                  <div className="novel-city-grid">
+                  <div
+                    className="novel-city-grid"
+                    role="group"
+                    aria-label={headKind ?? undefined}
+                    aria-busy={round?.running ?? false}
+                  >
                     {books.map((b, i) => {
                       const meta = cityMeta(b)
                       const key = rowKey(b, i)

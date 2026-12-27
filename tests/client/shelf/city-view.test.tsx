@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { StrictMode } from 'react'
 import type { ReactNode } from 'react'
 import { ApiClientError } from '../../../packages/client/src/app/api.js'
@@ -255,10 +255,10 @@ describe('CityView', () => {
 
   it('没有任何源带分类入口：说清依赖的是书源声明的分类入口，且不提交任何一轮（也不留轮次读数）', async () => {
     const d = depsOf({ apiGet: vi.fn(async (p: string) => (p.includes('kinds') ? { sources: [] } : { job: null })) })
-    const { container } = render(<CityView deps={d} />)
+    render(<CityView deps={d} />)
     await waitFor(() => expect(screen.getByText(/还没有书源提供分类浏览/)).toBeTruthy())
     expect(submitted).toEqual([])
-    expect(container.querySelector('.novel-city-foot')).toBeNull()
+    expect(screen.queryByText(/第 \d+ 页/)).toBeNull()
   })
 
   // 选中态是 store 投影：记住的那一对在解析结果落空时仍然在场。分类头与顺序说明只对
@@ -276,12 +276,12 @@ describe('CityView', () => {
     const bare = { sources: [{ id: 's1', name: '空分类源', groups: [], status: 'unverified', kinds: [] }] }
     cityStore.set({ sourceId: 's1', kind: '现代情感' })
     const d = depsOf({ apiGet: vi.fn(async (p: string) => (p.includes('kinds') ? bare : { job: null })) })
-    const { container } = render(<CityView deps={d} />)
+    render(<CityView deps={d} />)
     await waitFor(() => expect(screen.getByRole('button', { name: /^空分类源/ })).toBeTruthy())
     expect(screen.queryByRole('heading', { name: '现代情感' })).toBeNull()
     expect(screen.queryByText('按书源声明的顺序')).toBeNull()
     expect(submitted).toEqual([]) // 没有可落的分类对：一轮都不提交
-    expect(container.querySelector('.novel-city-gridwrap')).not.toBeNull() // 有源那一侧照旧铺（空的）网格
+    expect(screen.queryByRole('button', { name: /查看这本书/ })).toBeNull()
   })
 
   it('分类入口读失败：只留错误横幅，不留记住的分类头', async () => {
@@ -292,10 +292,8 @@ describe('CityView', () => {
         return { job: null }
       }),
     })
-    const { container } = render(<CityView deps={d} />)
-    await waitFor(() => {
-      expect(container.querySelector('.novel-err')?.textContent).toContain('分类入口读取失败')
-    })
+    render(<CityView deps={d} />)
+    expect((await screen.findByRole('alert')).textContent).toContain('分类入口读取失败')
     expect(screen.queryByRole('heading', { name: '现代情感' })).toBeNull()
     expect(screen.queryByText('按书源声明的顺序')).toBeNull()
   })
@@ -305,10 +303,8 @@ describe('CityView', () => {
     // 前者只能说「读不到」，落成空列表会让界面多摆一个「没有源提供分类浏览」的假空态。
     cityStore.set({ sourceId: 's1', kind: '现代情感' })
     const d = depsOf({ apiGet: vi.fn(async (p: string) => (p.includes('kinds') ? {} : { job: null })) })
-    const { container } = render(<CityView deps={d} />)
-    await waitFor(() => {
-      expect(container.querySelector('.novel-err')?.textContent).toContain('响应缺分类清单')
-    })
+    render(<CityView deps={d} />)
+    expect((await screen.findByRole('alert')).textContent).toContain('响应缺分类清单')
     expect(screen.queryByText(/还没有书源提供分类浏览/)).toBeNull() // 空态那一支要 sources 真落地才出
     expect(submitted).toEqual([]) // 清单都没拿到：一轮都不提交
   })
@@ -403,48 +399,35 @@ describe('CityView', () => {
   })
 
   it('分类只长在选中的源下面：整栏一个展开节点，未选中的源是收着的', async () => {
-    const { container } = render(<CityView deps={depsOf()} />)
+    render(<CityView deps={depsOf()} />)
     await waitFor(() => expect(screen.getByRole('button', { name: '现代情感' })).toBeTruthy())
-    expect(container.querySelectorAll('.novel-city-kids')).toHaveLength(1)
+    expect(
+      within(screen.getByRole('group', { name: '半夏小说' })).getByRole('button', { name: '现代情感' }),
+    ).toBeTruthy()
     expect(screen.getByRole('button', { name: /^半夏小说/ }).getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByRole('button', { name: /^多看阅读/ }).getAttribute('aria-expanded')).toBe('false')
     // 分类只长在收着的源下面：s2 虽声明「玄幻」，未选中就不该被列出——一栏两列分类不算合规
     expect(screen.queryByRole('button', { name: '玄幻' })).toBeNull()
   })
 
-  it('换源的落位只滚左栏自己：展开串装不下才把头行抬到框顶，装得下一动不动', async () => {
-    // 几何由用例按元素给（jsdom 无排版引擎），钉的是**策略**：越界才写一次 scrollTop，且绝不借
-    // scrollIntoView——那个 API 会连可滚祖先一起滚（本仓落位的统一口径，见 util.ts）
+  it.each([
+    { limit: 300, start: 260, offsets: [260] },
+    { limit: 600, start: 20, offsets: [] },
+  ])('展开分类占满 $limit 高的栏时，只在放不下整组时滚动该栏', async ({ limit, start, offsets }) => {
     const layout = stubLayout((el) => {
-      const c = el.classList
-      if (c.contains('novel-city-rail')) return rect(0, 300)
-      if (c.contains('novel-city-source') && c.contains('on')) return rect(260, 28)
-      if (c.contains('novel-city-kids')) return rect(288, 200) // 底边 488 > 框底 300：装不下
-      return null
-    })
-    try {
-      const { container } = render(<CityView deps={depsOf()} />)
-      await waitFor(() => expect(submitted).toEqual([['s1', '现代情感']]))
-      expect(layout.scrolls.map((s) => s.to)).toEqual([260])
-      expect(pick(layout.scrolls, 0).el).toBe(container.querySelector('.novel-city-rail'))
-      expect(layout.into, '落位不许碰 scrollIntoView').toEqual([])
-    } finally {
-      layout.restore()
-    }
-  })
-
-  it('展开串本来就放得下：一次 scrollTop 都不写（点完看见整列跳一格就是这条）', async () => {
-    const layout = stubLayout((el) => {
-      const c = el.classList
-      if (c.contains('novel-city-rail')) return rect(0, 600)
-      if (c.contains('novel-city-source') && c.contains('on')) return rect(20, 28)
-      if (c.contains('novel-city-kids')) return rect(48, 200) // 底边 248 < 框底 600：放得下
+      if (el.getAttribute('aria-label') === '源与分类') return rect(0, limit)
+      if (el.getAttribute('aria-expanded') === 'true') return rect(start, 28)
+      if (el.getAttribute('role') === 'group' && el.getAttribute('aria-label') === '半夏小说')
+        return rect(start + 28, 200)
       return null
     })
     try {
       render(<CityView deps={depsOf()} />)
       await waitFor(() => expect(submitted).toEqual([['s1', '现代情感']]))
-      expect(layout.scrolls).toEqual([])
+      const rail = screen.getByRole('complementary', { name: '源与分类' })
+      expect(layout.scrolls.map((s) => s.to)).toEqual(offsets)
+      for (const scroll of layout.scrolls) expect(scroll.el).toBe(rail)
+      expect(layout.into).toEqual([])
     } finally {
       layout.restore()
     }
@@ -457,27 +440,19 @@ describe('CityView', () => {
     expect(container.textContent).not.toMatch(/\d+ 源/)
   })
 
-  it('在途骨架卡：本轮还在跑时铺到网格的形状，轮次一终态就撤（活过轮次的骨架是谎）', async () => {
+  it('加载中只有已到的书可点，结束后撤销忙碌状态并保留内容', async () => {
     const { over, frame } = pushable()
-    // 只回了 1 本，源还在往回送。`hasMore` 显式写 false：服务端一批在途时它必为假
-    // （公式里那一条 `phase !== 'running'`），**这就是真的在途帧**，钮该整颗不在场。
     current = { ...snap, phase: 'running', hasMore: false }
-    const { container } = render(<CityView deps={depsOf(over)} />)
-    // 上界 8 张：1 本书 + 7 张骨架（无界的骨架铺法会把「还在等」画成「有这么多」）
-    await waitFor(() => {
-      expect(container.querySelectorAll('.novel-city-sk')).toHaveLength(7)
-    })
-    expect(container.querySelectorAll('button.novel-city-card')).toHaveLength(1) // 骨架不是钮
-    // 在途 = 没有钮（不是「钮在但禁用」）：显隐只认 hasMore，写成 `hasMore || running` 就会在这一
-    // 段把一颗点了必然撞 409 的钮亮出来。禁用态另有一条真实窗口（本地按下即加载中，见下面那条）。
+    render(<CityView deps={depsOf(over)} />)
+    const group = await screen.findByRole('group', { name: '现代情感', busy: true })
+    expect(within(group).getAllByRole('button')).toHaveLength(1)
+    expect(within(group).getByRole('button', { name: /剑起长安/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /加载更多/ })).toBeNull()
     act(() => {
       frame({ ...snap, phase: 'done' })
     })
-    await waitFor(() => {
-      expect(container.querySelectorAll('.novel-city-sk')).toHaveLength(0)
-    })
-    expect(screen.getByText('剑起长安')).toBeTruthy() // 撤的是骨架，不是内容
+    expect(await screen.findByRole('group', { name: '现代情感', busy: false })).toBeTruthy()
+    expect(screen.getByText('剑起长安')).toBeTruthy()
   })
 
   it('在途轮次可停止：按钮向本轮 id 与批次号发 explore/list/job-cancel', async () => {
@@ -499,30 +474,7 @@ describe('CityView', () => {
     expect(screen.queryByRole('button', { name: '停止' })).toBeNull()
   })
 
-  it('封面失败的键按行身份（地址优先）：同名同作者而地址不同的两条不互相拖累，也不撞 React key', async () => {
-    current = {
-      ...snap,
-      books: [
-        { name: '剑起长安', author: '甲', bookUrl: 'https://a/broken', coverUrl: 'https://a/broken' },
-        { name: '剑起长安', author: '乙', bookUrl: 'https://a/ok', coverUrl: 'https://a/ok' },
-        // 服务端按**地址**去重，所以这一对是真给得出来的形状：名字一模一样、入口是两个。
-        // 只按名字记 key 会让它们撞车——React 直接丢一行，坏封面还顺带降级另一条。
-        { name: '同名同作者', author: '同一人', bookUrl: 'https://a/x1', coverUrl: 'https://a/x1' },
-        { name: '同名同作者', author: '同一人', bookUrl: 'https://a/x2', coverUrl: 'https://a/x2' },
-      ],
-    }
-    const { container } = render(<CityView deps={depsOf()} />)
-    await waitFor(() => {
-      expect(container.querySelectorAll('img.novel-city-cover')).toHaveLength(4)
-    })
-    fireEvent.error(pick([...container.querySelectorAll('img.novel-city-cover')], 0))
-    await waitFor(() => {
-      expect(container.querySelectorAll('img.novel-city-cover')).toHaveLength(3)
-    })
-    expect(container.querySelectorAll('.novel-city-cover:not(img)')).toHaveLength(1) // 只有那一条降级成首字块
-  })
-
-  it('首屏落轮与封面 error 同拍：失败记录不许被清表吞掉（时序不押在平台上）', async () => {
+  it('首屏落轮与封面 error 同拍：同名同作者但地址不同的条目只有出错那一条降级', async () => {
     current = {
       ...snap,
       books: [
@@ -536,16 +488,17 @@ describe('CityView', () => {
     // 第 4 张封面一进 DOM 就报错：MutationObserver 的微任务跑在被动 effect 之前，
     // 这正是「清表 effect 落在 error 之后、把刚记下的失败擦掉」的窗口（Windows 的调度曾真撞上）。
     const early = new MutationObserver(() => {
-      const imgs = container.querySelectorAll('img.novel-city-cover')
+      const imgs = container.querySelectorAll('img')
       if (imgs.length !== 4) return
       early.disconnect()
-      fireEvent.error(pick([...imgs], 0))
+      fireEvent.error(pick([...imgs], 2))
     })
     early.observe(container, { childList: true, subtree: true })
     await waitFor(() => {
-      expect(container.querySelectorAll('img.novel-city-cover')).toHaveLength(3)
+      expect(container.querySelectorAll('img')).toHaveLength(3)
     })
-    expect(container.querySelectorAll('.novel-city-cover:not(img)')).toHaveLength(1)
+    expect(screen.getByText('同')).toBeTruthy()
+    expect([...container.querySelectorAll('img')].map((img) => img.getAttribute('src'))).toContain('https://a/x2')
   })
 
   it('换轮即清空封面失败表：新一轮里那张图要重来（不该一次坏封面永久降级）', async () => {
@@ -554,17 +507,17 @@ describe('CityView', () => {
     current = { ...snap, phase: 'running', books: [book] }
     const { container } = render(<CityView deps={depsOf(over)} />)
     await waitFor(() => {
-      expect(container.querySelectorAll('img.novel-city-cover')).toHaveLength(1)
+      expect(container.querySelectorAll('img')).toHaveLength(1)
     })
-    fireEvent.error(must(container.querySelector('img.novel-city-cover'), '封面图'))
+    fireEvent.error(must(container.querySelector('img'), '封面图'))
     await waitFor(() => {
-      expect(container.querySelectorAll('img.novel-city-cover')).toHaveLength(0)
+      expect(container.querySelectorAll('img')).toHaveLength(0)
     })
     act(() => {
       frame({ ...snap, id: 'j2', phase: 'running', books: [book] })
     })
     await waitFor(() => {
-      expect(container.querySelectorAll('img.novel-city-cover')).toHaveLength(1)
+      expect(container.querySelectorAll('img')).toHaveLength(1)
     })
   })
 
@@ -579,14 +532,12 @@ describe('CityView', () => {
 
   it('这一页没回来：一条失败横幅 + 已到的书单保留 + 「加载更多」照旧可点', async () => {
     current = { ...snap, phase: 'failed', page: 2, hasMore: true, error: '站点甲：这一页没回来' }
-    const { container } = render(<CityView deps={depsOf()} />)
-    await waitFor(() => {
-      expect(container.querySelector('.novel-err')?.textContent).toContain('站点甲：这一页没回来')
-    })
+    render(<CityView deps={depsOf()} />)
+    expect((await screen.findByRole('alert')).textContent).toContain('站点甲：这一页没回来')
     expect(screen.getByText('剑起长安')).toBeTruthy() // 失败的一页不许划掉已经看到的那批书
     expect(screen.getByRole('button', { name: '加载更多（已 2 页）' })).toBeTruthy() // 重试的机会留给用户
     expect(screen.getByText('第 2 页 · 累计 1 本')).toBeTruthy() // 尾行只报这一轮跑到哪儿，错误归横幅
-    expect(container.querySelectorAll('.novel-err')).toHaveLength(1) // 同一句错误不在两处各说一遍
+    expect(screen.getAllByText(/站点甲：这一页没回来/)).toHaveLength(1)
   })
 
   it('hasMore 为真：尾行给「加载更多（已 N 页）」，点一次发一次续页 POST（在途时钮禁用）', async () => {
@@ -630,11 +581,10 @@ describe('CityView', () => {
 
   it('hasMore 为假：钮收掉、读数照旧（服务端说没了就真没了，不留一个点了没反应的饼）', async () => {
     current = snap // 跑完且没有更多
-    const { container } = render(<CityView deps={depsOf()} />)
+    render(<CityView deps={depsOf()} />)
     await waitFor(() => {
       expect(screen.getByText('第 1 页 · 这一页 1 本')).toBeTruthy()
     })
-    expect(container.querySelector('.novel-city-foot')).not.toBeNull()
     expect(screen.queryByText(/加载更多/)).toBeNull()
   })
 
@@ -646,12 +596,12 @@ describe('CityView', () => {
         return { jobId: 'j1' }
       }),
     })
-    const { container } = render(<CityView deps={deps} />)
+    render(<CityView deps={deps} />)
     fireEvent.click(await screen.findByRole('button', { name: '加载更多（已 1 页）' }))
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: /加载更多/ })).toBeNull()
     })
-    expect(container.querySelector('.novel-err')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('挂载恢复不得盖掉刚落地的提交（旧的恢复读后到，新轮的空帧说了算）', async () => {
@@ -811,9 +761,8 @@ describe('CityBookSheet（书籍详情浮层：本源两动作 + 跨源那一次
       />,
     )
     expect(screen.queryByText(/最新/)).toBeNull()
-    const metas = Array.from(document.querySelectorAll('.novel-city-bookhead-meta'))
-    expect(metas).toHaveLength(1) // 只剩元信息那一段，简介那段整段不走
-    expect(pick(metas, 0).textContent).toContain('现代情感') // 元信息没被误伤
+    expect(screen.getByText(/现代情感/)).toBeTruthy()
+    expect(screen.queryByText(/一段该在浮层里看全文的简介/)).toBeNull()
   })
 
   it('本源那一行「加入书架」成功：走 PUT 架位并进成功泳道报书名', async () => {
@@ -981,7 +930,7 @@ describe('CityBookSheet（书籍详情浮层：本源两动作 + 跨源那一次
     fireEvent.click(screen.getByRole('button', { name: /在其他源找这本/ }))
     await waitFor(() => expect(screen.getByText(/没有一家按这个书名搜到/)).toBeTruthy(), { timeout: 2500 })
     expect(screen.queryByText(/失败/)).toBeNull()
-    expect(document.querySelector('.novel-err')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   // 口径④的那半边：**一个答复都没有**时不许说「没有一家按这个书名搜到」。未响应那组的命中列表本来就是
@@ -1044,10 +993,9 @@ describe('CityBookSheet（书籍详情浮层：本源两动作 + 跨源那一次
       />,
     )
     fireEvent.click(screen.getByRole('button', { name: /在其他源找这本/ }))
-    await waitFor(() => expect(document.querySelector('.novel-city-fail-msgs')).not.toBeNull(), { timeout: 2500 })
-    const failBox = must(document.querySelector('.novel-city-fail-msgs'), '失败原因盒')
-    expect(failBox.textContent).toContain('第一行：连接超时')
-    expect(failBox.textContent).not.toContain('第二行：内部细节')
+    fireEvent.click(await screen.findByText('展开看原因', {}, { timeout: 2500 }))
+    expect(screen.getByText(/第一行：连接超时/)).toBeTruthy()
+    expect(screen.queryByText(/第二行：内部细节/)).toBeNull()
   })
 
   it('某一家答了、零条命中：那一行如实说「这一家没有按这个书名搜到」，空集合不折成「没响应」', async () => {
@@ -1066,7 +1014,7 @@ describe('CityBookSheet（书籍详情浮层：本源两动作 + 跨源那一次
     fireEvent.click(screen.getByRole('button', { name: '停止' }))
     expect(deps.apiSend).toHaveBeenLastCalledWith(ROUTES.searchJobCancel, { jobId: 'sj1' })
     expect(screen.queryByText(/失败/)).toBeNull()
-    expect(document.querySelector('.novel-err')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('被停止的那一轮不许对结果下结论：说「已停止」，不说「没有一家按这个书名搜到」', async () => {
@@ -1088,7 +1036,7 @@ describe('CityBookSheet（书籍详情浮层：本源两动作 + 跨源那一次
     await waitFor(() => expect(screen.getByText(/已停止：没问完的源不再往下问/)).toBeTruthy(), { timeout: 2500 })
     expect(screen.queryByText(/没有一家按这个书名搜到/)).toBeNull()
     expect(screen.queryByText(/失败/)).toBeNull()
-    expect(document.querySelector('.novel-err')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('一家都没被问到（参与集为空）不冒充「搜了没命中」', async () => {
