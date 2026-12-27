@@ -69,10 +69,13 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
   // 多选现场：selectMode + 已勾选的 bookKey（批请求的 targets 由 books 过滤得出 = 书架序）。
   const [selectMode, setSelectMode] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
-  const cancelDel = (): void => {
+  const clearDel = (): void => {
     setPendingDel(null)
     setDelError(null)
     setDelBusy(false)
+  }
+  const cancelDel = (): void => {
+    if (!delBusy) clearDel()
   }
   const exitSelect = (): void => {
     setSelectMode(false)
@@ -96,7 +99,7 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
       () => {
         setSelected((prev) => prev.filter((k) => !targetKeys.has(k)))
         if (batch) setSelectMode(false) // 批量成功即收工（这一批现场已消费完）
-        cancelDel()
+        clearDel()
       },
       (e: unknown) => {
         // 失败留在模态内：错误就地呈现，可重试可取消（错误不再散落到页面流里粘屏）
@@ -138,7 +141,7 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
   /** 「删除所选」→ 开模态：**点击时刻快照**选中项（模态在场期间书架怎么变都不改这批目标） */
   const openBatchConfirm = (): void => {
     const targets = (books ?? []).filter((b) => selectedSet.has(b.bookKey))
-    if (targets.length === 0) return
+    if (targets.length === 0 || pendingDel !== null) return
     setDelError(null)
     setPendingDel({ books: targets, batch: true })
   }
@@ -337,7 +340,7 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
             </div>
           </div>
         )}
-        {/* 删除确认模态：遮罩 + 居中对话框 + 危险色确认钮；Esc/点遮罩取消，失败留在框内重试。 */}
+        {/* 删除在途时取消钮、Esc、遮罩都不关闭确认框；失败留在原书的框内重试。 */}
         {pendingDel === null
           ? null
           : (() => {
@@ -409,7 +412,11 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
               const nowPlaying = playingBookKey === b.bookKey
               const picked = selectedSet.has(b.bookKey)
               return (
-                <div key={b.bookKey} className={`novel-cell${selectMode ? ' sel' : ''}${picked ? ' on' : ''}`}>
+                <div
+                  key={b.bookKey}
+                  data-novel-shelf-book
+                  className={`novel-cell${selectMode ? ' sel' : ''}${picked ? ' on' : ''}`}
+                >
                   <button
                     className="novel-card"
                     // 多选态里卡片就是勾选件（aria-pressed 如实）；两种态下都是真 <button>。
@@ -429,7 +436,7 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
                       navigate({ name: 'reader', sourceId: b.sourceId, bookKey: b.bookKey, title: b.title })
                     }}
                   >
-                    <span className="novel-cover-box">
+                    <span data-novel-shelf-cover className="novel-cover-box">
                       {/* 在摸鱼模式下跳过封面请求，切换布局仍共用同一个书架和进度。 */}
                       {plain ? null : b.coverUrl !== undefined && !failed ? (
                         <img
@@ -449,7 +456,7 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
                               tests/browser/shelf-nowplaying-layout.test.tsx）。多选态顶左归勾选标记，
                               徽标让位（与「勾选占左上」的既有角落政策同一条判据；在听哪一本仍由迷你条说）。 */}
                       {nowPlaying && !selectMode ? (
-                        <span className="novel-card-now">
+                        <span data-novel-now-playing className="novel-card-now">
                           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                             <path d="M2 9h3v6H2zM8 3h3v18H8zM14 6h3v12h-3zM20 10h3v4h-3z" />
                           </svg>
@@ -459,9 +466,12 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
                       {/* 来源只标一次，本地与在线共用同一个位置。 */}
                       <span className="novel-cover-foot">
                         {srcTag === null ? (
-                          <span className="novel-local-tag">{t('shelf.local')}</span>
+                          <span data-novel-origin="local" className="novel-local-tag">
+                            {t('shelf.local')}
+                          </span>
                         ) : (
                           <span
+                            data-novel-origin="online"
                             className={`novel-src-tag ${sourceTintClass(b.sourceId)}${srcTag.deleted ? ' gone' : ''}`}
                             title={srcTag.text}
                           >
@@ -472,9 +482,13 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
                       </span>
                     </span>
                     <span className="novel-card-head">
-                      <span className="novel-card-title">{b.title}</span>
+                      <span data-novel-shelf-title className="novel-card-title">
+                        {b.title}
+                      </span>
                     </span>
-                    <span className="novel-card-meta">{meta.text}</span>
+                    <span data-novel-shelf-meta className="novel-card-meta">
+                      {meta.text}
+                    </span>
                     {meta.pct === null ? null : <ProgressBar pct={meta.pct} label={b.title} />}
                   </button>
                   {/* 多选态：勾选标记占顶左（「正在听」徽标让位，见封面盒那一处）；单本 ✕ 退场
@@ -490,6 +504,7 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
                       title={t('shelf.deleteBook')}
                       aria-label={t('shelf.deleteBookAria', { title: b.title })}
                       onClick={() => {
+                        if (pendingDel !== null) return
                         setDelError(null)
                         setPendingDel({ books: [b], batch: false })
                       }}

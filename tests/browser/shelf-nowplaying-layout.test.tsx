@@ -79,21 +79,21 @@ const probe = `(() => {
   const box = (root, sel) => { const el = root.querySelector(sel)
     return el === null ? null : { ...rect(el), client: el.clientWidth, scroll: el.scrollWidth, text: el.textContent } }
   return JSON.stringify({
-    rows: [...document.querySelectorAll('.novel-cell')].map((cell) => {
-      const title = cell.querySelector('.novel-card-title')
+    rows: [...document.querySelectorAll('[data-novel-shelf-book]')].map((cell) => {
+      const title = cell.querySelector('[data-novel-shelf-title]')
       return {
         text: title === null ? '' : title.textContent,
         title: rect(title),
         titleClient: title.clientWidth,
         titleScroll: title.scrollWidth,
-        badge: box(cell, '.novel-card-now'),
+        badge: box(cell, '[data-novel-now-playing]'),
         cell: rect(cell),
         cellClient: cell.clientWidth,
         cellScroll: cell.scrollWidth,
-        cover: box(cell, '.novel-cover-box'),
-        meta: box(cell, '.novel-card-meta'),
-        srcTag: box(cell, '.novel-src-tag'),
-        localTag: box(cell, '.novel-local-tag'),
+        cover: box(cell, '[data-novel-shelf-cover]'),
+        meta: box(cell, '[data-novel-shelf-meta]'),
+        srcTag: box(cell, '[data-novel-origin="online"]'),
+        localTag: box(cell, '[data-novel-origin="local"]'),
       }
     }),
   })

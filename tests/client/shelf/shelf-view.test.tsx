@@ -68,17 +68,11 @@ const selbar = (): HTMLElement => {
   expect(bar, '批量条未出现').not.toBeNull()
   return bar as HTMLElement
 }
-const barButton = (label: string): HTMLElement => {
-  const btn = [...selbar().querySelectorAll('button')].find((b) => b.textContent.trim() === label)
-  expect(btn, `批量条上没有「${label}」`).toBeDefined()
-  return btn as HTMLElement
-}
-/** 卡片主钮按书名取（多选态它的 aria-label 换成「选择/取消选择《书名》」） */
-const card = (title: string): HTMLElement => {
-  const el = [...document.querySelectorAll<HTMLElement>('.novel-card')].find((c) => c.textContent.includes(title))
-  expect(el, `卡片「${title}」不在场`).toBeDefined()
-  return el as HTMLElement
-}
+const barButton = (name: string): HTMLElement => within(selbar()).getByRole('button', { name })
+const card = (title: string): HTMLElement =>
+  screen.getByRole('button', {
+    name: (label) => label === `选择《${title}》` || label === `取消选择《${title}》`,
+  })
 const enterSelect = (): void => {
   fireEvent.click(screen.getByText('选择'))
 }
