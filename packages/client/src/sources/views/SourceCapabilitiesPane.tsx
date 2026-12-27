@@ -26,27 +26,27 @@ export function SourceCapabilitiesPane({
   deps?: RowActionDeps
 }): ReactNode {
   const t = useCopy()
-  const [draft, setDraft] = useState<Pick<SourceCapabilities, 'net' | 'webview'>>(() => ({
-    net: source.capabilities.net,
-    webview: source.capabilities.webview,
-  }))
+  const { net, webview } = source.capabilities
+  const [draft, setDraft] = useState<SourceCapabilityPatch>({})
+  const [refreshed, setRefreshed] = useState(false)
   const [saving, setSaving] = useState(false)
-  /** 脏位：只把**与服务器现值不同**的位写回去，未提到的格由服务端合并保留。 */
-  const patch = (): SourceCapabilityPatch => {
-    const next: SourceCapabilityPatch = {}
-    if (draft.net !== source.capabilities.net) next.net = draft.net
-    if (draft.webview !== source.capabilities.webview) next.webview = draft.webview
-    return next
+  // 两项均为二选一。点回原值或清单已改成所选值，都要消掉这一笔，防止日后撤销又被旧选择授回。
+  const update = (change: SourceCapabilityPatch, external = false): void => {
+    const next = { ...draft, ...change }
+    if (next.net === net) delete next.net
+    if (next.webview === webview) delete next.webview
+    setDraft(next)
+    setRefreshed(external)
   }
+  if (draft.net === net || draft.webview === webview) update({}, true)
   const save = (): void => {
-    const delta = patch()
-    if (Object.keys(delta).length === 0) {
+    if (Object.keys(draft).length === 0) {
       onSaved(source.capabilities)
       return
     }
     setSaving(true)
     void deps
-      .apiSend<SourceCapabilities>(paramOps.sourceCapabilities.at(source.id), bodies.sourceCapabilities(delta))
+      .apiSend<SourceCapabilities>(paramOps.sourceCapabilities.at(source.id), bodies.sourceCapabilities(draft))
       .then(
         (capabilities) => {
           setSaving(false)
@@ -69,23 +69,24 @@ export function SourceCapabilitiesPane({
       <label>
         <input
           type="checkbox"
-          checked={draft.net === 'private'}
+          checked={(draft.net ?? net) === 'private'}
           disabled={saving}
-          onChange={(e) => setDraft((p) => ({ ...p, net: e.target.checked ? 'private' : 'public' }))}
+          onChange={(e) => update({ net: e.target.checked ? 'private' : 'public' })}
         />
         {t('sources.capability.net')}
       </label>
       <label>
         <input
           type="checkbox"
-          checked={draft.webview}
+          checked={draft.webview ?? webview}
           disabled={saving}
-          onChange={(e) => setDraft((p) => ({ ...p, webview: e.target.checked }))}
+          onChange={(e) => update({ webview: e.target.checked })}
         />
         {t('sources.capability.webview')}
       </label>
       <span className="novel-perm-hint">
         {t('sources.capability.netHint')} {t('sources.capability.webviewHint')}
+        {refreshed && <span role="status">{t('sources.capability.refreshed')}</span>}
       </span>
       <button
         className="novel-btn sm"

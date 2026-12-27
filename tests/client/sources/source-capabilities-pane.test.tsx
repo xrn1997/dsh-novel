@@ -37,18 +37,17 @@ function renderList(
   source: SourcePublic,
   deps = makeDeps(),
   onChanged = vi.fn(),
-): { deps: ReturnType<typeof makeDeps>; onChanged: typeof onChanged; container: HTMLElement } {
-  const { container } = render(
-    <SourceList
-      sources={[source]}
-      job={null}
-      onChanged={onChanged}
-      onProbe={() => {}}
-      onImport={() => {}}
-      deps={deps}
-    />,
+): {
+  deps: ReturnType<typeof makeDeps>
+  onChanged: typeof onChanged
+  container: HTMLElement
+  refresh: (source: SourcePublic) => void
+} {
+  const list = (row: SourcePublic) => (
+    <SourceList sources={[row]} job={null} onChanged={onChanged} onProbe={() => {}} onImport={() => {}} deps={deps} />
   )
-  return { deps, onChanged, container }
+  const { container, rerender } = render(list(source))
+  return { deps, onChanged, container, refresh: (row) => rerender(list(row)) }
 }
 
 function openPane(container: HTMLElement): void {
@@ -124,9 +123,35 @@ describe('能力授权面板（私网 / WebView）', () => {
     // 回执之后才发起的新重拉（序号变大）到货：以服务端真相为准，本地叠加层失效
     reloadSeq.current += 1
     rerender(view([src(granted)]))
-    openPane(container) // 面板还开着：关掉重开（草稿只在挂载时取当前行值）
-    openPane(container)
     expect(screen.getByLabelText<HTMLInputElement>('允许启动浏览器（WebView）').checked).toBe(true)
+  })
+
+  it('保持面板打开时清单撤销了 WebView，保存局域网改动不会把 WebView 授回', async () => {
+    const apiSend = vi.fn().mockResolvedValue(DEFAULT_CAPABILITIES)
+    const { container, refresh } = renderList(src(granted), makeDeps({ apiSend }))
+    openPane(container)
+    fireEvent.click(screen.getByLabelText('允许访问局域网'))
+    refresh(src({ ...granted, webview: false }))
+    expect(screen.getByLabelText<HTMLInputElement>('允许启动浏览器（WebView）').checked).toBe(false)
+    expect(screen.getByLabelText<HTMLInputElement>('允许访问局域网').checked).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '保存权限' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '保存权限' })).toBeNull())
+    expect(apiSend).toHaveBeenCalledWith(
+      paramOps.sourceCapabilities.at('s1'),
+      bodies.sourceCapabilities({ net: 'public' }),
+    )
+  })
+
+  it('同一权限被外部更新时提示并清除旧选择，后续撤销后必须重新勾选才可授予', () => {
+    const { deps, container, refresh } = renderList(src())
+    openPane(container)
+    fireEvent.click(screen.getByLabelText('允许启动浏览器（WebView）'))
+    refresh(src({ ...DEFAULT_CAPABILITIES, webview: true }))
+    expect(screen.getByRole('status').textContent).toContain('权限')
+    refresh(src())
+    expect(screen.getByLabelText<HTMLInputElement>('允许启动浏览器（WebView）').checked).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '保存权限' }))
+    expect(deps.apiSend).not.toHaveBeenCalled()
   })
 
   it('独立挂载未传 reloadSeq 时，清单更新即按最新服务端快照清掉本地叠加层', async () => {
