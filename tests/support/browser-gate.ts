@@ -1,9 +1,37 @@
-/**
- * 真浏览器门的开关：起本机已装的 Edge / Chrome，量 jsdom 量不出的渲染与几何；
- * 不起服务、不访问站点、从不下载浏览器（可执行文件由 `DSH_BROWSER_EXECUTABLE` 指定，缺省自动找）。
- *
- * 主名是 `DSH_BROWSER_GATE`；历史命令里的 `DSH_EPUB_BROWSER` 仍认——这门最早只为 EPUB 阅读器
- * 而设，后来同一把闸也量配置页 / 浮层 / 听书面的几何，旧名不再描述覆盖面，但不该让写进脚本与
- * 肌肉记忆里的命令一夜失效。两个名字设任意一个都算开（值必须是 `'1'`，与其他 `DSH_*` 门同形）。
- */
+import { fileURLToPath } from 'node:url'
+import type { Locator } from 'playwright'
+
+/** 只使用已安装的浏览器。DSH_EPUB_BROWSER 是本地脚本沿用的旧名。 */
 export const BROWSER_GATE_ENABLED = process.env.DSH_BROWSER_GATE === '1' || process.env.DSH_EPUB_BROWSER === '1'
+
+/** 交互夹具和生产组件一起打包，组件接口由 tsc 核对。jsdom 收集用例时不能预先加载 esbuild。 */
+export async function browserFixture(entry: URL, globalName: string): Promise<string> {
+  const { build } = await import('esbuild')
+  const bundle = await build({
+    entryPoints: [fileURLToPath(entry)],
+    bundle: true,
+    jsx: 'automatic',
+    platform: 'browser',
+    format: 'iife',
+    globalName,
+    write: false,
+    target: 'chrome120',
+    define: { 'process.env.NODE_ENV': '"production"' },
+  })
+  const script = bundle.outputFiles[0]?.text
+  if (!script) throw new Error(`没有生成浏览器测试脚本 ${globalName}`)
+  return script
+}
+
+export async function box(locator: Locator) {
+  const rect = await locator.boundingBox()
+  if (!rect) throw new Error(`元素未显示 ${locator.toString()}`)
+  return {
+    ...rect,
+    left: rect.x,
+    top: rect.y,
+    right: rect.x + rect.width,
+    bottom: rect.y + rect.height,
+    center: rect.x + rect.width / 2,
+  }
+}

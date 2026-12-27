@@ -37,7 +37,7 @@ export function urlOf(input: RequestInfo | URL): string {
 }
 
 /** 装网络边界：handler 命中则回包，未命中应自己抛错（替身不替用例决定「未知请求算成功」）。 */
-export function installHttpBoundary(handler: (call: FetchCall) => Response): HttpBoundary {
+export function installHttpBoundary(handler: (call: FetchCall) => Response | Promise<Response>): HttpBoundary {
   const calls: FetchCall[] = []
   vi.stubGlobal(
     'fetch',

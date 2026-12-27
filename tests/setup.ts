@@ -1,6 +1,18 @@
 import { promises as fs } from 'node:fs'
-import { afterAll } from 'vitest'
+import { afterAll, afterEach } from 'vitest'
 import { cleanupWarn, debugLog, drainCleanups, takeRegisteredDirs } from './temp-dir.js'
+
+// jsdom 没有实现 window.scrollTo。保留坐标供阅读进度采样，真实布局与滚动事件由浏览器门验证。
+if (typeof window !== 'undefined') {
+  const scrollTo = (x?: number | ScrollToOptions, y?: number): void => {
+    const left = Math.max(0, (typeof x === 'number' ? x : x?.left) ?? window.scrollX)
+    const top = Math.max(0, (typeof x === 'number' ? y : x?.top) ?? window.scrollY)
+    Object.assign(window, { scrollX: left, scrollY: top, pageXOffset: left, pageYOffset: top })
+    Object.assign(document.documentElement, { scrollLeft: left, scrollTop: top })
+  }
+  window.scrollTo = scrollTo
+  afterEach(() => scrollTo(0, 0))
+}
 
 /**
  * 每个测试文件的根 suite 挂一个 afterAll：先等写侧收尾，再删 temp-dir 登记簿里的目录
