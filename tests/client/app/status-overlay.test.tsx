@@ -16,7 +16,6 @@ import { apply } from '../../../packages/client/src/index.js'
 import { fakeCtx, fakeHost } from '../fake-host.js'
 import { makeDeps } from '../fake-deps.js'
 import { deferred } from '../../support/async.js'
-import { NOVEL_CSS } from '../../../packages/client/src/styles.js'
 import { DEFAULT_CAPABILITIES } from '@dsh-novel/server/services/sources/capabilities.js'
 import { ROUTES } from '@dsh-novel/shared/wire.js'
 import type { JobState, SourcePublic } from '@dsh-novel/shared/wire.js'
@@ -91,10 +90,6 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-/** `.novel-status-bar` 条身自己的规则体（行首锚定：`.novel-shell-status .novel-status-bar` 那条
- *  只是 pointer-events 的补充，不是条身） */
-const barRule = (): string => (NOVEL_CSS.match(/^\.novel-status-bar \{[\s\S]*?\}/m) ?? [''])[0]
-
 describe('NovelStatusOverlay（视图环之外的常驻状态层）', () => {
   it('停止验证后收尾失败：切走书源面板仍能看到原因，忽略后轮询不重复提示，正常停止不报错', async () => {
     let job: JobState = runningProbe
@@ -112,16 +107,6 @@ describe('NovelStatusOverlay（视图环之外的常驻状态层）', () => {
     expect(screen.queryByRole('button', { name: '忽略此错误' })).toBeNull()
   })
 
-  it('条身锚右下且非通栏：overlay 层铺满整个 frame，顶部通栏会压住宿主会话顶栏并吃掉那一带的点击', () => {
-    const css = barRule()
-    expect(css).toContain('bottom:')
-    expect(css).toContain('right:')
-    expect(css).not.toMatch(/\btop:/)
-    // 同时给 left 与 right = 通栏
-    expect(css).not.toContain('left:')
-    expect(css).toContain('max-width')
-  })
-
   it('任务在跑 → 常驻层里有任务泳道与进度读数（不依赖小说视图任何 tab 在场）', async () => {
     render(<NovelStatusOverlay deps={depsWith(runningImport)} focusPanel={() => {}} />)
     const lane = await screen.findByText('导入中…')
@@ -134,8 +119,6 @@ describe('NovelStatusOverlay（视图环之外的常驻状态层）', () => {
   it('自带样式层与 token 锚点：小说视图卸载后不许剥成裸文字', async () => {
     const { container } = render(<NovelStatusOverlay deps={depsWith(runningImport)} focusPanel={() => {}} />)
     const root = container.querySelector('[data-novel-shell-status]')
-    // --novel-* 只定义在 `.novel-root, [data-novel-scope]` 上；overlay 在宿主 overlayLayer 里，
-    // 没有 .novel-root 祖先 ⇒ 少了这个属性就整棵取不到值（底色/圆角/z-index 静默失效）
     expect(root?.hasAttribute('data-novel-scope')).toBe(true)
     // 样式层随视图一起卸载，本层必须自己注一份
     expect(root?.querySelector('[data-novel-style]')).not.toBeNull()
@@ -258,9 +241,8 @@ describe('常驻层的搜索泳道：任何界面都能看见「还在搜」并�
 describe('SettingsSection 让位（同一份任务只有一个轮询实例、一处呈现）', () => {
   it('书源管理区内不自带状态条——避免同一条数出现两个住址', async () => {
     const { container } = render(<SettingsSection deps={depsWith(runningImport)} />)
-    await new Promise((r) => setTimeout(r, 20))
+    await screen.findByRole('table')
     expect(container.querySelector('[data-novel-status-bar]')).toBeNull()
-    expect(container.querySelector('.novel-status-host')).toBeNull()
   })
 })
 

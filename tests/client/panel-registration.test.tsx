@@ -101,7 +101,7 @@ describe('客户端注册面：小说 = 全局面板（main keyed + sidebar.pane
     apply(fakeCtx(s) as never)
     const panel = s.registrations.find((r) => r.name === 'main')?.component as never
     render(createElement(panel))
-    expect(document.querySelector('.novel-root')).not.toBeNull()
+    expect(document.querySelector('[data-novel-root]')).not.toBeNull()
     expect(document.querySelector('[data-novel-style]')).not.toBeNull()
     expect(screen.getByRole('group', { name: '小说视图导航' })).toBeTruthy()
   })

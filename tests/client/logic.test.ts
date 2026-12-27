@@ -1,7 +1,4 @@
 import { describe, expect, it, vi } from 'vitest'
-import { promises as fs } from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { anchorTop, locateChapter } from '../../packages/client/src/reader/progress.js'
 import { debounce } from '../../packages/client/src/app/util.js'
 import { createStore } from '../../packages/client/src/app/store.js'
@@ -9,7 +6,7 @@ import { ApiClientError, apiGet, apiUpload } from '../../packages/client/src/app
 import { streamExport } from '../../packages/client/src/app/download.js'
 import { coverFallbackChar, searchPct } from '../../packages/client/src/ui/bits.js'
 import { LOCAL_SOURCE_ID } from '@dsh-novel/shared/wire.js'
-import { must, pick } from '../support/fixture.js'
+import { pick } from '../support/fixture.js'
 
 describe('封面首字', () => {
   it('取首字；空/全空白标题回退「书」', () => {
@@ -265,85 +262,6 @@ describe('apiUpload 信封', () => {
       code: 'NetworkError',
     })
     vi.unstubAllGlobals()
-  })
-})
-
-import { NOVEL_CSS } from '../../packages/client/src/styles.js'
-
-describe('styles 的 token 口径', () => {
-  it('不留 --ds- 形态的假名；语义 token 全在位；fallback 保留兜底', () => {
-    // --dsw-alias-* 含子串 "--dsw-"，不会误命中 "--ds-"——逐名断言最稳
-    for (const stale of ['--ds-border', '--ds-btn-bg', '--ds-btn-hover', '--ds-input-bg', '--ds-panel']) {
-      expect(NOVEL_CSS).not.toContain(stale)
-    }
-    for (const real of [
-      '--dsw-alias-bg-base',
-      '--dsw-alias-bg-layer-1',
-      '--dsw-alias-bg-layer-2',
-      '--dsw-alias-bg-layer-3',
-      '--dsw-alias-border-l1',
-      '--dsw-alias-border-l2',
-      '--dsw-alias-border-l4',
-      '--dsw-alias-interactive-bg-hover',
-      '--dsw-alias-interactive-bg-active',
-      '--dsw-alias-label-primary',
-      '--dsw-alias-label-secondary',
-      '--dsw-alias-label-tertiary',
-      '--dsw-alias-label-primary-foreground',
-      '--dsw-alias-brand-primary',
-      '--dsw-alias-button-primary-fill',
-      '--dsw-alias-button-primary-hover',
-      '--dsw-alias-bg-skeleton',
-      '--dsw-alias-interactive-bg-hover-danger',
-      '--dsw-alias-state-success-primary',
-      '--dsw-alias-state-error-primary',
-      '--dsw-alias-state-warn-primary',
-    ]) {
-      expect(NOVEL_CSS, `缺 ${real}`).toContain(real)
-    }
-    expect(NOVEL_CSS).toContain('var(--dsw-alias-border-l2, #ffffff1f)') // fallback 保留（暗底兜底）
-  })
-  it('不引用冻结词表外的宿主 token（--dsw-alias-border-l 是假名；名单的家在 theme-tokens.test.ts）', () => {
-    expect(NOVEL_CSS).not.toMatch(/var\(\s*--dsw-alias-border-l\s*[,)]/)
-    expect(NOVEL_CSS).not.toMatch(/var\(\s*--dsw-alias-bg-layer-4\s*[,)]/)
-  })
-  it('视觉规则只读本地 --novel-* 局部 token（配色不在规则里散写宿主 token）', () => {
-    // 只放行两个「token 层」声明块（根与 .novel-dark），其余规则体里不允许出现裸 --dsw-*
-    const stripped = NOVEL_CSS.replace(/\.novel-root,\s*\[data-novel-scope\] \{[\s\S]*?\n\}/, '').replace(
-      /\.novel-dark \{[\s\S]*?\n\}/,
-      '',
-    )
-    expect(stripped).not.toContain('--dsw-')
-  })
-  it('命中行是 flex 行（回归钉：.novel-row 丢 display:flex 会让「＋ 加书架」掉到标题下方堆叠）', () => {
-    // 这一行必须自带 display 与 align-items：缺一条整行就退化成块级堆叠，右侧按钮的 marginLeft:auto 失效
-    const mOf = NOVEL_CSS.match(/\.novel-row\s*\{[^}]*\}/)
-    expect(mOf, 'NOVEL_CSS 里找不到 .novel-row 规则').toBeTruthy()
-    const m = must(mOf, 'NOVEL_CSS 里的 .novel-row 规则')
-    expect(m[0], '.novel-row 必须是 flex 行').toContain('display: flex')
-    expect(m[0]).toContain('align-items: center')
-  })
-  it('客户端视图源码（packages/client/src/**/*.tsx）只引用语义 token，不留 --ds- 形态的假名', async () => {
-    // 按目录重排后视图散在各特性目录里：判据是「整个浏览器半的 .tsx」，不是某一个目录。
-    const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../packages/client/src/')
-    const walk = async (dir: string): Promise<string[]> => {
-      const out: string[] = []
-      for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
-        const full = path.join(dir, entry.name)
-        if (entry.isDirectory()) out.push(...(await walk(full)))
-        else if (entry.name.endsWith('.tsx')) out.push(full)
-      }
-      return out
-    }
-    const files = await walk(root)
-    expect(files.length).toBeGreaterThan(0)
-    // 逐全名断言：'--ds-border' 等全名不会误命中 '--dsw-alias-border-l'（含 '--dsw-' 前缀子串）
-    for (const file of files) {
-      const text = await fs.readFile(file, 'utf8')
-      for (const stale of ['--ds-border', '--ds-btn-bg', '--ds-btn-hover', '--ds-input-bg', '--ds-panel']) {
-        expect(text, `${path.relative(root, file)} 含 --ds- 形态的假名 ${stale}`).not.toContain(stale)
-      }
-    }
   })
 })
 

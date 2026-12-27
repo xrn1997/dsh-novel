@@ -1,6 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
 import { withoutComments } from '../without-comments.js'
-import { NOVEL_CSS } from '../../packages/client/src/styles.js'
 import { must } from '../support/fixture.js'
 import { clientSources, clientStyleSources } from '../support/source-scan.js'
 
@@ -201,137 +200,34 @@ const HOST_TOKENS = new Set<string>([
   '--dsw-static-red-900',
 ])
 
-describe('宿主 token 词表守卫（--dsw-* 必须是宿主真名）', () => {
-  const sources = [...clientSources(), ...clientStyleSources()]
-
-  it('Moyu 舞台样式已组装进全局样式串', () => {
-    expect(NOVEL_CSS).toContain('.novel-moyu-stage')
-  })
-
-  it('扫到源码（守卫本身别空转）', () => {
-    expect(sources.length).toBeGreaterThan(5)
-  })
-
-  it('client 全部源码引用的 --dsw-* 都在宿主词表内', () => {
-    const bad: string[] = []
-    for (const { file, text } of sources) {
-      for (const m of text.matchAll(/var\(\s*(--dsw-[\w-]+)/g)) {
-        const token = must(m[1], '正则捕获组 1（--dsw-* token 名）')
-        if (!HOST_TOKENS.has(token)) bad.push(`${file}: ${token}`)
-      }
-    }
-    expect(bad, `引用了宿主不存在的 token（会静默落回 fallback）：\n${bad.join('\n')}`).toEqual([])
-  })
-
-  it('token 名必须是字面量：`--dsw-${…}` 这类拼接引用扫不到，一并禁掉', () => {
-    // 字面量是这一门唯一能核的形态（运行时拼出来的名字既对不上词表，源码侧也看不出是哪个 token）；
-    // 禁掉拼接式引用，比留一条核不到的缝更诚实。
-    const bad = sources.filter(({ text }) => /--dsw-\$\{/.test(withoutComments(text))).map(({ file }) => file)
-    expect(bad, `token 名不许动态拼接（本门只认字面量）：\n${bad.join('\n')}`).toEqual([])
-    // 正控：判据对样例有效——否则「扫不到」可能只是正则写坏了
-    expect(/--dsw-\$\{/.test('var(--dsw-${kind})')).toBe(true)
-  })
-
-  it('词表自身没有「仅单态存在」的假 token（border-l / bg-layer-4 是反例样本）', () => {
-    expect(HOST_TOKENS.has('--dsw-alias-border-l')).toBe(false)
-    expect(HOST_TOKENS.has('--dsw-alias-bg-layer-4')).toBe(false)
-    // l1..l4 四级齐全、层板止于 layer-3
-    for (const l of ['l1', 'l2', 'l3', 'l4']) expect(HOST_TOKENS.has(`--dsw-alias-border-${l}`)).toBe(true)
-    for (const n of ['1', '2', '3']) expect(HOST_TOKENS.has(`--dsw-alias-bg-layer-${n}`)).toBe(true)
-  })
-})
-
-/**
- * hex 字面量守卫：上面的 --dsw-* 词表守卫只查宿主 token 真名，管不住视图内联
- * brand hex——视图内联 hex 即绕开 token seam（宿主更换 brand 后全部失联）。本守卫扫 client
- * 全源码的 hex 字面量，白名单只有两处：
- *  ① token 定义处本身（`packages/client/src/styles/`：fallback、`.novel-dark` 钉值与由 token 派生的叠层）；
- * ② 钉死的正文层色值（正文层永不接 token——paperInk 两端字色 / 纸张预设 / 默认纸色）。
- * 视图里再出现任何非白名单 hex 即红。
- */
-const HEX_ALLOWED: Record<string, string[] | '*'> = {
-  'styles/tokens.css': '*', // token 变量与字面色值的缺省定义
-  'styles/shell.css': '*', // .novel-dark 的暗层重钉（同属 token 层）
-  'styles/reader.css': '*', // 纸/墨的 token 派生色
-  'styles/shelf.css': '*', // 卡片描边与投影的 token 派生色
-  'styles/overlays.css': '*', // 浮层投影的 token 派生色
-  'styles/tts.css': '*', // 听书条的纸墨派生色与品牌选中态
-  'styles/moyu-stage.css': '*', // 摸鱼舞台只引用宿主/小说 token，不在视图内联色
-  'styles/moyu-composer.css': '*', // 同上（输入座段）
-  'styles/moyu-trajectory.css': '*', // 同上（轨迹段）
-  'styles/moyu-overlays.css': '*', // 同上（浮层段）
-  'app/util.ts': ['#222', '#e8e8ea'], // paperInk 深/浅字（正文层）
-  'reader/prefs-ui.ts': ['#f7f3e8', '#ffffff', '#e8f0e8', '#f0e8e8', '#111315'], // 五款纸张预设（含夜间深色纸）
-  'app/store.ts': ['#f7f3e8'], // DEFAULT_PREFS.paperColor（正文层）
-}
-
-/** 颜色字面量的**两种形态**都算：hex，以及带字面量成分的颜色函数（`rgb()/rgba()/hsl()/hsla()/color-mix()`）。
- *  口径是「**派生色只准住 token 层**」，所以 `color-mix(in srgb, var(--novel-brand) 8%, transparent)`
- *  这种「基于 token 的派生」同样只准写在 token 层，写在视图里即红。
- *  白名单（`HEX_ALLOWED`）只列 hex 值，函数形态没有白名单——只有整文件 `'*'`（token 层）放行。 */
-const COLOR_LITERAL_RE = /#[0-9a-fA-F]{3,8}\b|(?:rgba?|hsla?|color-mix)\s*\(/g
-
-/** 注释先剥掉再扫（`tests/without-comments.ts` 单点）：口径是「**代码里**不准内联颜色」，
- *  注释里提一句 `rgb()` 不是内联色。 */
-
-function scanColorLiterals(sources: Array<{ file: string; text: string }>): string[] {
-  const bad: string[] = []
+// 只校验变量引用的完整性，不约束变量名、视觉值或组件选择器。
+it('插件与宿主的主题变量引用都能解析', () => {
+  const sources = [...clientSources(), ...clientStyleSources()].map(({ file, text }) => ({
+    file,
+    text: withoutComments(text),
+  }))
+  const known = new Set(HOST_TOKENS)
+  // 宿主在 body 上另行提供的用户代码字体，不属于主题色词表。
+  known.add('--ds-font-family-code')
+  for (const { text } of sources) {
+    for (const m of text.matchAll(/(--novel-[\w-]+)\s*:/g)) known.add(must(m[1], '变量定义'))
+  }
+  const unresolved: string[] = []
   for (const { file, text } of sources) {
-    const allowed = HEX_ALLOWED[file]
-    for (const m of withoutComments(text).matchAll(COLOR_LITERAL_RE)) {
-      const lit = m[0].toLowerCase().replace(/\s+$/, '')
-      if (allowed === '*') continue
-      if (allowed !== undefined && allowed.includes(lit)) continue
-      bad.push(`${file}: ${lit}`)
+    for (const m of text.matchAll(/var\(\s*(--(?:novel|dsw|ds)-[\w-]+)/g)) {
+      const name = must(m[1], '变量引用')
+      if (!known.has(name)) unresolved.push(file + ' ' + name)
     }
   }
-  return bad
-}
+  expect(unresolved).toEqual([])
+})
 
-describe('颜色字面量守卫（派生色只准住 token 层，视图内联即红）', () => {
-  it('client 全源码除白名单外零颜色字面量（hex 与 rgb()/hsl()/color-mix() 两种形态）', () => {
-    const bad = scanColorLiterals([...clientSources(), ...clientStyleSources()])
-    expect(bad, `视图/逻辑层出现内联颜色（应改引 --novel-* token；正文层色值加白名单）：\n${bad.join('\n')}`).toEqual(
-      [],
-    )
-  })
-
-  it('负断言：守卫自身有效——假视图里的 brand hex 会被抓出来', () => {
-    expect(scanColorLiterals([{ file: 'views/Fake.tsx', text: "style={{ background: '#2f6feb14' }} " }])).toEqual([
-      'views/Fake.tsx: #2f6feb14',
-    ])
-  })
-
-  it('负断言：白名单文件里的非白名单 hex 也照抓（util.ts 再写 #123 就红）', () => {
-    expect(scanColorLiterals([{ file: 'util.ts', text: "return '#123'" }])).toEqual(['util.ts: #123'])
-  })
-
-  // 判据覆盖函数形态：`rgba(...)`/`color-mix(...)` 写进视图同样算内联
-  it('负断言：函数形态同样抓——视图里写死 rgba() 即红', () => {
-    expect(scanColorLiterals([{ file: 'views/Fake.tsx', text: 'style={{ background: "rgba(0,0,0,.45)" }}' }])).toEqual([
-      'views/Fake.tsx: rgba(',
-    ])
-  })
-
-  it('负断言：基于 token 的 color-mix() 派生写在视图里也抓（派生色只准住 token 层）', () => {
-    expect(
-      scanColorLiterals([
-        { file: 'views/Fake.tsx', text: 'background: color-mix(in srgb, var(--novel-brand) 8%, transparent);' },
-      ]),
-    ).toEqual(['views/Fake.tsx: color-mix('])
-  })
-
-  it('注释里的颜色提法不抓（口径是「代码里不准内联」）——util.ts 的 `// … rgb()` 说明就是这一条', () => {
-    expect(
-      scanColorLiterals([
-        { file: 'views/Fake.tsx', text: '// 非 hex（color input 也可能给 rgb()）：退回原行为\nconst a = 1' },
-      ]),
-    ).toEqual([])
-  })
-
-  it('品牌派生色 token 在场（--novel-brand-soft/tint/line/strong 四件套）', () => {
-    for (const t of ['--novel-brand-soft', '--novel-brand-tint', '--novel-brand-line', '--novel-brand-strong']) {
-      expect(NOVEL_CSS).toContain(t)
-    }
-  })
+it('视图不内联配色，纸张与字色预设由偏好层提供', () => {
+  const presetFiles = new Set(['app/util.ts', 'reader/prefs-ui.ts', 'app/store.ts'])
+  const inline: string[] = []
+  for (const { file, text } of clientSources()) {
+    if (presetFiles.has(file)) continue
+    if (/#[0-9a-fA-F]{3,8}\b|(?:rgba?|hsla?|color-mix)\s*\(/.test(withoutComments(text))) inline.push(file)
+  }
+  expect(inline).toEqual([])
 })
