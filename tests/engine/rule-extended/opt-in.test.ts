@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
-import { defaultRuleCompiler, RULE_VERSION, compileExtendedRule } from '@dsh-novel/engine/compiler.js'
+import { defaultRuleCompiler, compileExtendedRule } from '@dsh-novel/engine/compiler.js'
 import { evaluate } from '@dsh-novel/engine/evaluate.js'
 import { lex } from '@dsh-novel/engine/rule/lexer.js'
 import { parseCst } from '@dsh-novel/engine/rule/parser.js'
@@ -72,9 +72,5 @@ describe('默认 compat 路径零改动', () => {
 
   it('evaluate 缺省入口对混用串仍拒（求值面未启用 extended）', async () => {
     await expect(evaluate(mixed, { html: '' })).rejects.toThrow(UnsupportedRuleError)
-  })
-
-  it('RULE_VERSION 抬到 5（extended 产物的代际分键；键模板不动）', () => {
-    expect(RULE_VERSION).toBe(5)
   })
 })

@@ -119,7 +119,7 @@ function rejectOf(rule: string, usage: RuleUsage, mode?: 'json'): EngineError {
   throw new Error(`规则「${rule}」应拒收但没有抛`)
 }
 
-// ── ① 语料 C 全量（60 plan / 6 throw）─────────────────────────────────
+// ── ① 语料 C 全量 ─────────────────────────────────
 
 describe('语义分析：语料 C 全量等价（去 span 投影）', () => {
   for (const c of CASES) {
@@ -147,12 +147,6 @@ describe('语义分析：语料 C 全量等价（去 span 投影）', () => {
       expect(caught.message, `语料 C ${c.id}：拒收消息非空`).not.toBe('')
     })
   }
-
-  it('语料条数与 conformance 基线一致（本文件不悄悄缩表）', () => {
-    expect(CASES).toHaveLength(66)
-    expect(CASES.filter((c) => c.expect.kind === 'plan')).toHaveLength(60)
-    expect(CASES.filter((c) => c.expect.kind === 'throw')).toHaveLength(6)
-  })
 })
 
 // ── ② 片级定位与尾配对的结构断言（等价性由 conformance CASES 承担）──

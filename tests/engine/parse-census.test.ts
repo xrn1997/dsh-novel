@@ -2,20 +2,26 @@ import { describe, expect, it } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { compileRulePlan } from '@dsh-novel/engine/compiler.js'
+import { domHandleOf } from '@dsh-novel/engine/dom.js'
+import { isEngineError, UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
+import { evaluate } from '@dsh-novel/engine/evaluate.js'
+import type { EngineValue, ParsedRule } from '@dsh-novel/engine/types.js'
+import { normalizeSource } from '@dsh-novel/server/services/sources/normalize.js'
 import { probeJavaSurface } from '../java-surface.js'
 import { messageSkeleton } from '../content-audit-classify.js'
 import { BRIDGE_GAP_NAMES } from '../legado-coverage/bridge-gaps.js'
 import { DEMAND_KEYS, KITCHEN_SINK, allStrings, isRecord } from '../legado-coverage/demand-keys.js'
 import { COVERAGE } from '../legado-coverage/matrix.js'
-import { collectRules, errMessageOf, errNameOf, rawOf, sourceNameOf } from '../support/rule-sites.js'
+import { collectRules, rawOf, sourceNameOf, type RuleSite } from '../support/rule-sites.js'
 import { must } from '../support/fixture.js'
 
 /**
  * **解析面全库普查（`DSH_PARSE_CENSUS=1` 才跑；离线、秒级）**——「书源里写下的规则形态，本插件
  * 都能正确解析」这条目标的**进度读数口**：
- * - **面 A · 规则语法**：现库每条规则串（`raw` 的 rule 容器全集，含本仓字段映射没接的）过真实入口
- *   `compileRulePlan`，收抛错骨架。
+ * - **面 A · 规则语法**：每条规则串过 `compileRulePlan`。静态选择器在固定输入上实际求值，另报执行期
+ *   才拒收的语法。匹配预期只数有独立样本答案的规则，空命中或求值未抛错均不能证明真实页面取对了。
  * - **面 B · js 宿主调用**：静态抽 `java.<m>(` / `Packages.<a.b.C>` 调用名比对桥表。静态抽名连注释、
  *   死分支也采到，所以**读数给数量与样例、由人判**，断言只对「抽到且不在已知集合」的形态开火。
  * - **面 D · 需求读数表**：登记册那些「N 源带值」的复数入口一条命令全出，判据跟着数字印。**读数本身
@@ -35,6 +41,154 @@ import { must } from '../support/fixture.js'
  * 注释里的数靠两件事管：本表那条命令（能被引用的数必须有键）+ AGENTS「引用前先重数」。
  */
 const ON = process.env.DSH_PARSE_CENSUS === '1'
+
+type Rejects = Map<string, { n: number; srcs: Set<string>; sample: string }>
+
+/** 同一份微型 HTML / JSON 用于验证选择器能否执行。期望按用途和原串登记，不从执行结果反推。 */
+const VALUE_EXPECTATIONS = new Map<string, EngineValue>([
+  ['$.name', { kind: 'value', text: '样书' }],
+  ['$.books[0]', { kind: 'value', text: '第一章' }],
+  ['tag.a@href', { kind: 'value', text: '/1' }],
+  ['//a/text()', { kind: 'value', text: '第一章' }],
+])
+
+async function measureRules(sites: RuleSite[]) {
+  const html = '<div><a href="/1">第一章</a></div>'
+  const ctx = { html, dom: domHandleOf(html), json: { name: '样书', books: ['第一章', '第二章'] } }
+  const ruleRejects: Rejects = new Map()
+  const evalRejects: Rejects = new Map()
+  const unsupported = new Set<string>()
+  const mismatches: string[] = []
+  const counts = { discovered: sites.length, compiled: 0, executed: 0, completed: 0, expected: 0, matched: 0 }
+  const reject = (bucket: Rejects, s: RuleSite, error: unknown) => {
+    if (!isEngineError(error)) throw error
+    const key = `${error.name} | ${messageSkeleton(error.message)}`
+    const hit = bucket.get(key) ?? { n: 0, srcs: new Set<string>(), sample: `${s.where} ← ${s.rule.slice(0, 160)}` }
+    hit.n++
+    hit.srcs.add(s.src)
+    bucket.set(key, hit)
+    // 静态样本缺上下文也会引起 RuleEvalError。只把明确的语法拒收计入未知形态。
+    if (bucket === ruleRejects || error instanceof UnsupportedRuleError) unsupported.add(key)
+  }
+  for (const site of sites) {
+    const expected = site.usage === 'value' ? VALUE_EXPECTATIONS.get(site.rule) : undefined
+    if (expected !== undefined) counts.expected++
+    let plan: ParsedRule
+    try {
+      plan = compileRulePlan(site.rule, 'rule', site.usage)
+      counts.compiled++
+    } catch (error) {
+      reject(ruleRejects, site, error)
+      continue
+    }
+    // 只跑纯选择器链，不执行来源不定的 js、模板、变量读写、正则或替换尾。
+    if (
+      !(plan.pieces ?? [plan]).every(
+        (p) =>
+          p.replaces.length === 0 &&
+          p.branches.every((b) => b.segments.every((s) => ['default', 'css', 'xpath', 'jsonpath'].includes(s.kind))),
+      )
+    )
+      continue
+    counts.executed++
+    try {
+      const value = await evaluate(plan, ctx, 'rule', site.usage)
+      counts.completed++
+      if (expected !== undefined) {
+        if (isDeepStrictEqual(value, expected)) counts.matched++
+        else mismatches.push(`${site.where} ← ${site.rule}`)
+      }
+    } catch (error) {
+      reject(evalRejects, site, error)
+    }
+  }
+  return { ...counts, ruleRejects, evalRejects, unsupported, mismatches }
+}
+
+describe('规则站点采集', () => {
+  const source = { bookSourceName: '样本', bookSourceUrl: 'https://example.org', searchUrl: '/q={{key}}' }
+
+  it('小书源库也可核对全部零读数，互斥形态各有独立样本', () => {
+    expect(DEMAND_KEYS.filter((d) => !KITCHEN_SINK.some(d.test)).map((d) => d.key)).toEqual([])
+  })
+
+  it('平铺与对象方言的有效规则同分母，字符串容器和三个逐章标记均进入求值', () => {
+    const flat = {
+      ruleBookList: '@css:.book',
+      ruleBookName: 'tag.a@text',
+      ruleDetailInit: '@css:.detail',
+      ruleChapterList: 'tag.a',
+      ruleChapterName: '@text',
+      ruleChapterUrl: '@href',
+      ruleChapterIsVip: 'tag.i@text',
+      ruleChapterIsVolume: 'tag.h1@text',
+      ruleChapterIsPay: '@data-paid',
+      ruleContent: '@css:#content@text',
+    }
+    const object = {
+      ruleSearch: { bookList: flat.ruleBookList, name: flat.ruleBookName, checkKeyWord: '测试关键词' },
+      ruleBookInfo: { init: flat.ruleDetailInit, tocUrl: '/toc' },
+      ruleToc: JSON.stringify({
+        chapterList: flat.ruleChapterList,
+        chapterName: flat.ruleChapterName,
+        chapterUrl: flat.ruleChapterUrl,
+        isVip: flat.ruleChapterIsVip,
+        isVolume: flat.ruleChapterIsVolume,
+        isPay: flat.ruleChapterIsPay,
+      }),
+      ruleContent: { content: flat.ruleContent, webJs: 'result' },
+    }
+    const entries = [flat, object, { ...object, ruleBookList: flat.ruleBookList }].map((fields) =>
+      must(normalizeSource({ ...source, ...fields }).source, '书源导入'),
+    )
+    for (const entry of entries) {
+      const rules = collectRules(entry)
+      expect(rules.map((site) => site.rule).sort()).toEqual(Object.values(flat).sort())
+      expect(
+        rules
+          .filter((site) => site.usage === 'list')
+          .map((site) => site.rule)
+          .sort(),
+      ).toEqual([flat.ruleBookList, flat.ruleDetailInit, flat.ruleChapterList].sort())
+    }
+  })
+
+  it('Native 取展平后的隐式终端和发现面，未映射的数组仍逐个收集', () => {
+    const sites = collectRules({
+      name: 'Native',
+      url: 'https://example.org',
+      ruleContent: 'div.body',
+      ruleFind: { url: '/find', ruleSearch: { list: '.items', name: '.name' } },
+      ruleSearch: { relatedBooks: ['.a', '', null, '.b'] },
+    })
+    expect(sites.map(({ rule, usage }) => [rule, usage])).toEqual([
+      ['div.body@text', 'value'],
+      ['.items', 'list'],
+      ['.name@text', 'value'],
+      ['.a', 'list'],
+      ['.b', 'list'],
+    ])
+  })
+
+  it('编译、静态规则求值与命中预期分开计数，惰性语法拒收带字段定位，动态规则不执行', async () => {
+    const sites = collectRules({
+      ruleBookList: '$.books[(@.length-1)]',
+      ruleBookName: '$.name',
+      ruleAuthor: '//a[unknown()]/text()',
+      ruleContent: '@js:throw new Error("不得执行")',
+      ruleChapterName: 'tag.li[1,]@text',
+      ruleChapterUrl: 'tag.a@href',
+      ruleIntro: '$.missing',
+    })
+    const result = await measureRules(sites)
+    expect(result).toMatchObject({ discovered: 7, compiled: 6, executed: 5, completed: 3, expected: 2, matched: 2 })
+    expect([...result.ruleRejects.values()].map((r) => r.sample)).toEqual(['rules.ruleChapterName ← tag.li[1,]@text'])
+    expect([...result.evalRejects.values()].map((r) => r.sample)).toEqual([
+      'rules.ruleBookList ← $.books[(@.length-1)]',
+      'rules.ruleAuthor ← //a[unknown()]/text()',
+    ])
+  })
+})
 
 /**
  * 在册已知形态（**按族**登记，不是按整条骨架——骨架被 messageSkeleton 归一成长度类，逐条登记会把门
@@ -81,19 +235,7 @@ describe.skipIf(!ON)('解析面全库普查（DSH_PARSE_CENSUS=1）', () => {
 
     // ── 面 A：规则语法 ──────────────────────────────────────────────
     const sites = entries.flatMap(collectRules)
-    const ruleRejects = new Map<string, { n: number; srcs: Set<string>; sample: string }>()
-    for (const s of sites) {
-      try {
-        compileRulePlan(s.rule, 'rule', s.usage)
-      } catch (e) {
-        const sk = `${errNameOf(e)} | ${messageSkeleton(errMessageOf(e))}`
-        const hit = ruleRejects.get(sk) ?? { n: 0, srcs: new Set<string>(), sample: s.rule.slice(0, 160) }
-        hit.n++
-        hit.srcs.add(s.src)
-        if (hit.sample.startsWith('') && hit.n === 1) hit.sample = `${s.where} ← ${s.rule.slice(0, 160)}`
-        ruleRejects.set(sk, hit)
-      }
-    }
+    const readings = await measureRules(sites)
 
     // ── 面 B：js 宿主调用 ───────────────────────────────────────────
     const { names: mounted } = await probeJavaSurface()
@@ -132,9 +274,17 @@ describe.skipIf(!ON)('解析面全库普查（DSH_PARSE_CENSUS=1）', () => {
       `\n[parse-census] 分母 ${entries.length} 源 / 规则串 ${sites.length} 条 / ` +
         `java.* 调用名 ${javaCalls.size} 种（未挂 ${bridgeGaps.length} 种）/ Packages 引用 ${packages.size} 种`,
     )
-    if (ruleRejects.size) {
-      console.log(`[parse-census] 本仓拒绝的规则语法形态 ${ruleRejects.size} 种：`)
-      for (const [sk, v] of [...ruleRejects.entries()].sort((a, b) => b[1].n - a[1].n)) {
+    console.log(
+      `[parse-census] 已发现 ${readings.discovered} / 编译通过 ${readings.compiled} / 合成样本实际执行 ${readings.executed}` +
+        `（求值完成 ${readings.completed}，含零命中；仅执行纯选择器链）/ 符合预期 ${readings.matched} 条（有预期 ${readings.expected} 条）`,
+    )
+    for (const [label, rejects] of [
+      ['编译拒收', readings.ruleRejects],
+      ['合成样本求值出错', readings.evalRejects],
+    ] as const) {
+      if (rejects.size === 0) continue
+      console.log(`[parse-census] ${label} ${rejects.size} 种：`)
+      for (const [sk, v] of [...rejects.entries()].sort((a, b) => b[1].n - a[1].n)) {
         console.log(`    ${String(v.n).padStart(4)}×  ${v.srcs.size}源  ${sk}\n             例: ${v.sample}`)
       }
     }
@@ -159,7 +309,7 @@ describe.skipIf(!ON)('解析面全库普查（DSH_PARSE_CENSUS=1）', () => {
       hits: entries.filter((e) => d.test(rawOf(e))).length,
     }))
     // 当下数出 0 的判据，必须在反空转样品上数得出东西来——否则那个 0 分不清「没人用」与「判据坏了」。
-    const silentZero = demand.filter((d) => d.hits === 0 && !d.test(KITCHEN_SINK)).map((d) => d.key)
+    const silentZero = demand.filter((d) => d.hits === 0 && !KITCHEN_SINK.some(d.test)).map((d) => d.key)
     console.log(`[parse-census] 需求读数（分母 ${entries.length} 源；括号内是判据，不是键名——同一个键常有两种数法）：`)
     for (const d of demand) console.log(`    ${String(d.hits).padStart(4)} 源  ${d.label}`)
     // `##` 这条**故意标注分母**：本表只数「过规则引擎的字段」，矩阵 a-replace-tail-* 是「raw 全容器扫」，
@@ -215,7 +365,8 @@ describe.skipIf(!ON)('解析面全库普查（DSH_PARSE_CENSUS=1）', () => {
       `这些判据当下为 0、在反空转样品上也为 0（分不清「没人用」与「判据坏了」）：${silentZero.join(', ')}`,
     ).toEqual([])
     const knownFamilies = Object.keys(KNOWN_RULE_SHAPES)
-    const unknownShapes = [...ruleRejects.keys()].filter((s) => !knownFamilies.some((k) => s.includes(k)))
+    expect(readings.matched, `合成样本与预期不符：${readings.mismatches.join(', ')}`).toBe(readings.expected)
+    const unknownShapes = [...readings.unsupported].filter((s) => !knownFamilies.some((k) => s.includes(k)))
     const unknownBridge = bridgeGaps.map(([n]) => n).filter((n) => !BRIDGE_GAP_NAMES.has(n))
     expect(
       { unknownShapes, unknownBridge },

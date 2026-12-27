@@ -14,8 +14,7 @@ import { roundOf, type RuleRound } from '../support/rule-round.js'
 /**
  * **覆盖闭环读数（删旧三条件①的机器口径；纯函数 + 本机快照读取）**。
  *
- * 口径：分母 = 语料 A 普查面 A 的 **site 集**（`collectRules` 口径：
- * rule 容器全集 × 字段消费者白名单 × 数组展开 × 非空串），两指标分开报——
+ * 口径：分母 = 语料 A 普查面 A 的 **site 集**（快照采集时的 `collectRules` 口径），两指标分开报——
  *
  * - **解析覆盖** = CST **无 error 节点**：词法/语法层接得住这条规则（error 节点是解析期的具名拒收点）；
  * - **语义覆盖** = 新前端受理成 Plan（`analyze` + `lower` 是 `compileRulePlan` 的两步本体，对同一串

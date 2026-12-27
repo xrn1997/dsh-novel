@@ -1,34 +1,12 @@
 import type { Facet, ParsedRule, RuleUsage } from '@dsh-novel/engine/types.js'
 
 /**
- * 规则前端 conformance **语料 C**（characterization 基线，入库）：一张「规则串 → 现状产物」的冻结表。
- *
- * 为什么钉「现状」而不是「应有」：本轮要在不改语义的前提下换掉编译器前端，等价性只能对着删旧前唯一入口
- * **真跑出来的**产物判。故每条 `expect` 都是 2026-12-04 用删旧前唯一入口（当时 `parseRule`，后由 T1 收编为
- * `compileRulePlan`）跑一遍后由生成器抄录冻结的，不是读代码推的；看着不对的形态也照抄
- * （如 `<js>` 块被 `##` 替换尾整段吞进 pattern、裸 `+` 在 value 用途落成选择器）——修它们是 P2
- * 的判决，不是本表的职责。
- *
- * 形状约束（Task 2 要把它 `JSON.stringify` 成语料 JSON 落到本机过程目录（不入库），`.mjs` differ 直接读）：
- * 纯 JSON 可序列化数据，无函数/类/运行期计算。`usage` 每条显式写出（runner 的缺省虽是 `'list'`，
- * 表不依赖缺省值），只有 JSON 模式那条带 `mode: 'json'`。
- *
- * 消费方：Task 5/7/9/10 经 `tests/engine/rule-conformance.test.ts` 的同一入口回放。新增/改期望必须
- * 重跑现量，并写明是哪条行为变了——否则这张表就从「现量」退化成「史书」。
- *
- * 2026-12-05 语义修复（区间排除收进 `ExcludeSpec`，理由见 `ADR-0148`）：`d-exclude-bracket-range` 是按
- * 修复后的现量重取的新用例；`d-exclude-bracket`（字母形态 `li[!a:b]`）的期望不动——它仍落隐式 CSS。
- *
- * 2026-12-05 用法门控（`:` 开头的整链 AllInOne 只属 list 用途，理由见 `ADR-0149`）：`e-value-leading-pseudo`
- * 与 `e-allinone-list-multistage` 是按门控后的现量重取的新用例；`a-allinone`（list 用途）的期望不动。
- *
- * 2026-12-06 P4 按语料 A 拒收桶补取：覆盖门（`DSH_RULE_COVERAGE=1`）暴露现库 10 条 / 8 源的裸数字段与
- * 4 条 / 4 源的 `{baseUrl}` 占位符段没有 conformance 代表，按本机覆盖报告 `rejects[].sample` 的原文在表尾
- * 追加 `p4-coverage-unknown-hash` / `p4-coverage-unknown-brace`（追加在表尾：插中部会位移 printer fuzz 的
- * 固定变体序）。两条期望是旧前端入口的现量真跑值（同 name/facet/segmentIndex 口径），不是推的。
+ * 规则前端回归语料。基线来自 2026-12-04 的编译结果，保留异常形态，以便识别前端换代引入的行为变化。
+ * 解析、打印和语义检查共用原串与预期。新样本追加到表尾，保持变体生成顺序和旧样本标识稳定。
+ * 区间排除、冒号起始的组合规则分别见 ADR-0148、ADR-0149。
  */
 export interface ConformanceCase {
-  /** 稳定标识：Task 2 按 id 落 cases.json；改 id 等于换 corpus 条目，别随规则串一起改 */
+  /** 离线比对与失败定位共用的稳定标识。 */
   id: string
   /** 被测规则串原文（含空白与换行——解析面的空白裁剪也是被钉住的现状） */
   rule: string

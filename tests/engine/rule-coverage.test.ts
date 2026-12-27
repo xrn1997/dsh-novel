@@ -114,7 +114,7 @@ describe.skipIf(process.env.DSH_RULE_COVERAGE !== '1')('语料 A 覆盖门（DSH
       '# 语料 A 覆盖闭环报告（P4 删旧前置条件①）',
       '',
       '> 本机过程产物（不入库），由 `DSH_RULE_COVERAGE=1` 门写盘。口径可复算：分母 = 本机语料 A 快照的',
-      '> site 集（`collectRules` 口径：rule 容器全集 × 字段消费者白名单 × 数组展开 × 非空串）——与已退役的',
+      '> site 集（快照采集时的 `collectRules` 口径）——与已退役的',
       '> 全语料双跑门（ADR-0159）同源：同一份 `corpus/sites.json`；两项指标各 ≥ 0.99 才算达标。',
       '',
       `- 跑日锚：${runDay}`,

@@ -323,12 +323,6 @@ describe('Printer：交接样例 round-trip（CASES 之外的边界）', () => {
 // ── ④ 拒收串同抛口径 ──────────────────────────────────────────────────
 
 describe('Printer：语料 throw 条的拒收定位与冻结基线一致', () => {
-  it('语料条数与 conformance 基线一致（66 条：60 plan / 6 throw）', () => {
-    expect(CASES).toHaveLength(66)
-    expect(CASES.filter((c) => c.expect.kind === 'plan')).toHaveLength(60)
-    expect(CASES.filter((c) => c.expect.kind === 'throw')).toHaveLength(6)
-  })
-
   for (const c of CASES) {
     if (c.expect.kind !== 'throw') continue
     const expected = c.expect

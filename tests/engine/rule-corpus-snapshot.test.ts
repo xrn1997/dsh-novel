@@ -25,8 +25,8 @@ import { CASES } from './rule-conformance/cases.js'
  * - 已退役的全语料双跑门（ADR-0159）曾拿同一份 site 清单作归档基线；
  * - 语料 C 也同批落成 JSON，给差分工具回放 conformance 折子。
  *
- * **口径**：规则站点 = `collectRules`（`tests/support/rule-sites.ts`，与解析面普查同一份单点）——rule 容器
- * 全集 × FIELD_CONSUMERS 白名单 × 数组展开 × 非空串；`outcome` 是真跑 `compileRulePlan(rule, 'rule', usage)`
+ * **口径**：规则站点 = `collectRules`（`tests/support/rule-sites.ts`，与解析面普查同一份单点），包含
+ * 导入展平规则和未映射的容器规则、数组项；`outcome` 是真跑 `compileRulePlan(rule, 'rule', usage)`
  * 的产物，不是读代码推的。四读数的锚带日期，**同口径现算与锚的差异只打印漂移、不判红**（分母随用户增删源
  * 漂，钉死等于天天改测试）；硬断言只有「分母 > 0」与「`rules ≥ uniqueRuleUsage ≥ uniqueRules`」——后一个
  * 不等式的方向由口径决定：`(rule+usage)` 是 rule 的细分（同串两种用途算两个站点），不是被细分。
@@ -196,7 +196,7 @@ describe.skipIf(process.env.DSH_RULE_CORPUS !== '1')('语料 A 快照与记分�
       `- site 数：${sites.length}（受理 ${sites.length - rejected} / 拒收 ${rejected}）`,
       `- 语料 C 条数：${CASES.length}`,
       '',
-      '## 四读数（口径 = `collectRules`：rule 容器全集 × FIELD_CONSUMERS 白名单 × 数组展开 × 非空串）',
+      '## 四读数（口径 = `collectRules`：展平规则、未映射的容器规则及数组项）',
       '',
       '| 读数 | 现算 | 锚 |',
       '| --- | ---: | ---: |',

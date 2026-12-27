@@ -86,19 +86,49 @@ const cssSelectorStrings = (raw: RawSource | undefined): string[] =>
 
 /**
  * **零读数的反空转样品**：现库上的 0 有两种成因——真没人用，或判据接不上任何东西，表里长得一样。
- * 每条「当下为 0」的判据都必须在这条样品上数出非 0；加新的零读数判据时把形状塞进来。
+ * 每条判据都要命中至少一条样品；互斥形态分开列。只用于检查判据，不计入书源读数。
  */
-export const KITCHEN_SINK: RawSource = {
-  bookSourceName: '反空转样品',
-  searchUrl: '/search?q={{key}}&retry=1&charset=gbk',
-  preUpdateJs: '@js:1',
-  ruleToc: { formatJs: '@js:title', chapterUrl: 'a@href##reSegment##paragraphTitle' },
-  ruleContent: { content: 'java.refreshExplore("x"); source.setVariable("k", "v")', subContent: 'text.正文' },
-  // 节点导航形状：判据在面 D 键 `jsoupNodeNav`（读数现算在那张表）——形状塞进样品是为了反空转
-  ruleBookInfo: { intro: 'result.parent().children(0).elementSiblingIndex()' },
-  // 非文本源形状：`nonTextSource` 判据当下为 0，按上方的规矩塞进样品
-  bookSourceType: 1,
-}
+export const KITCHEN_SINK: RawSource[] = [
+  {
+    bookSourceName: '反空转样品',
+    searchUrl: '/search?q={{key}}&p=<1,{{page}}>&retry=1&charset=gbk',
+    concurrentRate: '1/100',
+    enabledCookieJar: true,
+    header: "{'X-Sample':'1'}",
+    bookSourceComment: '样品',
+    jsLib: 'const x = 1',
+    loginUrl: '@js:1',
+    loginCheckJs: 'result',
+    loginUi: '[]',
+    ruleSearch: { kind: '.Kind@text', wordCount: '.count@text', checkKeyWord: '测试' },
+    ruleExplore: { bookList: 'tag.li' },
+    preUpdateJs: '@js:1',
+    ruleToc: {
+      formatJs: '@js:title',
+      chapterUrl: 'a@href##reSegment##paragraphTitle',
+      isVip: '@data-vip',
+      isVolume: '@data-volume',
+      updateTime: 'time@text',
+    },
+    ruleContent: {
+      content: 'java.refreshExplore("x"); source.setVariable("k", "v")',
+      subContent: 'text.正文',
+      title: 'h1@text',
+    },
+    // 节点导航形状：判据在面 D 键 `jsoupNodeNav`（读数现算在那张表）——形状塞进样品是为了反空转
+    ruleBookInfo: {
+      intro: 'result.parent().children(0).elementSiblingIndex()',
+      kind: '.type@text',
+      wordCount: '.count@text',
+      canReName: '1',
+    },
+    // 非文本源形状：`nonTextSource` 判据当下为 0，按上方的规矩塞进样品
+    bookSourceType: 1,
+  },
+  { loginUi: '@js:[]', exploreUrl: '@js:[]' },
+  { exploreUrl: '[]' },
+  { exploreUrl: '分类::/list' },
+]
 
 export const DEMAND_KEYS: Array<{ key: string; label: string; test: (raw: RawSource | undefined) => boolean }> = [
   { key: 'exploreUrl', label: '顶层 exploreUrl 非空（D1 的主判据）', test: (r) => rawField(r, 'exploreUrl') },

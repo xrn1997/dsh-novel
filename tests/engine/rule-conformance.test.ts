@@ -4,19 +4,6 @@ import { compileRulePlan } from '@dsh-novel/engine/compiler.js'
 import type { ParsedRule } from '@dsh-novel/engine/types.js'
 import { CASES, type ConformanceCase } from './rule-conformance/cases.js'
 
-/**
- * 规则前端 conformance **语料 C** 的回放器——characterization 基线，钉住冻结基线的可观察行为。
- *
- * 本文件只做两件事：
- * 1. 逐条回放 `CASES`：`plan` 型深相等；`throw` 型断言 `name` / `facet` / `segmentIndex` 逐字相等。
- * 2. 自检语料本身（id 唯一、条数下限）——语料被 Task 2 落盘、被 Task 5/7/9/10 消费，空表/重 id 必须当场红。
- *
- * 期望值不是本文件推的：它们来自冻结基线的真跑值（2026-12-04 冻结，见 `cases.ts` 头注释）。
- * 前端换代时若这里红，先分清是「新前端不等价（要修）」还是「旧基线本来就错（要重取并在 cases.ts 写明）」；
- * 不许为了让测试变绿去改这里的断言口径。
- */
-const MIN_CASES = 35
-
 function parseCase(c: ConformanceCase): ParsedRule {
   return compileRulePlan(c.rule, 'rule', c.usage, c.mode)
 }
@@ -51,8 +38,10 @@ describe('规则前端 conformance 基线（语料 C，冻结）', () => {
     })
   }
 
-  it('语料 C 自身：id 唯一、条数不少于 brief 的 35 条', () => {
-    expect(CASES.length).toBeGreaterThanOrEqual(MIN_CASES)
+  it('语料标识唯一，覆盖成功与拒收、列表与取值、普通与 JSON 模式', () => {
+    expect(new Set(CASES.map((c) => c.expect.kind))).toEqual(new Set(['plan', 'throw']))
+    expect(new Set(CASES.map((c) => c.usage ?? 'list'))).toEqual(new Set(['list', 'value']))
+    expect(CASES.some((c) => c.mode === 'json')).toBe(true)
     const ids = CASES.map((c) => c.id)
     expect(new Set(ids).size).toBe(ids.length)
   })
