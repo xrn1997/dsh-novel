@@ -12,7 +12,7 @@
 _缩窄面板后，点击书单上方的分类名即可切换书源和分类，选定后侧栏自动收起。_
 
 - **要求**：DSH（兼容窗口见[兼容性](#兼容性)）· `Node.js >= 24`
-- **数据**：书源 / 书架 / 缓存 / 本地书住本机 `$DSH_HOME/novel/`（默认 `~/.dsh/novel/`）；除你显式启用的朗读引擎与章节导演外，不上传书源、书架、阅读进度或本地书内容
+- 书源、书架、缓存和本地书默认存于本机。启用云端听书或授权助手时，请留意[数据存储与安全](#数据存储与安全)。
 
 ## 目录
 
@@ -240,7 +240,7 @@ AI 工具的「恢复继承」会先显示继承值，保存后才生效。权�
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 健康检查   | `GET /novel-api`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | 书源       | `GET /sources`、`POST /sources/import`（后台任务，body `{files:[{name,text}]}`，上限 32MB）、`GET /sources/job-status`、`POST /sources/job-cancel`（必传 `{jobId}`，停止指定任务，保留已入库 / 已验证结果）、`POST /sources/batch-probe`、`POST /sources/batch-enabled`、`POST /sources/batch-ai-search`、`POST /sources/batch-delete`、`POST /sources/:id/probe`、`POST /sources/:id/enabled`、`POST /sources/:id/ai-search`、`POST /sources/:id/auth`、`POST /sources/:id/capabilities`、`DELETE /sources/:id`              |
-| 搜索与阅读 | `GET /search`、`GET /search/plan`、`POST /search/job`、`GET /search/job-status?since=N`、`GET /search/job-stream?since=N`（SSE，首帧即 baseline）、`POST /search/job-cancel`（必传 `{jobId}`，仅停止指定轮次，保留已有命中）、`GET /book`、`GET /toc`、`GET /navigation`、`GET /chapter`（`?refresh=1` 绕过缓存）                                                                                                                                                                                                             |
+| 搜索与阅读 | `GET /search`、`GET /search/plan`、`POST /search/job`、`GET /search/job-status?since=N`、`GET /search/job-stream?since=N`（SSE，首帧即 baseline）、`POST /search/job-cancel`（必传 `{jobId}`，仅停止指定轮次，保留已有命中）、`GET /book`、`GET /toc`、`GET /navigation`、`GET /chapter`（目录、导航与正文支持 `?refresh=1`）                                                                                                                                                                                                 |
 | 书城发现面 | `GET /explore/kinds`（按源列分类标题，零网络请求）、`POST /explore/list`（body `{sourceId, kind}`）、`POST /explore/list/more`（续同一轮，可带 `{jobId}` 指明续哪一轮）、`GET /explore/list/job-status`（全量快照）、`GET /explore/list/job-stream`（SSE）、`POST /explore/list/job-cancel`（必传 `{jobId, batch}`，只停止当前轮次的那一批，保留已抓到的书单）                                                                                                                                                                |
 | 书架       | `GET /shelf`、`PUT /shelf/:key`（`title` / `progress` / `listen` / `patch`）、`DELETE /shelf/:key`、`POST /shelf/batch-delete`（本地书连带删副本）                                                                                                                                                                                                                                                                                                                                                                            |
 | 听书       | `GET /tts/sources`、`POST /tts/synthesize`、`GET /tts/audio?key=…`、`GET /tts/plan`、`GET /tts/cast`、`PUT /tts/cast`、`POST /tts/cast/constraint`、`POST /tts/cast/organize`（用显式选定的导演模型整理演员表）、`POST /tts/drama-export`、`GET /tts/drama-export`、`POST /tts/drama-export/cancel`（可带 `{jobId}` 只取消指定导出，缺席 = 取消当前那份）、`GET /tts/drama-export/audio?key=…`、`GET /tts/engines`、`POST /tts/engines/import`、`PUT /tts/engines/:id`、`DELETE /tts/engines/:id`、`GET /tts/director/models` |
@@ -258,15 +258,14 @@ AI 工具的「恢复继承」会先显示继承值，保存后才生效。权�
 
 ## 数据存储与安全
 
-事实源：`ARCHITECTURE.md`「Node 半与依赖方向」的数据根、落盘与缓存条目；本节是用户投影。
-
-默认存于 `$DSH_HOME/novel/`（未设置 `DSH_HOME` 时为 `~/.dsh/novel/`，可用 `dataDir` 改写），与项目仓库分离：
+默认目录为 `$DSH_HOME/novel/`（未设 `DSH_HOME` 时为 `~/.dsh/novel/`），可用 `dataDir` 改写。详见 [ARCHITECTURE.md](ARCHITECTURE.md) 的数据根、落盘与缓存说明。
 
 ```text
 $DSH_HOME/novel/
-├── sources.json       # 书源清单（含登录态，仅存本机）
+├── sources.json       # 书源清单
+├── secrets.json       # 书源与朗读引擎的登录态
 ├── shelf.json         # 书架、阅读进度与听书位置
-├── tts-engines.json   # 朗读引擎订阅（auth 仅存本机、导出剥离；header 原样保留）
+├── tts-engines.json   # 朗读引擎订阅
 ├── source-state.json  # 脚本可见的按源状态（cookie / 变量 / cache 垫片）
 ├── tts-graph/         # 角色图谱与人工纠错（跨源同书共用；按身份键清理）
 ├── tts-plans/         # 章计划缓存（纯派生；删除后下次开章重建）
@@ -277,9 +276,9 @@ $DSH_HOME/novel/
                        # 其他格式为 <uuid>/（原文与派生内容）+ <uuid>.json
 ```
 
-- **网络**：除按书源规则访问站点，以及你显式启用的朗读引擎与章节导演外，不联网；不上传书源、书架、阅读进度或本地书内容。
-- **登录态**：书源登录态、cookie 与源变量只存本机；导出时剥离（订阅自带 `header` 原样保留）。
-- **清理**：缓存没有「清缓存」入口是设计而非缺失；失效靠指纹入名，旧条目按容量近似 LRU 淘汰。
+- **联网与授权**　搜索和在线阅读按书源规则联网。远程订阅、云端合成和章节导演会访问相应服务。获授权的助手可通过工具将书架、进度、书源摘要和正文（含本地书文字）读入宿主。内容是否发给模型取决于宿主及模型配置。
+- **登录态**　登录态和源变量在本机持久化。导出订阅会剥离登录态，订阅自带的 `header` 原样保留，分享前请检查。
+- **缓存**　目录暂时为空时可点「重试」立即重查。旧缓存按容量淘汰。
 
 ## 可调项
 
@@ -334,7 +333,7 @@ AI 工具权限项取值为 `deny`（禁止）/ `ask`（每次询问）/ `allow`
 ## 常见问题
 
 **搜索结果全是「网络错误」，或正文显示为空白？**
-DSH 的 Node 进程通过 undici 发请求，**不会读取系统代理设置**。对仅代理可达的站点，请在插件「设置 → 网络」或配置文件中显式设置 `proxyUrl`（如 `'http://127.0.0.1:7897'`）；探测顺序见 `packages/server/src/services/http/proxy.ts` 的 `resolveProxyUrl`。
+插件优先使用 `proxyUrl`，其次检查环境变量、Windows 系统代理，最后尝试直连。若仅浏览器能访问，请在「设置 → 网络」填入可用代理地址。填 `direct` 可强制直连。
 
 **某条书源报「不支持 xx」？**
 插件实现的是 legado 规则声明式子集，对无法仿真或不认识的语法会报错并定位到规则段。若报错指向移动端宿主专有 API（如原生界面唤起）或非对称/专有签名能力，可换用其他同类书源。
@@ -345,7 +344,7 @@ DSH 的 Node 进程通过 undici 发请求，**不会读取系统代理设置**�
 另有更早的一道闸：书源 `webView` **默认关闭**，报「WebView 未获授权」而不是启动浏览器。真浏览器会以你的本机身份出站，默认不对第三方书源开放。
 
 **怎么给某条源开权限（局域网 / WebView）？**
-在「设置 → 书源」的行内「⋯ → 权限…」里显式勾选「允许访问局域网」或「允许启动浏览器（WebView）」，保存后立即生效。默认是最小必要：书源只能访问公网、不启动浏览器；授予可以随时撤销，撤销后下一次请求就不再放行。授权只走独立写口，导入或编辑书源不会改动它——重导入同一地址也会保留你的授予。
+在「书源管理」的行内「⋯ → 权限…」里显式勾选「允许访问局域网」或「允许启动浏览器（WebView）」，保存后立即生效。默认是最小必要：书源只能访问公网、不启动浏览器；授予可以随时撤销，撤销后下一次请求就不再放行。授权只走独立写口，导入或编辑书源不会改动它——重导入同一地址也会保留你的授予。
 
 **某条规则报「正则求值超时（疑似灾难性回溯）」？**
 该书源正则含易触发指数级回溯的写法，插件在单规则时间死线到期时仅废除这一条规则以保护宿主不卡死。建议修改该书源规则（去掉嵌套量词）或换用其他源。
