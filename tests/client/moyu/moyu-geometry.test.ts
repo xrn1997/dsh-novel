@@ -101,7 +101,7 @@ describe('吸底输入座的可视高度（moyuComposerInsetOf）', () => {
   it('按座的上沿量：滚动区视口底 − 座上沿', () => {
     const scroll = document.createElement('div')
     const seat = document.createElement('div')
-    seat.className = 'novel-moyu-composer-seat'
+    seat.setAttribute('data-novel-moyu-seat', '')
     scroll.appendChild(seat)
     Object.defineProperty(scroll, 'clientHeight', { configurable: true, value: 600 })
     vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(rect(120, 600))

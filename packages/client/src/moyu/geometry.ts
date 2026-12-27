@@ -214,7 +214,7 @@ export function moyuFollowScrollTopOf(input: {
  * 才不会漏掉半透明那一段。
  */
 export function moyuComposerInsetOf(scroller: HTMLElement): number {
-  const seat = scroller.querySelector<HTMLElement>('.novel-moyu-composer-seat')
+  const seat = scroller.querySelector<HTMLElement>('[data-novel-moyu-seat]')
   if (seat === null) return 0
   const box = scroller.getBoundingClientRect()
   const seatTop = seat.getBoundingClientRect().top - box.top

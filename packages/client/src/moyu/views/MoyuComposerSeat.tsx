@@ -190,7 +190,10 @@ export function MoyuComposerSeat(props: MoyuComposerSeatProps): ReactNode {
     workspaceBtnRef,
   } = props
   return (
-    <div className={isOverlay ? 'novel-moyu-composer-seat is-overlay' : 'novel-moyu-composer-seat'}>
+    <div
+      data-novel-moyu-seat
+      className={isOverlay ? 'novel-moyu-composer-seat is-overlay' : 'novel-moyu-composer-seat'}
+    >
       <div className="novel-moyu-composer-stack">
         <div className="novel-moyu-composer-root">
           {notices.map((notice) => (
@@ -258,6 +261,7 @@ export function MoyuComposerSeat(props: MoyuComposerSeatProps): ReactNode {
           <div className="novel-moyu-composer-anchor">
             <div
               className="novel-moyu-composer-card"
+              data-novel-moyu-composer
               onDragOver={(event) => {
                 // 整卡接收拖入（附件轨、卡留白、textarea 都算同一张卡）：不 preventDefault
                 // 浏览器不会把 drop 派发到这里。

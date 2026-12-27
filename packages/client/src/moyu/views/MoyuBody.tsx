@@ -189,13 +189,23 @@ const MoyuParagraph = memo(function MoyuParagraph({
   const className = ['novel-moyu-p', ttsLive ? 'is-tts-live' : ''].filter(Boolean).join(' ')
   if (tag === 'li') {
     return (
-      <li className={className} data-pidx={block.paragraphIndex} data-novel-node={block.nodeId}>
+      <li
+        className={className}
+        data-pidx={block.paragraphIndex}
+        aria-current={ttsLive || undefined}
+        data-novel-node={block.nodeId}
+      >
         {content}
       </li>
     )
   }
   return (
-    <p className={className} data-pidx={block.paragraphIndex} data-novel-node={block.nodeId}>
+    <p
+      className={className}
+      data-pidx={block.paragraphIndex}
+      aria-current={ttsLive || undefined}
+      data-novel-node={block.nodeId}
+    >
       {content}
     </p>
   )

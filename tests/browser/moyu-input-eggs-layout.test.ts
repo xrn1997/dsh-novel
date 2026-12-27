@@ -1,30 +1,21 @@
 // @vitest-environment node
-import { build } from 'esbuild'
-import { fileURLToPath } from 'node:url'
 import type { Browser } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { NOVEL_CSS } from '../../packages/client/src/styles.js'
-import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
+import { BROWSER_GATE_ENABLED, browserFixture } from '../support/browser-gate.js'
 import { launchBrowser } from './epub-host.js'
 
 const ENABLED = BROWSER_GATE_ENABLED
-const ENTRY = fileURLToPath(new URL('../../packages/client/src/moyu/input-eggs.ts', import.meta.url))
 
 describe.skipIf(!ENABLED)('浏览器几何：摸鱼输入彩蛋', () => {
   let browser: Browser
   let script = ''
 
   beforeAll(async () => {
-    const built = await build({
-      entryPoints: [ENTRY],
-      bundle: true,
-      format: 'iife',
-      globalName: 'DshNovelInputEggs',
-      write: false,
-      target: 'chrome120',
-    })
-    script = built.outputFiles[0]?.text ?? ''
-    if (script === '') throw new Error('missing input egg bundle')
+    script = await browserFixture(
+      new URL('../../packages/client/src/moyu/input-eggs.ts', import.meta.url),
+      'DshNovelInputEggs',
+    )
     browser = await launchBrowser()
   }, 90_000)
 
@@ -49,7 +40,7 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼输入彩蛋', () => {
       await page.addScriptTag({ content: script })
 
       const read = await page.evaluate(async () => {
-        const textarea = document.querySelector<HTMLTextAreaElement>('.novel-moyu-input')
+        const textarea = document.querySelector('textarea')
         if (textarea === null) throw new Error('missing textarea')
         const api = (
           window as unknown as {
@@ -77,17 +68,24 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼输入彩蛋', () => {
           return { left: box.left, top: box.top, right: box.right, bottom: box.bottom }
         }
         const style = getComputedStyle(textarea)
+        const clip = document.querySelector('[data-novel-moyu-effect-clip]')
+        const glyphs =
+          clip
+            ?.getAnimations({ subtree: true })
+            .flatMap(({ effect }) =>
+              effect instanceof KeyframeEffect && effect.target !== null ? [rect(effect.target)] : [],
+            ) ?? []
         return {
           ta: rect(textarea),
-          clip: rect(document.querySelector('.novel-moyu-egg-sear-clip')),
-          glyphs: [...document.querySelectorAll('.novel-moyu-egg-sear')].map(rect),
+          clip: rect(clip),
+          glyphs,
           scrollTop: textarea.scrollTop,
           scrollHeight: textarea.scrollHeight,
           clientHeight: textarea.clientHeight,
           paddingLeft: Number.parseFloat(style.paddingLeft),
           paddingTop: Number.parseFloat(style.paddingTop),
           lineHeight: Number.parseFloat(style.lineHeight),
-          layerCount: document.querySelectorAll('.novel-moyu-egg-layer').length,
+          layerCount: document.querySelectorAll('[data-novel-moyu-effect]').length,
           priorLines: lines.length,
         }
       })
@@ -107,12 +105,12 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼输入彩蛋', () => {
       expect(first.top).toBeGreaterThanOrEqual(lineTop - 0.5)
       expect(first.bottom).toBeLessThanOrEqual(lineTop + read.lineHeight + 0.5)
 
-      await page.waitForTimeout(700)
-      expect(await page.locator('.novel-moyu-egg-layer').count()).toBe(0)
+      const layer = page.locator('[data-novel-moyu-effect]')
+      await layer.waitFor({ state: 'detached', timeout: 2500 })
 
       for (const text of ['swarm it', 'zerg it']) {
         await page.evaluate(async (value) => {
-          const textarea = document.querySelector<HTMLTextAreaElement>('.novel-moyu-input')
+          const textarea = document.querySelector('textarea')
           if (textarea === null) throw new Error('missing textarea')
           textarea.value = value
           textarea.setSelectionRange(value.length, value.length)
@@ -122,10 +120,8 @@ describe.skipIf(!ENABLED)('浏览器几何：摸鱼输入彩蛋', () => {
           })
           textarea.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }))
         }, text)
-        await page.waitForTimeout(120)
-        expect(await page.locator('.novel-moyu-egg-layer').count()).toBe(1)
-        await page.waitForTimeout(650)
-        expect(await page.locator('.novel-moyu-egg-layer').count()).toBe(0)
+        await layer.waitFor({ state: 'attached', timeout: 1500 })
+        await layer.waitFor({ state: 'detached', timeout: 2500 })
       }
     } finally {
       await context.close()

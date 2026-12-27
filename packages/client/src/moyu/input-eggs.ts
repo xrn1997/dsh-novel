@@ -263,6 +263,7 @@ function createBurstHost(
   activeByKind.get(kind)?.()
   const layer = doc.createElement('span')
   layer.className = 'novel-moyu-egg-layer'
+  layer.setAttribute('data-novel-moyu-effect', '')
   layer.setAttribute('aria-hidden', 'true')
   host.append(layer)
   const animations: Animation[] = []
@@ -345,6 +346,7 @@ function playMegacook(
   // 裁切在 textarea 盒内并与之共享同一套行盒/基线排版，确保烤红字形与原文像素级重合。
   const clip = doc.createElement('div')
   clip.className = 'novel-moyu-egg-sear-clip'
+  clip.setAttribute('data-novel-moyu-effect-clip', '')
   clip.style.left = `${word.typo.box.left}px`
   clip.style.top = `${word.typo.box.top}px`
   clip.style.width = `${word.typo.box.width}px`

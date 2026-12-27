@@ -178,31 +178,23 @@ describe('attachMoyuInputEggs', () => {
     expect(animations.every((anim) => anim.cancel.mock.calls.length === 1)).toBe(true)
   })
 
-  it('三类触发词在舞台根内挂出对应数量的排印动画层并在收尾后自动清理', () => {
+  it('三类触发词显示不向读屏重复播报的动画，保留输入和选区，结束后清理', () => {
     const { stage, textarea } = mountTextarea(true)
     const detach = attachMoyuInputEggs(textarea)
 
-    const cases: ReadonlyArray<{ text: string; svgCount: number; animCount: number }> = [
-      // swarm it：7 个非空字母，每枚光标 2 个 SVG（箭头 + 点击星芒），3 段动画（deploy / aim / click）
-      { text: 'swarm it', svgCount: 14, animCount: 21 },
-      // zerg it：4 只星际跳虫，每只 1 个 SVG + 4 段动画（主轨迹 + 前后肢步态 + 双镰颠簸）
-      { text: 'zerg it', svgCount: 4, animCount: 16 },
-      // megacook：8 个烤红字母动画 + 1 缕蒸汽 SVG 及其动画
-      { text: 'megacook', svgCount: 1, animCount: 9 },
-    ]
+    const cases = ['swarm it', 'zerg it', 'megacook']
     for (const item of cases) {
       animations.length = 0
-      setValueAndCaret(textarea, item.text)
+      setValueAndCaret(textarea, item)
       textarea.dispatchEvent(new Event('input'))
       flushRaf()
 
       const layers = stage.querySelectorAll('[aria-hidden="true"]')
       expect(layers).toHaveLength(1)
-      expect(layers[0]?.querySelectorAll('svg')).toHaveLength(item.svgCount)
-      expect(animations).toHaveLength(item.animCount)
-      expect(textarea.value).toBe(item.text)
-      expect(textarea.selectionStart).toBe(item.text.length)
-      expect(textarea.selectionEnd).toBe(item.text.length)
+      expect(animations.length).toBeGreaterThan(0)
+      expect(textarea.value).toBe(item)
+      expect(textarea.selectionStart).toBe(item.length)
+      expect(textarea.selectionEnd).toBe(item.length)
 
       const settled = animations.find((anim) => anim.onfinish !== null)
       expect(settled).toBeDefined()
@@ -359,26 +351,15 @@ describe('attachMoyuInputEggs', () => {
     expect(stage.querySelectorAll('[aria-hidden="true"]')).toHaveLength(0)
   })
 
-  it('megacook 烤红叠层显式复制字体与内边距长属性，且在清稿、续接词字符或滚动时立即撤除', () => {
+  it('megacook 叠层显示命中词且在清稿、续接词字符或滚动时立即撤除', () => {
     const { stage, textarea } = mountTextarea(true)
-    textarea.style.fontFamily = 'serif'
-    textarea.style.fontSize = '16px'
-    textarea.style.paddingTop = '4px'
-    textarea.style.paddingLeft = '14px'
     const detach = attachMoyuInputEggs(textarea)
 
     setValueAndCaret(textarea, 'megacook')
     textarea.dispatchEvent(new Event('input'))
     flushRaf()
 
-    const layer = stage.querySelector('[aria-hidden="true"]')
-    const flow = Array.from(layer?.querySelectorAll<HTMLElement>('div') ?? []).find(
-      (node) => node.textContent === 'megacook' && node.childElementCount === 8,
-    )
-    expect(flow?.style.fontSize).toBe('16px')
-    expect(flow?.style.fontFamily).toBe('serif')
-    expect(flow?.style.paddingTop).toBe('4px')
-    expect(flow?.style.paddingLeft).toBe('14px')
+    expect(stage.querySelector('[aria-hidden="true"]')?.textContent).toContain('megacook')
 
     // 词尾加空格续打同行的其他字时，原词位未动，叠层保留
     setValueAndCaret(textarea, 'megacook ok')

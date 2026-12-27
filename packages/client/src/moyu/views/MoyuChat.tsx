@@ -561,6 +561,7 @@ export function MoyuChat({ stage }: { stage: MoyuStageModel }): ReactNode {
     <div
       ref={overlay.conversationRef}
       className="novel-moyu-scroll"
+      data-novel-moyu-scroll
       data-dialog-initial
       tabIndex={-1}
       onScroll={reader.onConversationScroll}

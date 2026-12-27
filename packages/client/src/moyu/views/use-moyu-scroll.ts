@@ -68,7 +68,7 @@ export function useMoyuScroll(input: {
       return
     }
     const scroller = conversationRef.current
-    const live = scroller?.querySelector<HTMLElement>('.novel-moyu-p.is-tts-live') ?? null
+    const live = scroller?.querySelector<HTMLElement>('[data-pidx][aria-current="true"]') ?? null
     if (scroller === null || live === null) return
     // 落点与自动跟段同一个算式：扣掉吸底输入座，页内居中——`scrollIntoView` 不认 sticky
     // 遮挡，实机上会把正在念的段居中到输入卡后面。

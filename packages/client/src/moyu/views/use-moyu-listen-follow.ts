@@ -26,13 +26,13 @@ export interface MoyuListenFollowInput {
 }
 
 /** 正在念的段的 DOM 钩子：`MoyuBody` 按播放段号标的那一枚。 */
-const LIVE_PARAGRAPH = '.novel-moyu-p.is-tts-live'
+const LIVE_PARAGRAPH = '[data-pidx][aria-current="true"]'
 
 /** 滚动键 = 读者自己把视口带走。Space 不在内：舞台上它用于补完揭示，不是滚动。 */
 const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'])
 
 /** 吸底输入座挂在对话流里：它上面的事件是输入卡操作，不是读者在滚正文。 */
-const COMPOSER_SEAT = '.novel-moyu-composer-seat'
+const COMPOSER_SEAT = '[data-novel-moyu-seat]'
 /** 键盘滚动键排除表单与可点控件（与旧口径一致）；滚轮 / 触摸只在输入座上排除，正文行内链接仍归正文。 */
 const KEYBOARD_CONTROL_SELECTOR = 'input, textarea, select, button, a[href], [role="button"], [role="link"]'
 
