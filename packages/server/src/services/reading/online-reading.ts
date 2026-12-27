@@ -14,7 +14,7 @@ import { log } from '../http/log.js'
 import { type SharedRead, waitForRead } from '../jobs/job-holder.js'
 import { followPages } from '../sources/pagination.js'
 import type { FollowResult } from '../sources/pagination.js'
-import { absUrlKeepOption, assembleRequest, canonUrl } from '../http/request.js'
+import { absUrlKeepOption, assembleRequest, requestKey } from '../http/request.js'
 import type { Shelf } from '../local/shelf.js'
 import type { SourceEval } from '../sources/source-eval.js'
 import { fetchSourceText } from '../sources/source-request.js'
@@ -48,12 +48,15 @@ function tocReadKey(sourceId: string, bookUrl: string, epoch: string, refresh: b
 interface TocMemo {
   memoKey: string
   chapters: ChapterEntry[]
-  /** 全目录的 `canonUrl` 结果：串章闸的 stopUrls，避免每章重规范化整本目录。 */
+  /** 全目录的请求键，供正文分页判断是否进入另一章。 */
   canonicalUrls: Set<string>
+  expiresAt: number
 }
 
 function makeTocMemo(memoKey: string, chapters: ChapterEntry[]): TocMemo {
-  return { memoKey, chapters, canonicalUrls: new Set(chapters.map((c) => canonUrl(c.url))) }
+  // 暂无章节时短暂合并重复打开。磁盘上的空数组只用于替换旧目录，重开会重新向书源确认。
+  const expiresAt = chapters.length === 0 ? Date.now() + 15_000 : Infinity
+  return { memoKey, chapters, canonicalUrls: new Set(chapters.map((c) => requestKey(c.url))), expiresAt }
 }
 
 /** 目录内存缓存上限：读面一次只读一本，留几本给换书/返回；超出按最久未用淘汰。 */
@@ -77,32 +80,31 @@ function redactUrlsIn(text: string): string {
 export class OnlineReading {
   private readonly tocInflight = new Map<string, SharedRead<TocMemo>>()
   private readonly tocMemo = new Map<string, TocMemo>()
-  /** 按目录槽（memoKey）计序：refresh 写回即 +1。普通读只在自己起飞后该槽没发生 refresh 写回时才允许覆盖内存目录——
-   *  晚到的旧结果不能把刚刷新的那一份盖回去；按槽隔离，不让 B 书的刷新误杀无关 A 书的回写。 */
-  private readonly memoWriteSeq = new Map<string, number>()
-  /** 无记录槽的代数底线：只增不减（口径同全局单调计数）。清理被淘汰槽的记录时抬高它，被清理的槽不会回到 0
-   *  与清理前起飞的普通读判等——那条旧读的回包仍必须被拦下。 */
-  private memoSeqBase = 0
+  private readonly reads = new Map<string, { active: number; issued: number; reserved: number; saved: number }>()
   private readonly parts: OnlineReadingParts
 
   constructor(parts: OnlineReadingParts) {
     this.parts = parts
   }
 
-  private memoSeqOf(key: string): number {
-    return this.memoWriteSeq.get(key) ?? this.memoSeqBase
-  }
-
-  private bumpMemoSeq(key: string): void {
-    this.memoWriteSeq.set(key, this.memoSeqOf(key) + 1)
-    // 槽被 LRU 淘汰后其代数不再参与判断：顺手清掉，避免长会话按书目无限增长。
-    // 底线抬到被删代数的下一个值：清理前起飞的普通读仍判「代数已变」被拦下，不会回到 0 误判写回。
-    if (this.memoWriteSeq.size > TOC_MEMO_LIMIT * 4) {
-      for (const [tracked, seq] of this.memoWriteSeq) {
-        if (this.tocMemo.has(tracked)) continue
-        this.memoSeqBase = Math.max(this.memoSeqBase, seq + 1)
-        this.memoWriteSeq.delete(tracked)
-      }
+  /** 只为在途读取记序。刷新取值成功才占位，紧接着同步排入原子写队列。
+   *  普通读沿用开始时已完成的版本，迟到时仍可交还自己的结果，但不能覆盖新缓存。 */
+  private beginRead(key: string, refresh = false) {
+    const slot = this.reads.get(key) ?? { active: 0, issued: 0, reserved: 0, saved: 0 }
+    this.reads.set(key, slot)
+    slot.active++
+    const version = refresh ? ++slot.issued : slot.saved
+    return {
+      current: () => version >= slot.reserved,
+      reserve: () => {
+        if (version < slot.reserved) return false
+        slot.reserved = version
+        return true
+      },
+      finish: () => {
+        if (version === slot.reserved) slot.saved = version
+        if (--slot.active === 0) this.reads.delete(key)
+      },
     }
   }
 
@@ -121,7 +123,8 @@ export class OnlineReading {
     const memoKey = tocReadKey(sourceId, bookUrl, epoch, false)
     if (!refresh) {
       const hit = lruTouch(this.tocMemo, memoKey)
-      if (hit !== undefined) return hit
+      if (hit !== undefined && hit.expiresAt > Date.now()) return hit
+      if (hit !== undefined) this.tocMemo.delete(memoKey)
     }
     const key = tocReadKey(sourceId, bookUrl, epoch, refresh)
     const inflight = this.tocInflight.get(key)
@@ -130,25 +133,29 @@ export class OnlineReading {
     const forget = (): void => {
       if (this.tocInflight.get(key) === flight) this.tocInflight.delete(key)
     }
-    const writeSeq = this.memoSeqOf(memoKey)
+    const read = this.beginRead(memoKey, refresh)
     // 可取消的发起方可能先退场。目录脚本的运行时跟随共享任务，不能随首个请求销毁。
     const promise = withSourceRuntime(
-      () => this.getTocInner(s, bookUrl, epoch, () => this.memoSeqOf(memoKey) === writeSeq, refresh, ctrl.signal),
-      { independent: signal !== undefined },
-    )
-      .then((chapters) => {
+      async () => {
+        const disk = refresh ? null : await this.parts.cache.getToc(s.id, bookUrl, epoch)
+        ctrl.signal.throwIfAborted()
+        const hit = disk !== null && disk.length > 0
+        const chapters = hit ? disk : await this.fetchToc(s, bookUrl, ctrl.signal)
         ctrl.signal.throwIfAborted()
         const memo = makeTocMemo(memoKey, chapters)
-        // refresh 的结果也写回非 refresh 槽：普通读只有起飞后该槽没发生过 refresh 写回才写——并发时宁少存一次，也不让旧目录盖回新目录。
-        if (refresh) {
-          lruInsert(this.tocMemo, memoKey, memo, TOC_MEMO_LIMIT)
-          this.bumpMemoSeq(memoKey)
-        } else if (this.memoSeqOf(memoKey) === writeSeq) {
+        if (!read.reserve()) return memo
+        if (!hit) await this.parts.cache.setToc(s.id, bookUrl, epoch, chapters)
+        if (read.current()) {
+          if (refresh) this.tocInflight.delete(memoKey)
           lruInsert(this.tocMemo, memoKey, memo, TOC_MEMO_LIMIT)
         }
         return memo
-      })
-      .finally(forget)
+      },
+      { independent: signal !== undefined },
+    ).finally(() => {
+      read.finish()
+      forget()
+    })
     const flight: SharedRead<TocMemo> = {
       promise,
       waiters: 0,
@@ -206,32 +213,54 @@ export class OnlineReading {
     // 双边守卫合并在取位处：负数与越上界同样取不到，取位失败按 404 那一类交回；HTTP 面有 /^\d+$/ 而工具面无下限，守卫须盖住两面。
     const target = toc[chIndex]
     if (target === undefined) throw new ChapterNotFoundError(chIndex, toc.length)
-    const slot = contentSlot(epoch, target.name)
-    // 导出可能活得比内存目录久。淘汰后只从盘上重建一次，绝不为核对缓存再发目录请求。
+    const slot = contentSlot(epoch, target.name, requestKey(target.url, 'cache'))
     const key = tocMemo.memoKey
+    // 导出可能活得比内存目录久。淘汰后只从盘上重建，不为核对缓存再发目录请求。
     if (!this.tocMemo.has(key)) {
-      const seq = this.memoSeqOf(key)
-      const disk = await this.parts.cache.getToc(sourceId, bookKey, rulesEpoch(s.rules, s.baseUrl, 'toc'))
-      opts?.signal?.throwIfAborted()
-      if (disk !== null && seq === this.memoSeqOf(key) && !this.tocMemo.has(key)) {
-        lruInsert(this.tocMemo, key, makeTocMemo(key, disk), TOC_MEMO_LIMIT)
+      const read = this.beginRead(key)
+      try {
+        const disk = await this.parts.cache.getToc(sourceId, bookKey, rulesEpoch(s.rules, s.baseUrl, 'toc'))
+        opts?.signal?.throwIfAborted()
+        if (disk?.length && read.current() && !this.tocMemo.has(key)) {
+          lruInsert(this.tocMemo, key, makeTocMemo(key, disk), TOC_MEMO_LIMIT)
+        }
+      } finally {
+        read.finish()
       }
     }
-    // 只允许与当前目录同一章的快照读写章号槽。地址只作快照比对，不改变长期缓存键。
     const isCurrent = (): boolean => {
       const current = this.tocMemo.get(key)?.chapters[chIndex]
       return current === target || (current?.name === target.name && current.url === target.url)
     }
-    if (opts?.refresh !== true && isCurrent()) {
-      const cached = await this.parts.cache.getContent(sourceId, bookKey, chIndex, slot)
-      opts?.signal?.throwIfAborted()
-      if (cached !== null && isCurrent()) {
-        // 代际只覆盖规则、不覆盖代码版本：升级后仍会读到旧提取代码写下的条目——出边界再收一次口（contentToText 幂等）。
-        const text = contentToText(cached)
-        // 空正文一律当未命中：0 字节缓存会永远吐空（不要静默写入），借此失效重取
-        if (text.trim() !== '') return text
+    const read = this.beginRead(JSON.stringify([sourceId, bookKey, chIndex, slot]), opts?.refresh)
+    try {
+      if (opts?.refresh !== true && isCurrent()) {
+        const cached = await this.parts.cache.getContent(sourceId, bookKey, chIndex, slot)
+        opts?.signal?.throwIfAborted()
+        if (cached !== null && isCurrent()) {
+          const text = contentToText(cached)
+          if (text.trim() !== '') return text
+        }
       }
+      const { text, complete } = await this.fetchChapter(s, bookKey, chIndex, target, tocMemo, opts?.signal)
+      opts?.signal?.throwIfAborted()
+      if (complete && isCurrent() && read.reserve()) {
+        await this.parts.cache.setContent(sourceId, bookKey, chIndex, slot, text)
+      }
+      return text
+    } finally {
+      read.finish()
     }
+  }
+
+  private async fetchChapter(
+    s: NovelSource,
+    bookKey: string,
+    chIndex: number,
+    target: ChapterEntry,
+    tocMemo: TocMemo,
+    signal?: AbortSignal,
+  ): Promise<{ text: string; complete: boolean }> {
     const ruleContent = s.rules.ruleContent
     if (ruleContent === null) {
       // 正文规则缺失不得降级 `?? ''`
@@ -297,7 +326,7 @@ export class OnlineReading {
     }
     const result = await this.followOrSingle(
       target.url,
-      (u) => this.fetchPage(s, u, opts?.signal),
+      (u) => this.fetchPage(s, u, signal),
       extract,
       s.rules.nextPageUrl, // null → 短路单页（该源无翻页发现能力，不做 next 跟进）
       (text) => text, // 整页文本做 key：重复页触发回环闸
@@ -308,7 +337,7 @@ export class OnlineReading {
         // 串章闸：候选「下一页」== 目录里其他章节 URL → 到底。目录知识是正判据——路径启发式会把 `?cid=..&page=2` 这类
         // 非页码键分页误判成串章；启发式仅在无目录知识时兜底（见 pagination.ts）。规范化集合随目录缓存一次，当前章用 except 放行。
         stopUrls: tocMemo.canonicalUrls,
-        stopUrlExcept: canonUrl(target.url),
+        stopUrlExcept: requestKey(target.url),
       },
     )
     let text = result.items.join('\n')
@@ -331,14 +360,9 @@ export class OnlineReading {
         let body = raw
         if (/^https?:\/\//i.test(raw)) {
           try {
-            body = await fetchSourceText(
-              this.parts.request,
-              s,
-              raw,
-              opts?.signal === undefined ? undefined : { signal: opts.signal },
-            )
+            body = await fetchSourceText(this.parts.request, s, raw, signal === undefined ? undefined : { signal })
           } catch (e) {
-            if (opts?.signal?.aborted === true) throw e
+            if (signal?.aborted === true) throw e
             body = ''
             subFetchFailed = true
             log.warn(
@@ -351,25 +375,10 @@ export class OnlineReading {
         if (plainSub.trim() !== '') text += '\n' + plainSub
       }
     }
-    opts?.signal?.throwIfAborted()
-    if (!subFetchFailed && isCurrent()) await this.parts.cache.setContent(sourceId, bookKey, chIndex, slot, text)
-    return text
+    return { text, complete: !subFetchFailed }
   }
 
-  /** 单页目录的取值与缓存写回（`toc` 的在途身份与代际由调用方算好）。 */
-  private async getTocInner(
-    s: NovelSource,
-    bookUrl: string,
-    epoch: string,
-    stillCurrent: () => boolean,
-    refresh: boolean,
-    signal: AbortSignal,
-  ): Promise<ChapterEntry[]> {
-    if (!refresh) {
-      const cached = await this.parts.cache.getToc(s.id, bookUrl, epoch)
-      signal.throwIfAborted()
-      if (cached !== null) return cached
-    }
+  private async fetchToc(s: NovelSource, bookUrl: string, signal: AbortSignal): Promise<ChapterEntry[]> {
     // 目录三规则任一缺失不得降级 `?? ''`——空串规则返回整页文本。列表选择器：对象方言取 ruleChapterList，平铺方言缺它时回退
     // ruleBookList（矩阵行 `d-book-list-fallback`）。
     const { ruleChapterName, ruleChapterUrl } = s.rules
@@ -409,11 +418,13 @@ export class OnlineReading {
     const isVolumeRule = s.rules.ruleChapterIsVolume ?? null
     const isPayRule = s.rules.ruleChapterIsPay ?? null
     const updateTimeRule = s.rules.ruleChapterUpdateTime ?? null
+    // 卷名可能单独占一页。链接规则是否有效按整本的正文项判定。
+    const chapters = { valid: 0, missing: 0, firstMissingPage: '' }
+    const volumes = { valid: 0, missing: 0, firstMissingPage: '' }
     const extract = async (page: Page): Promise<ChapterEntry[]> => {
       signal.throwIfAborted()
       const listV = await subEval(listRule, { html: page.body, json: page.json, baseUrl: page.url }, 'toc', 'list')
       const out: ChapterEntry[] = []
-      let fellBack = 0
       for (const ctx of itemContextsOf(listV, page.url, page.body)) {
         signal.throwIfAborted()
         const name = firstValue(await subEval(ruleChapterName, ctx, 'toc', 'value'), 'toc')
@@ -431,9 +442,13 @@ export class OnlineReading {
         // 章节 URL 常带 `,{"webView":true}` 等选项后缀——**保留后缀落库**，抓取时由 fetchPage → assembleRequest 解释（矩阵
         // `b-url-option-on-chapter-url`）；URL 取不到时回退目录页地址（`url null → 跳过` 会把整站目录清成 0 章，矩阵 `f-toc-url-fallback`）。
         const missing = href === null || href.trim() === ''
-        const url = href !== null && href.trim() !== '' ? absUrlKeepOption(href, page.url) : page.url
+        const url = missing ? page.url : absUrlKeepOption(href, page.url)
         if (name !== null && url !== null) {
-          if (missing) fellBack++
+          const links = volume ? volumes : chapters
+          if (missing) {
+            links.missing++
+            links.firstMissingPage ||= page.diagnosticUrl ?? page.url
+          } else links.valid++
           out.push({
             name,
             url,
@@ -444,18 +459,6 @@ export class OnlineReading {
           })
         }
       }
-      // 逐章回退只服务「个别条目缺链接」；**每一条都回退** = ruleChapterUrl 整体失效，静默产出指向目录页自身的 toc 是拿合法形状冒充成功。
-      if (out.length > 0 && fellBack === out.length) {
-        throw new RuleEvalError(
-          `目录 URL 规则未取到任何章节地址（段 ruleChapterUrl: ${ruleChapterUrl}；${out.length} 条全部回退目录页 ${page.diagnosticUrl ?? page.url}）`,
-          {
-            facet: 'toc',
-            segmentIndex: 0,
-            segmentRaw: ruleChapterUrl,
-            hits: 0,
-          },
-        )
-      }
       return out
     }
     const result = await this.followOrSingle(
@@ -463,17 +466,21 @@ export class OnlineReading {
       (u) => this.fetchPage(s, u, signal),
       extract,
       s.rules.nextTocUrl, // null → 短路单页（该源无翻页发现能力，不做 next 跟进）
-      (c) => c.url,
+      (c) => (c.isVolume === true ? JSON.stringify([c.url, c.name]) : c.url),
       this.parts.tocMaxPages,
       'toc',
       subEval,
     )
-    const chapters = result.items
     signal.throwIfAborted()
-    if (refresh || stillCurrent()) {
-      await this.parts.cache.setToc(s.id, bookUrl, epoch, chapters)
+    // 只有卷名时仍要有可访问的链接，不能把整份目录页缓存为正文入口。
+    const links = chapters.valid || chapters.missing ? chapters : volumes
+    if (links.missing > 0 && links.valid === 0) {
+      throw new RuleEvalError(
+        `目录 URL 规则未取到任何章节地址（段 ruleChapterUrl: ${ruleChapterUrl}；${links.missing} 条全部回退目录页 ${links.firstMissingPage}）`,
+        { facet: 'toc', segmentIndex: 0, segmentRaw: ruleChapterUrl, hits: 0 },
+      )
     }
-    return chapters
+    return result.items
   }
 
   /** 短路：next 规则 null → 单页提取（无翻页发现能力，直接 end）；非 null → 走翻页闸 followPages（收到的 nextRule 永远非空）。 */

@@ -214,9 +214,10 @@ describe('exploreEpoch', () => {
 })
 
 describe('contentSlot', () => {
-  it('章名变 → 槽位变（章序位移不串配）；章名与代际都同 → 槽位同', () => {
-    expect(contentSlot('e1', '第一章')).not.toBe(contentSlot('e1', '第二章'))
-    expect(contentSlot('e1', '第一章')).toBe(contentSlot('e1', '第一章'))
-    expect(contentSlot('e1', '第一章')).not.toBe(contentSlot('e2', '第一章'))
+  it('规则代际、章名和资源任一变化都会隔离旧正文', () => {
+    const slot = contentSlot('e1', '第一章', '/a')
+    expect(slot).not.toBe(contentSlot('e1', '第二章', '/a'))
+    expect(slot).not.toBe(contentSlot('e2', '第一章', '/a'))
+    expect(slot).not.toBe(contentSlot('e1', '第一章', '/b'))
   })
 })

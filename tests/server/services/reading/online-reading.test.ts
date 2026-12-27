@@ -15,6 +15,7 @@ import type { NormalizedRules } from '@dsh-novel/server/services/types.js'
 import type { SourceRequest } from '@dsh-novel/server/services/sources/source-request.js'
 import type { Page } from '@dsh-novel/server/services/bridge.js'
 import { must, pick } from '../../../support/fixture.js'
+import { deferred } from '../../../support/async.js'
 
 /**
  * 在线阅读管线的接缝测试：只拼 `OnlineReading` 需要的五件部件（源查找 / 书架 / 文件缓存 /
@@ -47,7 +48,7 @@ const CONTENT1_HTML = `<html><body><div id="content">正文一<p></p><p>  第二
 // 正文容器在但零文本（站点整站 302/改版后的典型形态：选择器命中却没有正文）
 const EMPTY_CONTENT_HTML = `<html><body><div id="content"></div></body></html>`
 
-type HtmlOf = (url: string) => string | null
+type HtmlOf = (url: string, body?: string) => string | null
 
 function pageOf(url: string, body: string): Page {
   return { url, requestedUrl: url, body }
@@ -120,13 +121,13 @@ async function makeRig(
       }),
     fetchText: async (_s, plan) => {
       // 先取页再门控：页内容代表「请求到达站点那一刻」的响应，不随后来的门控/换规则漂移
-      const text = htmlOf(plan.url) ?? ''
+      const text = htmlOf(plan.url, plan.body) ?? ''
       fetches.push(plan.url)
       await beforeFetch?.(plan.url)
       return { text, requestedUrl: plan.url, landedUrl: plan.url, revisitUrl: plan.url }
     },
     fetchPage: async (_s, plan) => {
-      const body = htmlOf(plan.url) ?? ''
+      const body = htmlOf(plan.url, plan.body) ?? ''
       fetches.push(plan.url)
       await beforeFetch?.(plan.url)
       return pageOf(plan.url, body)
@@ -166,6 +167,27 @@ async function makeRig(
 }
 
 describe('OnlineReading', () => {
+  it.each(['ch=2', 'ch={{id||2}}'])('共用 POST 入口的两章只跟进本章续页，按实际请求体识别下一章 %s', async (body2) => {
+    const read = (body: string) => `/read,{"method":"POST","body":"${body}"}`
+    const rig = await makeRig({
+      htmlOf: (url, body) => {
+        if (url === BOOK) {
+          return `<div class="b"><a href='${read('ch=1')}'>第一章</a></div>
+                  <div class="b"><a href='${read(body2)}'>第二章</a></div>`
+        }
+        if (body === 'ch=1') return `<div id="content">甲</div><a class="np" href='${read('ch=1&page=2')}'>下页</a>`
+        if (body === 'ch=1&page=2') {
+          return `<div id="content">乙</div><a class="np" href='/read,{"body":"ch=2","webView":true,"method":"post"}'>下章</a>`
+        }
+        if (body === 'ch=2') return '<div id="content">丙</div>'
+        return null
+      },
+    })
+    expect(await rig.online.chapterText('i', BOOK, 0)).toBe('甲\n乙')
+    expect(await rig.reopen().chapterText('i', BOOK, 0)).toBe('甲\n乙')
+    expect(await rig.online.chapterText('i', BOOK, 1)).toBe('丙')
+  })
+
   it('同源地址只差大小写，章名相同，重开仍分别从磁盘读回对应的目录和正文', async () => {
     const rig = await makeRig({
       over: { ruleTocUrl: undefined },
@@ -519,6 +541,40 @@ describe('OnlineReading', () => {
     expect(second.isPay).toBeUndefined()
   })
 
+  it('空目录可短暂复用，过期或重开会主动恢复，强制刷新可立即重试', async () => {
+    const rig = await makeRig({ htmlOf: () => '<article>暂无章节</article>' })
+    expect(await rig.online.toc('i', BOOK)).toEqual([])
+    rig.setHtml(defaultHtml)
+    expect(await rig.online.toc('i', BOOK)).toEqual([])
+    expect(rig.fetches).toHaveLength(1)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.advanceTimersByTime(60_000)
+      expect(await rig.online.toc('i', BOOK)).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+    rig.setHtml(() => '')
+    await expect(rig.online.toc('i', BOOK, { refresh: true })).resolves.toEqual([])
+    rig.setHtml(defaultHtml)
+    expect(await rig.reopen().toc('i', BOOK)).toHaveLength(2)
+    expect(await rig.online.toc('i', BOOK, { refresh: true })).toHaveLength(2)
+  })
+
+  it('无链接卷名独占一页时仍合并有效章节，整本无章节链接仍指明失效规则', async () => {
+    const volume = '<div class="b"><a>第一卷</a></div><a class="tn" href="/toc2.html">下一页</a>'
+    const rig = await makeRig({
+      over: { ruleChapterIsVolume: '@js:result.includes("第一卷") ? "1" : "0"' },
+      htmlOf: (url) => (url === BOOK ? volume : toc2Html),
+    })
+    expect(await rig.online.toc('i', BOOK)).toMatchObject([{ name: '第一卷', isVolume: true }, { name: '第三章' }])
+    rig.setHtml((url) => (url === BOOK ? volume : '<div class="b"><a>第三章</a></div>'))
+    await expect(rig.online.toc('i', BOOK, { refresh: true })).rejects.toThrow(/ruleChapterUrl/)
+    rig.setHtml(() => '<div class="b"><a>第一卷</a></div>')
+    await expect(rig.online.toc('i', BOOK, { refresh: true })).rejects.toThrow(/ruleChapterUrl/)
+    expect(await rig.reopen().toc('i', BOOK)).toMatchObject([{ name: '第一卷' }, { name: '第三章' }])
+  })
+
   it('整本取不到章节 URL → 如实抛错，不产出全指目录页的假目录', async () => {
     const noHref =
       '<html><body><div class="b ch"><a>第一章</a></div><div class="b ch"><a>第二章</a></div></body></html>'
@@ -637,6 +693,96 @@ describe('OnlineReading', () => {
       '<div class="b ch"><a href="/c/2.html">第二章</a></div><div class="b ch"><a href="/c/1.html">第一章</a></div>'
     await rig.online.toc('i', bookKey, { refresh: true })
     expect(await rig.online.chapterText('i', bookKey, 0)).toContain('正文二')
+  })
+
+  it('同名同序号换章节要重取，短期签名变化仍命中', async () => {
+    let address = '/old?token=abc'
+    const rig = await makeRig({
+      htmlOf: (url, body) =>
+        url === BOOK
+          ? `<div class="b"><a href='${address}'>番外</a></div>`
+          : `<div id="content">${body ?? /cid=([^&]+)/.exec(url)?.[1] ?? new URL(url).pathname}</div>`,
+    })
+    expect(await rig.online.chapterText('i', BOOK, 0)).toBe('/old')
+    for (const [next, expected] of [
+      ['/new?token=abc', '/new'],
+      ['/new?cid=2', '2'],
+      ['/new?cid=3', '3'],
+      ['/new?cid=%B0%A1&token=abc', '%B0%A1'],
+      ['/new?cid=%B0%A2&token=def', '%B0%A2'],
+      ['/new,{"method":"POST","body":"cid=4"}', 'cid=4'],
+      ['/new,{"method":"POST","body":"cid=5"}', 'cid=5'],
+    ] as const) {
+      address = next
+      await rig.online.toc('i', BOOK, { refresh: true })
+      expect(await rig.reopen().chapterText('i', BOOK, 0)).toBe(expected)
+    }
+    address = '/old?token=def'
+    await rig.online.toc('i', BOOK, { refresh: true })
+    rig.setHtml(() => null)
+    expect(await rig.reopen().chapterText('i', BOOK, 0)).toBe('/old')
+  })
+
+  it.each(['成功', '失败', '取消'])('正文刷新%s后，迟到的普通读只在刷新未生效时落盘', async (outcome) => {
+    const rig = await makeRig()
+    const started = deferred<undefined>()
+    const release = deferred<undefined>()
+    rig.setBeforeFetch(async (url) => {
+      if (!url.endsWith('/c/1.html')) return
+      rig.setBeforeFetch()
+      started.resolve(undefined)
+      await release.promise
+    })
+    const old = rig.online.chapterText('i', BOOK, 0)
+    await started.promise
+    const ctrl = new AbortController()
+    rig.setHtml((url) =>
+      url.endsWith('/c/1.html')
+        ? outcome === '失败'
+          ? EMPTY_CONTENT_HTML
+          : '<div id="content">新版</div>'
+        : defaultHtml(url),
+    )
+    if (outcome === '取消') rig.setBeforeFetch(() => ctrl.abort())
+    const fresh = rig.online.chapterText('i', BOOK, 0, { refresh: true, signal: ctrl.signal })
+    if (outcome === '成功') await expect(fresh).resolves.toBe('新版')
+    else await expect(fresh).rejects.toThrow()
+    release.resolve(undefined)
+    const original = await old
+    expect(original).toContain('正文一')
+    rig.setHtml(() => null)
+    expect(await rig.reopen().chapterText('i', BOOK, 0)).toBe(outcome === '成功' ? '新版' : original)
+  })
+
+  it('刷新目录落盘后尚在记账时，普通读取的旧响应也不会覆盖磁盘', async () => {
+    const rig = await makeRig()
+    const started = deferred<undefined>()
+    const release = deferred<undefined>()
+    const written = deferred<undefined>()
+    const finish = deferred<undefined>()
+    rig.setBeforeFetch(async () => {
+      rig.setBeforeFetch()
+      started.resolve(undefined)
+      await release.promise
+    })
+    const old = rig.online.toc('i', BOOK)
+    await started.promise
+    const write = rig.cache.setToc.bind(rig.cache)
+    vi.spyOn(rig.cache, 'setToc').mockImplementationOnce(async (...args) => {
+      await write(...args)
+      written.resolve(undefined)
+      await finish.promise
+    })
+    rig.setHtml(() => '<div class="b"><a href="/new">新目录</a></div>')
+    const fresh = rig.online.toc('i', BOOK, { refresh: true })
+    await written.promise
+    release.resolve(undefined)
+    const previous = await old
+    finish.resolve(undefined)
+    expect(pick(previous, 0).name).toBe('第一章')
+    expect(pick(await fresh, 0).name).toBe('新目录')
+    rig.setHtml(() => null)
+    expect(pick(await rig.reopen().toc('i', BOOK), 0).name).toBe('新目录')
   })
 
   it('旧快照在目录被淘汰后也不能误读或覆盖刷新后同名同序号的新正文', async () => {
@@ -766,7 +912,6 @@ describe('OnlineReading', () => {
 
   it('换目录规则而章名一字不变：正文代际仍跟着走，不端旧地址抓来的正文', async () => {
     // 两版目录页各列一条**同名**章节，但地址不同：旧地址 /wrong.html、新地址 /c/1.html。
-    // 章名不变 ⇒ 槽位（代际 + 章名）的章名那一半挡不住，只有代际能挡。
     const bookKey = `${BASE}/book`
     const rig = await makeRig({
       over: { ruleTocUrl: undefined },

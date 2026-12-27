@@ -82,9 +82,7 @@ export const RULE_EPOCH_IMPACT: Record<keyof NormalizedRules, EpochImpact> = {
   headerRule: 'both',
 }
 
-/** 影响面 → 它作废哪些**引擎面**的缓存（`Record<EpochImpact, …>` 由编译器强制穷尽）。`toc` 同时作废**正文**代际：正文的输入是
- *  目录的产物，改了 ruleChapterUrl 章名可能不变而地址已换——旧正文是用旧地址抓的，槽位（代际 + 章名）挡不住，只有代际能挡。
- *  这与「槽位不含章节 url」不矛盾：那里排除的是站点侧 url 抖动，这里是规则侧 url 变更。 */
+/** 目录规则的产物也是正文脚本的输入，改目录规则同时作废正文。 */
 const FACES_OF: Record<EpochImpact, readonly CacheFacet[]> = {
   toc: ['toc', 'content'],
   content: ['content'],
@@ -162,11 +160,7 @@ export function exploreEpoch(rules: NormalizedRules, baseUrl: string): string {
   return digest(parts)
 }
 
-/**
- * 正文槽位：代际 + 章名。为什么带章名：正文按 chIndex 存，站点在前面插一章 → 全体 index 位移 → 旧文件端给读者的是
- * **另一章**。刻意**不含章节 url**：带时效 token 的站点每次刷目录都换 url，入键等于正文缓存永不命中；章名 + index
- * 稳定即命中，且串配照样挡住（index 与章名同时对上而内容不同 = 同一位置同一标题的另一篇，不成立）。
- */
-export function contentSlot(epoch: string, chapterName: string): string {
-  return digest([epoch, chapterName])
+/** 章名防目录插章，资源键区分同序同名的不同正文。旧版只有两项的缓存自然失效。 */
+export function contentSlot(epoch: string, chapterName: string, resource: string): string {
+  return digest([epoch, chapterName, resource])
 }

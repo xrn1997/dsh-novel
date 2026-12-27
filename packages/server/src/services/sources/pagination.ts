@@ -2,7 +2,7 @@
 import { listValue } from '../bridge.js'
 import type { Page, SubRuleEval } from '../bridge.js'
 import { isSameChapterPage } from './chapter-page.js'
-import { absUrlKeepOption, canonUrl, splitUrlOption } from '../http/request.js'
+import { absUrlKeepOption, canonUrl, requestKey, splitUrlOption } from '../http/request.js'
 import type { Facet } from '@dsh-novel/engine/index.js'
 
 /** 防环用的规范化键：URL 归一再拼回 `,{...}` 选项后缀（选项不同的两条是两块内容，不能折叠成同一页）。 */
@@ -19,7 +19,7 @@ export interface FollowOptions {
    *  提供时**取代**启发式——「下一页」指向 `?id=..&cid=..&page=2` 这类非页码键分页地址时，
    *  启发式会误拦（误拦的表现就是「一章只解析出一页」，钉子见 `tests/server/services/sources/pagination.test.ts` 的目录知识那组），
    *  而目录知识是正判据。
-   *  **调用方负责先 `canonUrl` 规范化**；本函数不再逐项转换整表。 */
+   *  调用方用 `requestKey` 建索引，避免逐章转换整表。 */
   stopUrls?: ReadonlySet<string>
   /** `stopUrls` 里要放行的一项（当前章地址，已规范化）——避免每章复制整表来排除当前章。 */
   stopUrlExcept?: string
@@ -121,7 +121,7 @@ export async function followPages<T>(
     let boundary = false
     for (const cand of nexts) {
       if (stopSet !== undefined) {
-        const canon = canonUrl(cand)
+        const canon = requestKey(cand)
         if (canon !== opts.stopUrlExcept && stopSet.has(canon)) {
           boundary = true
           continue
