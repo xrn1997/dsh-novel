@@ -18,9 +18,9 @@ const DIALECT: Dialect = 'legado-text'
 
 /**
  * 前端产物形状版本：IR/`ParsedRule` 形状或语义口径变化时抬它——旧缓存键自然失效。
- * v5：extended 组合符前端的 Plan 形状进仓（extended 只经独立入口产出，不进缓存；此版只作产物族代际）。
+ * v6：已识别为数字后缀的畸形方括号取位、排除区间在解析期拒收。
  */
-export const RULE_VERSION = 5
+export const RULE_VERSION = 6
 
 /**
  * 规则编译的**唯一公开入口**：lex → parseCst → analyze → lower（三层单向）。

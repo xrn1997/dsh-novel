@@ -195,13 +195,15 @@ export function splitIndexSuffix(raw: string): { base: string; index: IndexSpec 
   return { base: raw, index: null }
 }
 
-/** 单个方括号条目 → `IndexSpec`（认不出 → null，交回常规识别）。 */
-function parseBracketEntry(entry: string): IndexSpec | null {
+type BracketEntry = Extract<IndexSpec, { kind: 'index' | 'range' }>
+
+/** 单个方括号条目。端点可以省略，但负号必须跟数字。 */
+function parseBracketEntry(entry: string): BracketEntry | null {
   if (/^-?\d+$/.test(entry)) return { kind: 'index', value: Number(entry) }
-  const matched = /^(-?\d*):(-?\d*)(?::(-?\d+))?$/.exec(entry)
-  if (matched === null || (matched[1] === '' && matched[2] === '')) return null
-  const from = matched[1] === '' ? 0 : Number(matched[1])
-  const to = matched[2] === '' ? Number.MAX_SAFE_INTEGER : Number(matched[2]) // 开放端 → applyIndex 钳到边界
+  const matched = /^(-?\d+)?:(-?\d+)?(?::(-?\d+))?$/.exec(entry)
+  if (matched === null || (matched[1] === undefined && matched[2] === undefined)) return null
+  const from = matched[1] === undefined ? 0 : Number(matched[1])
+  const to = matched[2] === undefined ? Number.MAX_SAFE_INTEGER : Number(matched[2]) // 开放端 → applyIndex 钳到边界
   const step = matched[3] === undefined ? undefined : Number(matched[3])
   return step === undefined ? { kind: 'range', from, to } : { kind: 'range', from, to, step }
 }
@@ -209,49 +211,26 @@ function parseBracketEntry(entry: string): IndexSpec | null {
 /**
  * 方括号索引形态（`[it,it,…]` / `[!it,…]`）：`li[-1:0]`、`tag.a[!0]`。v2：单条目与 `!` 排除都收
  * **区间条目**（与位置区间同口径）；多条目收成并集（去重、越界丢弃、最终按**插入序**取位，写序影响结果）。
- * 认不出的形态返回 null（整串退回常规识别——字母形态 `[!a:b]` 因此照旧落隐式 CSS，不在这里炸）。
+ * 字母形态（如 `[!a:b]`）返回 null 交回 CSS。已认作数字后缀却不合语法的条目由语义层带段位置拒收。
  */
 export function splitBracketSuffix(
   raw: string,
-): { base: string; index: IndexSpec | null; exclude?: ExcludeSpec[] } | null {
+): { base: string; index: IndexSpec | null; exclude?: ExcludeSpec[] } | 'invalid' | null {
   const matched = BRACKET_RE.exec(raw)
   if (matched === null) return null
   const base = matched[1]
   const bang = matched[2]
   const body = matched[3]
   if (base === undefined || bang === undefined || body === undefined) return null
-  const entries = body
-    .split(',')
-    .map((item) => item.trim())
-    .filter((item) => item !== '')
-  if (entries.length === 0) return null
+  const entries = body.split(',').map((item) => parseBracketEntry(item.trim()))
+  if (!entries.every((entry) => entry !== null)) return 'invalid'
   if (bang === '!') {
-    // 整数条目保持 `number`（既有冻结口径），其余按 `a:b[:c]` 区间收；认不出的条目整串退回常规识别
-    // （字母形态 `[!a:b]` 因此照旧落隐式 CSS，不在这里炸）。
-    const exclude: ExcludeSpec[] = []
-    for (const entry of entries) {
-      if (/^-?\d+$/.test(entry)) {
-        exclude.push(Number(entry))
-        continue
-      }
-      const spec = parseBracketEntry(entry)
-      if (spec === null || spec.kind !== 'range') return null
-      exclude.push(spec)
-    }
+    const exclude = entries.map((entry) => (entry.kind === 'index' ? entry.value : entry))
     return { base, index: null, exclude }
   }
-  if (entries.length > 1) {
-    const specs: IndexSpec[] = []
-    for (const entry of entries) {
-      const spec = parseBracketEntry(entry)
-      if (spec === null) return null
-      specs.push(spec)
-    }
-    return { base, index: { kind: 'multi', entries: specs } }
-  }
-  const only = entries[0]
-  if (only === undefined) return null
-  return { base, index: parseBracketEntry(only) }
+  const first = entries[0]
+  if (first === undefined) return 'invalid'
+  return { base, index: entries.length === 1 ? first : { kind: 'multi', entries } }
 }
 
 /** 「词.词」链判定：按 `sep` 分段，每段都是合法 CSS 标识符 ⇒ 整段可交给选择器求值。 */

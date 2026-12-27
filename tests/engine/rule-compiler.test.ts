@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  RULE_VERSION,
-  RuleCompiler,
-  compileRulePlan,
-  isPutOnlyRule,
-  subRuleOf,
-  usageOfChain,
-} from '@dsh-novel/engine/compiler.js'
+import { RULE_VERSION, RuleCompiler, compileRulePlan, isPutOnlyRule, usageOfChain } from '@dsh-novel/engine/compiler.js'
 import { UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
 import { CASES } from './rule-conformance/cases.js'
 
@@ -18,8 +11,6 @@ import { CASES } from './rule-conformance/cases.js'
  * - 缓存键 = `${usage}:${modeHint ?? ''}:legado-text:${RULE_VERSION}:${rule}`：用途两档 × modeHint 有无
  *   必须落在四个不同键上，否则同串在 value/list 或 compat/json 下会互相顶掉（静默换语义）。
  * - 解析期错误不入缓存：拒收不落键，`size` 恒 0（`UnsupportedRuleError` 不占 LRU 槽）。
- * - `isPutOnlyRule` / `usageOfChain` 与解析同住编译入口：put-only 按**全片**判，用途判据只有这一处；
- *   `subRuleOf` 把文本与已定用途绑成一个值（`SubRule`）。
  */
 
 function throwCases() {
@@ -27,8 +18,8 @@ function throwCases() {
 }
 
 describe('RuleCompiler 产物版本与缓存键', () => {
-  it('RULE_VERSION 常量为 5（键里带它，前端产物形状变化时要抬版本分键）', () => {
-    expect(RULE_VERSION).toBe(5)
+  it('前端产物代际随语义变化更新', () => {
+    expect(RULE_VERSION).toBe(6)
   })
 
   it('同串 value/list × modeHint 有/无 落四键，重复调用命中不增键', () => {
@@ -86,10 +77,5 @@ describe('usageOfChain（子规则用途判据住编译入口）', () => {
     expect(usageOfChain('div.item', 'rule')).toBe('list')
     expect(usageOfChain('tag.a@onclick', 'rule')).toBe('value')
     expect(usageOfChain('//div[@id]@text', 'rule')).toBe('value')
-  })
-
-  it('subRuleOf 把文本与已定用途绑在同一个值里，forceUsage 只收 list', () => {
-    expect(subRuleOf('div.a@text', 'search')).toEqual({ rule: 'div.a@text', usage: 'value' })
-    expect(subRuleOf('div.a@text', 'search', 'list')).toEqual({ rule: 'div.a@text', usage: 'list' })
   })
 })

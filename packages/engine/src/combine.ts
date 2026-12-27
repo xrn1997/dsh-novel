@@ -89,22 +89,21 @@ function combineZip(
   // 参与分支按用途分派：取值用途空/Miss 不入集合、驱动长度 = 第一个非空支；列表用途分支无条件入列
   // → 空首支也占第一位（首支为空 ⇒ 整条为空）。
   const branches =
-    usage === 'list'
-      ? values.map((v): EngineValue => (v.kind === 'miss' ? { kind: 'list', items: [] } : v))
-      : values.filter((v) => v.kind !== 'miss' && !(v.kind === 'list' && v.items.length === 0))
+    usage === 'list' ? values : values.filter((v) => v.kind !== 'miss' && !(v.kind === 'list' && v.items.length === 0))
   if (branches.length === 0) return { kind: 'miss', detail: '%% 所有分支未命中' }
   if (branches.some((v) => v.kind === 'matches')) {
     throw new UnsupportedRuleError('%% 交叉合并不支持 AllInOne(matches) 二维结果', mergeErrCtx(usage, loc))
   }
-  if (branches.some((v) => v.kind === 'nodes')) {
-    if (!branches.every((v) => v.kind === 'nodes')) {
+  const sets = branches.filter((v) => v.kind === 'nodes').map((v) => v.nodes)
+  if (sets.length > 0) {
+    // 选择器零命中给 Miss。空列参与位置对齐，但不决定整条的结果类型。
+    if (branches.some((v) => v.kind === 'value' || (v.kind === 'list' && v.items.length > 0))) {
       throw new UnsupportedRuleError(
         '%% 混合节点集与字符串结果无法合并（列表路径的分支只会是节点集）',
         mergeErrCtx(usage, loc),
       )
     }
-    const sets = branches.map((v) => v.nodes)
-    const columns = sets.map((s) => s.toArray())
+    const columns = branches.map((v) => (v.kind === 'nodes' ? v.nodes.toArray() : []))
     const driver = columns[0]?.length ?? 0
     const out: AnyNode[] = []
     for (let i = 0; i < driver; i++) {

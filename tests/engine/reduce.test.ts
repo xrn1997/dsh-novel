@@ -58,6 +58,23 @@ describe('区间排除（! 条目从整数数组扩成 ExcludeSpec[]）', () => 
 })
 
 describe('选择段空态裁决统一（分叉①修复）', () => {
+  it.each(['1-2', '0:1:2:3', '-:2', '1:-', '0,,2', '!1-2', '!0,-:2'])(
+    '数字索引 [%s] 格式错误时在解析阶段点名原段',
+    async (suffix) => {
+      const segmentRaw = 'tag.li[' + suffix + ']'
+      await expect(evaluate('tag.ul@' + segmentRaw + '@text', ctx, 'toc')).rejects.toMatchObject({
+        name: 'UnsupportedRuleError',
+        facet: 'toc',
+        segmentIndex: 1,
+        segmentRaw,
+      })
+    },
+  )
+  it('开放区间与 CSS 属性选择器仍按原有规则求值', async () => {
+    expect(await evaluate('tag.li[1:]@text', ctx, 'toc')).toEqual({ kind: 'list', items: ['章二', '章三'] })
+    expect(await evaluate('tag.li[:1]@text', ctx, 'toc')).toEqual({ kind: 'list', items: ['章一', '章二'] })
+    expect(await evaluate('li[class="item"][1:2]@text', ctx, 'toc')).toEqual({ kind: 'list', items: ['章二', '章三'] })
+  })
   it('default 选择段索引全越界 → Miss 穿透（此前 List{[]} 中链必抛「不是节点集」）', async () => {
     const v = await evaluate('class.item.5:9@text', ctx, 'toc')
     expect(v.kind).toBe('miss')

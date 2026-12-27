@@ -577,6 +577,7 @@ function classifyDefault(
 ): SegmentIR {
   // 方括号索引优先于点号后缀：`li[-1:0]` → css `li` + range
   const bracket = splitBracketSuffix(raw)
+  if (bracket === 'invalid') throw unsupported('方括号位置索引或排除区间格式错误', element, ctx)
   const target = bracket === null ? raw : bracket.base
   const bracketExclude = bracket?.exclude
   const effExclude = exclude ?? bracketExclude

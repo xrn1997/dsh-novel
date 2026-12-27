@@ -4,6 +4,8 @@ import type { Element } from 'domhandler'
 import { combine, reverseList } from '@dsh-novel/engine/combine.js'
 import type { EngineValue } from '@dsh-novel/engine/types.js'
 import { UnsupportedRuleError } from '@dsh-novel/engine/errors.js'
+import { evaluate } from '@dsh-novel/engine/evaluate.js'
+import { nodesOf } from './value.js'
 
 describe('|| 首个非空', () => {
   it('miss 跳过，空 list 跳过', () => {
@@ -160,31 +162,17 @@ describe('%% 交叉合并', () => {
       ),
     ).toEqual({ kind: 'list', items: ['b1', 'c1', 'b2'] })
   })
-  it('列表用途：节点集交叉合并后仍是节点集；首支为空 ⇒ 整体为空', () => {
-    const $ = cheerio.load(
-      '<ul><li class="a">A1</li><li class="a">A2</li><li class="b">B1</li><li class="b">B2</li></ul>',
+  it('列表用途：按首列交错，选择器未命中只占空列', async () => {
+    const read = (html: string) => evaluate('li.odd%%li.even', { html }, 'toc', 'list')
+    const odd = '<li class="odd">甲</li><li class="odd">丙</li>'
+    const even = '<li class="even">乙</li><li class="even">丁</li>'
+    expect(nodesOf(await read(odd + even)).text()).toBe('甲乙丙丁')
+    expect(nodesOf(await read(odd)).text()).toBe('甲丙')
+    expect((await read(even)).kind).toBe('miss')
+    expect((await read('<li>无分类</li>')).kind).toBe('miss')
+    await expect(evaluate('li.odd%%li.even@text', { html: odd + even }, 'toc', 'list')).rejects.toThrow(
+      UnsupportedRuleError,
     )
-    const v = combine(
-      [
-        { kind: 'nodes', nodes: $('li.a') },
-        { kind: 'nodes', nodes: $('li.b') },
-      ],
-      'zip',
-      { usage: 'list' },
-    )
-    expect(v.kind).toBe('nodes')
-    if (v.kind !== 'nodes') return
-    expect(v.nodes.toArray().map((n) => $(n).text())).toEqual(['A1', 'B1', 'A2', 'B2'])
-    // 列表用途把**每个**分支结果都收进集（空的也收），驱动长度取首支
-    const emptyFirst = combine(
-      [
-        { kind: 'nodes', nodes: $('li.nope') },
-        { kind: 'nodes', nodes: $('li.b') },
-      ],
-      'zip',
-      { usage: 'list' },
-    )
-    expect(emptyFirst.kind).toBe('miss')
   })
   it('miss 分支静默跳过（只有非空分支参与交叉）', () => {
     expect(
