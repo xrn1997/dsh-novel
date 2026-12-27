@@ -187,6 +187,26 @@ describe('ExploreJobs 单源轮次：跨页累积与到底判据', () => {
     expect(snap.hasMore).toBe(false) // 同一条 ⇒ 零新增 ⇒ 到底
   })
 
+  it('同一 POST 地址按请求体区分不同书，重排选项或切换 WebView 不重复收录', async () => {
+    const jobs = new ExploreJobs()
+    jobs.start('s1', '玄幻', async (emit) => {
+      emit(group([hit('甲', { url: 'https://s1/book,{"method":"POST","body":"id=1"}' })]))
+    })
+    await tick(5)
+    jobs.advance('玄幻', async (emit) => {
+      emit(
+        group([
+          hit('甲', { url: 'https://S1/book,{"body":"id=1","method":"post","webView":true}' }),
+          hit('乙', { url: 'https://s1/book,{"method":"POST","body":"id=2"}' }),
+        ]),
+      )
+    })
+    await tick(5)
+    const snap = must(jobs.snapshot(), '轮次快照')
+    expect(snap.books.map((b) => b.name)).toEqual(['甲', '乙'])
+    expect(snap.hasMore).toBe(true)
+  })
+
   it('去重按规范地址：主机的书写差异不构成第二本书', async () => {
     const jobs = new ExploreJobs()
     jobs.start('s1', '玄幻', async (emit) => {

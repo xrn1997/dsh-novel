@@ -39,7 +39,12 @@ export function scanTemplateSegments(template: string): TemplateSegment[] {
   return segments
 }
 
-export function interpolateUrl(template: string, vars: Record<string, string | number>): string {
+/** URL、表单与 JSON 请求体共用变量语法。只编码插入值，兜底串和未识别的片段已经是模板原文。 */
+export function interpolateUrl(
+  template: string,
+  vars: Record<string, string | number>,
+  encode: (value: string) => string = encodeURIComponent,
+): string {
   let out = ''
   for (const seg of scanTemplateSegments(template)) {
     if (seg.kind === 'text') {
@@ -53,7 +58,7 @@ export function interpolateUrl(template: string, vars: Record<string, string | n
       out += seg.raw
       continue
     }
-    out += Object.hasOwn(vars, name) ? encodeURIComponent(String(vars[name])) : (fallback ?? seg.raw)
+    out += Object.hasOwn(vars, name) ? encode(String(vars[name])) : (fallback ?? seg.raw)
   }
   return out
 }

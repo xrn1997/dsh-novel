@@ -159,12 +159,8 @@ function isJsonBodyText(option: RequestOption, headers: Record<string, string>):
   return option.body !== undefined && /^\s*[[{]/.test(option.body) && option.charset === undefined
 }
 
-function interpolateJsonBody(template: string, vars: Record<string, string | number>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (match, name: string) => {
-    if (!Object.prototype.hasOwnProperty.call(vars, name)) return match
-    const val = vars[name]
-    return val === undefined ? match : JSON.stringify(String(val)).slice(1, -1)
-  })
+function escapeJsonString(value: string): string {
+  return JSON.stringify(value).slice(1, -1)
 }
 
 /** 书架按完整地址识别同一本书。旧式插值若仍能重放本次请求，保留原有键序、引号与空白。
@@ -186,11 +182,41 @@ function revisitSuffix(
   return `,${JSON.stringify({ ...declared, body: specBody })}`
 }
 
-/**
- * 选项语义的唯一主人：模板 + 变量 + baseUrl（null = 不做绝对化，@js ajax 用）→ 请求计划。method 判定 / body 插值 / POST 表单
- * 默认 urlencoded / headers / charset 全部只在这里解释一遍。相对 URL 按 baseUrl 解析。trimFirstPage：Native 分页语义——模板以
- * `/{{page}}` 结尾时首页裁掉页码段（带 /1 站点直接 404）。
- */
+/** 目录索引与实际抓取共用同一份静态展开，保留重访所需的编码前原文。 */
+function requestParts(
+  urlPart: string,
+  option: RequestOption | undefined,
+  vars: Record<string, string | number>,
+  trimFirstPage = false,
+) {
+  // 书源作者常把长 URL 写成多行排版（如 `/s.php?\naction=search&...`），仅剥模板字面自身换行；
+  // 多值拼接结果的换行仍由 `url.ts` 的 `absUrl` 拒绝（不把两条路径粘成假 URL）。
+  const cleanUrlPart = urlPart.replace(/[\r\n]+/g, '')
+  const effective =
+    trimFirstPage && vars.page === 1 && cleanUrlPart.endsWith('/{{page}}')
+      ? cleanUrlPart.slice(0, -'/{{page}}'.length)
+      : cleanUrlPart
+  const interpolated = interpolateUrl(effective, vars)
+  // 页码角列表 `<a,b,c>`：在 key/js 求值之后、选项切分之前替换，只对 URL 段生效（矩阵行 `b-page-angle-list`）。
+  const withPageList = expandPageAngleList(interpolated, typeof vars.page === 'number' ? vars.page : null)
+  const verb = option?.method?.toUpperCase()
+  const method: RequestPlan['method'] = verb === 'POST' || verb === 'HEAD' ? verb : 'GET'
+  // 声明 charset 的 GET：query 段按该 charset 重编码（杰奇等 GBK 站，矩阵行 `b-opt-charset`）。
+  // 先于绝对化：absUrl 的 new URL 会把中文百分号编码回 UTF-8，晚一步就覆盖掉目标字节。
+  const urlRulePart =
+    option?.charset !== undefined && method === 'GET' ? encodeQueryCharset(withPageList, option.charset) : withPageList
+  // 插值前可能含占位符，不能靠 JSON.parse 判断。插值和默认 Content-Type 共用同一判据。
+  const jsonBody = option?.body !== undefined && isJsonBodyText(option, option.headers ?? {})
+  const body =
+    option?.body === undefined || method === 'HEAD'
+      ? undefined
+      : interpolateUrl(option.body, vars, jsonBody ? escapeJsonString : undefined)
+  const encodedBody =
+    body === undefined || jsonBody || option?.charset === undefined ? body : encodeFormCharset(body, option.charset)
+  return { method, withPageList, urlRulePart, jsonBody, body, encodedBody }
+}
+
+/** 相对 URL 按 baseUrl 解析，null 保留原形式。Native 首页可裁掉末尾的 /{{page}}。 */
 export function assembleRequest(
   template: string,
   vars: Record<string, string | number>,
@@ -198,23 +224,12 @@ export function assembleRequest(
   opts?: { trimFirstPage?: boolean },
 ): RequestPlan {
   const { urlPart, option } = parseUrlOption(template)
-  // 书源作者常把长 URL 写成多行排版（如 `/s.php?\naction=search&...`），仅剥模板字面自身换行；
-  // 多值拼接结果的换行仍由 `url.ts` 的 `absUrl` 拒绝（不把两条路径粘成假 URL）。
-  const cleanUrlPart = urlPart.replace(/[\r\n]+/g, '')
-  const effective =
-    opts?.trimFirstPage === true && vars.page === 1 && cleanUrlPart.endsWith('/{{page}}')
-      ? cleanUrlPart.slice(0, -'/{{page}}'.length)
-      : cleanUrlPart
-  const interpolated = interpolateUrl(effective, vars)
-  // 页码角列表 `<a,b,c>`：在 key/js 求值之后、选项切分之前替换，只对 URL 段生效（矩阵行 `b-page-angle-list`）。
-  const withPageList = expandPageAngleList(interpolated, typeof vars.page === 'number' ? vars.page : null)
-  // method 三态：POST/HEAD 各占一支、其余落 GET；HEAD 不能被并进「不是 POST 就 GET」那条路，否则声明 HEAD 的源会实际发 GET。
-  const rawMethod = (option?.method ?? 'GET').toUpperCase()
-  const method: RequestPlan['method'] = rawMethod === 'POST' ? 'POST' : rawMethod === 'HEAD' ? 'HEAD' : 'GET'
-  // 声明 charset 的 GET：query 段按该 charset 重编码（杰奇等 GBK 站，矩阵行 `b-opt-charset`）。
-  // 先于绝对化：absUrl 的 new URL 会把中文百分号编码回 UTF-8，晚一步就覆盖掉目标字节。
-  const urlRulePart =
-    option?.charset !== undefined && method === 'GET' ? encodeQueryCharset(withPageList, option.charset) : withPageList
+  const { method, withPageList, urlRulePart, jsonBody, body, encodedBody } = requestParts(
+    urlPart,
+    option,
+    vars,
+    opts?.trimFirstPage,
+  )
   const url = baseUrl === null ? urlRulePart : (absUrl(urlRulePart, baseUrl) ?? urlRulePart)
   const plan: RequestPlan = {
     url,
@@ -225,20 +240,7 @@ export function assembleRequest(
     ...(option?.webJs === undefined ? {} : { webJs: option.webJs }),
     ...(option?.js === undefined ? {} : { js: option.js }),
   }
-  // 体形状判据只算一次：走 JSON 插值就必须补 JSON 默认头，否则站点把 JSON 当表单解（签名/关键字为空）。
-  // 对象体有 `jsonBody` 标记，脚本生成的 JSON 字符串没有。插值与默认头共用同一判据。
-  // 插值前的模板可能含占位符，不能靠 JSON.parse 是否成功决定按哪种格式发送。
-  const jsonBody = option?.body !== undefined && isJsonBodyText(option, plan.headers)
-  // HEAD 是「只看响应头」的方法，**不发 body**：免得把表单体连同 urlencoded 头一起发出去，把元数据探测变成真的写请求。
-  const body =
-    option?.body === undefined || method === 'HEAD'
-      ? undefined
-      : jsonBody
-        ? interpolateJsonBody(option.body, vars)
-        : interpolateUrl(option.body, vars)
-  if (body !== undefined) {
-    plan.body = jsonBody || option?.charset === undefined ? body : encodeFormCharset(body, option.charset)
-  }
+  if (encodedBody !== undefined) plan.body = encodedBody
   if (option !== undefined) {
     // 保存已插值、尚未按 charset 重编码的声明。重访时仍由本函数编码一次，不固化动态头或脚本改写后的地址。
     const original = urlRulePart === withPageList || baseUrl === null ? url : (absUrl(withPageList, baseUrl) ?? url)
@@ -297,14 +299,40 @@ export function fetchInitOf(
 /** URL 绝对化与选项后缀那一族的 re-export：实现住 url.ts（url.ts 用来拆 request ↔ bridge 的环）；既有 import 路径保持可用。 */
 export { absUrlKeepOption, splitUrlOption, stripUrlOption } from './url.js'
 
-/** 比对口径（串章闸/防环）：剥选项后缀 → URL 归一化；解析失败回原文——选项/编码差异不参与判等。 */
+/** 只比较地址（如重定向前后），不含请求选项。 */
 export function canonUrl(u: string, base?: string): string {
-  const { url } = splitUrlOption(u)
+  return normalizeAddress(splitUrlOption(u).url, base)
+}
+
+const TEMPORARY_PARAM =
+  /^(?:token|access_token|sign|sig|signature|expires|timestamp|x-amz-(?:signature|date|expires))(?:=|$)/i
+
+function normalizeAddress(url: string, base?: string, cache = false): string {
   try {
-    return new URL(url, base).href
+    const address = new URL(url, base)
+    if (cache && address.search !== '') {
+      // 删除签名时保留其余参数的原始转义。searchParams 重编码会把不同的 GBK 章节键都变成替换字符。
+      address.search = address.search
+        .slice(1)
+        .split('&')
+        .filter((part) => !TEMPORARY_PARAM.test(part))
+        .join('&')
+    }
+    return address.href
   } catch {
     return url
   }
+}
+
+/** 目录边界与发现去重按资源判等。同址 POST 靠请求体区分，WebView、重试和请求头只影响取法。
+ *  在整份目录上建索引时不执行钩子，也不为未访问的条目重复报告选项错误。 */
+export function requestKey(raw: string, purpose: 'resource' | 'cache' = 'resource'): string {
+  const { url: bare, suffix } = splitUrlOption(raw)
+  if (suffix === null && !bare.includes('{{')) return normalizeAddress(bare, undefined, purpose === 'cache')
+  const obj = suffix === null ? undefined : parseObjectJson(suffix.slice(suffix.indexOf('{')))
+  const { method, urlRulePart, encodedBody } = requestParts(bare, obj === undefined ? undefined : optionOf(obj), {})
+  const url = normalizeAddress(urlRulePart, undefined, purpose === 'cache')
+  return method === 'GET' ? url : JSON.stringify([method, url, encodedBody ?? ''])
 }
 
 export { assembleRequest as buildSearchRequest }

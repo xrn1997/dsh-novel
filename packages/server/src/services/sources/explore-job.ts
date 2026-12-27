@@ -3,7 +3,7 @@ import { expiredAfter, settleTerminal, snapshotProgress } from '../jobs/job-hold
 import type { JobOutcomeStatus } from '../jobs/job-holder.js'
 import { RecentJob } from '../jobs/recent-job.js'
 import type { RecentHeld } from '../jobs/recent-job.js'
-import { canonUrl } from '../http/request.js'
+import { requestKey } from '../http/request.js'
 
 /**
  * 分类轮次的持有者：**一轮 = 一个源 + 一个类**，整轮跨页累积的书单由 Node 半持有，读面给**全量快照**、整帧替换。
@@ -76,10 +76,9 @@ interface Held extends RecentHeld {
   error?: string | undefined
 }
 
-/** 命中在本源内的去重键：有地址按地址的规范形（`,{option}` 与主机书写差异都不算新书），没地址退到「书名 + NUL +
- *  作者」。取不到地址的条目照样能去重，否则同一本书每页都会被当成新的，「零新增即到底」永远不成立。 */
+/** 同源内按请求键去重；没有入口的命中退回书名和作者，避免重复页一直被当作有新增。 */
 function dedupKeyOf(hit: SearchHit): string {
-  return hit.url === null || hit.url === '' ? `${hit.title}\u0000${hit.author ?? ''}` : canonUrl(hit.url)
+  return hit.url === null || hit.url === '' ? `${hit.title}\u0000${hit.author ?? ''}` : requestKey(hit.url)
 }
 
 /** 组里的命中 → 快照里的书。**不做任何合并**：一条命中就是一本书，顺序就是站点给的顺序。

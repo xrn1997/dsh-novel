@@ -621,6 +621,30 @@ describe('assembleRequest 剥离 URL 模板换行与多行 {{…}} 模板', () =
     expect(absUrlKeepOption('/a\n/b', 'https://e.example')).toBeNull()
   })
 
+  it('URL 与 JSON 体共用占位语法，重访时保留已展开的结果和各自的转义', () => {
+    const key = '书"\\名'
+    const fields = { padded: '{{ key }}', present: '{{key||x}}', fallback: '{{other||default}}', unknown: '{{other}}' }
+    for (const body of [fields, JSON.stringify(fields)]) {
+      const plan = assembleRequest(
+        '/search?q={{ key }}&alt={{key||x}}&missing={{other||default}},' + JSON.stringify({ method: 'POST', body }),
+        { key },
+        'https://s.com',
+      )
+      expect(plan.url).toBe(
+        'https://s.com/search?q=%E4%B9%A6%22%5C%E5%90%8D&alt=%E4%B9%A6%22%5C%E5%90%8D&missing=default',
+      )
+      expect(JSON.parse(plan.body ?? '')).toEqual({
+        padded: key,
+        present: key,
+        fallback: 'default',
+        unknown: '{{other}}',
+      })
+      const replay = assembleRequest(must(plan.urlWithOptions, '重访地址'), {}, 'https://s.com')
+      expect(replay.body).toBe(plan.body)
+      expect(replay.url).toBe(plan.url)
+    }
+  })
+
   it('宽松选项 JSON：无引号键名、单引号嵌套双引号与换行、对象型 body 含 {{key}} 占位', () => {
     const unquoted = buildSearchRequest('/p,{"method": "post", body: "a=1",}', { key: 'x' }, 'https://e.example')
     expect(unquoted.method).toBe('POST')
