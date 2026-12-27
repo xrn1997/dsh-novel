@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import type { SearchHit } from '@dsh-novel/shared/wire.js'
 import { panelShelf } from '../shelf/panel-shelf.js'
 import { addShelfSeat } from '../shelf/shelf-model.js'
@@ -6,7 +6,8 @@ import type { RowActionDeps } from '../app/deps.js'
 import { addAllReceipt, isSeatLanded } from './search-view-model.js'
 import type { AddAllReceipt, RowRef } from './search-view-model.js'
 import type { ShelfAddOutcome, ShelfSeatInput } from '../shelf/shelf-model.js'
-import { useStore } from '../app/store.js'
+import { routeStore, useStore } from '../app/store.js'
+import { useIsomorphicLayoutEffect } from '../app/use-isomorphic-layout-effect.js'
 
 /**
  * 搜索结果页的**落架现场**：面板期里哪些架位已经落过、哪一本的「都加架」还在途，以及两条加架入口
@@ -14,7 +15,7 @@ import { useStore } from '../app/store.js'
  * 本 module 只持在途排队，落架账住 `panel-shelf`，回执措辞仍归视图。
  *
  * 落架账住 `panel-shelf`（面板期投影，`ADR-0046`）：逐源行会随折叠卸载，账与书架读取面同住一份
- * 投影后，「都加架」与「＋ 加书架」仍读同一份。真相仍在服务端：账是「这一发 PUT 我们发成功过」。
+ * 投影后，「都加架」与「＋ 加书架」仍读同一份：最新成功的书架快照加上其间已确认的写入。
  */
 export interface SearchLanding {
   /** 面板期里落过架的架位（凭地址认，口径住 `services/local/shelf.ts` 的 `Shelf`） */
@@ -23,6 +24,8 @@ export interface SearchLanding {
   adding: ReadonlySet<string>
   /** 行上入架态；无地址的行永远未落（架位口径同上） */
   isLanded(hit: SearchHit): boolean
+  /** 阅读会先等入架。所有命中行共享最新一次选择，旧写入可以完成，但不再接管导航。 */
+  beginRead(): () => boolean
   /** 加一条：成功才记账，成败都从返回值给，绝不抛 */
   add(row: RowRef): Promise<ShelfAddOutcome>
   /** 一本的「都加架」：只发有地址且本轮未落架的行，逐行一发幂等 PUT，最后给三笔回执账 */
@@ -36,9 +39,22 @@ function seatInputOf(row: RowRef): ShelfSeatInput | null {
   return url === null ? null : { ...row.hit, sourceId: row.sourceId, url }
 }
 
-export function useSearchLanding({ apiSend }: Pick<RowActionDeps, 'apiSend'>): SearchLanding {
+export function useSearchLanding({ apiSend }: Pick<RowActionDeps, 'apiSend'>, roundId?: string): SearchLanding {
   const [adding, setAdding] = useState<ReadonlySet<string>>(() => new Set())
   const { landed } = useStore(panelShelf)
+  const readSeq = useRef(0)
+  // 同页换轮不会切换路由。旧轮的入架仍有效，迟到的导航随旧结果一起撤下。
+  useIsomorphicLayoutEffect(
+    () => () => {
+      readSeq.current += 1
+    },
+    [roundId],
+  )
+  const beginRead = useCallback(() => {
+    const seq = ++readSeq.current
+    const origin = routeStore.get().route
+    return () => seq === readSeq.current && routeStore.get().route === origin
+  }, [])
 
   const add = useCallback(
     async (row: RowRef): Promise<ShelfAddOutcome> => {
@@ -75,5 +91,8 @@ export function useSearchLanding({ apiSend }: Pick<RowActionDeps, 'apiSend'>): S
 
   const isLanded = useCallback((hit: SearchHit): boolean => isSeatLanded(landed, hit), [landed])
 
-  return useMemo(() => ({ landed, adding, isLanded, add, addAll }), [landed, adding, isLanded, add, addAll])
+  return useMemo(
+    () => ({ landed, adding, isLanded, beginRead, add, addAll }),
+    [landed, adding, isLanded, beginRead, add, addAll],
+  )
 }

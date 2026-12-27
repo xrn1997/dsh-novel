@@ -48,6 +48,18 @@ describe('panelShelf（面板期书架投影）', () => {
     expect(panelShelf.get().landed.has('u1')).toBe(true)
   })
 
+  it('权威快照移除外部已删除的架位，只保留本次刷新期间重新确认的入架', async () => {
+    await loadPanelShelf(deps(async () => [entry('k1'), entry('k2')]))
+    const old = deferred<ShelfEntry[]>()
+    const pending = loadPanelShelf(deps(() => old.promise))
+    await addShelfSeat({ sourceId: 's1', title: '二', url: 'k2' }, { apiSend: vi.fn().mockResolvedValue(entry('k2')) })
+    old.resolve([])
+    await pending
+    expect([...panelShelf.get().landed]).toEqual(['k2'])
+    await loadPanelShelf(deps(async () => []))
+    expect(panelShelf.get().landed.size).toBe(0)
+  })
+
   it('进度只采纳服务端回执，不在列表里或还没取过书架就不补造', async () => {
     const progress = { chapterIndex: 2, offsetRatio: 0.5, updatedAt: 123 }
     const send = vi.fn().mockResolvedValue({ ...entry('k1'), progress })

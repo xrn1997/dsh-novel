@@ -44,24 +44,25 @@ type ShelfRemoval = { field: 'remove'; keys: Set<string>; readded: Map<string, n
 const pendingWrites = new Set<ShelfWrite | ShelfRemoval>()
 /** 只在面板卸载时换代。加删导致的读面作废允许重读，旧面板的读者无权重读。 */
 let panelEpoch = 0
-let inflight: { result: Promise<PanelShelfRead>; writes: Map<string, ShelfPatch> } | null = null
+let inflight: { result: Promise<PanelShelfRead>; writes: Map<string, ShelfPatch>; confirmed: Set<string> } | null = null
 
 /** 一发读取的落点。`ok` = 胜出代际且读面成功；`failed` = 胜出但读面失败；`stale` = 被代际作废。
  *  调用方要区分「读面成功」与「这一发还算数吗」——只读 `panelShelf.get()` 会拿到别人的成功。 */
 export type PanelShelfRead = 'ok' | 'failed' | 'stale'
 
-/** 取一次书架（并发调用并到同一发）。成功后以服务端列表为基线，与既有落架账取并集（写成功过、
- *  列表短暂滞后也不丢账）。落点是**这一发**的（`PanelShelfRead`），不是投影里此刻的读数。 */
+/** 取一次书架（并发调用并到同一发）。新快照替换旧账，只合并读取期间确认的入架，
+ *  让其他窗口或工具的删除也能反映在搜索结果中。失败保留上次的落架账。 */
 export function loadPanelShelf(deps: PanelShelfDeps): Promise<PanelShelfRead> {
   if (inflight !== null) return inflight.result
   // 只在这次读取期间保留已确认的字段。下一次 GET 重新以服务端为准。
   const writes = new Map<string, ShelfPatch>()
+  const confirmed = new Set<string>()
   const result = deps
     .apiGet(ROUTES.shelf.path)
     .then(
       (list): PanelShelfRead => {
         if (inflight?.writes !== writes) return 'stale'
-        const landed = new Set(panelShelf.get().landed)
+        const landed = new Set(confirmed)
         const books = list.map((book) => {
           landed.add(book.bookKey)
           const patch = writes.get(book.bookKey)
@@ -81,7 +82,7 @@ export function loadPanelShelf(deps: PanelShelfDeps): Promise<PanelShelfRead> {
       // 旧代的 finally 不许清掉新一代的在途句柄
       if (inflight?.writes === writes) inflight = null
     })
-  inflight = { result, writes }
+  inflight = { result, writes, confirmed }
   return result
 }
 
@@ -185,6 +186,7 @@ export function markPanelShelfLanded(urls: Iterable<string>): void {
   const next = new Set(current)
   let changed = false
   for (const url of urls) {
+    inflight?.confirmed.add(url)
     if (!next.has(url)) {
       next.add(url)
       changed = true

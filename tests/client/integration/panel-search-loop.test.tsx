@@ -7,6 +7,8 @@ import { navigate, routeStore } from '../../../packages/client/src/app/store.js'
 import { resetPanelShelf } from '../../../packages/client/src/shelf/panel-shelf.js'
 import type { SearchGroup, SearchHit, SearchJobSnapshot } from '@dsh-novel/shared/wire.js'
 import { must } from '../../support/fixture.js'
+import { deferred } from '../../support/async.js'
+import { shelfEntry } from '../../support/shelf-fixture.js'
 import { installHttpBoundary, ok, sseFeed } from './panel-http.js'
 import type { FetchCall, HttpBoundary, SseFeed } from './panel-http.js'
 
@@ -309,6 +311,112 @@ describe('面板级搜索链路（真实 api + job 通道 + 归并派生）', ()
     expect(booksText()).not.toContain('斗罗大陆')
     // 搜索框回填的是新一轮关键词，不是旧轮。
     expect(screen.getByPlaceholderText<HTMLInputElement>('书名 / 作者').value).toBe('凡人')
+  })
+
+  it.each(['先回 A', '先回 B', '返回书架', '新搜索'])('搜索页点击阅读后只接受最新的导航意图（%s）', async (order) => {
+    const hits = [hit({ title: '斗罗A' }), hit({ title: '斗罗B' })]
+    const books = hits.map(({ title, url }) => shelfEntry({ title, bookKey: must(url, '书地址'), totalChapters: 1 }))
+    const job = snapshot({
+      phase: 'done',
+      total: 1,
+      done: 1,
+      added: [group({ sourceId: 's1', sourceName: '站点甲', hits })],
+      next: 1,
+    })
+    const a = deferred<undefined>()
+    const b = deferred<undefined>()
+    const saved: string[] = []
+    installHttpBoundary(async ({ path, method, body }) => {
+      if (path.endsWith('/search/job')) return ok({ jobId: 'j2' })
+      if (path.endsWith('/search/job-stream')) {
+        const feed = sseFeed()
+        feed.pushJob({ ...job, keyword: '新书', id: 'j2', added: [], next: 0 })
+        return feed.response
+      }
+      if (path.endsWith('/search/job-status')) return ok({ job })
+      if (path.endsWith('/shelf')) return ok(books.filter((book) => saved.includes(book.title)))
+      if (method === 'PUT' && path.includes('/shelf/')) {
+        const book = must(
+          books.find((row) => row.title === body.title),
+          '入架书目',
+        )
+        await (book.title === '斗罗A' ? a : b).promise
+        saved.push(book.title)
+        return ok(book)
+      }
+      if (path.endsWith('/navigation')) return ok({ chapters: [{ name: '第一章', url: 'u' }], items: [] })
+      if (path.endsWith('/chapter')) return ok({ kind: 'text', text: '正文' })
+      throw new Error(path)
+    })
+    await openSearch()
+    const read = async (title: string): Promise<void> => {
+      fireEvent.click(await screen.findByRole('button', { name: new RegExp(title), expanded: false }))
+      fireEvent.click(screen.getByRole('button', { name: `阅读 ${title}`, description: '站点甲' }))
+    }
+    await read('斗罗A')
+    if (order === '新搜索') {
+      fireEvent.change(screen.getByPlaceholderText('书名 / 作者'), { target: { value: '新书' } })
+      fireEvent.click(screen.getByRole('button', { name: '搜索' }))
+      await waitFor(() => expect(screen.queryByText('斗罗B')).toBeNull())
+      await act(async () => a.resolve(undefined))
+      expect(saved).toEqual(['斗罗A'])
+      expect(routeStore.get().route.name).toBe('search')
+      return
+    }
+    if (order === '返回书架') {
+      fireEvent.click(screen.getByRole('button', { name: '书架' }))
+      await screen.findByText(/书架空空/)
+      await act(async () => a.resolve(undefined))
+      expect(routeStore.get().route.name).toBe('shelf')
+      expect(saved).toEqual(['斗罗A'])
+      expect(await screen.findByRole('button', { name: '阅读 斗罗A' })).toBeTruthy()
+      return
+    }
+    await read('斗罗B')
+    if (order === '先回 A') {
+      await act(async () => a.resolve(undefined))
+      expect(routeStore.get().route.name).toBe('search')
+    }
+    await act(async () => b.resolve(undefined))
+    expect(routeStore.get().route).toMatchObject({ name: 'reader', title: '斗罗B' })
+    if (order === '先回 B') await act(async () => a.resolve(undefined))
+    expect(routeStore.get().route).toMatchObject({ name: 'reader', title: '斗罗B' })
+    expect(saved.sort()).toEqual(['斗罗A', '斗罗B'])
+  })
+
+  it('外部移除后回到书架刷新，再进搜索可以重新加架', async () => {
+    const row = hit({ title: '斗罗大陆' })
+    const book = shelfEntry({ title: row.title, bookKey: must(row.url, '书地址') })
+    const job = snapshot({
+      phase: 'done',
+      total: 1,
+      done: 1,
+      added: [group({ sourceId: 's1', sourceName: '站点甲', hits: [row] })],
+      next: 1,
+    })
+    let books = [book]
+    installHttpBoundary(({ path }) => {
+      if (path.endsWith('/shelf')) return ok(books)
+      if (path.endsWith('/search/job-status')) return ok({ job })
+      throw new Error(path)
+    })
+    await openSearch()
+    const expand = async (): Promise<void> => {
+      fireEvent.click(await screen.findByRole('button', { name: /斗罗大陆/, expanded: false }))
+    }
+    await expand()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '已在书架', description: '站点甲' }).disabled).toBe(
+      true,
+    )
+    books = []
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '书架' }))
+    })
+    await act(async () => navigate({ name: 'search' }))
+    await expand()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /加书架/, description: '站点甲' }).disabled).toBe(
+      false,
+    )
   })
 
   it('挂载恢复：搜索页重开只读后台 job 快照，不重打一轮提交', async () => {

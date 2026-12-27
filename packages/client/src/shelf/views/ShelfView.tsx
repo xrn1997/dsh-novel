@@ -43,7 +43,7 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
   const t = useCopy()
   const shortcut = useSearchShortcut()
   // 书架读取面、筛选/关键字与落架账都住面板期投影（`panel-shelf`）：切 tab 再回来不被卸载洗掉。
-  const { books, error: loadError, keyword, filter } = useStore(panelShelf)
+  const { books, error: loadError, keyword, filter, landed } = useStore(panelShelf)
   /** 「正在听」只投影播放层的一格原语：整店订阅会让每段推进（段号、当前句）都把整张网格重渲染。 */
   const plain = useStoreValue(prefsStore, (p) => p.readingMode === 'moyu')
   const playingBookKey = useStoreValue(ttsPlayer, (s) => (s.playing ? s.bookKey : null))
@@ -117,9 +117,15 @@ export function ShelfView({ deps = prodShelfDeps }: { deps?: ShelfDeps }): React
       if (outcome === 'ok') setImgFailed({})
     })
   }
+  const lastLanded = useRef<typeof landed | null>(null)
   useEffect(() => {
-    loadShelf()
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    // 从搜索页回来时，旧的入架写入可能晚于首次 GET。缺行要重取包含来源名的完整列表。
+    const before = lastLanded.current
+    lastLanded.current = landed
+    if (before === null || (landed.size > (books?.length ?? 0) && [...landed].some((key) => !before.has(key)))) {
+      loadShelf()
+    }
+  }, [landed]) // eslint-disable-line react-hooks/exhaustive-deps
   const search = (): void => {
     if (keyword.trim() !== '') navigate({ name: 'search', keyword: keyword.trim() })
   }

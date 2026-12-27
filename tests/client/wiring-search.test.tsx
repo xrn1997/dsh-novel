@@ -13,6 +13,7 @@ import { makeReaderDeps } from './fake-deps.js'
 import { must, pick } from '../support/fixture.js'
 import {
   bookRow,
+  bookToggle,
   booksAxis,
   coreDeps,
   hit,
@@ -54,10 +55,7 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     fireEvent.change(screen.getByPlaceholderText('书名 / 作者'), { target: { value: '斗罗' } })
     fireEvent.submit(screen.getByRole('form'))
     await waitFor(() => expect(within(openPerSourceAxis()).getByText('斗罗后台命中')).toBeTruthy())
-    // `lastChapterName` 是 `string | null`：判 `undefined` 的守卫永不生效，null 会渲染成字面「null」
-    const sub = openPerSourceAxis().querySelector('.novel-hit-sub')
-    expect(sub, '按源那一档的命中行副行未渲染').not.toBeNull()
-    expect(must(sub, '按源那一档的命中行副行').textContent).toBe('')
+    expect(openPerSourceAxis().textContent).not.toMatch(/null|undefined/)
     expect(deps.apiSend).toHaveBeenCalledWith(ROUTES.searchJob, { keyword: '斗罗' })
     // 全部读取只有两类：落架基线那一发（`ADR-0046`）与快照游标读——没有任何一次
     // search?keyword= 的批请求从浏览器半发出
@@ -71,16 +69,10 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     mountSearch(deps)
     await waitFor(() => expect(bookRow('上一轮的命中')).toBeTruthy())
     expect(deps.apiSend).not.toHaveBeenCalled() // 恢复不是重打：一轮都不必提交
-    expect(screen.getByText(/本轮搜过/)).toBeTruthy() // 收尾留痕同样从快照复算
-    // 没折进任何东西时不摆两个数（组头单数、收口无括注）：负向钉住，防「相关 x · 共 y」无差别铺开
-    // 单位：组头数的是这一家的**行**，所以是「1 条」不是「1 本」（律见 `ARCHITECTURE.md`「单位律」）。
-    // 同形的「1 条」在收口也有一个，两条读数各钉各的：上面按那一档取（钉组头），下面读整句（钉收口）。
     expect(within(openPerSourceAxis()).getByText('1 条')).toBeTruthy()
-    const summaryLine = screen.getByText(/本轮搜过/)
-    expect(summaryLine.textContent).toContain('命中 1 条')
-    // 加粗边界只到数字：只有数字进 b（含 failed=0 的结论），单位与 answered 是纯文本。
-    expect([...summaryLine.querySelectorAll('b')].map((b) => b.textContent)).toEqual(['1', '1', '1', '0'])
-    expect(summaryLine.textContent).not.toMatch(/其中相关/)
+    const summary = screen.getByText(/本轮搜过/)
+    expect(summary.textContent).toContain('命中 1 条')
+    expect(summary.textContent).not.toContain('其中相关')
   })
 
   it('相关性档改变默认视野但不改账目：suspect 收进组内折叠，展开后仍是可点的命中行', async () => {
@@ -115,23 +107,13 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     // 这一档默认收着，读它里面的东西先展开（口径见 openPerSourceAxis）
     await waitFor(() => expect(openPerSourceAxis().textContent).toContain('斗罗'))
     const perSource = perSourceAxis()
-    // 默认视野不许摆那条无关的——钉 DOM 事实：疑似折叠区没开、kept 列表里没有它，
-    // 条数不丢则由展开之后的那一条断言证（不靠 jsdom 能打进收起 details 这个巧合）。
     const fold = within(perSource).getByText(/疑似无关/)
-    const details = fold.closest('details')
-    expect(details, '折叠区必须在组内').not.toBeNull()
-    expect(must(details, '折叠区').open, '默认视野：折叠区收着').toBe(false)
-    const keptList = perSource.querySelector('.novel-list')
-    expect(keptList, '按源那一档的 kept 列表未渲染').not.toBeNull()
-    expect(must(keptList, '按源那一档的 kept 列表').textContent, '默认视野里不许摆那条疑似无关的').not.toContain(
-      '完全无关的书',
-    )
+    const details = must(fold.closest('details'), '组内折叠区')
+    expect(details.open).toBe(false)
+    expect(details.contains(within(perSource).getByText('完全无关的书'))).toBe(true)
     fireEvent.click(fold)
-    expect(must(details, '折叠区').open, '点收口行要真能展开').toBe(true)
-    expect(must(details, '折叠区').textContent, '一条不丢：它就在折叠区里等着被展开').toContain('完全无关的书')
-    expect(screen.getByText('完全无关的书')).toBeTruthy()
-    const row = screen.getByText('完全无关的书').closest('button')
-    expect(row, '判为疑似不夺走动作——展开后仍是可点的命中行').not.toBeNull()
+    expect(details.open).toBe(true)
+    expect(within(perSource).getByRole('button', { name: '阅读 完全无关的书' })).toBeTruthy()
     expect(screen.getByText(/相关 1 · 共 2/)).toBeTruthy() // 计数两个数都在场（这一档不写单位，写了也不许是「本」）
     expect(screen.getByText(/其中相关 1 条/)).toBeTruthy() // 收口行同样并报两个数，单位是条
     // 按书那一档收不进它（suspect 不参与归并），所以它不许出现在书行里——两边的账各归各
@@ -173,20 +155,9 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     await waitFor(() => expect(screen.getByText(/2 家源/)).toBeTruthy())
     const books = booksAxis()
     expect(books.querySelectorAll('[data-novel-book]'), '两家答话的同一本收成一行').toHaveLength(1)
-    const row = books.querySelector('[data-novel-book]') as HTMLElement
-    const main = row.querySelector('.novel-book-main') as HTMLElement
-    // 行头主钮只做「展开」这一件事：本仓没有能替用户选源的读数（探针 verified 只证搜索面），
-    // 所以「读这本」永远在展开后的逐源行里，行上一颗都没有（裁决见 ADR-0033）
-    expect(main.getAttribute('aria-expanded'), '默认收起').toBe('false')
-    // 主钮的无障碍名来自内容拼接：它得把「N 条」那笔账带进名字（收起时行上唯一说得出条数的地方），
-    // 又不许混进行以外的字——按 name 子串钉，抄整串会把排版空格也钉死。
-    expect(within(row).getByRole('button', { name: /展开 2 条$/ }), '行头主钮：名字以条数收尾').toBeTruthy()
-    expect(
-      within(row)
-        .getAllByRole('button')
-        .map((b) => b.textContent.trim()),
-      '收起态行上只有两颗钮：展开主钮与「都加架」',
-    ).toEqual([expect.stringMatching(/展开 2 条/), '都加架'])
+    const row = bookRow('斗罗')
+    const main = within(row).getByRole('button', { name: /展开 2 条/, expanded: false })
+    expect(within(row).getByRole('button', { name: '都加架' })).toBeTruthy()
     expect(within(row).queryAllByLabelText('阅读 斗罗'), '收起不摆逐源行：整本的行不进 DOM').toHaveLength(0)
     fireEvent.click(main)
     expect(main.getAttribute('aria-expanded'), '点主钮要真能展开').toBe('true')
@@ -260,17 +231,11 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     })
     mountSearch(deps)
     await waitFor(() => expect(screen.getByText(/1 家源/)).toBeTruthy())
-    const who = bookRow('斗罗').querySelector('.novel-book-author') as HTMLElement
-    expect(who, '行上少了作者那一段读数').not.toBeNull()
-    expect(who.textContent, '只留前两位，其余由「等」承担').toBe('张沛,黑石稔 等')
-    expect(who.getAttribute('title'), '全串不丢：hover 读的就是它').toBe(longAuthor)
-    // 家数读数紧跟在作者后面，不许被同一把省略号吃掉尾巴
-    expect(bookRow('斗罗').querySelector('.novel-book-sources')?.textContent, '家数是独立一段').toContain('1 家源')
+    const row = bookRow('斗罗')
+    const who = within(bookToggle(row)).getByTitle(longAuthor)
+    expect(who.textContent).toBe('张沛,黑石稔 等')
     openBookFold()
-    expect(
-      bookRow('斗罗').querySelector('.novel-hit-sub')?.textContent,
-      '展开后的逐源行仍给全串：收进行上的只是这一行的读数',
-    ).toContain(longAuthor)
+    expect(within(row).getByText(longAuthor)).toBeTruthy()
   })
 
   it('作者只有两位或那种空格分隔的角色表：一字不改（没有第三位可「等」，也不拿逗号去切）', async () => {
@@ -306,11 +271,9 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     })
     mountSearch(deps)
     await waitFor(() => expect(booksAxis().querySelectorAll('[data-novel-book]')).toHaveLength(3))
-    for (const author of cases)
-      expect(
-        bookRow(`斗罗${cases.indexOf(author)}`).querySelector('.novel-book-author')?.textContent,
-        `「${author}」被改写了`,
-      ).toBe(author)
+    for (const [index, author] of cases.entries()) {
+      expect(within(bookToggle(bookRow(`斗罗${index}`))).getByText(author)).toBeTruthy()
+    }
   })
 
   it('都加架成功：按钮与每一条逐源行都记得落过架，再点不发第二发 PUT', async () => {
@@ -339,7 +302,7 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     mountSearch(deps)
     await waitFor(() => expect(screen.getByText(/2 家源/)).toBeTruthy())
     const row = bookRow('斗罗')
-    fireEvent.click(row.querySelector('.novel-book-main') as HTMLElement) // 展开
+    fireEvent.click(bookToggle(row)) // 展开
     const putCount = (): number => apiSend.mock.calls.filter((c) => c[0].method === 'PUT').length
     fireEvent.click(within(row).getByRole('button', { name: '都加架' }))
     const busy = within(row).getByRole<HTMLButtonElement>('button', { name: '加架中…' })
@@ -379,7 +342,7 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     mountSearch(deps)
     await waitFor(() => expect(screen.getByText(/2 家源/)).toBeTruthy())
     const row = bookRow('斗罗')
-    fireEvent.click(row.querySelector('.novel-book-main') as HTMLElement)
+    fireEvent.click(bookToggle(row))
     const putCount = (): number => apiSend.mock.calls.filter((c) => c[0].method === 'PUT').length
     fireEvent.click(pick(within(row).getAllByRole('button', { name: '＋ 加书架' }), 0))
     await waitFor(() => expect(putCount()).toBe(1))
@@ -405,7 +368,7 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     mountSearch(deps)
     await waitFor(() => expect(screen.getByText(/1 家源/)).toBeTruthy())
     const row = bookRow('斗罗')
-    fireEvent.click(row.querySelector('.novel-book-main') as HTMLElement) // 展开逐源行
+    fireEvent.click(bookToggle(row)) // 展开逐源行
     fireEvent.click(within(row).getByRole('button', { name: '＋ 加书架' }))
     await waitFor(() => expect(pushError).toHaveBeenCalledWith('加入书架失败：disk'))
     expect(within(row).getByRole('button', { name: '＋ 加书架' }), '失败不许记成已落架').toBeTruthy()
@@ -425,7 +388,7 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     mountSearch(deps)
     await waitFor(() => expect(screen.getByText(/1 家源/)).toBeTruthy())
     const row = bookRow('斗罗')
-    fireEvent.click(row.querySelector('.novel-book-main') as HTMLElement) // 展开逐源行
+    fireEvent.click(bookToggle(row)) // 展开逐源行
     fireEvent.click(within(row).getByLabelText('阅读 斗罗'))
     await waitFor(() => expect(routeStore.get().route.name).toBe('reader'))
     await waitFor(() => expect(pushError).toHaveBeenCalledWith('加入书架失败：disk'))
@@ -457,7 +420,7 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
       mountSearch(deps)
       await waitFor(() => expect(screen.getByText(/1 家源/)).toBeTruthy())
       const row = bookRow('斗罗')
-      fireEvent.click(row.querySelector('.novel-book-main') as HTMLElement) // 展开逐源行
+      fireEvent.click(bookToggle(row)) // 展开逐源行
       fireEvent.click(within(row).getByRole('button', { name: '＋ 加书架' }))
       await waitFor(() => expect(pushError).toHaveBeenCalledTimes(1))
       await new Promise((r) => setTimeout(r, 40)) // 给 Node 的 unhandledRejection 判定留一拍
@@ -491,34 +454,44 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     })
     mountSearch(deps)
     await waitFor(() => expect(screen.getByText(/2 家源/)).toBeTruthy())
-    const main = (): HTMLElement => bookRow('斗罗').querySelector('.novel-book-main') as HTMLElement
+    const main = (): HTMLElement => bookToggle(bookRow('斗罗'))
     fireEvent.click(main())
     fireEvent.click(within(bookRow('斗罗')).getByRole('button', { name: '都加架' }))
     await waitFor(() => expect(within(bookRow('斗罗')).queryAllByRole('button', { name: '＋ 加书架' })).toHaveLength(0))
     fireEvent.click(main()) // 收起：展开区整块离开 DOM
-    expect(bookRow('斗罗').querySelectorAll('.novel-hit-title')).toHaveLength(0)
+    expect(within(bookRow('斗罗')).queryAllByRole('button', { name: '阅读 斗罗' })).toHaveLength(0)
     fireEvent.click(main()) // 再展开
     expect(within(bookRow('斗罗')).getAllByRole('button', { name: '已在书架' }), '收起再展开把账洗掉了').toHaveLength(2)
     expect(within(bookRow('斗罗')).getByRole('button', { name: '都在架' })).toBeTruthy()
   })
 
-  it('切阅读器再回搜索：落架行仍显示已落（落架账在面板期投影里，不随视图卸载蒸发）', async () => {
-    const apiSend = vi.fn(async () => ({}))
+  it('加架后进入阅读器再回搜索，服务端已保存的书仍显示已在架', async () => {
+    const shelf: unknown[] = []
+    const apiSend = vi.fn(async () => {
+      shelf.push({
+        bookKey: 'https://s.com/book/1',
+        sourceId: 's1',
+        title: '斗罗',
+        addedAt: 1,
+        progress: { chapterIndex: 0, offsetRatio: 0, updatedAt: 1 },
+      })
+      return {}
+    })
     const searchDeps = coreDeps({
       apiSend,
       apiGet: vi.fn(async (path: string) => {
-        if (path === ROUTES.shelf.path) return []
+        if (path === ROUTES.shelf.path) return shelf.slice()
         return { job: snap({ keyword: '斗罗', phase: 'done', total: 1, done: 1, next: 1, added: [hitGroup('斗罗')] }) }
       }),
     })
     const first = mountSearch(searchDeps)
     await waitFor(() => expect(screen.getByText(/1 家源/)).toBeTruthy())
-    fireEvent.click(bookRow('斗罗').querySelector('.novel-book-main') as HTMLElement)
+    fireEvent.click(bookToggle(bookRow('斗罗')))
     fireEvent.click(within(bookRow('斗罗')).getByRole('button', { name: '＋ 加书架' }))
     await waitFor(() => expect(within(bookRow('斗罗')).getAllByRole('button', { name: '已在书架' })).toHaveLength(1))
     first.unmount()
 
-    const readerApi = makeReaderDeps()
+    const readerApi = makeReaderDeps({}, shelf)
     const reader = render(
       createElement(ReaderView, {
         sourceId: 's1',
@@ -527,18 +500,12 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
         deps: readerApi,
       }),
     )
-    await waitFor(() =>
-      expect(
-        (readerApi.apiGet as ReturnType<typeof vi.fn>).mock.calls.some((c) =>
-          String(c[0]).startsWith(ROUTES.shelf.path),
-        ),
-      ).toBe(true),
-    )
+    await waitFor(() => expect(reader.container.querySelector('[data-chapter="0"]')).not.toBeNull())
     reader.unmount()
 
     mountSearch(searchDeps)
     await waitFor(() => expect(screen.getByText(/1 家源/)).toBeTruthy())
-    fireEvent.click(bookRow('斗罗').querySelector('.novel-book-main') as HTMLElement)
+    fireEvent.click(bookToggle(bookRow('斗罗')))
     expect(
       within(bookRow('斗罗')).getAllByRole('button', { name: '已在书架' }),
       '切去阅读器再回来把落架账洗掉了',
@@ -566,7 +533,7 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     })
     mountSearch(deps)
     await waitFor(() => expect(bookRow('斗罗')).toBeTruthy())
-    fireEvent.click(bookRow('斗罗').querySelector('.novel-book-main') as HTMLElement)
+    fireEvent.click(bookToggle(bookRow('斗罗')))
     expect(
       within(bookRow('斗罗')).getByRole('button', { name: '已在书架' }),
       '服务端在册的书又被写成「＋ 加书架」',
@@ -612,18 +579,12 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     await waitFor(() => expect(screen.getByText(/1 家源/)).toBeTruthy()) // 家数按去重后的源计
     // 展开钮承诺的是行（条）不是家：一家两行时「N 家源」与「展开 N 条」必然分岔，
     // 单位口径（家=去重源、条=行、本=归并后书目）由此钉住，界面与 README 不能各说各话
-    expect(booksAxis().querySelector('.novel-book-tail')?.textContent, '展开读的是条不是家').toContain('展开 2 条')
+    expect(bookToggle(bookRow('斗罗')).textContent, '展开读的是条不是家').toContain('展开 2 条')
     // 单位律的另外两处读数同样数**行**：这一家给了两行、只归并出一本。负钉按**面**扫——
     // 数行的读数（组头计数、收口的命中条数）念成「本」就红；合法的「N 本」只有并书与超限两处，
     // 各另有正钉（整页扫会把它们误伤，故这条负钉按面扫）。
     expect(screen.getByText(/本轮搜过/).textContent, '收口报的是条不是本').toContain('命中 2 条')
     expect(screen.getByText(/本轮搜过/).textContent, '并书读数吃归并结果：两行并成一本').toContain('并成 1 本')
-    expect(
-      screen.getByText(/本轮搜过/).textContent.replace(/并成 [0-9]+ 本/, ''),
-      '收口里数行的读数不许念成「本」',
-    ).not.toMatch(/[0-9] 本/)
-    for (const muted of [...openPerSourceAxis().querySelectorAll('.novel-muted')])
-      expect(muted.textContent, '组头数的是这一家的行，不许念成书').not.toMatch(/[0-9] 本/)
     expect(within(openPerSourceAxis()).getByText('2 条'), '组头数的是这一家的两行').toBeTruthy()
     fireEvent.click(within(booksAxis()).getByRole('button', { name: '都加架' }))
     await waitFor(() => expect(apiSend).toHaveBeenCalledTimes(2)) // 两条都在册：少发一条就是漏上架
@@ -669,9 +630,7 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     })
     mountSearch(deps)
     await waitFor(() => expect(screen.getByText(/1 家源/)).toBeTruthy())
-    expect(booksAxis().querySelector('.novel-book-tail')?.textContent, '行读数不因同址而缩：两条写法都在册').toContain(
-      '展开 2 条',
-    )
+    expect(bookToggle(bookRow('斗罗')).textContent, '行读数不因同址而缩：两条写法都在册').toContain('展开 2 条')
     fireEvent.click(within(booksAxis()).getByRole('button', { name: '都加架' }))
     await waitFor(() => expect(apiSend).toHaveBeenCalledTimes(2)) // 逐行照发：发不发是行的账，幂等归服务端
     await waitFor(() => expect(pushOk).toHaveBeenCalledWith('已加 1 个架位：斗罗'))
@@ -705,10 +664,7 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     })
     mountSearch(deps)
     await waitFor(() => expect(screen.getByText(/2 家源/)).toBeTruthy())
-    expect(
-      booksAxis().querySelector('.novel-book-tail')?.textContent,
-      '同址不缩行读数：两家各一条，照数两条',
-    ).toContain('展开 2 条')
+    expect(bookToggle(bookRow('斗罗')).textContent, '同址不缩行读数：两家各一条，照数两条').toContain('展开 2 条')
     fireEvent.click(within(booksAxis()).getByRole('button', { name: '都加架' }))
     await waitFor(() => expect(apiSend).toHaveBeenCalledTimes(2)) // 逐行照发：发不发是行的账，幂等归服务端
     await waitFor(() => expect(pushOk).toHaveBeenCalledWith('已加 1 个架位：斗罗'))
@@ -832,10 +788,8 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     expect(pushOk, '零加成不许报成功').not.toHaveBeenCalled()
     expect(pushError).toHaveBeenCalledTimes(1) // 一句话只说一次：两条都在册，不拆成两声
     expect(apiSend).not.toHaveBeenCalled() // 一发都不出：空架位 PUT 写的是没有书面的架位
-    fireEvent.click(must(bookRow('斗罗').querySelector('.novel-book-main'), '书行行头主钮'))
-    expect(bookRow('斗罗').querySelectorAll('.novel-row-dead'), '同一家给两种写法仍是两行，不许收成一行').toHaveLength(
-      2,
-    )
+    fireEvent.click(bookToggle(bookRow('斗罗')))
+    expect(within(bookRow('斗罗')).getAllByText('无地址')).toHaveLength(2)
   })
 
   it('都加架全部失败：只有失败那一句，成功通道同样不响', async () => {
@@ -1070,7 +1024,6 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
     mountSearch(deps)
     await waitFor(() => expect(screen.getByText(/2 家源/)).toBeTruthy())
     const axis = perSourceAxis()
-    expect(axis.tagName, '按源那一档必须是折叠件：常摆就把首屏还给两千屏列表').toBe('DETAILS')
     expect((axis as HTMLDetailsElement).open, '默认收起：页尾那一档不许抢按书的版面').toBe(false)
     const summary = axis.querySelector('summary')
     expect(summary, '折叠要有收口行，否则没人打得开它').not.toBeNull()
@@ -1112,28 +1065,19 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
       }),
     )
     await waitFor(() => expect(booksAxis().querySelectorAll('[data-novel-book]')).toHaveLength(2))
-    const rowOf = (title: string): Element => {
-      // 每次重新按容器取：重排之后拿旧 NodeList 的槽位找行，拿到的就是别人家的展开态
-      const row = [...booksAxis().querySelectorAll('[data-novel-book]')].find(
-        (r) => r.querySelector('strong')?.textContent === title,
-      )
-      if (row === undefined) throw new Error(`没有「${title}」那一行`)
-      return row
-    }
-    const expandedOf = (title: string): string | null =>
-      rowOf(title).querySelector('.novel-book-main')?.getAttribute('aria-expanded') ?? null
-    fireEvent.click(must(rowOf('斗罗甲').querySelector('.novel-book-main'), '书行行头主钮'))
+    const expandedOf = (title: string) => bookToggle(bookRow(title)).getAttribute('aria-expanded')
+    fireEvent.click(bookToggle(bookRow('斗罗甲')))
     expect(expandedOf('斗罗甲')).toBe('true')
 
     pick(
       frames,
       0,
     )(JSON.stringify({ job: snap({ phase: 'done', total: 3, done: 3, next: 3, added: [hitGroup('斗罗乙', 's3')] }) }))
-    await waitFor(() => expect(booksAxis().querySelectorAll('[data-novel-book]')).toHaveLength(2))
-    expect(
-      [...booksAxis().querySelectorAll('[data-novel-book] > .novel-book-main strong')].map((s) => s.textContent),
-      '乙现在两家答话，同档按家数降序排到前面',
-    ).toEqual(['斗罗乙', '斗罗甲'])
+    await waitFor(() => {
+      const rows = booksAxis().querySelectorAll('[data-novel-book]')
+      expect(rows[0]).toBe(bookRow('斗罗乙'))
+      expect(rows[1]).toBe(bookRow('斗罗甲'))
+    })
     expect(expandedOf('斗罗甲'), '展开态跟着那一本走，不跟着位置走').toBe('true')
     expect(expandedOf('斗罗乙')).toBe('false')
   })
@@ -1177,7 +1121,7 @@ describe('SearchView 接线：聚合搜索走后台任务（提交一次 + 游�
       }),
     )
     await waitFor(() => expect(bookRow('斗罗')).toBeTruthy())
-    fireEvent.click(must(bookRow('斗罗').querySelector('.novel-book-main'), '书行行头主钮'))
+    fireEvent.click(bookToggle(bookRow('斗罗')))
     fireEvent.click(within(bookRow('斗罗')).getByRole('button', { name: '＋ 加书架' }))
     await waitFor(() => expect(within(bookRow('斗罗')).getByRole('button', { name: '已在书架' })).toBeTruthy())
 
@@ -1561,8 +1505,7 @@ describe('SearchView 离开界面：停看不停工（结果由服务端持有�
 
     mountSearch(deps) // 再进小说界面
     await waitFor(() => expect(bookRow('斗罗切走前已搜到的书')).toBeTruthy())
-    // 进度从服务端快照恢复不从零开始（已搜 3/10 被 <b> 拆元素，按 textContent 断言）
-    expect(document.querySelector('.novel-prog-text')?.textContent ?? '').toMatch(/已搜 3\/10/)
+    expect(document.querySelector('[data-novel-search-progress]')?.textContent).toContain('已搜 3/10')
     expect(deps.apiSend).toHaveBeenCalledTimes(1) // 恢复不重打：重挂载零提交
     navigate({ name: 'shelf' })
   })

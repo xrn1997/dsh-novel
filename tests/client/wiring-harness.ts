@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, beforeEach, vi } from 'vitest'
 import type { Mock } from 'vitest'
@@ -132,18 +132,23 @@ export const openPerSourceAxis = (): HTMLElement => {
  *  控制，收起时逐源行**根本不在 DOM 里**（不是藏在折叠后面）——不先展开就取用，拿到的是空集，
  *  于是断言静默地什么也没断（同 openPerSourceAxis 的口径；「收起不摆出来」那类钉收起态的用例不走这里）。
  *  已开的不重复点。 */
+export function bookToggle(row: Element): HTMLElement {
+  const toggle = row.querySelector<HTMLElement>('[aria-expanded]')
+  if (toggle === null) throw new Error('书行缺少展开按钮')
+  return toggle
+}
+
 export const openBookFold = (): void => {
   for (const row of booksAxis().querySelectorAll('[data-novel-book]')) {
-    const main = row.querySelector('.novel-book-main')
-    if (main === null) throw new Error('书行没有行头主钮：一行一本的形状没了')
+    const main = bookToggle(row)
     if (main.getAttribute('aria-expanded') !== 'true') fireEvent.click(main)
   }
 }
 /** 只按作品行头定位，展开后的逐源行可能另列书源提供的书名。 */
 export const bookRow = (title: string): HTMLElement => {
-  const row = [...document.querySelectorAll('[data-novel-books] [data-novel-book]')].find(
-    (r) => r.querySelector('.novel-book-main strong')?.textContent === title,
+  const row = [...booksAxis().querySelectorAll<HTMLElement>('[data-novel-book]')].find(
+    (row) => within(bookToggle(row)).queryByText(title) !== null,
   )
   if (row === undefined) throw new Error(`按书视图没有「${title}」那一行`)
-  return row as HTMLElement
+  return row
 }

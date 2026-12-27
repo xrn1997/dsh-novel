@@ -71,7 +71,7 @@ export function SearchView({ deps = prodJobViewDeps }: { deps?: JobViewDeps }): 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [round?.id, round?.keyword, round?.groups.length],
   )
-  const landing = useSearchLanding(deps)
+  const landing = useSearchLanding(deps, round?.id)
   const summary = view !== null && !running ? view.summary : null
   // 空参与集与「搜了没命中」是两件事：前者 total=0（源全停用/未导入），后者有源但零分组
   const emptyPlan = progress === null && round !== null && round.total === 0

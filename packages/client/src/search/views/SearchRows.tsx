@@ -171,7 +171,9 @@ export function HitRow({
   /** 点行直接阅读：先加架（进度保存依赖书架条目）再进阅读器。导航是两种结局的收尾——
    *  `add` 不抛，它的记账/上报回调可能抛；不接住，导航就被一条回调挡在门外。 */
   const read = (): void => {
+    const stillCurrent = landing.beginRead()
     const goRead = (): void => {
+      if (!stillCurrent()) return
       navigate({ name: 'reader', sourceId, bookKey: url, title: hit.title })
     }
     void add().then(goRead, goRead)
