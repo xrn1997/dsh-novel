@@ -1,3 +1,4 @@
+import { load } from 'cheerio'
 import { describe, expect, it } from 'vitest'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -77,6 +78,27 @@ describe('compat harness（离线自测）', () => {
     // `renderReport` 的头注改回写死「两类」措辞即红）。详情面读数列同口径——断言了就要看得见。
     expect(md).toContain('本批 0 条真站采集 + 1 条合成基线')
     expect(md).toContain('| 详情 kind/wordCount |')
+  })
+  it('renderReport：错误里的组合符和标签保留在同一个单元格', () => {
+    const md = renderReport([
+      {
+        caseName: 'demo',
+        ok: false,
+        fromCapture: false,
+        steps: [{ face: 'search', ok: false, error: { code: 'RuleError', message: 'a || b\n<code> & c' } }],
+        stats: { searchHits: 0, tocChapters: 0, chapterChars: 0, detailKind: null, detailWordCount: null },
+      },
+    ])
+    const row = must(
+      md.split('\n').find((line) => line.startsWith('| demo |')),
+      '失败明细',
+    )
+    const cells = row
+      .slice(1, -1)
+      .split('|')
+      .map((cell) => cell.trim())
+    expect(cells).toHaveLength(8)
+    expect(load(must(cells[3], '错误单元格')).text()).toBe('RuleError: a || b <code> & c')
   })
   it('renderReport：采集来的 case（manifest 带真采集时刻）计入真站侧', async () => {
     const c = onlyCase(loadCases(await makeCaseDir(Date.now())))

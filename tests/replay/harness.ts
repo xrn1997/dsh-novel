@@ -211,6 +211,11 @@ export async function runCase(c: CompatCase): Promise<CaseResult> {
   return { caseName: c.caseName, ok, steps, fromCapture: (c.manifest.capturedAt ?? 0) > SYNTHETIC_CAPTURED_AT, stats }
 }
 
+/** 把错误和书源名作为普通文字写入 Markdown，避免组合符拆列、换行断表或标签被吞掉。 */
+function reportText(value: string): string {
+  return value.replace(/[\r\n]+/g, ' ').replace(/[&<>|\\`*_[\]~]/g, (char) => `&#${char.charCodeAt(0)};`)
+}
+
 /** 报告渲染（按「报告格式」节）：总计行 + 失败原因分布 + 逐源明细。
  *  刻意**不写生成时间**：这份报告是跑门产物、每次覆盖写（已 gitignore），时间戳只会让
  *  产物无意义抖动。分母口径写进报告头，避免把「合成 fixture 跑通率」误读为站点兼容率。 */
@@ -227,7 +232,7 @@ export function renderReport(results: CaseResult[], keyword?: string): string {
     "> 站点可用率请看真机重探：`$env:DSH_REPROBE='1'; pnpm vitest run tests/reprobe.test.ts`。",
     '',
   ]
-  if (keyword !== undefined) lines.push(`- 关键词：${keyword}`)
+  if (keyword !== undefined) lines.push(`- 关键词：${reportText(keyword)}`)
   lines.push(`- 总计：${total} 条源；全链路跑通 ${passed} 条（${rate}）`, '')
 
   // 失败原因分布（面 × 错误类聚合）
@@ -235,10 +240,10 @@ export function renderReport(results: CaseResult[], keyword?: string): string {
   for (const r of results) {
     const failStep = r.steps.find((s) => !s.ok)
     if (failStep === undefined) continue
-    const key = `${failStep.face} | ${failStep.error?.code ?? '?'}`
+    const key = `${failStep.face} | ${reportText(failStep.error?.code ?? '?')}`
     const entry = dist.get(key) ?? { count: 0, cases: [] }
     entry.count++
-    entry.cases.push(r.caseName)
+    entry.cases.push(reportText(r.caseName))
     dist.set(key, entry)
   }
   lines.push('## 失败原因分布', '', '| 面 | 错误类 | 次数 | 涉及源 |', '|---|---|---|---|')
@@ -256,8 +261,9 @@ export function renderReport(results: CaseResult[], keyword?: string): string {
   )
   for (const r of results) {
     const failStep = r.steps.find((s) => !s.ok)
+    const error = failStep === undefined ? '—' : `${failStep.error?.code}: ${failStep.error?.message}`.slice(0, 120)
     lines.push(
-      `| ${r.caseName} | ${r.ok ? '✅' : '❌'} | ${failStep?.face ?? '—'} | ${failStep === undefined ? '—' : `${failStep.error?.code}: ${failStep.error?.message}`.slice(0, 120)} | ${r.stats.searchHits} | ${r.stats.tocChapters} | ${r.stats.chapterChars} | ${r.stats.detailKind === null ? '·' : r.stats.detailKind ? '✓' : '✗'}/${r.stats.detailWordCount === null ? '·' : r.stats.detailWordCount ? '✓' : '✗'} |`,
+      `| ${reportText(r.caseName)} | ${r.ok ? '✅' : '❌'} | ${failStep?.face ?? '—'} | ${reportText(error)} | ${r.stats.searchHits} | ${r.stats.tocChapters} | ${r.stats.chapterChars} | ${r.stats.detailKind === null ? '·' : r.stats.detailKind ? '✓' : '✗'}/${r.stats.detailWordCount === null ? '·' : r.stats.detailWordCount ? '✓' : '✗'} |`,
     )
   }
   return lines.join('\n') + '\n'
