@@ -178,6 +178,7 @@ export function Dialog({
   return (
     <div
       className="novel-modal-mask"
+      data-novel-dialog-backdrop
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -193,7 +194,11 @@ export function Dialog({
           {title}
         </div>
         {children}
-        {actions === undefined ? null : <div className="novel-modal-actions">{actions}</div>}
+        {actions === undefined ? null : (
+          <div data-novel-dialog-actions className="novel-modal-actions">
+            {actions}
+          </div>
+        )}
       </div>
     </div>
   )

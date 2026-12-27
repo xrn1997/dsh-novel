@@ -29,7 +29,7 @@ function threeButtons(close: () => void): ReactNode {
         </>
       }
     >
-      <div className="novel-modal-body">正文一句话</div>
+      <div>正文一句话</div>
     </Dialog>
   )
 }
@@ -185,12 +185,14 @@ describe('退出路：Esc 与遮罩', () => {
     const close = vi.fn()
     render(
       <Dialog title="t" onClose={close}>
-        <div className="novel-modal-body">正文</div>
+        <div>正文</div>
       </Dialog>,
     )
-    fireEvent.click(document.querySelector('.novel-modal') as HTMLElement)
+    fireEvent.click(screen.getByText('正文'))
     expect(close).not.toHaveBeenCalled()
-    fireEvent.click(document.querySelector('.novel-modal-mask') as HTMLElement)
+    const backdrop = document.querySelector('[data-novel-dialog-backdrop]')
+    if (!backdrop) throw new Error('缺少对话框遮罩')
+    fireEvent.click(backdrop)
     expect(close).toHaveBeenCalledTimes(1)
   })
 
@@ -270,17 +272,14 @@ describe('重渲染不扰焦点', () => {
 })
 
 describe('抽屉档（书籍详情浮层的几何）', () => {
-  it('scrim 与面板的类名归样式层，标题行右侧那颗「关闭」钮仍由契约给', () => {
+  it('抽屉带可访问标题、正文和可用的关闭按钮', () => {
     const close = vi.fn()
     render(
       <Dialog title="半城风月" variant="drawer" onClose={close}>
-        <div className="novel-city-bookhead">正文</div>
+        <div>正文</div>
       </Dialog>,
     )
-    expect(document.querySelector('.novel-city-scrim')).toBeTruthy()
-    expect(document.querySelector('.novel-city-drawer .novel-city-drawer-head')).toBeTruthy()
-    expect(document.querySelector('.novel-city-drawer .novel-city-bookhead')).toBeTruthy()
-    expect(document.querySelector('.novel-modal-actions')).toBeNull() // 抽屉档不吃 actions：关闭钮长在标题行右侧
+    expect(screen.getByRole('dialog', { name: '半城风月' }).contains(screen.getByText('正文'))).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: '关闭' }))
     expect(close).toHaveBeenCalledTimes(1)
   })
