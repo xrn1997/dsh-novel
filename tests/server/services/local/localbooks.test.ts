@@ -21,6 +21,8 @@ import {
   splitChapters,
 } from '@dsh-novel/server/services/local/localbooks.js'
 import { LocalMetaFormatError, LocalMetaVersionError } from '@dsh-novel/server/services/local/local-meta.js'
+import { splitTextInWorker } from '@dsh-novel/server/services/local/text-import.js'
+import { errorStatusOf } from '@dsh-novel/server/api/wire.js'
 import { breakCrc, IMAGE_SAMPLES, makeEpubFixture } from '../../../fixtures/epub.js'
 import { makeTempDir } from '../../../temp-dir.js'
 import { must, pick } from '../../../support/fixture.js'
@@ -46,6 +48,27 @@ interface PublishedEpubMeta {
   findings?: FindingEntry[]
   warnings?: Array<{ code: string }>
 }
+
+it('TXT 工作线程区分内容与存储故障，响应不回显磁盘路径', async () => {
+  const dir = await makeTempDir('novel-txt-worker-')
+  const file = path.join(dir, 'book.txt')
+  const job = {
+    file,
+    title: '测试',
+    originalName: 'book.txt',
+    importedAt: 1,
+    jsonPath: path.join(dir, 'missing', 'book.json'),
+  }
+  await fs.writeFile(file, '正文')
+  const error: unknown = await splitTextInWorker(job).catch((e: unknown) => e)
+  expect(errorStatusOf(error)).toMatchObject({ status: 500, body: { code: 'InternalError' } })
+  expect(errorStatusOf(error).body.message).not.toContain(dir)
+  expect(error).toMatchObject({ cause: { code: 'ENOENT' } })
+  await fs.writeFile(file, '  \n ')
+  const invalid: unknown = await splitTextInWorker(job).catch((e: unknown) => e)
+  expect(invalid).toBeInstanceOf(LocalImportError)
+  expect(errorStatusOf(invalid)).toMatchObject({ status: 400, body: { code: 'BadRequest' } })
+})
 
 describe('decodeLocalText', () => {
   it('UTF-8 无 BOM', () => {
@@ -917,15 +940,12 @@ describe('本地文件的终点判据：坏字节不许冒充可读文本', () =
     await expect(lb.import(buf, 'spider-8.epub')).rejects.toThrow(/声明是 EPUB/)
   })
 
-  it('整本只剩空白的 TXT：拒——「1 章正文」是冒充成功，不是读数', async () => {
-    const lb = await mk()
-    await expect(lb.import(Buffer.from('   \n\t  \n　  ', 'utf8'), 'blank.txt')).rejects.toThrow(/没有可读的内容|空白/)
-  })
-
-  it('坏文本被拒后不留半截原文：判据失败也走同一条清理', async () => {
+  it('整本只剩空白的 TXT 拒绝入架，不留半截原文', async () => {
     const dir = await makeTempDir('novel-lb-gate-')
     const lb = await LocalBooks.create(dir)
-    await expect(lb.import(Buffer.from('   \n\t  \n　  ', 'utf8'), 'blank.txt')).rejects.toThrow(/没有可读的内容|空白/)
+    await expect(lb.import(Buffer.from('   \n\t  \n\u3000  ', 'utf8'), 'blank.txt')).rejects.toThrow(
+      /没有可读的内容|空白/,
+    )
     expect(await fs.readdir(path.join(dir, 'local'))).toEqual([])
   })
 

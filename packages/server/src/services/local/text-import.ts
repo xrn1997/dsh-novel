@@ -137,7 +137,9 @@ try {
   if (!renamed) { try { fs.rmSync(tmp, { force: true }) } catch {} ; throw lastErr }
   parentPort.postMessage({ ok: true, encoding, chapterCount: chapters.length })
 } catch (e) {
-  parentPort.postMessage({ ok: false, message: e instanceof Error ? e.message : String(e) })
+  // 只有内容校验失败能直接回显。I/O 和线程故障保留异常链，交给主线程映射。
+  if (!(e instanceof LocalImportError)) throw e
+  parentPort.postMessage({ ok: false, message: e.message })
 }
 `
 
@@ -179,7 +181,7 @@ export function splitTextInWorker(input: {
     })
     worker.once('error', (e: Error) => {
       finish(() => {
-        reject(e)
+        reject(new Error('TXT 导入未完成，请检查存储空间、文件占用和目录权限后重试', { cause: e }))
       })
     })
     worker.once('exit', (code) => {
