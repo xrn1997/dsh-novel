@@ -1,11 +1,10 @@
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { ResolvedConfig } from '../config.js'
-import type { ReadingService } from '../services/reading/reading.js'
 import { installAgentToolSurface } from './agent-surface.js'
 import type { AgentSurfaceHost, AgentToolRegistryCtor, AgentToolSurface } from './agent-surface.js'
 import { installExposure } from './exposure.js'
 import type { ExposureChange, ExposureHost, InstalledExposure } from './exposure.js'
-import { buildTools } from './tools.js'
+import { buildTools, type ToolReadingService } from './tools.js'
 import { agentToolsModeOf, createAgentGate } from './write-gate.js'
 
 /** 组合根交给挂载面的宿主窄口：工具注册、可选服务读数、事件、注入子作用域与 effect 生命周期。 */
@@ -23,7 +22,7 @@ export interface MountAgentToolsHost {
 
 export interface MountAgentToolsDeps {
   host: MountAgentToolsHost
-  service: ReadingService
+  service: ToolReadingService
   config: ResolvedConfig
   warn: (...args: unknown[]) => void
   /** 安装硬失败的上报口（组合根传 error 级日志；缺席退回 warn）。 */

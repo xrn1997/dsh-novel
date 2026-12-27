@@ -11,7 +11,9 @@ import { UNTRUSTED_URL_MAX, renderUntrusted, sanitizeUntrusted } from './untrust
  * 外部文本是数据不是指令（唯一入口 `tools/untrusted.ts`）。
  */
 
-/** 字段级清洗的本地别名：12 个 render 都只经这一个口处理源可控文本。 */
+export const text = (s: string): Array<{ type: 'text'; text: string }> => [{ type: 'text', text: s }]
+
+/** 字段级清洗与整段围栏分开，避免源内容伪造输出边界。 */
 const f = sanitizeUntrusted
 /** URL 字段用更宽的上限：模型必须能原样回传书地址给 toc/read。 */
 const u = (text: string): string => sanitizeUntrusted(text, UNTRUSTED_URL_MAX)
