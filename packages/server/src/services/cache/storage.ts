@@ -52,7 +52,7 @@ const HARDENED_SUFFIXES = ['', '.bak', '.invalid.json'] as const
 
 /** 存量权限纠偏（POSIX）：数据根 0700、凭据文件 0600。Windows 上 mode 不生效，直接跳过。
  *  失败只留痕不抛：权限收紧是加固，不该让插件因为一个 chmod 起不来。**必须在读文件之前调用**，
- *  否则损坏备份 `.bak` 会按旧权限复制出去。 */
+ *  同时处理既有损坏备份与隔离文件。 */
 export async function hardenDataDir(dir: string): Promise<void> {
   if (process.platform === 'win32') return
   const tighten = async (target: string, mode: number): Promise<void> => {
@@ -72,22 +72,35 @@ export async function hardenDataDir(dir: string): Promise<void> {
 /** 数据文件存在但解析失败——与「文件不存在」是两回事，见 readJson。 */
 export class CorruptJsonError extends Error {
   readonly file: string
+  readonly backup: string | null
   override readonly cause: unknown
 
-  constructor(file: string, cause: unknown) {
+  constructor(file: string, cause: unknown, backup: string | null) {
     const why = cause instanceof Error ? cause.message : String(cause)
-    super(`数据文件损坏，拒绝按空结果继续（原文件已备份为 ${backupPathOf(file)}）：${file}（${why}）`)
+    const result = backup === null ? '备份失败，请先另存原文件' : `原文件已备份为 ${backup}`
+    super(`数据文件损坏，拒绝按空结果继续（${result}）：${file}（${why}）`)
+    this.backup = backup
     this.name = 'CorruptJsonError'
     this.file = file
     this.cause = cause
   }
 }
 
-/**
- * 读 JSON 文件：**文件不存在（ENOENT）** → fallback（首启无 sources.json/shelf.json 是常态）；**存在但解析失败** → 备份为 `<file>.bak`
- * + 打日志 + 抛 CorruptJsonError。解析失败绝不能折叠成 fallback：SourceRegistry.load 会把损坏的 sources.json 读成空注册表，随后任一次
- * edit 落盘都会用新状态覆盖整文件——用户整库的源无告警消失（数据丢失方向）。
- */
+/** 整份拒收时留存原字节，写入失败不覆盖旧备份，原始解析错误始终作为 cause。 */
+export async function rejectCorruptJson(file: string, cause: unknown): Promise<never> {
+  let backup: string | null = backupPathOf(file)
+  try {
+    await writeFileAtomicBytes(backup, await fs.readFile(file), { mode: 0o600 })
+  } catch (error) {
+    log.warn(`备份失败 ${backup}`, error)
+    backup = null
+  }
+  const fault = new CorruptJsonError(file, cause, backup)
+  log.error(fault.message)
+  throw fault
+}
+
+/** 只有 ENOENT 才用初始值。损坏文件不能当空表，否则下次编辑会覆盖原数据。 */
 export async function readJson<T>(
   file: string,
   fallback: T,
@@ -106,15 +119,9 @@ export async function readJson<T>(
     validate?.(parsed)
     return parsed as T
   } catch (e) {
-    await fs.copyFile(file, backupPathOf(file)).catch(() => undefined)
-    // 备份是原文件的副本，副本权限随源文件（copyFile 复制 mode）。敏感文件显式收紧，
-    // 免得旧 home 的 0644 通过 `.bak` 绕过 hardenDataDir 的纠偏。
-    if (opts.mode !== undefined) await fs.chmod(backupPathOf(file), opts.mode).catch(() => undefined)
-    // V8 的 JSON.parse 错误消息会摘录原文片段：敏感文件（0600）只留错误名，
-    // 凭据片段不进日志与 CorruptJsonError 消息（后者会上 wire）；原文去备份查。
-    const cause = opts.mode === 0o600 ? new Error(`${e instanceof Error ? e.name : 'Error'}（内容略，原文见备份）`) : e
-    log.error(`${file} 解析失败，已备份为 ${backupPathOf(file)}，拒绝按空结果继续：`, cause)
-    throw new CorruptJsonError(file, cause)
+    // V8 的 JSON.parse 错误可能摘录原文。敏感文件只保留错误名。
+    const cause = opts.mode === 0o600 ? new Error(`${e instanceof Error ? e.name : 'Error'}（内容略）`) : e
+    return rejectCorruptJson(file, cause)
   }
 }
 

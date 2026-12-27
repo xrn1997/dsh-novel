@@ -24,16 +24,33 @@ const emptyState = (): State => ({
 
 const BUCKETS: readonly Bucket[] = ['vars', 'cache', 'cookies']
 
-function corrupt(file: string, cause: unknown): never {
+/** 状态与原文备份都遵循同步写例外（ADR-0013）。先按 0600 写临时件，完成后再替换。 */
+function writeState(file: string, data: string | Uint8Array): void {
+  const tmp = tempPathOf(file)
   try {
-    fs.copyFileSync(file, backupPathOf(file))
-    // source-state.json 含跨源 cookie 垫片：备份别按旧 0644 的默认权限摊出去。
-    fs.chmodSync(backupPathOf(file), 0o600)
-  } catch {
-    /* 备份或收紧权限失败仍要抛：不拿空表继续 */
+    fs.writeFileSync(tmp, data, { mode: 0o600 })
+    fs.renameSync(tmp, file)
+  } catch (error) {
+    try {
+      fs.rmSync(tmp, { force: true })
+    } catch {
+      /* 清理残留不能掩盖原始错误 */
+    }
+    throw error
   }
-  log.error(`${file} 解析失败，已尝试备份为 ${backupPathOf(file)}，拒绝按空结果继续：`, cause)
-  throw new CorruptJsonError(file, cause)
+}
+
+function corrupt(file: string, cause: unknown): never {
+  let backup: string | null = backupPathOf(file)
+  try {
+    writeState(backup, fs.readFileSync(file))
+  } catch (error) {
+    log.warn(`备份失败 ${backup}`, error)
+    backup = null
+  }
+  const fault = new CorruptJsonError(file, cause, backup)
+  log.error(fault.message)
+  throw fault
 }
 
 /** 读侧与 storage.readJson 同判据：ENOENT → 空表；存在但损坏 → 备份 + 抛（不折叠成空表，
@@ -51,7 +68,7 @@ function readState(file: string): State {
     parsed = JSON.parse(text)
   } catch (e) {
     // V8 的 SyntaxError 会摘录原文：source-state.json 含 cookie 垫片，只留错误名（与 readJson 敏感口径一致）。
-    corrupt(file, new Error(`${e instanceof Error ? e.name : 'Error'}（内容略，原文见备份）`))
+    corrupt(file, new Error(`${e instanceof Error ? e.name : 'Error'}（内容略）`))
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     corrupt(file, new Error('根不是对象'))
@@ -142,19 +159,10 @@ export class FileSourceSession implements SourceSession {
   private persist(): void {
     if (!this.dirty) return
     this.syncMaps()
-    const tmp = tempPathOf(this.file)
     try {
-      // 同步例外（ADR-0013）仍要带权限：source-state.json 里有跨源 cookie 垫片。
-      fs.writeFileSync(tmp, JSON.stringify(this.state), { encoding: 'utf8', mode: 0o600 })
-      fs.renameSync(tmp, this.file)
+      writeState(this.file, JSON.stringify(this.state))
       this.dirty = false
     } catch (e) {
-      // 临时件可能已经按 0600 建出来了：失败后清掉，别在数据根里留一份孤儿凭据副本。
-      try {
-        fs.rmSync(tmp, { force: true })
-      } catch {
-        // 清残留失败不盖过落盘错误本身
-      }
       // 不打断读链路；保留 dirty，下一次 flush 重试（源状态是派生数据，正文/书架另有原子写）
       log.error(`源状态落盘失败（下一次 flush 重试）：${this.file}`, e)
     }

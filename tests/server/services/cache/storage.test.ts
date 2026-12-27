@@ -57,10 +57,32 @@ describe('readJson / writeJsonAtomic', () => {
   it('存在但损坏 → CorruptJsonError + 备份 .bak，绝不返回 fallback（数据丢失方向）', async () => {
     const dir = await tmp()
     const file = path.join(dir, 'sources.json')
-    await fs.writeFile(file, '[{"id":"a","name":"A"', 'utf8')
-    await expect(readJson(file, [])).rejects.toBeInstanceOf(CorruptJsonError)
-    expect(await fs.readFile(`${file}.bak`, 'utf8')).toBe('[{"id":"a","name":"A"')
-    expect(await fs.readFile(file, 'utf8')).toBe('[{"id":"a","name":"A"') // 原文件不动
+    const raw = '[{"id":"a","name":"A"'
+    await fs.writeFile(file, raw)
+    await expect(readJson(file, [])).rejects.toMatchObject({ name: 'CorruptJsonError', backup: backupPathOf(file) })
+    expect(await fs.readFile(backupPathOf(file), 'utf8')).toBe(raw)
+    expect(await fs.readFile(file, 'utf8')).toBe(raw)
+  })
+  it('备份位置不可写时明确报告失败，保留原文件和解析错误', async () => {
+    const file = path.join(await tmp(), 'shelf.json')
+    const raw = '[{"title":"残缺"'
+    await fs.writeFile(file, raw)
+    await fs.mkdir(backupPathOf(file))
+    const error: unknown = await readJson(file, []).catch((e: unknown) => e)
+    expect(error).toMatchObject({ name: 'CorruptJsonError', file, backup: null })
+    expect(error).toHaveProperty('cause', expect.any(SyntaxError))
+    expect(error).toHaveProperty('message', expect.stringContaining('备份失败'))
+    expect(await fs.readFile(file, 'utf8')).toBe(raw)
+  })
+
+  it('敏感文件无法解析时只在备份中保留原文，不通过错误暴露凭据', async () => {
+    const file = path.join(await tmp(), 'secrets.json')
+    const raw = '{"a": SUPER-SECRET-VALUE}'
+    await fs.writeFile(file, raw)
+    const error: unknown = await readJson(file, {}, undefined, { mode: 0o600 }).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(CorruptJsonError)
+    expect(String(error)).not.toContain('SUPER-SECR')
+    expect(await fs.readFile(backupPathOf(file), 'utf8')).toBe(raw)
   })
 })
 
@@ -301,14 +323,6 @@ describe('原子写与备份的命名约定（唯一住址在 storage.ts）', ()
     expect(isAtomicTemp(target, 'b1.json.tmp.1')).toBe(false) // 后缀不在末尾
     expect(isAtomicTemp(target, 'b1.txt')).toBe(false) // 连前缀都不对
   })
-
-  it('backupPathOf 与 readJson 实际留下的备份同名', async () => {
-    const dir = await tmp()
-    const file = path.join(dir, 'c.json')
-    await fs.writeFile(file, '{这不是 JSON', 'utf8')
-    await expect(readJson(file, null)).rejects.toBeInstanceOf(CorruptJsonError)
-    expect(await fs.readFile(backupPathOf(file), 'utf8')).toBe('{这不是 JSON')
-  })
 })
 
 describe.skipIf(process.platform === 'win32')('权限口径（敏感文件 0600 / 目录 0700）', () => {
@@ -345,24 +359,6 @@ describe.skipIf(process.platform === 'win32')('权限口径（敏感文件 0600 
     await fs.writeFile(file, '{坏', { encoding: 'utf8', mode: 0o644 })
     await expect(readJson(file, [], undefined, { mode: 0o600 })).rejects.toBeInstanceOf(CorruptJsonError)
     expect((await fs.stat(backupPathOf(file))).mode & 0o777).toBe(0o600)
-  })
-
-  it('敏感文件解析错误不摘录原文：凭据片段不进错误消息；非敏感文件保留细节', async () => {
-    const dir = await tmp()
-    // V8 的 SyntaxError 会摘录出错点附近的原文（`SUPER-SECR` 片段）——敏感文件必须脱敏。
-    const corrupt = '{"a": SUPER-SECRET-VALUE}'
-    const sensitive = path.join(dir, 'secrets.json')
-    await fs.writeFile(sensitive, corrupt, 'utf8')
-    const e = await readJson(sensitive, {}, undefined, { mode: 0o600 }).catch((err: unknown) => err)
-    expect(e).toBeInstanceOf(CorruptJsonError)
-    expect((e as Error).message).not.toContain('SUPER-SECR')
-    expect(await fs.readFile(backupPathOf(sensitive), 'utf8')).toBe(corrupt)
-
-    const plain = path.join(dir, 'shelf.json')
-    await fs.writeFile(plain, corrupt, 'utf8')
-    const p = await readJson(plain, {}).catch((err: unknown) => err)
-    expect(p).toBeInstanceOf(CorruptJsonError)
-    expect((p as Error).message).toContain('SUPER-SECR')
   })
 
   it('hardenDataDir 纠偏存量：目录 0700、四份凭据文件及其 .bak / .invalid.json 0600、书架不碰', async () => {

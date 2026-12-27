@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { SOURCE_STATUSES } from '@dsh-novel/shared/wire.js'
-import { promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import type { NovelSource, ProbeReview, SourceAuth, SourceStatus } from '../types.js'
@@ -11,7 +10,7 @@ import { applyCapabilityPatch, capabilitiesOf, DEFAULT_CAPABILITIES, normalizeCa
 import type { VaultedEditTx } from '../cache/vaulted-registry.js'
 import type { SourceCapabilities, SourceCapabilityPatch } from './capabilities.js'
 import { VaultedRegistryStore, sameAuthOrUndefined } from '../cache/vaulted-registry.js'
-import { backupPathOf, CorruptJsonError, quarantinePathOf, readJson, writeJsonAtomic } from '../cache/storage.js'
+import { rejectCorruptJson, quarantinePathOf, readJson, writeJsonAtomic } from '../cache/storage.js'
 import { parseAuth } from '../cache/vault.js'
 import type { SecretVault } from '../cache/vault.js'
 import { log } from '../http/log.js'
@@ -218,13 +217,7 @@ export class SourceRegistry {
     if (rejected.length > 0) {
       await writeQuarantine()
       if (sources.length === 0) {
-        // 备份失败不盖过整份拒收的响亮错误，但留痕（隔离文件已保住坏行原文）。
-        await fs.copyFile(file, backupPathOf(file)).catch((e: unknown) => {
-          log.warn(`sources.json 全损备份失败（${backupPathOf(file)}）：${e instanceof Error ? e.message : String(e)}`)
-        })
-        // 备份同样含凭据：副本权限随源文件走，但不赌 copyFile 的实现，显式收紧一次。
-        await fs.chmod(backupPathOf(file), 0o600).catch(() => undefined)
-        throw new CorruptJsonError(file, new Error(`${rejected.length} 条书源均无法读取（已隔离到 ${quarantine}）`))
+        return rejectCorruptJson(file, new Error(`${rejected.length} 条书源均无法读取（已隔离到 ${quarantine}）`))
       }
       log.error(
         `sources.json 有 ${rejected.length} 条书源无法读取，已隔离到 ${quarantine}；其余 ${sources.length} 条继续加载`,

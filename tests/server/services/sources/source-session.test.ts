@@ -104,11 +104,12 @@ describe('FileSourceSession', () => {
     await fs.rm(dir, { recursive: true, force: true })
   })
 
-  it('损坏解析错误不摘录原文：cookie 片段不进错误消息', async () => {
+  it('备份失败仍保留损坏位置，错误里不摘录 Cookie', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'novel-session-'))
     const file = path.join(dir, 'source-state.json')
     // V8 的 SyntaxError 会摘录出错点附近的原文（`SUPER-SECR` 片段）。
     await fs.writeFile(file, '{"cookies": SUPER-SECRET-VALUE}', 'utf8')
+    await fs.mkdir(backupPathOf(file))
     let message = ''
     try {
       createFileSourceSession(dir)
@@ -116,6 +117,7 @@ describe('FileSourceSession', () => {
       message = (e as Error).message
     }
     expect(message).toContain('source-state.json')
+    expect(message).toContain('备份失败')
     expect(message).not.toContain('SUPER-SECR')
     await fs.rm(dir, { recursive: true, force: true })
   })
