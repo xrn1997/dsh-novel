@@ -111,7 +111,7 @@ export function pipeBinary(
 
 /** 按共享读口判定的动词调用门面，存在性与值域由门面校验。 */
 export async function shelfPut(
-  service: ReadingService,
+  service: Pick<ReadingService, 'shelfAdd' | 'shelfPatch' | 'shelfSaveProgress' | 'shelfSaveListen'>,
   bookKey: string,
   req: IncomingMessage,
   res: ServerResponse,
@@ -146,7 +146,7 @@ export async function shelfPut(
  *  否则 cookie / loginInfo 录入。body 形状分派先于存在性（未知源 + 垃圾 body 报 400），body 读取也先于存在性
  *  （未知源 + 超大 body 报 413）。 */
 export async function authRoute(
-  service: ReadingService,
+  service: Pick<ReadingService, 'login' | 'runLoginAction' | 'saveAuth' | 'saveLoginInfo'>,
   id: string,
   req: IncomingMessage,
   res: ServerResponse,

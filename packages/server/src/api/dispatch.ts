@@ -135,8 +135,14 @@ function fenceDenialMessage(denial: FenceDenial, host: string | undefined): stri
   return '非受信来源：Origin / Referer 与本服务不同源'
 }
 
+/** HTTP 面不拥有服务生命周期，也不走工具专用搜索、直接导入或纯文字读口。 */
+type ApiService = Omit<
+  ReadingService,
+  'shutdown' | 'flush' | 'searchForAi' | 'importSource' | 'importOne' | 'readChapter' | 'getChapter'
+>
+
 /** `/novel-api` 前缀路由的内部分发；纯构造器，不依赖 Cordis（测试用真 http.Server 承载）。 */
-export function createApiHandler(service: ReadingService, opts: ApiHandlerOptions = {}) {
+export function createApiHandler(service: ApiService, opts: ApiHandlerOptions = {}) {
   // 名单静态配置：构造期归一一次，逐请求查表（`fenceDenialOf` 仍是唯一判据）
   const allowHosts = fenceAllowlist(opts.allowHosts)
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -161,7 +167,7 @@ export function createApiHandler(service: ReadingService, opts: ApiHandlerOption
 
 /** handler 入参：`params` 是 `:` 段原值（百分号未解码），解码归各 handler。 */
 type HandlerCtx = {
-  service: ReadingService
+  service: ApiService
   opts: ApiHandlerOptions
   url: URL
   req: IncomingMessage
@@ -647,7 +653,7 @@ const PARAM_HANDLERS: { [K in ParamRouteName]: (ctx: HandlerCtx) => void | Promi
 
 /** 匹配 → 查表：问匹配器（`routes.ts`）、查分发表、调 handler；405/404 信封落点也在这里。 */
 async function route(
-  service: ReadingService,
+  service: ApiService,
   opts: ApiHandlerOptions,
   method: string,
   segs: string[],
