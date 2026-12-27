@@ -3,7 +3,11 @@ import path from 'node:path'
 import type { Readable } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
 import iconv from 'iconv-lite'
+import { strToU8, unzipSync, zipSync } from 'fflate'
 import { chapterContentToText } from '@dsh-novel/shared/chapter-text.js'
+import type { ChapterContent } from '@dsh-novel/shared/wire.js'
+import { openEpubArchive } from '@dsh-novel/epub/archive.js'
+import { LocalDocuments } from '@dsh-novel/server/services/local/documents.js'
 import { EpubImportError } from '@dsh-novel/epub/errors.js'
 import type { EpubChapterRef, EpubDocumentRef, EpubResourceRef } from '@dsh-novel/epub/import.js'
 import type { FindingEntry } from '@dsh-novel/epub/findings.js'
@@ -17,7 +21,7 @@ import {
   splitChapters,
 } from '@dsh-novel/server/services/local/localbooks.js'
 import { LocalMetaFormatError, LocalMetaVersionError } from '@dsh-novel/server/services/local/local-meta.js'
-import { IMAGE_SAMPLES, makeEpubFixture } from '../../../fixtures/epub.js'
+import { breakCrc, IMAGE_SAMPLES, makeEpubFixture } from '../../../fixtures/epub.js'
 import { makeTempDir } from '../../../temp-dir.js'
 import { must, pick } from '../../../support/fixture.js'
 
@@ -467,6 +471,63 @@ describe('EPUB 发布、重启读取与资源读口', () => {
     // 新书同时落一份投影给旧版本读面；读面仍以 findings 为准（同一份事实，不是第二本账）
     expect(meta.warnings).toEqual([])
   })
+
+  it('解压预算紧张时，未引用的大文档不能挤掉主序列的正文', async () => {
+    const parts = unzipSync(makeEpubFixture('zip-baseline'))
+    const chapter = (text: string) =>
+      strToU8(`<html xmlns="http://www.w3.org/1999/xhtml"><body><p>${text}</p></body></html>`)
+    parts['OEBPS/ch1.xhtml'] = chapter('山'.repeat(36_000))
+    parts['OEBPS/draft.xhtml'] = chapter('林'.repeat(53_000))
+    const archive = await openEpubArchive(Buffer.from(zipSync(parts, { level: 0 })), { totalBytes: 256 * 1024 })
+    const local = new LocalDocuments()
+    try {
+      const book = await local.epub(archive, await makeTempDir('novel-epub-budget-'))
+      expect(book.chapters).toHaveLength(1)
+    } finally {
+      archive.close()
+      await local.dispose()
+    }
+  }, 20_000)
+
+  it('大条目 EPUB 分页留痕并保留插图与脚注，归档读取失败仍点名出错条目并回收副本', async () => {
+    const { lb, dir } = await mk()
+    const entries = unzipSync(makeEpubFixture('epub3-rich'))
+    const first = 'OEBPS/ch1.xhtml'
+    const last = 'OEBPS/ch2.xhtml'
+    const paragraph = '<p>落日映在江畔，晚风吹过树梢。</p>'
+    const original = Buffer.from(must(entries[first], '第一章')).toString('utf8')
+    entries[first] = strToU8(original.replace('</body>', paragraph.repeat(4000) + '</body>'))
+    entries[last] = strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><body/></html>')
+    const bytes = Buffer.from(zipSync(entries, { level: 0 }))
+    const book = await lb.import(bytes, '长章.epub')
+    expect(book.chapterCount).toBe(2)
+    expect(book.warnings.some((w) => w.resource === last)).toBe(true)
+    const again = await LocalBooks.create(dir)
+    const saved = await again.getOriginal(book.bookKey)
+    expect((await streamToBuffer(saved.stream)).equals(bytes)).toBe(true)
+    const text = await textOf(again, book.bookKey, 0)
+    expect(text.split('晚风').length).toBe(4001)
+    const chapter = path.join(dir, 'local', book.bookKey.slice('local:'.length), 'documents', 'd0.json')
+    // 旧读口整份解析新缓存，新读口仍读紧凑的旧缓存。尾逗号产生的空分组不能冒充有效 JSON。
+    const legacy = JSON.parse(await fs.readFile(chapter, 'utf8')) as ChapterContent
+    expect(chapterContentToText(legacy)).toBe(text)
+    await fs.writeFile(chapter, JSON.stringify(legacy))
+    expect(await textOf(again, book.bookKey, 0)).toBe(text)
+    await fs.writeFile(chapter, '{"kind":"rich","documentId":"d0","nodes":[\n{"kind":"text","text":"残章"},\n\n]}')
+    await expect(again.getChapterContent(book.bookKey, 0)).rejects.toBeInstanceOf(SyntaxError)
+    expect(await textOf(again, book.bookKey, 1)).toBe('')
+    expect(chapterContentToText(await again.getSupplement(book.bookKey, 'd2'))).toContain('脚注一')
+    const image = await again.getResource(book.bookKey, 'r0')
+    expect(await streamToBuffer(image.stream)).toEqual(IMAGE_SAMPLES.png)
+    await again.dispose()
+    await lb.remove(book.bookKey)
+    await expect(lb.import(breakCrc(bytes, first), '读失败.epub')).rejects.toMatchObject({
+      name: 'EpubImportError',
+      message: expect.stringContaining(first) as string,
+    })
+    expect(await fs.readdir(path.join(dir, 'local'))).toEqual([])
+    await lb.dispose()
+  }, 20_000)
 
   it('降级书的元数据同时带 findings 与 warnings 投影：旧版本读面降级时仍有导入说明', async () => {
     const { lb, dir } = await mk()

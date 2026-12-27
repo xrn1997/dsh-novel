@@ -1,6 +1,6 @@
 import type { Element } from 'domhandler'
 import { attrOf, decodeEpubXml, type XmlBudget } from '@dsh-novel/epub/xml.js'
-import type { EpubArchive } from './archive.js'
+import type { EpubArchiveReader } from './archive.js'
 import type { FindingEntry } from './findings.js'
 
 /** OCF 的 mimetype 条目取值：本层的身份判据（不导出——归档层按 ZIP 魔数分流，不认这串）。 */
@@ -133,7 +133,7 @@ export function epubBaseName(path: string): string {
 
 /** 读一份包文档的字节并解码：解码失败按预算的主语说话（包文档读不出＝整本拒）。 */
 export async function readXmlText(
-  archive: EpubArchive,
+  archive: EpubArchiveReader,
   name: string,
   xmlBytes: number,
   budget: XmlBudget,

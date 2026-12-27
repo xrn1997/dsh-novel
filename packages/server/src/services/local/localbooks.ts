@@ -29,8 +29,7 @@ import type {
   ShelfBook,
 } from '@dsh-novel/shared/wire.js'
 import { openEpubArchive } from '@dsh-novel/epub/archive.js'
-import { importEpubArchive } from '@dsh-novel/epub/import.js'
-import type { EpubImportData } from '@dsh-novel/epub/import.js'
+import { decodeEpubDocument, type EpubImportData } from '@dsh-novel/epub/import.js'
 import { warningListOf } from '@dsh-novel/epub/findings.js'
 import { LocalDocuments, isDocxArchive, originalDocument } from './documents.js'
 import { decodeLocalMeta, isEpubMeta, LOCAL_META_SCHEMA_VERSION } from './local-meta.js'
@@ -268,7 +267,7 @@ export class LocalBooks {
     const source = format === 'zip' ? await openEpubArchive(buf) : format
     try {
       if (typeof source !== 'string' && !isDocxArchive(source)) {
-        const data = await importEpubArchive(source, staging)
+        const data = await this.documents.epub(source, staging)
         await fs.writeFile(path.join(staging, ORIGINAL_EPUB), buf)
         return { meta: metaOfImport(data, name), book: bookMetaOf(data, bookKey) }
       }
@@ -440,7 +439,7 @@ export class LocalBooks {
     // 同 getResource：只认自有键，构造出的 id（constructor/__proto__/toString）落 404 而不是 500
     const doc = Object.hasOwn(meta.documents, documentId) ? meta.documents[documentId] : undefined
     if (doc === undefined) throw new LocalArtifactNotFoundError(`本地书里没有这份文档: ${documentId}`)
-    const content = JSON.parse(await fs.readFile(this.artifactPath(bookKey, doc.file), 'utf8')) as ChapterContent
+    const content = await decodeEpubDocument(await fs.readFile(this.artifactPath(bookKey, doc.file), 'utf8'), doc.id)
     if (content.kind !== 'rich' || content.documentId !== doc.id) {
       // **显式选 500**：查不到文档是 404，而「元数据说产物在、内容却对不上号」是服务端存储坏了——报 404 会把自损伪装成「没这份文档」
       throw new Error(`本地书产物损坏或错位: ${doc.file}`)

@@ -73,11 +73,17 @@ export function openEpubArchive(bytes: Buffer, limits?: Partial<EpubLimits>): Pr
   return EpubArchive.open(bytes, limits)
 }
 
+/** 包和正文解析只消费通过预检的目录与必读条目。跨线程时句柄、CRC 和解压账本仍由打开方持有。 */
+export interface EpubArchiveReader {
+  readonly entries: readonly EpubArchiveEntry[]
+  read(name: string, maxBytes?: number): Promise<Buffer>
+}
+
 /**
  * 已通过安全门的归档句柄。**读一条、计量一条**：预算按流中实际字节累加，CRC 与中央目录比对——open 判结构，read 判内容。
  * 构造器私有是这一层的一部分：句柄只能由静态工厂扫完中央目录后造出，外部没法拼一份映射绕过门禁。
  */
-export class EpubArchive {
+export class EpubArchive implements EpubArchiveReader {
   /** 条目表（中央目录顺序）；调用方按逻辑名查找，拿不到 ZIP 路径 */
   readonly entries: readonly EpubArchiveEntry[]
 
@@ -178,10 +184,7 @@ export class EpubArchive {
     const entry = this.byName.get(key)
     if (entry === undefined) rejectBook(`ZIP 归档中没有条目：${name}`)
     const cap = Math.min(this.budget.entryBytes, maxBytes ?? this.budget.entryBytes)
-    if (
-      role === 'optional' &&
-      (entry.uncompressedSize > cap || entry.uncompressedSize > this.budget.totalBytes - this.usedBytes)
-    )
+    if (role === 'optional' && (entry.uncompressedSize > cap || entry.uncompressedSize > this.remainingBytes))
       return null
 
     let stream: Readable
@@ -227,6 +230,11 @@ export class EpubArchive {
       rejectBook(`ZIP 条目 ${key} CRC 校验失败：中央目录 ${entry.crc32 >>> 0}，实际 ${runningCrc >>> 0}`)
     }
     return Buffer.concat(chunks, actual)
+  }
+
+  /** 调度预读时使用的剩余总额，不能代替流式检查。 */
+  get remainingBytes(): number {
+    return Math.max(0, this.budget.totalBytes - this.usedBytes)
   }
 
   /** 只查已过安全检查的归档目录，不读取或解压条目。 */

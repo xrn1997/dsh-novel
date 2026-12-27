@@ -1,7 +1,7 @@
-import type { EpubArchive } from './archive.js'
+import type { EpubArchiveReader } from './archive.js'
 import type { Element } from 'domhandler'
-import { rejectBook } from './errors.js'
-import { FindingLog, WARN_ITEM_PRUNED } from './findings.js'
+import { rejectBook } from '@dsh-novel/epub/errors.js'
+import { FindingLog, WARN_ITEM_PRUNED } from '@dsh-novel/epub/findings.js'
 import {
   attrOf,
   childElements,
@@ -15,8 +15,8 @@ import {
   xmlBudget,
   type XmlBudget,
   type XmlLimits,
-} from './xml.js'
-import { packageHref } from './package-href.js'
+} from '@dsh-novel/epub/xml.js'
+import { packageHref } from '@dsh-novel/epub/package-href.js'
 import {
   NCX_MEDIA_TYPE,
   WARN_NAV_DEGRADED,
@@ -26,14 +26,14 @@ import {
   readXmlText,
   type EpubNavItem,
   type EpubNavigationSource,
-} from './package-shared.js'
+} from '@dsh-novel/epub/package-shared.js'
 import type { OpfData } from './package-opf.js'
 
 // ── 目录（nav / NCX / 合成）────────────────────────────────────────────────────
 
 /** 目录派生的顺序：EPUB3 的 toc nav → spine 的 toc 指向的 NCX → 按 spine 合成（附告警） */
 export async function readNavigation(
-  archive: EpubArchive,
+  archive: EpubArchiveReader,
   names: ReadonlySet<string>,
   opf: OpfData,
   xmlBytes: number,

@@ -1,8 +1,8 @@
 import type { Element } from 'domhandler'
-import { rejectBook } from './errors.js'
-import { FindingLog, WARN_ITEM_PRUNED } from './findings.js'
-import { attrOf, childElements, firstChild, localName, parseXml, textOf, type XmlBudget } from './xml.js'
-import { packageHref } from './package-href.js'
+import { rejectBook } from '@dsh-novel/epub/errors.js'
+import { FindingLog, WARN_ITEM_PRUNED } from '@dsh-novel/epub/findings.js'
+import { attrOf, childElements, firstChild, localName, parseXml, textOf, type XmlBudget } from '@dsh-novel/epub/xml.js'
+import { packageHref } from '@dsh-novel/epub/package-href.js'
 import {
   WARN_FIXED_LAYOUT_DOC,
   WARN_SCRIPTED_DOC,
@@ -11,7 +11,7 @@ import {
   xhtmlRejectionOf,
   type EpubManifestItem,
   type EpubSpineItem,
-} from './package-shared.js'
+} from '@dsh-novel/epub/package-shared.js'
 
 // ── OPF ────────────────────────────────────────────────────────────────────────
 

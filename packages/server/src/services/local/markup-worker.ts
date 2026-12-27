@@ -15,14 +15,15 @@ import {
   textOf,
   xmlBudget,
 } from '@dsh-novel/epub/xml.js'
-import { EpubDocumentError } from '@dsh-novel/epub/errors.js'
+import { EpubDocumentError, EpubImportError } from '@dsh-novel/epub/errors.js'
+import { importEpubArchive } from '@dsh-novel/epub/import.js'
 import { convertXhtml, hasVisibleContent, scanXhtml, type ImageBinding } from '@dsh-novel/epub/documents.js'
 import { DEFAULT_EPUB_LIMITS } from '@dsh-novel/epub/archive.js'
 import { RichDocument } from '@dsh-novel/server/services/local/rich-document.js'
 import { parseDocx } from '@dsh-novel/server/services/local/docx.js'
 import { assertReadableDecodedText, decodeLocalText } from '@dsh-novel/server/services/local/text-import.js'
 import type { ContentNode } from '@dsh-novel/shared/wire.js'
-import type { DocxPartRequest, MarkupJob, MarkupReply } from './documents.js'
+import type { DocxPartRequest, EpubJob, EpubPartRequest, MarkupJob, MarkupReply } from './documents.js'
 
 const OMIT = new Set([
   'head',
@@ -407,11 +408,28 @@ function parseMarkup(job: Extract<MarkupJob, { format: 'html' | 'markdown' }>, r
   result.flow(main, groups)
 }
 
-const job = workerData as MarkupJob
-try {
-  const result = new RichDocument(job)
+async function run(job: MarkupJob | EpubJob): Promise<void> {
   const port = parentPort
   if (!port) throw new Error('图文导入仅在工作线程中运行')
+  if (job.format === 'epub') {
+    // 两遍按需向同一归档请求条目。只回传索引，DOM 和完整正文不跨线程复制。
+    const epub = await importEpubArchive(
+      {
+        entries: job.entries,
+        read: (part, cap) =>
+          new Promise<Buffer>((resolve) => {
+            port.once('message', (bytes: Uint8Array) =>
+              resolve(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)),
+            )
+            port.postMessage({ part, cap } satisfies EpubPartRequest)
+          }),
+      },
+      job.output,
+    )
+    port.postMessage({ epub })
+    return
+  }
+  const result = new RichDocument(job)
   if (job.format === 'docx')
     await parseDocx(
       job,
@@ -424,9 +442,20 @@ try {
     )
   else parseMarkup(job, result)
   port.postMessage(result.finish())
+}
+
+const job = workerData as MarkupJob | EpubJob
+try {
+  await run(job)
 } catch (error) {
   // 不把底层文件系统错误与绝对路径回显给客户端。
   if (error instanceof Error && 'code' in error) throw error
-  const reason = error instanceof Error ? error.message.slice(0, 300) : '文档无法解析'
-  parentPort?.postMessage({ error: `${job.format.toUpperCase()} 导入失败，${reason}` } satisfies MarkupReply)
+  if (job.format === 'epub') {
+    // 只转递导入器已经判定的书级错误，未知运行时异常仍走服务错误。
+    if (!(error instanceof EpubImportError) || error.constructor !== EpubImportError) throw error
+    parentPort?.postMessage({ error: error.message } satisfies MarkupReply)
+  } else {
+    const reason = error instanceof Error ? error.message.slice(0, 300) : '文档无法解析'
+    parentPort?.postMessage({ error: `${job.format.toUpperCase()} 导入失败，${reason}` } satisfies MarkupReply)
+  }
 }

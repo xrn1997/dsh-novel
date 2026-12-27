@@ -1,9 +1,45 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { NavigationItem } from '@dsh-novel/shared/wire.js'
-import { EpubHrefError, rejectBook } from './errors.js'
+import { setImmediate } from 'node:timers/promises'
+import type { ChapterContent, ContentNode, NavigationItem } from '@dsh-novel/shared/wire.js'
+import { EpubHrefError, rejectBook } from '@dsh-novel/epub/errors.js'
 import type { FindingEntry } from './findings.js'
-import { resolveEpubHref, type EpubHref, type EpubNavItem } from './package.js'
+import { resolveEpubHref, type EpubHref, type EpubNavItem } from '@dsh-novel/epub/package.js'
+
+/** 大章仅在顶层数组的组间加 JSON 空白，旧版仍可整份解析。字符串里的换行由 JSON.stringify 转义。
+ *  约八千段的图文章直接 JSON.parse 会阻塞主线程，分组后每次只解几百个顶层节点。 */
+const GROUP_SIZE = 512
+const documentStart = (id: string) => `{"kind":"rich","documentId":${JSON.stringify(id)},"nodes":[\n`
+
+export function encodeEpubDocument(content: Extract<ChapterContent, { kind: 'rich' }>): string {
+  const { documentId, nodes } = content
+  if (nodes.length < 4 * GROUP_SIZE || content.titleInBody !== undefined) return JSON.stringify(content)
+  const groups: string[] = []
+  for (let i = 0; i < nodes.length; i += GROUP_SIZE) {
+    groups.push(JSON.stringify(nodes.slice(i, i + GROUP_SIZE)).slice(1, -1))
+  }
+  return documentStart(documentId) + groups.join(',\n') + '\n]}'
+}
+
+export async function decodeEpubDocument(raw: string, documentId: string): Promise<ChapterContent> {
+  const start = documentStart(documentId)
+  if (raw.startsWith(start) && raw.endsWith('\n]}')) {
+    const nodes: ContentNode[] = []
+    try {
+      for (const group of raw.slice(start.length, -3).split(',\n')) {
+        const batch = JSON.parse('[' + group + ']') as ContentNode[]
+        if (!batch.length) throw new SyntaxError('空分组')
+        for (const node of batch) nodes.push(node)
+        await setImmediate()
+      }
+      return { kind: 'rich', documentId, nodes }
+    } catch (error) {
+      // 外部重新排版的合法 JSON 可能恰好也有换行，回到完整解析保留原有读法和损坏错误。
+      if (!(error instanceof SyntaxError)) throw error
+    }
+  }
+  return JSON.parse(raw) as ChapterContent
+}
 
 const UNFOLLOWABLE_SCHEMES: ReadonlySet<string> = new Set([
   'javascript',

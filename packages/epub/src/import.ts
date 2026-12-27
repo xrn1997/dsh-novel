@@ -1,6 +1,11 @@
 import type { Element } from 'domhandler'
 import type { ChapterContent, ContentNode, NavigationItem, ReadingTarget } from '@dsh-novel/shared/wire.js'
-import { DEFAULT_EPUB_LIMITS, openEpubArchive, type EpubArchive, type EpubLimits } from './archive.js'
+import {
+  DEFAULT_EPUB_LIMITS,
+  openEpubArchive,
+  type EpubArchiveReader,
+  type EpubLimits,
+} from '@dsh-novel/epub/archive.js'
 import {
   containerNode,
   convertXhtml,
@@ -11,9 +16,9 @@ import {
   type ConvertedXhtml,
   type SvgOnlyPage,
   type XhtmlScan,
-} from './documents.js'
-import { FindingLog, WARN_ITEM_PRUNED, type FindingEntry } from './findings.js'
-import { EpubDocumentError, EpubResourceError, rejectBook } from './errors.js'
+} from '@dsh-novel/epub/documents.js'
+import { FindingLog, WARN_ITEM_PRUNED, type FindingEntry } from '@dsh-novel/epub/findings.js'
+import { EpubDocumentError, EpubResourceError, rejectBook } from '@dsh-novel/epub/errors.js'
 import {
   epubBaseName,
   isXhtmlMediaType,
@@ -21,10 +26,18 @@ import {
   xhtmlRejectionOf,
   type EpubHref,
   type EpubNavItem,
-} from './package.js'
-import { soleRasterHref, SVG_MEDIA_TYPE, validateImage } from './resources.js'
-import { decodeEpubXml, parseXml, xmlBudget, type XmlBudget, type XmlLimits } from './xml.js'
-import { IdMinter, classifyHref, imageKey, navTargets, shortLabel, writeInto } from './import-support.js'
+} from '@dsh-novel/epub/package.js'
+import { soleRasterHref, SVG_MEDIA_TYPE, validateImage } from '@dsh-novel/epub/resources.js'
+import { decodeEpubXml, parseXml, xmlBudget, type XmlBudget, type XmlLimits } from '@dsh-novel/epub/xml.js'
+import {
+  IdMinter,
+  classifyHref,
+  encodeEpubDocument,
+  imageKey,
+  navTargets,
+  shortLabel,
+  writeInto,
+} from '@dsh-novel/epub/import-support.js'
 import type {
   EpubChapterRef,
   EpubDocumentRef,
@@ -33,7 +46,7 @@ import type {
   ScannedDocument,
 } from './import-support.js'
 
-export * from './import-support.js'
+export * from '@dsh-novel/epub/import-support.js'
 
 /**
  * 导入编排：把一份 EPUB 字节变成「只有规范化文档与已验证资源」的指定目录 + 一份索引（`EpubImportData`）。
@@ -76,7 +89,6 @@ const DEGRADED_LINK = '正文链接的目标锚点随被剥离的内容（内联
 const MISSING_NAV = '导航目标锚点在文档里不存在，已落到该文档开头'
 const MISSING_LINK = '正文链接的目标锚点在文档里不存在，已降级成纯文本'
 
-/** 主序列阅读单元：`index` 就是章号（补充文档不在这个表里） */
 /** 读一份 EPUB、把规范化文档与资源写进 `outputDir`，返回索引。所有失败都是 `EpubImportError` 且点名书内位置。
  *  `limits` 是覆盖式的（与归档层同口径）：测试按需缩小某一项预算。 */
 export async function importEpub(
@@ -95,7 +107,7 @@ export async function importEpub(
 
 /** 本地书按归档内的清单区分 EPUB 与 DOCX。复用已经安全检查的句柄，关闭由打开方负责。 */
 export async function importEpubArchive(
-  archive: EpubArchive,
+  archive: EpubArchiveReader,
   outputDir: string,
   limits: Partial<EpubLimits> = {},
 ): Promise<EpubImportData> {
@@ -620,7 +632,7 @@ export async function importEpubArchive(
     if (doc.index !== null) spineDocs += 1
     const content: ChapterContent = { kind: 'rich', documentId: doc.id, nodes }
     const file = `documents/${doc.id}.json`
-    await writeInto(outputDir, file, Buffer.from(JSON.stringify(content), 'utf8'))
+    await writeInto(outputDir, file, Buffer.from(encodeEpubDocument(content), 'utf8'))
     documents[doc.id] = { id: doc.id, file, index: doc.index, label: doc.label, path: doc.path }
   }
 

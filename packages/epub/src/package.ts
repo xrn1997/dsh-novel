@@ -12,13 +12,21 @@
  *   不认识书架与 HTTP。
  */
 
-import { DEFAULT_EPUB_LIMITS, type EpubArchive, type EpubLimits } from './archive.js'
-import { rejectBook } from './errors.js'
-import { FindingLog } from './findings.js'
-import { attrOf, descendants, localName, parseXml, xmlBudget, type XmlBudget, type XmlLimits } from './xml.js'
-import { rootRelativeHref } from './package-href.js'
-import { coverCandidates, parseOpf } from './package-opf.js'
-import { readNavigation } from './package-nav.js'
+import { DEFAULT_EPUB_LIMITS, type EpubArchiveReader, type EpubLimits } from '@dsh-novel/epub/archive.js'
+import { rejectBook } from '@dsh-novel/epub/errors.js'
+import { FindingLog } from '@dsh-novel/epub/findings.js'
+import {
+  attrOf,
+  descendants,
+  localName,
+  parseXml,
+  xmlBudget,
+  type XmlBudget,
+  type XmlLimits,
+} from '@dsh-novel/epub/xml.js'
+import { rootRelativeHref } from '@dsh-novel/epub/package-href.js'
+import { coverCandidates, parseOpf } from '@dsh-novel/epub/package-opf.js'
+import { readNavigation } from '@dsh-novel/epub/package-nav.js'
 import {
   CONTAINER_PATH,
   ENCRYPTION_PATH,
@@ -30,9 +38,12 @@ import {
   readXmlText,
   type EpubManifestItem,
   type EpubPackage,
-} from './package-shared.js'
+} from '@dsh-novel/epub/package-shared.js'
 
-export async function readEpubPackage(archive: EpubArchive, limits: Partial<EpubLimits> = {}): Promise<EpubPackage> {
+export async function readEpubPackage(
+  archive: EpubArchiveReader,
+  limits: Partial<EpubLimits> = {},
+): Promise<EpubPackage> {
   // 本层用得上 XML 单文档的三项预算（归档四项归 openEpubArchive，图片像素归正文层）
   const xmlBytes = limits.xmlBytes ?? DEFAULT_EPUB_LIMITS.xmlBytes
   const domLimits: XmlLimits = {
@@ -150,7 +161,7 @@ function pickRootfile(text: string, containerPath: string, budget: XmlBudget, na
   return opfPath
 }
 
-export * from './package-shared.js'
-export * from './package-href.js'
-export * from './package-opf.js'
-export * from './package-nav.js'
+export * from '@dsh-novel/epub/package-shared.js'
+export * from '@dsh-novel/epub/package-href.js'
+export * from '@dsh-novel/epub/package-opf.js'
+export * from '@dsh-novel/epub/package-nav.js'

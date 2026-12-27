@@ -2,16 +2,17 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { zipSync, strToU8 } from 'fflate'
+import { zipSync, strToU8, unzipSync } from 'fflate'
 import { chapterContentToText } from '@dsh-novel/shared/chapter-text.js'
 import { LocalBooks } from '@dsh-novel/server/services/local/localbooks.js'
 import { sampleDocx, samplePdf } from '../../../fixtures/local-documents.js'
+import { makeEpubFixture } from '../../../fixtures/epub.js'
 
 /**
  * 导入长任务门（默认 skip，`DSH_IMPORT_PERF=1` 时跑）：大 TXT、EPUB 与高章节数文档导入期间，
  * 主线程最长事件循环停顿 < 50ms。读数来自 10ms 轮询的实际间隔，不是估算。
  *
- * TXT 走 `text-import` 的 worker 分支（解码/校验/切章/元数据写全在 worker）；EPUB 走既有的流式包解析。
+ * TXT 走 `text-import` 的 worker 分支（解码/校验/切章/元数据写全在 worker）；EPUB 共用归档预算，密集文档交给工作线程。
  * 换机器以门为准；同语料改动前后各跑一次。
  */
 const ON = process.env.DSH_IMPORT_PERF === '1'
@@ -148,6 +149,50 @@ describe.skipIf(!ON)('导入长任务门（DSH_IMPORT_PERF=1）', () => {
       expect(value.format).toBe('txt')
       expect(maxLagMs).toBeLessThan(50)
     } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 120_000)
+
+  it('密集 EPUB 单章的锚点与行内元素不阻塞主线程，正文完整', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'import-perf-rich-epub-'))
+    const lb = await LocalBooks.create(dir)
+    try {
+      const lines = Array.from(
+        { length: 8192 },
+        (_, i) => `沿江笔记第${i + 1}条。山间的微风穿过河谷，落叶在树下盘旋。渡口亮起了灯，客人终究赶上了末班船。`,
+      )
+      const body = lines
+        .map(
+          (line, i) =>
+            `<p id="p${i}">${line.replace('微风', '<em>微风</em>').replace('渡口', '<span>渡口</span>')}</p>`,
+        )
+        .join('')
+      const chapter = strToU8(
+        `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>江畔</title></head><body>${body}</body></html>`,
+      )
+      const entries = unzipSync(makeEpubFixture('zip-baseline'))
+      const bytes = Buffer.from(
+        zipSync({ ...entries, mimetype: [strToU8('application/epub+zip'), { level: 0 }], 'OEBPS/ch1.xhtml': chapter }),
+      )
+      const { value, totalMs, maxLagMs } = await measure(() => lb.import(bytes, '随笔.epub'))
+      const opened = await measure(() => lb.getChapterContent(value.bookKey, 0))
+      console.log(
+        'IMPORT_RICH_EPUB',
+        JSON.stringify({
+          bytes: bytes.length,
+          xmlBytes: chapter.length,
+          totalMs,
+          maxLagMs,
+          firstReadMs: opened.totalMs,
+          firstReadLagMs: opened.maxLagMs,
+        }),
+      )
+      expect(value.chapterCount).toBe(1)
+      expect(chapterContentToText(opened.value)).toBe(lines.join('\n'))
+      expect(maxLagMs).toBeLessThan(50)
+      expect(opened.maxLagMs).toBeLessThan(50)
+    } finally {
+      await lb.dispose()
       await rm(dir, { recursive: true, force: true })
     }
   }, 120_000)
