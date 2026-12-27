@@ -187,9 +187,9 @@ describe('cookie jar', () => {
 })
 
 describe('fetchPage', () => {
-  it('2xx 返回 raw/finalUrl/contentType', async () => {
+  it.each(['charset=utf-8', 'Charset = "UTF-8"'])('2xx 返回 raw/finalUrl/contentType（%s）', async (charset) => {
     const f = createFetcher({
-      fetchImpl: fakeFetch(() => ({ body: '你好', headers: { 'content-type': 'text/html; charset=utf-8' } })),
+      fetchImpl: fakeFetch(() => ({ body: '你好', headers: { 'content-type': 'text/html; ' + charset } })),
     })
     const p = await f.fetchPage('https://a.com/x')
     expect(p.raw.toString('utf8')).toBe('你好')

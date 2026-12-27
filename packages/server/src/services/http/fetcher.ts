@@ -103,7 +103,10 @@ type FetchLike = (url: string, init?: FetchImplInit) => Promise<Response>
 
 /** 出站默认耐心。**本常量是缺省值的唯一主人**：`src/config.ts` 的 schema `.default()` 与 `reading.from()` 的回退都引它——多请求目录脚本一轮连打数个请求，窄超时必炸。 */
 export const DEFAULT_TIMEOUT_MS = 15_000
-const CHARSET_RE = /charset=([^;\s"']+)/i
+/** 生产抓取与录制共用响应头解析，兼容带引号的 charset 参数。 */
+export function declaredCharsetOf(contentType: string | undefined): string | undefined {
+  return contentType?.match(/(?:^|;)\s*charset\s*=\s*["']?([^;\s"']+)/i)?.[1]
+}
 /** 嗅探用：`<meta charset=…>`（HTML5）与 `<meta http-equiv content="…charset=…">`（遗留形态） */
 const META_CHARSET_RE = /<meta[^>]+charset\s*=\s*["']?([\w-]+)/i
 const META_CONTENT_CHARSET_RE = /<meta[^>]+content\s*=\s*["'][^"']*charset=([\w-]+)/i
@@ -295,7 +298,7 @@ export function createFetcher(opts?: FetcherOptions): Fetcher {
     read: () => Promise<Buffer>,
   ): Promise<FetchedPage> => {
     const contentType = res.headers.get('content-type') ?? undefined
-    const charset = contentType?.match(CHARSET_RE)?.[1]?.toLowerCase()
+    const charset = declaredCharsetOf(contentType)?.toLowerCase()
     api.cookieJar?.absorb(finalUrl, setCookie)
     return {
       raw: await read(),
@@ -492,7 +495,7 @@ export function createFetcher(opts?: FetcherOptions): Fetcher {
 
 /** 有上限地读响应体：声明了 content-length 且超限就先取消流；否则边读边计。超限是**本地判据**、不是上游回答的失败：
  *  错误不带 status——带上就会落进「拿到响应但状态码不成功」那条重试判据，同一份超大响应被重打一遍。 */
-async function readBodyLimited(
+export async function readBodyLimited(
   res: Response,
   url: string,
   maxBytes: number | undefined,
@@ -573,7 +576,7 @@ function nonEmpty(s: string | undefined): string | undefined {
   return s === undefined || s.trim() === '' ? undefined : s.trim()
 }
 
-function sniffCharset(raw: Buffer): string {
+export function sniffCharset(raw: Buffer): string {
   // 只嗅前 1024 字节：整份 multi-MB 响应先转 latin1 会白白复制一遍全文。
   const probe = stripBom(raw.subarray(0, 1024)).toString('latin1')
   const head = probe.trimStart().toLowerCase()
