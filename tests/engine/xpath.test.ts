@@ -63,6 +63,28 @@ describe('XPath last() 偏移', () => {
 })
 
 describe('XPath 子集：路径与末段（真实样本）', () => {
+  it('父子命中穿插时按文档序输出，重叠上下文只收同一节点一次', () => {
+    const doc = load('<div><a href="/1">甲</a><div><a href="/2">乙</a></div><a href="/3">丙</a></div>')
+    const read = (path: string) => texts(evalXPath({ kind: 'xpath', path }, doc, doc.root(), L, 'toc'))
+    expect(read('//a/@href')).toEqual(['/1', '/2', '/3'])
+    expect(read('//div/a/@href')).toEqual(['/1', '/2', '/3'])
+    expect(read('//div//a/@href')).toEqual(['/1', '/2', '/3'])
+    expect(read('//a[last()]/@href')).toEqual(['/2', '/3'])
+  })
+  it('深层嵌套不耗尽调用栈，跨层合并仍按文档顺序', () => {
+    const chapters = '<div><a>甲</a><div><a>乙</a></div><a>丙</a></div>'
+    const doc = load('<section>'.repeat(12_000) + chapters + '</section>'.repeat(12_000), { xml: true })
+    const result = evalXPath({ kind: 'xpath', path: '//div/a/text()' }, doc, doc.root(), L, 'toc')
+    expect(texts(result)).toEqual(['甲', '乙', '丙'])
+  })
+  it('连续谓词按上一轮结果重新编号，前序兄弟按逆序取位', () => {
+    const doc = load('<ul><li>广告</li><li class="ch">甲</li><li>广告</li><li class="ch">乙</li><li>尾</li></ul>')
+    const read = (path: string) => texts(evalXPath({ kind: 'xpath', path }, doc, doc.root(), L, 'toc'))
+    expect(read('//li[@class="ch"][1]/text()')).toEqual(['甲'])
+    expect(read('//li[@class="ch"][2]/text()')).toEqual(['乙'])
+    expect(read('//li[@class="ch"][last()]/text()')).toEqual(['乙'])
+    expect(read('//li[last()]/preceding-sibling::li[@class="ch"][1]/text()')).toEqual(['乙'])
+  })
   it(' //*[@id="sitebox"]/dl —— id 谓词 + 子步 → nodes', () => {
     const v = evalX('//*[@id="sitebox"]/dl')
     expect(v.kind).toBe('nodes')
@@ -81,6 +103,29 @@ describe('XPath 子集：路径与末段（真实样本）', () => {
   it(' //*[@id="content"]//text() —— 双斜杠取全部后代文本', () => {
     expect(texts(evalX('//*[@id="content"]//text()'))).toEqual(['第一段正文', '第二段正文', '尾段'])
   })
+  it('末端文本按每个父节点取位，后代属性含当前节点、重叠上下文不重复', () => {
+    const doc = load('<div href="/0"><p>标题<b>附</b>注释</p><div><a href="/1">甲</a></div><p>末</p></div>')
+    const read = (path: string) => evalXPath({ kind: 'xpath', path }, doc, doc.root(), L, 'toc')
+    expect(texts(read('//p/text()[1]'))).toEqual(['标题', '末'])
+    expect(texts(read('//p/text()[last()]'))).toEqual(['注释', '末'])
+    expect(texts(read('//div//text()[1]'))).toEqual(['标题', '附', '甲', '末'])
+    expect(texts(read('//@href'))).toEqual(['/0', '/1'])
+    expect(texts(read('//div//@href[1]'))).toEqual(['/0', '/1'])
+    expect(texts(read('//div[.//@href]/@href'))).toEqual(['/0'])
+    expect(read('//p/text()[3]').kind).toBe('miss')
+    expect(read('//a/@href[2]').kind).toBe('miss')
+    expect(read('//p/@href')).toEqual({ kind: 'list', items: [] })
+    expect(read('//missing/@href').kind).toBe('miss')
+  })
+  it.each(['//a/@href[@id]', '//a/following-sibling::@href', '//a/text()[@id]'])(
+    '无法解释的末端取值组合带段位置拒绝 %s',
+    (path) => {
+      const loc = { segmentIndex: 2, segmentRaw: path }
+      expect(() => evalXPath({ kind: 'xpath', path }, $, root(), loc, 'toc')).toThrow(
+        expect.objectContaining({ name: 'UnsupportedRuleError', facet: 'toc', ...loc }),
+      )
+    },
+  )
   it(' //*[contains(@class, "bookname")]/a/text() —— contains + 文本', () => {
     expect(texts(evalX('//*[contains(@class, "bookname")]/a/text()'))).toEqual(['斗罗大陆'])
   })

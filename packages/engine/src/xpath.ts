@@ -57,32 +57,21 @@ export function evalXPath(
     candidates = fragmentRootsOf($, contentHtml)
   }
   for (const [si, step] of steps.entries()) {
-    const isLast = si === steps.length - 1
-    // 末段提取步：@attr 读候选元素自身属性；text() 取候选的文本子节点——不是过滤
-    const lastTest = isLast ? step.test : null
-    if (lastTest !== null && lastTest.kind === 'attr') {
-      if (candidates.length === 0) return { kind: 'miss', detail: `XPath ${seg.path} 零命中` }
-      const attrName = lastTest.name
-      const values = candidates.map((n) => attribOf(n, attrName) ?? '').filter((v) => v !== '')
-      return valuesList(values)
-    }
-    if (lastTest !== null && lastTest.kind === 'text') {
-      if (candidates.length === 0) return { kind: 'miss', detail: `XPath ${seg.path} 零命中` }
-      const values: string[] = []
-      const collect = (n: AnyNode): void => {
-        for (const ch of nodeChildren(n)) {
-          if (isText(ch)) {
-            const t = cleanText(ch.data)
-            if (t !== '') values.push(t)
-          } else if (step.axis === 'descendant') collect(ch) // //text() = 后代全部文本；/text() = 仅直系
-        }
-      }
-      for (const c of candidates) collect(c)
-      return valuesList(values)
-    }
+    if (candidates.length === 0) break
     candidates = stepForward(candidates, step)
+    if (si !== steps.length - 1) continue
+    // 先按轴和谓词取位，后读值。位置越界是 Miss，命中父元素但无可读值才给空 List。
+    if (step.preds.length > 0 && candidates.length === 0) break
+    const test = step.test
+    if (test.kind === 'attr') return valuesList(candidates.map((n) => attribOf(n, test.name) ?? '').filter(Boolean))
+    if (test.kind === 'text')
+      return valuesList(
+        candidates
+          .filter(isText)
+          .map((n) => cleanText(n.data))
+          .filter(Boolean),
+      )
   }
-  // 理论不可达（末段必为提取或元素）——防御：空 → Miss
   if (candidates.length === 0) return { kind: 'miss', detail: `XPath ${seg.path} 零命中` }
   return { kind: 'nodes', nodes: $(candidates as Element[]) }
 }
@@ -287,7 +276,20 @@ function parseStep(token: string, axis: Axis, loc: SegmentLoc, facet: Facet): St
     test = test.slice(dbl + 2)
   }
 
-  return { axis: effAxis, test: parseTest(test, token, loc, facet), preds }
+  const parsed = parseTest(test, token, loc, facet)
+  if (parsed.kind === 'attr' && effAxis !== 'child' && effAxis !== 'descendant') {
+    throw new UnsupportedRuleError(`XPath 属性步不支持兄弟轴: ${token}`, { ...loc, facet })
+  }
+  if ((parsed.kind === 'attr' || parsed.kind === 'text') && !preds.every(positionOnly)) {
+    throw new UnsupportedRuleError(`XPath 文本和属性步只支持位置谓词: ${token}`, { ...loc, facet })
+  }
+  return { axis: effAxis, test: parsed, preds }
+}
+
+function positionOnly(p: Predicate): boolean {
+  if (p.kind === 'not') return positionOnly(p.inner)
+  if (p.kind === 'and' || p.kind === 'or') return p.parts.every(positionOnly)
+  return p.kind === 'pos'
 }
 
 function parseTest(test: string, token: string, loc: SegmentLoc, facet: Facet): Test {
@@ -295,7 +297,7 @@ function parseTest(test: string, token: string, loc: SegmentLoc, facet: Facet): 
   if (test === 'text()') return { kind: 'text' }
   if (test.startsWith('@')) {
     const name = test.slice(1)
-    if (!/^[A-Za-z_][\w.-]*$/.test(name)) throw new Error(`非法属性名: ${test}`)
+    if (!/^[A-Za-z_][\w.-]*$/.test(name)) throw new UnsupportedRuleError(`非法属性名: ${test}`, { ...loc, facet })
     return { kind: 'attr', name }
   }
   if (/^[A-Za-z_][\w.-]*$/.test(test)) return { kind: 'elem', name: test }
@@ -498,19 +500,22 @@ function splitTop(s: string, sep: string): string[] {
 // ── 求值 ───────────────────────────────────────────────────────────────
 
 function nodeChildren(n: AnyNode): AnyNode[] {
-  // 文本/注释/指令节点没有 children——`as Element` 是取口的形状声称，运行时必须按「有子节点」判形
-  return hasChildren(n) ? [...n.children] : []
+  return hasChildren(n) ? n.children : []
 }
 
-function descendants(n: AnyNode): AnyNode[] {
+/** 深层嵌套页面也按先序展开。合并多个轴时只回访命中节点到根的路径。 */
+function preorder(roots: AnyNode[], paths?: ReadonlySet<AnyNode>): AnyNode[] {
   const out: AnyNode[] = []
-  const walk = (node: AnyNode): void => {
-    for (const c of nodeChildren(node)) {
-      out.push(c)
-      walk(c)
+  const pending = roots.slice().reverse()
+  for (let n = pending.pop(); n; n = pending.pop()) {
+    if (paths && !paths.has(n)) continue
+    out.push(n)
+    if (!hasChildren(n)) continue
+    for (let i = n.children.length - 1; i >= 0; i--) {
+      const child = n.children[i]
+      if (child) pending.push(child)
     }
   }
-  walk(n)
   return out
 }
 
@@ -519,20 +524,20 @@ function axisPool(ctx: AnyNode, axis: Axis): AnyNode[] {
     case 'child':
       return nodeChildren(ctx)
     case 'descendant':
-      return descendants(ctx)
+      return preorder(nodeChildren(ctx))
     case 'parent': {
-      const p = (ctx as Element).parent
+      const p = ctx.parent
       return p ? [p] : []
     }
     case 'fwd': {
-      const parent = (ctx as Element).parent
+      const parent = ctx.parent
       if (parent === null) return []
       const sibs = nodeChildren(parent)
       const i = sibs.indexOf(ctx)
       return i === -1 ? [] : sibs.slice(i + 1)
     }
     case 'bwd': {
-      const parent = (ctx as Element).parent
+      const parent = ctx.parent
       if (parent === null) return []
       const sibs = nodeChildren(parent)
       const i = sibs.indexOf(ctx)
@@ -557,50 +562,78 @@ function testNode(n: AnyNode, test: Test): boolean {
 }
 
 function applyPredicates(nodes: AnyNode[], preds: Predicate[]): AnyNode[] {
-  if (preds.length === 0) return nodes
-  return nodes.filter((n, i) => preds.every((p) => evalPredicate(p, n, i + 1, nodes.length)))
+  let hits = nodes
+  for (const pred of preds) hits = hits.filter((n, i, group) => evalPredicate(pred, n, i + 1, group.length))
+  return hits
 }
 
-/** 走一步（主链与谓词内相对路径共用这份实现——两处各写一遍必然漂移）：
- *  取轴 → 节点测试 → **按父分组**过谓词（真 XPath 语义：//dd[2] = 每父第 2 个 dd，不是全局第 2 个）→ 去重。 */
-function stepForward(candidates: AnyNode[], step: Step): AnyNode[] {
-  const next: AnyNode[] = []
-  const seen = new Set<AnyNode>()
-  for (const ctx of candidates) {
-    const pool = axisPool(ctx, step.axis)
-    const matched = pool.filter((n) => testNode(n, step.test))
-    const groups = new Map<AnyNode, AnyNode[]>()
-    for (const n of matched) {
-      const p = (n as Element).parent ?? n
-      const g = groups.get(p)
-      if (g === undefined) groups.set(p, [n])
-      else g.push(n)
-    }
-    for (const group of groups.values()) {
-      for (const n of applyPredicates(group, step.preds)) {
-        if (!seen.has(n)) {
-          seen.add(n)
-          next.push(n)
-        }
-      }
+/** 目录的同层条目通常已按文档序到达。沿两条祖先链同步上溯，只有分叉处为顺向兄弟才能确认。 */
+function inOrder(left: AnyNode, right: AnyNode): boolean {
+  while (left.parent !== right.parent) {
+    if (!left.parent || !right.parent) return false
+    left = left.parent
+    right = right.parent
+  }
+  for (let n = left.next; n; n = n.next) if (n === right) return true
+  return false
+}
+
+function documentOrder(hits: Set<AnyNode>): AnyNode[] {
+  const nodes = [...hits]
+  const ordered = nodes.every((n, i) => {
+    const prev = nodes[i - 1]
+    return !prev || inOrder(prev, n)
+  })
+  if (ordered) return nodes
+  const paths = new Set<AnyNode>()
+  const roots: AnyNode[] = []
+  for (const hit of hits) {
+    for (let n: AnyNode | null = hit; n !== null && !paths.has(n); n = n.parent) {
+      paths.add(n)
+      if (n.parent === null) roots.push(n)
     }
   }
-  return next
+  return preorder(roots, paths).filter((n) => hits.has(n))
 }
 
-/** 谓词内相对路径的命中集（existence 判据 = 非空）。属性步特判：`a/@href` 选的是 a **自己的**属性节点，
- *  不是「a 的子节点里测试 href」——属性不在子节点链上，故属性步按「当前集合中该属性存在者」过滤，
- *  不沿轴移动（主链上的属性步由 evalXPath 的末段提取分支处理，同一口径）。 */
+/** 轴序只决定谓词的上下文。后代步 //dd[2] 取每父第 2 个 dd，兄弟逆向轴则从最近者起算。
+ *  每组独立筛完后按文档序并集，主链和谓词内的相对路径共用这一份。 */
+function stepForward(candidates: AnyNode[], step: Step): AnyNode[] {
+  const hits = new Set<AnyNode>()
+  // 属性节点用其属主表示。/@name 读当前元素，//@name 还读所有后代；每个属主最多一个同名属性。
+  if (step.test.kind === 'attr') {
+    for (const ctx of candidates) {
+      const owners = step.axis === 'descendant' ? preorder([ctx]) : [ctx]
+      for (const n of owners) {
+        if (testNode(n, step.test) && step.preds.every((p) => evalPredicate(p, n, 1, 1))) hits.add(n)
+      }
+    }
+    return step.axis === 'descendant' && candidates.length > 1 ? documentOrder(hits) : [...hits]
+  }
+  const groupByParent = step.axis === 'descendant' && step.preds.length > 0
+  for (const ctx of candidates) {
+    const matched = axisPool(ctx, step.axis).filter((n) => testNode(n, step.test))
+    if (!groupByParent) {
+      for (const node of applyPredicates(matched, step.preds)) hits.add(node)
+      continue
+    }
+    const groups = new Map<AnyNode, AnyNode[]>()
+    for (const n of matched) {
+      const parent = n.parent ?? n
+      const group = groups.get(parent)
+      if (group === undefined) groups.set(parent, [n])
+      else group.push(n)
+    }
+    for (const group of groups.values()) for (const node of applyPredicates(group, step.preds)) hits.add(node)
+  }
+  return candidates.length === 1 && !groupByParent && step.axis !== 'bwd' ? [...hits] : documentOrder(hits)
+}
+
+/** 谓词内相对路径的命中集（existence 判据 = 非空，属性存在但值为空串时也成立）。 */
 function pathHits(ctx: AnyNode, steps: Step[]): AnyNode[] {
   let cur: AnyNode[] = [ctx]
   for (const step of steps) {
-    cur =
-      step.test.kind === 'attr'
-        ? applyPredicates(
-            cur.filter((n) => testNode(n, step.test)),
-            step.preds,
-          )
-        : stepForward(cur, step)
+    cur = stepForward(cur, step)
     if (cur.length === 0) return cur
   }
   return cur
