@@ -98,11 +98,12 @@ const batchEnabledBody = z.object({ [BODY.ids]: idList, [BODY.enabled]: bool })
 const batchAiSearchBody = z.object({ [BODY.ids]: idList, [BODY.aiSearch]: bool })
 const sourceIdsSchema = z.array(z.string())
 
-const progressBody = z.object({ [BODY.chapterIndex]: finiteNumber, [BODY.offsetRatio]: finiteNumber })
+const shelfIndex = z.int().nonnegative()
+const progressBody = z.object({ [BODY.chapterIndex]: shelfIndex, [BODY.offsetRatio]: finiteNumber })
 const nullableText = z.union([z.string(), z.null()])
 const listenBody = z.object({
-  [BODY.chapterIndex]: finiteNumber,
-  [BODY.paragraphIndex]: finiteNumber,
+  [BODY.chapterIndex]: shelfIndex,
+  [BODY.paragraphIndex]: shelfIndex,
   [BODY.engineId]: nullableText,
   [BODY.voice]: nullableText,
   [BODY.rate]: finiteNumber,

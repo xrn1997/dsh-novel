@@ -1,4 +1,7 @@
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { backupPathOf } from '@dsh-novel/server/services/cache/storage.js'
 import { Shelf } from '@dsh-novel/server/services/local/shelf.js'
 import type { AddBookInput, BookPatch } from '@dsh-novel/server/services/local/shelf.js'
 import { makeTempDir, trackService } from '../../../temp-dir.js'
@@ -13,6 +16,28 @@ async function tmpShelf(): Promise<{ s: Shelf; dir: string }> {
 }
 
 describe('Shelf', () => {
+  it('旧书架含超界索引时备份原文，报告具体架位和字段', async () => {
+    const dir = await makeTempDir('novel-invalid-position-')
+    const file = path.join(dir, 'shelf.json')
+    const row = {
+      sourceId: 's',
+      title: '旧书',
+      addedAt: 0,
+      progress: { chapterIndex: 3, offsetRatio: 0.5, updatedAt: 0 },
+    }
+    const raw = JSON.stringify([
+      { ...row, bookKey: 'ok' },
+      { ...row, bookKey: 'overflow', progress: { ...row.progress, chapterIndex: Number.MAX_SAFE_INTEGER + 1 } },
+    ])
+    await fs.writeFile(file, raw)
+    await expect(Shelf.load(dir)).rejects.toMatchObject({
+      name: 'CorruptJsonError',
+      file,
+      cause: { issues: [{ path: [1, 'progress', 'chapterIndex'] }] },
+    })
+    expect(await fs.readFile(backupPathOf(file), 'utf8')).toBe(raw)
+    expect(await fs.readFile(file, 'utf8')).toBe(raw)
+  })
   it('add → list → flush → 重载往返', async () => {
     const { s, dir } = await tmpShelf()
     s.add({ sourceId: 's1', bookKey: 'https://a.com/book/1', title: '斗罗大陆', author: '唐家三少' })

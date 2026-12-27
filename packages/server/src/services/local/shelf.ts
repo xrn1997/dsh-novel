@@ -30,6 +30,35 @@ function applyPatch(book: ShelfBook, patch: BookPatch): void {
   for (const k of Object.keys(SHELF_META) as ShelfMetaField[]) put(k, patch[k])
 }
 
+/** 写入口和落盘重载共用非负安全整数，避免成功提交一份下次启动拒读的进度。 */
+export const shelfIndex = z.int().nonnegative()
+const storedShelf = z
+  .array(
+    z
+      .looseObject({
+        sourceId: z.string(),
+        bookKey: z.string().min(1),
+        title: z.string(),
+        addedAt: z.number(),
+        progress: z.object({ chapterIndex: shelfIndex, offsetRatio: z.number().min(0).max(1), updatedAt: z.number() }),
+        listen: z
+          .object({
+            chapterIndex: shelfIndex,
+            paragraphIndex: shelfIndex,
+            engineId: z.string().nullable(),
+            voice: z.string().nullable(),
+            rate: z.number().positive(),
+            volume: z.number().min(0).max(1),
+          })
+          .optional(),
+      })
+      .refine(
+        (row) => Object.entries(SHELF_META).every(([key, type]) => !(key in row) || typeof row[key] === type),
+        '书目字段类型无效',
+      ),
+  )
+  .refine((rows) => new Set(rows.map((row) => row.bookKey)).size === rows.length, '书架键重复')
+
 /**
  * 书架：shelf.json 常驻内存镜像，写盘走防抖合并（进度高频更新只落最后一次）。
  * 两种元数据写口各司其职：add = 不在架才插入（已有书 = patch 语义）；
@@ -46,34 +75,6 @@ function applyPatch(book: ShelfBook, patch: BookPatch): void {
  * 那是**逐源行**的身份，算式在 `client/search/search-view-model.ts` 的 `rowId`；两件事混起来会让
  * 「一本书挂多源」的待裁问题看起来已解决。
  */
-const index = z.int().nonnegative()
-const storedShelf = z
-  .array(
-    z
-      .looseObject({
-        sourceId: z.string(),
-        bookKey: z.string().min(1),
-        title: z.string(),
-        addedAt: z.number(),
-        progress: z.object({ chapterIndex: index, offsetRatio: z.number().min(0).max(1), updatedAt: z.number() }),
-        listen: z
-          .object({
-            chapterIndex: index,
-            paragraphIndex: index,
-            engineId: z.string().nullable(),
-            voice: z.string().nullable(),
-            rate: z.number().positive(),
-            volume: z.number().min(0).max(1),
-          })
-          .optional(),
-      })
-      .refine(
-        (row) => Object.entries(SHELF_META).every(([key, type]) => !(key in row) || typeof row[key] === type),
-        '书目字段类型无效',
-      ),
-  )
-  .refine((rows) => new Set(rows.map((row) => row.bookKey)).size === rows.length, '书架键重复')
-
 export class Shelf {
   private readonly byKey: Map<string, ShelfBook>
   private readonly dir: string

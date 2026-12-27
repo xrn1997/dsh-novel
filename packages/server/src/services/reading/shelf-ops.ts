@@ -1,7 +1,7 @@
 import { BookNotOnShelfError, InvalidRequestError } from '../http/errors.js'
 import { LOCAL_SOURCE_ID } from '../local/localbooks.js'
 import type { LocalLifecycle } from '../local/local-lifecycle.js'
-import type { Shelf } from '../local/shelf.js'
+import { shelfIndex, type Shelf } from '../local/shelf.js'
 import type { SourceRegistry } from '../sources/sources.js'
 import type { BookDerivedStateCoordinator } from './book-derived-state.js'
 import { identityOf } from '../tts/book-identity.js'
@@ -88,13 +88,12 @@ export class ShelfOps {
   /** 存进度：不存在 → `BookNotOnShelfError`；值域门在这里（Infinity 会被 JSON 写成 null）。 */
   saveProgress(bookKey: string, chapterIndex: number, offsetRatio: number): ShelfBook {
     if (
-      !Number.isInteger(chapterIndex) ||
-      chapterIndex < 0 ||
+      !shelfIndex.safeParse(chapterIndex).success ||
       !Number.isFinite(offsetRatio) ||
       offsetRatio < 0 ||
       offsetRatio > 1
     ) {
-      throw new InvalidRequestError('progress.chapterIndex 需为非负整数、offsetRatio 需为 [0,1] 有限数')
+      throw new InvalidRequestError('progress.chapterIndex 需为非负安全整数、offsetRatio 需为 [0,1] 有限数')
     }
     const saved = this.deps.shelf.updateProgress(bookKey, chapterIndex, offsetRatio)
     if (saved === null) throw new BookNotOnShelfError(bookKey)
@@ -104,10 +103,8 @@ export class ShelfOps {
   /** 存听书位置：只写 listen 细节轨；值域门在这里。 */
   saveListen(bookKey: string, p: ListenState): ShelfBook {
     if (
-      !Number.isInteger(p.chapterIndex) ||
-      p.chapterIndex < 0 ||
-      !Number.isInteger(p.paragraphIndex) ||
-      p.paragraphIndex < 0 ||
+      !shelfIndex.safeParse(p.chapterIndex).success ||
+      !shelfIndex.safeParse(p.paragraphIndex).success ||
       !Number.isFinite(p.rate) ||
       p.rate < TTS_RATE.min ||
       p.rate > TTS_RATE.max ||
@@ -118,7 +115,7 @@ export class ShelfOps {
       (p.voice !== null && typeof p.voice !== 'string')
     ) {
       throw new InvalidRequestError(
-        'listen.chapterIndex/paragraphIndex 需为非负整数、rate 需在语速档内、volume 需在音量档内（有限数）、engineId 需为非空白 string|null、voice 需为 string|null',
+        'listen.chapterIndex/paragraphIndex 需为非负安全整数、rate 需在语速档内、volume 需在音量档内（有限数）、engineId 需为非空白 string|null、voice 需为 string|null',
       )
     }
     const saved = this.deps.shelf.updateListen(bookKey, p)
