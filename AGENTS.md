@@ -30,7 +30,7 @@ DeepSeek Harness（DSH）的「小说」插件：导入 legado 书源 → 聚合
 - **唯一门入口** `[门]`：`pnpm gates`；脚本清单以 `package.json` 为准，本文件不抄全表。CI 与发版共用这条入口。
 - **构建顺序** `[门]`：先出 JS，再出类型声明；`pnpm build` 已封装，改源码后、重启宿主前必须跑。
 - **构建产物** `[人工]`：`packages/plugin/lib/` 是构建产物且不入库；从源码目录链进 profile 前先 `pnpm build`，否则整个插件树拒绝挂载（`plugin tree failed to load` + `ERR_MODULE_NOT_FOUND`）。
-- **link 安装** `[人工]`：`dsh plugin add link:<路径>` 指向 `packages/plugin/`（发布包根），只建目录链接；pnpm 不会在对端执行 `prepare`。
+- **link 安装** `[人工]`：`dsh plugin --profile <名> add link:<路径>` 指向 `packages/plugin/`（发布包根），只建目录链接；pnpm 不会在对端执行 `prepare`。
 - **生效边界** `[人工]`：浏览器半（`packages/client/src/`）由宿主 HMR 在 `packages/plugin/lib/client.js` mtime / size 变化时热推；Node 半必须重启宿主。
 - **开发挂载** `[人工]`：日常改代码挂 `pnpm dev`（`tsdown --watch`）；它只出 JS，要类型声明再跑 `pnpm build`。
 - **同批跑类型与测试** `[门]`：`pnpm test` 与 `pnpm typecheck` 同批跑。tests 在 tsconfig 内而 vitest 不查类型；props 缝加宽而某个测试文件没跟上，只有 tsc 抓得住。
@@ -95,7 +95,7 @@ pnpm test:e2e                                              # e2e（同会话 env
 3. **本地书链路**：分别导入 TXT 与 EPUB；核对有损导入的「导入说明」逐条留痕，坏容器整本拒收并点名原因；删除本地书确认磁盘副本同步清理。
 4. **听书链路**：内置朗读起播 → 切段 / 跳章 / 停止；离开阅读器后浮窗续播；有订阅引擎时核对 T0 / T1 / T2 档位与演员表纠错。
 5. **能力关门**：WebView 源默认报「未获授权」→ 设置页授予 → 请求放行 → 撤销后下一次请求立即拒绝；局域网能力同口径。
-6. **代理**：只有代理可达的站点必须配 `proxyUrl`；不配时应表现为网络错误，而不是静默空结果。
+6. **代理**　核对自动探测与显式 `proxyUrl`。只有代理可达的站点在强制直连时应报告网络错误，不能静默返回空结果。
 
 冒烟启动宿主时日志里带 token 的 URL 是活凭据；别留在日志或会话输出里，测完删文件。
 
@@ -134,9 +134,7 @@ pnpm test:e2e                                              # e2e（同会话 env
 
 ## 10. 已知环境坑
 
-- **`packages/plugin/lib/` 是构建产物且不入库**：先 `pnpm build`，否则整个插件树拒绝挂载。
-- **改动生效分两半**：浏览器半由宿主 HMR 热推，Node 半必须重启宿主；页面仍跑旧 bundle 时硬刷新。
-- **出站代理**：DSH 的 Node 进程走 undici，**不读系统代理**；只有代理能到的站点必须在插件里配 `proxyUrl`，否则表现为「浏览器能开、插件打不开」。
+- 构建、挂载与生效边界见第 2 节。浏览器仍使用旧包时硬刷新。
 - **运行时数据不在仓库**：书源 / 书架 / 缓存 / 本地书住 `$DSH_HOME/novel/`（缺省 `~/.dsh/novel/`；`dataDir` 可改）。
 - **`tests/replay/report.md` 是跑门产物**：`pnpm test:compat` 每次覆盖写，已 gitignore；分母是 fixture，不是站点可用率。
 - **测试环境的 Node 下限比插件高**：`jsdom@31` 的 engines 不含 23.x / 25.x；仓里跑 `pnpm test` 要走 24 线 ≥24.15、22 线 ≥22.22.2 或 26+。不要为一条 devDependency 抬高插件的 `engines`。
@@ -144,5 +142,4 @@ pnpm test:e2e                                              # e2e（同会话 env
 - **只读 home 的沙箱**：打包预检向 npm 缓存目录写临时文件时若 `$HOME` 不可写会报 `EROFS`，把 `npm_config_cache` 指到可写目录即可。
 - **同版本重装**：pnpm 会静默跳过同版本 tarball，真机换包先 `remove` 再 `add`。
 - **随包文本换行**：`.gitattributes` 只约束检出，打包读工作树；随包文本出现 CR 会让 npm 与 Release 产物字节分叉。
-- **冒烟启动宿主时日志里带 token 的 URL 是活凭据**：别留在日志或会话输出里，测完删文件。
 - **`scripts/` 与 lint 配置入口都是 TS**：脚本靠 Node 原生类型剥离直接跑（不能写不可擦除语法）；`eslint.config.ts` 由 `jiti` 加载。

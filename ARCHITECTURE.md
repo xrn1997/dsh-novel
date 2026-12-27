@@ -28,7 +28,7 @@ packages/client/src            ────────────────�
 ```text
 packages/
   shared/   wire 契约 + 跨半纯算法（book-identity / relevance / chapter-text / message …）
-  engine/   规则串 → 值：纯函数、零 IO、零内部状态、段级定位；@js 沙箱在这层
+  engine/   规则编译、求值、段级定位与脚本沙箱
   epub/     EPUB 包解析、失败半径、整本拒收的具名出口
   server/   Node 半：services（域门面 / 部件）· api（传输）· tools（agent 工具）· config（配置缝）
   client/   浏览器半：按特性切片，只依赖 shared
@@ -42,7 +42,7 @@ packages/
 ## 2. Node 半与依赖方向
 
 ```text
-packages/engine/src/          规则串 → 值（纯函数、零 IO、零内部状态）
+packages/engine/src/          规则语法与执行环境
    ▲
 packages/server/src/services/ 域门面 + 部件：sources / reading / local / tts / http / cache / jobs
    ▲
@@ -64,9 +64,10 @@ packages/plugin/src/index.ts  组合根：配置解析 → 部件装配 → 三�
 | `packages/client/src`                    | shared（运行时另认平台模块表里的 `react` 与构建期内联的 `zustand/vanilla`） |
 | `packages/plugin/src/index.ts`（组合根） | 全部                                                                        |
 
-- **方向只向下**：`engine` 不认识服务与界面；`services` 不 import `api` / `tools` / 组合根；`api` 与 `tools` 互不 import，各自只消费服务门面。类型面反边同样算方向违例——「只是类型」不是绕过这张表的理由。
+- **依赖方向**　服务不引用 API、工具或组合根。API 和工具相互独立，各自按需取用门面能力。类型依赖同样受约束。
 - **规则前端**：`packages/engine/src/rule/*` 是编译前端区，只许按 `ENGINE_FRONTEND` 登记表取兄弟与判据单点（`packages/engine/src/grammar.ts` / `mode.ts`）；前端区之外只许经 `packages/engine/src/compiler.ts` 取用。
-- **两个投影面**：`packages/server/src/api/dispatch.ts` 只做传输关注点，路由身份与 body 形状从 wire 派生；`tools` 只 `import type` 门面，拥有工具声明、render、搜索结果派生与缺键投影。
+- **运行状态**　编译器缓存计划。沙箱优先使用注入的书源会话，缺省回退到进程会话。脚本网络请求经服务注入的抓取入口。
+- **投影**　`packages/server/src/api/dispatch.ts` 负责传输与分派，路由和请求形状来自共享契约。`tools` 只按类型引用门面，负责工具声明、渲染、搜索聚合与缺键投影。
 - **工具授权** 由 `packages/shared/src/config-names.ts` 的 `AGENT_CAPABILITIES` 定义工具、动作、权限与默认值。`packages/server/src/tools/agent-surface.ts` 按授权注册；`packages/server/src/tools/write-gate.ts` 在宿主 `tools/pre-execute` 校验参数快照与动作必填项并给出 allow/deny/ask，`ctx.tools.guard` 在审批后复核当前权限与可见性。`packages/server/src/tools/exposure.ts` 以会话日志为技能加载事实源并按正文标记核验技能来源。`agentTools` 关闭或全部拒绝时撤下工具与技能。设置页由插件自绘，宿主设置服务可用时按插件实例退出自动建页，保留配置读写。
 - **错误**：认不出的规则语法在解析期抛 `UnsupportedRuleError`，带段级定位（`packages/engine/src/errors.ts`）；服务层只做投影，不吞错。
 - **校验**：配置 schema 由宿主 `schemastery` 提供（Cordis 装配契约）；HTTP body 由 `packages/shared` 的构造器与 `body-readers.ts` 成对保证。
@@ -74,8 +75,8 @@ packages/plugin/src/index.ts  组合根：配置解析 → 部件装配 → 三�
 - **失败半径**见 I4，EPUB 判据住 `packages/epub/src/findings.ts`。
 - **后台任务**：任务态、终态、取消与整轮结果都在本仓持有者（`packages/server/src/services/jobs`、`.../reading/search-run.ts`）；**不登记宿主 `ctx.jobs`**——这些任务由插件 UI 触发、没有会话归属，登记会被所有会话的任务面板看见；写任务一槽、搜索一槽、分类轮次一槽（后提交即替换），任务态不持久化；取消只走插件自己的 wire 路由。
 - **数据根**：运行时数据全住 `$DSH_HOME/novel/`（未设 `DSH_HOME` 时 `~/.dsh/novel/`；`dataDir` 可改）：源清单、凭据文件（`secrets.json`）、书架与进度、页面缓存、本地书副本、听书音频缓存。
-- **落盘**：源清单、书架与凭据文件是内存活体 + 按文件名排队的原子写；凭据写入确认后才报成功，业务清单按条剥 auth；「不存在」与「损坏」不折叠；删书先删本地副本，失败则架位保留可重试。卸载时拒绝新任务，书源注册表封闸后等已受理的编辑落盘。同一 Node 环境按真实目录交接，模块重载后也等交接完成再读盘；创建期同样登记占位，卸载信号取消未完成初始化。
-- **缓存**：失效靠指纹入名，不做删除式失效——没有「清缓存」出口是设计而非缺失；旧条目按容量近似 LRU 淘汰。
+- **落盘与交接**　见 I10。批量新增书源按时间合并快照，完成或取消前等待落盘。普通编辑仍按阈值写入。卸载时停止接单并等已受理编辑完成。初始化和模块重载按真实目录排队，等待期间可取消。
+- **缓存**　正文指纹含章名和请求身份，区分路径、查询与 POST 正文，忽略常见临时签名参数。成功刷新后旧请求不能覆盖新结果。空目录仅短时复用，手动刷新可绕过。旧缓存按容量近似 LRU 淘汰。
 
 ## 3. 浏览器半
 
@@ -130,7 +131,7 @@ packages/client/src/
 ## 5. 不变量（I1–I10）
 
 1. **I1 契约单源**：路由名 / 方法 / 值形状 / body 构造器只住 `wire.ts` 与 `wire-*`；body 读口只住 `body-readers.ts`；`wire` 家族零外部运行时依赖。
-2. **I2 书目字段集**：加 / 改书架元数据字段 = 改 `packages/shared/src/wire.ts` 的 `SHELF_META` + `pickShelfMeta`；工具面投影由 `tests/server/tools/schema-contract.test.ts` 的 `_ShelfWire` 逼你选投影或排除，别在各处写逐字段 `typeof` 筛键的抄本。
+2. **I2 书目字段集**　修改 `packages/shared/src/wire-values-shelf.ts` 的 `SHELF_META` 和 `pickShelfMeta`，统一从 `wire.ts` 导入。工具投影必须显式选取或排除，见 `tests/server/tools/schema-contract.test.ts`。
 3. **I3 宁炸不猜**：认不出的规则语法在解析期抛 `UnsupportedRuleError`，带段级定位；空结果冒充失败是最高罪。判「不适用」必须写理由。
 4. **I4 失败半径等于判据的主语**：一份文档 / 一条声明 / 一处资源读不出，后果只能作用在那一格，**每格都留痕**；EPUB 判据只住 `FINDING_RADII`，整本拒收只走 `rejectBook` / `bookError` 两个具名出口。
 5. **I5 取值规约**：取位失败 → Miss、解析到空集合 → 空 List，两种值绝不折叠；唯一实现 `reducePicked`。
@@ -138,7 +139,7 @@ packages/client/src/
 7. **I7 前缀**：对外注册名一律带插件专属前缀（路由前缀 / 工具名 / 技能名 / locale 命名空间 / DOM 标记）；工具名字集合由 `tests/server/tools/tools.test.ts` 钉住。
 8. **I8 兼容性事实单源**：安装闸 `engines.dsh`、同窗回退的 `@deepseek-ai/dsh-tools` peer 与实测名单的事实源是 `packages/plugin/package.json`；README 与徽章是投影，由 `tests/packaging.test.ts` 与评审核对。
 9. **I9 客户端文案与样式单源**：可见文案只住 `copy/**`；样式只住 `styles/*.css`，`styles.tsx` 不写规则。
-10. **I10 落盘纪律**：源清单、书架与凭据文件是内存活体 + 按文件名排队的原子写；「不存在」与「损坏」不折叠；凭据以 `secrets.json` 为唯一持久之家，写入 resolve = 已落盘，迁移期内嵌只作种子、store 有值即权威，业务清单按条剥 auth；缓存有效性靠指纹入名，不做删除式失效；本地副本发布与入架之间不建跨文件事务。
+10. **I10 落盘纪律**：源清单、书架与凭据文件是内存活体 + 按文件名排队的原子写；「不存在」与「损坏」不折叠；凭据以 `secrets.json` 为唯一持久之家，写入 resolve = 已落盘，迁移期内嵌只作种子、store 有值即权威，业务清单按条剥 auth；缓存有效性靠指纹入名，不做删除式失效；本地副本发布与入架之间不建跨文件事务。删书先清理副本，最后移除索引，失败时保留架位供重试。
 
 ## 6. 结构判据（门）
 
@@ -156,7 +157,7 @@ packages/client/src/
 - **方言**：书源导出的三种形态：legado 平铺 / legado 对象 / Native（android-ebook）。
 - **规则字段表**：书源规则字段的登记处，一个模型键一行；导入、方言映射、展平、配对都从它派生。
 - **存量收敛**：已落盘书源按 raw 收敛到当前模型形状的唯一机械（触发点只有 `SourceRegistry.load`）。
-- **凭据层**：书源与朗读引擎的登录态单独落 `secrets.json`（唯一持久之家）；加载时水合回内存 `auth` 供同步读，业务清单按条剥 auth，迁移期内嵌只作种子。
+- **凭据层**　加载时从 `secrets.json` 恢复内存 `auth`，供同步读取。迁移与落盘见 I10。
 - **取值链**：`||` 分支、组合符与终端（`@text` / `@href` / `@html` …）构成的链。
 - **净化尾 / 片级尾**：`##pattern##replacement` 是净化尾；其后的 JS 区独立成「片」，按片序求值。
 - **Miss / 空 List**：取位失败与解析到空集合是两种值，任何一处都不许折叠。
