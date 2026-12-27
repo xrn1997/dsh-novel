@@ -1,39 +1,14 @@
 # dsh-novel
 
-[![npm version](https://img.shields.io/npm/v/@xrn1997/dsh-novel.svg)](https://www.npmjs.com/package/@xrn1997/dsh-novel)
-[![Tested with DSH 0.2.2-rc.1 … 0.4.0-rc.1](https://img.shields.io/badge/DSH-0.2.2--rc.1%20%E2%80%A6%200.4.0--rc.1-brightgreen)](#兼容性)
-[![CI](https://github.com/xrn1997/dsh-novel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xrn1997/dsh-novel/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![npm version](https://img.shields.io/npm/v/@xrn1997/dsh-novel.svg)](https://www.npmjs.com/package/@xrn1997/dsh-novel) [![Tested with DSH 0.2.2-rc.1 … 0.4.0-rc.1](https://img.shields.io/badge/DSH-0.2.2--rc.1%20%E2%80%A6%200.4.0--rc.1-brightgreen)](#兼容性) [![CI](https://github.com/xrn1997/dsh-novel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xrn1997/dsh-novel/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 **在 DeepSeek Harness（DSH）里读小说、看文档、听有声剧。** 导入本地文件就能读，也可以用自己的 [legado](https://github.com/gedoor/legado) 书源跨站搜书、对比更新。阅读和听书共用进度，切回书架也能继续听。
 
 [安装](#安装) · [快速上手](#快速上手) · [阅读与下载](#阅读与下载) · [听书与有声剧](#听书与有声剧) · [AI 助手](#ai-助手工具) · [设置与数据](#设置与数据) · [常见问题](#常见问题) · [HTTP API](#http-api)
 
-<table>
-<tr>
-<td width="33%" align="center">
-
-[![《雾起夜航》双页排版](docs/screenshots/screenshot-04.png)](docs/screenshots/screenshot-04.png)
-
-双页阅读
-
-</td>
-<td width="33%" align="center">
-
-[![《海岛手记》的插图和原版页](docs/screenshots/screenshot-09.png)](docs/screenshots/screenshot-09.png)
-
-PDF 原版
-
-</td>
-<td width="33%" align="center">
-
-[![在书架用浮窗继续听书](docs/screenshots/screenshot-07.png)](docs/screenshots/screenshot-07.png)
-
-书架续听
-
-</td>
-</tr>
-</table>
+|                                             双页阅读                                              |                                                PDF 原版                                                 |                                             书架续听                                              |
+| :-----------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------: |
+| [![《雾起夜航》双页排版](docs/screenshots/screenshot-04.png)](docs/screenshots/screenshot-04.png) | [![《海岛手记》的插图和原版页](docs/screenshots/screenshot-09.png)](docs/screenshots/screenshot-09.png) | [![在书架用浮窗继续听书](docs/screenshots/screenshot-07.png)](docs/screenshots/screenshot-07.png) |
 
 **更多截图**　[书架](docs/screenshots/screenshot-03.png) · [书城](docs/screenshots/screenshot-01.png) · [书源管理](docs/screenshots/screenshot-02.png) · [摸鱼模式](docs/screenshots/screenshot-08.png) · [文档排版与下载](docs/screenshots/screenshot-10.png) · [演员表](docs/screenshots/screenshot-06.png) · [设置](docs/screenshots/screenshot-05.png)
 
@@ -49,27 +24,12 @@ dsh plugin --profile work add @xrn1997/dsh-novel
 
 <details>
 <summary>用 GitHub 发布包安装、从源码运行或卸载</summary>
-
-**发布包**　从 [GitHub Releases](https://github.com/xrn1997/dsh-novel/releases/latest) 下载 `dsh-novel.tgz`，在下载目录执行安装命令。
-
-```sh
-dsh plugin --profile work add ./dsh-novel.tgz
-```
-
-**源码**　直接安装 Git 仓库会缺少构建产物。克隆后，在仓库根目录用 PowerShell 构建并链接发布包。
-
-```powershell
-pnpm install
-pnpm build
-dsh plugin --profile work add "link:$PWD/packages/plugin"
-```
-
-**卸载**　使用安装时的 profile 名称。
-
-```sh
-dsh plugin --profile work remove @xrn1997/dsh-novel
-```
-
+<p><strong>发布包</strong>　从 <a href="https://github.com/xrn1997/dsh-novel/releases/latest">GitHub Releases</a> 下载 <code>dsh-novel.tgz</code>，在下载目录执行安装命令。</p>
+<pre><code class="language-sh">dsh plugin --profile work add ./dsh-novel.tgz</code></pre>
+<p><strong>源码</strong>　直接安装 Git 仓库会缺少构建产物。克隆后，在仓库根目录用 PowerShell 构建并链接发布包。</p>
+<pre><code class="language-powershell">pnpm install&#10;pnpm build&#10;dsh plugin --profile work add &quot;link:$PWD/packages/plugin&quot;</code></pre>
+<p><strong>卸载</strong>　使用安装时的 profile 名称。</p>
+<pre><code class="language-sh">dsh plugin --profile work remove @xrn1997/dsh-novel</code></pre>
 </details>
 
 ## 快速上手
@@ -100,11 +60,8 @@ dsh plugin --profile work remove @xrn1997/dsh-novel
 
 <details>
 <summary>摸鱼模式的会话输入与网页版快捷键</summary>
-
-流式阅读时按空格可显示本章余下内容。底部输入框连接真实的 DSH 会话，选好工作区并发送后，DSH 会打开该会话。
-
-网页版默认用 `Ctrl+Shift+M`（Windows）或 `⌘+Shift+M`（macOS）切换，Linux 网页版默认未绑定。如果 DSH 支持自定义快捷键，可在快捷键设置中搜索「小说」改键。
-
+<p>流式阅读时按空格可显示本章余下内容。底部输入框连接真实的 DSH 会话，选好工作区并发送后，DSH 会打开该会话。</p>
+<p>网页版默认用 <code>Ctrl+Shift+M</code>（Windows）或 <code>⌘+Shift+M</code>（macOS）切换，Linux 网页版默认未绑定。如果 DSH 支持自定义快捷键，可在快捷键设置中搜索「小说」改键。</p>
 </details>
 
 ### 本地书格式
@@ -125,6 +82,8 @@ EPUB、Markdown、HTML 和 DOCX 可在 **Aa → 本书版式** 切换文档排�
 
 - **网络书**　点「下载」导出 TXT，可选整本、当前章或指定章节范围。
 - **本地书**　点「下载」选择「原文件」或「纯文本（TXT）」，一次下载整本。TXT 和纯扫描 PDF 直接下载原件。混合 PDF 导出文字时会标出缺少文字的页码。
+
+Markdown 中的折叠区可在阅读时展开或收起。下载原件保留原始文件，导出 TXT 会按顺序写出折叠标题和正文。
 
 HTML 原件可能含有阅读时已过滤的脚本，请只打开可信文件。
 
@@ -158,18 +117,18 @@ HTML 原件可能含有阅读时已过滤的脚本，请只打开可信文件。
 
 <details>
 <summary>查看六个工具、权限和使用限制</summary>
-
-| 工具                     | 用途                                              |
-| ------------------------ | ------------------------------------------------- |
-| `dshnovel_search`        | 搜索标为「AI 搜索」的已启用文本书源，按书对比结果 |
-| `dshnovel_toc`           | 读取目录，获取章节编号                            |
-| `dshnovel_read`          | 读取指定章节的文字，插图以文字占位                |
-| `dshnovel_shelf`         | 列出书架、加书、保存进度或移出书架                |
-| `dshnovel_source`        | 查看、验证、启停或删除书源，调整 AI 搜索范围      |
-| `dshnovel_import_source` | 导入 legado 书源 JSON，导入后可另行验证           |
-
-移出书架、删除书源、调整 AI 搜索范围和导入书源只能选「禁止」或「每次询问」。DSH 无法提供审批时，需要询问的操作会被拒绝。关闭 AI 工具会保留各项权限选择。
-
+<table>
+<thead><tr><th>工具</th><th>用途</th></tr></thead>
+<tbody>
+<tr><td><code>dshnovel_search</code></td><td>搜索标为「AI 搜索」的已启用文本书源，按书对比结果</td></tr>
+<tr><td><code>dshnovel_toc</code></td><td>读取目录，获取章节编号</td></tr>
+<tr><td><code>dshnovel_read</code></td><td>读取指定章节的文字，插图以文字占位</td></tr>
+<tr><td><code>dshnovel_shelf</code></td><td>列出书架、加书、保存进度或移出书架</td></tr>
+<tr><td><code>dshnovel_source</code></td><td>查看、验证、启停或删除书源，调整 AI 搜索范围</td></tr>
+<tr><td><code>dshnovel_import_source</code></td><td>导入 legado 书源 JSON，导入后可另行验证</td></tr>
+</tbody>
+</table>
+<p>移出书架、删除书源、调整 AI 搜索范围和导入书源只能选「禁止」或「每次询问」。DSH 无法提供审批时，需要询问的操作会被拒绝。关闭 AI 工具会保留各项权限选择。</p>
 </details>
 
 ## 设置与数据
@@ -178,27 +137,27 @@ HTML 原件可能含有阅读时已过滤的脚本，请只打开可信文件。
 
 <details>
 <summary>常用配置表与默认值</summary>
-
-| 配置键                  | 默认值             | 用途                                        |
-| ----------------------- | ------------------ | ------------------------------------------- |
-| `searchTimeoutMs`       | `15000`            | 单个书源的搜索超时，单位为毫秒              |
-| `searchParallel`        | `5`                | 同时搜索的书源数                            |
-| `jsTimeoutMs`           | `15000`            | 书源脚本的执行时限，单位为毫秒              |
-| `proxyUrl`              | 自动探测           | 填代理地址或 `direct` 强制直连              |
-| `localImportMaxBytes`   | `52428800`         | 单个本地文件导入上限，默认 50 MiB           |
-| `cacheMaxBytes`         | `209715200`        | 目录与正文缓存上限，默认 200 MiB            |
-| `exportDelayMs`         | `300`              | 网络书逐章导出的请求间隔，单位为毫秒        |
-| `ttsDefaultEngine`      | `builtin:baidu`    | 默认朗读引擎，优先使用本书已选的引擎        |
-| `ttsDefaultRate`        | `1`                | 初始语速，可选 0.5 到 3 倍，之后按书记住    |
-| `ttsDefaultVolume`      | `0.8`              | 初始音量，可选 0 到 1，之后按书记住         |
-| `ttsCacheMaxBytes`      | `134217728`        | 合成音频缓存上限，默认 128 MiB              |
-| `ttsPrefetchParagraphs` | `10`               | 预取下一章的段数，填 `0` 关闭跨章预取       |
-| `agentTools`            | `off`              | `off` 关闭、`on-demand` 按需、`always` 常驻 |
-| `dataDir`               | `$DSH_HOME/novel/` | 数据目录                                    |
-| `apiAllowHosts`         | 不追加             | 允许在本机访问接口的额外主机名              |
-
-`dataDir` 和 `apiAllowHosts` 只能在 `cordis.patch.yml` 里修改，重启 DSH 后生效。完整取值和校验规则见[配置定义](packages/server/src/config.ts)，逐项授权的默认值见[工具权限表](packages/shared/src/config-names.ts)。
-
+<table>
+<thead><tr><th>配置键</th><th>默认值</th><th>用途</th></tr></thead>
+<tbody>
+<tr><td><code>searchTimeoutMs</code></td><td><code>15000</code></td><td>单个书源的搜索超时，单位为毫秒</td></tr>
+<tr><td><code>searchParallel</code></td><td><code>5</code></td><td>同时搜索的书源数</td></tr>
+<tr><td><code>jsTimeoutMs</code></td><td><code>15000</code></td><td>书源脚本的执行时限，单位为毫秒</td></tr>
+<tr><td><code>proxyUrl</code></td><td>自动探测</td><td>填代理地址或 <code>direct</code> 强制直连</td></tr>
+<tr><td><code>localImportMaxBytes</code></td><td><code>52428800</code></td><td>单个本地文件导入上限，默认 50 MiB</td></tr>
+<tr><td><code>cacheMaxBytes</code></td><td><code>209715200</code></td><td>目录与正文缓存上限，默认 200 MiB</td></tr>
+<tr><td><code>exportDelayMs</code></td><td><code>300</code></td><td>网络书逐章导出的请求间隔，单位为毫秒</td></tr>
+<tr><td><code>ttsDefaultEngine</code></td><td><code>builtin:baidu</code></td><td>默认朗读引擎，优先使用本书已选的引擎</td></tr>
+<tr><td><code>ttsDefaultRate</code></td><td><code>1</code></td><td>初始语速，可选 0.5 到 3 倍，之后按书记住</td></tr>
+<tr><td><code>ttsDefaultVolume</code></td><td><code>0.8</code></td><td>初始音量，可选 0 到 1，之后按书记住</td></tr>
+<tr><td><code>ttsCacheMaxBytes</code></td><td><code>134217728</code></td><td>合成音频缓存上限，默认 128 MiB</td></tr>
+<tr><td><code>ttsPrefetchParagraphs</code></td><td><code>10</code></td><td>预取下一章的段数，填 <code>0</code> 关闭跨章预取</td></tr>
+<tr><td><code>agentTools</code></td><td><code>off</code></td><td><code>off</code> 关闭、<code>on-demand</code> 按需、<code>always</code> 常驻</td></tr>
+<tr><td><code>dataDir</code></td><td><code>$DSH_HOME/novel/</code></td><td>数据目录</td></tr>
+<tr><td><code>apiAllowHosts</code></td><td>不追加</td><td>允许在本机访问接口的额外主机名</td></tr>
+</tbody>
+</table>
+<p><code>dataDir</code> 和 <code>apiAllowHosts</code> 只能在 <code>cordis.patch.yml</code> 里修改，重启 DSH 后生效。完整取值和校验规则见<a href="packages/server/src/config.ts">配置定义</a>，逐项授权的默认值见<a href="packages/shared/src/config-names.ts">工具权限表</a>。</p>
 </details>
 
 - **本机存储**　书源、书架、进度、缓存和本地书副本默认保存在 `$DSH_HOME/novel/`。未设置 `DSH_HOME` 时为 `~/.dsh/novel/`。**从书架删除本地书会同时删除书库副本和进度**，你导入时选择的原文件不受影响。
@@ -231,21 +190,19 @@ curl "http://127.0.0.1:<端口>/novel-api"
 
 <details>
 <summary>常用读取接口与 403 排查</summary>
-
-以下路径都以 `/novel-api` 开头。
-
-| 请求                                    | 用途                                   |
-| --------------------------------------- | -------------------------------------- |
-| `GET /sources`                          | 查看书源及状态                         |
-| `GET /shelf`                            | 查看书架与进度                         |
-| `GET /search?keyword=…`                 | 按关键词搜索                           |
-| `GET /toc?sourceId=…&url=…`             | 读取目录，追加 `&refresh=1` 可重新获取 |
-| `GET /chapter?sourceId=…&url=…&index=0` | 读取第一章，章节索引从 0 开始          |
-
-接口只接受本机回环请求。若返回 403，请检查访问地址和错误原文。默认允许 `localhost`、`127.0.0.1` 和 `[::1]`，请求携带的 `Origin` 和 `Referer` 必须同源。DSH 识别出已登录身份时，只允许所有者访问。
-
-若错误明确指出自定义主机名不在名单内，可在 `apiAllowHosts` 中添加自己控制的本机别名，如 `["dsh.local"]`，然后重启 DSH。添加别名不会开放远程访问。
-
+<p>以下路径都以 <code>/novel-api</code> 开头。</p>
+<table>
+<thead><tr><th>请求</th><th>用途</th></tr></thead>
+<tbody>
+<tr><td><code>GET /sources</code></td><td>查看书源及状态</td></tr>
+<tr><td><code>GET /shelf</code></td><td>查看书架与进度</td></tr>
+<tr><td><code>GET /search?keyword=…</code></td><td>按关键词搜索</td></tr>
+<tr><td><code>GET /toc?sourceId=…&amp;url=…</code></td><td>读取目录，追加 <code>&amp;refresh=1</code> 可重新获取</td></tr>
+<tr><td><code>GET /chapter?sourceId=…&amp;url=…&amp;index=0</code></td><td>读取第一章，章节索引从 0 开始</td></tr>
+</tbody>
+</table>
+<p>接口只接受本机回环请求。若返回 403，请检查访问地址和错误原文。默认允许 <code>localhost</code>、<code>127.0.0.1</code> 和 <code>[::1]</code>，请求携带的 <code>Origin</code> 和 <code>Referer</code> 必须同源。DSH 识别出已登录身份时，只允许所有者访问。</p>
+<p>若错误明确指出自定义主机名不在名单内，可在 <code>apiAllowHosts</code> 中添加自己控制的本机别名，如 <code>[&quot;dsh.local&quot;]</code>，然后重启 DSH。添加别名不会开放远程访问。</p>
 </details>
 
 ## 兼容性
@@ -254,9 +211,7 @@ DSH 安装范围为 `>=0.2.2-rc.1 <0.5.0-0`。安装范围和实测记录分别�
 
 <details>
 <summary>已在真机验证的 DSH 版本</summary>
-
-0.2.2-rc.1、0.2.2-rc.3、0.2.2-rc.5、0.2.3-alpha.4、0.3.0-rc.1、0.3.0-rc.2、0.3.0-rc.3、0.3.0-rc.4、0.3.0-rc.5、0.4.0-alpha.1、0.4.0-alpha.2、0.4.0-rc.1
-
+<p>0.2.2-rc.1、0.2.2-rc.3、0.2.2-rc.5、0.2.3-alpha.4、0.3.0-rc.1、0.3.0-rc.2、0.3.0-rc.3、0.3.0-rc.4、0.3.0-rc.5、0.4.0-alpha.1、0.4.0-alpha.2、0.4.0-rc.1</p>
 </details>
 
 ## 反馈与贡献

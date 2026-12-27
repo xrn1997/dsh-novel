@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
+import { load } from 'cheerio'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -9,7 +10,7 @@ import { describe, expect, it } from 'vitest'
  * 地址判红——它把 tag、旧版本页与 fork 上的读者送回 main。服务页（徽章、Actions、Issues、npm）
  * 仍用绝对地址，放行。
  *
- * 判据只认真正的 Markdown 链接：围栏代码与行内代码里的写法是示例，不算。相对路径逐段比对磁盘
+ * 判据检查 Markdown 和内嵌 HTML 链接：围栏代码与行内代码里的写法是示例，不算。相对路径逐段比对磁盘
  * 大小写——GitHub 区分大小写、Windows 不区分，写错大小写本地能开、线上 404。
  *
  * 生成物按路径排除：`packages/plugin/README.md` 由 `prepack` 从仓根 README 复制、
@@ -41,25 +42,42 @@ interface LinkAt {
   readonly target: string
 }
 
-/** 按行抽 Markdown 链接；围栏代码块整段跳过，行内代码先剥掉。 */
+/** 折叠表格里的 HTML 链接也按所在文档解析。用 HTML 解析器区分真正的属性、注释和示例。 */
+function htmlLinks(html: string): LinkAt[] {
+  if (!/<(?:a|img)\s/i.test(html)) return []
+  const $ = load(html, { sourceCodeLocationInfo: true })
+  const links: LinkAt[] = []
+  for (const element of $('a[href], img[src]').toArray()) {
+    const target = $(element)
+      .attr(element.name === 'a' ? 'href' : 'src')
+      ?.trim()
+    const line = element.sourceCodeLocation?.startLine
+    if (line !== undefined && target !== undefined) links.push({ line, target })
+  }
+  return links
+}
+
+/** 留空代码围栏所在的行，让跨行 HTML 的源行号与原文件一致。 */
 function linksIn(markdown: string): LinkAt[] {
   const links: LinkAt[] = []
+  const lines = markdown.split('\n')
   let fence: string | undefined
-  for (const [index, raw] of markdown.split('\n').entries()) {
+  for (const [index, raw] of lines.entries()) {
     const marker = /^\s*(`{3,}|~{3,})/.exec(raw)?.[1]
-    if (marker !== undefined) {
-      const bar = marker.slice(0, 1)
-      if (fence === undefined) fence = bar
-      else if (fence === bar) fence = undefined
+    if (fence !== undefined || marker !== undefined) {
+      if (fence === undefined) fence = marker
+      else if (marker?.startsWith(fence) && raw.trim() === marker) fence = undefined
+      lines[index] = ''
       continue
     }
-    if (fence !== undefined) continue
-    for (const match of raw.replace(/(`+)([\s\S]*?)\1/g, '').matchAll(/\]\(([^()\s]+)(?:\s+"[^"]*")?\)/g)) {
+    const line = raw.replace(/(`+)([\s\S]*?)\1/g, '')
+    lines[index] = line
+    for (const match of line.matchAll(/\]\(([^()\s]+)(?:\s+"[^"]*")?\)/g)) {
       const target = match[1]
       if (target !== undefined) links.push({ line: index + 1, target })
     }
   }
-  return links
+  return links.concat(htmlLinks(lines.join('\n')))
 }
 
 /** 逐段核对磁盘上的真实大小写（Windows 上 `existsSync` 不区分）。 */
@@ -160,6 +178,21 @@ describe('文档链接门', () => {
     expect(problems, problems.join('\n')).toEqual([])
   })
 
+  it('HTML 只读取实际链接，并保留跨行标签的起始行号', () => {
+    const doc = [
+      '<!-- <a href="./comment.md">注释</a> -->',
+      '<a href=./plain.md>无引号</a>',
+      `<a title='see href="./example.md"' href="./real.md">其他属性</a>`,
+      '<img',
+      "  SRC='../more.png'>",
+    ].join('\n')
+    expect(linksIn(doc)).toEqual([
+      { line: 2, target: './plain.md' },
+      { line: 3, target: './real.md' },
+      { line: 4, target: '../more.png' },
+    ])
+  })
+
   it('判据认得出缺失、大小写、目录、仓根与自指（负例）', () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-doc-links-'))
     try {
@@ -176,17 +209,25 @@ describe('文档链接门', () => {
         `[service](${repoUrl}/actions/workflows/ci.yml)`,
         '[external](https://example.com/x.md)',
         '[anchor](#x)',
+        '<a href="../b.md">OK</a>',
+        '<tr><td><a href="./html-missing.md">missing</a></td></tr>',
+        '<img alt="missing" src="../image-missing.png">',
+        '`<a href="./example.md">example</a>`',
         '`[code](../gone.md)`',
         '```',
         '[fenced](../gone.md)',
+        '<a href="./example.md">example</a>',
         '```',
       ].join('\n')
       writeFileSync(join(dir, 'docs', 'a.md'), doc)
       writeFileSync(join(dir, 'b.md'), '')
       const problems = problemsIn({ 'docs/a.md': doc }, dir, repoUrl)
       const text = problems.join('\n')
-      // 缺失、大小写、目录、仓根、自指各一条；ok / 服务页 / 外部 / 锚点 / 行内代码 / 围栏不报。
-      expect(problems).toHaveLength(5)
+      // Markdown 和 HTML 都要能报错，行内代码和围栏示例除外。
+      expect(problems).toHaveLength(7)
+      expect(text).toContain('html-missing.md')
+      expect(text).toContain('image-missing.png')
+      expect(text).not.toContain('example.md')
       expect(text).toContain('gone.md')
       expect(text).toContain('B.md')
       expect(text).toContain('指向目录')

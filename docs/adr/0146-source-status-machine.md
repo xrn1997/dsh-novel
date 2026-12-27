@@ -22,7 +22,7 @@ Status: accepted
 
    失败码 → 归因只读 `PROBE_ERROR_KINDS`：`UnsupportedRuleError` / `RuleEvalError` / `JsSandboxError` / `RuleMissing` → `rule`；`FetchError` / `DecodeError` / `Error` → `network`。**未知 `Error` 兜底归网络**：分类表漏一码时宁可进待复核，也不把一次未知失败写成永久坏源。落 `review` 时持久键名用 `attempts`（已完成的复核轮数）与 `nextAt`：首次网络类失败 `attempts=0`、`nextAt=probedAt+10 分钟`；已在复核则 `attempts=min(旧值+1, 2)`、`nextAt=probedAt+60 分钟`；两轮用尽 `nextAt=null`。任何 `ok` 或规则类落定都清 `statusDetail` 与 `probeReview`。
 
-3. **已 `verified` 遇网络类失败保留结论**：状态仍是 `verified`，`statusDetail` 写「沿用上次可用结论（网络类失败）：<code>：<message>」留痕，`probeReview` 不动（不写排期）。理由：上一次可用结论没有被新证据推翻，这次失败只说明这一发探针没问出来。
+3. **已 `verified` 遇网络类失败保留结论**：状态仍是 `verified`，`statusDetail` 写「沿用上次可用结论（网络类失败）：`<code>：<message>`」留痕，`probeReview` 不动（不写排期）。理由：上一次可用结论没有被新证据推翻，这次失败只说明这一发探针没问出来。
 
 4. **`probing` 持久化与取消回退**：`beginProbe` 在 `edit` 的同步 recipe 里写 `probing`、保留旧 `statusDetail`、盖 `lastProbedAt`，并交回启动前快照；探针抛错/取消时 `abortProbe` 只在源仍停在自己这代的 `probing` 时退回该快照（`lastProbedAt` 不回退——这次探针确实发起过），同源另一路已落定的结论不被旧快照覆盖。加载期把盘上陈旧 `probing` 归一为 `review` + `probeReview = { attempts, nextAt: 0 }` + detail「上次探针中断，待复核」，归一即落盘。
 
