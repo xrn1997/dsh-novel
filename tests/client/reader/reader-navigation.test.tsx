@@ -34,22 +34,17 @@ const items: NavigationItem[] = [
 afterEach(cleanup)
 
 describe('树结构', () => {
-  it('嵌套即深度：子层级是嵌在条目里的列表，不靠行内缩进值', () => {
-    const { container } = render(<ReaderNavigation items={items} activeId={null} onNavigate={() => {}} />)
-    expect(container.querySelector('.novel-nav .novel-nav')).not.toBeNull() // 卷二层
-    expect(container.querySelector('.novel-nav .novel-nav .novel-nav')).not.toBeNull() // 第三层
+  it('子节的上级章节和卷都以列表层级呈现', () => {
+    render(<ReaderNavigation items={items} activeId={null} onNavigate={() => {}} />)
+    const section = screen.getByRole('button', { name: '第二节' })
+    const ancestors = screen.getAllByRole('list').filter((list) => list.contains(section))
+    expect(ancestors).toHaveLength(3)
   })
 
   it('分组（target 为 null）不是按钮：文字在场但点不动，不伪造导航', () => {
     render(<ReaderNavigation items={items} activeId={null} onNavigate={() => {}} />)
     expect(screen.getByText('卷一 风起')).toBeTruthy()
     expect(screen.queryByRole('button', { name: '卷一 风起' })).toBeNull()
-  })
-
-  it('叶项复用现有抽屉按钮类（高亮/焦点环与抽屉按钮同一个源）', () => {
-    const { container } = render(<ReaderNavigation items={items} activeId={null} onNavigate={() => {}} />)
-    const first = container.querySelector('button')
-    expect(first?.className).toContain('novel-drawer-item')
   })
 
   it('空目录不渲染任何条目', () => {
@@ -117,11 +112,10 @@ describe('空标题兜底（书源或本地目录产空串时目录仍可读可�
 
   it('章级叶项空串 / 纯空白回退到「第 N 章」，空分组头不留空白行但保留子项', () => {
     const onNavigate = vi.fn()
-    const { container } = render(<ReaderNavigation items={blankItems} activeId="t1" onNavigate={onNavigate} />)
+    render(<ReaderNavigation items={blankItems} activeId="t1" onNavigate={onNavigate} />)
     expect(screen.getByRole('button', { name: '第 1 章' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '第 2 章' }).getAttribute('aria-current')).toBe('true')
     expect(screen.getByRole('button', { name: '第 3 章' })).toBeTruthy()
-    expect(container.querySelector('.novel-nav-group')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '第 3 章' }))
     expect(onNavigate).toHaveBeenCalledWith({ kind: 'chapter', index: 2, anchorId: null })
   })

@@ -81,8 +81,8 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
 
     const { container, unmount } = render(reader(makeBlankDeps()))
     await waitFor(() => expect(container.querySelector('[data-chapter="0"]')).not.toBeNull())
-    expect(container.querySelector('.novel-rdr-chap')?.textContent).toBe('第 1 章')
-    expect(container.querySelector('h2.novel-rdr-mark')?.textContent).toBe('第 1 章')
+    expect(container.querySelector('[data-novel-current-chapter]')?.textContent).toBe('第 1 章')
+    expect(screen.getByRole('heading', { name: '第 1 章' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '目录' }))
     const drawer = await screen.findByRole('dialog', { name: '目录' })
     expect(within(drawer).getByRole('button', { name: '第 1 章' })).toBeTruthy()
@@ -91,8 +91,8 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
 
     const en = render(createElement(CopyProvider, { value: enTranslate, children: reader(makeBlankDeps()) }))
     await waitFor(() => expect(en.container.querySelector('[data-chapter="0"]')).not.toBeNull())
-    expect(en.container.querySelector('.novel-rdr-chap')?.textContent).toBe('Chapter 1')
-    expect(en.container.querySelector('h2.novel-rdr-mark')?.textContent).toBe('Chapter 1')
+    expect(en.container.querySelector('[data-novel-current-chapter]')?.textContent).toBe('Chapter 1')
+    expect(screen.getByRole('heading', { name: 'Chapter 1' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Contents' }))
     const enDrawer = await screen.findByRole('dialog', { name: 'Contents' })
     expect(within(enDrawer).getByRole('button', { name: 'Chapter 1' })).toBeTruthy()
@@ -156,7 +156,7 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
       const { container } = render(reader(deps))
       await waitFor(() => expect(container.querySelector('[data-novel-book-stage]')).not.toBeNull())
       expect(container.querySelector('[data-novel-page-num]')?.textContent).toContain('第 1')
-      expect(container.querySelector('.novel-rdr-body')).toBeNull()
+      expect(container.querySelector('[data-novel-reader-body]')).toBeNull()
 
       // 预取下一章失败：用户还没翻到那一章，错误条不许出现（静默预取）。
       await act(async () => {
@@ -167,7 +167,7 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
       act(() => {
         setPref({ readingMode: 'scroll' })
       })
-      await waitFor(() => expect(container.querySelector('.novel-rdr-body')).not.toBeNull())
+      await waitFor(() => expect(container.querySelector('[data-novel-reader-body]')).not.toBeNull())
       expect(container.querySelector('[data-novel-book-stage]')).toBeNull()
     } finally {
       setPref({ readingMode: 'scroll', pageAnimation: 'flip' })
@@ -198,14 +198,14 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
         expect(fireEvent.keyDown(document, { key: 'm', altKey: true, ...extra })).toBe(true)
       }
       fireEvent.keyDown(document, { key: 'µ', code: 'KeyM', altKey: true })
-      await waitFor(() => expect(container.querySelector('.novel-moyu-stage')).not.toBeNull())
+      await waitFor(() => expect(container.querySelector('[data-novel-moyu]')).not.toBeNull())
       expect(pagedSpy).not.toHaveBeenCalledWith(false)
       expect(container.querySelector('[data-novel-book-stage]')).toBeNull()
-      expect(container.querySelector('.novel-rdr-body')).toBeNull()
-      expect(container.querySelector('.novel-tts-bar')).toBeNull()
+      expect(container.querySelector('[data-novel-reader-body]')).toBeNull()
+      expect(screen.queryByRole('group', { name: '听书' })).toBeNull()
 
       const writesBefore = deps.apiSend.mock.calls.length
-      const stream = container.querySelector<HTMLElement>('.novel-moyu-scroll')
+      const stream = container.querySelector<HTMLElement>('[data-novel-moyu-scroll]')
       if (stream === null) throw new Error('missing Moyu stream')
       fireEvent.scroll(stream, { target: { scrollTop: 120 } })
       await act(async () => {
@@ -224,7 +224,7 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
 
       fireEvent.keyDown(document, { key: 'm', altKey: true })
       await waitFor(() => expect(container.querySelector('[data-novel-book-stage]')).not.toBeNull())
-      expect(container.querySelector('.novel-moyu-stage')).toBeNull()
+      expect(container.querySelector('[data-novel-moyu]')).toBeNull()
       expect(prefsStore.get().readingMode).toBe('page')
     } finally {
       pagedSpy.mockRestore()
@@ -251,7 +251,7 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
     setPref({ readingMode: 'moyu', moyuReveal: 'instant' })
     try {
       const { container } = render(reader(deps))
-      await waitFor(() => expect(container.querySelector('.novel-moyu-stage')).not.toBeNull())
+      await waitFor(() => expect(container.querySelector('[data-novel-moyu]')).not.toBeNull())
       await waitFor(() => expect(fetched).toContain(1))
     } finally {
       setPref({ readingMode: 'scroll', pageAnimation: 'flip' })
@@ -273,7 +273,7 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
     setPref({ readingMode: 'moyu', moyuReveal: 'instant' })
     try {
       const { container } = render(reader(deps))
-      await waitFor(() => expect(container.querySelector('.novel-moyu-stage')).not.toBeNull())
+      await waitFor(() => expect(container.querySelector('[data-novel-moyu]')).not.toBeNull())
       await waitFor(() => expect(container.textContent).toContain('第1章正文'))
       // 播放层单例是本文件的真实链路：范围投影 → 舞台跟章 effect → 会话 requestJump。
       act(() => {
@@ -318,7 +318,7 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
     setPref({ readingMode: 'moyu', moyuReveal: 'instant' })
     try {
       const { container } = render(reader(deps))
-      await waitFor(() => expect(container.querySelector('.novel-moyu-stage')).not.toBeNull())
+      await waitFor(() => expect(container.querySelector('[data-novel-moyu]')).not.toBeNull())
       fireEvent.click(screen.getByRole('button', { name: '选择工作区' }))
       fireEvent.click(screen.getByRole('menuitem', { name: '选择目标工作区「工作区一」' }))
       await waitFor(() => expect(host.connectCalls).toEqual([{ workspaceId: 'w-1', sessionId: 's-1' }]))
@@ -363,13 +363,13 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
     try {
       const { container } = render(reader(deps))
       await waitFor(() => expect(container.querySelector('[data-chapter="1"]')).not.toBeNull())
-      expect(container.querySelector('.novel-rdr-chap')?.textContent).toBe('第二章')
+      expect(container.querySelector('[data-novel-current-chapter]')?.textContent).toBe('第二章')
 
       // 切回滚动前预先拦截 scrollport：验证 scrollToSavedPosition 按保存比例落位
       act(() => {
         setPref({ readingMode: 'scroll' })
       })
-      await waitFor(() => expect(container.querySelector('.novel-rdr-body')).not.toBeNull())
+      await waitFor(() => expect(container.querySelector('[data-novel-reader-body]')).not.toBeNull())
       expect(container.querySelector('[data-chapter="1"]')).not.toBeNull()
     } finally {
       setPref({ readingMode: 'scroll', pageAnimation: 'flip' })
@@ -399,7 +399,6 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
       }),
     })
     const scrollContainer = document.createElement('div')
-    scrollContainer.className = 'novel-main'
     scrollContainer.style.overflowY = 'auto'
     document.body.appendChild(scrollContainer)
     let portTop = 0
@@ -446,13 +445,13 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
         act(() => {
           setPref({ readingMode: 'page' })
         })
-        await waitFor(() => expect(scrollContainer.querySelector('.novel-book-stage')).not.toBeNull())
+        await waitFor(() => expect(scrollContainer.querySelector('[data-novel-book-stage]')).not.toBeNull())
         expect(screen.getByTitle('打开目录').textContent).toContain('3 / 3')
 
         act(() => {
           setPref({ readingMode: 'scroll' })
         })
-        await waitFor(() => expect(scrollContainer.querySelector('.novel-rdr-body')).not.toBeNull())
+        await waitFor(() => expect(scrollContainer.querySelector('[data-novel-reader-body]')).not.toBeNull())
         await act(async () => {
           await new Promise((r) => setTimeout(r, 30))
         })
@@ -724,7 +723,7 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
       '夜里挑灯看剑',
       '第二段正文',
     ])
-    expect(container.querySelector('.novel-rdr-chap')?.textContent).toBe(name)
+    expect(container.querySelector('[data-novel-current-chapter]')?.textContent).toBe(name)
   })
 
   it('点条上「下载」→ 弹范围面板（此时不开流）；点面板「确认下载」→ streamExport 在途，成功后 saveBlob 按书名落盘', async () => {
@@ -780,11 +779,9 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
 })
 
 describe('ReaderView 图文接线（目录树 / 正文内链返回 / 注释面板 / 排版复位）', () => {
-  /** jsdom 的 window.scrollTo 是「未实现」桩（调用即往 stderr 灌一行 error）。
-   *  本组的落位断言（排版复位）正是看它收到什么，所以直接换成确定性假实现——顺带保持输出干净。 */
   let scrollTo: MockInstance<typeof window.scrollTo>
   beforeEach(() => {
-    scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined)
+    scrollTo = vi.spyOn(window, 'scrollTo')
   })
   afterEach(() => {
     scrollTo.mockRestore()
@@ -930,7 +927,6 @@ describe('ReaderView 图文接线（目录树 / 正文内链返回 / 注释面�
     const dlg = await screen.findByRole('dialog', { name: '目录' })
     expect(within(dlg).getByText('第一卷')).toBeTruthy() // 分组标题在场
     expect(within(dlg).queryByRole('button', { name: '第一卷' })).toBeNull() // 但不是「点了没反应」的按钮
-    expect(dlg.querySelectorAll('.novel-nav .novel-nav')).toHaveLength(1) // 层级靠嵌套列表（结构即层级）
 
     const before = deps.apiSend.mock.calls.length
     fireEvent.click(within(dlg).getByRole('button', { name: '第二章' }))
@@ -974,7 +970,7 @@ describe('ReaderView 图文接线（目录树 / 正文内链返回 / 注释面�
   })
 
   it('导入说明与脚注面板互斥：只收脚注面板、不消费返回项、不写主进度', async () => {
-    // 两块面板同住右上角（同一套 `.novel-notes` 几何），同场谁也读不了。收脚注面板**不按关闭语义走**
+    // 两块面板同住右上角，同场谁也读不了。收脚注面板**不按关闭语义走**
     // （不消费返回项：消费是弹栈回引用处 + 落存档），「看一眼导入说明」是只读动作。
     const deps = withWarnings([degraded])
     render(richReader(deps))
@@ -1119,7 +1115,7 @@ describe('ReaderView 图文接线（目录树 / 正文内链返回 / 注释面�
 
   /** 持久导入说明（`GET local/warnings`）：导入时落盘的 warnings 是这本书的真实状态，
    *  切走后回来看不到就等于没说过——入口随书取一次，有告警才出现（无警告不新增干扰），
-   *  点开复用注释面板的浮层几何（.novel-notes，自带上限与内滚）。 */
+   *  点开复用注释面板的浮层几何（自带高度上限与内部滚动）。 */
   const degraded: LocalImportWarning = {
     code: 'epub-degraded-anchor',
     resource: 'OEBPS/ch1.xhtml',
@@ -1224,7 +1220,6 @@ describe('ReaderView 复核回归：翻页复位默认不覆盖滚动位置 & �
       }),
     })
     const scrollContainer = document.createElement('div')
-    scrollContainer.className = 'novel-main'
     scrollContainer.style.overflowY = 'auto'
     document.body.appendChild(scrollContainer)
     let portTop = 0
@@ -1253,12 +1248,12 @@ describe('ReaderView 复核回归：翻页复位默认不覆盖滚动位置 & �
         setPref({ readingMode: 'page', fontSize: 24 })
       })
       const { unmount } = render(reader(deps), { container: scrollContainer })
-      await waitFor(() => expect(scrollContainer.querySelector('.novel-book-stage')).not.toBeNull())
+      await waitFor(() => expect(scrollContainer.querySelector('[data-novel-book-stage]')).not.toBeNull())
       await waitFor(() => expect(screen.getByTitle('打开目录').textContent).toContain('第三章'))
 
       fireEvent.click(screen.getByRole('button', { name: '阅读设置' }))
       fireEvent.click(screen.getByRole('button', { name: '恢复默认设置' }))
-      await waitFor(() => expect(scrollContainer.querySelector('.novel-rdr-body')).not.toBeNull())
+      await waitFor(() => expect(scrollContainer.querySelector('[data-novel-reader-body]')).not.toBeNull())
       await act(async () => {
         await new Promise((r) => setTimeout(r, 30))
       })
@@ -1298,8 +1293,8 @@ describe('ReaderView 复核回归：翻页复位默认不覆盖滚动位置 & �
     const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
       this: Element,
     ): DOMRect {
-      if (this.classList.contains('novel-drawer')) return rect(0, 400)
-      if (this.classList.contains('novel-drawer-top')) return rect(0, 100)
+      if (this.matches('[role="dialog"][aria-label="目录"]')) return rect(0, 400)
+      if (this.hasAttribute('data-novel-drawer-header')) return rect(0, 100)
       if (this.getAttribute('aria-current') === 'true') return rect(360 - drawerTop, 20)
       return rect(0, 0)
     })

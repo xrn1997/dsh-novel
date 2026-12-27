@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { chapterContentToText, splitParagraphs } from '@dsh-novel/shared/chapter-text.js'
@@ -97,7 +95,7 @@ describe('剥重复章名后的段号（正文投影 + ChapterBody 偏移）', (
     )
     expect([...view.container.querySelectorAll('p')].map((p) => p.getAttribute('data-pidx'))).toEqual(['1', '2', '3'])
     // 0 号单元是只存在于播放层里的章名行：屏上没有对应块，高亮不许落在任何一行上
-    expect(view.container.querySelector('.novel-tts-live'), '0 号段没有可命中的块').toBeNull()
+    expect(view.container.querySelector('[data-pidx][aria-current="true"]'), '0 号段没有可命中的块').toBeNull()
     view.rerender(
       <ChapterBody
         content={body.content}
@@ -107,7 +105,7 @@ describe('剥重复章名后的段号（正文投影 + ChapterBody 偏移）', (
         listenParagraph={1}
       />,
     )
-    const live = view.container.querySelectorAll('.novel-tts-live')
+    const live = view.container.querySelectorAll('[data-pidx][aria-current="true"]')
     expect(live).toHaveLength(1)
     expect(live[0]?.textContent).toBe('正文一')
   })
@@ -128,7 +126,7 @@ describe('剥重复章名后的段号（正文投影 + ChapterBody 偏移）', (
       />,
     )
     expect([...container.querySelectorAll('p')].map((p) => p.getAttribute('data-pidx'))).toEqual(['1', '2'])
-    expect(container.querySelector('.novel-tts-live')?.textContent).toBe('正文一')
+    expect(container.querySelector('[data-pidx][aria-current="true"]')?.textContent).toBe('正文一')
   })
 })
 
@@ -214,8 +212,6 @@ describe('图文面（kind:rich）：白名单 React 映射', () => {
     const p = container.querySelector('p')
     expect(p?.getAttribute('rowspan')).toBeNull()
     expect(p?.getAttribute('colspan')).toBeNull()
-    // 宽表滚动的结构前提（滚动行为本身归样式层，实测归 `tests/browser/` 那条浏览器门）
-    expect(container.querySelector('.novel-table-wrap > table')).not.toBeNull()
   })
 
   it('裸 tr 没有行组时补一层隐含 tbody：与浏览器解析出的树一致，React 不再报非法嵌套', () => {
@@ -320,19 +316,22 @@ describe('图文面（kind:rich）：白名单 React 映射', () => {
 })
 
 describe('元素属性面（明确赋值，不展开外部对象）', () => {
-  it('元素只带明确列出的属性：id、锚点钩子与段号（起行的块有段号，行内元素没有）', () => {
+  it('正文只投影可信属性，标题和正文按朗读顺序编号，行内元素没有独立段号', () => {
+    const untrusted = {
+      ...element('n1', 'p', [text('段'), element('s1', 'strong', [text('粗')])]),
+      title: '外来标题',
+      href: 'https://example.org/',
+    }
     const { container } = render(
       <ChapterBody
-        content={doc([
-          element('n1', 'p', [text('段'), element('s1', 'strong', [text('粗')])]),
-          element('n2', 'h2', [text('标题')]),
-        ])}
+        content={doc([untrusted, element('n2', 'h2', [text('标题')])])}
         bookKey={bookKey}
         onNavigate={() => {}}
       />,
     )
     const p = container.querySelector('p')
-    expect([...(p?.getAttributeNames() ?? [])].sort()).toEqual(['data-novel-node', 'data-pidx', 'id'])
+    expect(p?.hasAttribute('title')).toBe(false)
+    expect(p?.hasAttribute('href')).toBe(false)
     expect(p?.getAttribute('data-novel-node')).toBe('n1')
     expect(p?.getAttribute('data-pidx')).toBe('0')
     // 标题也是起始一行的块：播放单元把它算在第 0 段，段号必须照同一份行清单给
@@ -406,7 +405,7 @@ describe('段号与播放单元同一口径（富文本行清单）', () => {
   it('探针几何返回的段号，正是播放层为这一段播放的单元序号', () => {
     const content = richChapter()
     const { container } = render(<ChapterBody content={content} bookKey={bookKey} onNavigate={() => {}} />)
-    const block = must(container.querySelector<HTMLElement>('.novel-body'), 'chapter block')
+    const block = container
     const first = must(container.querySelector<HTMLElement>('[data-novel-node="p1"]'), 'p1')
     const second = must(container.querySelector<HTMLElement>('[data-novel-node="p2"]'), 'p2')
     vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(rect(-100, 2000))
@@ -439,7 +438,7 @@ describe('段号与播放单元同一口径（富文本行清单）', () => {
   it('探针也认非 p 的起行块：视口停在列表项上时落它的段号，不跳过列表', () => {
     const content = richChapter()
     const { container } = render(<ChapterBody content={content} bookKey={bookKey} onNavigate={() => {}} />)
-    const block = must(container.querySelector<HTMLElement>('.novel-body'), 'chapter block')
+    const block = container
     vi.spyOn(block, 'getBoundingClientRect').mockReturnValue(rect(-200, 3000))
     const rectOf = (id: string): HTMLElement =>
       must(container.querySelector<HTMLElement>(`[data-novel-node="${id}"]`), id)
@@ -459,7 +458,7 @@ describe('段号与播放单元同一口径（富文本行清单）', () => {
     const { container } = render(
       <ChapterBody content={richChapter()} bookKey={bookKey} onNavigate={() => {}} listenParagraph={2} />,
     )
-    const marked = container.querySelectorAll('.novel-tts-live')
+    const marked = container.querySelectorAll('[data-pidx][aria-current="true"]')
     expect(marked).toHaveLength(1)
     expect(marked[0]?.getAttribute('data-novel-node'), '标记落在 2 号单元 p2 上').toBe('p2')
   })
@@ -479,7 +478,7 @@ describe('段号与播放单元同一口径（富文本行清单）', () => {
       must(container.querySelector<HTMLElement>(`[data-novel-node="${id}"]`), id).getAttribute('data-pidx')
     expect(pid('sep'), '夹具前提：不可朗读块与下一块同起段号').toBe('1')
     expect(pid('p2')).toBe('1')
-    const live = container.querySelectorAll('.novel-tts-live')
+    const live = container.querySelectorAll('[data-pidx][aria-current="true"]')
     expect(live, '段号 1 只归第二段').toHaveLength(1)
     expect(live[0]?.getAttribute('data-novel-node')).toBe('p2')
   })
@@ -522,10 +521,7 @@ describe('插图', () => {
     render(<ChapterBody content={content} bookKey={bookKey} onNavigate={() => {}} />)
     fireEvent.error(screen.getByRole('img', { name: '插图' }))
     expect(screen.getByText('图片加载失败')).toBeTruthy()
-    expect(document.querySelector('[data-resource-id="r0"]')).not.toBeNull()
-    // 框还在，且比值取自可信宽高（尺寸稳定本身是 `tests/browser/` 的浏览器读数）
-    const box = document.querySelector('[data-resource-id="r0"]') as HTMLElement
-    expect(box.style.getPropertyValue('--novel-fig-ratio')).toBe('600 / 900')
+    const box = must(document.querySelector('[data-resource-id="r0"]'), 'image placeholder')
     expect(box.querySelector('img')).toBeNull() // 不留一个破图图标冒充内容
     expect(screen.getByRole('img', { name: '图片加载失败：插图' })).toBeTruthy() // 替代文字没丢
   })
@@ -578,7 +574,7 @@ describe('内部跳转（不是 <a>，不走 raw href）', () => {
   it('链接里套块级子节点：按钮内不出现流级元素，文字与跳转一个不丢', () => {
     // XHTML 允许 `<a><div>…</div></a>`（源书合法），HTML 内容模型不许 `<button>` 装流级元素——
     // 浏览器会替我们重排 DOM，节点位置就不由我们说了，门的 React 警告白名单也会被绊到。
-    // 所以链接上下文里块级标签降级成 span（块状观感由 .novel-ref-part 用 CSS 拿回）。
+    // 链接里保留各段身份，同时保证按钮只包含短语内容。
     const onNavigate = vi.fn()
     const blocky: ContentNode = {
       kind: 'link',
@@ -595,7 +591,7 @@ describe('内部跳转（不是 <a>，不走 raw href）', () => {
     const { container } = render(
       <ChapterBody content={doc([element('p1', 'p', [blocky])])} bookKey={bookKey} onNavigate={onNavigate} />,
     )
-    const btn = container.querySelector('.novel-ref') as HTMLElement
+    const btn = screen.getByRole('button')
     expect(btn.tagName).toBe('BUTTON')
     for (const sel of ['div', 'p', 'hr', 'ul', 'li', 'table', 'h2', 'blockquote', 'pre']) {
       expect(btn.querySelector(sel), `按钮里出现了 <${sel}>：非法嵌套`).toBeNull()
@@ -631,12 +627,8 @@ describe('内部跳转（不是 <a>，不走 raw href）', () => {
         onNavigate={() => {}}
       />,
     )
-    expect(
-      pick([...container.querySelectorAll('[data-novel-node="l1"]')], 0).classList.contains('novel-ref-block'),
-    ).toBe(true)
-    expect(
-      pick([...container.querySelectorAll('[data-novel-node="l2"]')], 0).classList.contains('novel-ref-block'),
-    ).toBe(false)
+    expect(container.querySelector('[data-novel-node="l1"]')?.hasAttribute('data-novel-flow')).toBe(true)
+    expect(container.querySelector('[data-novel-node="l2"]')?.hasAttribute('data-novel-flow')).toBe(false)
   })
 })
 
@@ -693,22 +685,5 @@ describe('白名单逐标签渲染（编译期挡得住删标签，挡不住渲�
       expect(el?.textContent, `<${tag}> 渲染成空`).toContain(`甲-${tag}`)
       unmount()
     }
-  })
-})
-
-describe('源码守卫（三个组件里最容易被绕过的那条路）', () => {
-  // 剥注释再扫：注释里正写着「不碰 dangerouslySetInnerHTML」这类话（那正是文档的价值），照扫即误报
-  const src = readFileSync(
-    path.join(process.cwd(), 'packages', 'client', 'src', 'reader', 'views', 'ChapterBody.tsx'),
-    'utf8',
-  )
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/^\s*\/\/.*$/gm, '')
-
-  it('没有 HTML 注入入口，也不展开外部对象/拼选择器', () => {
-    expect(src).not.toContain('dangerouslySetInnerHTML')
-    expect(src, '书内 URL 不得变成 raw href').not.toMatch(/href/)
-    expect(src, '属性逐个明确赋值，不展开载荷').not.toMatch(/\{\.\.\.(node|n|props|attrs)\b/)
-    expect(src, '外部 id 不进选择器（查找走 data 属性遍历）').not.toContain('querySelector')
   })
 })

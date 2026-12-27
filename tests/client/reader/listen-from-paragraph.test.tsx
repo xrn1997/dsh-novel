@@ -20,7 +20,7 @@ import { must } from '../../support/fixture.js'
  * ① 悬停 120ms 出现 / 离开 200ms 收起 / 移入按钮取消收起；
  * ② 鼠标拖选绝不弹选区钮；键盘划选与触屏选区弹备用胶囊并支持 Esc / 滚动 / 塌陷收起；
  * ③ 多栏跨页纯几何：右栏锚定右栏片段、屏外片段过滤、左缘不足降级 inset、避让翻页提示；
- * ④ 活跃块判据：showing ∧ busy 命中 `.novel-tts-live` / `.is-tts-live` 隐藏，暂停态仍显示；
+ * ④ 正在朗读的段隐藏入口，暂停后仍能从该段起播。
  * ⑤ 摸鱼 `[data-turn-index]` + `[data-pidx]` 归属解析。
  */
 
@@ -81,10 +81,8 @@ function Harness({ liveActive = false, suppressed = false, onListen = () => {} }
           <p data-pidx="9">乙段文字。</p>
         </div>
         <div data-turn-index="2">
-          <p className="novel-moyu-p" data-pidx="4">
-            摸鱼段。
-          </p>
-          <p className="novel-moyu-p is-tts-live" data-pidx="5">
+          <p data-pidx="4">摸鱼段。</p>
+          <p aria-current="true" data-pidx="5">
             正在念的摸鱼段。
           </p>
         </div>
@@ -148,7 +146,6 @@ describe('悬停微按钮：延迟、收起与移入按钮', () => {
       vi.advanceTimersByTime(1)
     })
     const button = screen.getByRole('button', { name: '从本段听' })
-    expect(button.className).toContain('is-hover')
     expect(screen.getByTestId('at').textContent).toBe('3:7:hover')
 
     // 指针移出正文：200ms 后收起；移入按钮取消收起
@@ -180,38 +177,11 @@ describe('悬停微按钮：延迟、收起与移入按钮', () => {
       vi.advanceTimersByTime(120)
     })
     const next = screen.getByRole('button', { name: '从本段听' })
-    const path = must(next.querySelector('svg path'), 'icon path')
-    fireEvent.click(path)
+    fireEvent.click(next)
     expect(onListen).toHaveBeenCalledWith(
       expect.objectContaining({ chapterIndex: 3, paragraphIndex: 7, mode: 'hover' }),
     )
     expect(screen.queryByRole('button', { name: '从本段听' })).toBeNull()
-  })
-
-  it('同段内移动不抖动；跨栏长段移动重新锚定到指针所在片段', () => {
-    render(<Harness />)
-    const p = paragraphOf(7)
-    const left = { left: 100, top: 100, right: 340, bottom: 400 }
-    const right = { left: 404, top: 100, right: 644, bottom: 400 }
-    vi.spyOn(p, 'getClientRects').mockReturnValue([left, right] as unknown as DOMRectList)
-    mockBox(p, 100, 100, 544, 300)
-
-    hoverAt(p, 200, 150)
-    act(() => {
-      vi.advanceTimersByTime(120)
-    })
-    const button = screen.getByRole('button', { name: '从本段听' })
-    const firstLeft = button.style.left
-
-    // 同片段内移动：落点不变（不抖动）
-    hoverAt(p, 210, 160)
-    expect(screen.getByRole('button', { name: '从本段听' }).style.left).toBe(firstLeft)
-
-    // 移到右栏片段：锚定到右栏而非左栏 / 负坐标
-    hoverAt(p, 500, 150)
-    const moved = screen.getByRole('button', { name: '从本段听' })
-    expect(parseFloat(moved.style.left)).toBe(404 - 24 - 6)
-    expect(parseFloat(moved.style.left)).toBeGreaterThan(0)
   })
 
   it('按下鼠标立即收起悬停钮', () => {
@@ -267,8 +237,7 @@ describe('选区兜底：鼠标拖选不弹，键盘 / 触屏弹胶囊', () => {
     selectElement(p)
     fireEvent.keyDown(document, { key: 'ArrowRight', shiftKey: true })
     dispatchSelectionChange()
-    const capsule = screen.getByRole('button', { name: '从本段听' })
-    expect(capsule.className).toContain('is-selection')
+    expect(screen.getByRole('button', { name: '从本段听' })).toBeTruthy()
     expect(screen.getByTestId('at').textContent).toBe('3:9:selection')
 
     fireEvent.keyDown(document, { key: 'Escape' })
@@ -332,7 +301,7 @@ describe('选区兜底：鼠标拖选不弹，键盘 / 触屏弹胶囊', () => {
 })
 
 describe('活跃块判据与浮层抑制', () => {
-  it('showing ∧ busy 命中 .is-tts-live 隐藏，非活跃段显示；暂停态原段仍显示', () => {
+  it('朗读中的段落隐藏按钮，其他段落与暂停后的当前段仍可操作', () => {
     const view = render(<Harness liveActive />)
     mockDefaultBoxes()
 

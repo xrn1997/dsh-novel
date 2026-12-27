@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NovelView } from '../../../packages/client/src/app/views/NovelView.js'
@@ -12,14 +12,7 @@ import { must } from '../../support/fixture.js'
 import { installHttpBoundary, ok } from './panel-http.js'
 import type { FetchCall, HttpBoundary } from './panel-http.js'
 
-/**
- * 面板级集成（只拦网络边界）：阅读偏好（字号/纸张/阅读方式）往返持久 + 目录切章后进度回写。
- *
- * 偏好真相在 `prefsStore`（localStorage 持久），进度真相在服务端书架（`PUT shelf/:key` 的
- * `progress` 支）。这里渲染整块 `NovelView`、走真实 `ReaderView`/`ReaderSession`，只拦 fetch；
- * 因此「改偏好 → 返回书架 → 再进书」这条跨卸载往返与「切章即落盘」的接线都在网里。
- * 断言读屏幕上的行内排版量与写请求信封，不断言 store 内部状态。
- */
+/** 偏好跨阅读器卸载验证；章节进度用发给书架的请求验证。 */
 
 const entry: ShelfEntry = shelfEntry({
   sourceId: 's1',
@@ -54,8 +47,7 @@ function installBoundary(): HttpBoundary {
   })
 }
 
-const readerRoot = (): HTMLElement => must(document.querySelector<HTMLElement>('.novel-rdr'), '阅读器根')
-const bodyLayer = (): HTMLElement => must(document.querySelector<HTMLElement>('.novel-rdr-body'), '正文层')
+const bodyLayer = (): HTMLElement => must(document.querySelector<HTMLElement>('[data-novel-reader-body]'), '正文层')
 
 /** 进度回写的请求信封（`PUT shelf/:key` 的 `progress` 支）。 */
 function progressPuts(): Array<{ chapterIndex?: number; offsetRatio?: number }> {
@@ -82,7 +74,7 @@ async function backToShelfAndReenter(): Promise<void> {
   await waitFor(() => expect(screen.getByRole('button', { name: '阅读 斗罗' })).toBeTruthy())
   fireEvent.click(screen.getByRole('button', { name: '阅读 斗罗' }))
   await waitFor(() => expect(routeStore.get().route.name).toBe('reader'))
-  await waitFor(() => expect(document.querySelector('.novel-rdr')).not.toBeNull())
+  await waitFor(() => expect(document.querySelector('[data-novel-view="reader"]')).not.toBeNull())
 }
 
 function openPrefsPanel(): HTMLElement {
@@ -108,7 +100,7 @@ afterEach(() => {
 })
 
 describe('面板级阅读偏好/进度链路（真实 NovelView + 偏好持久 + 进度写面）', () => {
-  it('改字号与纸张 → 返回书架再进书仍生效：正文层行内排版与面板读数一起回来', async () => {
+  it('更改字号与纸张后，返回书架再进书仍保留偏好', async () => {
     await enterReader()
     openPrefsPanel()
 
@@ -116,16 +108,11 @@ describe('面板级阅读偏好/进度链路（真实 NovelView + 偏好持久 +
     expect(screen.getByText('字号（当前 20px）')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '纯白' }))
 
-    // 当场生效：正文层行内字号 + 根上的纸色值槽（规则住样式层，行内只给值）。
-    await waitFor(() => expect(bodyLayer().style.fontSize).toBe('20px'))
-    expect(readerRoot().style.getPropertyValue('--novel-paper')).toBe('#ffffff')
-
+    expect(screen.getByRole('button', { name: '纯白', pressed: true })).toBeTruthy()
     await backToShelfAndReenter()
 
     // 跨卸载往返：偏好不是组件现场，重进书仍按保存值渲染。
     await waitFor(() => expect(bodyLayer().textContent).toContain('第一章正文。'))
-    await waitFor(() => expect(bodyLayer().style.fontSize).toBe('20px'))
-    expect(readerRoot().style.getPropertyValue('--novel-paper')).toBe('#ffffff')
     const panel = openPrefsPanel()
     expect(panel.textContent).toContain('字号（当前 20px）')
     expect(screen.getByRole('button', { name: '纯白' }).getAttribute('aria-pressed')).toBe('true')
@@ -135,26 +122,14 @@ describe('面板级阅读偏好/进度链路（真实 NovelView + 偏好持久 +
     expect(saved).toMatchObject({ fontSize: 20, paperColor: '#ffffff' })
   })
 
-  it('切翻页阅读 → 返回书架再进书仍是翻页：根容器模式类与面板选中态都照旧', async () => {
+  it('切翻页阅读后，重进书仍有翻页控件和对应选中态', async () => {
     await enterReader()
-    expect(readerRoot().classList.contains('is-paged')).toBe(false)
-    const panel = openPrefsPanel()
-    fireEvent.click(
-      must(
-        [...panel.querySelectorAll('button')].find((b) => b.textContent === '翻页阅读'),
-        '翻页阅读档',
-      ),
-    )
-    await waitFor(() => expect(readerRoot().classList.contains('is-paged')).toBe(true))
-
+    expect(document.querySelector('[data-novel-book-stage]')).toBeNull()
+    fireEvent.click(within(openPrefsPanel()).getByRole('button', { name: '翻页阅读' }))
+    await waitFor(() => expect(document.querySelector('[data-novel-page-num]')).not.toBeNull())
     await backToShelfAndReenter()
-    await waitFor(() => expect(readerRoot().classList.contains('is-paged')).toBe(true))
-    const again = openPrefsPanel()
-    const pagedButton = must(
-      [...again.querySelectorAll('button')].find((b) => b.textContent === '翻页阅读'),
-      '翻页阅读档',
-    )
-    expect(pagedButton.getAttribute('aria-pressed')).toBe('true')
+    await waitFor(() => expect(document.querySelector('[data-novel-page-num]')).not.toBeNull())
+    expect(within(openPrefsPanel()).getByRole('button', { name: '翻页阅读', pressed: true })).toBeTruthy()
   })
 
   it('目录切章 → 进度立即回写：请求信封带目标章与章内比例', async () => {

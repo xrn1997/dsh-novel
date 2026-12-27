@@ -102,6 +102,7 @@ export function ReaderTopBar(props: {
   return (
     <div
       ref={barRef}
+      data-novel-reader-bar
       className={darkController ? 'novel-dark novel-rdr-bar' : 'novel-rdr-bar'}
       style={{ position: 'sticky', top: 0, zIndex: toolbarZ }}
     >
@@ -138,9 +139,9 @@ export function ReaderTopBar(props: {
         <span className="novel-rdr-chap-row">
           {toc === null ? (
             <span className="novel-rdr-chap">{t('reader.tocLoading')}</span>
-          ) : (
+          ) : toc.length === 0 ? null : (
             <>
-              <span className="novel-rdr-chap">
+              <span className="novel-rdr-chap" data-novel-current-chapter>
                 {toc[currentChapter] === undefined
                   ? ''
                   : displayChapterTitle(toc[currentChapter].name, currentChapter, t)}

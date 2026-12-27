@@ -25,7 +25,7 @@ import { findScrollport } from '../scrollport.js'
 
 const HOVER_SHOW_MS = 120
 const HOVER_HIDE_MS = 200
-const LIVE_SELECTOR = '.novel-tts-live, .is-tts-live'
+const LIVE_SELECTOR = '[data-pidx][aria-current="true"]'
 
 export type ListenFromMode = 'hover' | 'selection'
 
@@ -150,7 +150,7 @@ function measureHoverContext(root: HTMLElement, options: HoverMeasureOptions): H
     const clip = isUsableRect(intersected) ? intersected : viewportRect
     const stageEl = options.stageSelector !== undefined ? root.closest<HTMLElement>(options.stageSelector) : null
     const stageRect = stageEl?.getBoundingClientRect() ?? null
-    const hint = stageEl?.querySelector<HTMLElement>('.novel-book-zone-hint.left') ?? null
+    const hint = stageEl?.querySelector<HTMLElement>('[data-novel-prev-hint]') ?? null
     const hintBox = hint?.getBoundingClientRect() ?? null
     const avoid = hintBox !== null && isUsableRect(hintBox) ? hintBox : null
     return {
@@ -176,7 +176,7 @@ function measureHoverContext(root: HTMLElement, options: HoverMeasureOptions): H
     if (bottom > 0) clip = { ...clip, bottom: Math.max(clip.top, clip.bottom - bottom) }
   } else {
     // 摸鱼吸底输入座（sticky bottom:0，z 9）盖在滚动视口底部：可见盒底收在座顶，按钮不躲到它后面。
-    const seat = root.querySelector<HTMLElement>('.novel-moyu-composer-seat')
+    const seat = root.querySelector<HTMLElement>('[data-novel-moyu-seat]')
     const seatRect = seat?.getBoundingClientRect() ?? null
     if (seatRect !== null && isUsableRect(seatRect) && seatRect.top < clip.bottom && seatRect.bottom > clip.top) {
       clip = { ...clip, bottom: Math.max(clip.top, seatRect.top) }

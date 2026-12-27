@@ -179,7 +179,7 @@ export function ReaderView({
     mountRef: readerRoot,
     kind: isPaged ? 'page' : 'scroll',
     ...(isPaged
-      ? { clipSelector: '.novel-book-track-clip', stageSelector: '.novel-book-stage' }
+      ? { clipSelector: '[data-novel-spread]', stageSelector: '[data-novel-book-stage]' }
       : { topInset: () => barRef.current?.getBoundingClientRect().height ?? 0, bottomInset: followBottomInset }),
     liveActive: listen.showing && listen.busy,
     suppressed: isMoyu || sceneState.surface !== null || sceneState.askShelf || ttsSettingsOpen,
@@ -213,7 +213,7 @@ export function ReaderView({
   useEffect(() => {
     const drawerEl = drawerRef.current
     if (sceneState.surface !== 'toc' || drawerEl === null) return
-    const headerHeight = drawerEl.querySelector('.novel-drawer-top')?.getBoundingClientRect().height ?? 0
+    const headerHeight = drawerEl.querySelector('[data-novel-drawer-header]')?.getBoundingClientRect().height ?? 0
     centerInScroller(drawerEl, drawerEl.querySelector('[aria-current="true"]'), headerHeight)
   }, [sceneState.surface, navActive, tocLocateTick])
   // 下载和取消共用一条流，导出失败与阅读失败分开显示。

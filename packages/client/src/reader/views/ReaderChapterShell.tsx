@@ -27,7 +27,11 @@ export const ChapterShell = memo(function ChapterShell(props: {
       data-chapter={index}
     >
       {/* h2 不是 h3：阅读器这一屏没有更高的标题占位，从 h3 起等于给读屏一份断了头的大纲 */}
-      {!(content.kind === 'rich' && content.titleInBody) && <h2 className="novel-rdr-mark">{name}</h2>}
+      {!(content.kind === 'rich' && content.titleInBody) && (
+        <h2 data-novel-heading className="novel-rdr-mark">
+          {name}
+        </h2>
+      )}
       {page && props.pdf && <PdfPageView page={page} name={name} bookKey={bookKey} view={props.pdf} />}
       {body && (
         <ChapterBody

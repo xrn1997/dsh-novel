@@ -146,7 +146,7 @@ export function ReaderNotes({
             {t('common.close')}
           </button>
         </div>
-        <div className="novel-notes-body" ref={bodyRef}>
+        <div data-novel-notes-body className="novel-notes-body" ref={bodyRef}>
           {state.phase === 'loading' && <div className="novel-muted novel-note-sm">{t('reader.notesLoading')}</div>}
           {state.phase === 'error' && <ErrorBanner error={state.error} onRetry={retry} />}
           {state.phase === 'ready' && <ChapterBody content={state.content} bookKey={bookKey} onNavigate={follow} />}

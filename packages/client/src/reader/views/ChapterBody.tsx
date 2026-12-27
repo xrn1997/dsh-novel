@@ -97,6 +97,7 @@ function renderNode(node: ContentNode, index: number, ctx: Ctx): ReactNode {
       return ctx.inLink ? (
         <span
           key={keyOf(node, index)}
+          data-novel-flow
           className="novel-ref-part novel-ref-rule"
           id={domNodeId(ctx, node.id)}
           data-novel-node={node.id}
@@ -106,12 +107,14 @@ function renderNode(node: ContentNode, index: number, ctx: Ctx): ReactNode {
       )
     case 'image':
       return <Figure key={keyOf(node, index)} node={node} ctx={ctx} />
-    case 'link':
+    case 'link': {
+      const block = hasBlockChild(node.children)
       return (
         <button
           key={keyOf(node, index)}
           type="button"
-          className={hasBlockChild(node.children) ? 'novel-ref novel-ref-block' : 'novel-ref'}
+          data-novel-flow={block || undefined}
+          className={block ? 'novel-ref novel-ref-block' : 'novel-ref'}
           id={domNodeId(ctx, node.id)}
           data-novel-node={node.id}
           data-novel-role={node.role}
@@ -120,6 +123,7 @@ function renderNode(node: ContentNode, index: number, ctx: Ctx): ReactNode {
           {node.children.map((child, i) => renderNode(child, i, { ...ctx, inLink: true }))}
         </button>
       )
+    }
     case 'element':
       return <ElementNode key={keyOf(node, index)} node={node} ctx={ctx} />
   }
@@ -187,6 +191,8 @@ function ElementNode({ node, ctx }: { node: Extract<ContentNode, { kind: 'elemen
     'data-novel-node': string
     className?: string
     'data-pidx'?: string
+    'data-novel-flow'?: true
+    'aria-current'?: true
     rowSpan?: number
     colSpan?: number
     start?: number
@@ -196,8 +202,11 @@ function ElementNode({ node, ctx }: { node: Extract<ContentNode, { kind: 'elemen
     'data-novel-node': node.id,
   }
   if (paragraph !== undefined) attrs['data-pidx'] = String(paragraph)
-  if (downgrade) attrs.className = live ? 'novel-ref-part novel-tts-live' : 'novel-ref-part'
-  else if (live) attrs.className = 'novel-tts-live'
+  if (live) attrs['aria-current'] = true
+  if (downgrade) {
+    attrs['data-novel-flow'] = true
+    attrs.className = live ? 'novel-ref-part novel-tts-live' : 'novel-ref-part'
+  } else if (live) attrs.className = 'novel-tts-live'
   if (cell && node.rowSpan !== null) attrs.rowSpan = node.rowSpan
   if (cell && node.colSpan !== null) attrs.colSpan = node.colSpan
   if (!downgrade && node.tag === 'ol' && node.start !== null) attrs.start = node.start
@@ -217,6 +226,7 @@ function Figure({ node, ctx }: { node: Extract<ContentNode, { kind: 'image' }>; 
   const ratio = sized ? `${node.width} / ${node.height}` : undefined
   return (
     <span
+      data-novel-flow
       className="novel-fig"
       id={domNodeId(ctx, node.id)}
       data-novel-node={node.id}
@@ -308,6 +318,7 @@ export const ChapterBody = memo(function ChapterBody({
             <p
               key={i}
               data-pidx={lineOffsets?.[i] ?? paragraphBase + i}
+              aria-current={i === liveLine ? true : undefined}
               className={i === liveLine ? 'novel-tts-live' : undefined}
             >
               {para}

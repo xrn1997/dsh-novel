@@ -14,12 +14,12 @@ interface FakeNode {
 
 interface NodeOpts {
   tagName?: string
-  className?: string
+  flow?: boolean
   inCell?: boolean
 }
 
 const elNode = (attrs: Record<string, string>, top: number, height = 20, opts: NodeOpts = {}): FakeNode => ({
-  attrs: opts.className === undefined ? attrs : { ...attrs, class: opts.className },
+  attrs: opts.flow ? { ...attrs, 'data-novel-flow': '' } : attrs,
   tagName: opts.tagName ?? 'P',
   top,
   height,
@@ -41,7 +41,7 @@ const pidxNode = (pidx: number, top: number, height = 20): FakeNode =>
   elNode({ 'data-pidx': String(pidx) }, top, height)
 
 const headingNode = (top: number, height = 40): FakeNode =>
-  elNode({ class: 'novel-rdr-mark' }, top, height, { tagName: 'H2' })
+  elNode({ 'data-novel-heading': '' }, top, height, { tagName: 'H2' })
 
 interface FakeBlock extends FakeNode {
   nodes: FakeNode[]
@@ -49,9 +49,6 @@ interface FakeBlock extends FakeNode {
 }
 
 const matchesSelector = (el: FakeNode, selector: string): boolean => {
-  if (selector === 'h2.novel-rdr-mark') {
-    return el.tagName.toUpperCase() === 'H2' && (el.attrs['class']?.split(/\s+/).includes('novel-rdr-mark') ?? false)
-  }
   if (selector.startsWith('[') && selector.endsWith(']')) {
     return selector.slice(1, -1) in el.attrs
   }
@@ -209,20 +206,20 @@ describe('createReaderGeometry（ReaderPort 的纯几何实现）', () => {
       node('em1', 12, 18, { tagName: 'EM' }), // 第 1 行内嵌行内节点，已滚出 viewTop=80
       node('b1', 32, 18, { tagName: 'STRONG' }),
       node('br1', 50, 0, { tagName: 'BR' }),
-      node('sp1', 52, 16, { tagName: 'SPAN', className: 'inline' }),
-      node('lnk1', 54, 16, { tagName: 'BUTTON', className: 'novel-ref' }),
+      node('sp1', 52, 16, { tagName: 'SPAN' }),
+      node('lnk1', 54, 16, { tagName: 'BUTTON' }),
     ])
     const c1 = block(248, 300, [node('c1-p0', 248, 80)])
     // viewTop = 80：仍在第 0 章 p1 下半段，绝不因 em1/lnk1 已离线而跳去第 1 章 c1-p0
     expect(currentNodeOf([asEl(c0), asEl(c1)], 80)).toEqual({ index: 0, nodeId: 'p1', offsetWithinNode: 70 })
   })
 
-  it('currentNodeOf：.novel-fig / .novel-ref-part / .novel-ref-block 占独立块带，参与定位', () => {
+  it('currentNodeOf 将插图、块级链接和链接内分段作为独立定位点', () => {
     const c0 = block(0, 400, [
-      node('fig1', 10, 40, { tagName: 'SPAN', className: 'novel-fig' }),
-      node('refblk', 90, 120, { tagName: 'BUTTON', className: 'novel-ref novel-ref-block' }),
-      node('refpart1', 90, 40, { tagName: 'SPAN', className: 'novel-ref-part' }),
-      node('refpart2', 150, 60, { tagName: 'SPAN', className: 'novel-ref-part' }),
+      node('fig1', 10, 40, { tagName: 'SPAN', flow: true }),
+      node('refblk', 90, 120, { tagName: 'BUTTON', flow: true }),
+      node('refpart1', 90, 40, { tagName: 'SPAN', flow: true }),
+      node('refpart2', 150, 60, { tagName: 'SPAN', flow: true }),
     ])
     // viewTop = 65 落在 fig1 [10, 50] 之后空档 → 归 refblk
     expect(currentNodeOf([asEl(c0)], 65)).toEqual({ index: 0, nodeId: 'refblk', offsetWithinNode: -25 })
@@ -234,7 +231,7 @@ describe('createReaderGeometry（ReaderPort 的纯几何实现）', () => {
   it('currentNodeOf：段内插图已整条离线、父段尾部仍跨线时，不翻到下一段（嵌套块不造假空档）', () => {
     const c0 = block(0, 300, [
       node('p1', 10, 190), // 父段 [10,200] 尾部跨线
-      node('fig1', 50, 70, { tagName: 'SPAN', className: 'novel-fig' }), // 段内图 [50,120] 已离线
+      node('fig1', 50, 70, { tagName: 'SPAN', flow: true }), // 段内图 [50,120] 已离线
       node('p2', 220, 50), // 下一段 [220,270] 在下方
     ])
     expect(currentNodeOf([asEl(c0)], 150)).toEqual({ index: 0, nodeId: 'p1', offsetWithinNode: 140 })

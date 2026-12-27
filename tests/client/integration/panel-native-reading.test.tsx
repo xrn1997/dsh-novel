@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   planarNavigation,
   type BookNavigation,
@@ -24,10 +24,6 @@ import { FakeAudio } from '../tts/tts-fakes.js'
 import { shelfEntry } from '../../support/shelf-fixture.js'
 import { deferred } from '../../support/async.js'
 import { installHttpBoundary, ok, urlOf } from './panel-http.js'
-
-beforeEach(() => {
-  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-})
 
 afterEach(() => {
   cleanup()

@@ -661,7 +661,10 @@ export async function uploadBytes(
 
 /** 导入落点：无告警 → 阅读器；有告警 → 停在书架的回执卡（等两者之一出现） */
 async function settleImport(s: PageSession): Promise<'reader' | 'receipt'> {
-  await s.page.waitForSelector('[data-novel-view="reader"], .novel-import-note', { timeout: 20_000 })
+  await s.page.waitForSelector(
+    '[data-novel-view="reader"], [data-novel-view="shelf"] [role="status"]:has(button:has-text("开始阅读"))',
+    { timeout: 20_000 },
+  )
   return (await s.page.$('[data-novel-view="reader"]')) === null ? 'receipt' : 'reader'
 }
 

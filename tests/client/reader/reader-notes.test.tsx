@@ -77,11 +77,11 @@ describe('只读补充文档', () => {
     expect(apiGet).toHaveBeenCalledWith('local/document?id=local%3Ab1&documentId=d1')
   })
 
-  it('落位只滚面板自己：按锚点几何滚 .novel-notes-body，绝不借 scrollIntoView', async () => {
+  it('落位只滚面板自己：按锚点几何滚动脚注正文，绝不借 scrollIntoView', async () => {
     // 几何由本用例给出（jsdom 无排版）：p1 在面板体中心之上、a2 在下方很远，于是「写入的那个数」
     // 本身就证明落位瞄准的是 a2。真布局与「主滚动没被改」由 tests/browser 那两条钉。
     const stub = stubLayout((el) =>
-      el.classList.contains('novel-notes-body')
+      el.hasAttribute('data-novel-notes-body')
         ? rect(0, 400)
         : el.getAttribute('data-novel-node') === 'a2'
           ? rect(900, 20)
@@ -94,7 +94,9 @@ describe('只读补充文档', () => {
       render(panel(deps, { kind: 'supplement', documentId: 'd1', anchorId: 'a2' }))
       await waitFor(() => expect(screen.getByText('锚点段')).toBeTruthy())
       // 锚点中心 910 − 面板体中心 200 = 710；除面板自身之外不许有第二次滚动
-      await waitFor(() => expect(stub.scrolls.map((w) => [w.el.className, w.to])).toEqual([['novel-notes-body', 710]]))
+      await waitFor(() =>
+        expect(stub.scrolls.map((w) => [w.el.hasAttribute('data-novel-notes-body'), w.to])).toEqual([[true, 710]]),
+      )
       expect(stub.into, 'scrollIntoView 会连可滚祖先一起滚——那正是「开面板改写主阅读位置」的根因').toEqual([])
     } finally {
       stub.restore()
@@ -105,7 +107,7 @@ describe('只读补充文档', () => {
     // 长脚注（一个容器装着好几段）居中在面板里，第一段会跑到视口上方——目标比容器还高时，居中
     // 必然把开头推到外面。装不下时露头：目标顶边贴容器顶边。
     const stub = stubLayout((el) =>
-      el.classList.contains('novel-notes-body')
+      el.hasAttribute('data-novel-notes-body')
         ? rect(0, 400)
         : el.getAttribute('data-novel-node') === 'a2'
           ? rect(900, 3000)
@@ -115,7 +117,9 @@ describe('只读补充文档', () => {
       const deps = makeReaderDeps({ apiGet: vi.fn(async () => doc([para('a2', '长脚注正文')])) })
       render(panel(deps, { kind: 'supplement', documentId: 'd1', anchorId: 'a2' }))
       await waitFor(() => expect(screen.getByText('长脚注正文')).toBeTruthy())
-      await waitFor(() => expect(stub.scrolls.map((w) => [w.el.className, w.to])).toEqual([['novel-notes-body', 900]]))
+      await waitFor(() =>
+        expect(stub.scrolls.map((w) => [w.el.hasAttribute('data-novel-notes-body'), w.to])).toEqual([[true, 900]]),
+      )
     } finally {
       stub.restore()
     }

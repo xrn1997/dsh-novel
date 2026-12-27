@@ -636,13 +636,14 @@ export function BookStage(props: BookStageProps): ReactNode {
       onTouchEnd={onTouchEnd}
     >
       {/* 外层硬壳书封：提供物理书封边、中央书脊凹槽与桌面立体投影 */}
-      <div className={isDouble ? 'novel-book-cover is-spread' : 'novel-book-cover is-single'}>
+      <div data-novel-book-cover className={isDouble ? 'novel-book-cover is-spread' : 'novel-book-cover is-single'}>
         {isDouble && <div className="novel-book-binding-back" aria-hidden="true" />}
         <div className="novel-book-edge novel-book-edge-left" aria-hidden="true" />
         {/* 书页本体块：底部叠页与拱形底衬同属一个坐标系，确保中缝与弯弧像素级对齐 */}
         <div
           className={isDouble ? 'novel-book-shell is-spread' : 'novel-book-shell is-single'}
           style={shellStyle}
+          data-novel-book-shell
           onClick={onBookClick}
         >
           {isDouble ? (
@@ -659,7 +660,7 @@ export function BookStage(props: BookStageProps): ReactNode {
               <div className="novel-book-arch novel-book-arch-single" aria-hidden="true" />
             </>
           )}
-          <span className="novel-book-zone-hint left" aria-hidden="true">
+          <span data-novel-prev-hint className="novel-book-zone-hint left" aria-hidden="true">
             <Icon name="left" size={14} />
           </span>
           <span className="novel-book-zone-hint right" aria-hidden="true">
@@ -688,6 +689,8 @@ export function BookStage(props: BookStageProps): ReactNode {
                     bodyRef.current = el
                   }}
                   className={trackClass}
+                  data-novel-book-track
+                  aria-busy={!trackSettled}
                   style={trackStyle}
                 >
                   <div
@@ -706,7 +709,9 @@ export function BookStage(props: BookStageProps): ReactNode {
                         view={props.pdf}
                       />
                     ) : content.kind === 'rich' && content.titleInBody ? null : (
-                      <h2 className="novel-rdr-mark">{chapterName}</h2>
+                      <h2 data-novel-heading className="novel-rdr-mark">
+                        {chapterName}
+                      </h2>
                     )}
                     {body !== null && (
                       <ChapterBody

@@ -25,10 +25,7 @@ import type { ItemSpan } from './viewport-top.js'
 const HEAD_ANCHOR = 'pidx:head'
 
 function chapterHeadingElement(block: Element): Element | null {
-  for (const el of block.querySelectorAll('h2.novel-rdr-mark')) {
-    if (el.getAttribute('class')?.split(/\s+/).includes('novel-rdr-mark') === true) return el
-  }
-  return null
+  return block.querySelectorAll('[data-novel-heading]')[0] ?? null
 }
 
 function parsePidxAnchor(anchorId: string): { raw: string; pidx: number } | null {
@@ -150,28 +147,12 @@ export function createReaderGeometry(source: ReaderGeometrySource): ReaderPort {
 
 const PHRASING_DOM_TAGS: ReadonlySet<string> = new Set([...PHRASING_TAGS].map((tag) => tag.toUpperCase()))
 
-/** 节点形状：几何过滤只认这三个读数，浏览器门把同一形状从页内序列化后复用同一判据。 */
-interface NovelNodeShape {
-  tagName: string
-  className: string | null
-  /** 是否落在表格单元格内（单元格自己也算）：由调用方按 `closest('td, th')` 填 */
-  inTableCell: boolean
-}
-
-/** 节点是否占一条独立纵向块带：排除段落内短语子元素与并排表格单元格（它们滚出后会让父段误判进空档）。
- *  短语词表与渲染降级共用 `shared/content-tags.ts` 的 `PHRASING_TAGS`，不在这里另抄一份；
- *  `.novel-fig` 与 `.novel-ref-part` 虽渲染成 span 却占独立块带，`.novel-ref-block` 是块级链接，三者保留。 */
-export function isFlowNovelNode({ tagName, className, inTableCell }: NovelNodeShape): boolean {
-  if (inTableCell) return false
-  const tag = tagName.toUpperCase()
-  const classes = className === null ? null : className.trim().split(/\s+/)
-  if (tag === 'SPAN') {
-    return classes !== null && (classes.includes('novel-fig') || classes.includes('novel-ref-part'))
-  }
-  if (tag === 'BUTTON') {
-    return classes !== null && classes.includes('novel-ref-block')
-  }
-  return tag !== 'BR' && !PHRASING_DOM_TAGS.has(tag)
+/** 短语和并排单元格不单独定位。插图、块级链接和链接内降级的块由渲染器标明实际布局。 */
+function isFlowNovelNode(el: Element): boolean {
+  if (el.closest('td, th') !== null) return false
+  if (el.getAttribute('data-novel-flow') !== null) return true
+  const tag = el.tagName.toUpperCase()
+  return tag !== 'BR' && tag !== 'BUTTON' && !PHRASING_DOM_TAGS.has(tag)
 }
 
 /** 视口顶所在的正文节点：先按章块过 `crossedIndex` 判章，再在同一章内判节点（与进度锚点、听书探针
@@ -194,13 +175,7 @@ export function currentNodeOf(blocks: ReadonlyArray<HTMLElement | null>, viewTop
   }
   const richNodes = novelNodes(block)
   if (richNodes.length > 0) {
-    const flowNodes = richNodes.filter((el) =>
-      isFlowNovelNode({
-        tagName: el.tagName,
-        className: el.getAttribute('class'),
-        inTableCell: el.closest('td, th') !== null,
-      }),
-    )
+    const flowNodes = richNodes.filter(isFlowNovelNode)
     // 整章只剩行内节点时保留原候选：宁可把行内节点当锚点，也不让采点整章丢失。
     // 这条兜底只管「丢不丢锚点」，不参与空档归项——别把它读成缝归例外。
     const candidates = flowNodes.length > 0 ? flowNodes : richNodes
@@ -272,7 +247,7 @@ export function elementLeftForParagraph(el: Element, trackLeft: number, listenPa
 }
 
 export function findLiveParagraphElement(track: HTMLElement, listenParagraph: number): Element | null {
-  return track.querySelector('.novel-tts-live') ?? listenParagraphElement(track, listenParagraph)
+  return track.querySelector('[data-pidx][aria-current="true"]') ?? listenParagraphElement(track, listenParagraph)
 }
 
 const spansCache = new WeakMap<HTMLElement, { epoch: number; spans: ParagraphHorizontalSpan[] }>()

@@ -45,7 +45,7 @@ export function ReaderTocDrawer(props: {
   return (
     <div className={darkController ? 'novel-drawer-slot novel-dark' : 'novel-drawer-slot'}>
       <div ref={drawerRef} className="novel-drawer" role="dialog" aria-label={t('reader.contents')}>
-        <div className="novel-drawer-top">
+        <div className="novel-drawer-top" data-novel-drawer-header>
           <div className="novel-panel-head">
             <span className="novel-panel-head-title">
               {t('reader.contents')}

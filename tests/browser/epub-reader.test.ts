@@ -12,7 +12,7 @@ import type { Browser } from 'playwright'
 import iconv from 'iconv-lite'
 import type { BookNavigation, ChapterContent, ContentNode, ShelfEntry } from '@dsh-novel/shared/wire.js'
 import { LOCAL_SOURCE_ID, queries } from '@dsh-novel/shared/wire.js'
-import { isFlowNovelNode } from '../../packages/client/src/reader/reader-geometry.js'
+import { PHRASING_TAGS } from '@dsh-novel/shared/content-tags.js'
 import { crossedIndex, spanRelativeTo } from '../../packages/client/src/reader/viewport-top.js'
 import { must, pick } from '../support/fixture.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
@@ -130,12 +130,11 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
 
   /** 真浏览器里的亚像素容差：量具的事，不是判据的一部分（判据的边界是精确的 `<=`）。 */
   const SUBPIXEL = 0.5
+  const inlineTags = new Set<string>(['br', 'button', ...PHRASING_TAGS])
 
   /**
-   * 视口顶所在的章与节点（视口顶 = .novel-main 的 rect.top）。判据与过滤符号吃产品同一份
-   * （`client/reader/viewport-top.ts` 的 `crossedIndex`、`client/reader/reader-geometry.ts` 的 `isFlowNovelNode`）；
-   * 本门只从真 DOM 收区间与节点元数据，「先定章、再过滤、空则保留原候选」的组合按同一口径重写；
-   * 只复用判据与过滤符号，不复用 `currentNodeOf` 的整条组合——组合喂产品，门就会与实现一起错。
+   * 视口顶所在的章与节点。测量真实正文区间，复用跨越判据与行内词表。
+   * 独占一行的图、朗读段及包住它们的链接按正文语义认，排除表格单元格和普通行内短语。
    */
   const probe = async (
     s: PageSession,
@@ -149,8 +148,8 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
       const main = document.querySelector('[data-novel-main]') as HTMLElement
       // 视口顶 = **看得见的正文顶**：顶条是 sticky 覆盖层，盖住内容最上面约 40px，
       // 读数的口径与阅读会话的 `topInset` 相同（见 `README.md`「界面与交互」的阅读器条目）。
-      const bar = document.querySelector<HTMLElement>('.novel-rdr-bar')
-      const viewTop = main.getBoundingClientRect().top + (bar === null ? 0 : bar.getBoundingClientRect().height)
+      const bar = document.querySelector('[data-novel-reader-bar]') as HTMLElement
+      const viewTop = bar.getBoundingClientRect().bottom
       return {
         blocks: [...document.querySelectorAll('[data-chapter]')].map((b) => {
           const br = b.getBoundingClientRect()
@@ -162,8 +161,10 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
               const nr = el.getBoundingClientRect()
               return {
                 id: el.getAttribute('data-novel-node') ?? '',
-                tag: el.tagName,
-                cls: el.getAttribute('class'),
+                tag: el.localName,
+                block:
+                  el.matches('[data-resource-id], [data-pidx]') ||
+                  (el.hasAttribute('data-novel-role') && !!el.querySelector('[data-resource-id], [data-pidx]')),
                 inCell: el.closest('td, th') !== null,
                 top: nr.top - viewTop,
                 bottom: nr.bottom - viewTop,
@@ -176,10 +177,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
     })
     const chapterAt = crossedIndex(raw.blocks, (b) => spanRelativeTo(b.top, b.bottom, SUBPIXEL))
     const block = chapterAt === -1 ? undefined : raw.blocks[chapterAt]
-    const flowNodes =
-      block === undefined
-        ? []
-        : block.nodes.filter((n) => isFlowNovelNode({ tagName: n.tag, className: n.cls, inTableCell: n.inCell }))
+    const flowNodes = block?.nodes.filter((n) => !n.inCell && (n.block || !inlineTags.has(n.tag))) ?? []
     const candidates = flowNodes.length > 0 ? flowNodes : (block?.nodes ?? [])
     const nodeAt = crossedIndex(candidates, (n) => spanRelativeTo(n.top, n.bottom, SUBPIXEL))
     const hit = nodeAt === -1 ? undefined : candidates[nodeAt]
@@ -191,14 +189,12 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
     }
   }
 
-  /** 某个节点相对视口顶的偏移（锚点落位、重排前后比它） */
   /** 节点相对**看得见的正文顶**（顶条下沿）的偏移：0 = 停在顶条下沿，负数 = 在条后的遮挡带里。
    *  与阅读会话的 `topInset` 同一口径——按裸 `[data-novel-main]` 顶量会把顶条盖住的那 40px 当成可见。 */
   const offsetOf = (s: PageSession, nodeId: string): Promise<number | null> =>
     s.page.evaluate((id) => {
-      const main = document.querySelector('[data-novel-main]') as HTMLElement
-      const bar = document.querySelector<HTMLElement>('.novel-rdr-bar')
-      const viewTop = main.getBoundingClientRect().top + (bar === null ? 0 : bar.getBoundingClientRect().height)
+      const bar = document.querySelector('[data-novel-reader-bar]') as HTMLElement
+      const viewTop = bar.getBoundingClientRect().bottom
       const el = document.querySelector(`[data-chapter] [data-novel-node="${id}"]`)
       return el === null ? null : el.getBoundingClientRect().top - viewTop
     }, nodeId)
@@ -219,9 +215,8 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
    *  会把上一章补回来，节点坐标跟着前插整体挪位；节点身份跨重挂不可比，「章块 + 章内比例」才是存档口径。 */
   const blockBox = (s: PageSession, index: number): Promise<{ top: number; height: number } | null> =>
     s.page.evaluate((i) => {
-      const main = document.querySelector('[data-novel-main]') as HTMLElement
-      const bar = document.querySelector<HTMLElement>('.novel-rdr-bar')
-      const viewTop = main.getBoundingClientRect().top + (bar === null ? 0 : bar.getBoundingClientRect().height)
+      const bar = document.querySelector('[data-novel-reader-bar]') as HTMLElement
+      const viewTop = bar.getBoundingClientRect().bottom
       const el = document.querySelector(`[data-chapter="${i}"]`)
       if (el === null) return null
       const r = el.getBoundingClientRect()
@@ -232,29 +227,32 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
   const loadedChapters = (s: PageSession): Promise<number[]> =>
     s.page.$$eval('[data-chapter]', (els) => els.map((e) => Number(e.getAttribute('data-chapter'))))
 
+  const drawer = (s: PageSession) => s.page.getByRole('dialog', { name: '目录', exact: true })
+  const leafButtons = (s: PageSession) => drawer(s).getByRole('listitem').getByRole('button')
   const openDrawer = async (s: PageSession): Promise<void> => {
     await s.page.click('button[aria-label="目录"]')
-    await s.page.waitForSelector('.novel-drawer-item', { timeout: 8_000 })
+    await leafButtons(s).first().waitFor({ timeout: 8_000 })
     await settle(300)
   }
   const clickLeaf = async (s: PageSession, label: string): Promise<void> => {
-    await s.page.evaluate((text) => {
-      const hit = [...document.querySelectorAll('.novel-drawer-item')].find((b) => b.textContent === text)
-      if (hit === undefined) throw new Error(`目录里没有条目「${text}」`)
-      ;(hit as HTMLButtonElement).click()
-    }, label)
+    await drawer(s).getByRole('button', { name: label, exact: true }).click()
   }
-  const drawerLeaves = (s: PageSession): Promise<string[]> =>
-    s.page.$$eval('.novel-drawer-item', (els) => els.map((e) => e.textContent))
+  const drawerLeaves = (s: PageSession): Promise<string[]> => leafButtons(s).allTextContents()
 
-  /**
-   * 工具栏细线 `--novel-pct` = (章号+1)/章数——**会话「读到第几章」的 DOM 投影**。短章在线书里
-   * 滚动被 clamp，「哪块在视口顶」量不出阅读位置，这个值来自会话自己的 truth，正好补上那一格。
-   */
-  const currentPct = (s: PageSession): Promise<string> =>
-    s.page.evaluate(() =>
-      (document.querySelector('.novel-rdr-trail') as HTMLElement).style.getPropertyValue('--novel-pct'),
-    )
+  /** 短章节滚动范围不足时，读工具栏显示的当前章。 */
+  const currentChapter = (s: PageSession) => s.page.textContent('[data-novel-current-chapter]')
+  const coverSize = (s: PageSession, title: string) =>
+    s.page
+      .getByRole('button', { name: `阅读 ${title}`, exact: true })
+      .locator('img')
+      .evaluate(
+        async (img: HTMLImageElement) => {
+          await img.decode()
+          return { w: img.naturalWidth, h: img.naturalHeight }
+        },
+        undefined,
+        { timeout: 10_000 },
+      )
 
   /** 某章块是否在视口内可见（短书里落位被 clamp 时的可测口径） */
   const chapterVisible = (s: PageSession, index: number): Promise<boolean> =>
@@ -276,10 +274,11 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
       await s.page.waitForSelector('[data-chapter] [data-novel-node]', { timeout: 20_000 })
       await settle(900)
 
-      expect(await s.page.textContent('.novel-rdr-book')).toBe('图文样本')
+      const bar = s.page.locator('[data-novel-reader-bar]')
+      expect(await bar.getByText('图文样本', { exact: true }).isVisible()).toBe(true)
       // 总章数由读数「N / M」的分母承担（条上不再单独写一句「共 M 章」）。
       // 整句一起钉：`toContain('/ 2')` 会同时放过「1 / 20」与「3 / 2」，那种断言只证明有个斜杠。
-      expect(await s.page.textContent('.novel-rdr-pos')).toBe('1 / 2')
+      expect(await bar.getByText('1 / 2', { exact: true }).isVisible()).toBe(true)
 
       const dom = await s.page.evaluate(() => {
         const q = (sel: string) => document.querySelector(`[data-chapter="0"] ${sel}`)
@@ -305,7 +304,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
           sectionTag: q('[data-novel-node="n29"]')?.tagName,
           uTags: document.querySelectorAll('[data-chapter="0"] u').length,
           bodyWidth: Math.round(
-            (document.querySelector('.novel-rdr-body') as HTMLElement).getBoundingClientRect().width,
+            (document.querySelector('[data-novel-reader-body]') as HTMLElement).getBoundingClientRect().width,
           ),
           mainWidth: Math.round(
             (document.querySelector('[data-novel-main]') as HTMLElement).getBoundingClientRect().width,
@@ -316,7 +315,8 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
         dom.mainWidth,
         '宿主面板宽度要真的给到阅读区（挂载点是 flex 容器时会退化成 327px 的假窄屏）',
       ).toBeGreaterThan(900)
-      expect(dom.bodyWidth, '正文列按 --novel-measure 收窄（默认 680px）').toBeGreaterThan(600)
+      expect(dom.bodyWidth, '正文列在宽屏上保留足够阅读宽度').toBeGreaterThan(600)
+      expect(dom.bodyWidth).toBeLessThan(dom.mainWidth)
       expect(dom.strong).toBe('粗')
       expect(dom.em).toBe('斜')
       // 裸 `tr` 在渲染期收进隐含 `<tbody>`：与浏览器解析同一份 HTML 得到的树一致，React 不再报
@@ -342,12 +342,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
 
       // 封面：回书架看卡片上的真解码（不是「img 标签在场」）
       await s.page.click('button:has-text("书架")')
-      await s.page.waitForSelector('[data-novel-view="shelf"] .novel-card img', { timeout: 10_000 })
-      const cover = await s.page.evaluate(() => {
-        const img = document.querySelector('[data-novel-view="shelf"] .novel-card img') as HTMLImageElement
-        return { w: img.naturalWidth, h: img.naturalHeight, complete: img.complete }
-      })
-      expect(cover).toEqual({ w: 2, h: 3, complete: true })
+      expect(await coverSize(s, '图文样本')).toEqual({ w: 2, h: 3 })
       // 书目元数据来自真服务（导入回执与书架列表同源）
       expect((await shelf(host))[0]).toMatchObject({
         sourceId: LOCAL_SOURCE_ID,
@@ -383,9 +378,9 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
 
       await openDrawer(s)
       expect(await drawerLeaves(s)).toEqual(['甲', '乙', '丙'])
-      expect(await s.page.$$eval('.novel-nav-group', (els) => els.map((e) => e.textContent))).toEqual(['第一卷'])
+      expect(await drawer(s).getByText('第一卷', { exact: true }).isVisible()).toBe(true)
       expect(
-        await s.page.$$eval('.novel-drawer-item[aria-current="true"]', (els) => els.map((e) => e.textContent)),
+        await drawer(s).locator('[aria-current="true"]').allTextContents(),
         '抽屉里至多一条 aria-current（同一章多条锚点时也该只有一条）',
       ).toEqual(['甲'])
 
@@ -544,9 +539,9 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
       await settle(800)
       expect(await shelf(host), '删书后书架不再列出').toEqual([])
       expect(
-        await s.page.$$eval('.novel-card-title', (els) => els.map((e) => e.textContent)),
-        '界面也要跟着更新',
-      ).not.toContain('图文样本')
+        await s.page.getByRole('button', { name: '阅读 图文样本', exact: true }).count(),
+        '书架也移除阅读入口',
+      ).toBe(0)
       expect((await s.page.request.get(s.url(coverUrl))).status(), '删书后本地资源必须 404（不留可读副本）').toBe(404)
       const unknown = coverUrl.replace(/resourceId=[^&]+/, 'resourceId=r999')
       expect((await s.page.request.get(s.url(unknown))).status(), '未知资源 id 同样 404').toBe(404)
@@ -603,8 +598,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
         const el = document.querySelector(`[data-novel-node="${id}"]`) as HTMLElement
         const img = el.querySelector('img') as HTMLImageElement
         const r = el.getBoundingClientRect()
-        const body = document.querySelector('.novel-rdr-body') as HTMLElement
-        const cs = getComputedStyle(body)
+        const paragraph = document.querySelector('[data-chapter="0"] p') as HTMLElement
         return {
           w: img.naturalWidth,
           h: img.naturalHeight,
@@ -612,7 +606,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
           boxW: r.width,
           ratio: r.width / r.height,
           src: img.getAttribute('src'),
-          column: body.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+          column: paragraph.getBoundingClientRect().width,
         }
       }, fig.id)
       expect({ w: decoded.w, h: decoded.h }, '图片必须**真被浏览器解码**（naturalWidth 来自解码结果）').toEqual({
@@ -639,42 +633,49 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
     // 框塌成 0、到手后整段位移（实测 0×0 → 600×900）。口径：含块内容的链接必须是块级容器。这条只有真
     // 排版量得出来——jsdom 里 rect 恒 0，塌不塌都一样。
     await withHost(async (s, host) => {
-      host.delayNext({ pathIncludes: '/novel-api/local/resource' }, 2_500)
+      const hold = host.hold({ pathIncludes: '/novel-api/local/resource' })
       // 本样本没有原生目录 → 导入留一条「合成目录」告警，先停在回执页
       expect(await uploadFixture(s, 'epub3-link-image', '链接图样本.epub')).toBe('receipt')
       await s.page.click('button:has-text("开始阅读")')
       await s.page.waitForSelector('[data-chapter] [data-novel-node]', { timeout: 20_000 })
-      await settle(700)
+      await withTimeout(hold.arrived, 15_000, '链接里的插图未发出请求')
 
-      /** 链接里那张图的框、链接自身的 display、以及图之后那个文本节点的视口偏移 */
-      const read = (): Promise<{ h: number; w: number; natural: number; linkDisplay: string; cTop: number }> =>
+      /** 图未到时比较插图框、可点区域与后文段落的实际宽度，图到后复测后文位置。 */
+      const read = () =>
         s.page.evaluate(() => {
-          const fig = document.querySelector<HTMLElement>('.novel-ref .novel-fig')
-          if (fig === null) throw new Error('探针缺链接里的插图框')
+          const link = document.querySelector('[data-chapter] button[data-novel-role]:has([data-resource-id])')
+          const fig = link?.querySelector('[data-resource-id]')
+          if (!fig || !link) throw new Error('探针缺链接里的插图框')
           const img = fig.querySelector<HTMLImageElement>('img')
           const box = fig.getBoundingClientRect()
           const main = document.querySelector('[data-novel-main]') as HTMLElement
           // 图之后那段正文：按正文层里的最后一个段落取（不按原书 id——节点 ID 是导入期铸的 opaque 串）
-          const paras = [...document.querySelectorAll('.novel-body p')]
+          const paras = [...document.querySelectorAll('[data-chapter] p')]
           const tail = paras[paras.length - 1] as HTMLElement
+          const text = tail.getBoundingClientRect()
           return {
             h: box.height,
             w: box.width,
             natural: img === null ? -1 : img.naturalWidth,
-            linkDisplay: getComputedStyle(fig.closest('button') as HTMLElement).display,
-            cTop: tail.getBoundingClientRect().top - main.getBoundingClientRect().top,
+            linkWidth: link.getBoundingClientRect().width,
+            column: text.width,
+            cTop: text.top - main.getBoundingClientRect().top,
           }
         })
 
       const before = await read()
       expect(before.natural, '图到手前目标插图必须尚未解码').toBe(0)
-      expect(before.linkDisplay, '含块内容的链接必须是块级容器（inline-block 收缩包裹会让框塌）').toBe('block')
-      expect(before.w, '图未到时框宽就应是正文栏宽（不是 0）').toBeGreaterThan(100)
+      expect(before.column, '后文段落已正常排版').toBeGreaterThan(100)
+      expect(Math.abs(before.linkWidth - before.column), '含图链接横跨正文栏').toBeLessThanOrEqual(2)
+      expect(Math.abs(before.w - before.column), '图未到时框宽就应是正文栏宽').toBeLessThanOrEqual(2)
       expect(before.h, '图未到时框高就应按可信比例占好').toBeGreaterThan(100)
 
+      hold.release()
       await s.page.waitForFunction(
         () => {
-          const img = document.querySelector<HTMLImageElement>('.novel-ref .novel-fig img')
+          const img = document.querySelector<HTMLImageElement>(
+            '[data-chapter] button[data-novel-role] [data-resource-id] img',
+          )
           return img !== null && img.complete && img.naturalWidth > 0
         },
         undefined,
@@ -688,7 +689,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
         Math.abs(after.cTop - before.cTop),
         '图之后那段正文的视口相对偏移在图片到手前后 ≤2 CSS px',
       ).toBeLessThanOrEqual(2)
-      expect(host.pendingFaults(), '注入的延迟必须真的被吃掉').toBe(0)
+      expect(host.pendingFaults(), '挂起请求已放行').toBe(0)
     })
   }, 180_000)
 
@@ -720,12 +721,12 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
         ).not.toBeNull()
 
         hold.release()
-        await s.page.waitForSelector(`[data-novel-node="${fig.id}"] .novel-fig-fail`, { timeout: 15_000 })
+        await s.page.waitForSelector(`[data-novel-node="${fig.id}"] [role="img"]`, { timeout: 15_000 })
         await settle(500)
         const failed = await s.page.evaluate((id) => {
           const el = document.querySelector(`[data-novel-node="${id}"]`) as HTMLElement
           const box = el.getBoundingClientRect()
-          const label = el.querySelector('.novel-fig-fail') as HTMLElement
+          const label = el.querySelector('[role="img"]') as HTMLElement
           return {
             h: box.height,
             ratio: box.width / box.height,
@@ -764,15 +765,16 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
       expect(figs.map((f) => f.alt)).toEqual(['结构完整却解不开的 PNG', '只剩 trailer 的 GIF'])
 
       // 两份样本在导入期都过了本仓的**容器结构**核对（Node 侧另有钉子）：这里看真解码的结果
-      await s.page.waitForSelector('.novel-fig-fail', { timeout: 15_000 })
-      await settle(700)
+      for (const fig of figs) {
+        await s.page.waitForSelector(`[data-novel-node="${fig.id}"] [role="img"]`, { timeout: 15_000 })
+      }
       const reading = await s.page.evaluate(
         (ids) =>
           ids.map((id) => {
             const el = document.querySelector<HTMLElement>(`[data-novel-node="${id}"]`)
             if (el === null) throw new Error(`探针缺节点 ${id}`)
             const box = el.getBoundingClientRect()
-            const fail = el.querySelector<HTMLElement>('.novel-fig-fail')
+            const fail = el.querySelector<HTMLElement>('[role="img"]')
             return {
               text: fail?.textContent ?? null,
               aria: fail?.getAttribute('aria-label') ?? null,
@@ -810,10 +812,16 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
       await settle(800)
       const before = await probe(s)
       expect(before.node, '视口顶应落在一个正文节点上').not.toBeNull()
-      const boxBefore = await s.page.evaluate(() => {
-        const el = document.querySelector('.novel-rdr-body') as HTMLElement
-        return { w: el.getBoundingClientRect().width, font: getComputedStyle(el).fontSize }
-      })
+      // 样本首段有一个固定的汉字「粗」。量同一个字实际占据的宽度，避免把字号设置值当作排版结果。
+      const textBox = () =>
+        s.page.evaluate(() => {
+          const el = document.querySelector('[data-novel-reader-body]') as HTMLElement
+          const word = el.querySelector('[data-chapter="0"] strong') as HTMLElement
+          const range = document.createRange()
+          range.selectNodeContents(word)
+          return { w: el.getBoundingClientRect().width, glyph: range.getBoundingClientRect().width }
+        })
+      const boxBefore = await textBox()
 
       await s.page.evaluate(() => {
         ;(document.querySelector('button[aria-label="阅读设置"]') as HTMLButtonElement).click()
@@ -824,11 +832,9 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
       })
       await settle(900)
       const afterFont = await probe(s)
-      const boxAfter = await s.page.evaluate(() => {
-        const el = document.querySelector('.novel-rdr-body') as HTMLElement
-        return { w: el.getBoundingClientRect().width, font: getComputedStyle(el).fontSize }
-      })
-      expect(boxAfter.font, '字号真的变了（否则这条断言什么都没证明）').not.toBe(boxBefore.font)
+      const boxAfter = await textBox()
+      expect(boxBefore.glyph).toBeGreaterThan(0)
+      expect(boxAfter.glyph, '增大字号后正文实际变大').toBeGreaterThan(boxBefore.glyph)
       expect(Math.abs(boxAfter.w - boxBefore.w), '改字号不得连带拉伸正文栏宽').toBeLessThanOrEqual(1)
       expect(afterFont.node, '重排后视口顶仍停在同一个节点').toBe(before.node)
       expect(
@@ -846,9 +852,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
       })
       await settle(900)
       const afterMeasure = await probe(s)
-      const boxNarrow = await s.page.evaluate(
-        () => (document.querySelector('.novel-rdr-body') as HTMLElement).getBoundingClientRect().width,
-      )
+      const boxNarrow = (await textBox()).w
       expect(boxNarrow, '栏宽真的变窄了').toBeLessThan(boxAfter.w)
       expect(afterMeasure.node, '换栏宽后仍在同一节点').toBe(before.node)
       expect(
@@ -1028,20 +1032,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
         ).toContain(1)
 
         await s.page.click('button:has-text("书架")')
-        await s.page.waitForSelector('[data-novel-view="shelf"] .novel-card img', { timeout: 10_000 })
-        // 封面是 loading="lazy"：元素在场 ≠ 已解码。与插图那条同一口径，等到 complete 再看 naturalWidth
-        await s.page.waitForFunction(
-          () => {
-            const img = document.querySelector<HTMLImageElement>('[data-novel-view="shelf"] .novel-card img')
-            return img !== null && img.complete && img.naturalWidth > 0
-          },
-          { timeout: 10_000 },
-        )
-        const cover = await s.page.evaluate(() => {
-          const img = document.querySelector('[data-novel-view="shelf"] .novel-card img') as HTMLImageElement
-          return { w: img.naturalWidth, h: img.naturalHeight }
-        })
-        expect(cover, 'EPUB2 的 meta name=cover 封面同样真解码').toEqual({ w: 2, h: 3 })
+        expect(await coverSize(s, 'NCX 样本'), 'EPUB2 的 meta name=cover 封面同样真解码').toEqual({ w: 2, h: 3 })
       },
       { viewport: { width: 900, height: 380 } },
     )
@@ -1056,7 +1047,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
         await s.page.waitForSelector('[data-chapter] [data-novel-node]', { timeout: 20_000 })
         await settle(800)
         await s.page.click('button:has-text("书架")')
-        await s.page.waitForSelector('[data-novel-view="shelf"] .novel-card', { timeout: 10_000 })
+        await s.page.getByRole('button', { name: '阅读 NCX 样本', exact: true }).waitFor({ timeout: 10_000 })
         await uploadFixture(s, 'epub3-rich', '图文样本.epub')
         await s.page.waitForSelector('[data-chapter] [data-novel-node]', { timeout: 20_000 })
         await settle(800)
@@ -1114,9 +1105,13 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
   it('EPUB3：被剥离子树里的锚点降级（导航仍可用、书不被拒），告警可重看', async () => {
     await withHost(async (s, host) => {
       expect(await uploadFixture(s, 'epub3-inline-svg-anchor', '内联矢量锚点样本.epub')).toBe('receipt')
-      expect(await s.page.textContent('.novel-import-note'), '导入回执要在下手之前就说清「有东西被降级」').toContain(
-        'epub-degraded-anchor',
-      )
+      expect(
+        await s.page
+          .getByRole('status')
+          .filter({ has: s.page.getByRole('button', { name: '开始阅读' }) })
+          .textContent(),
+        '导入回执要在下手之前就说清「有东西被降级」',
+      ).toContain('epub-degraded-anchor')
       await s.page.click('button:has-text("开始阅读")')
       await s.page.waitForSelector('[data-chapter] [data-novel-node]', { timeout: 20_000 })
       await settle(800)
@@ -1155,7 +1150,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
         const el = document.querySelector('[data-chapter="0"]') as HTMLElement
         return {
           text: el.textContent,
-          links: el.querySelectorAll('button.novel-ref').length,
+          links: el.querySelectorAll('a[href], button, [role="link"], [role="button"]').length,
           tags: [...new Set([...el.querySelectorAll('*')].map((n) => n.tagName))].sort(),
         }
       })
@@ -1221,13 +1216,11 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
       )
       expect(await s.page.textContent('[data-chapter="2"]')).toContain('假站点的第 3 章正文第一段')
       // 相邻章进不进 DOM 由预取/回溯补载决定，不能拿「第 0 章不在 DOM」当不变量；
-      // 可测的两条是「存档章在场」与「已载章连续无空洞」，「不从头」由下面的 currentPct 守。
+      // 已载章连续无空洞，当前章由工具栏显示的章名判定。
       const loaded = await loadedChapters(s)
       expect(loaded, '存档章必须在场（第 3 章）').toContain(2)
       expect(loaded, '已载章按书序连续（正文渲染顺序 = 书的顺序）').toEqual(loaded.map((_, k) => pick(loaded, 0) + k))
-      expect(await currentPct(s), '会话的阅读位置就在存档章（--novel-pct = (章号+1)/章数）').toBe(
-        String((2 + 1) / ONLINE_CHAPTERS.length),
-      )
+      expect(await currentChapter(s), '会话的阅读位置就在存档章').toBe(ONLINE_CHAPTERS[2])
       const patch = host.requests.find(
         (r) => r.method === 'PUT' && r.path.includes('/novel-api/shelf/') && (r.body ?? '').includes('totalChapters'),
       )
@@ -1255,7 +1248,12 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
       await s.page.click('button[aria-label="阅读 在线样本"]')
       await s.page.waitForSelector('[data-chapter] p', { timeout: 20_000 })
       await settle(1_000)
-      expect(await s.page.textContent('.novel-rdr-title')).toContain(`/ ${ONLINE_CHAPTERS.length}`)
+      expect(
+        await s.page
+          .locator('[data-novel-reader-bar]')
+          .getByText(`1 / ${ONLINE_CHAPTERS.length}`, { exact: true })
+          .isVisible(),
+      ).toBe(true)
       await openDrawer(s)
       expect(await drawerLeaves(s)).toEqual([...ONLINE_CHAPTERS])
       await clickLeaf(s, pick(ONLINE_CHAPTERS, 1))
@@ -1267,7 +1265,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
       const loadedOnline = await loadedChapters(s)
       expect(loadedOnline, '目标章进了 DOM').toContain(1)
       expect(loadedOnline, '已载章按书序连续（无空洞）').toEqual(loadedOnline.map((_, k) => pick(loadedOnline, 0) + k))
-      expect(await currentPct(s), '会话的阅读位置就是第 2 章').toBe(String((1 + 1) / ONLINE_CHAPTERS.length))
+      expect(await currentChapter(s), '会话的阅读位置就是第 2 章').toBe(ONLINE_CHAPTERS[1])
       expect(
         await s.page.evaluate(() => {
           const main = document.querySelector('[data-novel-main]') as HTMLElement
@@ -1286,7 +1284,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
 
   /**
    * 打开目录抽屉**不得**移动主阅读位置，也不得因此多落一笔进度。陷阱：`scrollIntoView` 会居中
-   * **下一个能滚的祖先** `.novel-main`，scrollTop 216 → 0 并改写章号；落位只许滚抽屉自己
+   * **下一个能滚的祖先**，让阅读区 scrollTop 216 → 0 并改写章号。落位只许滚抽屉自己
    * （口径见 `packages/client/src/app/util.ts` 的 `centerInScroller`）。
    * jsdom 侧只能钉 API 选择，几何与「有没有多落盘」只有真浏览器量得到。
    */
@@ -1319,7 +1317,7 @@ describe.skipIf(!ENABLED)('浏览器验收：EPUB 图文阅读（真服务 / 真
   }, 180_000)
 
   /**
-   * 注释面板是**视口浮层**：打开不动主阅读位置，主序列滚动时它留在视口里。陷阱：`.novel-notes`
+   * 注释面板是**视口浮层**。打开不动主阅读位置，主序列滚动时它留在视口里。面板
    * 若 absolute 挂在正文**内容盒**上，内容盒一滚面板就跟着走（scrollTop 2016 → 0）。
    * 口径：与目录抽屉**共用同一条锚视口的 sticky 槽**，落位只滚面板自己的身体——
    * 同族浮层并存两套锚定就是缺陷的根子，防漂移的钉子在 tests/client/ui-system.test.tsx。

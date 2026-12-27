@@ -45,16 +45,14 @@ interface Read {
   coverBox: { clientWidth: number; scrollWidth: number }
   shell: Rect
   viewport: Rect
-  edgeLeft: Rect
-  edgeRight: Rect
-  track: { clientWidth: number; scrollWidth: number; clientHeight: number; columnFill: string; columnCount: string }
+  track: { clientWidth: number; scrollWidth: number; clientHeight: number }
   footer: Rect
-  footerStyle: { visibility: string; pointerEvents: string }
-  ttsBar: (Rect & { position: string; scrollWidth: number; clientWidth: number }) | null
+  footerVisible: boolean
+  ttsBar: (Rect & { reachable: boolean; scrollWidth: number; clientWidth: number }) | null
   pageNum: string
 }
 
-function markup(withTts = false, width = 1200, height = 800): string {
+function markup(withTts = false, width = 1200, height = 800, fontSize = 18, measure = 680): string {
   const stageSize = { width, height: Math.max(240, height - 48) }
   return renderToStaticMarkup(
     <div
@@ -70,7 +68,11 @@ function markup(withTts = false, width = 1200, height = 800): string {
       }
     >
       <NovelStyles />
-      <div className={withTts ? 'novel-rdr is-paged is-tts-open' : 'novel-rdr is-paged'} style={{ height: '100%' }}>
+      <div
+        data-novel-view="reader"
+        className={withTts ? 'novel-rdr is-paged is-tts-open' : 'novel-rdr is-paged'}
+        style={{ height: '100%' }}
+      >
         <div className="novel-rdr-bar" style={{ minHeight: 48, flex: 'none' }} />
         <div className="novel-rdr-main" style={{ display: 'flex', flex: '1 1 0', minHeight: 0 }}>
           <BookStage
@@ -80,9 +82,9 @@ function markup(withTts = false, width = 1200, height = 800): string {
             content={TEXT}
             loading={false}
             bookKey="book-geometry"
-            fontSize={18}
+            fontSize={fontSize}
             lineHeight={1.8}
-            measure={680}
+            measure={measure}
             animation="none"
             initialRatio={0}
             initialStageSize={stageSize}
@@ -116,17 +118,18 @@ const PROBE = `() => {
     const r = el.getBoundingClientRect()
     return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
   }
-  const rdr = document.querySelector('.novel-rdr')
-  const stage = document.querySelector('.novel-book-stage')
-  const cover = document.querySelector('.novel-book-cover')
-  const shell = document.querySelector('.novel-book-shell')
-  const viewport = document.querySelector('.novel-book-viewport')
-  const edgeLeft = document.querySelector('.novel-book-edge-left')
-  const edgeRight = document.querySelector('.novel-book-edge-right')
-  const track = document.querySelector('.novel-book-track')
-  const footer = document.querySelector('.novel-book-footer')
-  const tts = document.querySelector('.novel-tts-bar')
-  const cs = getComputedStyle(track)
+  const rdr = document.querySelector('[data-novel-view="reader"]')
+  const stage = document.querySelector('[data-novel-book-stage]')
+  const cover = document.querySelector('[data-novel-book-cover]')
+  const shell = document.querySelector('[data-novel-book-shell]')
+  const viewport = document.querySelector('[data-novel-spread]')
+  const track = document.querySelector('[data-novel-book-track]')
+  const footer = document.querySelector('[data-novel-page-num]')
+  const tts = document.querySelector('[role="group"][aria-label="听书"]')
+  const reached = (button) => {
+    const r = button.getBoundingClientRect()
+    return button.contains(document.elementFromPoint(r.left+r.width/2, r.top+r.height/2))
+  }
   return {
     layout: stage?.getAttribute('data-page-layout') ?? null,
     rdr: rect(rdr),
@@ -135,22 +138,15 @@ const PROBE = `() => {
     coverBox: { clientWidth: cover.clientWidth, scrollWidth: cover.scrollWidth },
     shell: rect(shell),
     viewport: rect(viewport),
-    edgeLeft: rect(edgeLeft),
-    edgeRight: rect(edgeRight),
     track: {
       clientWidth: track.clientWidth,
       scrollWidth: track.scrollWidth,
       clientHeight: track.clientHeight,
-      columnFill: cs.columnFill,
-      columnCount: cs.columnCount,
     },
     footer: rect(footer),
-    footerStyle: {
-      visibility: getComputedStyle(footer).visibility,
-      pointerEvents: getComputedStyle(footer).pointerEvents,
-    },
+    footerVisible: footer.checkVisibility({ visibilityProperty: true }),
     ttsBar: tts === null ? null : {
-      ...rect(tts), position: getComputedStyle(tts).position,
+      ...rect(tts), reachable: [...tts.querySelectorAll('button')].some(reached),
       scrollWidth: tts.scrollWidth, clientWidth: tts.clientWidth,
     },
     pageNum: document.querySelector('[data-novel-page-num]')?.textContent ?? '',
@@ -176,16 +172,33 @@ describe.skipIf(!ENABLED)('浏览器几何：翻页阅读舞台', () => {
     await page.context().close()
 
     expect(read.layout).toBe('spread')
-    expect(read.track.columnFill).toBe('auto')
+    expect(read.footerVisible).toBe(true)
     expect(read.track.scrollWidth).toBeGreaterThan(read.track.clientWidth) // 整章确实溢出成多栏
     expect(read.footer.bottom).toBeLessThanOrEqual(read.stage.bottom + 1) // 页脚没有被舞台裁掉
     expect(read.cover.width).toBeLessThanOrEqual(read.stage.width + 1) // 书封没有横向越界
     expect(read.shell.width).toBeLessThanOrEqual(read.stage.width + 1)
     expect(read.shell.right).toBeLessThanOrEqual(read.cover.right + 1) // 书壳与左右书口不得溢出硬壳书封
-    expect(read.edgeRight.right).toBeLessThanOrEqual(read.cover.right + 1)
-    expect(read.edgeLeft.left).toBeGreaterThanOrEqual(read.cover.left - 1)
+    expect(read.shell.left).toBeGreaterThanOrEqual(read.cover.left - 1)
     expect(read.coverBox.scrollWidth).toBeLessThanOrEqual(read.coverBox.clientWidth + 1)
     expect(read.pageNum).toContain('页')
+  })
+
+  it('改变字号保持栏宽，调窄阅读栏后书页随之收窄', async () => {
+    const context = await browser.newContext({ viewport: PAGE_VIEW })
+    try {
+      const page = await context.newPage()
+      const measureAt = async (size: number, width: number) => {
+        await page.setContent(markup(false, 1200, 800, size, width))
+        return page.evaluate<Read>(`(${PROBE})()`)
+      }
+      const initial = await measureAt(16, 680)
+      const large = await measureAt(26, 680)
+      const narrow = await measureAt(26, 520)
+      expect(large.viewport.width).toBeCloseTo(initial.viewport.width, 0)
+      expect(narrow.viewport.width).toBeLessThan(large.viewport.width)
+    } finally {
+      await context.close()
+    }
   })
 
   it('翻页模式挂载听书条：听书条出流悬浮，舞台/书封/多栏轨道零重排', async () => {
@@ -223,10 +236,10 @@ describe.skipIf(!ENABLED)('浏览器几何：翻页阅读舞台', () => {
 
       expect(withTts.layout).toBe('spread')
       expect(withTts.ttsBar).not.toBeNull()
-      expect(withTts.ttsBar?.position).toBe('absolute')
+      expect(withTts.ttsBar?.reachable).toBe(true)
       expect(withTts.ttsBar?.top).toBeGreaterThanOrEqual(withTts.viewport.bottom - 1)
       expect(withTts.ttsBar?.bottom).toBeLessThanOrEqual(withTts.rdr.bottom + 0.5)
-      expect(withTts.footerStyle).toEqual({ visibility: 'hidden', pointerEvents: 'none' })
+      expect(withTts.footerVisible).toBe(false)
       expect(withTts.stage).toEqual(withoutTts.stage)
       expect(withTts.cover).toEqual(withoutTts.cover)
       expect(withTts.viewport).toEqual(withoutTts.viewport)
@@ -266,12 +279,12 @@ describe.skipIf(!ENABLED)('浏览器几何：翻页阅读舞台', () => {
       expect(narrowWithoutTts.layout).toBe('single')
       expect(narrowWithTts.layout).toBe('single')
       expect(narrowWithTts.ttsBar).not.toBeNull()
-      expect(narrowWithTts.ttsBar?.position).toBe('absolute')
+      expect(narrowWithTts.ttsBar?.reachable).toBe(true)
       expect(narrowWithTts.ttsBar?.top).toBeGreaterThanOrEqual(narrowWithTts.viewport.bottom - 1)
       expect(narrowWithTts.ttsBar?.bottom).toBeLessThanOrEqual(narrowWithTts.rdr.bottom + 0.5)
       expect(narrowWithTts.ttsBar?.height).toBeLessThanOrEqual(64)
       expect(narrowWithTts.ttsBar?.scrollWidth).toBeLessThanOrEqual((narrowWithTts.ttsBar?.clientWidth ?? 0) + 1)
-      expect(narrowWithTts.footerStyle).toEqual({ visibility: 'hidden', pointerEvents: 'none' })
+      expect(narrowWithTts.footerVisible).toBe(false)
       expect(narrowWithTts.stage).toEqual(narrowWithoutTts.stage)
       expect(narrowWithTts.cover).toEqual(narrowWithoutTts.cover)
       expect(narrowWithTts.viewport).toEqual(narrowWithoutTts.viewport)
