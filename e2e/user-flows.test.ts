@@ -17,6 +17,7 @@ import { samplePdf, sampleDocx } from '../tests/fixtures/local-documents.js'
 import {
   ONLINE_BOOK,
   ONLINE_CHAPTERS,
+  ONLINE_SOURCE_RAW,
   installOnlineSource,
   launchBrowser,
   openPage,
@@ -154,14 +155,13 @@ describe.skipIf(!ENABLED)('浏览器端到端：搜索→阅读、目录跳章�
     const s = await openPage(host, browser)
     try {
       await s.page.fill('input[aria-label="搜索书籍"]', '在线')
-      await s.page.click('.novel-shelf-search button[type=submit]')
+      await s.page.getByRole('button', { name: '搜索', exact: true }).click()
       await s.page.waitForSelector('[data-novel-view="search"] [data-novel-book]', { timeout: 20_000 })
 
       const title = '在线·在线样本'
       // 按书视图默认收起逐源行：先展开，再点那一行的「阅读」（行内主钮不是阅读动作）。
-      await s.page.click('[data-novel-book] .novel-row-main')
-      await s.page.waitForSelector(`button[aria-label="阅读 ${title}"]`, { timeout: 10_000 })
-      await s.page.click(`button[aria-label="阅读 ${title}"]`)
+      await s.page.getByRole('button', { name: new RegExp(title), expanded: false }).click()
+      await s.page.getByRole('button', { name: `阅读 ${title}` }).click({ timeout: 10_000 })
       await s.page.waitForSelector('[data-novel-view="reader"]', { timeout: 20_000 })
       await s.page.waitForFunction(() => document.body.textContent.includes('第1章 夜航'), null, {
         timeout: 20_000,
@@ -169,15 +169,10 @@ describe.skipIf(!ENABLED)('浏览器端到端：搜索→阅读、目录跳章�
 
       // 回到书架：加架已落盘，架位必须可见（不是只在搜索页停着）。
       await s.page.click('button[aria-label="书架"]')
-      await s.page.waitForSelector('[data-novel-view="shelf"] .novel-card', { timeout: 10_000 })
-      await s.page.waitForFunction(
-        (t) =>
-          [...document.querySelectorAll('[data-novel-view="shelf"] .novel-card')].some((el) =>
-            el.textContent.includes(t),
-          ),
-        title,
-        { timeout: 10_000 },
-      )
+      await s.page
+        .locator('[data-novel-view="shelf"]')
+        .getByRole('button', { name: `阅读 ${title}` })
+        .waitFor({ timeout: 10_000 })
 
       // 真流量：搜索、加架、取章都经过 /novel-api。
       const paths = host.requests.map((r) => `${r.method} ${r.path.split('?')[0]}`)
@@ -209,8 +204,10 @@ describe.skipIf(!ENABLED)('浏览器端到端：搜索→阅读、目录跳章�
       })
 
       await s.page.click('button[aria-label="目录"]')
-      await s.page.waitForSelector('.novel-drawer', { timeout: 10_000 })
-      await s.page.click('.novel-drawer button:has-text("第3章 看剑")')
+      await s.page
+        .getByRole('dialog', { name: '目录' })
+        .getByRole('button', { name: /第3章 看剑/ })
+        .click({ timeout: 10_000 })
       await s.page.waitForFunction(() => document.body.textContent.includes('第3章 看剑'), null, {
         timeout: 20_000,
       })
@@ -221,13 +218,47 @@ describe.skipIf(!ENABLED)('浏览器端到端：搜索→阅读、目录跳章�
       await settle(800)
       expect(host.progressPuts().at(-1)?.chapterIndex).toBe(2)
       await s.page.click('button[aria-label="书架"]')
-      await s.page.waitForSelector('[data-novel-view="shelf"] .novel-card', { timeout: 10_000 })
-      await s.page.waitForFunction(
-        () =>
-          [...document.querySelectorAll('[data-novel-view="shelf"]')].some((el) => el.textContent.includes('3/4 章')),
-        null,
-        { timeout: 10_000 },
+      await s.page
+        .getByRole('button', { name: `阅读 ${ONLINE_BOOK.title}` })
+        .getByText(/3\/4 章/)
+        .waitFor({ timeout: 10_000 })
+      expect(appErrors(s)).toEqual([])
+    } finally {
+      await s.close()
+      await host.stop()
+    }
+  }, 60_000)
+
+  it('书源列表滚到底再回到顶部筛选，已浏览的尾部不会留下旧高度', async () => {
+    const host = await startEpubHost()
+    const s = await openPage(host, browser)
+    try {
+      await host.service.importSource(
+        Array.from({ length: 100 }, (_, i) => ({
+          ...ONLINE_SOURCE_RAW,
+          bookSourceName: `${i < 90 ? '保留' : '其他'}书源${i}`,
+          bookSourceUrl: `https://source-${i}.example`,
+        })),
       )
+      const tail = host.service.listPublicSources().at(-1)
+      if (!tail) throw new Error('没有导入测试书源')
+      const { page } = s
+      await page.getByRole('button', { name: '书源管理' }).click()
+      const table = page.getByRole('table', { name: '源列表' })
+      const end = table.getByRole('rowheader', { name: tail.name, exact: true })
+      const filter = page.getByLabel('过滤源名称或地址')
+      await table.evaluate((el) => el.scrollIntoView({ block: 'end' }))
+      await end.waitFor()
+      await filter.scrollIntoViewIfNeeded()
+      await filter.click()
+      const height = () => table.evaluate((el) => el.getBoundingClientRect().height)
+      const before = await height()
+      await filter.fill('保留')
+      await page.getByText('当前过滤 90').waitFor()
+      expect(await height()).toBeLessThan(before * 0.95)
+      await filter.clear()
+      await table.evaluate((el) => el.scrollIntoView({ block: 'end' }))
+      await end.waitFor()
       expect(appErrors(s)).toEqual([])
     } finally {
       await s.close()
@@ -240,12 +271,12 @@ describe.skipIf(!ENABLED)('浏览器端到端：搜索→阅读、目录跳章�
     const sourceId = await installOnlineSource(host)
     const s = await openPage(host, browser)
     try {
-      await s.page.click('.novel-tabs button:has-text("书源管理")')
+      await s.page.getByRole('button', { name: '书源管理' }).click()
       await s.page.waitForSelector(`[data-novel-view="sources"] [data-novel-source-row="${sourceId}"]`, {
         timeout: 15_000,
       })
       await s.page.click('button[aria-label="更多动作 假书源"]')
-      await s.page.click('.novel-menu [role="menuitem"]:has-text("试跑 trace")')
+      await s.page.getByRole('menuitem', { name: /试跑 trace/ }).click()
       await s.page.waitForFunction(() => document.body.textContent.includes('单源试跑'), null, { timeout: 15_000 })
       await s.page.waitForFunction(() => document.body.textContent.includes('命中 1 条'), null, { timeout: 20_000 })
 
