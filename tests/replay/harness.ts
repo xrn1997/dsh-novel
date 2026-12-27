@@ -4,6 +4,7 @@ import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { makeTempDir, trackService } from '../temp-dir.js'
 import { must } from '../support/fixture.js'
 import { requestUrlOf } from '../support/fetch-input.js'
+import { parseManifest, recordedResponse, requestKeyOf, type Manifest } from './record.js'
 
 /**
  * compat 回放 harness：源 + 脱敏页面 fixture 的离线回放（全程零网络）。
@@ -17,7 +18,7 @@ export interface CompatCase {
   caseName: string
   dir: string
   source: unknown
-  manifest: { keyword: string; capturedAt?: number; pages: Record<string, string> }
+  manifest: Manifest
 }
 
 export type CompatFace = 'import' | 'search' | 'detail' | 'toc' | 'chapter'
@@ -55,13 +56,8 @@ export function loadCases(root: string): CompatCase[] {
     if (!existsSync(sourcePath) || !existsSync(manifestPath)) return
     try {
       const source: unknown = JSON.parse(readFileSync(sourcePath, 'utf8'))
-      const manifest: unknown = JSON.parse(readFileSync(manifestPath, 'utf8'))
-      if (typeof manifest !== 'object' || manifest === null) throw new Error('manifest 缺 keyword/pages')
-      const fields = manifest as { keyword?: unknown; pages?: unknown }
-      if (typeof fields.keyword !== 'string' || typeof fields.pages !== 'object' || fields.pages === null) {
-        throw new Error('manifest 缺 keyword/pages')
-      }
-      out.push({ caseName, dir, source, manifest: manifest as CompatCase['manifest'] })
+      const manifest = parseManifest(readFileSync(manifestPath, 'utf8'))
+      out.push({ caseName, dir, source, manifest })
     } catch (e) {
       console.warn(`[compat] 跳过坏 case ${caseName}: ${String(e)}`)
     }
@@ -76,12 +72,21 @@ export function loadCases(root: string): CompatCase[] {
   return out
 }
 
-/** manifest 精确 URL 匹配的回放 fetch（响应 content-type 按扩展名）；未命中 → 确定性报错指引重跑 capture */
+/** 录制键精确匹配；旧版 URL 键仅认 GET。未命中只报告方法和摘要，避免把凭据带进报告。 */
 export function makeReplayFetch(c: CompatCase): typeof globalThis.fetch {
-  return async (input: RequestInfo | URL): Promise<Response> => {
+  return async (input, init): Promise<Response> => {
     const url = requestUrlOf(input)
-    const rel = c.manifest.pages[url]
-    if (rel === undefined) throw new Error(`fixture 缺失: ${url}（重跑 capture 补齐）`)
+    const { key, method } = await requestKeyOf(input, init)
+    const page = c.manifest.pages[key]
+    if (typeof page === 'object') {
+      const headers = new Headers()
+      if (page.contentType !== undefined) headers.set('content-type', page.contentType)
+      if (page.location !== undefined) headers.set('location', page.location)
+      const raw = await fs.readFile(path.join(c.dir, page.file))
+      return recordedResponse(raw, method, page.status, headers, page.finalUrl ?? url)
+    }
+    const rel = method === 'GET' ? c.manifest.pages[url] : undefined
+    if (typeof rel !== 'string') throw new Error(`fixture 缺失: ${key}（重跑 capture 补齐）`)
     const body = await fs.readFile(path.join(c.dir, rel))
     return new Response(body, {
       headers: { 'content-type': rel.endsWith('.json') ? 'application/json' : 'text/html; charset=utf-8' },

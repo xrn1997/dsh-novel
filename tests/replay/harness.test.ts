@@ -89,4 +89,11 @@ describe('compat harness（离线自测）', () => {
     const f = makeReplayFetch(c)
     await expect(f('https://unknown.example/x')).rejects.toThrow(/fixture 缺失/)
   })
+  it('旧版纯地址夹具只匹配 GET，POST 缺对应记录就点名且不打印请求凭据', async () => {
+    const fetch = makeReplayFetch(onlyCase(loadCases(await makeCaseDir())))
+    const url = 'https://s.com/book/1/'
+    expect(await (await fetch(url)).text()).toContain('第一章')
+    await expect(fetch(url, { method: 'POST', body: 'chapter=2' })).rejects.toThrow(/fixture 缺失.*POST/)
+    await expect(fetch(url + '?token=demo-secret')).rejects.not.toThrow(/demo-secret/)
+  })
 })
