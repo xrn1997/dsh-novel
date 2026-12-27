@@ -192,6 +192,7 @@ export class SourceAdmin {
         })
       }
     }
+    if (items.length > 1) await this.deps.registry.flush()
     return out
   }
 

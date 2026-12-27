@@ -151,7 +151,11 @@ async function renameWithRetry(tmp: string, file: string): Promise<void> {
 
 /** 临时文件 + rename 原子写（文本与字节共用一条写链）；自动建父目录。入队先于任何 await（含 mkdir）：否则「谁先排进链」由 mkdir 完成
  *  顺序决定，最后调用的那次不保证最后落盘。 */
-async function writeAtomic(file: string, data: string | Uint8Array, opts: AtomicWriteOptions = {}): Promise<void> {
+async function writeAtomic(
+  file: string,
+  data: string | Uint8Array | Iterable<string>,
+  opts: AtomicWriteOptions = {},
+): Promise<void> {
   const key = path.resolve(file)
   const prev = renameChains.get(key) ?? Promise.resolve()
   // 链值 = 上一次写的结果（吞掉其错误——排队者只关心「轮到我」，不被前者的失败带崩）
@@ -201,17 +205,28 @@ export async function writeJsonAtomic(file: string, data: unknown, opts: AtomicW
   await writeFileAtomic(file, JSON.stringify(data, null, 2), opts)
 }
 
+// 仅用于已独立取样的注册表快照。分段交给 fs.writeFile，段间让出事件循环，最终只替换一次目标文件。
+const ROWS_PER_CHUNK = 256
+function* jsonRows(rows: readonly unknown[]): Generator<string> {
+  for (let start = 0; start < rows.length; start += ROWS_PER_CHUNK) {
+    const end = start + ROWS_PER_CHUNK
+    // 保留 JSON.stringify(rows, null, 2) 的缩进和换行，中间分段去掉外侧数组括号。
+    const block = JSON.stringify(rows.slice(start, end), null, 2)
+    yield (start === 0 ? '[' : ',') + block.slice(1, end < rows.length ? -2 : undefined)
+  }
+}
+
 /** 防抖窗口的缺省值——**唯一主人在这里**。书架直接用缺省，注册表在自己的调用点显式给窗口；阈值不归本模块。 */
 export const PERSIST_WINDOW_MS = 100
 
-/** 进程内防抖合并连续写：窗口内同文件多次 schedule 只落最后一次；flush 等待全部落地。可选 `threshold`：累计到第 N 次 schedule 时立即写，
- *  并把「这次写落地」交给调用方 await（计数跨定时器/flush 写累计，只有阈值触发才复位，`ADR-0011`）；防抖/计数/排队/失败合同只住这里。 */
+/** 普通编辑累计到阈值即写。批量新增按首笔待写起算窗口，持续导入也定期写，不让后续调度无限推迟。
+ * 每次实际写入都只取最新快照，任务结束由 flush 等齐。 */
 export function createDebouncedWriter(
   delayMs = PERSIST_WINDOW_MS,
-  opts: { threshold?: number } & AtomicWriteOptions = {},
+  opts: { threshold?: number; snapshotRows?: boolean } & AtomicWriteOptions = {},
 ) {
   /** `data` 可为惰性 thunk：真正写盘时才求值（防抖窗里被顶替的调度不付快照/序列化成本）。 */
-  type PendingWrite = { data: unknown; timer: ReturnType<typeof setTimeout> }
+  type PendingWrite = { data: unknown; timer: ReturnType<typeof setTimeout>; deadline: number }
   const pending = new Map<string, PendingWrite>()
   const counts = new Map<string, number>()
   const threshold = opts.threshold ?? Number.POSITIVE_INFINITY
@@ -259,9 +274,13 @@ export function createDebouncedWriter(
     } catch (e) {
       return launchWrite(file, Promise.reject(e instanceof Error ? e : new Error(String(e))))
     }
+    const write =
+      opts.snapshotRows && Array.isArray(data) && data.length > ROWS_PER_CHUNK
+        ? writeAtomic(file, jsonRows(data), opts)
+        : writeJsonAtomic(file, data, opts)
     return launchWrite(
       file,
-      writeJsonAtomic(file, data, opts).then(() => {
+      write.then(() => {
         failed.delete(file)
       }),
     )
@@ -282,23 +301,21 @@ export function createDebouncedWriter(
     return startWrite(file, p)
   }
   return {
-    /** 阈值触发时返回本次写的 promise（失败如实抛），否则返回 undefined（交给防抖窗口）。 */
-    schedule(file: string, data: unknown): Promise<void> | undefined {
+    schedule(file: string, data: unknown, mode: 'edit' | 'batch' = 'edit'): Promise<void> | undefined {
       const old = pending.get(file)
       if (old) clearTimeout(old.timer)
+      const now = performance.now()
+      const deadline = mode === 'batch' && old ? old.deadline : now + delayMs
       const count = (counts.get(file) ?? 0) + 1
       counts.set(file, count)
-      const entry = {
+      pending.set(file, {
         data,
-        timer: setTimeout(() => {
-          // 定时器路径没有调用方可接 rejection；日志与记账都归 flushDeferred
-          flushDeferred(file)
-        }, delayMs),
-      }
-      pending.set(file, entry)
-      if (count < threshold) return undefined
-      // 阈值触发即复位；定时器与 flush 写都不碰计数。
-      counts.delete(file)
+        deadline,
+        timer: setTimeout(() => flushDeferred(file), mode === 'batch' ? Math.max(0, deadline - now) : delayMs),
+      })
+      // 批内不按条数重写全表。遇普通编辑时立即沿用累计阈值，不延后独立操作。
+      if (mode === 'batch' ? now < deadline : count < threshold) return undefined
+      if (count >= threshold) counts.delete(file)
       return flushOne(file)
     },
     /** 暂停指定文件的防抖定时器（事务隔离用）：调用方修改共享内存并在异步提交前挂起它，防止上一次的惰性快照
@@ -312,9 +329,7 @@ export function createDebouncedWriter(
         if (released) return
         released = true
         if (pending.get(file) !== held) return
-        held.timer = setTimeout(() => {
-          flushDeferred(file)
-        }, delayMs)
+        held.timer = setTimeout(() => flushDeferred(file), Math.max(0, held.deadline - performance.now()))
       }
     },
     /** 调用方接住了一次写失败、但仍要让下一次 flush 看见时，把它记入失败账；同一文件下一次写成功即清账。 */

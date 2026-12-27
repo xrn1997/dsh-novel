@@ -8,8 +8,8 @@ import type { SourceRegistry } from '../sources/sources.js'
 import type { NovelSource } from '../types.js'
 
 /**
- * 书源后台任务：导入/批量验证跑在服务端进程内，单任务槽——运行中互斥、结束后结果保留。任务态只在内存：DSH 重启即丢，但源已按批
- * 落盘不丢数据——导入幂等可重跑，不做任务持久化。任务不登记宿主 `ctx.jobs`：它们由插件 UI 触发、没有会话归属；
+ * 书源后台任务：导入/批量验证跑在服务端进程内，单任务槽——运行中互斥、结束后结果保留。任务态只在内存：DSH 意外退出后保留上次写入的快照，
+ * 未写完的批次可幂等重导。任务不登记宿主 `ctx.jobs`：它们由插件 UI 触发、没有会话归属；
  * 状态、取消与终态都只在本持有者（`job-holder.ts` 只提供终态机械）。
  */
 /** JobState/JobIssue 定义在 wire 契约（packages/shared/src/wire.ts）；此处 re-export 保持 import 路径可用 */
@@ -180,8 +180,9 @@ export class SourceJobs {
         state.fileErrors.push({ file: f.name, error: 'JSON 解析失败' })
         continue
       }
-      if (isUnknownArray(parsed)) items.push(...parsed)
-      else items.push(parsed)
+      if (isUnknownArray(parsed)) {
+        for (const item of parsed) items.push(item)
+      } else items.push(parsed)
     }
     state.total = items.length
     const intake = new SourceIntake(this.deps.registry)

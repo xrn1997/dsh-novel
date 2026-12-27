@@ -38,10 +38,9 @@ export interface SourceEdit {
   setCapabilities(id: string, patch: SourceCapabilityPatch): boolean
 }
 
-/** 合并落盘阈值：累计 N 次变更强制写一次（计数跨定时器/flush 写累计，阈值触发才复位）。export 只为测试按它对齐第 N 次变更。 */
+/** 普通编辑累计写阈值，批量新增的中间快照改按时间合并。 */
 export const PERSIST_EVERY = 20
 
-/** 书源注册表：加载 / 变更（edit 原子入口）/ 只读投影 / 合并落盘；落盘是内部事务，interface 上没有 persist。 */
 /** loginUi 的可渲染子集：JSON 数组里的 text/password/button 行；`@js:` 生成形态与字面 `webView` 行不投影，UI 回退 cookie 录入。
  *  button 只收有非空 action 的行。**内部行带 action**：服务端按同名行查脚本；`toPublic` 只投影 name/type。`name` 同时是 loginInfo 的键与标签。 */
 export interface LoginUiActionRow {
@@ -262,7 +261,10 @@ export class SourceRegistry {
    * 提交（凭据 sync / 删除的业务写）异步，撤销只在锁内发生。只有凭据提交失败（或 legacy 登出的
    * 强制业务写失败）回滚内存；实体删除的业务写一旦成功就是提交点，之后孤儿清理失败只告警。
    */
-  async edit<T>(recipe: (tx: SourceEdit) => T, opts?: { skipUnchanged?: boolean; onCommit?: () => void }): Promise<T> {
+  async edit<T>(
+    recipe: (tx: SourceEdit) => T,
+    opts?: { skipUnchanged?: boolean; batchAdditions?: boolean; onCommit?: () => void },
+  ): Promise<T> {
     // 编辑只能从隔离名单移除条目，新增隔离只发生在加载时；基线必须在独占锁内采样，避免并发回滚后漏写隔离文件。
     let quarantineCount = 0
     return this.store.edit({
@@ -331,6 +333,7 @@ export class SourceRegistry {
         })
       },
       skipUnchanged: opts?.skipUnchanged === true,
+      batchAdditions: opts?.batchAdditions === true,
       ...(opts?.onCommit === undefined ? {} : { onCommit: opts.onCommit }),
       afterRollback: () => this.reindex(),
       preCommit: async () => {

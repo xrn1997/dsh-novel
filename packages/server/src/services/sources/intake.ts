@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises'
 import { normalizeSource } from './normalize.js'
 import type { NormalizeIssue } from './normalize.js'
 import type { SourceRegistry } from './sources.js'
@@ -32,6 +33,7 @@ export type IntakeDecision =
     }
 
 export class SourceIntake {
+  private sliceStart = performance.now()
   /** 批内已落键：批内重复留首条（不与「库内已有」的替换语义混用） */
   private readonly batchKeys = new Set<string>()
   private readonly registry: SourceRegistry
@@ -42,6 +44,18 @@ export class SourceIntake {
 
   /** 单条入库：裁决 + 落库一步完成（failed/skipped 不动库；added/replaced 经 registry.edit 合并落盘） */
   async intake(raw: unknown): Promise<IntakeDecision> {
+    // 先同步登记本次编辑，保证并发导入同址时仍按发起顺序裁定。长批次在两条之间让出事件循环。
+    try {
+      return await this.accept(raw)
+    } finally {
+      if (performance.now() - this.sliceStart >= 8) {
+        await setImmediate()
+        this.sliceStart = performance.now()
+      }
+    }
+  }
+
+  private accept(raw: unknown): IntakeDecision | Promise<IntakeDecision> {
     const result = normalizeSource(raw)
     const source = result.source
     if (!result.ok || source === undefined) {
@@ -67,6 +81,7 @@ export class SourceIntake {
       },
       {
         skipUnchanged: true,
+        batchAdditions: this.batchKeys.size > 0,
         // 只在接纳后占键，验证通过的已有源也算。下一条同址可能已经排队，不能等 edit 返回后再登记。
         onCommit: () => {
           this.batchKeys.add(key)

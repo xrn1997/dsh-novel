@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { promises as fs } from 'node:fs'
+import path from 'node:path'
 import { PERSIST_EVERY, SourceRegistry } from '@dsh-novel/server/services/sources/sources.js'
 import type { ProbeResult } from '@dsh-novel/server/services/sources/probe.js'
 import { REVIEW_MAX_ROUNDS } from '@dsh-novel/server/services/sources/probe.js'
@@ -92,6 +93,29 @@ describe('SourceJobs 单任务槽', () => {
 })
 
 describe('导入流水线 + 去重', () => {
+  it('短批量新增合并整表写入，任务完成后新实例能直接读到全部书源', async () => {
+    const dir = await makeTempDir('novel-job-coalesced-')
+    const registry = await SourceRegistry.load(dir)
+    const jobs = new SourceJobs({ registry })
+    // 固定耗时，慢速 CI 与本机都只测同一防抖窗口内的整批写入量。
+    vi.spyOn(performance, 'now').mockReturnValue(0)
+    const file = path.join(dir, 'sources.json')
+    const rename = fs.rename
+    let bytes = 0
+    vi.spyOn(fs, 'rename').mockImplementation(async (tmp, dest) => {
+      if (dest === file) bytes += (await fs.stat(tmp)).size
+      await rename(tmp, dest)
+    })
+    const count = 801
+    jobs.startImport(filesOf(count))
+    const state = await waitDone(jobs)
+    expect(state).toMatchObject({ phase: 'done', counts: { ok: count } })
+    const snapshot = await fs.stat(file)
+    expect(bytes).toBeGreaterThanOrEqual(snapshot.size)
+    expect(bytes).toBeLessThanOrEqual(2 * snapshot.size)
+    expect((await SourceRegistry.load(dir)).list()).toHaveLength(count)
+  })
+
   it('坏文件不拖垮任务：其余文件照常导入，fileErrors 点名；导入不探针（unverified 钉死）', async () => {
     const { jobs, registry } = await mkJobs()
     jobs.startImport([
@@ -599,6 +623,7 @@ describe('任务生命周期（插件内持有者 + 协作式取消）', () => {
     expect(mid.error).toBe('任务已取消：停止导入')
     expect(mid.done).toBe(1) // 首条已入库保留，后两条未继续
     expect(registry.list()).toHaveLength(1)
+    expect((await SourceRegistry.load(dir)).list()).toMatchObject([{ name: 'S0' }])
 
     // 末条完成进入 flush 期间收到取消：回执为 true，终态同样是取消而非 done
     vi.restoreAllMocks()

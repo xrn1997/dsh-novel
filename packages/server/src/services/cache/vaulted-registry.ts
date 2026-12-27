@@ -55,6 +55,8 @@ export interface VaultedEditOptions<T> {
   afterRollback?(): void
   /** 跳过提交（不落盘、不同步凭据）：批量导入未命中任何变更时用。 */
   skipUnchanged?: boolean
+  /** 仅合并批量导入新增行的清单写，不改变删除和凭据的提交点。 */
+  batchAdditions?: boolean
   /** 提交点前的额外写盘（如隔离名单）；返回失败时恢复盘面的动作。 */
   preCommit?(): Promise<(() => Promise<void>) | undefined>
   /** 提交成功、释放锁前调用。 */
@@ -101,6 +103,7 @@ export class VaultedRegistryStore<Row extends VaultedRow> {
     this.extraOwners = opts.extraOwners
     // 清单含登录态（auth）：落盘与新建目录都按敏感口径，别让一次 edit 把 hardenDataDir 的 0600 写回 0644。
     this.writer = createDebouncedWriter(PERSIST_WINDOW_MS, {
+      snapshotRows: true,
       ...(opts.threshold === undefined ? {} : { threshold: opts.threshold }),
       mode: 0o600,
       dirMode: 0o700,
@@ -191,6 +194,7 @@ export class VaultedRegistryStore<Row extends VaultedRow> {
       // 把未提交修改或未剥离的明文 auth 写进业务清单；回滚或跳过写盘时由 finally 恢复定时器。
       const releaseHold = this.writer.hold(this.file)
       try {
+        const initialLength = this.rows.length
         const undo: (() => void)[] = []
         const authChanges = new Set<string>()
         const legacyDeletions = new Set<string>()
@@ -301,7 +305,10 @@ export class VaultedRegistryStore<Row extends VaultedRow> {
           }
         }
         for (const id of legacyDeletions) this.legacy.delete(id)
-        if (removals === 0 && legacyDeletions.size === 0) await this.scheduleWrite()
+        if (removals === 0 && legacyDeletions.size === 0) {
+          const batch = opts.batchAdditions === true && this.rows.length > initialLength && authChanges.size === 0
+          await this.scheduleWrite(batch ? 'batch' : 'edit')
+        }
         return committed()
       } finally {
         releaseHold()
@@ -344,9 +351,9 @@ export class VaultedRegistryStore<Row extends VaultedRow> {
     await this.writer.flush(this.file)
   }
 
-  private scheduleWrite(): Promise<void> | undefined {
+  private scheduleWrite(mode?: 'batch' | 'edit'): Promise<void> | undefined {
     // 惰性快照：防抖窗内被顶替的调度不付全表克隆 + 凭据解析的成本，真正落盘时才求值。
-    return this.writer.schedule(this.file, () => this.persistedRows())
+    return this.writer.schedule(this.file, () => this.persistedRows(), mode)
   }
 
   /** 落盘快照：**按条**剥 auth——只有 store 已有该 id 的已确认条目才删；种子/迁移失败保留内嵌。
