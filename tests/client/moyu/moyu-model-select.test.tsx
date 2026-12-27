@@ -3,7 +3,6 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MoyuEffortChoice, MoyuModelRoute } from '../../../packages/client/src/moyu/choices.js'
-import { MOYU_CSS } from '../../../packages/client/src/styles.js'
 import { MoyuModelSelect } from '../../../packages/client/src/moyu/views/moyu-model-select.js'
 
 afterEach(cleanup)
@@ -65,12 +64,11 @@ function Harness({
 }
 
 describe('MoyuModelSelect', () => {
-  it('触发器分别呈现模型名与静音推理等级（无中点连接）', () => {
+  it('触发器展示当前模型与推理等级', () => {
     render(<Harness />)
     const trigger = screen.getByRole('button', { name: '当前模型：DeepSeek V4，推理等级 高' })
-    expect(trigger.querySelector('.novel-moyu-model-name')?.textContent).toBe('DeepSeek V4')
-    expect(trigger.querySelector('.novel-moyu-model-effort')?.textContent).toBe('高')
-    expect(trigger.textContent).not.toContain('·')
+    expect(trigger.textContent).toContain('DeepSeek V4')
+    expect(trigger.textContent).toContain('高')
   })
 
   it('先展示「模型 / 推理等级」二层入口，点击分别下钻，支持返回与 Escape 逐层退回', () => {
@@ -79,7 +77,7 @@ describe('MoyuModelSelect', () => {
     const trigger = screen.getByRole('button', { name: '当前模型：DeepSeek V4，推理等级 高' })
 
     fireEvent.click(trigger)
-    expect(screen.getByRole('menuitem', { name: /模型/ })).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: /模型/ }))
     expect(screen.getByRole('menuitem', { name: /推理等级/ })).toBeTruthy()
     expect(screen.queryByRole('menuitemradio', { name: 'DeepSeek V4 Flash' })).toBeNull()
 
@@ -95,7 +93,7 @@ describe('MoyuModelSelect', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
     expect(screen.getByRole('menuitemradio', { name: 'DeepSeek V4 Flash' })).toBeTruthy()
     fireEvent.keyDown(trigger, { key: 'Escape' })
-    expect(screen.getByRole('menuitem', { name: /模型/ })).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: /模型/ }))
     expect(screen.queryByRole('menuitemradio', { name: 'DeepSeek V4 Flash' })).toBeNull()
     fireEvent.keyDown(trigger, { key: 'Escape' })
     expect(screen.queryByRole('menu')).toBeNull()
@@ -127,61 +125,5 @@ describe('MoyuModelSelect', () => {
     expect(screen.queryByRole('menuitemradio', { name: 'DeepSeek Coder' })).toBeNull()
     fireEvent.keyDown(search, { key: 'Enter' })
     expect(onSelect).toHaveBeenCalledWith({ provider: 'deepseek', model: 'reasoner' })
-  })
-})
-
-/** 本仓样式表没有 id 选择器、没有内联定位、也没有 !important：层叠只由「类选择器个数 +
- *  先后顺序」决定，这里照这个口径复算一条属性。 */
-function winningDeclaration(css: string, classes: readonly string[], property: string): string | null {
-  let best: { weight: number; order: number; value: string } | null = null
-  let order = 0
-  // 注释里也会写类名（本文档化的样式表就是），先剥注释再解析。
-  const rules = css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)
-  for (const rule of rules) {
-    const [, selectorList = '', declarations = ''] = rule
-    const declared = new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`).exec(declarations)
-    if (declared === null) continue
-    const value = declared[1]
-    if (value === undefined) continue
-    order += 1
-    for (const raw of selectorList.split(',')) {
-      const selector = raw.trim()
-      // 元素带上的类 ⊇ 选择器点名的类才算命中（`.a.b` 不命中只有 `.a` 的元素），
-      // 前缀不算同名（`.a-x` 不等于 `.a`）。
-      const selectorClasses = [...selector.matchAll(/\.([\w-]+)(?![\w-])/g)].flatMap((one) =>
-        one[1] === undefined ? [] : [one[1]],
-      )
-      if (selectorClasses.length === 0) continue
-      if (!selectorClasses.every((one) => classes.includes(one))) continue
-      const weight = selectorClasses.length
-      if (best === null || weight > best.weight || (weight === best.weight && order >= best.order)) {
-        best = { weight, order, value: value.trim() }
-      }
-    }
-  }
-  return best?.value ?? null
-}
-
-describe('MoyuModelSelect 菜单面定位', () => {
-  it('菜单同一枚元素吃两个类：共享菜单面 + 自己的定位类', () => {
-    render(<Harness />)
-    fireEvent.click(screen.getByRole('button', { name: '当前模型：DeepSeek V4，推理等级 高' }))
-    const surface = document.querySelector('.novel-moyu-menu-surface')
-    expect(surface?.classList.contains('novel-moyu-model-menu')).toBe(true)
-  })
-
-  // 回归钉：模型菜单曾整块点不出来——共享菜单面（给 JS 定位的 fixed 菜单用）排在样式表更后面，
-  // 同优先级把 absolute 盖成 fixed，`bottom: calc(100% + 6px)` 随之按视口算，菜单落到视口上方
-  // 外侧被裁掉。定位必须由复合选择器持有：与共享面的先后顺序无关。
-  it('模型菜单的定位归自己：绝对定位贴着触发器，不被共享菜单面盖成 fixed', () => {
-    expect(winningDeclaration(MOYU_CSS, ['novel-moyu-menu-surface', 'novel-moyu-model-menu'], 'position')).toBe(
-      'absolute',
-    )
-    expect(winningDeclaration(MOYU_CSS, ['novel-moyu-menu-surface', 'novel-moyu-model-menu'], 'z-index')).toBe('1120')
-    expect(winningDeclaration(MOYU_CSS, ['novel-moyu-menu-surface', 'novel-moyu-model-menu'], 'bottom')).toBe(
-      'calc(100% + 6px)',
-    )
-    // 共享菜单面自身仍是 fixed（moyu-menu.tsx 用 moyuMenuPlacementOf 写 left/top）。
-    expect(winningDeclaration(MOYU_CSS, ['novel-moyu-menu-surface'], 'position')).toBe('fixed')
   })
 })

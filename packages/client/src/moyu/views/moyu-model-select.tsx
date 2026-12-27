@@ -141,6 +141,7 @@ export function MoyuModelSelect({
       paneFocusRef.current = 'drill'
       setPane('model')
     } else {
+      paneFocusRef.current = 'model'
       setPane('root')
     }
     onOpenChange(true)

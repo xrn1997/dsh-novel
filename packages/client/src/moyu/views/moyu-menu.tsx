@@ -196,11 +196,11 @@ export function MoyuMenu({
     // 捕获阶段收音：滚动容器（文件树 / 对话流 / 预览）不向 window 冒泡，但捕获阶段过 window。
     window.addEventListener('scroll', recompute, true)
     const surface = surfaceRef.current
-    const observer =
-      (align === 'center' || pointX !== undefined) && typeof ResizeObserver !== 'undefined' && surface !== null
-        ? new ResizeObserver(recompute)
-        : null
-    if (surface !== null) observer?.observe(surface)
+    // 主栏会在窗口 resize 之后按宿主剩余空间重新布局；按钮大小不变时，只观察按钮会漏掉这次位移。
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(recompute)
+    if (surface !== null && (align === 'center' || pointX !== undefined)) observer?.observe(surface)
+    const pane = triggerRef.current?.closest('main,aside,[data-novel-moyu]')
+    if (pane != null) observer?.observe(pane)
     return () => {
       window.removeEventListener('resize', recompute)
       window.removeEventListener('scroll', recompute, true)

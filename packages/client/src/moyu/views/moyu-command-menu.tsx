@@ -414,7 +414,7 @@ export function MoyuCommandMenu(props: MoyuCommandMenuProps): ReactNode {
                       )}
                     <button
                       type="button"
-                      role="button"
+                      aria-current={option.active === true ? true : undefined}
                       className={`novel-moyu-menu-item novel-moyu-popup-option${index === popupActive ? ' is-active' : ''}`}
                       disabled={popupState.submitting}
                       onMouseEnter={() => popupNav.hover(index)}

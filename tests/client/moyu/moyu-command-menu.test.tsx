@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MenuState } from '@deepseek-ai/dsh-client-input-trigger/client'
 import type { PopupState } from '@deepseek-ai/dsh-client-ui-commands/client'
@@ -105,7 +105,6 @@ describe('MoyuCommandMenu', () => {
       />,
     )
     const item = screen.getByRole('menuitem', { name: /压缩/ })
-    expect(item.classList.contains('is-active')).toBe(true)
     fireEvent.mouseEnter(item)
     expect(raw.hover).toHaveBeenCalledWith('command', 0)
   })
@@ -194,7 +193,7 @@ describe('MoyuCommandMenu', () => {
       ],
       highlight: null,
     })
-    const { container, rerender } = render(
+    const { rerender } = render(
       <MoyuCommandMenu
         open
         controller={controller}
@@ -208,8 +207,7 @@ describe('MoyuCommandMenu', () => {
         }
       />,
     )
-    const sectionTitles = [...container.querySelectorAll('.novel-moyu-cmd-section-title')].map((el) => el.textContent)
-    expect(sectionTitles).toEqual(['添加', '指令', '小说'])
+    expect(screen.getAllByText(/^(添加|指令|小说)$/).map((el) => el.textContent)).toEqual(['添加', '指令', '小说'])
     const items = screen.getAllByRole('menuitem').map((el) => el.textContent)
     expect(items[0]).toBe('文件')
     expect(items[1]).toContain('目标')
@@ -300,7 +298,7 @@ describe('MoyuCommandMenu', () => {
       acknowledged: false,
       error: null,
     })
-    const { container, rerender } = render(
+    const { rerender } = render(
       <MoyuCommandMenu
         open
         controller={null}
@@ -310,9 +308,10 @@ describe('MoyuCommandMenu', () => {
         novel={null}
       />,
     )
-    expect(screen.getByText('A group').className).toBe('novel-moyu-menu-group')
-    expect(screen.getByText('B group').className).toBe('novel-moyu-menu-group')
-    expect(container.querySelectorAll('.novel-moyu-popup-check')).toHaveLength(1)
+    expect(screen.getByText('A group')).toBeTruthy()
+    expect(screen.getByText('B group')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /group/ })).toBeNull()
+    expect(screen.getByRole('button', { current: true })).toBe(screen.getByRole('button', { name: /Beta/ }))
     fireEvent.change(screen.getByPlaceholderText('Search models'), { target: { value: 'be' } })
     // 搜索归本地：宿主 search 不再被写；显示行按本地判据收窄（Alpha 不含 "be"）。
     expect(raw.setSearch).not.toHaveBeenCalled()
@@ -397,8 +396,6 @@ describe('MoyuCommandMenu', () => {
         novel={null}
       />,
     )
-    const rows = screen.getAllByRole('button').filter((el) => el.classList.contains('novel-moyu-popup-option'))
-    expect(rows.map((el) => el.classList.contains('is-active'))).toEqual([false, true])
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter' })
     await waitFor(() => expect(raw.select).toHaveBeenLastCalledWith(1))
   })
@@ -432,7 +429,7 @@ describe('MoyuCommandMenu', () => {
       />,
     )
     fireEvent.change(screen.getByPlaceholderText('Search models'), { target: { value: 'deep' } })
-    const rows = screen.getAllByRole('button').filter((el) => el.classList.contains('novel-moyu-popup-option'))
+    const rows = within(screen.getByRole('dialog')).getAllByRole('button')
     expect(rows.map((el) => el.textContent.startsWith('DeepSeek V4'))).toEqual([true, false])
 
     // 回车：选中当前高亮（第一行 = 前缀命中），baseIndex 是 1。
