@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { Readable } from 'node:stream'
@@ -21,6 +22,8 @@ import {
   splitChapters,
 } from '@dsh-novel/server/services/local/localbooks.js'
 import { LocalMetaFormatError, LocalMetaVersionError } from '@dsh-novel/server/services/local/local-meta.js'
+import { LocalLifecycle } from '@dsh-novel/server/services/local/local-lifecycle.js'
+import { Shelf } from '@dsh-novel/server/services/local/shelf.js'
 import { splitTextInWorker } from '@dsh-novel/server/services/local/text-import.js'
 import { errorStatusOf } from '@dsh-novel/server/api/wire.js'
 import { breakCrc, IMAGE_SAMPLES, makeEpubFixture } from '../../../fixtures/epub.js'
@@ -816,7 +819,7 @@ describe('EPUB 发布、重启读取与资源读口', () => {
     await expect(fresh.getChapterContent(bookKey, 1)).rejects.toThrow(/截断/)
     expect(await textOf(fresh, bookKey, 0)).toBe('江水')
     await fs.unlink(body)
-    await expect(fresh.getChapterContent(bookKey, 0)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(fresh.getChapterContent(bookKey, 0)).rejects.toMatchObject({ cause: { code: 'ENOENT' } })
   })
 
   it('不认识的 schemaVersion / format：具名拒绝，不静默落进 TXT 分支', async () => {
@@ -855,63 +858,123 @@ describe('EPUB 发布、重启读取与资源读口', () => {
   })
 })
 
-/**
- * 删一本**正在被流式读取**的书。资源读口的句柄是刻意不关的（所有权交给响应流，见 `getResource`），
- * 所以「边读边删」是本仓唯一真实存在的持句柄现场——它与改名覆盖那族的 rename EPERM 是同一族
- * 共享锁机制、不同的系统调用（那边改名覆盖被打开的目标，这边删掉正被打开的件）。
- *
- * 钉的是**收尾顺序**而不是错误码：`discard` 把元数据与产物目录**并行**删，一旦哪一支删不动，
- * 就会出现「元数据没了、产物还剩半棵」——书从架上消失，而删除的存在性判据看的正是元数据，
- * 于是没有任何入口能再删它（永久孤儿字节）。两条断言：① 没删干净时元数据必须在场（书还看得见、
- * 能再删一次）且失败如实上抛；② 释放句柄后再删一次必须一点残骸不留（自愈路径成立）。
- */
-describe('删一本正在被读的书（资源句柄 × 落盘收尾顺序）', () => {
+describe('删除本地书的重试与收尾', () => {
   const mk = async (): Promise<{ lb: LocalBooks; dir: string }> => {
     const dir = await makeTempDir('novel-lbd-')
     return { lb: await LocalBooks.create(dir), dir }
   }
 
-  it('第一次删不干净时元数据必须还在场；释放句柄后再删必须整棵清干净', async () => {
+  function lockRemoval(target: string) {
+    const rm = fs.rm
+    return vi.spyOn(fs, 'rm').mockImplementation(async (file, options) => {
+      if (file === target) throw Object.assign(new Error('文件被占用'), { code: 'EBUSY' })
+      return rm(file, options)
+    })
+  }
+
+  it('副本目录被占用时保留索引和架位，重开仍可读，释放后可重试', async () => {
     const { lb, dir } = await mk()
-    const r = await lb.import(makeEpubFixture('epub3-rich'), '样本.epub')
-    const id = r.bookKey.slice('local:'.length)
-    const meta = path.join(dir, 'local', `${id}.json`)
-    const bookDir = path.join(dir, 'local', id)
-
-    const res = await lb.getResource(r.bookKey, 'r0') // 真读口：句柄在流手里，故意不关
-    let firstError: unknown = null
-    let firstOk = true
+    const shelf = await Shelf.load(dir)
+    const life = new LocalLifecycle({ copies: lb, shelf })
+    const { bookKey } = await life.importBook(Buffer.from('# 随笔\n\n沿江行。'), '随笔.md')
+    const target = path.join(dir, 'local', bookKey.slice('local:'.length))
+    const lock = lockRemoval(target)
     try {
-      expect(await lb.remove(r.bookKey)).toBe(true)
-    } catch (e) {
-      firstOk = false
-      firstError = e
+      await expect(life.removeBook(bookKey)).rejects.toMatchObject({ cause: { code: 'EBUSY' } })
+      expect(shelf.get(bookKey)).toBeDefined()
+    } finally {
+      lock.mockRestore()
+      await life.dispose()
+      await shelf.dispose()
     }
 
-    const dirGone = await fs.stat(bookDir).then(
-      () => false,
-      () => true,
-    )
-    const metaGone = await fs.stat(meta).then(
-      () => false,
-      () => true,
-    )
-    if (dirGone) {
-      // 这台机器删得动（POSIX 语义）：整棵必须一起走，不许留下元数据指向空气
-      expect(metaGone, '产物目录已删而元数据还在 ⇒ 读口会指向不存在的件').toBe(true)
-      expect(firstOk).toBe(true)
-    } else {
-      // 删不动的那一半时序：书必须仍然在架（元数据在场）+ 失败如实上抛
-      expect(
-        metaGone,
-        `产物还在却已删掉元数据 ⇒ 这本书成了看不见也删不掉的孤儿（首删错误：${String(firstError)}）`,
-      ).toBe(false)
-      expect(firstOk, '删不干净必须如实上抛，不许静默当成删成功').toBe(false)
+    const reopened = await LocalBooks.create(dir)
+    const books = await Shelf.load(dir)
+    const retry = new LocalLifecycle({ copies: reopened, shelf: books })
+    try {
+      expect(books.get(bookKey)).toBeDefined()
+      expect(await textOf(reopened, bookKey, 0)).toContain('沿江行。')
+      expect(await retry.removeBook(bookKey)).toEqual({ removed: true })
+      expect(books.get(bookKey)).toBeUndefined()
+      expect(await fs.readdir(path.join(dir, 'local'))).toEqual([])
+    } finally {
+      await retry.dispose()
+      await books.dispose()
     }
+  })
 
-    // ② 自愈：释放句柄后再删一次，必须一点残骸都不留
-    res.stream.destroy()
-    await lb.remove(r.bookKey)
+  it('正文已清掉但索引被占用，原实例和重开实例都提示残缺，重试能收尾', async () => {
+    const { lb, dir } = await mk()
+    const { bookKey } = await lb.import(Buffer.from('听雨'), '随笔.txt')
+    expect(await textOf(lb, bookKey, 0)).toBe('听雨')
+    const index = path.join(dir, 'local', bookKey.slice('local:'.length) + '.json')
+    const lock = lockRemoval(index)
+    try {
+      await expect(lb.remove(bookKey)).rejects.toMatchObject({ cause: { code: 'EBUSY' } })
+    } finally {
+      lock.mockRestore()
+    }
+    const reopened = await LocalBooks.create(dir)
+    for (const books of [lb, reopened]) {
+      await expect(books.getChapterContent(bookKey, 0)).rejects.toThrow(/副本不完整.*重试删除/)
+    }
+    expect(await reopened.remove(bookKey)).toBe(true)
+    expect(await fs.readdir(path.join(dir, 'local'))).toEqual([])
+  })
+
+  it('批量删除第二本失败，第一本同步移架，第二本和未处理的第三本重开仍可读', async () => {
+    const { lb, dir } = await mk()
+    const shelf = await Shelf.load(dir)
+    const life = new LocalLifecycle({ copies: lb, shelf })
+    const add = async (title: string) => (await life.importBook(Buffer.from(title), title + '.txt')).bookKey
+    const first = await add('甲')
+    const second = await add('乙')
+    const last = await add('丙')
+    const target = path.join(dir, 'local', second.slice('local:'.length) + '.txt')
+    const lock = lockRemoval(target)
+    try {
+      await expect(life.removeBooks([first, second, last])).rejects.toMatchObject({ cause: { code: 'EBUSY' } })
+      expect(shelf.list().map((book) => book.bookKey)).toEqual([second, last])
+    } finally {
+      lock.mockRestore()
+      await life.dispose()
+      await shelf.dispose()
+    }
+    const reopened = await LocalBooks.create(dir)
+    const books = await Shelf.load(dir)
+    const retry = new LocalLifecycle({ copies: reopened, shelf: books })
+    try {
+      expect(books.list().map((book) => book.bookKey)).toEqual([second, last])
+      await expect(reopened.getToc(first)).rejects.toBeInstanceOf(LocalArtifactNotFoundError)
+      expect(await textOf(reopened, second, 0)).toBe('乙')
+      expect(await textOf(reopened, last, 0)).toBe('丙')
+      expect(await retry.removeBooks([first, second, last])).toEqual({ removed: 2 })
+      expect(await fs.readdir(path.join(dir, 'local'))).toEqual([])
+    } finally {
+      await retry.dispose()
+      await books.dispose()
+    }
+  })
+
+  it('流式读取期间删除，释放句柄后可彻底清理', async () => {
+    const { lb, dir } = await mk()
+    const { bookKey } = await lb.import(makeEpubFixture('epub3-rich'), '样本.epub')
+    const res = await lb.getResource(bookKey, 'r0')
+    let removed = false
+    try {
+      removed = await lb.remove(bookKey)
+    } catch {
+      // 有的平台不允许删除正在被读取的文件，失败时必须还能凭索引重试。
+      const meta = path.join(dir, 'local', bookKey.slice('local:'.length) + '.json')
+      expect((await fs.stat(meta)).isFile()).toBe(true)
+    } finally {
+      if (!res.stream.closed) {
+        const closed = once(res.stream, 'close')
+        res.stream.destroy()
+        await closed
+      }
+    }
+    expect(await lb.remove(bookKey)).toBe(!removed)
     expect(await fs.readdir(path.join(dir, 'local'))).toEqual([])
   })
 })

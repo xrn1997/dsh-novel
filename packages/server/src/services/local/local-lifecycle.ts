@@ -151,26 +151,19 @@ export class LocalLifecycle {
   }
 
   private async removeBatch(bookKeys: readonly string[]): Promise<BatchRemoved> {
-    const copies = this.parts.copies
-    const uniq = [...new Set(bookKeys)]
-    const shelfReady: string[] = []
-    let copyError: unknown
-    let hasCopyError = false
-    for (const key of uniq) {
-      if (isLocalBookKey(key) && copies !== null && this.parts.shelf.get(key) !== undefined) {
-        try {
-          await copies.remove(key)
-        } catch (e) {
-          copyError = e
-          hasCopyError = true
-          break
-        }
+    const ready: string[] = []
+    let removed: ShelfBook[] = []
+    try {
+      for (const key of new Set(bookKeys)) {
+        await this.removeCopy(key, false)
+        ready.push(key)
       }
-      shelfReady.push(key)
+    } finally {
+      if (ready.length > 0) {
+        removed = this.parts.shelf.removeMany(ready)
+        await this.notifyRemoved(removed)
+      }
     }
-    const removed = shelfReady.length === 0 ? [] : this.parts.shelf.removeMany(shelfReady)
-    await this.notifyRemoved(removed)
-    if (hasCopyError) throw copyError
     return { removed: removed.length }
   }
 
@@ -178,6 +171,7 @@ export class LocalLifecycle {
   removeLocalBook(bookKey: string): Promise<RemoveReceipt> {
     return this.write(() => {
       this.requireCopies()
+      if (!isLocalBookKey(bookKey)) return Promise.resolve({ removed: false })
       return this.removeShelfAndCopies(bookKey, true)
     })
   }
@@ -203,7 +197,7 @@ export class LocalLifecycle {
     }
   }
 
-  /** 补充文档（脚注/附录）图文正文：本地 EPUB 专有（「文档」这一层只有它有） */
+  /** 按文档 ID 取图文正文之外的补充文档（如 EPUB 附录、Markdown 或 DOCX 脚注）。 */
   getSupplement(bookKey: string, documentId: string): Promise<ChapterContent> {
     return this.requireCopies().getSupplement(bookKey, documentId)
   }
@@ -231,27 +225,19 @@ export class LocalLifecycle {
     return this.parts.copies
   }
 
-  /**
-   * 删副本：只对本地键做；`localEvenIfOffShelf` 只给 `removeLocalBook`（它点名的是磁盘上的书）。
-   * 文件删失败即抛出（不吞、不继续移架位）；返回实际删掉的副本数。
-   */
-  private async removeCopies(keys: Iterable<string>, localEvenIfOffShelf: boolean): Promise<number> {
+  /** 本地书专用入口也允许清理已离架的副本。清理失败时保留架位供重试。 */
+  private async removeCopy(key: string, localEvenIfOffShelf: boolean): Promise<boolean> {
     const copies = this.parts.copies
-    if (copies === null) return 0
-    let removed = 0
-    for (const key of new Set(keys)) {
-      if (!isLocalBookKey(key)) continue
-      if (!localEvenIfOffShelf && this.parts.shelf.get(key) === undefined) continue
-      if (await copies.remove(key)) removed += 1
-    }
-    return removed
+    if (copies === null || !isLocalBookKey(key)) return false
+    if (!localEvenIfOffShelf && this.parts.shelf.get(key) === undefined) return false
+    return copies.remove(key)
   }
 
   /** 单个删入口的合成：副本先走完，再移架位；任一命中即算删过（回执口径与单删/本地删一致）。
    *  架位真被移走后把**那一条**与剩余书架交给连带清理钩子。 */
   private async removeShelfAndCopies(bookKey: string, localEvenIfOffShelf: boolean): Promise<RemoveReceipt> {
     const entry = this.parts.shelf.get(bookKey)
-    const localRemoved = (await this.removeCopies([bookKey], localEvenIfOffShelf)) > 0
+    const localRemoved = await this.removeCopy(bookKey, localEvenIfOffShelf)
     const shelfRemoved = this.parts.shelf.remove(bookKey)
     if (shelfRemoved && entry !== undefined) await this.notifyRemoved([entry])
     return { removed: shelfRemoved || localRemoved }

@@ -3,6 +3,7 @@ import iconv from 'iconv-lite'
 import { resolveConfig } from '@dsh-novel/server/config.js'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { LocalBooks } from '@dsh-novel/server/services/local/localbooks.js'
+import { Shelf } from '@dsh-novel/server/services/local/shelf.js'
 import type {
   ChapterContent,
   ChapterEntry,
@@ -125,6 +126,25 @@ describe('本地书路由', () => {
     expect((await valueOf<{ removed: boolean }>(r)).removed).toBe(true)
     const shelf = await valueOf<ShelfEntry[]>(await fetch(`${base}/novel-api/shelf`))
     expect(shelf.some((b) => b.bookKey === book.bookKey)).toBe(false)
+  })
+  it('DELETE /local 不移除在线书和已保存进度，通用书架删除仍有效', async () => {
+    const bookKey = 'https://example.invalid/online'
+    const key = encodeURIComponent(bookKey)
+    const url = `${base}/novel-api/shelf/${key}`
+    const progress = { chapterIndex: 7, offsetRatio: 0.5 }
+    for (const body of [{ sourceId: 'source', title: '在线书' }, { progress }]) {
+      expect((await fetch(url, { method: 'PUT', body: JSON.stringify(body) })).status).toBe(200)
+    }
+    const receipt = await fetch(`${base}/novel-api/local?id=${key}`, { method: 'DELETE' })
+    expect(await valueOf(receipt)).toEqual({ removed: false })
+    await svc.flush()
+    const reopened = await Shelf.load(dataDir)
+    try {
+      expect(reopened.get(bookKey)).toMatchObject({ title: '在线书', progress })
+    } finally {
+      await reopened.dispose()
+    }
+    expect(await valueOf(await fetch(url, { method: 'DELETE' }))).toEqual({ removed: true })
   })
   it('shelf DELETE 对 local: 书连带删文件（防孤儿）', async () => {
     const book = await valueOf<LocalImportResponse>(await importTxt(TXT, 'orphan.txt'))

@@ -321,13 +321,21 @@ export class LocalBooks {
   /** TXT 从解码缓存切片，EPUB 按章读文档树，PDF、Markdown、HTML 和 DOCX 按索引读取正文的字节区间。 */
   async getChapterContent(bookKey: string, index: number): Promise<ChapterContent> {
     const meta = await this.metaOf(bookKey)
-    if (!('format' in meta)) return { kind: 'text', text: await this.textChapter(bookKey, index, meta) }
-    if (isEpubMeta(meta)) return this.readDocument(bookKey, meta, chapterAt(meta.chapters, index).documentId)
-    return this.documents.chapter(
-      this.bookDirOf(this.idOf(bookKey)),
-      chapterAt<StoredDocumentMeta['chapters'][number]>(meta.chapters, index),
-      index,
-    )
+    try {
+      if (!('format' in meta)) return { kind: 'text', text: await this.textChapter(bookKey, index, meta) }
+      if (isEpubMeta(meta)) return await this.readDocument(bookKey, meta, chapterAt(meta.chapters, index).documentId)
+      return await this.documents.chapter(
+        this.bookDirOf(this.idOf(bookKey)),
+        chapterAt<StoredDocumentMeta['chapters'][number]>(meta.chapters, index),
+        index,
+      )
+    } catch (cause) {
+      // 索引已经读到，正文却不在。保留底层原因，避免在界面上直接暴露存储路径。
+      if (typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'ENOENT') {
+        throw new Error('本地书副本不完整，请重试删除该副本，或用原文件重新导入', { cause })
+      }
+      throw cause
+    }
   }
 
   /** 补充文档（脚注/附录）：按文档 ID 读规范化 JSON——正文流之外的东西不计章号 */
@@ -398,22 +406,30 @@ export class LocalBooks {
     }
   }
 
-  /** 删除：TXT 两件文件、其余格式整棵目录 + 顶层元数据——**都走 discard 同一份清点**，不会留下半份残骸。
-   *  存在性只看元数据文件在不在（**不解析**）：损坏的元数据不该让恢复路径也炸。 */
+  /** 只检查元数据文件是否在场，不要求能解析。删除中断时保留索引供重试。
+   *  递归删除可能已经移除部分文件，失败路径同样丢弃旧缓存和在途读。 */
   async remove(bookKey: string): Promise<boolean> {
     if (!isLocalBookKey(bookKey)) return false
     const id = this.idOf(bookKey)
-    const existed = await fs.stat(this.fileOf(id, 'json')).then(
-      () => true,
-      () => false,
-    )
-    await this.discard(id)
-    this.textCache.delete(bookKey)
-    this.textInflight.delete(bookKey) // 删后新读不许 join 删除前那一发
-    this.metaCache.delete(bookKey)
-    this.metaInflight.delete(bookKey) // 删后新读不许 join 删除前那一发
-    this.metaEpoch += 1
-    return existed
+    try {
+      const existed = await fs.stat(this.fileOf(id, 'json')).then(
+        () => true,
+        (error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+          throw error
+        },
+      )
+      await this.discard(id)
+      return existed
+    } catch (cause) {
+      throw new Error('本地书副本未能完全清理，请解除文件占用或检查目录权限后重试删除', { cause })
+    } finally {
+      this.textCache.delete(bookKey)
+      this.textInflight.delete(bookKey)
+      this.metaCache.delete(bookKey)
+      this.metaInflight.delete(bookKey)
+      this.metaEpoch += 1
+    }
   }
 
   // ── 内部：读取 ────────────────────────────────────────────────────────
@@ -527,19 +543,21 @@ export class LocalBooks {
   /** 清掉本次 UUID 的**全部**落盘物：已发布目录、构建期目录、元数据与损坏备份、同名 TXT 两件、原子写残留。
    *  路径全由 `local/` + uuid 拼出，绝不触碰别的书。 */
   private async discard(id: string): Promise<void> {
-    const entries = await fs.readdir(this.localDir).catch((): string[] => [])
+    const entries = await fs.readdir(this.localDir).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    })
     const json = this.fileOf(id, 'json')
     const txt = this.fileOf(id, 'txt')
     // 残留与备份的**命名判据归 storage**（isAtomicTemp / backupPathOf）：在这里写死 `.tmp`/`.bak` 去猜，低层一改命名就会悄悄漏清
     const temps = entries.filter((f) => isAtomicTemp(json, f) || isAtomicTemp(txt, f))
-    await Promise.all([
-      fs.rm(this.bookDirOf(id), { recursive: true, force: true }),
-      fs.rm(this.stagingDirOf(id), { recursive: true, force: true }),
-      fs.rm(txt, { force: true }),
-      fs.rm(json, { force: true }),
-      fs.rm(backupPathOf(json), { force: true }),
-      ...temps.map((f) => fs.rm(path.join(this.localDir, f), { force: true })),
-    ])
+    // 先清残留再碰正文，最后才撤掉发布标志。任一失败直接停下，返回后没有仍在删文件的任务。
+    for (const temp of temps) await fs.rm(path.join(this.localDir, temp), { force: true })
+    await fs.rm(backupPathOf(json), { force: true })
+    await fs.rm(this.stagingDirOf(id), { recursive: true, force: true })
+    await fs.rm(this.bookDirOf(id), { recursive: true, force: true })
+    await fs.rm(txt, { force: true })
+    await fs.rm(json, { force: true })
   }
 
   private fileOf(id: string, ext: 'txt' | 'json'): string {
