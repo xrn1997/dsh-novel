@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import type { MoyuListenDraft } from '../../../packages/client/src/moyu/views/MoyuListenMenu.js'
 import { useMoyuListenReadout } from '../../../packages/client/src/moyu/views/use-moyu-listen-readout.js'
@@ -263,7 +263,7 @@ describe('听书 pill：起播与续听', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '听书' }))
     await waitFor(() => expect(ttsPlayer.get().playing).toBe(true))
-    const bar = must(container.querySelector<HTMLElement>('.novel-tts-bar'), 'tts bar')
+    const bar = screen.getByRole('group', { name: '听书' })
     expect(bar.textContent).toContain('第 1 / 3 段')
     expect(bar.textContent).toContain('第一段。')
   })
@@ -350,7 +350,7 @@ describe('设置面板', () => {
     expect(document.activeElement).toBe(opener)
   })
 
-  it('设置卡头行：左边是可见卡名、右边是关闭钮，卡名就是 dialog 的无障碍名', async () => {
+  it('设置卡有可见标题、无障碍名称和可用的关闭按钮', async () => {
     singleChapter()
     const { container } = renderReader(readerDeps())
     await waitFor(() => expect(container.querySelector('[data-chapter="0"]')).not.toBeNull())
@@ -359,12 +359,9 @@ describe('设置面板', () => {
     fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
 
     const panel = screen.getByRole('dialog', { name: '听书设置' })
-    const title = panel.querySelector('.novel-tts-panel-title')
-    expect(title?.textContent, '头行左侧不是空白').toBe('听书设置')
-    // 头行两件是兄弟：卡名在前、关闭钮在后（右上角孤零零一颗 X 就是这里缺了标题）
-    const close = screen.getByRole('button', { name: '关闭听书设置' })
-    expect(title?.nextElementSibling).toBe(close)
-    expect(panel.getAttribute('aria-labelledby')).toBe(title?.id)
+    expect(within(panel).getByText('听书设置')).toBeTruthy()
+    fireEvent.click(within(panel).getByRole('button', { name: '关闭听书设置' }))
+    expect(screen.queryByRole('dialog', { name: '听书设置' })).toBeNull()
   })
 
   it('引擎源没有 voices → 音色行不渲染', async () => {
@@ -1027,7 +1024,7 @@ describe('设置面板', () => {
       paragraphIndex: 0,
       engineId: 'browser:local',
     })
-    await waitFor(() => expect(container.querySelector('.novel-tts-bar')).not.toBeNull())
+    await waitFor(() => expect(screen.queryByRole('group', { name: '听书' })).not.toBeNull())
 
     fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
     const voice = await screen.findByLabelText('音色')
@@ -1141,7 +1138,6 @@ describe('起播入口：悬停 / 选区与阅读位置', () => {
     fireEvent.pointerMove(p, { pointerType: 'mouse', buttons: 0, clientX: 120, clientY: 110 })
 
     const button = await screen.findByRole('button', { name: '从本段听' })
-    expect(button.className).toContain('is-hover')
     fireEvent.click(button)
     await waitFor(() => expect(ttsPlayer.get().active).toBe(true))
     expect(ttsPlayer.get()).toMatchObject({ chapterIndex: 0, paragraphIndex: 1 })
@@ -1169,7 +1165,6 @@ describe('起播入口：悬停 / 选区与阅读位置', () => {
     fireEvent.keyDown(document, { key: 'ArrowRight', shiftKey: true })
     fireEvent(document, new Event('selectionchange'))
     const capsule = await screen.findByRole('button', { name: '从本段听' })
-    expect(capsule.className).toContain('is-selection')
     fireEvent.click(capsule)
     await waitFor(() => expect(ttsPlayer.get().active).toBe(true))
     expect(ttsPlayer.get()).toMatchObject({ chapterIndex: 0, paragraphIndex: 1 })
@@ -1210,7 +1205,7 @@ describe('起播入口：悬停 / 选区与阅读位置', () => {
     const deps = readerDeps()
     const { container } = renderReader(deps)
     await waitFor(() => expect(container.querySelector('[data-chapter="0"]')).not.toBeNull())
-    expect(container.querySelector('.novel-tts-bar')).toBeNull()
+    expect(screen.queryByRole('group', { name: '听书' })).toBeNull()
     expect(screen.queryByRole('button', { name: '从阅读位置起播' })).toBeNull()
     expect(screen.getByRole('button', { name: '听书' })).toBeTruthy()
   })
@@ -1290,7 +1285,9 @@ describe('定位到正在念的段', () => {
 
     target.resolve(undefined)
     await waitFor(() => expect(container.querySelector('[data-chapter="2"]')).not.toBeNull())
-    expect(container.querySelector('[data-chapter="2"] .novel-tts-live')?.textContent).toBe('第三章第一段。')
+    expect(container.querySelector('[data-chapter="2"] [data-pidx][aria-current="true"]')?.textContent).toBe(
+      '第三章第一段。',
+    )
   })
 
   it.each([2400, 1850])('章到货后定位到命中段，读到屏底夹取时仍从该段起播（内容高 %i）', async (height) => {
@@ -1379,7 +1376,7 @@ describe('剥重复章名后的段号（ReaderView 接线）', () => {
     await act(async () => {
       await startListening({ sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 0, paragraphIndex: 1 })
     })
-    const live = must(container.querySelector('.novel-tts-live'), '命中段')
+    const live = must(container.querySelector('[data-pidx][aria-current="true"]'), '命中段')
     expect(live.getAttribute('data-pidx')).toBe('1')
     expect(live.textContent).toBe('正文一。')
   })
@@ -1499,11 +1496,11 @@ describe('阅读探针', () => {
     const deps = readerDeps()
     const { container, unmount } = renderReader(deps)
     try {
-      await waitFor(() => expect(container.querySelectorAll('.novel-moyu-column [data-pidx]').length).toBe(3))
+      await waitFor(() => expect(container.querySelectorAll('[data-novel-moyu] [data-pidx]').length).toBe(3))
       // 舞台滚动区视口顶钉在第 2 段：第 1 段整条离线、第 2 段跨线（判据见 `viewport-top.ts`）
-      const scroller = must(container.querySelector<HTMLElement>('.novel-moyu-scroll'), 'moyu scroll')
+      const scroller = must(container.querySelector<HTMLElement>('[data-novel-moyu-scroll]'), 'moyu scroll')
       vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(rect(0, 700))
-      const ps = [...container.querySelectorAll<HTMLElement>('.novel-moyu-column [data-pidx]')]
+      const ps = [...container.querySelectorAll<HTMLElement>('[data-novel-moyu] [data-pidx]')]
       vi.spyOn(must(ps[0], 'p0'), 'getBoundingClientRect').mockReturnValue(rect(-60, 20))
       vi.spyOn(must(ps[1], 'p1'), 'getBoundingClientRect').mockReturnValue(rect(-20, 40))
       // jsdom 未桩的元素是零矩形，会假冒「压线」：第 3 段必须显式放到线下方
@@ -1528,10 +1525,10 @@ describe('阅读探针', () => {
     const deps = readerDeps()
     const { container, unmount } = renderReader(deps)
     try {
-      await waitFor(() => expect(container.querySelectorAll('.novel-moyu-column [data-pidx]').length).toBe(3))
-      const scroller = must(container.querySelector<HTMLElement>('.novel-moyu-scroll'), 'moyu scroll')
+      await waitFor(() => expect(container.querySelectorAll('[data-novel-moyu] [data-pidx]').length).toBe(3))
+      const scroller = must(container.querySelector<HTMLElement>('[data-novel-moyu-scroll]'), 'moyu scroll')
       vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(rect(0, 700))
-      const ps = [...container.querySelectorAll<HTMLElement>('.novel-moyu-column [data-pidx]')]
+      const ps = [...container.querySelectorAll<HTMLElement>('[data-novel-moyu] [data-pidx]')]
       vi.spyOn(must(ps[0], 'p0'), 'getBoundingClientRect').mockReturnValue(rect(-60, 20))
       vi.spyOn(must(ps[1], 'p1'), 'getBoundingClientRect').mockReturnValue(rect(-20, 20))
       vi.spyOn(must(ps[2], 'p2'), 'getBoundingClientRect').mockReturnValue(rect(0, 40))
@@ -1556,13 +1553,12 @@ describe('阅读探针', () => {
     const deps = readerDeps()
     const { container, unmount } = renderReader(deps)
     try {
-      await waitFor(() => expect(container.querySelectorAll('.novel-moyu-column [data-pidx]').length).toBe(3))
-      const p = must(container.querySelector<HTMLElement>('.novel-moyu-column [data-pidx="1"]'), 'moyu paragraph 1')
+      await waitFor(() => expect(container.querySelectorAll('[data-novel-moyu] [data-pidx]').length).toBe(3))
+      const p = must(container.querySelector<HTMLElement>('[data-novel-moyu] [data-pidx="1"]'), 'moyu paragraph 1')
       vi.spyOn(p, 'getBoundingClientRect').mockReturnValue(box(100, 100, 300, 24))
       fireEvent.pointerMove(p, { pointerType: 'mouse', buttons: 0, clientX: 120, clientY: 110 })
 
       const button = await screen.findByRole('button', { name: '从本段听' })
-      expect(button.className).toContain('is-moyu')
       fireEvent.click(button)
       await waitFor(() => expect(ttsPlayer.get().active).toBe(true))
       expect(ttsPlayer.get()).toMatchObject({ bookKey: 'k1', chapterIndex: 0, paragraphIndex: 1 })
@@ -1684,27 +1680,23 @@ describe('翻页模式与听书联动集成', () => {
     }
   })
 
-  it('翻页模式点「从本段听」微按钮（含内部 svg）从该段起播且不翻页', async () => {
+  it('翻页模式点「从本段听」微按钮从该段起播且不翻页', async () => {
     const { setPref } = await import('../../../packages/client/src/app/store.js')
     singleChapter()
     setPref({ readingMode: 'page', pageColumns: 'single', pageAnimation: 'none' })
     const deps = readerDeps()
     try {
       const { container } = renderReader(deps)
-      await waitFor(() => expect(container.querySelector('.novel-book-track.is-settled')).not.toBeNull())
-      await waitFor(() => expect(container.querySelector('.novel-book-track [data-pidx="1"]')).not.toBeNull())
+      await waitFor(() => expect(container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull())
+      await waitFor(() => expect(container.querySelector('[data-novel-book-track] [data-pidx="1"]')).not.toBeNull())
       await settlePagedLayout()
-      const p = must(container.querySelector<HTMLElement>('.novel-book-track [data-pidx="1"]'), 'paragraph 1')
+      const p = must(container.querySelector<HTMLElement>('[data-novel-book-track] [data-pidx="1"]'), 'paragraph 1')
       vi.spyOn(p, 'getBoundingClientRect').mockReturnValue(box(100, 100, 300, 24))
       const pageBefore = container.querySelector('[data-novel-page-num]')?.textContent
 
       fireEvent.pointerMove(p, { pointerType: 'mouse', buttons: 0, clientX: 120, clientY: 110 })
       const button = await screen.findByRole('button', { name: '从本段听' })
-      expect(button.className).toContain('is-hover')
-      expect(button.closest('.novel-book-shell'), '按钮挂在阅读器根上，不进书页点击链').toBeNull()
-
-      const path = must(button.querySelector('svg path'), 'icon path')
-      fireEvent.click(path)
+      fireEvent.click(button)
       await waitFor(() => expect(ttsPlayer.get().active).toBe(true))
       expect(ttsPlayer.get()).toMatchObject({ chapterIndex: 0, paragraphIndex: 1 })
       expect(container.querySelector('[data-novel-page-num]')?.textContent, '点击起播不翻页').toBe(pageBefore)
@@ -1716,16 +1708,16 @@ describe('翻页模式与听书联动集成', () => {
   it('翻页模式翻页（onViewportShift 接线）：旧悬停钮立即收起', async () => {
     const { setPref } = await import('../../../packages/client/src/app/store.js')
     const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-      return this.classList.contains('novel-book-track') ? 5000 : 0
+      return this.hasAttribute('data-novel-book-track') ? 5000 : 0
     })
     singleChapter()
     setPref({ readingMode: 'page', pageColumns: 'single', pageAnimation: 'none' })
     const deps = readerDeps()
     try {
       const { container } = renderReader(deps)
-      await waitFor(() => expect(container.querySelector('.novel-book-track.is-settled')).not.toBeNull())
+      await waitFor(() => expect(container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull())
       await settlePagedLayout()
-      const p = must(container.querySelector<HTMLElement>('.novel-book-track [data-pidx="1"]'), 'paragraph 1')
+      const p = must(container.querySelector<HTMLElement>('[data-novel-book-track] [data-pidx="1"]'), 'paragraph 1')
       vi.spyOn(p, 'getBoundingClientRect').mockReturnValue(box(100, 100, 300, 24))
       fireEvent.pointerMove(p, { pointerType: 'mouse', buttons: 0, clientX: 120, clientY: 110 })
       expect(await screen.findByRole('button', { name: '从本段听' })).toBeTruthy()

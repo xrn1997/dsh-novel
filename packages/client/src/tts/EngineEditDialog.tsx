@@ -242,7 +242,7 @@ export function EngineEditDialog({
         </>
       }
     >
-      <div className="novel-tts-edit-form">
+      <div data-novel-engine-form className="novel-tts-edit-form">
         <div className="novel-tts-edit-section">{t('tts.engines.edit.basic')}</div>
         {textField('name', t('tts.engines.edit.name'), name, setName, { initial: true })}
         {textField('url', t('tts.engines.edit.url'), url, setUrl, {

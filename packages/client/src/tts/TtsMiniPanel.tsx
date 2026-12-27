@@ -71,7 +71,7 @@ export function TtsMiniPanel({
   }, [line])
 
   return (
-    <div className="novel-tts-mini-panel">
+    <div data-novel-mini-surface className="novel-tts-mini-panel">
       <div className="novel-tts-mini-head">
         <button
           type="button"
@@ -119,7 +119,7 @@ export function TtsMiniPanel({
           {t('tts.failedHint', { n: face.failedHint })}
         </div>
       ) : null}
-      <div className="novel-tts-mini-acts">
+      <div data-novel-mini-controls className="novel-tts-mini-acts">
         <button
           type="button"
           className="novel-tts-ictl"
@@ -163,7 +163,7 @@ export function TtsMiniPanel({
         </button>
       </div>
       {showFoot ? (
-        <div className="novel-tts-mini-foot">
+        <div data-novel-mini-progress className="novel-tts-mini-foot">
           {st.rate !== 1 ? <span className="novel-tts-ro">{rateLabel(st, t)}</span> : null}
           {face.hasSegments ? <span className="novel-tts-ro">{miniSegmentLabel(st, t)}</span> : null}
           <ChapterSeek />

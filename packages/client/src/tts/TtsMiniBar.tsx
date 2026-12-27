@@ -296,6 +296,7 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
         {bar.collapsed ? (
           // 胶囊是两颗并列的真按钮（播放环 + 身份钮）的容器：按钮套按钮会让读屏报出两层控件。
           <div
+            data-novel-mini-surface
             className="novel-tts-mini-capsule"
             title={`${st.title} · ${position}${line === null ? '' : ` · ${line}`}${failed ? ` · ${failedHint}` : ''}`}
           >
@@ -311,8 +312,14 @@ export function TtsMiniBar({ focusPanel, withStyles = true }: TtsMiniBarProps): 
               onClick={expand}
             >
               <span className="novel-tts-mini-row">
-                <span className="novel-tts-mini-title">{st.title}</span>
-                {badge === null ? null : <span className="novel-tts-mini-badge">{badge}</span>}
+                <span data-novel-mini-title className="novel-tts-mini-title">
+                  {st.title}
+                </span>
+                {badge === null ? null : (
+                  <span data-novel-mini-position className="novel-tts-mini-badge">
+                    {badge}
+                  </span>
+                )}
               </span>
             </button>
             {castCapsule !== null && <TtsCastCapsule capsule={castCapsule} compact onClick={toggleCast} />}

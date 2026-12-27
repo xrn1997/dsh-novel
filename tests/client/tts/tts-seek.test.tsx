@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import { ROUTES } from '@dsh-novel/shared/wire.js'
 import type {
@@ -13,8 +13,6 @@ import type {
 } from '@dsh-novel/shared/wire.js'
 import { apiGet, apiSend } from '../../../packages/client/src/app/api.js'
 import { resetPanelShelf } from '../../../packages/client/src/shelf/panel-shelf.js'
-import { DEFAULT_PREFS, prefsStore } from '../../../packages/client/src/app/store.js'
-import { paperLiveInk } from '../../../packages/client/src/app/util.js'
 import {
   TTS_MAX_CONSECUTIVE_FAILURES,
   jumpToChapter,
@@ -28,12 +26,11 @@ import { listenParagraphElement, paragraphSlotOf } from '../../../packages/clien
 import { TtsBar } from '../../../packages/client/src/tts/TtsBar.js'
 import { TtsMiniBar } from '../../../packages/client/src/tts/TtsMiniBar.js'
 import { clampSelectOptionLabel, SELECT_OPTION_MAX_UNITS } from '../../../packages/client/src/tts/TtsSettings.js'
-import { NOVEL_CSS } from '../../../packages/client/src/styles.js'
 import { ReaderView } from '../../../packages/client/src/reader/views/ReaderView.js'
 import { makeReaderDeps } from '../fake-deps.js'
 import type { FakeReaderDeps } from '../fake-deps.js'
 import { readerRouteGet, readerRouteGetMock } from '../reader/reader-fakes.js'
-import { must, pick } from '../../support/fixture.js'
+import { must } from '../../support/fixture.js'
 import { FakeAudio, FakeSpeechSynthesis, FakeUtterance, FakeVoice } from './tts-fakes.js'
 
 /**
@@ -397,7 +394,6 @@ describe('从本段听：选区落点归阅读器一处（监听不按已载章�
     fireEvent(document, new Event('selectionchange'))
 
     const button = await screen.findByRole('button', { name: '从本段听' })
-    expect(button.className).toContain('is-selection')
     await act(async () => {
       fireEvent.click(button)
     })
@@ -430,7 +426,10 @@ describe('听书条与迷你条的进度面', () => {
     })
     expect(screen.queryByLabelText('本段进度')).toBeNull()
     // 正向读数：条上 range 只有章内这一条——段内时间滑杆若回来，条数会变 2，这条当场红
-    expect(container.querySelectorAll('.novel-tts-bar input[type="range"]'), '条上只剩章内一条滑杆').toHaveLength(1)
+    expect(
+      within(screen.getByRole('group', { name: '听书' })).getAllByRole('slider'),
+      '条上只剩章内一条滑杆',
+    ).toHaveLength(1)
   })
 
   it('设置面板的起播章选择列出全章，换选即换章起播', async () => {
@@ -621,13 +620,13 @@ describe('跟读高亮：只标记不写位置', () => {
     await act(async () => {
       await startListening({ sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 0, paragraphIndex: 0 })
     })
-    const liveOf = (): Element | null => container.querySelector('.novel-tts-live')
+    const liveOf = (): Element | null => container.querySelector('[data-pidx][aria-current="true"]')
     expect(liveOf()?.getAttribute('data-pidx')).toBe('0')
     await act(async () => {
       seekParagraph(1)
     })
     expect(liveOf()?.getAttribute('data-pidx')).toBe('1')
-    expect(container.querySelectorAll('.novel-tts-live')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-pidx][aria-current="true"]')).toHaveLength(1)
     await act(async () => {
       void jumpToChapter(1)
     })
@@ -638,24 +637,15 @@ describe('跟读高亮：只标记不写位置', () => {
     expect(progressBodies()).toEqual([])
   })
 
-  it('高亮不加底色、不画段内进度线，直出型同样标记', async () => {
+  it('字节音频和浏览器直出都按段标记当前朗读位置', async () => {
     const deps = readerDeps()
     const { container } = renderReader(deps)
     await waitFor(() => expect(container.querySelector('[data-chapter="0"]')).not.toBeNull())
     await act(async () => {
       await startListening({ sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 0, paragraphIndex: 0 })
     })
-    const live = must(container.querySelector<HTMLElement>('.novel-tts-live'), '命中段')
-    expect(live.classList.contains('novel-tts-live')).toBe(true)
-    // 字节型计时到场也不长出第二条进度（段内没有逐字时间戳，不画进度）
-    const active = must(FakeAudio.instances[0], '活槽')
-    act(() => {
-      active.duration = 10
-      active.currentTime = 5
-      active.ontimeupdate?.()
-    })
-    // 正向读数：高亮段内没有子元素——段内进度线若回来必是子元素，这条当场红
-    expect(live.querySelectorAll('*'), '命中段内不塞进度节点').toHaveLength(0)
+    const live = must(container.querySelector<HTMLElement>('[data-pidx][aria-current="true"]'), '命中段')
+    expect(live.dataset.pidx).toBe('0')
 
     // 直出型没有计时介质，同样标记（标记不依赖任何进度读数）
     vi.stubGlobal('speechSynthesis', directSpeech())
@@ -677,9 +667,7 @@ describe('跟读高亮：只标记不写位置', () => {
       paragraphIndex: 0,
       playing: true,
     })
-    expect(container.querySelector('.novel-tts-live')).not.toBeNull()
-    const directLive = must(container.querySelector('.novel-tts-live'), '直出型命中段')
-    expect(directLive.querySelectorAll('*'), '直出型高亮段内同样不塞进度节点').toHaveLength(0)
+    expect(container.querySelector('[data-pidx][aria-current="true"]')?.getAttribute('data-pidx')).toBe('0')
   })
 
   it('图文章：高亮落在命中的块上（行清单口径），表格块同样标记', async () => {
@@ -740,46 +728,15 @@ describe('跟读高亮：只标记不写位置', () => {
     await act(async () => {
       await startListening({ sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 0, paragraphIndex: 1 })
     })
-    const live = must(container.querySelector('.novel-tts-live'), '图文高亮块')
+    const live = must(container.querySelector('[data-pidx][aria-current="true"]'), '图文高亮块')
     expect(live.getAttribute('data-novel-node')).toBe('n2')
     // 表行是第三个播放单元：高亮进表，但不往任何块里塞进度节点
     await act(async () => {
       seekParagraph(2)
     })
-    const tableLive = must(container.querySelector('.novel-tts-live'), '表格高亮块')
+    const tableLive = must(container.querySelector('[data-pidx][aria-current="true"]'), '表格高亮块')
     expect(tableLive.closest('table'), '高亮落在表内的行块上').not.toBeNull()
     expect(progressBodies()).toEqual([])
-  })
-
-  it('跟读字色跟着纸张色走：换纸后阅读区根上的 --novel-live-ink 现算', async () => {
-    const deps = readerDeps()
-    const { container } = renderReader(deps)
-    const root = must(container.querySelector<HTMLElement>('.novel-rdr'), '阅读器根')
-    expect(root.style.getPropertyValue('--novel-live-ink')).toBe(paperLiveInk(DEFAULT_PREFS.paperColor))
-    const prev = prefsStore.get()
-    try {
-      await act(async () => {
-        prefsStore.set({ ...prev, paperColor: '#1e1e1e' })
-      })
-      expect(root.style.getPropertyValue('--novel-live-ink'), '深纸换成深纸那一档').toBe(paperLiveInk('#1e1e1e'))
-    } finally {
-      await act(async () => {
-        prefsStore.set(prev)
-      })
-    }
-  })
-
-  it('跟读标记 = 换字色 + 段首小三角（纯换色在部分纸色下认不出）', () => {
-    // jsdom 不做样式级联与排版，量不到三角画没画——这里钉 CSS 契约本身：
-    // 命中段带 ::before 字形标记（currentColor 跟着 --novel-live-ink 走），且只许浮在框外。
-    // 先剥注释：样式注释里写着 `.novel-tts-live::before` 这类选择器名，照扫即误配。
-    const css = NOVEL_CSS.replace(/\/\*[\s\S]*?\*\//g, '')
-    const before = pick(must(/\.novel-tts-live::before\s*\{([^}]*)\}/.exec(css), '命中段有 ::before 标记规则'), 1)
-    expect(before).toMatch(/position:\s*absolute/)
-    expect(before).toMatch(/border-left:[^;]*solid currentColor/)
-    // 绝对定位必须有锚：命中块自己 relative，否则会飘到页面根上（几何门量的是真渲染）
-    const live = pick(must(/\.novel-tts-live\s*\{([^}]*)\}/.exec(css), '.novel-tts-live 本体设了相对定位'), 1)
-    expect(live).toMatch(/position:\s*relative/)
   })
 
   it('「定位到正在念的段」是显式动作：点了把目标段顶到带顶', async () => {

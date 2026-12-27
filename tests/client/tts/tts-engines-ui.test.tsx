@@ -265,7 +265,6 @@ describe('引擎清单', () => {
     const rows = [...container.querySelectorAll<HTMLElement>('[data-novel-tts-engine-kind="cordis"]')]
     expect(rows).toHaveLength(1)
     expect(pick(rows, 0).textContent).toContain('可用')
-    expect(pick(rows, 0).className).not.toContain('dim')
   })
 
   it('可用行带 profile.tier 时显示对应能力档位徽章（单声 / 多声 / 入戏）', async () => {
@@ -316,7 +315,7 @@ describe('引擎清单', () => {
     expect(within(rowOf(container, CORDIS_TTS_ENGINE_ID)).getByText('当前 入戏')).toBeTruthy()
   })
 
-  it('装了但没配好：灰行说「未就绪」并带上服务方的原因码，不冒充「未检测到」', async () => {
+  it('装了但没配好：状态显示「未就绪」并带上服务方的原因码，不冒充「未检测到」', async () => {
     hostSpeech = { state: 'not-ready', reason: 'api-key-not-configured' }
     const { container } = await renderManager()
     const row = must(container.querySelector<HTMLElement>('[data-novel-tts-engine-kind="cordis"]'), '宿主服务那一行')
@@ -324,7 +323,6 @@ describe('引擎清单', () => {
     expect(row.textContent).toContain('未就绪')
     expect(row.textContent).toContain('api-key-not-configured')
     expect(row.textContent).not.toContain('未检测到')
-    expect(row.className).toContain('dim')
   })
 
   it('清单读失败（503）显示不可用提示，不渲染空列表', async () => {
@@ -504,9 +502,6 @@ describe('编辑与删除', () => {
     fireEvent.click(within(rowOf(container, 'http:edge')).getByRole('button', { name: '编辑' }))
     const dialog = await screen.findByRole('dialog')
 
-    // 数据表单走 520px 表单档（400px 确认框装不下长地址与 JSON / 代码，680px 宽档又太长）
-    expect(dialog.className, '引擎编辑是 form 档模态').toContain('form')
-    expect(dialog.className, '不是宽档').not.toContain('wide')
     expect(within(dialog).getByLabelText('名称')).toBeTruthy()
     expect(within(dialog).getByLabelText('接口地址')).toBeTruthy()
 

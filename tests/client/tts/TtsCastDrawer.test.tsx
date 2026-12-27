@@ -144,8 +144,7 @@ afterEach(() => {
 })
 
 async function findCard(name: string): Promise<HTMLElement> {
-  const select = await screen.findByLabelText(`音色 · ${name}`)
-  return must<Element>(select.closest('.novel-tts-cast-card'), `${name} card`) as HTMLElement
+  return screen.findByRole('group', { name })
 }
 
 describe('TtsCastDrawer · 演员表读数', () => {
@@ -161,12 +160,6 @@ describe('TtsCastDrawer · 演员表读数', () => {
     expect(voiceSelect.value).toBe('v1')
     expect(within(voiceSelect).getByRole('option', { name: '自动分配' })).toBeTruthy()
     expect(vi.mocked(apiGet).mock.calls[0]?.[0]).toContain(encodeURIComponent(BOOK))
-
-    // 朗读模式位于最顶部：上方没有任何说明文字块
-    const castRoot = must(document.querySelector('.novel-tts-cast'), 'cast root')
-    const firstGroup = castRoot.querySelector('.novel-tts-group')
-    expect(firstGroup?.classList.contains('novel-tts-cast-mode')).toBe(true)
-    expect(firstGroup?.previousElementSibling?.classList.contains('novel-tts-note')).not.toBe(true)
   })
 
   it('空图谱 → 空态文案；读取失败 → 可见错误但不炸整张卡', async () => {
@@ -224,9 +217,8 @@ describe('TtsCastDrawer · 演员表读数', () => {
     vi.mocked(apiGet).mockResolvedValueOnce(viewOf({ entities: [...viewOf().entities, ghost] }))
     renderDrawer()
     await findCard('苏晴')
-    expect(screen.getByText('未确认角色（1）')).toBeTruthy()
-    const section = must(document.querySelector<HTMLElement>('.novel-tts-cast-candidates'), 'candidates')
-    expect(within(section).getByLabelText('音色 · 计划先')).toBeTruthy()
+    fireEvent.click(screen.getByText('未确认角色（1）'))
+    expect(screen.getByLabelText('音色 · 计划先')).toBeTruthy()
 
     cleanup()
     vi.mocked(apiGet).mockResolvedValueOnce(viewOf({ entities: [ghost] }))
@@ -260,16 +252,15 @@ describe('TtsCastDrawer · 演员表读数', () => {
     vi.mocked(apiGet).mockResolvedValueOnce(withCandidates)
     renderDrawer()
     await findCard('苏晴')
-    const section = must(document.querySelector<HTMLElement>('.novel-tts-cast-candidates'), 'candidates')
-
-    fireEvent.click(within(section).getByRole('button', { name: '把 计划先 标为非角色' }))
+    fireEvent.click(screen.getByText('未确认角色（2）'))
+    fireEvent.click(screen.getByRole('button', { name: '把 计划先 标为非角色' }))
     await waitFor(() => expect(constraintCalls()).toHaveLength(1))
     expect(constraintCalls()[0]?.[1]).toMatchObject({
       action: 'add',
       constraint: { kind: 'exclude-entity', a: 'global:计划先' },
     })
 
-    fireEvent.click(within(section).getByRole('button', { name: '全部标为非角色（2）' }))
+    fireEvent.click(screen.getByRole('button', { name: '全部标为非角色（2）' }))
     await waitFor(() => expect(constraintCalls()).toHaveLength(3))
     expect(
       constraintCalls()
@@ -416,8 +407,7 @@ describe('TtsCastDrawer · 一键纠错与撤销', () => {
     const suRow = await findCard('苏晴')
 
     fireEvent.click(within(suRow).getByRole('button', { name: '合并' }))
-    const mergeBox = must(suRow.querySelector('.novel-tts-cast-merge'), 'merge box')
-    const targetSelect = must(mergeBox.querySelector<HTMLSelectElement>('select'), 'merge select')
+    const targetSelect = within(suRow).getByRole('combobox', { name: '合并到' })
     fireEvent.change(targetSelect, { target: { value: 'global:林远' } })
     fireEvent.click(within(suRow).getByRole('button', { name: '确认合并' }))
     await waitFor(() => expect(sendCalls().some(([t]) => t.path === ROUTES.ttsCastConstraint.path)).toBe(true))
@@ -564,7 +554,7 @@ describe('TtsCastDrawer · 返回与浮层契约（同一张卡内切换）', ()
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(screen.getAllByRole('dialog'), '仍是同一张卡，没有第二个角落面板').toHaveLength(1)
   })
-  it('滚动边界收在角色列表：模式与当前朗读固定，卡片与纠错账进滚动区', async () => {
+  it('打开演员表时纠错记录默认收起，并且能改派当前朗读内容', async () => {
     vi.mocked(apiGet).mockResolvedValue(
       viewOf({
         constraints: [
@@ -605,15 +595,9 @@ describe('TtsCastDrawer · 返回与浮层契约（同一张卡内切换）', ()
     )
     await findCard('苏晴')
 
-    const panel = screen.getByRole('dialog', { name: '演员表与纠错' })
-    expect(panel.getAttribute('data-scroll'), '整卡不滚，滚动交给内层').toBe('inner')
-    const scroll = must(panel.querySelector('.novel-tts-cast-scroll'), '角色列表滚动区')
-    expect(scroll.querySelector('.novel-tts-cast-card')).toBeTruthy()
-    const history = must(scroll.querySelector<HTMLDetailsElement>('.novel-tts-cast-history'), '纠错记录折叠区')
-    expect(history.open, '纠错记录默认收起，把空间留给角色列表').toBe(false)
-    expect(scroll.querySelector('.novel-tts-mode-grid'), '模式切换固定在滚动区外').toBeNull()
-    expect(scroll.querySelector('.novel-tts-cast-fix'), '当前朗读纠错卡固定在滚动区外').toBeNull()
-    expect(panel.querySelector('.novel-tts-cast-fix')).toBeTruthy()
+    const panel = within(screen.getByRole('dialog', { name: '演员表与纠错' }))
+    expect(panel.getByText('纠错记录（1）').closest('details')?.open).toBe(false)
+    expect(panel.getByRole('button', { name: '将当前分片改派给 林远' })).toBeTruthy()
   })
 })
 

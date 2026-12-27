@@ -121,6 +121,8 @@ export function TtsBar({
   return (
     <div
       ref={rootRef}
+      role="group"
+      aria-label={t('tts.listen')}
       data-empty-chapter={!face.hasSegments ? 'true' : undefined}
       className={darkController ? 'novel-dark novel-tts-bar' : 'novel-tts-bar'}
     >

@@ -110,8 +110,7 @@ async function openReader(): Promise<void> {
 async function startListeningFromPill(): Promise<HTMLElement> {
   fireEvent.click(screen.getByRole('button', { name: '听书' }))
   await waitFor(() => expect(synthCalls()).toHaveLength(1))
-  await waitFor(() => expect(document.querySelector('.novel-tts-bar')).not.toBeNull())
-  return must(document.querySelector<HTMLElement>('.novel-tts-bar'), '听书条')
+  return screen.findByRole('group', { name: '听书' })
 }
 
 beforeEach(() => {
@@ -191,7 +190,7 @@ describe('面板级听书链路（真实 api + 假出声平台）', () => {
     await startListeningFromPill()
 
     fireEvent.click(screen.getByRole('button', { name: '停止听书' }))
-    await waitFor(() => expect(document.querySelector('.novel-tts-bar')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('group', { name: '听书' })).toBeNull())
     expect(screen.getByRole('button', { name: '听书' }).getAttribute('aria-pressed')).toBe('false')
     expect(ttsPlayer.get().active).toBe(false)
 

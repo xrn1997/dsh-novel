@@ -57,7 +57,7 @@ export function TtsCastEntityCard({
   const nameOf = (target: TtsCastEntityView): string =>
     isProtagonistSpeaker(target.entityId) ? t('tts.cast.protagonist') : target.displayName
   return (
-    <div className="novel-tts-cast-card" key={entity.entityId}>
+    <div className="novel-tts-cast-card" role="group" aria-label={nameOf(entity)}>
       <div className="novel-tts-cast-card-head">
         <div className="novel-tts-cast-id">
           <span className="novel-tts-cast-name">{nameOf(entity)}</span>

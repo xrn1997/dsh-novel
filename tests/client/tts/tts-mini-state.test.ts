@@ -44,6 +44,7 @@ beforeEach(() => {
   // 清现场：落盘读数以「读不出」起步，模块级 store 回到缺省，不给下一用例留上一例的落位
   ls.setItem(MINI_BAR_KEY, '')
   resetMiniBarPosition()
+  resetMiniBarSize()
   setMiniBarCollapsed(false)
 })
 

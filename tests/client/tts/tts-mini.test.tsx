@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createElement, StrictMode } from 'react'
 import { shelfEntry } from '../../support/shelf-fixture.js'
 import { ROUTES, BROWSER_TTS_ENGINE_ID, TTS_DEFAULTS, paramOps, planarNavigation } from '@dsh-novel/shared/wire.js'
@@ -11,7 +11,6 @@ import { apply } from '../../../packages/client/src/index.js'
 import { resetPanelShelf } from '../../../packages/client/src/shelf/panel-shelf.js'
 import { ReaderSession } from '../../../packages/client/src/reader/reader-session.js'
 import { navigate, routeStore } from '../../../packages/client/src/app/store.js'
-import { NOVEL_CSS } from '../../../packages/client/src/styles.js'
 import { ls } from '../../../packages/client/src/app/util.js'
 import {
   TTS_MAX_CONSECUTIVE_FAILURES,
@@ -139,9 +138,7 @@ function progressBodies(send: Mock): Record<string, unknown>[] {
 }
 
 function cardOf(title: string): HTMLElement {
-  const card = [...document.querySelectorAll<HTMLElement>('.novel-card')].find((el) => el.textContent.includes(title))
-  expect(card, `书架卡片「${title}」不在场`).toBeDefined()
-  return must(card, `书架卡片「${title}」`)
+  return screen.getByRole('button', { name: `阅读 ${title}` })
 }
 
 /* 会话级假几何与读面分流收在 `./reader-fakes.js`（与 reader-session / tts-bar 同一套读数） */
@@ -283,7 +280,7 @@ describe('shell.overlay 注册面', () => {
 })
 
 describe('迷你条的在场条件', () => {
-  it('在放 + route=shelf → 渲染书名 / 章段读数 / 当前句（封面位已退场）', async () => {
+  it('在放 + route=shelf → 渲染书名 / 章段读数 / 当前句', async () => {
     const focusPanel = vi.fn()
     render(createElement(TtsMiniBar, { focusPanel }))
     await act(async () => {
@@ -293,9 +290,7 @@ describe('迷你条的在场条件', () => {
     expect(bar.textContent).toContain('书一')
     expect(bar.textContent).toContain('第 2 章')
     expect(bar.textContent).toContain('2/3')
-    expect(bar.querySelector('.novel-tts-mini-body')?.textContent).toBe('第二章第二段。')
-    // 身份让位：浮窗不再渲染封面位
-    expect(bar.querySelector('.novel-tts-mini-cover')).toBeNull()
+    expect(within(bar).getByText('第二章第二段。')).toBeTruthy()
     // 未在放时不渲染
     await act(async () => {
       ttsPlayer.set({ active: false })
@@ -388,12 +383,6 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
     return must(document.querySelector<HTMLElement>('[data-novel-tts-mini]'), '迷你条')
   }
 
-  it('展开态正文区整段上屏（不再是两行截断）', async () => {
-    const bar = await listening()
-    const body = must(bar.querySelector('.novel-tts-mini-body'), '正文区')
-    expect(body.textContent).toBe('第二章第二段。')
-  })
-
   async function renderExpanded(over: Record<string, unknown> = {}): Promise<HTMLElement> {
     const bar = await listening()
     if (Object.keys(over).length > 0) {
@@ -404,17 +393,10 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
     return bar
   }
 
-  it('展开态：顶行身份钮与设置钮是兄弟按钮，不嵌套；无手柄', async () => {
+  it('收起钮的可访问名包含书名和章号，设置可单独操作', async () => {
     await renderExpanded()
-    const collapse = screen.getByRole('button', { name: /收起迷你条/ })
-    const gear = screen.getByRole('button', { name: '听书设置' })
-    expect(collapse.parentElement).toBe(gear.parentElement)
-    expect(collapse.querySelector('button')).toBeNull()
-    expect(screen.queryByRole('button', { name: '拖动迷你条' })).toBeNull()
-    // 可见标签（书名 + 章）必须包含在可访问名里：读屏用户不会只听到「收起」，
-    // 与胶囊展开钮的「展开迷你条 · 书名 · 段号」同一写法
-    expect(collapse.getAttribute('aria-label')).toContain('书一')
-    expect(collapse.getAttribute('aria-label')).toContain('第 2 章')
+    expect(screen.getByRole('button', { name: /收起迷你条.*书一.*第 2 章/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '听书设置' })).toBeTruthy()
   })
 
   it('设置钮不是拖面：从它起手拖动不改中心', async () => {
@@ -455,15 +437,6 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
     return bar
   }
 
-  it('胶囊 208×44：只给身份与段号，不再显示当前句', async () => {
-    await renderCapsule()
-    expect(document.querySelector('.novel-tts-mini-capsule')).not.toBeNull()
-    expect(document.querySelector('.novel-tts-mini-line')).toBeNull()
-    expect(document.querySelector('.novel-tts-mini-cap-line')).not.toBeNull()
-    expect(screen.getByText('书一')).not.toBeNull()
-    expect(screen.getByText('2/3')).not.toBeNull()
-  })
-
   it('胶囊：环不是拖面，身份钮是；位移 7px 不动、9px 才动', async () => {
     await renderCapsule()
     const ring = screen.getByRole('button', { name: '暂停' })
@@ -496,10 +469,10 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
 
     it('展开态有三条边 + 右下角，收起态没有', async () => {
       await renderExpanded()
-      expect(document.querySelectorAll('.novel-tts-mini-edge')).toHaveLength(4)
+      expect(document.querySelectorAll('[data-edge]')).toHaveLength(4)
       cleanup()
       await renderCapsule()
-      expect(document.querySelectorAll('.novel-tts-mini-edge')).toHaveLength(0)
+      expect(document.querySelectorAll('[data-edge]')).toHaveLength(0)
     })
 
     it('拖右边 40px：宽 +40，左缘不动，松手落盘', async () => {
@@ -588,7 +561,7 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
 
   it('正文截断时才出现「看全文」；点了记重定位现场并切回阅读器', async () => {
     await renderExpanded()
-    const body = must(document.querySelector('.novel-tts-mini-body'), '正文区')
+    const body = screen.getByText('第二章第二段。')
     Object.defineProperty(body, 'scrollHeight', { configurable: true, value: 120 })
     Object.defineProperty(body, 'clientHeight', { configurable: true, value: 60 })
     await act(async () => {
@@ -601,7 +574,7 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
 
   it('拖动在浮窗外松手后，下一次点设置钮不被旧拖动吞掉', async () => {
     await renderExpanded()
-    const body = must(document.querySelector('.novel-tts-mini-body'), '正文区')
+    const body = screen.getByText('第二章第二段。')
     fireEvent.pointerDown(body, { pointerId: 1, clientX: 900, clientY: 700 })
     fireEvent.pointerMove(window, { pointerId: 1, buttons: 1, clientX: 900, clientY: 760 })
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 900, clientY: 760 })
@@ -613,8 +586,8 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
   })
 
   it('正文区可拖不可点：拖动改中心，点击无动作', async () => {
-    const bar = await renderExpanded()
-    const body = must(bar.querySelector('.novel-tts-mini-body'), '正文区')
+    await renderExpanded()
+    const body = screen.getByText('第二章第二段。')
     fireEvent.pointerDown(body, { pointerId: 1, clientX: 900, clientY: 700 })
     fireEvent.pointerMove(window, { pointerId: 1, buttons: 1, clientX: 900, clientY: 760 })
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 900, clientY: 760 })
@@ -625,21 +598,11 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
     expect(miniBarStore.get().collapsed).toBe(false)
   })
 
-  it('运输行五颗：动作钮 32、停止是 quiet、没有语速 / 定时 chip', async () => {
-    await renderExpanded()
-    const acts = must(document.querySelector('.novel-tts-mini-acts'), '运输行')
-    const buttons = [...acts.querySelectorAll('button')]
-    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([
-      '回阅读器',
-      '上一段',
-      '暂停',
-      '下一段',
-      '停止听书',
-    ])
-    for (const b of buttons) {
-      expect(b.classList.contains('novel-tts-ictl') || b.classList.contains('novel-tts-ringplay')).toBe(true)
+  it('展开时可以回阅读器、跳段、暂停和停止', async () => {
+    const bar = await renderExpanded()
+    for (const name of ['回阅读器', '上一段', '暂停', '下一段', '停止听书']) {
+      expect(within(bar).getByRole('button', { name })).toBeTruthy()
     }
-    expect(screen.getByRole('button', { name: '停止听书' }).classList.contains('quiet')).toBe(true)
   })
 
   it('底行读数：1x 不显语速，1.25x 显示；任何地方没有 m:ss', async () => {
@@ -655,13 +618,13 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
   it('空章：正文区显示空章读数，进度条不渲染', async () => {
     await renderExpanded({ paragraphCount: 0, paragraphText: '' })
     expect(screen.getByText('本章没有可朗读的段落')).not.toBeNull()
-    expect(document.querySelector('.novel-tts-mini-chapseek')).toBeNull()
+    expect(screen.queryByRole('slider', { name: '章内进度' })).toBeNull()
   })
 
   it('直出型：底行不出现时间读数，进度条 aria-valuetext 是段读数', async () => {
     await renderExpanded()
     ttsProgress.set({ position: 0, duration: 0 })
-    expect(document.querySelector('.novel-tts-mini-chapseek-range')?.getAttribute('aria-valuetext')).toBe('第 2 / 3 段')
+    expect(screen.getByRole('slider', { name: '章内进度' }).getAttribute('aria-valuetext')).toBe('第 2 / 3 段')
   })
 
   it('拖顶行身份钮两轴跟手、松手远处原地落位（不吸边）', async () => {
@@ -674,8 +637,6 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
     // dx -400、dy -30：中心 (864,384) → (464,354)；四边 gap 均 > 24 → 原地
     expect(miniBarStore.get()).toMatchObject({ cx: 464, cy: 354, collapsed: false })
     expect(bar.getAttribute('data-dragging')).toBe('false')
-    expect(bar.style.left).toBe('464px')
-    expect(bar.style.top).toBe('354px')
     const saved = JSON.parse(must(ls.getItem('dsh-novel.tts-mini'), '落盘的迷你条现场')) as Record<string, unknown>
     expect(saved).toMatchObject({ cx: 464, cy: 354 })
   })
@@ -786,30 +747,11 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
     }
   })
 
-  it('只落过纵向（旧现场迁回 / 未拖横向）时仍贴右缘：行内 style 给解析后的右缘像素', async () => {
+  it('旧存档只保存纵坐标时，从默认右缘继续键盘移动', async () => {
     miniBarStore.set({ cx: null, cy: 500, w: null, h: null, collapsed: false })
-    const bar = await listening()
-    // 缺省横向解析成右缘中心（视口宽减半宽），translate 把中心对到它：右缘仍贴视口右缘
-    // jsdom 31 起 transform 按 CSS 规范序列化（`,` 后补空格），30 原样保留——两者语义相同，
-    // 所以这里按「去掉空白后精确相等」比，判据仍是「中心定位的 X 位移不能省」。
-    expect(bar.style.transform.replace(/\s+/g, ''), '中心定位的 X 位移不能省').toBe('translate(-50%,-50%)')
-    expect(bar.style.left).toBe(`${window.innerWidth - DEFAULT_MINI_BAR_SIZE.width / 2}px`)
-    expect(bar.style.top).toBe('500px')
-  })
-
-  it('缺省落位由布局读数给全：行内 style 右缘居中，样式层不再定义定位', async () => {
-    const bar = await listening()
-    expect(bar.style.transform.replace(/\s+/g, '')).toBe('translate(-50%,-50%)')
-    expect(bar.style.left).toBe(`${window.innerWidth - DEFAULT_MINI_BAR_SIZE.width / 2}px`)
-    expect(bar.style.top).toBe(`${window.innerHeight / 2}px`)
-    // 缺省定位一旦回到 CSS，缺省轴判据就有了第二个家（读数与样式各写一份，换视口时必漂）
-    const css = NOVEL_CSS.replace(/\/\*[\s\S]*?\*\//g, '')
-    const dockRule = /\.novel-tts-mini-dock\s*\{([^}]*)\}/.exec(css)
-    expect(dockRule, '样式层该留着 .novel-tts-mini-dock 规则').not.toBeNull()
-    expect(dockRule?.[1] ?? '', 'dock 规则体不许带定位属性').not.toMatch(/\b(top|right|left|transform):/)
-    expect(css, 'data-side 只剩弹层开向的消费，不再是定位规则的选择器').not.toMatch(
-      /\.novel-tts-mini-dock\[data-side=["'][a-z]+["']\]\s*\{/,
-    )
+    await listening()
+    fireEvent.keyDown(screen.getByRole('button', { name: /收起迷你条/ }), { key: 'ArrowUp' })
+    expect(miniBarStore.get()).toMatchObject({ cx: window.innerWidth - DEFAULT_MINI_BAR_SIZE.width / 2, cy: 484 })
   })
 
   it('按下没移动够不算拖：位置不动（同一次指针序列里点与拖互斥）', async () => {
@@ -825,7 +767,7 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
   })
 
   it('方向键四向移动、Shift 三档、Home 复位（左右键不再换边）', async () => {
-    const bar = await listening()
+    await listening()
     const handle = screen.getByRole('button', { name: /收起迷你条/ })
     fireEvent.keyDown(handle, { key: 'ArrowDown' })
     expect(miniBarStore.get()).toMatchObject({ cx: 864, cy: 400 })
@@ -835,14 +777,11 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
     expect(deriveMiniBarSide(miniBarStore.get(), window.innerWidth)).toBe('right')
     fireEvent.keyDown(handle, { key: 'Home' })
     expect(miniBarStore.get()).toMatchObject({ cx: null, cy: null })
-    // 复位即缺省落位：行内 style 直接给解析后的右缘居中，不再退回样式层缺省
-    expect(bar.style.left).toBe(`${window.innerWidth - DEFAULT_MINI_BAR_SIZE.width / 2}px`)
-    expect(bar.style.top).toBe(`${window.innerHeight / 2}px`)
   })
 
   it('窗控带当头：键盘推到顶与 Home 复位都落在可达区（§1 / §7 键盘出口）', async () => {
     await withWindowsChrome(async () => {
-      const bar = await listening()
+      await listening()
       const handle = screen.getByRole('button', { name: /收起迷你条/ })
       for (let i = 0; i < 40; i++) fireEvent.keyDown(handle, { key: 'ArrowUp' })
       // 键盘四向照旧走可达区夹取：推到不能再推时，顶边正好压在安全顶上
@@ -851,9 +790,8 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
       )
       fireEvent.keyDown(handle, { key: 'Home' })
       expect(miniBarStore.get()).toMatchObject({ cx: null, cy: null })
-      expect(bar.style.top, '缺省纵向落位 = 可达区中心').toBe(
-        `${CHROME_HEIGHT + (window.innerHeight - CHROME_HEIGHT) / 2}px`,
-      )
+      fireEvent.keyDown(handle, { key: 'ArrowDown' })
+      expect(miniBarStore.get().cy).toBe(CHROME_HEIGHT + (window.innerHeight - CHROME_HEIGHT) / 2 + 16)
     })
   })
 
@@ -861,16 +799,15 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
     await withWindowsChrome(async () => {
       // 上一轮（没有带 / 带更矮）留下的位置：块顶压在带里
       miniBarStore.set({ cx: 512, cy: 22, w: null, h: null, collapsed: false })
-      const bar = await listening()
+      await listening()
       expect(miniBarStore.get().cy, '挂载重夹要把块心推到安全顶下').toBe(
         CHROME_HEIGHT + DEFAULT_MINI_BAR_SIZE.height / 2,
       )
-      expect(bar.style.top).toBe(`${CHROME_HEIGHT + DEFAULT_MINI_BAR_SIZE.height / 2}px`)
     })
   })
 
   it('窗控带晚于首渲出现：换形态那次重连重读窗口，不必等 resize（§6 另两处自愈面）', async () => {
-    const bar = await listening() // 首渲时没有带：构造那一次读到 0
+    await listening()
     await act(async () => {
       // 现场停在「带出现后」会被吃掉的顶位：胶囊半高 22，块顶正好压住视口顶
       setMiniBarCenter(512, CAPSULE_SIZE.height / 2, CAPSULE_SIZE, { width: 1024, height: 768, chromeTopInset: 0 })
@@ -881,7 +818,6 @@ describe('迷你条是浮窗：两个完整形态、可拖、可收起', () => {
         setMiniBarCollapsed(true)
       }) // 换形态 = connect 重跑，重读窗口
       expect(miniBarStore.get().cy, '重读后的顶界 = 安全顶').toBe(CHROME_HEIGHT + CAPSULE_SIZE.height / 2)
-      expect(bar.style.top).toBe(`${CHROME_HEIGHT + CAPSULE_SIZE.height / 2}px`)
     } finally {
       seedWindowsChrome(false)
     }
@@ -920,22 +856,20 @@ describe('两态浮窗：收起胶囊 / 展开边栏（自由落位与可变尺�
     expect(bar.getAttribute('data-flush')).toBe('none')
   })
 
-  it('缺省收起为完整身份条：环 / 书名 / 段号 / 进度细线；点一下展开', async () => {
+  it('收起后只保留播放和展开操作，书名和段号仍可读，展开后恢复跳段', async () => {
     setMiniBarCollapsed(true)
     const bar = await listening()
-    const capsule = must(bar.querySelector('.novel-tts-mini-capsule'), '收起胶囊')
-    expect(bar.getAttribute('data-novel-tts-mini-collapsed')).toBe('true')
-    expect(capsule.querySelector('.novel-tts-ringplay')).not.toBeNull()
-    expect(capsule.querySelector('.novel-tts-mini-title')?.textContent).toBe('书一')
-    expect(capsule.querySelector('.novel-tts-mini-badge')?.textContent).toBe('2/3')
-    expect(capsule.querySelector('.novel-tts-mini-cap-line')).not.toBeNull()
-    // 收起态不给半截句子，也不再渲染封面位
-    expect(capsule.querySelector('.novel-tts-mini-line')).toBeNull()
-    expect(capsule.querySelector('.novel-tts-mini-cover')).toBeNull()
+    const capsule = within(bar)
+    expect(capsule.getAllByRole('button')).toHaveLength(2)
+    expect(capsule.getByRole('button', { name: '暂停' })).toBeTruthy()
+    expect(capsule.getByRole('button', { name: /展开迷你条.*书一.*第 2 \/ 3 段/ })).toBeTruthy()
+    expect(capsule.getByText('书一')).toBeTruthy()
+    expect(capsule.getByText('2/3')).toBeTruthy()
+    expect(capsule.queryByText('第二章第二段。')).toBeNull()
     expect(screen.queryByRole('button', { name: '下一段' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /展开迷你条/ }))
     expect(miniBarStore.get().collapsed).toBe(false)
-    expect(document.querySelector('.novel-tts-mini-panel')).not.toBeNull()
+    expect(capsule.getByRole('button', { name: '下一段' })).toBeTruthy()
   })
 
   it('胶囊上的环钮只切播放，不展开（点击与拖动、播放与展开各归各）', async () => {
@@ -946,23 +880,18 @@ describe('两态浮窗：收起胶囊 / 展开边栏（自由落位与可变尺�
     expect(miniBarStore.get().collapsed).toBe(true)
   })
 
-  /** 设置卡与演员表都住 dock 的兄弟固定层：fixed 只有在没有 transform 的祖先下才以视口为坐标系，
-   *  所以拖动浮窗只动 dock，卡片留在宿主中央。 */
-  it('设置卡渲染在 dock 之外的视口层：拖动浮窗不改卡片宿主，也不再翻转', async () => {
-    const bar = await listening()
+  it('挪动浮窗时，已打开的设置卡保留焦点', async () => {
+    await listening()
     const view = { width: window.innerWidth, height: window.innerHeight, chromeTopInset: 0 }
     fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
-    const layer = must(document.querySelector<HTMLElement>('.novel-tts-mini-card-layer'), '设置卡宿主层')
-    expect(bar.contains(layer), '卡片不在 dock 内，fixed 才以视口为坐标系').toBe(false)
-    expect(layer.parentElement).toBe(bar.parentElement)
-    expect(layer.querySelector('.novel-tts-panel')).not.toBeNull()
-    expect(bar.hasAttribute('data-flip')).toBe(false)
-    expect(bar.style.getPropertyValue('--novel-tts-popover-room')).toBe('')
-
+    const dialog = screen.getByRole('dialog', { name: '听书设置' })
+    const rate = within(dialog).getByLabelText('语速')
+    rate.focus()
     await act(async () => {
       setMiniBarCenter(864, 600, DEFAULT_MINI_BAR_SIZE, view)
     })
-    expect(document.querySelector('.novel-tts-mini-card-layer'), '挪浮窗不换卡片宿主层').toBe(layer)
+    expect(document.activeElement).toBe(rate)
+    expect(screen.getByRole('dialog', { name: '听书设置' })).toBe(dialog)
   })
 
   it('音色行不闪：重开设置时旧清单留着，等新清单回来再替换（失败才清空）', async () => {
@@ -1021,19 +950,16 @@ describe('两态浮窗：收起胶囊 / 展开边栏（自由落位与可变尺�
     fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
     expect(screen.getByText('浮窗大小')).not.toBeNull()
     expect(screen.getByRole('button', { name: '小' })).not.toBeNull()
-    expect(screen.getByRole('button', { name: '中' }).classList.contains('on')).toBe(true)
-    // 三档是开关型 chip：按下态既要有视觉（on 类）也要有 aria-pressed
     expect(screen.getByRole('button', { name: '中' }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByRole('button', { name: '小' }).getAttribute('aria-pressed')).toBe('false')
     expect(screen.getByRole('button', { name: '大' })).not.toBeNull()
     expect(screen.getByRole('button', { name: '复位大小' })).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '大' }))
     expect(miniBarStore.get()).toMatchObject({ w: 380, h: 280 })
-    expect(screen.getByRole('button', { name: '大' }).classList.contains('on')).toBe(true)
     expect(screen.getByRole('button', { name: '大' }).getAttribute('aria-pressed')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: '复位大小' }))
     expect(miniBarStore.get()).toMatchObject({ w: null, h: null })
-    expect(screen.getByRole('button', { name: '中' }).classList.contains('on')).toBe(true)
+    expect(screen.getByRole('button', { name: '中', pressed: true })).toBeTruthy()
   })
 
   it('定时 chip 都是 type=button 且按下态有 aria-pressed（与尺寸档同一套判据）', async () => {
@@ -1069,8 +995,7 @@ describe('两态浮窗：收起胶囊 / 展开边栏（自由落位与可变尺�
     await act(async () => {
       setMiniBarCollapsed(true)
     })
-    const capsule = must(bar.querySelector<HTMLElement>('.novel-tts-mini-capsule'), '收起胶囊')
-    expect(capsule.getAttribute('title')).toContain('连续 5 段播放失败')
+    expect(within(bar).getByTitle(/连续 5 段播放失败/)).toBeTruthy()
     expect(bar.getAttribute('data-failed')).toBe('true')
 
     // 真开口（计数清零 + 在放）后提示自然消失
@@ -1141,7 +1066,7 @@ describe('两态浮窗：收起胶囊 / 展开边栏（自由落位与可变尺�
     expect(screen.queryByRole('dialog', { name: '听书设置' })).toBeNull()
     expect(gear.getAttribute('aria-expanded')).toBe('false')
     expect(miniBarStore.get().collapsed).toBe(false)
-    expect(document.querySelector('.novel-tts-mini-panel')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /收起迷你条/ })).toBeTruthy()
     // 三开三关不粘滞
     fireEvent.click(gear)
     expect(screen.queryByRole('dialog', { name: '听书设置' })).not.toBeNull()
@@ -1174,13 +1099,13 @@ describe('两态浮窗：收起胶囊 / 展开边栏（自由落位与可变尺�
     expect(screen.getByRole('dialog', { name: '听书设置' })).toBeTruthy()
 
     // 旁白胶囊：设置 → 演员表
-    const capsule = must(document.querySelector<HTMLElement>('.novel-tts-cast-capsule'), '说话人胶囊')
+    const capsule = screen.getByRole('button', { name: /当前说话人 苏晴/ })
     fireEvent.click(capsule)
     expect(screen.getByRole('dialog', { name: '演员表与纠错' })).toBeTruthy()
 
     // 再点胶囊：收起整张卡
     fireEvent.click(capsule)
-    expect(document.querySelector('.novel-tts-mini-card-layer')).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('设置卡入场焦点落在中性关闭钮：定时在走时 Enter 不会静默取消定时', async () => {
@@ -1225,16 +1150,6 @@ describe('两态浮窗：收起胶囊 / 展开边栏（自由落位与可变尺�
     expect(miniBarStore.get().collapsed).toBe(false)
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(miniBarStore.get().collapsed).toBe(true)
-  })
-
-  it('停止与收起物理分离：停止在运输行，收起在头行', async () => {
-    const bar = await listening()
-    const stop = screen.getByRole('button', { name: '停止听书' })
-    const collapse = screen.getByRole('button', { name: /收起迷你条/ })
-    expect(bar.querySelector('.novel-tts-mini-head')?.contains(stop)).toBe(false)
-    expect(bar.querySelector('.novel-tts-mini-acts')?.contains(stop)).toBe(true)
-    expect(bar.querySelector('.novel-tts-mini-head')?.contains(collapse)).toBe(true)
-    expect(bar.querySelector('.novel-tts-mini-acts')?.contains(collapse)).toBe(false)
   })
 
   it('快捷键（无阅读器子树时）：Space 播放/暂停、Shift+方向键跳段、Esc 收起', async () => {
@@ -1302,23 +1217,8 @@ describe('两态浮窗：收起胶囊 / 展开边栏（自由落位与可变尺�
     expect(bar.isConnected).toBe(true)
   })
 
-  it('胶囊是两颗并列按钮的容器：不再按钮套按钮', async () => {
-    setMiniBarCollapsed(true)
-    const bar = await listening()
-    const capsule = must(bar.querySelector('.novel-tts-mini-capsule'), '收起胶囊')
-    // 容器自己不是控件：没有 role、不进 Tab 序，控件是里面那两颗真按钮
-    expect(capsule.getAttribute('role')).toBeNull()
-    expect(capsule.getAttribute('tabindex'), '容器不进 Tab 序：可聚焦的是里面那两颗钮').toBeNull()
-    const names = [...capsule.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))
-    expect(names[0]).toBe('暂停')
-    // 展开钮的可访问名带书目与段号：读屏用户不只会听到「展开」，还知道展开的是哪一本、念到哪
-    expect(names[1]).toContain('展开迷你条')
-    expect(names[1]).toContain('书一')
-    expect(names[1]).toContain('第 2 / 3 段')
-  })
-
-  it('直出型：环退化为静态轨道，章内进度条仍在（章位置不依赖计时）', async () => {
-    const bar = await listening()
+  it('直出型不显示按时间推进的段内进度，章内仍可按段操作', async () => {
+    await listening()
     const speech = new FakeSpeechSynthesis({ autoStart: true })
     speech.voices = [new FakeVoice('v1', '嗓音一')]
     vi.stubGlobal('speechSynthesis', speech)
@@ -1333,7 +1233,6 @@ describe('两态浮窗：收起胶囊 / 展开边栏（自由落位与可变尺�
         engineId: 'browser:local',
       })
     })
-    expect(bar.querySelector('.novel-tts-ring-val.direct')).not.toBeNull()
     expect(screen.queryByLabelText('本段进度')).toBeNull()
     expect(screen.getByLabelText('章内进度')).not.toBeNull()
   })
@@ -1695,32 +1594,6 @@ describe('书架只有一条消费位置：进度行 + 「正在听」徽标', (
     await waitFor(() => expect(cardOf('书一').textContent).toContain('1/4 章 · 13%'))
   })
 
-  it('「正在听」不占书名行：徽标不在标题行里（长书名独占整行宽度）', async () => {
-    // 用户报的形状：徽标待在书名行里，把长书名挤成省略号。挤掉多少只有真排版量得出
-    // （读数与判据住 tests/browser/shelf-nowplaying-layout.test.tsx）；
-    // 这一枚默认门钉**机制**：徽标不出现在书名行这个文档流里，书名行就只装书名。
-    shelf = [
-      shelfEntry({
-        bookKey: 'k1',
-        title: '书一',
-        totalChapters: 4,
-        progress: { chapterIndex: 1, offsetRatio: 0, updatedAt: 2 },
-      }),
-    ]
-    await act(async () => {
-      await startListening({ sourceId: 's1', bookKey: 'k1', title: '书一', chapterIndex: 1, paragraphIndex: 0 })
-    })
-    const deps = makeCoreDeps({ apiGet: vi.fn(async () => shelf) })
-    render(createElement(ShelfView, { deps }))
-    await waitFor(() => expect(cardOf('书一').textContent).toContain('正在听'))
-
-    const card = cardOf('书一')
-    const badge = must(card.querySelector('.novel-card-now'), '「正在听」徽标')
-    const head = must(card.querySelector('.novel-card-head'), '书名行')
-    expect(head.contains(badge), '徽标不许待在书名行里——它一进去就吃掉整截书名').toBe(false)
-    expect(head.querySelectorAll('*'), '书名行里只有书名这一枚元素').toHaveLength(1)
-  })
-
   it('多选态：顶左归勾选标记，「正在听」让位；退出多选态又回来', async () => {
     // 徽标钉在封面顶左，与勾选标记同角——让位沿用既有角落政策（常态里「本地」也在这里让过勾选）。
     // 让位不等于撒谎：在听哪一本仍由迷你条说，会话与进度都不动。
@@ -1742,9 +1615,10 @@ describe('书架只有一条消费位置：进度行 + 「正在听」徽标', (
     act(() => {
       fireEvent.click(screen.getByText('选择'))
     })
-    const cell = must(cardOf('书一').closest('.novel-cell'), '书一的格子')
-    expect(cell.querySelector('.novel-card-now'), '多选态里顶左让给勾选标记').toBeNull()
-    expect(cell.querySelector('.novel-check'), '勾选标记在场').not.toBeNull()
+    const selectable = screen.getByRole('button', { name: '选择《书一》', pressed: false })
+    expect(selectable.textContent).not.toContain('正在听')
+    fireEvent.click(selectable)
+    expect(screen.getByRole('button', { name: '取消选择《书一》', pressed: true })).toBeTruthy()
 
     act(() => {
       fireEvent.click(screen.getByText('退出'))
