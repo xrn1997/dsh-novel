@@ -56,9 +56,9 @@ function installBoundary(): HttpBoundary {
 
 const exportCalls = (): FetchCall[] => boundary.calls.filter((c) => c.path === '/novel-api/export')
 
-async function openReader(): Promise<void> {
+async function openReader(reactStrictMode = false): Promise<void> {
   routeStore.set({ route: { name: 'shelf' } })
-  render(createElement(NovelView))
+  render(createElement(NovelView), { reactStrictMode })
   await waitFor(() => expect(screen.getByRole('button', { name: '阅读 斗罗' })).toBeTruthy())
   fireEvent.click(screen.getByRole('button', { name: '阅读 斗罗' }))
   await waitFor(() => expect(routeStore.get().route.name).toBe('reader'))
@@ -105,8 +105,8 @@ afterEach(() => {
 })
 
 describe('面板级导出链路（真实导出流 + fetch 边界）', () => {
-  it('选范围 → 提交 → 流式进度可见 → 完成落盘：请求带 1 基范围，文件名带范围后缀', async () => {
-    await openReader()
+  it.each([false, true])('选范围 → 提交 → 流式进度可见 → 完成落盘，严格模式=%s', async (strict) => {
+    await openReader(strict)
     const panel = openExportPanel()
     expect(panel.from.value).toBe('1')
     expect(panel.to.value).toBe('2')

@@ -10,7 +10,7 @@ import { describeError } from '../../app/api.js'
 import { prodReaderDeps } from '../../app/deps.js'
 import type { ReaderDeps } from '../../app/deps.js'
 import { applyPreset, createExportRun, draftOf, IDLE_EXPORT, matchPreset, validRangeOf } from '../../app/export-run.js'
-import type { ExportDraft, ExportRunState } from '../../app/export-run.js'
+import type { ExportDraft, ExportRun, ExportRunState } from '../../app/export-run.js'
 import { navigate, setPref } from '../../app/store.js'
 import { ReaderScene } from '../reader-scene.js'
 import { nextChapterIndex } from '../reader-load.js'
@@ -218,27 +218,25 @@ export function ReaderView({
   }, [sceneState.surface, navActive, tocLocateTick])
   // 下载和取消共用一条流，导出失败与阅读失败分开显示。
   const [exportState, setExportState] = useState<ExportRunState>(IDLE_EXPORT)
-  const exportRun = useMemo(
-    () =>
-      createExportRun({
-        sourceId,
-        bookKey,
-        title,
-        deps,
-        t,
-        onChange: setExportState,
-      }),
-    [deps, sourceId, bookKey, title, t],
-  )
-  useEffect(() => () => exportRun.dispose(), [exportRun]) // 卸载即取消——不许孤儿抓取
+  // 创建与释放属于同一次挂载。严格模式重放 effect 时不能复用已销毁的导出流。
+  const exportRun = useRef<ExportRun | null>(null)
+  useIsomorphicLayoutEffect(() => {
+    const run = createExportRun({ sourceId, bookKey, title, deps, t, onChange: setExportState })
+    exportRun.current = run
+    return () => {
+      exportRun.current = null
+      run.dispose()
+    }
+  }, [deps, sourceId, bookKey, title, t])
   const expTotal = toc?.length ?? 0
   const localBook = sourceId === LOCAL_SOURCE_ID ? st.layout?.local : null
   const openExport = (): void => {
     if (!actions.canExport) return
     if (sourceId === LOCAL_SOURCE_ID) {
       // 旧目录未报格式时仍可整本导出文字。TXT 直接取原件，保留编码和换行。
-      if (!localBook) return exportRun.start()
-      if (localBook.format === 'txt' || actions.imageOnly) return exportRun.start({ original: localBook.format })
+      if (!localBook) return exportRun.current?.start()
+      if (localBook.format === 'txt' || actions.imageOnly)
+        return exportRun.current?.start({ original: localBook.format })
     } else {
       setExpDraft(draftOf(expTotal))
     }
@@ -333,15 +331,15 @@ export function ReaderView({
         onConfirm={(original) => {
           if (!actions.canExport) return
           if (localBook) {
-            exportRun.start(original ? { original: localBook.format } : null)
+            exportRun.current?.start(original ? { original: localBook.format } : null)
             closeCurrent()
             return
           }
           const range = validRangeOf(expDraft, expTotal)
-          if (range.ok) exportRun.start({ from: range.from, to: range.to, total: expTotal })
+          if (range.ok) exportRun.current?.start({ from: range.from, to: range.to, total: expTotal })
         }}
         onClose={closeCurrent}
-        onCancel={() => exportRun.cancel()}
+        onCancel={() => exportRun.current?.cancel()}
         darkController={prefs.darkController}
         hostThemed={isMoyu}
         zIndex={CTRL_Z.panel}
@@ -391,7 +389,7 @@ export function ReaderView({
       {exportState.running && !exportPanel && (
         <div className="novel-moyu-toast" role="status">
           {t('reader.export.runningBytes', { kb: exportState.kb })}
-          <button type="button" className="novel-btn sm" onClick={() => exportRun.cancel()}>
+          <button type="button" className="novel-btn sm" onClick={() => exportRun.current?.cancel()}>
             {t('reader.export.cancel')}
           </button>
         </div>
@@ -483,7 +481,7 @@ export function ReaderView({
           scene.toggle('importNotes')
         }}
         onExport={() => {
-          if (exportState.running) exportRun.cancel()
+          if (exportState.running) exportRun.current?.cancel()
           else openExport()
         }}
         onTogglePrefs={() => {
