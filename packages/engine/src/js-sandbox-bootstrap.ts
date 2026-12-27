@@ -139,8 +139,8 @@ export const BOOTSTRAP = `;(function (g) {
           for (var ek in entries) if (ek.toLowerCase() === k.toLowerCase()) out.push(ek)
           return out
         }
-        // Java Map.put 语义：返回**旧值**（新键为 null），不返回新值——源脚本常把副作用调用写在末尾，
-        // 返回新值会让「末尾 put」冒充 URL 完成值。
+        // 旧值以 String 对象交给脚本（新键为 null）。显式 String(old) 可取回原串，末句 put
+        // 本身却不会冒充改址用的字符串标量。不能按旧值内容猜，Referer 本来就可能是完整 URL。
         m.put = function (k, val) {
           k = String(k); val = String(val)
           var old = null
@@ -148,7 +148,7 @@ export const BOOTSTRAP = `;(function (g) {
           for (var i = 0; i < same.length; i++) { if (old === null) old = entries[same[i]]; delete entries[same[i]] }
           entries[k] = val
           callHost(${JSON.stringify(HMAP_OPS.put)}, ser([k, val]))
-          return old
+          return old === null ? null : new String(old)
         }
         m.remove = function (k) {
           k = String(k)

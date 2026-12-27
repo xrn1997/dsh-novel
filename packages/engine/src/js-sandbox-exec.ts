@@ -24,6 +24,7 @@ interface WorkerRunArgs {
   timeout: number
   memoryMb?: number
   scriptForm: boolean
+  urlHook: boolean
   call: (name: string, argsJson: string) => string | Promise<string>
   logs: string[]
   loc: SegmentLoc
@@ -58,6 +59,7 @@ function jobOf(a: WorkerRunArgs): Omit<RuntimeJob, 'rpcDeadlineMs'> {
     jsLib: a.jsLib,
     timeout: a.timeout,
     scriptForm: a.scriptForm,
+    urlHook: a.urlHook,
   }
 }
 

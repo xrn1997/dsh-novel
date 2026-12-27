@@ -26,6 +26,7 @@ export function runInContextVm(
     compileScript?: (text: string) => vm.Script
     timeout: number
     scriptForm: boolean
+    urlHook?: boolean
   },
 ): unknown {
   // 本函数经 toString() 注入 worker（闭包自由）：串化只能就地定义，不许引用模块级符号。
@@ -98,6 +99,9 @@ export function runInContextVm(
   } catch (e) {
     throw tag(e, 'compile')
   }
+  // 只有 UrlOption.js 使用原始字符串完成值。必须先等顶层 return / Promise，再在两条
+  // 执行通道的通用串化之前判型（worker 的 sanitizeForPost 会拆箱 String 对象）。
+  if (deps.urlHook) return Promise.resolve(started).then((value: unknown) => (typeof value === 'string' ? value : null))
   return started
 }
 

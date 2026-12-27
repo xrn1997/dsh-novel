@@ -290,6 +290,7 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
   const runtime = currentSourceRuntime()
   const runtimeEligible = runtime !== null && runtime.depth === 0 && host.resultHost === undefined
   const init = initOf(useWorker || runtimeEligible)
+  const urlHook = activeCtx.requestUrl !== undefined && activeCtx.requestHeaders !== undefined
   const guardedCall = (name: string, argsJson: string): string | Promise<string> =>
     nestHostCall(() => hostCall(name, argsJson))
   const workerArgs = {
@@ -301,6 +302,7 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
     timeout,
     ...(activeCtx.jsMemoryMb === undefined ? {} : { memoryMb: activeCtx.jsMemoryMb }),
     scriptForm,
+    urlHook,
     call: guardedCall,
     logs,
     loc,
@@ -321,6 +323,7 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
       ...(compiledScript === undefined ? {} : { compiledScript }),
       timeout,
       scriptForm,
+      urlHook,
       call: hostCall,
       logs,
       loc,
@@ -330,20 +333,7 @@ async function evalJsCore(call: JsCall): Promise<JsOutcome> {
     if (!needsSyncBridge(e, syncAjaxToken)) throw e
     // 别名写法调 ajax（java["ajax"] / 解构 / 动态键）：主线程给不出同步语义，换 worker 重跑；日志已产生的丢弃。
     logs.length = 0
-    return evalJsInWorker({
-      bootstrap: BOOTSTRAP,
-      init: initOf(true),
-      code: effectiveCode,
-      wrapped,
-      jsLib: jsLibCode,
-      timeout,
-      ...(activeCtx.jsMemoryMb === undefined ? {} : { memoryMb: activeCtx.jsMemoryMb }),
-      scriptForm,
-      call: guardedCall,
-      logs,
-      loc,
-      facet,
-    })
+    return evalJsInWorker({ ...workerArgs, init: initOf(true) })
   }
 }
 
@@ -358,6 +348,7 @@ interface SandboxRunArgs {
   jsLibScript?: vm.Script
   timeout: number
   scriptForm: boolean
+  urlHook: boolean
   call: (name: string, argsJson: string) => string | Promise<string>
   logs: string[]
   loc: SegmentLoc
@@ -379,6 +370,7 @@ async function runInline(a: SandboxRunArgs): Promise<JsOutcome> {
       ...(a.compiledScript === undefined ? {} : { compiledScript: a.compiledScript }),
       timeout: a.timeout,
       scriptForm: a.scriptForm,
+      urlHook: a.urlHook,
     })
   } catch (e) {
     const t = e as { phase?: string; timedOut?: boolean }

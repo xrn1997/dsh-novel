@@ -299,9 +299,7 @@ export function createSourceRequest(deps: SourceRequestDeps): SourceRequest {
       requestUrl: plan.url,
       requestHeaders: live,
     })
-    // 完成值只认**字符串标量**（本仓 `value` 态）：列表/节点/正则行不是「给了新 URL」，按未给处理。
-    // 不用 `firstValue`——它是给普通取值面的投影，会把 list join 成换行串（URL 位口径是 `firstUrlValue`，本处更窄：
-    // 只收串）。Miss 与空串同样保留原地址：`?.toString()?.let` 的宿主口径只认「给了非空新串」。
+    // 钩子在 vm-body 串化前已筛掉非字符串完成值和头表 put 的旧值。此处只接受非空改址串。
     const nextUrl = outcome.value.kind === 'value' ? outcome.value.text : null
     const url = nextUrl === null || nextUrl === '' ? plan.url : nextUrl
     return { plan: { ...plan, url, headers: {} }, baseHeaders: live }

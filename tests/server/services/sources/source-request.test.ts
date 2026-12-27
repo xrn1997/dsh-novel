@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { withSourceRuntime } from '@dsh-novel/engine/source-runtime.js'
 import { engineContextOf } from '@dsh-novel/server/services/sources/source-eval.js'
 import { CookieJar } from '@dsh-novel/server/services/http/cookies.js'
 import { createFetcher } from '@dsh-novel/server/services/http/fetcher.js'
@@ -740,6 +741,39 @@ describe('SourceRequest', () => {
     await sr.fetchText(s, planOf('java.headerMap.put("X-New","1")'))
     expect(seen.map((r) => r.url)).toEqual(['https://s.com/x', 'https://s.com/x'])
     expect(seen[1]?.headers['X-New']).toBe('1')
+  })
+
+  it.each(['inline', 'worker'])('选项 js（%s）：覆盖已有请求头、非字符串完成值都保留原地址', async (mode) => {
+    const seen: Array<{ url: string; referer: string | null }> = []
+    const fetcher = createFetcher({
+      egress: TRUSTED_EGRESS,
+      fetchImpl: async (input, init) => {
+        seen.push({ url: requestUrlOf(input), referer: new Headers(init?.headers).get('Referer') })
+        return html('ok')
+      },
+    })
+    const sr = createSourceRequest({ fetcher, webview, cookieJar: new CookieJar(), jsTimeoutMs: () => 1000 })
+    const s = sourceFixture({ header: '{"Referer":"https://s.com/home"}' })
+    const plan = assembleRequest('https://s.com/query', {}, s.baseUrl)
+    const put = 'java.headerMap.put("referer", "https://s.com/new")'
+    const check = async () => {
+      for (const js of [
+        put,
+        'java.headerMap.size()',
+        'java.headerMap.containsKey("Referer")',
+        '({a:1})',
+        'new String(java.url + "/wrong")',
+      ]) {
+        await sr.fetchText(s, { ...plan, js })
+        expect(seen.at(-1)?.url).toBe(plan.url)
+      }
+      expect(seen[0]?.referer).toBe('https://s.com/new')
+      await sr.fetchText(s, { ...plan, js: 'const old = ' + put + '; return String(old)' })
+      expect(seen.at(-1)).toEqual({ url: 'https://s.com/home', referer: 'https://s.com/new' })
+      await sr.fetchText(s, { ...plan, js: put + '; java.url + "?ok"' })
+      expect(seen.at(-1)?.url).toBe('https://s.com/query?ok')
+    }
+    await (mode === 'worker' ? withSourceRuntime(check) : check())
   })
 
   it('选项 js：含 java.ajax 的钩子走 worker 同步桥，头表回写与完成值改 URL 都不打折', async () => {

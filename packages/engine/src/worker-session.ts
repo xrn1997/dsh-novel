@@ -24,6 +24,7 @@ export interface RuntimeJob {
   jsLib: string
   timeout: number
   scriptForm: boolean
+  urlHook?: boolean
   /** worker 内 hostCall 的等待死线：必须严格晚于外层 race（timeout + 宽限 + RPC 余量） */
   rpcDeadlineMs: number
 }
@@ -186,6 +187,7 @@ parentPort.on('message', (job) => {
       compileScript: userScriptOf,
       timeout: job.timeout,
       scriptForm: job.scriptForm,
+      urlHook: job.urlHook,
     })
     Promise.resolve(started).then(
       (ret) => parentPort.postMessage({ id: job.id, ok: true, ret: sanitizeForPost(ret) }),
