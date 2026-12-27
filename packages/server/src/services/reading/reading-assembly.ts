@@ -335,14 +335,6 @@ const shared = globalThis as { [HANDOVERS]?: Map<string, Promise<void>> }
 const handovers = shared[HANDOVERS] ?? new Map<string, Promise<void>>()
 shared[HANDOVERS] = handovers
 
-async function awaitDirHandover(key: string): Promise<void> {
-  for (;;) {
-    const pending = handovers.get(key)
-    if (pending === undefined) return
-    await pending.catch(() => undefined)
-  }
-}
-
 export function registerDirHandover(key: string | null, done: Promise<void>): void {
   if (key !== null) handovers.set(key, done)
 }
@@ -361,7 +353,12 @@ export async function enterReadingDir(
   await fs.mkdir(dir, { recursive: true, mode: 0o700 })
   // 目录已存在才能解析真实路径。别名、Windows 大小写变体都用同一把交接键。
   const storageDir = await fs.realpath(dir)
-  await awaitDirHandover(storageDir)
+  // 所有等待者会一起醒来。发现空位到登记之间不能再 await，否则会同时接管同一目录。
+  for (;;) {
+    const pending = handovers.get(storageDir)
+    if (pending === undefined) break
+    await pending.catch(() => undefined)
+  }
   // 尚未碰任何数据文件：此前已取消就直接退出，不读盘也不登记占位。
   signal?.throwIfAborted()
   const init: PromiseWithResolvers<void> = Promise.withResolvers()

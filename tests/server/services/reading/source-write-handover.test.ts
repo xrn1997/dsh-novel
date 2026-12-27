@@ -177,20 +177,24 @@ describe('创建期取消（AbortSignal）：卸载发生在 create 完成前', 
     expect(await fs.readdir(dir)).toEqual([])
   })
 
-  it('初始化占位：同目录后来者要等占位释放才进入', async () => {
+  it('初始化占位：同目录的两个等待者唤醒后仍要互斥，目录别名也不能并入', async () => {
     const dir = await makeTempDir('novel-abort-hold-')
     const first = await enterReadingDir(dir)
-    let secondEntered = false
-    const secondPromise = enterReadingDir(dir).then((h) => {
-      secondEntered = true
-      return h
-    })
+    let active = 0
+    let peak = 0
+    const run = async (root: string): Promise<void> => {
+      const entry = await enterReadingDir(root)
+      peak = Math.max(peak, ++active)
+      await tick()
+      active--
+      entry.release()
+    }
+    const pending = Promise.all([run(dir), run(`${dir}/.`)])
     await tick(50)
-    expect(secondEntered, '占位未释放时后来者已进入').toBe(false)
+    expect(peak, '占位未释放时后来者已进入').toBe(0)
     first.release()
-    const second = await secondPromise
-    second.release()
-    expect(secondEntered).toBe(true)
+    await pending
+    expect(peak).toBe(1)
   })
 
   it('读盘期间中止：等同目录新实例在交接上等完旧实例收口，随后可正常创建', async () => {
