@@ -37,6 +37,28 @@ describe('JSONPath 子集', () => {
     expect(evalJsonPath('$..n', data, L, 'search')).toEqual({ kind: 'list', items: ['一', '二'] })
   })
 
+  it('递归过滤包含数组标量，每个候选只判一次，空数组仍是空列表', () => {
+    const books = { titles: ['一', '二'], nested: [{ titles: [null, '三', 4, false] }] }
+    const read = (path: string) => evalJsonPath(path, books, L, 'search')
+    expect(read('$.titles[?(@ == "二")]')).toEqual({ kind: 'list', items: ['二'] })
+    expect(read('$..[?(@ == "二")]')).toEqual({ kind: 'list', items: ['二'] })
+    expect(read('$..[?(@ === "三" || @ === 4 || @ === false)]')).toEqual({ kind: 'list', items: ['三', '4', 'false'] })
+    expect(read('$..[?(@.titles)]')).toEqual({
+      kind: 'list',
+      items: [JSON.stringify(books), JSON.stringify(books.nested[0])],
+    })
+    expect(evalJsonPath('$..[?(@ == "二")]', [], L, 'search')).toEqual({ kind: 'list', items: [] })
+  })
+
+  it('带引号和反斜杠的属性键在直接路径、过滤器和递归路径中同义', () => {
+    const row = { "book's_title": '甲', 'a"b\\c': '乙' }
+    const read = (path: string) => evalJsonPath(path, { rows: [row] }, L, 'search')
+    expect(read(`$.rows[0]['book\\'s_title']`)).toEqual({ kind: 'value', text: '甲' })
+    expect(read(`$.rows[?(@['book\\'s_title'] == "甲")]["a\\"b\\\\c"]`)).toEqual({ kind: 'value', text: '乙' })
+    expect(read(`$..['book\\'s_title']`)).toEqual({ kind: 'value', text: '甲' })
+    expect(() => read(`$.rows[0]['a','b']`)).toThrow(UnsupportedRuleError)
+  })
+
   it('零命中 → Miss；空数组 → 空 list', () => {
     expect(evalJsonPath('$.nope', data, L, 'search').kind).toBe('miss')
     expect(evalJsonPath('$.emptyArr', { emptyArr: [] }, L, 'search')).toEqual({ kind: 'list', items: [] })

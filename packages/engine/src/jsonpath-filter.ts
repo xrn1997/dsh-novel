@@ -22,6 +22,19 @@ export type FilterExpr =
 
 export const NAME_CHAR = /[\w$]/
 
+/** 方括号属性与过滤器共用的引号串。反斜杠转义下一字符，end 指向闭引号之后。 */
+export function readQuoted(src: string, start: number): { value: string; end: number } | null {
+  const quote = src[start]
+  if (quote !== '"' && quote !== "'") return null
+  let value = ''
+  for (let i = start + 1; i < src.length; i++) {
+    const ch = src.charAt(i)
+    if (ch === quote) return { value, end: i + 1 }
+    value += ch === '\\' ? src.charAt(++i) : ch
+  }
+  return null
+}
+
 export function reject(path: string, loc: SegmentLoc, facet: Facet, reason: string): never {
   throw new UnsupportedRuleError(`JSONPath 子集不支持该语法：${reason}（路径: ${JSON.stringify(path)}）`, {
     ...loc,
@@ -178,7 +191,7 @@ export class FilterParser {
       return { kind: 'path', root, steps }
     }
     if (ch === '"' || ch === "'") {
-      return { kind: 'literal', value: this.parseString(ch) }
+      return { kind: 'literal', value: this.parseString() }
     }
     if (ch === '-' || /\d/.test(ch)) {
       const m = /^-?\d+(?:\.\d+)?/.exec(this.src.slice(this.pos))
@@ -201,24 +214,11 @@ export class FilterParser {
     )
   }
 
-  private parseString(quote: string): string {
-    this.pos++
-    let out = ''
-    while (this.pos < this.src.length) {
-      const ch = this.src.charAt(this.pos)
-      if (ch === '\\' && this.pos + 1 < this.src.length) {
-        out += this.src.charAt(this.pos + 1)
-        this.pos += 2
-        continue
-      }
-      if (ch === quote) {
-        this.pos++
-        return out
-      }
-      out += ch
-      this.pos++
-    }
-    reject(this.fullPath, this.loc, this.facet, '过滤器字符串未闭合')
+  private parseString(): string {
+    const token = readQuoted(this.src, this.pos)
+    if (token === null) reject(this.fullPath, this.loc, this.facet, '过滤器字符串未闭合')
+    this.pos = token.end
+    return token.value
   }
 
   private parsePathSteps(): PathStep[] {
@@ -239,7 +239,7 @@ export class FilterParser {
         this.skipWs()
         const q = this.src[this.pos]
         if (q === '"' || q === "'") {
-          const name = this.parseString(q)
+          const name = this.parseString()
           this.skipWs()
           if (this.src[this.pos] !== ']') reject(this.fullPath, this.loc, this.facet, '过滤器属性下标未闭合')
           this.pos++

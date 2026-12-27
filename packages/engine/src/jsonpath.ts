@@ -1,6 +1,7 @@
 import {
   FilterParser,
   NAME_CHAR,
+  readQuoted,
   reject,
   type FilterValue,
   type FilterExpr,
@@ -142,8 +143,9 @@ export class JsonPathParser {
           tokens.push({ kind: 'filter', expr })
           continue
         }
-        if (isSingleQuotedChildKey(inner)) {
-          tokens.push({ kind: 'child', name: inner.slice(1, -1) })
+        const key = readQuoted(inner, 0)
+        if (key !== null && key.end === inner.length) {
+          tokens.push({ kind: 'child', name: key.value })
           continue
         }
         if (inner.startsWith('(') || inner.includes('(')) reject(path, loc, facet, '脚本表达式 [()] 不支持')
@@ -290,7 +292,12 @@ export class JsonPathEvaluator {
           descend(v, tok.name, out)
           break
         case 'descendAll':
-          descendAll(v, nextTok?.kind === 'filter', out)
+          if (nextTok?.kind === 'filter') {
+            // 递归已经把每个对象和标量提取一次。作为同一组候选交给数组过滤器，逐项送入会漏掉标量。
+            const candidates: unknown[] = []
+            descendAll(v, true, candidates)
+            out.push(candidates)
+          } else descendAll(v, false, out)
           break
         case 'index': {
           if (!Array.isArray(v)) break
@@ -548,19 +555,4 @@ export const defaultJsonPathEngine = new JsonPathEngine()
 /** 求值一条 JSONPath 子集路径：`$` 起始，逐 token 走数据。空态口径见文件头。 */
 export function evalJsonPath(path: string, data: unknown, loc: SegmentLoc, facet: Facet): EngineValue {
   return defaultJsonPathEngine.evaluate(path, data, loc, facet)
-}
-
-function isSingleQuotedChildKey(inner: string): boolean {
-  if (inner.length < 2) return false
-  const quote = inner[0]
-  if (quote !== "'" && quote !== '"') return false
-  if (inner[inner.length - 1] !== quote) return false
-  for (let i = 1; i < inner.length - 1; i++) {
-    if (inner[i] === '\\') {
-      i++
-      continue
-    }
-    if (inner[i] === quote) return false
-  }
-  return true
 }
