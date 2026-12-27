@@ -118,8 +118,8 @@ export function debounce<A extends unknown[]>(
 
 /** localStorage guard：renderToString/无 DOM 环境退内存 Map（不许炸）——prefs 等持久位共用 */
 const memory = new Map<string, string>()
-/** lib.dom 把 localStorage 声明成必然存在，无 DOM 宿主里它缺席——这是防线，不是冗余判空。 */
-const hostWindow: { localStorage?: Storage } = globalThis
+// Node 也可能提供进程级 localStorage。无窗口时不读写它，避免把浏览器偏好带进宿主。
+const hostWindow: { localStorage?: Storage } = typeof window === 'undefined' ? {} : window
 export const ls: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = {
   getItem: (k) => {
     try {
