@@ -36,7 +36,7 @@ interface Note {
 interface Book {
   job: DocxJob
   doc: RichDocument
-  styles: Map<string, WordStyle>
+  styles: ReturnType<typeof wordStyles>
   format: ReturnType<typeof numbering>
   typeOf: (part: string) => string
   read: ReadPart
@@ -173,10 +173,17 @@ class WordBody {
   }
 
   private style(id: string): WordStyle | undefined {
-    const style = this.book.styles.get(id)
+    const style = this.book.styles.byId.get(id)
     if (!style && id && !headingLevel(id) && !/^(?:title|author|normal)$/i.test(id))
       this.doc.loss('docx-styles', '部分 DOCX 样式缺失，保留正文直接标记')
     return style
+  }
+
+  /** 文档默认值先于段落、字符样式生效。直接格式的显式开关具有最终决定权。 */
+  private runFlag(run: Run, paragraph: string, key: 'hidden' | 'bold' | 'italic'): boolean {
+    const { defaults, byId } = this.book.styles
+    const base = mergeToggle(defaults[key], byId.get(paragraph)?.[key])
+    return run[key] ?? Boolean(mergeToggle(base, run.style?.[key]))
   }
 
   private anchor(name: string): string {
@@ -203,8 +210,7 @@ class WordBody {
     const run = box ? box.textboxRun : this.run
     const p = this.p
     if (run && depth === run.depth + 1 && name !== 'rPr') {
-      const style = this.book.styles.get((box ? box.textboxStyle : p?.style) ?? '')
-      if (run.hidden ?? Boolean(mergeToggle(style?.hidden, run.style?.hidden))) {
+      if (this.runFlag(run, (box ? box.textboxStyle : p?.style) ?? '', 'hidden')) {
         this.skipDepth = run.depth
         if (box) box.textboxRun = undefined
         else this.run = undefined
@@ -238,16 +244,18 @@ class WordBody {
       if (pic.textboxDepth) {
         if (tag.uri === this.uri) {
           if (name === 'p') {
-            pic.textboxStyle = ''
+            pic.textboxStyle = this.book.styles.paragraph
             pic.textboxCurrent = []
           } else if (name === 'pStyle') {
             pic.textboxStyle = wordAttribute(tag)
           } else if (name === 'r' && pic.textboxStyle !== null) {
-            pic.textboxRun = { depth, children: [] }
+            pic.textboxRun = { depth, style: this.book.styles.character, children: [] }
           } else if (name === 't' && run) {
             pic.textboxInT = true
           } else if (name === 'tab' && run) {
             pic.textboxCurrent.push('\t')
+          } else if (name === 'noBreakHyphen' && run) {
+            pic.textboxCurrent.push('\u2011')
           } else if ((name === 'br' || name === 'cr') && run) {
             pic.textboxCurrent.push('\n')
           }
@@ -284,7 +292,7 @@ class WordBody {
     switch (name) {
       case 'p':
         if (p) throw new Error('DOCX 段落嵌套错误')
-        this.p = { style: '', children: this.pending.splice(0) }
+        this.p = { style: this.book.styles.paragraph, children: this.pending.splice(0) }
         return
       case 'pStyle':
         if (p) p.style = wordAttribute(tag)
@@ -299,7 +307,7 @@ class WordBody {
         if (p) p.level = Number(wordAttribute(tag))
         return
       case 'r':
-        this.run = { depth, children: [] }
+        this.run = { depth, style: this.book.styles.character, children: [] }
         return
       case 'b':
         if (run) run.bold = enabled(tag)
@@ -312,6 +320,9 @@ class WordBody {
         return
       case 'tab':
         run?.children.push(text('\t'))
+        return
+      case 'noBreakHyphen':
+        run?.children.push(text('\u2011'))
         return
       case 'br':
       case 'cr':
@@ -502,11 +513,9 @@ class WordBody {
 
   private finishRun(run: Run, p: Paragraph): void {
     if (!run.children.length) return
-    const base = this.book.styles.get(p.style)
     let nodes = run.children
-    // 样式中的 toggle 遵循三态规则，正文的显式开关直接覆盖。
-    if (run.italic ?? Boolean(mergeToggle(base?.italic, run.style?.italic))) nodes = [this.doc.element('em', nodes)]
-    if (run.bold ?? Boolean(mergeToggle(base?.bold, run.style?.bold))) nodes = [this.doc.element('strong', nodes)]
+    if (this.runFlag(run, p.style, 'italic')) nodes = [this.doc.element('em', nodes)]
+    if (this.runFlag(run, p.style, 'bold')) nodes = [this.doc.element('strong', nodes)]
     const dest = this.link?.children ?? p.children
     for (const node of nodes) dest.push(node)
   }

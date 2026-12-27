@@ -531,6 +531,35 @@ describe('本地文档从上传、重启到删除', () => {
     await remove(book.bookKey)
   })
 
+  it.each(['默认段落样式', '显式引用默认样式', '文档默认值', '默认字符样式'])(
+    'DOCX %s 控制可见性，显式取消隐藏与不换行连字符可导出',
+    async (mode) => {
+      const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+      const type = mode === '默认字符样式' ? 'character' : 'paragraph'
+      const hide = '<w:rPr><w:vanish/></w:rPr>'
+      const styles =
+        mode === '文档默认值'
+          ? `<w:docDefaults><w:rPrDefault>${hide}</w:rPrDefault></w:docDefaults>`
+          : `<w:style w:type="${type}" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/>${hide}</w:style>`
+      const pStyle = mode === '显式引用默认样式' ? '<w:pPr><w:pStyle w:val="Normal"/></w:pPr>' : ''
+      const file = sampleDocx(
+        `<w:document xmlns:w="${word}"><w:body>
+        <w:p>${pStyle}<w:r><w:t>隐藏草稿</w:t></w:r></w:p>
+        <w:p>${pStyle}<w:r><w:rPr><w:vanish w:val="0"/></w:rPr><w:t>编号</w:t><w:noBreakHyphen/><w:t>123</w:t></w:r></w:p>
+      </w:body></w:document>`,
+        undefined,
+        `<w:styles xmlns:w="${word}">${styles}</w:styles>`,
+      )
+      const book = await importAndReload('文稿.docx', file)
+      expect(await richText(book.bookKey, 0)).toBe('编号\u2011123')
+      const exported = await (
+        await api(`export?sourceId=__local__&url=${encodeURIComponent(book.bookKey)}&title=Book`)
+      ).text()
+      expect(exported.trim()).toBe('编号\u2011123')
+      await remove(book.bookKey)
+    },
+  )
+
   it('DOCX 隐藏属性尊重显式关闭，跳过真正隐藏的文字', async () => {
     const file =
       sampleDocx(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>

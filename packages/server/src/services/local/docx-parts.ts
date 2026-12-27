@@ -144,11 +144,28 @@ export function mergeToggle(base: boolean | undefined, child: boolean | undefine
   return !base
 }
 
+type RunDefaults = Pick<WordStyle, 'bold' | 'italic' | 'hidden'>
+function readRunProperty(target: RunDefaults, tag: SaxesTagNS): void {
+  if (tag.local === 'b') target.bold = enabled(tag)
+  if (tag.local === 'i') target.italic = enabled(tag)
+  if (tag.local === 'vanish') target.hidden = enabled(tag)
+}
+
+interface WordStyles {
+  byId: Map<string, WordStyle>
+  paragraph: string
+  character?: WordStyle
+  defaults: RunDefaults
+}
+
 /** 样式 ID 可能只是数字。只取标题、列表、可见性和强调，不把 Word 属性带进阅读页。 */
-export function wordStyles(job: DocxJob, result: RichDocument, data: Uint8Array | null): Map<string, WordStyle> {
-  const styles = new Map<string, WordStyle>()
-  if (!data) return styles
+export function wordStyles(job: DocxJob, result: RichDocument, data: Uint8Array | null): WordStyles {
+  const table: WordStyles = { byId: new Map(), paragraph: '', defaults: {} }
+  if (!data) return table
+  const styles = table.byId
   let current: WordStyle | undefined
+  let docDefaults = false
+  let defaultRun = false
   let parent = ''
   let list = false
   try {
@@ -156,6 +173,7 @@ export function wordStyles(job: DocxJob, result: RichDocument, data: Uint8Array 
       if (depth === 1 && (!WORD.has(tag.uri) || tag.local !== 'styles')) throw new Error('无效的样式表')
       if (depth === 2) {
         current = undefined
+        docDefaults = WORD.has(tag.uri) && tag.local === 'docDefaults'
         if (!WORD.has(tag.uri) || tag.local !== 'style') return
         const type = wordAttribute(tag, 'type')
         if (type !== 'paragraph' && type !== 'character') return
@@ -163,6 +181,14 @@ export function wordStyles(job: DocxJob, result: RichDocument, data: Uint8Array 
         if (!id) return
         current = { name: id, base: '' }
         styles.set(id, current)
+        if (/^(?:1|true|on)$/i.test(wordAttribute(tag, 'default'))) {
+          if (type === 'paragraph') table.paragraph = id
+          else table.character = current
+        }
+      } else if (docDefaults) {
+        if (depth === 3) parent = WORD.has(tag.uri) ? tag.local : ''
+        if (depth === 4) defaultRun = parent === 'rPrDefault' && WORD.has(tag.uri) && tag.local === 'rPr'
+        if (depth === 5 && defaultRun && WORD.has(tag.uri)) readRunProperty(table.defaults, tag)
       } else if (current && depth === 3) {
         parent = WORD.has(tag.uri) ? tag.local : ''
         if (!WORD.has(tag.uri)) return
@@ -171,9 +197,7 @@ export function wordStyles(job: DocxJob, result: RichDocument, data: Uint8Array 
       } else if (current && depth === 4 && WORD.has(tag.uri)) {
         list = parent === 'pPr' && tag.local === 'numPr'
         if (parent === 'pPr' && tag.local === 'outlineLvl') current.heading = outline(tag)
-        if (parent === 'rPr' && tag.local === 'b') current.bold = enabled(tag)
-        if (parent === 'rPr' && tag.local === 'i') current.italic = enabled(tag)
-        if (parent === 'rPr' && tag.local === 'vanish') current.hidden = enabled(tag)
+        if (parent === 'rPr') readRunProperty(current, tag)
       } else if (current && depth === 5 && list && WORD.has(tag.uri)) {
         if (tag.local === 'numId') current.numId = wordAttribute(tag)
         if (tag.local === 'ilvl') current.level = Number(wordAttribute(tag))
@@ -181,8 +205,7 @@ export function wordStyles(job: DocxJob, result: RichDocument, data: Uint8Array 
     })
   } catch {
     result.loss('docx-styles', '无法读取 DOCX 样式，分章与文字可见性仅按正文自身的标记处理')
-    styles.clear()
-    return styles
+    return { byId: new Map(), paragraph: '', defaults: {} }
   }
   for (const [id, style] of styles) {
     style.heading ??= headingLevel(id) ?? headingLevel(style.name)
@@ -215,7 +238,7 @@ export function wordStyles(job: DocxJob, result: RichDocument, data: Uint8Array 
       style = item
     }
   }
-  return styles
+  return table
 }
 
 const RELATIONSHIPS = new Set([
