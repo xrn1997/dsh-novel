@@ -59,7 +59,12 @@ function failBinding(message: string | null, sessionId?: MoyuSessionId): MoyuDra
   }
 }
 
+function isCurrentLease(current: MoyuDraftLease): boolean {
+  return lease === current && !current.controller.signal.aborted
+}
+
 function publishLease(current: MoyuDraftLease): void {
+  if (!isCurrentLease(current)) return
   const input = current.input.state.getSnapshot()
   const session = sessionOfBinding(current.port.sessions?.binding(current.sessionId))
   const planFace = readSessionFace(session, 'plan')
@@ -469,6 +474,7 @@ async function applyChoices(
     if (presets === undefined) return t('reader.moyu.launch.err.preset')
     try {
       const result = await presets.select(current.sessionId, choices.agentPreset)
+      if (!isCurrentLease(current)) return null
       if (!result.ok) return result.error.message
     } catch (cause) {
       return messageOf(cause)
@@ -479,6 +485,7 @@ async function applyChoices(
     if (runCommand === undefined) return t('reader.moyu.err.sessionUnavailable')
     try {
       const result = await runCommand(`/permission ${choices.permission}`)
+      if (!isCurrentLease(current)) return null
       if (!result.ok) return result.error.message
       if (!result.value.matched) return t('reader.moyu.launch.err.permission')
     } catch (cause) {
@@ -577,14 +584,17 @@ export async function submitMoyuDraft(
     return { kind: 'retained', message: t('reader.moyu.draft.attachments') }
   }
   const failure = await applyChoices(current, choices, t)
+  if (!isCurrentLease(current)) return { kind: 'retained', message: null }
   if (failure !== null) return { kind: 'retained', message: failure }
-  if (current.controller.signal.aborted) return { kind: 'retained', message: t('reader.moyu.draft.retained') }
   try {
     current.input.submit('queue', 'enter')
   } catch (cause) {
     return { kind: 'retained', message: messageOf(cause) }
   }
+  // submit 可同步触发会话退场；接收回执和下一次微任务之间也可能释放或更换租约。
+  if (!isCurrentLease(current)) return { kind: 'idle' }
   const accepted = await waitForSubmission(current)
+  if (!isCurrentLease(current)) return { kind: 'idle' }
   if (accepted === 'command') {
     // 宿主已把这一发当命令处理：留在摸鱼输入框，不导航、不报「未完成」（`ADR-0112` 决定 5）。
     return { kind: 'handled' }
@@ -599,10 +609,13 @@ export async function submitMoyuDraft(
   try {
     navigate.openSession(current.sessionId)
   } catch (cause) {
+    if (!isCurrentLease(current)) return { kind: 'idle' }
     return retainAcceptedAfterNavigationFailure(current, messageOf(cause))
   }
-  disposeLease(current)
-  moyuDraftStore.set(initialSnapshot)
+  if (isCurrentLease(current)) {
+    disposeLease(current)
+    moyuDraftStore.set(initialSnapshot)
+  }
   return { kind: 'submitted', sessionId: current.sessionId }
 }
 

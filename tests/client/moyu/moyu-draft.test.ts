@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { waitFor } from '@testing-library/react'
+import { deferred } from '../../support/async.js'
+import { must } from '../../support/fixture.js'
 import type { Context } from '@deepseek-ai/cordis'
 import type { DraftAttachmentId } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
@@ -25,6 +27,16 @@ import { makeFakeMoyuHost } from './fake-moyu-host.js'
 import type { FakeMoyuHost } from './fake-moyu-host.js'
 
 const t = zhTranslate
+
+function installDraftLifecycle(): () => void {
+  const cleanups: Array<() => void> = []
+  watchMoyuDraftLifecycle({
+    effect: (setup: () => () => void) => {
+      cleanups.push(setup())
+    },
+  } as unknown as Context)
+  return must(cleanups[0], '插件收口')
+}
 
 describe('摸鱼工作区会话草稿', () => {
   let host: FakeMoyuHost
@@ -192,7 +204,7 @@ describe('摸鱼工作区会话草稿', () => {
     expect(moyuDraftStore.get()).toMatchObject({ status: 'ready', draft: '/plan' })
   })
 
-  it('dispose 抑制迟到的提交导航', async () => {
+  it('提交开始前释放会话，既不发送也不导航', async () => {
     await bindMoyuDraft(host.port, 'w-1')
     setMoyuDraftText('send me')
     host.conversation.holdSubmit = true
@@ -200,7 +212,43 @@ describe('摸鱼工作区会话草稿', () => {
     releaseMoyuDraft()
     host.conversation.settleSubmit()
     expect((await pending).kind).toBe('retained')
+    expect(host.conversation.submits).toHaveLength(0)
     expect(host.openSessionCalls).toEqual([])
+  })
+
+  it('预设在途时插件卸载，不继续选择模型或发送', async () => {
+    const dispose = installDraftLifecycle()
+    const gate = deferred<undefined>()
+    const presets = must(host.port.agentPresets, '预设服务')
+    const select = vi.spyOn(presets, 'select').mockImplementation(async () => {
+      await gate.promise
+      return { ok: true, value: undefined }
+    })
+    await bindMoyuDraft(host.port, 'w-1')
+    setMoyuDraftText('test')
+    const pending = submitMoyuDraft(host.port, { agentPreset: 'ptc', model: { provider: 'deepseek', model: 'v4' } }, t)
+    expect(select).toHaveBeenCalled()
+    dispose()
+    gate.resolve(undefined)
+    await pending
+    expect(host.launch.modelSelectCalls).toHaveLength(0)
+    expect(host.conversation.submits).toHaveLength(0)
+  })
+
+  it.each(['回执前', '回执后'])('消息已发出，%s立即卸载，不再导航或改写清空后的现场', async (stage) => {
+    const dispose = installDraftLifecycle()
+    await bindMoyuDraft(host.port, 'w-1')
+    setMoyuDraftText('test')
+    host.conversation.holdSubmit = true
+    const pending = submitMoyuDraft(host.port, undefined, t)
+    await waitFor(() => expect(moyuDraftStore.get().phase).toBe('sending'))
+    expect(host.conversation.submits).toHaveLength(1)
+    if (stage === '回执前') dispose()
+    host.conversation.settleSubmit()
+    if (stage === '回执后') dispose()
+    await pending
+    expect(host.openSessionCalls).toEqual([])
+    expect(moyuDraftStore.get()).toMatchObject({ status: 'unavailable', sessionId: null, message: null })
   })
 
   it('清空文字与移除附件保留空白租约（不再有 release 的 clear 模式）', async () => {
@@ -229,14 +277,9 @@ describe('摸鱼工作区会话草稿', () => {
   })
 
   it('插件 fiber 收口时释放隐藏租约', async () => {
-    const cleanups: Array<() => void> = []
-    watchMoyuDraftLifecycle({
-      effect: (setup: () => () => void) => {
-        cleanups.push(setup())
-      },
-    } as unknown as Context)
+    const dispose = installDraftLifecycle()
     await bindMoyuDraft(host.port, 'w-1')
-    cleanups[0]?.()
+    dispose()
     expect(host.sessions.releasedSessionIds).toContain('s-1')
   })
 
@@ -657,12 +700,7 @@ describe('摸鱼工作区会话草稿', () => {
   })
 
   it('工作区选择由非空收敛为空：模块级释放带内容租约并留可恢复现场', async () => {
-    const cleanups: Array<() => void> = []
-    watchMoyuDraftLifecycle({
-      effect: (setup: () => () => void) => {
-        cleanups.push(setup())
-      },
-    } as unknown as Context)
+    const dispose = installDraftLifecycle()
     await bindMoyuDraft(host.port, 'w-1')
     expect(setMoyuDraftText('keep me')).toBe(true)
     moyuWorkspaceStore.set({ available: true, options: [{ workspaceId: 'w-1', title: '工作区一' }], boundId: 'w-1' })
@@ -674,7 +712,7 @@ describe('摸鱼工作区会话草稿', () => {
       draft: 'keep me',
       message: t('reader.moyu.workspace.invalidated'),
     })
-    cleanups[0]?.()
+    dispose()
   })
 
   it('0.4+ 同一工作区主目录变更：干净空白租约重连对齐新目录；已有未发草稿时绝不丢稿', async () => {
