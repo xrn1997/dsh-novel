@@ -1,11 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeEach, onTestFinished, describe, expect, it } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import type { LegacySpeech } from '../../support/fake-speech-service.js'
 import { legacyReadService } from '../../support/fake-speech-service.js'
 import { NARRATOR_ENTITY_ID } from '@dsh-novel/server/services/tts/planner/types.js'
 import { bodies, CORDIS_TTS_ENGINE_ID, NOVEL_API_PREFIX, queries, ROUTES } from '@dsh-novel/shared/wire.js'
 import type { JobEnvelope, TtsChapterPlan, TtsDramaExportView, TtsSourceProfile } from '@dsh-novel/shared/wire.js'
-import { makeTempDir, trackService } from '../../temp-dir.js'
+import { makeTempDir } from '../../temp-dir.js'
 import { must } from '../../support/fixture.js'
 import { errorOf, requestUrl, startServer, valueOf } from './helpers.js'
 
@@ -73,13 +73,12 @@ const voiceDesignProfile: TtsSourceProfile = {
   profileFingerprint: '5d5a000000000001',
 }
 
-let svc: ReadingService
 let base: string
-let close: () => Promise<void>
-let bookKey: string
+const bookKey = BOOK_URL
 const requests: Array<{ text: string; voice?: string; voiceDesignPrompt?: string; format?: string }> = []
 
-beforeAll(async () => {
+beforeEach(async () => {
+  requests.length = 0
   const speech: LegacySpeech = {
     profile: voiceDesignProfile,
     ready: true,
@@ -94,21 +93,17 @@ beforeAll(async () => {
     },
   }
   const dir = await makeTempDir('novel-drama-export-api-')
-  svc = trackService(
-    await ReadingService.create({
-      dir,
-      fetchImpl,
-      tts: { readService: legacyReadService(() => speech) },
-    }),
-  )
+  const svc = await ReadingService.create({
+    dir,
+    fetchImpl,
+    tts: { readService: legacyReadService(() => speech) },
+  })
+  onTestFinished(() => svc.shutdown())
   const imported = await svc.importOne(rawSource)
-  bookKey = BOOK_URL
   svc.shelfAdd(bookKey, { sourceId: must(imported.sourceId, '导入源 id'), title: '导出之书', author: '某作者' })
-  ;({ base, close } = await startServer(svc))
-})
-afterAll(async () => {
-  await svc.flush()
-  await close()
+  const server = await startServer(svc)
+  base = server.base
+  onTestFinished(server.close)
 })
 
 async function statusOf(): Promise<TtsDramaExportView | null> {
@@ -255,7 +250,6 @@ describe('T0 隔离：逐片流式绝不因 VoiceDesign 能力开锁', () => {
   })
 
   it('POST /tts/synthesize 的 body 里塞 voiceDesignPrompt 也传不到引擎', async () => {
-    const before = requests.length
     const res = await fetch(`${base}${NOVEL_API_PREFIX}/${ROUTES.ttsSynthesize.path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -267,7 +261,7 @@ describe('T0 隔离：逐片流式绝不因 VoiceDesign 能力开锁', () => {
       }),
     })
     expect(res.status).toBe(200)
-    expect(requests.length).toBe(before + 1)
+    expect(requests).toHaveLength(1)
     expect(requests.at(-1)?.voiceDesignPrompt).toBeUndefined()
   })
 })

@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import iconv from 'iconv-lite'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
 import { setLogSink } from '@dsh-novel/server/services/http/log.js'
 import { bodies, NOVEL_API_PREFIX, paramOps, ROUTES, ttsAudioUrl } from '@dsh-novel/shared/wire.js'
@@ -42,7 +42,8 @@ function pageOf(body: BodyInit, contentType: string, status = 200): Response {
 
 let svc: ReadingService, base: string, close: () => Promise<void>
 
-beforeAll(async () => {
+beforeEach(async () => {
+  calls.length = 0
   const dir = await makeTempDir('novel-tts-api-')
   svc = trackService(
     await ReadingService.create({
@@ -86,9 +87,9 @@ beforeAll(async () => {
   )
   ;({ base, close } = await startServer(svc))
 })
-afterAll(async () => {
-  await svc.flush()
+afterEach(async () => {
   await close()
+  await svc.shutdown()
 })
 
 /** /novel-api 下的绝对地址（路径构造器不含前缀——前缀归 wire 单点） */
@@ -205,6 +206,7 @@ describe('引擎订阅 CRUD', () => {
   })
 
   it('DELETE tts/engines/:id → removed 布尔（幂等）', async () => {
+    await svc.ttsEnginePut('http:alpha', { name: '订阅一', url: AUDIO_URL })
     const target = paramOps.ttsEngineDelete.at('http:alpha')
     expect((await valueOf<{ removed: boolean }>(await send(target.path, target.method))).removed).toBe(true)
     expect((await valueOf<{ removed: boolean }>(await send(target.path, target.method))).removed).toBe(false)
