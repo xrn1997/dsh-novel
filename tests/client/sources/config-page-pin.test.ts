@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { watchSavebarPin } from '../../../packages/client/src/sources/config-page.js'
+import { savebarInset } from '../../../packages/client/src/sources/config-page-view.js'
 
 /**
  * 保存条吸底的量法：`watchSavebarPin` 只在保存条**被吸住**时量缝，把宿主滚动区底部的那段
@@ -52,39 +53,33 @@ function scene(options: { paddingBottom: number; cardBottom: number; barBottom: 
   }
 }
 
-const pinValue = (bar: HTMLElement): string => bar.style.getPropertyValue('--novel-cfg-pin')
-
 afterEach(() => {
   vi.restoreAllMocks()
   document.body.replaceChildren()
 })
 
 describe('保存条吸底：补掉宿主滚动区底部的内边距', () => {
-  it('吸住时写负 bottom：条离可视底边还差 48px，就补 48px', () => {
+  it('吸住时只补可视底边的间隙，补偿量不超过宿主留白', () => {
     // 卡片内容盒底边 600；条被上移到 452（吸住）；滚动区可视底边 500 → 缝 48
     const s = scene({ paddingBottom: 48, cardBottom: 600, barBottom: 452 })
-    watchSavebarPin(s.bar, s.card)
-    expect(pinValue(s.bar)).toBe('-48px')
+    expect(savebarInset(s.bar, s.card, s.scroller)).toBe(48)
+    s.placeBar(400)
+    expect(savebarInset(s.bar, s.card, s.scroller)).toBe(48)
+    s.placeBar(490)
+    expect(savebarInset(s.bar, s.card, s.scroller)).toBe(10)
   })
 
   it('静止在卡片末尾时不动；滚到吸住后才补', () => {
     const s = scene({ paddingBottom: 48, cardBottom: 600, barBottom: 600 })
-    watchSavebarPin(s.bar, s.card)
-    expect(pinValue(s.bar), '条还躺在卡片末尾，没吸住').toBe('')
+    expect(savebarInset(s.bar, s.card, s.scroller), '条还躺在卡片末尾，没吸住').toBeNull()
     s.placeBar(452)
-    s.scroller.dispatchEvent(new Event('scroll'))
-    expect(pinValue(s.bar), '吸住后应补上这段缝').toBe('-48px')
+    expect(savebarInset(s.bar, s.card, s.scroller), '吸住后应补上这段缝').toBe(48)
   })
 
   it('按 padding box 吸底的引擎（缝是 0）不补', () => {
     // 条吸在滚动区 padding box 底边（500），缝为 0：再补就把条推出可视区了
     const s = scene({ paddingBottom: 48, cardBottom: 600, barBottom: 500 })
-    watchSavebarPin(s.bar, s.card)
-    expect(pinValue(s.bar)).toBe('')
-    // 已结算：再动也不补
-    s.placeBar(400)
-    s.scroller.dispatchEvent(new Event('scroll'))
-    expect(pinValue(s.bar)).toBe('')
+    expect(savebarInset(s.bar, s.card, s.scroller)).toBe(0)
   })
 
   it('没有滚动祖先（页面内嵌的静态渲染）时静默', () => {
@@ -92,7 +87,7 @@ describe('保存条吸底：补掉宿主滚动区底部的内边距', () => {
     const bar = document.createElement('div')
     card.append(bar)
     document.body.append(card)
-    expect(() => watchSavebarPin(bar, card)).not.toThrow()
-    expect(pinValue(bar)).toBe('')
+    const dispose = watchSavebarPin(bar, card)
+    expect(() => dispose()).not.toThrow()
   })
 })

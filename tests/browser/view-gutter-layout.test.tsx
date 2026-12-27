@@ -2,9 +2,7 @@
 /**
  * 顶层视图左缘对齐门（`DSH_BROWSER_GATE=1` 打开，默认跳过）。
  *
- * 书架与书源管理、设置页并列 tab，页头左缘必须落在同一条线上：书架内容走 `.novel-wrap`，
- * 书源管理走视图根的左内边距，两者分别在宽档用 sp-6、窄档用 sp-5。jsdom 量不到排版，
- * 这里用真浏览器量页面标题的左缘，逐档比对。
+ * 在真实视口比较三个并列页面的标题左缘。
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -14,6 +12,9 @@ import { panelShelf } from '../../packages/client/src/shelf/panel-shelf.js'
 import { SettingsSection } from '../../packages/client/src/sources/views/SettingsSection.js'
 import { NovelStyles } from '../../packages/client/src/styles.js'
 import { makeCoreDeps, makeDeps } from '../client/fake-deps.js'
+import { NovelConfigPageView } from '../../packages/client/src/sources/config-page.js'
+import { zhTranslate } from '../../packages/client/src/copy/index.js'
+import { actions, fields } from './config-fixture.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { launchBrowser } from './epub-host.js'
 
@@ -43,13 +44,16 @@ function settingsMarkup(width: number): string {
     <div className="novel-root" data-novel-root data-novel-scope style={{ width }}>
       <NovelStyles />
       <div className="novel-view" data-novel-view="settings">
-        <div className="novel-cfg">
-          <header className="novel-cfg-head">
-            <div className="novel-cfg-title">
-              <h3>设置</h3>
-            </div>
-          </header>
-        </div>
+        <NovelConfigPageView
+          t={zhTranslate}
+          writable
+          fields={fields}
+          dirty={false}
+          invalid={false}
+          saving={false}
+          failure={null}
+          {...actions}
+        />
       </div>
     </div>,
   )
@@ -83,9 +87,9 @@ describe.skipIf(!ENABLED)('浏览器几何：书架、书源管理与设置页�
   }
 
   it.each([1680, 1280, 700, 621, 620, 500])('%ipx：书架、书源管理与设置页标题左缘对齐', async (width) => {
-    const shelf = await leftOf(shelfMarkup(width), '.novel-shelf-title')
-    const sources = await leftOf(sourcesMarkup(width), '[data-novel-source-list] strong')
-    const settings = await leftOf(settingsMarkup(width), '.novel-cfg-head h3')
+    const shelf = await leftOf(shelfMarkup(width), '[data-novel-view="shelf"] h1')
+    const sources = await leftOf(sourcesMarkup(width), '[data-novel-source-list] [role="heading"]')
+    const settings = await leftOf(settingsMarkup(width), '[data-novel-view="settings"] header h3')
     expect(Math.abs(shelf - sources), `书架左缘 ${shelf}px，书源管理左缘 ${sources}px`).toBeLessThanOrEqual(0.5)
     expect(Math.abs(shelf - settings), `书架左缘 ${shelf}px，设置页左缘 ${settings}px`).toBeLessThanOrEqual(0.5)
   })

@@ -189,6 +189,7 @@ export function ConfigRow({
       </div>
       <div className="novel-cfg-control">
         <div
+          data-novel-cfg-field
           className={
             spec.kind === 'boolean'
               ? 'novel-cfg-field is-bool'
@@ -214,7 +215,7 @@ export function ConfigRow({
                 onChange={(event) => onEdit(event.target.checked ? 'true' : 'false')}
               />
               <span className="novel-switch" aria-hidden="true" data-checked={field.text === 'true' ? 'true' : 'false'}>
-                <i />
+                <i data-novel-switch-thumb />
               </span>
               <span className="novel-cfg-bool-state" aria-hidden="true">
                 {field.text === 'true' ? t('config.bool.on') : t('config.bool.off')}

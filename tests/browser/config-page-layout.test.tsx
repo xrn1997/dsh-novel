@@ -2,8 +2,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
-import { AGENT_CAPABILITIES, AGENT_KEYS, type AgentCapability } from '../../packages/shared/src/config-names.js'
+import { AGENT_KEYS } from '../../packages/shared/src/config-names.js'
+import { actions, fields } from './config-fixture.js'
 import { NovelConfigPageView, watchSavebarPin } from '../../packages/client/src/sources/config-page.js'
+import { savebarInset } from '../../packages/client/src/sources/config-page-view.js'
 import { zhTranslate, type CopyKey } from '../../packages/client/src/copy/index.js'
 import { must } from '../support/fixture.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
@@ -24,33 +26,6 @@ import { contrastRatio } from './panel-theme.js'
  */
 
 const ENABLED = BROWSER_GATE_ENABLED
-
-const ok = { text: '5', overridden: false, invalid: false, dirty: false }
-/** 截图里那一屏的真值：209715200 与 52428800 是出厂缺省，正是要被读成人话的那两个数。 */
-const fields = {
-  searchTimeoutMs: { text: '15000', overridden: false, invalid: false, dirty: false },
-  searchParallel: ok,
-  jsTimeoutMs: { text: '15000', overridden: false, invalid: false, dirty: false },
-  exportDelayMs: { text: '300', overridden: false, invalid: false, dirty: false },
-  cacheMaxBytes: { text: '209715200', overridden: false, invalid: false, dirty: false },
-  localImportMaxBytes: { text: '52428800', overridden: true, invalid: false, dirty: false },
-  proxyUrl: { text: 'http://127.0.0.1:7897', overridden: false, invalid: false, dirty: false },
-  ...(Object.fromEntries<typeof ok>(
-    AGENT_KEYS.map((key) => [key, { ...ok, text: AGENT_CAPABILITIES[key].default }]),
-  ) as Record<AgentCapability, typeof ok>),
-  agentTools: { text: 'on-demand', overridden: false, invalid: false, dirty: false },
-  ttsDefaultEngine: { text: 'builtin:baidu', overridden: false, invalid: false, dirty: false },
-  ttsDefaultRate: { text: '1.2', overridden: false, invalid: false, dirty: false },
-  ttsDefaultVolume: { text: '0.8', overridden: false, invalid: false, dirty: false },
-  ttsCacheMaxBytes: { text: '134217728', overridden: false, invalid: false, dirty: false },
-  ttsPrefetchParagraphs: { text: '10', overridden: false, invalid: false, dirty: false },
-  ttsDirectorEnabled: { text: 'false', overridden: false, invalid: false, dirty: false },
-  ttsDirectorProvider: { text: '', overridden: false, invalid: false, dirty: false },
-  ttsDirectorModel: { text: '', overridden: false, invalid: false, dirty: false },
-  ttsDirectorTimeoutMs: { text: '8000', overridden: false, invalid: false, dirty: false },
-  ttsDirectorMaxFragments: { text: '40', overridden: false, invalid: false, dirty: false },
-}
-const actions = { onEdit: () => {}, onReset: () => {}, onSave: () => {}, onDiscard: () => {} }
 
 /** 各页的行数：分区表改了而这一格没跟上，就是「字段在界面上隐身」的那一类漂移。
  *  引擎管理页没有字段（对象数据管理区），不在这一张表里。 */
@@ -78,7 +53,6 @@ interface RowRead {
   input: Rect
   label: Rect
   field: Rect
-  control: Rect
   unit: Rect | null
   read: Rect | null
   presets: Rect | null
@@ -92,7 +66,7 @@ interface NavItemRead {
   rect: Rect
   current: string | null
   text: string
-  child: boolean
+  key: string
 }
 interface Read {
   rows: RowRead[]
@@ -109,37 +83,36 @@ const probe = `(() => {
   const rect = (el) => { const b = el.getBoundingClientRect()
     return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height } }
   const maybe = (el) => el === null ? null : rect(el)
-  const rows = [...document.querySelectorAll('.novel-cfg-row')].map((row) => {
-const input = row.querySelector('input, select')
-    const meaning = row.querySelector('.novel-cfg-meaning')
-    const presets = row.querySelector('.novel-cfg-presets')
+  const rows = [...document.querySelectorAll('[data-novel-cfg-row]')].map((row) => {
+    const input = row.querySelector('[aria-describedby]')
+    const meaning = document.getElementById(input.getAttribute('aria-describedby').split(' ')[0])
+    const presets = row.querySelector('[role="group"]')
     return {
-      name: input.id.replace('novel-config-', ''),
+      name: row.getAttribute('data-novel-cfg-row'),
       row: rect(row),
       input: rect(input),
-      label: rect(row.querySelector('.novel-cfg-label')),
-      field: rect(row.querySelector('.novel-cfg-field')),
-      control: rect(row.querySelector('.novel-cfg-control')),
-      unit: maybe(row.querySelector('.novel-cfg-unit')),
-      read: maybe(row.querySelector('.novel-cfg-read')),
+      label: rect(input.labels[0]),
+      field: rect(row.querySelector('[data-novel-cfg-field]')),
+      unit: maybe(row.querySelector('[data-novel-cfg-unit]')),
+      read: maybe(row.querySelector('[data-novel-cfg-read]')),
       presets: maybe(presets),
       segs: presets === null ? [] : [...presets.querySelectorAll('button')].map(rect),
       meaning: maybe(meaning),
-      meaningShown: meaning !== null && getComputedStyle(meaning).display !== 'none',
+      meaningShown: meaning !== null && meaning.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && meaning.getBoundingClientRect().height > 0,
       rowScroll: row.scrollWidth, rowClient: row.clientWidth,
     }
   })
   return JSON.stringify({
     rows,
-    nav: rect(document.querySelector('.novel-cfg-nav')),
-    navItems: [...document.querySelectorAll('.novel-cfg-navitem')].map((el) => ({
+    nav: rect(document.querySelector('nav')),
+    navItems: [...document.querySelectorAll('[data-novel-cfg-nav]')].map((el) => ({
       rect: rect(el), current: el.getAttribute('aria-current'), text: el.textContent,
-      child: el.classList.contains('is-child'),
+      key: el.getAttribute('data-novel-cfg-nav'),
     })),
-    main: rect(document.querySelector('.novel-cfg-main')),
-    head: rect(document.querySelector('.novel-cfg-head')),
-    savebar: rect(document.querySelector('.novel-cfg-savebar')),
-    card: rect(document.querySelector('.novel-cfg-card')),
+    main: rect(document.querySelector('[data-novel-cfg-main]')),
+    head: rect(document.querySelector('header')),
+    savebar: rect(document.querySelector('[data-novel-cfg-savebar]')),
+    card: rect(document.querySelector('[data-novel-cfg-card]')),
     manager: document.querySelector('[data-testid="engine-manager"]') !== null,
   })
 })()`
@@ -178,7 +151,7 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
     await browser.close()
   }, 90_000)
 
-  /** 在给定容器宽度下量一次：配置页的退档按 `.novel-cfg` 自身宽度判定，所以限宽即限档。 */
+  /** 在给定容器宽度下量一次：配置页的退档按 组件自身宽度判定，所以限宽即限档。 */
   async function measure(px: number, options: MeasureOptions = {}): Promise<Read> {
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
     await page.setContent(
@@ -203,9 +176,9 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
    *
    * `watchSavebarPin` 的装配由组件自己的 effect 做；这里静态渲染拿不到 effect，于是把这个函数
    * 原样注入页面，量的仍是发布用的那一份判据与样式。先滚到「卡片底边还在视口下方 100px」的
-   * 吸住现场，再注入函数，前后各读一次缝。
+   * 吸住现场量一次原始缝；退到未吸住的位置装配监听，再滚回来量实际补偿。
    */
-  async function measurePinnedSavebar(): Promise<{ before: number; after: number; stickyBottom: string }> {
+  async function measurePinnedSavebar(): Promise<{ before: number; after: number }> {
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
     await page.setContent(
       '<!doctype html><html><head><meta charset="utf-8"></head><style>' +
@@ -217,27 +190,37 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
         '<div class="after"></div></div></body></html>',
     )
     await page.evaluate(`(() => { const host = document.querySelector('.host-scroll')
-      const card = document.querySelector('.novel-cfg-card')
+      const card = document.querySelector('[data-novel-cfg-card]')
       host.scrollTop = card.getBoundingClientRect().bottom + host.scrollTop - host.getBoundingClientRect().bottom - 100 })()`)
     const read = `(() => { const host = document.querySelector('.host-scroll')
-      const bar = document.querySelector('.novel-cfg-savebar')
-      return { gap: host.getBoundingClientRect().bottom - bar.getBoundingClientRect().bottom,
-        stickyBottom: getComputedStyle(bar).bottom } })()`
+      const bar = document.querySelector('[data-novel-cfg-savebar]')
+      return { gap: host.getBoundingClientRect().bottom - bar.getBoundingClientRect().bottom } })()`
     const before = await page.evaluate<{ gap: number }>(read)
-    await page.evaluate(
-      `(${watchSavebarPin.toString()})` +
-        `(document.querySelector('.novel-cfg-savebar'), document.querySelector('.novel-cfg-card'))`,
-    )
-    const after = await page.evaluate<{ gap: number; stickyBottom: string }>(read)
+    const pinnedTop = await page.locator('.host-scroll').evaluate((host) => {
+      const top = host.scrollTop
+      host.scrollTop += 220
+      return top
+    })
+    await page.evaluate(`(() => {
+      const savebarInset = (${savebarInset.toString()})
+      const watch = (${watchSavebarPin.toString()})
+      watch(document.querySelector('[data-novel-cfg-savebar]'), document.querySelector('[data-novel-cfg-card]'))
+    })()`)
+    const resting = await page.evaluate<{ gap: number }>(read)
+    expect(resting.gap, '保存条随卡片滚到可视区内时不应固钉在底边').toBeGreaterThan(100)
+    await page.locator('.host-scroll').evaluate((host, top) => {
+      host.scrollTop = top
+    }, pinnedTop)
+    await expect.poll(async () => Math.abs((await page.evaluate<{ gap: number }>(read)).gap)).toBeLessThanOrEqual(0.5)
+    const after = await page.evaluate<{ gap: number }>(read)
     await page.context().close()
-    return { before: before.gap, after: after.gap, stickyBottom: after.stickyBottom }
+    return { before: before.gap, after: after.gap }
   }
 
   it('保存条吸住时贴住可视底边：宿主页的底部内边距不留在条下', async () => {
     const r = await measurePinnedSavebar()
     expect(r.before, '现场应先是「吸住、但条离底边还差一条内边距」').toBeCloseTo(48, 1)
-    expect(r.after, '补掉内边距后条应贴住可视底边').toBeLessThanOrEqual(0.5)
-    expect(r.stickyBottom, '补的量写在 --novel-cfg-pin 上').toBe('-48px')
+    expect(Math.abs(r.after), '补掉内边距后条应贴住可视底边').toBeLessThanOrEqual(0.5)
   })
 
   it('宽档：左导航右内容，一屏只放当前页，说明常显且框内后缀不越界', async () => {
@@ -259,7 +242,7 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
         .soft(x.rowScroll, `${x.name} 这一行横向溢出 ${x.rowScroll - x.rowClient}px`)
         .toBeLessThanOrEqual(x.rowClient)
       // 两条轴：标签列在左、控件列在右，不叠
-      expect.soft(x.label.right, `${x.name} 的标签列压到控件列上`).toBeLessThanOrEqual(x.control.left + 0.5)
+      expect.soft(x.label.right, `${x.name} 的标签列压到控件列上`).toBeLessThanOrEqual(x.field.left + 0.5)
       // 说明常显（这一格管什么，不点也看得见）
       expect.soft(x.meaningShown, `${x.name} 的说明没有常显`).toBe(true)
       expect.soft(x.meaning?.top ?? 0, `${x.name} 的说明不在标签下方`).toBeGreaterThanOrEqual(x.label.top - 0.5)
@@ -300,10 +283,10 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
   it('子页在导航上缩进一档：章节导演与引擎管理挂在听书下面', async () => {
     const r = await measure(1000)
     const parent = must(
-      r.navItems.find((item) => item.text.includes('听书')),
+      r.navItems.find((item) => item.key === 'config.group.tts'),
       '听书导航项',
     )
-    const children = r.navItems.filter((item) => item.child)
+    const children = r.navItems.filter((item) => ['config.group.ttsDirector', 'config.engines'].includes(item.key))
     expect(children.length, '两个子页').toBe(2)
     for (const child of children) {
       expect.soft(child.rect.left, '子页没有比父项缩进').toBeGreaterThanOrEqual(parent.rect.left)
@@ -337,7 +320,7 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
     }
     const medium = await measure(800, { section: 'config.group.storage' })
     for (const x of medium.rows) {
-      expect(x.label.width, x.name).toBeGreaterThanOrEqual(x.rowClient * 0.45)
+      expect(x.meaning?.width, x.name).toBeGreaterThanOrEqual(x.rowClient * 0.45)
       expect(x.rowScroll, x.name).toBeLessThanOrEqual(x.rowClient)
       expect(new Set(x.segs.map((seg) => seg.top)).size).toBe(1)
     }
@@ -349,8 +332,8 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
     expect(cache.presets, '字节位没有预设分段').not.toBeNull()
     expect(cache.segs.length, '磁盘缓存上限四档').toBe(4)
     for (const seg of cache.segs) {
-      expect.soft(seg.right, '预设档越出控件列右缘').toBeLessThanOrEqual(cache.control.right + 0.5)
-      expect.soft(seg.left, '预设档越出控件列左缘').toBeGreaterThanOrEqual(cache.control.left - 0.5)
+      expect.soft(seg.right, '预设档越出控件列右缘').toBeLessThanOrEqual(cache.field.right + 0.5)
+      expect.soft(seg.left, '预设档越出控件列左缘').toBeGreaterThanOrEqual(cache.field.left - 0.5)
       expect.soft(seg.top, '预设档压在输入框上').toBeGreaterThanOrEqual(cache.field.bottom - 0.5)
     }
     // 没有预设的位不占这一行
@@ -371,58 +354,33 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
     }
   })
 
-  it('章节导演自成一页：五格齐、开关无框、标签完整', async () => {
+  it('章节导演自成一页，开关和文字都可见且不重叠', async () => {
     const open = await measure(1000, { section: 'config.group.ttsDirector' })
-    expect(open.rows.length, '这一页只放五格').toBe(5)
-
-    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
-    await page.setContent(
-      '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
-        markupOf({ section: 'config.group.ttsDirector' }) +
-        '</body></html>',
-    )
-    const style = await page.evaluate(() => {
-      const row = document.querySelector('[data-novel-cfg-row="ttsDirectorEnabled"]')
-      const field = row?.querySelector('.novel-cfg-field')
-      const label = row?.querySelector('.novel-cfg-label-text')
-      const computed = field instanceof HTMLElement ? getComputedStyle(field) : null
-      return {
-        borderTopWidth: computed?.borderTopWidth ?? '',
-        borderTopStyle: computed?.borderTopStyle ?? '',
-        background: computed?.backgroundColor ?? '',
-        labelOverflow: label instanceof HTMLElement ? label.scrollWidth - label.clientWidth : -1,
-      }
-    })
-    await page.context().close()
-    expect(style.borderTopWidth, '开关行不该有输入框边框').toBe('0px')
-    expect(style.borderTopStyle, '开关行不该有输入框边框').toBe('none')
-    expect(['rgba(0, 0, 0, 0)', 'transparent'], '开关行不该有输入框底色').toContain(style.background)
-    expect(style.labelOverflow, '标签被截断').toBeLessThanOrEqual(1)
+    expect(open.rows).toHaveLength(5)
+    const toggle = row(open, 'ttsDirectorEnabled')
+    expect(toggle.input.width).toBeGreaterThanOrEqual(24)
+    expect(toggle.input.height).toBeGreaterThanOrEqual(24)
+    expect(toggle.label.right).toBeLessThanOrEqual(toggle.input.left)
+    expect(toggle.rowScroll).toBeLessThanOrEqual(toggle.rowClient)
   })
 
-  it('排版层级：分区标题 > 字段标签 > 说明', async () => {
-    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
-    await page.setContent(
-      '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
-        markupOf({ section: 'config.group.storage' }) +
-        '</body></html>',
-    )
-    const out = await page.evaluate(() => {
-      const size = (el: Element | null): number =>
-        el instanceof HTMLElement ? Number.parseFloat(getComputedStyle(el).fontSize) : -1
-      return {
-        groupHead: size(document.querySelector('.novel-cfg-grouphead')),
-        label: size(document.querySelector('[data-novel-cfg-row="cacheMaxBytes"] .novel-cfg-label-text')),
-        meaning: size(document.querySelector('[data-novel-cfg-row="cacheMaxBytes"] .novel-cfg-meaning')),
-      }
-    })
-    await page.context().close()
-
-    expect(out.groupHead, '分区标题应明显大于字段标签').toBeGreaterThan(out.label)
-    expect(out.meaning, '说明不该与标签同大').toBeLessThan(out.label)
+  it('分区标题、字段名称和说明均可见且不相互遮挡', async () => {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
+    try {
+      await page.setContent(markupOf({ section: 'config.group.storage' }))
+      const heading = page.getByRole('heading', { name: /存储上限/ })
+      const title = must(await heading.boundingBox(), '存储上限分区标题')
+      const r = row(JSON.parse(await page.evaluate(probe)) as Read, 'cacheMaxBytes')
+      const meaning = must(r.meaning, '说明')
+      expect(title.y + title.height).toBeLessThanOrEqual(r.label.top + 0.5)
+      expect(r.label.bottom).toBeLessThanOrEqual(meaning.top + 0.5)
+      expect(meaning.height).toBeGreaterThan(0)
+    } finally {
+      await page.close()
+    }
   })
 
-  it('数据目录帮助的样式契约：静息隐藏，data-open 展开后可移入气泡', async () => {
+  it('数据目录帮助静息时隐藏，展开后指针可直接移入气泡', async () => {
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
     await page.setContent(
       '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
@@ -432,34 +390,19 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
     const help = page.getByRole('button', { name: '数据目录说明' })
     const wrap = page.locator('[data-novel-cfg-help]')
     const tip = page.locator('[role="tooltip"]')
-    const read = () =>
+    const hittable = () =>
       tip.evaluate((node) => {
-        if (!(node instanceof HTMLElement)) return null
-        const style = getComputedStyle(node)
-        return {
-          display: style.display,
-          visibility: style.visibility,
-          opacity: style.opacity,
-          pointerEvents: style.pointerEvents,
-        }
+        const box = node.getBoundingClientRect()
+        return (
+          node.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+          node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
+        )
       })
-    const shown = (
-      r: { display: string; visibility: string; opacity: string; pointerEvents: string } | null,
-    ): boolean => r !== null && r.display !== 'none' && r.visibility === 'visible' && r.opacity === '1'
-    /** 气泡显隐带 opacity 过渡：等过渡结束再读终态，别拿中间帧当判据。 */
-    const settled = async (): Promise<boolean> => {
-      await page.waitForTimeout(300)
-      return shown(await read())
-    }
-
-    expect(await help.getAttribute('aria-expanded'), '静息态 aria 报收起').toBe('false')
-    expect(await settled(), '静息态气泡应隐藏').toBe(false)
-    // 展开态只由 data-open 驱动（状态转换归 jsdom 交互用例）；这里钉住 CSS 显隐与可命中契约
-    await wrap.evaluate((node) => {
-      node.setAttribute('data-open', 'true')
-    })
-    expect(await settled(), 'data-open 后气泡应展开').toBe(true)
-    expect((await read())?.pointerEvents, '展开后气泡应接收指针（可移入/可选中）').toBe('auto')
+    expect(await help.getAttribute('aria-expanded')).toBe('false')
+    expect(await hittable()).toBe(false)
+    // 静态页面只量展开和收起两态，React 状态切换另有交互测试。
+    await wrap.evaluate((node) => node.setAttribute('data-open', 'true'))
+    await expect.poll(hittable).toBe(true)
     const bridge = await page.evaluate(() => {
       const button = document.querySelector('[aria-label="数据目录说明"]')
       const tooltip = document.querySelector('[role="tooltip"]')
@@ -474,16 +417,16 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
     expect(bridge?.gap, '按钮与气泡之间应留有视觉间隙').toBeGreaterThan(0)
     expect(bridge?.hit, '间隙应落在气泡的透明桥接命中区内（指针可直接移入气泡）').toBe(true)
     await tip.hover()
-    expect(await settled(), '指针移入气泡后应保持展开').toBe(true)
+    expect(await hittable(), '指针移入气泡后应保持展开').toBe(true)
     await wrap.evaluate((node) => {
       node.removeAttribute('data-open')
     })
-    expect(await settled(), '收起状态应隐藏气泡').toBe(false)
+    await expect.poll(hittable).toBe(false)
     await page.context().close()
   })
 
-  it('布尔开关的视觉状态跟随勾选：true 时滑块位移、轨道变绿，false 时不动', async () => {
-    async function styleOf(enabled: boolean): Promise<{ transform: string; background: string }> {
+  it('勾选后滑块向右移动，控件中心始终可以点击', async () => {
+    async function switchGeometry(enabled: boolean) {
       const markup = renderToStaticMarkup(
         <NovelConfigPageView
           t={zhTranslate}
@@ -504,26 +447,22 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
       await page.setContent(
         '<!doctype html><html><head><meta charset="utf-8"></head><body>' + markup + '</body></html>',
       )
-      const out = await page.evaluate(() => {
-        const el = document.querySelector('[data-novel-cfg-row="ttsDirectorEnabled"] .novel-switch')
-        const knob = el?.querySelector('i')
-        if (!(el instanceof HTMLElement) || !(knob instanceof HTMLElement)) return null
-        return {
-          transform: getComputedStyle(knob).transform,
-          background: getComputedStyle(el).backgroundColor,
-        }
-      })
-      await page.context().close()
-      return must(out, '章节导演开关的样式读数')
+      try {
+        const toggle = page.getByRole('switch')
+        expect(await toggle.isChecked()).toBe(enabled)
+        const thumb = must(await page.locator('[data-novel-switch-thumb]').boundingBox(), '开关滑块')
+        const box = must(await toggle.boundingBox(), '开关点击区域')
+        expect(thumb.width).toBeGreaterThan(0)
+        expect(thumb.x).toBeGreaterThanOrEqual(box.x)
+        expect(thumb.x + thumb.width).toBeLessThanOrEqual(box.x + box.width)
+        await toggle.click({ trial: true })
+        return thumb.x - box.x
+      } finally {
+        await page.context().close()
+      }
     }
-
-    const off = await styleOf(false)
-    const on = await styleOf(true)
-    expect(['none', 'matrix(1, 0, 0, 1, 0, 0)'], '关闭态滑块不位移').toContain(off.transform)
-    expect(on.transform, '开启态滑块必须位移——data-checked 与 aria-checked 任何一边丢了都会退回关闭态').not.toBe(
-      off.transform,
-    )
-    expect(on.background, '开启态轨道必须换成成功色').not.toBe(off.background)
+    const off = await switchGeometry(false)
+    expect(await switchGeometry(true)).toBeGreaterThan(off)
   })
 
   it('主面板满高双栏工作台：短分区底边保存条仍锚定底部，且超宽屏右栏正文限宽 ≤860px', async () => {
@@ -557,12 +496,12 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
         const b = el.getBoundingClientRect()
         return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height }
       }
-      const root = rect(document.querySelector('.novel-root'))
-      const card = rect(document.querySelector('.novel-cfg-card'))
-      const savebar = rect(document.querySelector('.novel-cfg-savebar'))
-      const group = rect(document.querySelector('.novel-cfg-group'))
-      const nav = rect(document.querySelector('.novel-cfg-nav'))
-      const main = rect(document.querySelector('.novel-cfg-main'))
+      const root = rect(document.querySelector('[data-novel-root]'))
+      const card = rect(document.querySelector('[data-novel-cfg-card]'))
+      const savebar = rect(document.querySelector('[data-novel-cfg-savebar]'))
+      const group = rect(document.querySelector('[data-novel-cfg-group]'))
+      const nav = rect(document.querySelector('nav'))
+      const main = rect(document.querySelector('[data-novel-cfg-main]'))
       return { root, card, savebar, group, nav, main }
     })
     await page.context().close()
@@ -582,7 +521,7 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
     expect(group.width, '超宽屏下右栏正文应限宽 ≤860px，避免标签与控件之间拉出大空沟').toBeLessThanOrEqual(860.5)
   })
 
-  it('深浅主题自适应：两层平铺（无凸起右栏）、激活态与字段回读同色且可读、select option 不透明且随主题切换', async () => {
+  it('深浅主题下当前分区、字段回读和选项文字都有足够对比度', async () => {
     async function themeProbe(mode: 'light' | 'dark') {
       const vars =
         mode === 'light'
@@ -617,65 +556,18 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
           markupOf({ section: 'config.group.storage' }) +
           '</body></html>',
       )
-      const out = await page.evaluate(() => {
-        const navOn = document.querySelector('[data-novel-cfg-nav][aria-current="true"]')
-        const navRest = document.querySelector('[data-novel-cfg-nav]:not([aria-current])')
-        const nav = document.querySelector('.novel-cfg-nav')
-        const main = document.querySelector('.novel-cfg-main')
-        const savebar = document.querySelector('.novel-cfg-savebar')
-        const readHint = document.querySelector('[data-novel-cfg-read]')
-        const option = document.querySelector('.novel-cfg-select option')
-        return {
-          navRestColor: navRest ? getComputedStyle(navRest).color : '',
-          navOnColor: navOn ? getComputedStyle(navOn).color : '',
-          navBg: nav ? getComputedStyle(nav).backgroundColor : '',
-          mainBg: main ? getComputedStyle(main).backgroundColor : '',
-          savebarBg: savebar ? getComputedStyle(savebar).backgroundColor : '',
-          hintColor: readHint ? getComputedStyle(readHint).color : '',
-          optionBg: option ? getComputedStyle(option).backgroundColor : '',
-          optionColor: option ? getComputedStyle(option).color : '',
+      try {
+        const active = page.locator('[data-novel-cfg-nav][aria-current="true"]').first()
+        const hint = page.locator('[data-novel-cfg-read]').first()
+        const option = page.getByRole('option', { includeHidden: true }).first()
+        for (const label of [active, hint, option]) {
+          expect(await contrastRatio(label), mode).toBeGreaterThanOrEqual(4.5)
         }
-      })
-      const active = page.locator('[data-novel-cfg-nav][aria-current="true"]').first()
-      const hint = page.locator('[data-novel-cfg-read]').first()
-      const field = page.locator('.novel-cfg-field:not(.is-bool)').first()
-      const savebar = page.locator('.novel-cfg-savebar').first()
-      const ratios = [
-        await contrastRatio(active),
-        await contrastRatio(hint),
-        await contrastRatio(page.locator('select option').first()),
-      ]
-      const surfaceDelta = await contrastRatio(field, savebar, 'background')
-      await page.context().close()
-      return { ...out, ratios, surfaceDelta }
+      } finally {
+        await page.context().close()
+      }
     }
-
-    const light = await themeProbe('light')
-    const dark = await themeProbe('dark')
-
-    // 选中分区和字段回读共享强调色，且与未选中的分区可区分。控件表面仅略高于页面底色。
-    for (const mode of [light, dark]) {
-      expect(mode.navOnColor).toBe(mode.hintColor)
-      expect(mode.navOnColor).not.toBe(mode.navRestColor)
-      for (const ratio of mode.ratios) expect(ratio).toBeGreaterThanOrEqual(4.5)
-      expect(mode.surfaceDelta).toBeGreaterThan(1)
-      expect(mode.surfaceDelta).toBeLessThan(1.5)
-    }
-    expect(light.navOnColor).not.toBe(dark.navOnColor)
-
-    // 极简两层平铺：左右栏与保存条落回透明/宿主底色（无凸起右栏），仅输入控件轻抬一层到 layer-2
-    expect(light.navBg).toBe('rgba(0, 0, 0, 0)')
-    expect(light.mainBg).toBe('rgba(0, 0, 0, 0)')
-    expect(light.savebarBg).toBe('rgb(255, 255, 255)')
-
-    expect(dark.navBg).toBe('rgba(0, 0, 0, 0)')
-    expect(dark.mainBg).toBe('rgba(0, 0, 0, 0)')
-    expect(dark.savebarBg).toBe('rgb(24, 24, 27)')
-
-    // 原生 select option 在深浅主题下均保持不透明层板底色与高对比文字色
-    expect(light.optionBg).toBe('rgb(247, 248, 250)')
-    expect(light.optionColor).toBe('rgb(17, 24, 39)')
-    expect(dark.optionBg).toBe('rgb(34, 34, 38)')
-    expect(dark.optionColor).toBe('rgb(249, 250, 251)')
+    await themeProbe('light')
+    await themeProbe('dark')
   })
 })

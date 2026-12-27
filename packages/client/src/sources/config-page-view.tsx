@@ -220,6 +220,21 @@ export interface ConfigPageViewProps {
   withStyles?: boolean
 }
 
+/** 保存条尚未吸住时返回 null，吸住后只补实际缝隙，最多到滚动区的底部内边距。 */
+export function savebarInset(bar: HTMLElement, card: HTMLElement, port: HTMLElement): number | null {
+  const barBottom = bar.getBoundingClientRect().bottom
+  const cardStyle = getComputedStyle(card)
+  const cardContentBottom =
+    card.getBoundingClientRect().bottom -
+    (parseFloat(cardStyle.paddingBottom) || 0) -
+    (parseFloat(cardStyle.borderBottomWidth) || 0)
+  if (barBottom >= cardContentBottom - 1) return null
+  const portStyle = getComputedStyle(port)
+  const visibleBottom = port.getBoundingClientRect().bottom - (parseFloat(portStyle.borderBottomWidth) || 0)
+  const gap = Math.max(0, visibleBottom - barBottom)
+  return Math.min(gap, parseFloat(portStyle.paddingBottom) || 0)
+}
+
 /** 保存条吸底时，把宿主滚动区底部的那段留白补进吸附位移（返回清理函数）。
  *
  *  滚动区可能把页面底部留白做成 `padding-bottom`（面板的 `.novel-main` 目前为 0）。Chromium 系
@@ -232,8 +247,7 @@ export interface ConfigPageViewProps {
  *  「吸住」的判据是条被上移：保存条是卡片最后一个子元素，流内底边就是卡片内容盒底边；
  *  rect 底边高于它才算吸住。只在吸住时量，卡片末尾的静止态不会被误补。
  *
- *  注：几何门把这个函数单独注入页面量吸附位置，所以它必须自足（只用 DOM API，不引本模块的
- *  其它助手）。 */
+ *  注：几何门将这个函数和 savebarInset 一起注入页面，量实际吸附位置。 */
 export function watchSavebarPin(bar: HTMLElement, card: HTMLElement): () => void {
   let scroller: HTMLElement | null = null
   for (let p = bar.parentElement; p !== null; p = p.parentElement) {
@@ -253,17 +267,8 @@ export function watchSavebarPin(bar: HTMLElement, card: HTMLElement): () => void
   }
   const measure = (): void => {
     if (settled) return
-    const barRect = bar.getBoundingClientRect()
-    const cardStyle = getComputedStyle(card)
-    const cardContentBottom =
-      card.getBoundingClientRect().bottom -
-      (parseFloat(cardStyle.paddingBottom) || 0) -
-      (parseFloat(cardStyle.borderBottomWidth) || 0)
-    if (barRect.bottom >= cardContentBottom - 1) return // 还躺在卡片末尾，没吸住
-    const portStyle = getComputedStyle(port)
-    const visibleBottom = port.getBoundingClientRect().bottom - (parseFloat(portStyle.borderBottomWidth) || 0)
-    const gap = Math.max(0, visibleBottom - barRect.bottom)
-    const inset = Math.min(gap, parseFloat(portStyle.paddingBottom) || 0)
+    const inset = savebarInset(bar, card, port)
+    if (inset === null) return
     if (inset > 0) bar.style.setProperty('--novel-cfg-pin', `${-inset}px`)
     settle()
   }
@@ -494,7 +499,7 @@ export function NovelConfigPageView({
           </div>
         </header>
         {writable ? null : <p className="novel-cfg-note">{t('config.readOnly')}</p>}
-        <div className="novel-cfg-card" ref={cardRef}>
+        <div data-novel-cfg-card className="novel-cfg-card" ref={cardRef}>
           <nav className="novel-cfg-nav" aria-label={t('config.nav.aria')}>
             {index.navItems.map((item) => {
               const active = !index.searching && item.key === index.section
@@ -529,7 +534,7 @@ export function NovelConfigPageView({
               )
             })}
           </nav>
-          <div className="novel-cfg-main">
+          <div data-novel-cfg-main className="novel-cfg-main">
             {index.searching ? (
               // 搜索：跨页列命中项（按页分组），子页里的命中行也直接摊开（藏起来等于把结果又藏一遍）。
               CONFIG_PAGES.map((candidate) => {
@@ -553,7 +558,7 @@ export function NovelConfigPageView({
               <p className="novel-cfg-note novel-cfg-empty">{t('config.filter.noMatch')}</p>
             )}
           </div>
-          <div className={`novel-cfg-savebar${changed > 0 ? ' is-dirty' : ''}`} ref={savebarRef}>
+          <div data-novel-cfg-savebar className={`novel-cfg-savebar${changed > 0 ? ' is-dirty' : ''}`} ref={savebarRef}>
             <span className="novel-cfg-savedot" aria-hidden="true" />
             <span className={`novel-cfg-savedirty${changed > 0 ? ' on' : ''}`}>
               {changed > 0

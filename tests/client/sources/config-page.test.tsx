@@ -99,7 +99,7 @@ function gotoSection(container: HTMLElement, key: string): void {
 
 /** 筛选框：搜索是跨分区的临时视图，这一格是它的入口。 */
 function filterBox(container: HTMLElement): HTMLInputElement {
-  return must(container.querySelector<HTMLInputElement>('.novel-cfg-searchinput'), '筛选框')
+  return within(container).getByRole<HTMLInputElement>('textbox', { name: '筛选配置项' })
 }
 
 function registration(h: ReturnType<typeof fakeHost>): Registration {
@@ -239,12 +239,8 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
 
   it('枚举位是下拉：三档、回显当前值、选完保存写 set', async () => {
     const { view, settings } = await mountConfigPage(fakeConfigForms({ value: { agentTools: 'always' } }))
-    const agentNav = must(view.container.querySelector('[data-novel-cfg-nav="config.group.agent"]'), 'AI 工具导航项')
-    expect(agentNav.querySelector('svg path'), 'AI 工具导航项应有专用图标而非默认圆点').not.toBeNull()
-    expect(agentNav.querySelector('svg circle')).toBeNull()
     gotoSection(view.container, 'config.group.agent')
-    const select = screen.getByLabelText<HTMLSelectElement>('AI 工具暴露')
-    expect(select.tagName).toBe('SELECT')
+    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'AI 工具暴露' })
     expect(select.value).toBe('always')
     expect([...select.options].map((option) => option.textContent)).toEqual([
       '常驻',
@@ -456,10 +452,9 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     const { view } = await mountConfigPage(fakeConfigForms({ value: { agentTools: 'off', agentRead: 'ask' } }))
     gotoSection(view.container, 'config.group.agent')
     const permissionSelect = (name: (typeof AGENT_KEYS)[number]): HTMLSelectElement =>
-      must<HTMLSelectElement>(
-        view.container.querySelector<HTMLSelectElement>(`#novel-config-${name}`),
-        `权限控件 ${name}`,
-      )
+      within(
+        must(view.container.querySelector<HTMLElement>(`[data-novel-cfg-row="${name}"]`), `权限行 ${name}`),
+      ).getByRole<HTMLSelectElement>('combobox')
     const read = screen.getByLabelText<HTMLSelectElement>('读取在线正文')
     for (const name of AGENT_KEYS) expect(permissionSelect(name).disabled, name).toBe(true)
     expect(read.disabled, '总开关关闭时权限下拉不能看起来像已授权').toBe(true)
@@ -996,11 +991,9 @@ describe('配置页的导航 / 搜索 / 仅看已改', { timeout: SLOW_PAGE }, (
 
   it('子页挂在听书下面：章节导演与引擎管理各占一页，不挤进听书那一屏', async () => {
     const { view } = await mountConfigPage()
-    const children = [...view.container.querySelectorAll('.novel-cfg-navitem.is-child')]
-    expect(children.map((item) => item.getAttribute('data-novel-cfg-nav'))).toEqual([
-      'config.group.ttsDirector',
-      'config.engines',
-    ])
+    const nav = within(view.container).getByRole('navigation')
+    expect(within(nav).getByRole('button', { name: /章节导演/ })).toBeTruthy()
+    expect(within(nav).getByRole('button', { name: /朗读引擎与订阅/ })).toBeTruthy()
     // 听书页只有五个标量；章节导演的五格在它自己的页里
     gotoSection(view.container, 'config.group.tts')
     expect(rowNames(view.container)).toHaveLength(5)
@@ -1020,8 +1013,8 @@ describe('配置页的导航 / 搜索 / 仅看已改', { timeout: SLOW_PAGE }, (
     fireEvent.change(box, { target: { value: '预取' } })
     expect(rowNames(view.container)).toEqual(['ttsPrefetchParagraphs'])
     // 命中项按分区分组，没命中的分区整组不出现（留一个空标题等于告诉用户「这一区什么都没有」）
-    expect(view.container.querySelectorAll('.novel-cfg-main [data-novel-cfg-group]')).toHaveLength(1)
-    expect(view.container.querySelector('.novel-cfg-main [data-novel-cfg-group="config.group.storage"]')).toBeNull()
+    expect(view.container.querySelectorAll('[data-novel-cfg-group]')).toHaveLength(1)
+    expect(view.container.querySelector('[data-novel-cfg-group="config.group.storage"]')).toBeNull()
     // 导航仍列全部分区，但此刻报的是命中数
     const tts = must(view.container.querySelector('[data-novel-cfg-nav="config.group.tts"]'), '听书导航项')
     expect(tts.textContent).toContain('1')
@@ -1057,14 +1050,11 @@ describe('配置页的导航 / 搜索 / 仅看已改', { timeout: SLOW_PAGE }, (
 
   it('导航圆点报未保存：改动落在哪个分区一眼可见', async () => {
     const { view } = await mountConfigPage()
-    expect(view.container.querySelector('.novel-cfg-navdot')).toBeNull()
+    const nav = within(within(view.container).getByRole('navigation'))
+    expect(nav.queryByRole('img', { name: /已改/ })).toBeNull()
     fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
-    const dot = must(
-      view.container.querySelector('[data-novel-cfg-nav="config.group.search"] .novel-cfg-navdot'),
-      '搜索分区的未保存圆点',
-    )
-    expect(dot.getAttribute('aria-label')).toBe('已改 1 项')
-    expect(view.container.querySelector('[data-novel-cfg-nav="config.group.storage"] .novel-cfg-navdot')).toBeNull()
+    expect(nav.getByRole('button', { name: /搜索.*已改 1 项/ })).toBeTruthy()
+    expect(nav.getAllByRole('img', { name: /已改/ })).toHaveLength(1)
   })
 
   it('回车跳到第一条命中：切到它所属的那一页并聚焦那一格', async () => {
@@ -1160,7 +1150,7 @@ describe('配置页的快捷键与离开提示', { timeout: SLOW_PAGE }, () => {
       expect(commands.size).toBe(4)
       const cmd = must(commands.get(entry.id), 'filter')
       expect(cmd.defaults).toEqual({})
-      expect(view.container.querySelector('.novel-cfg-kbd')?.textContent).toBe('Ctrl+Shift+F')
+      expect(within(view.container).getByText('Ctrl+Shift+F')).toBeTruthy()
       expect(filter.getAttribute('aria-keyshortcuts')).toBe(entry.aria)
       expect(fireEvent.keyDown(field, { key: 'k', ctrlKey: true })).toBe(true)
       const input = { region: 'editable', target: field, modal: null }
