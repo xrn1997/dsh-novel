@@ -1,4 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from 'react'
 import { useCopy } from '../copy/index.js'
 
 interface RowWindow<T> {
@@ -9,7 +19,19 @@ interface RowWindow<T> {
   children: (row: T, index: number) => ReactNode
 }
 
-const BLOCK = 40
+const MAX_ROWS = 40
+const BLOCK_HEIGHT = 960
+const BlockPins = createContext<Dispatch<SetStateAction<number>> | null>(null)
+
+/** 编辑中、尚在保存或有待定位错误的行随段常驻。多行可分别释放，短列表无需登记。 */
+export function useKeepRowMounted(keep: boolean): void {
+  const setPins = useContext(BlockPins)
+  useLayoutEffect(() => {
+    if (!keep || !setPins) return
+    setPins((n) => n + 1)
+    return () => setPins((n) => n - 1)
+  }, [keep, setPins])
+}
 
 let sharedObserverInstance: IntersectionObserver | null = null
 const blockCallbacks = new Map<Element, (entry: IntersectionObserverEntry) => void>()
@@ -25,7 +47,7 @@ function sharedObserver(): IntersectionObserver | null {
   return sharedObserverInstance
 }
 
-/** 全表共用一个观察器：4,000 章目录 100 个分段各建一个 IntersectionObserver 的开销毫无必要。 */
+/** 同一观察器按目标分派，最后一段卸载时释放。 */
 function observeBlock(el: Element, cb: (entry: IntersectionObserverEntry) => void): () => void {
   const observer = sharedObserver()
   if (observer === null) return () => undefined
@@ -34,7 +56,6 @@ function observeBlock(el: Element, cb: (entry: IntersectionObserverEntry) => voi
   return () => {
     blockCallbacks.delete(el)
     observer.unobserve(el)
-    // 全部目标卸载后断开并释放模块级单例：避免空闲观察器常驻或跨用例复用旧 stub。
     if (blockCallbacks.size === 0 && sharedObserverInstance === observer) {
       observer.disconnect()
       sharedObserverInstance = null
@@ -46,10 +67,15 @@ function observeBlock(el: Element, cb: (entry: IntersectionObserverEntry) => voi
  *  高度只作首次估计，真实行仍由 CSS 布局。缺少观察器时提供可直接展开的按钮。 */
 export function WindowedRows<T>(props: RowWindow<T>): ReactNode {
   const { rows, children } = props
-  if (rows.length <= BLOCK * 2) return rows.map(children)
+  // 高行（书源的操作区等）按一屏估算挂载量。无观察器时保留整批展开，减少手动点击。
+  const size =
+    typeof IntersectionObserver === 'undefined'
+      ? MAX_ROWS
+      : Math.max(1, Math.min(MAX_ROWS, Math.ceil(BLOCK_HEIGHT / props.rowHeight)))
+  if (rows.length <= size * 2) return rows.map(children)
   const blocks: ReactNode[] = []
-  for (let start = 0; start < rows.length; start += BLOCK) {
-    blocks.push(<RowBlock key={start} {...props} start={start} />)
+  for (let start = 0; start < rows.length; start += size) {
+    blocks.push(<RowBlock key={start} {...props} start={start} count={Math.min(size, rows.length - start)} />)
   }
   return blocks
 }
@@ -57,20 +83,21 @@ export function WindowedRows<T>(props: RowWindow<T>): ReactNode {
 function RowBlock<T>({
   rows,
   start,
+  count,
   active = -1,
   rowHeight,
   list = false,
   children,
-}: RowWindow<T> & { start: number }): ReactNode {
+}: RowWindow<T> & { start: number; count: number }): ReactNode {
   const t = useCopy()
   const root = useRef<HTMLElement | null>(null)
   const [visible, setVisible] = useState(false)
   const [focused, setFocused] = useState(false)
-  const count = Math.min(BLOCK, rows.length - start)
+  const [pins, setPins] = useState(0)
   // 实测高度连同当时的行数一起记：行数变过的段不再用旧高度占位，免得滚动位置跳变。
   const height = useRef<{ count: number; px: number } | null>(null)
   const pinned = start === 0 || (active >= start && active < start + count)
-  const shown = pinned || visible || focused
+  const shown = pinned || visible || focused || pins > 0
   const observe = typeof IntersectionObserver !== 'undefined'
   useEffect(() => {
     const el = root.current
@@ -101,11 +128,9 @@ function RowBlock<T>({
       }
     >
       {shown ? (
-        list ? (
-          <ul role="presentation">{content}</ul>
-        ) : (
-          content
-        )
+        <BlockPins.Provider value={setPins}>
+          {list ? <ul role="presentation">{content}</ul> : content}
+        </BlockPins.Provider>
       ) : (
         !observe && (
           <button type="button" className="novel-btn" onClick={() => setVisible(true)}>

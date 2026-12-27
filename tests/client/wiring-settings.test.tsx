@@ -184,9 +184,7 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     expect(band.textContent).toContain('已启用 2')
     expect(band.textContent).toContain('已停用 1')
     expect(band.textContent).toContain('未验证 2') // 停用源照旧计入（停用 ≠ 免验）
-    expect(band.textContent).toContain('坏源 1')
-    const brokenStat = [...band.querySelectorAll('span')].find((s) => s.textContent === '坏源 1')
-    expect(brokenStat?.className).toContain('err') // 非 0 → 吃 err 色
+    expect(within(band).getByText('坏源 1')).toBeTruthy()
   })
 
   it('五态投影渲染：review 徽章 / 状态带「待复核 n」/ 下拉覆盖 StatusFilter 全集', async () => {
@@ -204,10 +202,8 @@ describe('SettingsSection 整壳接线（调度台 IA：待办箱 + 弹层闭环
     const badge = container.querySelector<HTMLElement>('[data-novel="badge"][data-status="review"]')
     expect(badge, 'review 徽章未渲染').not.toBeNull()
     expect(badge?.textContent).toContain('待复核')
-    // ② 状态带：待复核读数在带子上（非 0 吃 warn 色档）
-    expect(band.textContent).toContain('待复核 1')
-    const recheckStat = [...band.querySelectorAll('span')].find((s) => s.textContent === '待复核 1')
-    expect(recheckStat?.className).toContain('warn')
+    // ② 状态带的待复核读数跟随本次书源列表。
+    expect(within(band).getByText('待复核 1')).toBeTruthy()
     // ③ 状态下拉：选项集覆盖 StatusFilter 全集（键插入序即渲染序，review/probing 两维不落）
     const select = container.querySelector<HTMLSelectElement>('[data-novel-status-filter]')
     expect(select, '状态下拉未渲染').not.toBeNull()

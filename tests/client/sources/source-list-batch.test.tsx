@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mock, MockInstance } from 'vitest'
-import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { CopyProvider, enTranslate } from '../../../packages/client/src/copy/index.js'
 import { useJobPolling } from '../../../packages/client/src/app/jobs.js'
@@ -80,11 +80,8 @@ function selectRows(names: string[]): void {
 
 /** 选中动作条上的按钮（disabled 断言用原生属性） */
 function selbarButton(label: string): HTMLElement {
-  const bar = document.querySelector<HTMLElement>('[data-novel-selbar]')
-  expect(bar, '选中动作条未出现').not.toBeNull()
-  const btn = [...(bar as HTMLElement).querySelectorAll('button')].find((b) => b.textContent.trim() === label)
-  expect(btn, `动作条上找不到「${label}」`).toBeDefined()
-  return btn as HTMLElement
+  const bar = must(document.querySelector<HTMLElement>('[data-novel-selbar]'), '选中动作条')
+  return within(bar).getByRole('button', { name: label })
 }
 
 beforeEach(() => {
@@ -267,7 +264,7 @@ describe('删除：统一模态二次确认（没有手输口令，也没有危�
     render(view(deps))
     selectRows(['源一'])
     fireEvent.click(screen.getByText('删除所选'))
-    fireEvent.click(document.querySelector('.novel-modal-mask') as Element)
+    fireEvent.click(must(document.querySelector('[data-novel-dialog-backdrop]'), '删除确认遮罩'))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(deps.apiSend).not.toHaveBeenCalled()
   })
@@ -403,10 +400,10 @@ describe('⋯ 菜单的开合方向：下方放不下就朝上开（长列表滚
   let port: { top: number; bottom: number }
   let trigger: { top: number; bottom: number }
 
+  let originalOverflow: string
   beforeEach(() => {
-    vi.spyOn(window, 'getComputedStyle').mockImplementation(((el: Element) => ({
-      overflowY: el === document.body ? 'auto' : 'visible',
-    })) as unknown as typeof window.getComputedStyle)
+    originalOverflow = document.body.style.overflowY
+    document.body.style.overflowY = 'auto'
     Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
       configurable: true,
       get(this: HTMLElement): number {
@@ -430,13 +427,14 @@ describe('⋯ 菜单的开合方向：下方放不下就朝上开（长列表滚
     }
   })
   afterEach(() => {
+    document.body.style.overflowY = originalOverflow
     Object.defineProperty(Element.prototype, 'getBoundingClientRect', realGBCR)
     vi.restoreAllMocks()
     if (realScrollHeight !== undefined) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', realScrollHeight)
     if (realClientHeight !== undefined) Object.defineProperty(HTMLElement.prototype, 'clientHeight', realClientHeight)
   })
 
-  const menuClass = (): string => screen.getByRole('menu').className
+  const menuSide = () => screen.getByRole('menu', { name: '源一' }).getAttribute('data-novel-menu-side')
 
   it('菜单项数守卫：渲染出的 menuitem 数与 MENU_ITEM_COUNT 一致（翻转预算按它推导）', () => {
     port = { top: 0, bottom: 600 }
@@ -446,20 +444,20 @@ describe('⋯ 菜单的开合方向：下方放不下就朝上开（长列表滚
     expect(screen.getAllByRole('menuitem')).toHaveLength(MENU_ITEM_COUNT)
   })
 
-  it('末行落在滚动口底（下方放不下、上方更宽裕）→ 加 up', () => {
+  it('末行落在滚动口底（下方放不下、上方更宽裕）→ 向上展开', () => {
     port = { top: 0, bottom: 600 }
     trigger = { top: 560, bottom: 590 } // 下方只剩 10px，放不下
     render(view(makeDeps()))
     fireEvent.click(screen.getByLabelText('更多动作 源一'))
-    expect(menuClass()).toContain('up')
+    expect(menuSide()).toBe('top')
   })
 
-  it('行在滚动口中部（下方放得下）→ 维持向下（不加 up）', () => {
+  it('行在滚动口中部（下方放得下）→ 维持向下', () => {
     port = { top: 0, bottom: 600 }
     trigger = { top: 100, bottom: 130 } // 下方 470px，够
     render(view(makeDeps()))
     fireEvent.click(screen.getByLabelText('更多动作 源一'))
-    expect(menuClass()).not.toContain('up')
+    expect(menuSide()).toBe('bottom')
   })
 
   it('上方也不比下方宽裕时维持向下（不来回跳）', () => {
@@ -467,7 +465,7 @@ describe('⋯ 菜单的开合方向：下方放不下就朝上开（长列表滚
     trigger = { top: 30, bottom: 60 } // 下方 40 不够，但上方 30 更窄
     render(view(makeDeps()))
     fireEvent.click(screen.getByLabelText('更多动作 源一'))
-    expect(menuClass()).not.toContain('up')
+    expect(menuSide()).toBe('bottom')
   })
 })
 

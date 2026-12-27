@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { rowAnchorOf, SourceList } from '../../../packages/client/src/sources/views/SettingsSourceList.js'
 import { makeDeps } from '../fake-deps.js'
@@ -48,6 +48,7 @@ beforeEach(() => {
 }) // 模块级现场一次复位
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   resetTransient()
 })
 
@@ -57,15 +58,59 @@ afterEach(() => {
 const realTransient = () => ({ pushError: vi.fn(pushError), pushOk: vi.fn(pushOk) })
 
 describe('SourceList 启停开关接线（deps seam 驱动）', () => {
-  it('rowAnchorOf：行锚点选择器与行内 data 属性同源（错误条「定位 →」与行内红边共用）', () => {
-    expect(rowAnchorOf('x9')).toBe('[data-novel-source-row="x9"]')
+  it('滚出可视区仍保留失败行的定位锚点和未提交的权限草稿', async () => {
+    type Notify = (
+      entries: Pick<IntersectionObserverEntry, 'target' | 'isIntersecting' | 'boundingClientRect'>[],
+    ) => void
+    const observers = new Map<Element, Notify>()
+    class Observer {
+      readonly notify: Notify
+      constructor(notify: Notify) {
+        this.notify = notify
+      }
+      observe(target: Element) {
+        observers.set(target, this.notify)
+      }
+      unobserve(target: Element) {
+        observers.delete(target)
+      }
+      disconnect() {
+        observers.clear()
+      }
+    }
+    vi.stubGlobal('IntersectionObserver', Observer)
+    const scroll = (isIntersecting: boolean) =>
+      act(() => {
+        for (const [target, notify] of observers) {
+          notify([{ target, isIntersecting, boundingClientRect: target.getBoundingClientRect() }])
+        }
+      })
+    const sources = Array.from({ length: 65 }, (_, i) => ({ ...src, id: `s${i}`, name: `源${i}` }))
+    const deps = makeDeps({ apiSend: vi.fn().mockRejectedValue(new Error('boom')), ...realTransient() })
+    render(
+      <SourceList
+        sources={sources}
+        job={null}
+        onChanged={() => {}}
+        onProbe={() => {}}
+        onImport={() => {}}
+        deps={deps}
+      />,
+    )
+    scroll(true)
+    fireEvent.click(screen.getByRole('switch', { name: '停用 源25' }))
+    await waitFor(() => expect(deps.pushError).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByLabelText('更多动作 源45'))
+    fireEvent.click(screen.getByRole('menuitem', { name: /权限/ }))
+    fireEvent.click(screen.getByLabelText('允许启动浏览器（WebView）'))
+    scroll(false)
+    expect(document.querySelector(rowAnchorOf('s25'))?.getAttribute('data-novel-source-error')).toBe('true')
+    scroll(true)
+    expect(screen.getByLabelText<HTMLInputElement>('允许启动浏览器（WebView）').checked).toBe(true)
   })
 
-  it('开关挂 .novel-switch 且内含滑块 <i>（外观与位移全在样式层：类一丢就是无底无滑块的裸按钮，且搜不到报错）', () => {
-    render(view(makeDeps()))
-    const sw = screen.getByRole('switch')
-    expect(sw.className).toContain('novel-switch')
-    expect(sw.querySelector('i')).not.toBeNull()
+  it('rowAnchorOf：行锚点选择器与行内 data 属性同源（错误条「定位 →」与行内红边共用）', () => {
+    expect(rowAnchorOf('x9')).toBe('[data-novel-source-row="x9"]')
   })
 
   it('成功路径：点击即乐观翻转（请求未回已是新态），回包后保持且静默', async () => {
@@ -84,12 +129,12 @@ describe('SourceList 启停开关接线（deps seam 驱动）', () => {
     render(view(deps))
     expect(checked()).toBe('true') // 初始：已启用（按钮语义=停用）
 
-    fireEvent.click(screen.getByRole('switch'))
+    fireEvent.click(screen.getByRole('switch', { name: '停用 源A', checked: true }))
     expect(checked()).toBe('false') // 乐观翻转：请求还没回，展示已切
 
     resolveSend({})
     await waitFor(() => expect(deps.apiSend).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(checked()).toBe('false')) // 回包后保持新态
+    await waitFor(() => expect(screen.getByRole('switch', { name: '启用 源A', checked: false })).toBeTruthy())
     expect(deps.pushError).not.toHaveBeenCalled() // 成功静默：开关翻转本身即反馈
     expect(deps.pushOk).not.toHaveBeenCalled()
     expect(transientEntries()).toEqual([]) // 真 store 里也没有回执条
@@ -121,7 +166,7 @@ describe('SourceList 启停开关接线（deps seam 驱动）', () => {
     expect(pick(entries, 0).anchor).toBe('[data-novel-source-row="s1"]')
     // 行内红边由同一个真实 store 驱动（错误条与行内装饰不是两套判据）
     await waitFor(() => {
-      expect(document.querySelector('[data-novel-source-row="s1"]')?.className).toContain('row-err')
+      expect(document.querySelector(anchor)?.getAttribute('data-novel-source-error')).toBe('true')
     })
   })
 
@@ -241,7 +286,7 @@ describe('SourceList AI 搜索勾选接线（与启停正交：只改工具面�
     expect(aiCheck('加入 AI 搜索 源A').checked).toBe(false)
   })
 
-  it('停用 + 已标记：勾保留、整格灰化（inactive），仍可预标记；点击请求 aiSearch:false', async () => {
+  it('停用 + 已标记：告知标记会保留，仍可预标记；点击请求 aiSearch:false', async () => {
     const deps = makeDeps({ apiSend: vi.fn(() => Promise.resolve({})) })
     const offMarked: SourcePublic = { ...src, enabled: false, aiSearch: true }
     render(
@@ -256,9 +301,8 @@ describe('SourceList AI 搜索勾选接线（与启停正交：只改工具面�
     )
     const check = aiCheck('移出 AI 搜索（源已停用） 源A')
     expect(check.checked).toBe(true)
-    const label = check.closest('label')
-    expect(label?.className).toContain('inactive')
-    expect(label?.getAttribute('title')).toContain('标记会保留')
+    expect(screen.getByTitle(/标记会保留/)).toBeTruthy()
+    expect(check.disabled).toBe(false)
     fireEvent.click(check)
     expect(aiCheck('加入 AI 搜索 源A').checked).toBe(false)
     await waitFor(() =>

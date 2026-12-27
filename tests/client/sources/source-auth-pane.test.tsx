@@ -7,7 +7,6 @@ import { resetSourceListUi } from '../../../packages/client/src/sources/source-l
 import { DEFAULT_CAPABILITIES } from '@dsh-novel/server/services/sources/capabilities.js'
 import { bodies, paramOps } from '@dsh-novel/shared/wire.js'
 import type { SourcePublic } from '@dsh-novel/shared/wire.js'
-import { must } from '../../support/fixture.js'
 
 /** loginUi 的 text/password/button 渲染与提交（@js 生成与 webView 行仍按矩阵 b-login-ui 记 open）。 */
 const authSrc: SourcePublic = {
@@ -56,7 +55,7 @@ describe('SourceAuthPane 的 loginUi 文本/密码行', () => {
   it('渲染默认值，保存时把两行原样交给 authLoginInfo（不跑 loginUrl）', async () => {
     const deps = makeDeps()
     const onChanged = vi.fn()
-    const { container } = render(
+    render(
       <SourceList
         sources={[authSrc]}
         job={null}
@@ -66,7 +65,7 @@ describe('SourceAuthPane 的 loginUi 文本/密码行', () => {
         deps={deps}
       />,
     )
-    fireEvent.click(must(container.querySelector('button[aria-haspopup="menu"]'), '行内 ⋯ 菜单钮'))
+    fireEvent.click(screen.getByRole('button', { name: '更多动作 源A' }))
     fireEvent.click(screen.getByRole('menuitem', { name: /登录态/ }))
 
     const user = screen.getByLabelText<HTMLInputElement>('user')
@@ -94,7 +93,7 @@ describe('SourceAuthPane 的 loginUi 文本/密码行', () => {
     const deps = makeDeps({ apiSend })
     const onChanged = vi.fn()
     const open = vi.spyOn(window, 'open').mockImplementation(() => null)
-    const { container } = render(
+    render(
       <SourceList
         sources={[buttonSrc]}
         job={null}
@@ -104,7 +103,7 @@ describe('SourceAuthPane 的 loginUi 文本/密码行', () => {
         deps={deps}
       />,
     )
-    fireEvent.click(must(container.querySelector('button[aria-haspopup="menu"]'), '行内 ⋯ 菜单钮'))
+    fireEvent.click(screen.getByRole('button', { name: '更多动作 源A' }))
     fireEvent.click(screen.getByRole('menuitem', { name: /登录态/ }))
     fireEvent.change(screen.getByLabelText('user'), { target: { value: 'alice' } })
     fireEvent.click(screen.getByRole('button', { name: '打开' }))
@@ -121,7 +120,7 @@ describe('SourceAuthPane 的 loginUi 文本/密码行', () => {
     const apiSend = vi.fn().mockResolvedValueOnce({ mode: 'script' })
     const deps = makeDeps({ apiSend })
     const onChanged = vi.fn()
-    const { container } = render(
+    render(
       <SourceList
         sources={[onlyButtonSrc]}
         job={null}
@@ -131,7 +130,7 @@ describe('SourceAuthPane 的 loginUi 文本/密码行', () => {
         deps={deps}
       />,
     )
-    fireEvent.click(must(container.querySelector('button[aria-haspopup="menu"]'), '行内 ⋯ 菜单钮'))
+    fireEvent.click(screen.getByRole('button', { name: '更多动作 源A' }))
     fireEvent.click(screen.getByRole('menuitem', { name: /登录态/ }))
     expect(screen.queryByRole('button', { name: '保存登录' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '执行' }))

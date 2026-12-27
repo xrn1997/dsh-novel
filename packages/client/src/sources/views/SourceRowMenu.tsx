@@ -96,6 +96,7 @@ export function SourceRowMenu({
           ref={popupRef}
           className={menuUp ? 'novel-menu up' : 'novel-menu'}
           role="menu"
+          data-novel-menu-side={menuUp ? 'top' : 'bottom'}
           aria-label={s.name}
           onKeyDown={(e) => {
             if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return

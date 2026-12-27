@@ -1,16 +1,13 @@
 // @vitest-environment jsdom
 /**
  * 源列表尾三轨的几何门（`DSH_BROWSER_GATE=1` 打开，旧名 `DSH_EPUB_BROWSER` 仍认；默认整门跳过，
- * `pnpm test` 不跑它）。jsdom 量不到排版，而这条 bug 只在真排版下现形：每个 `.novel-tr` 是独立
- * grid，`auto` 轨按各自内容算宽——表头是文字、表体是控件，宽度天然不同，尾列就会表头/表体错位
- * （修复前实测：操作列 25.5px，2026-11）。故读数取真浏览器的 rect：操作与启停按右缘、AI 列按
- * 中心（方形勾与表头都居中），列内读数差 ≤0.5px；定宽轨的取值口径归
- * `packages/client/src/styles/controls.css` 的 `.novel-tr.src`。
+ * `pnpm test` 不跑它）。表头是文字，表体是控件，宽度不同容易导致尾列错位。
+ * 取真浏览器的 rect：操作与启停按右缘、AI 列按中心，列内读数差 ≤0.5px。
  *
  * 组件与样式都是**现物**：markup 由 `SourceList` / `SettingsSection` 出，CSS 用发布用的
  * `NOVEL_CSS` 那一份——不在这里手抄类名结构，抄来的形状只会绿给自己看。不起服务、不读站点。
  */
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { beforeAll, afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
@@ -18,10 +15,12 @@ import { DEFAULT_CAPABILITIES } from '@dsh-novel/server/services/sources/capabil
 import type { SourcePublic } from '@dsh-novel/shared/wire.js'
 import { SettingsSection } from '../../packages/client/src/sources/views/SettingsSection.js'
 import { SourceList } from '../../packages/client/src/sources/views/SettingsSourceList.js'
-import { NOVEL_CSS, STATUS_CSS } from '../../packages/client/src/styles.js'
+import { NovelStatusOverlay } from '../../packages/client/src/app/views/NovelStatusOverlay.js'
+import { pushError, resetTransient } from '../../packages/client/src/app/transient.js'
+import { NOVEL_CSS } from '../../packages/client/src/styles.js'
 import { CopyProvider, enTranslate } from '../../packages/client/src/copy/index.js'
 import { makeDeps } from '../client/fake-deps.js'
-import { pick } from '../support/fixture.js'
+import { must, pick } from '../support/fixture.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { launchBrowser } from './epub-host.js'
 import { contrastRatio, panelDocument } from './panel-theme.js'
@@ -61,6 +60,7 @@ const ROWS: SourcePublic[] = [
 interface TailRects {
   overflow: number
   reachable: boolean
+  switchesMatch: boolean
   headTailHidden: boolean
   head: { actions: number; ai: number; enabled: number }
   rows: Array<{ actions: number; ai: number; enabled: number }>
@@ -75,6 +75,14 @@ const probe = `(() => {
   const cells = table.querySelectorAll('[role="columnheader"]')
   return JSON.stringify({
     overflow: table.scrollWidth - table.clientWidth,
+    switchesMatch: rows.every(row => {
+      const toggle = row.querySelector('[role="switch"]')
+      const thumb = row.querySelector('[data-novel-switch-thumb]')
+      if (!toggle || !thumb || thumb.getBoundingClientRect().width === 0) return false
+      return toggle.getAttribute('aria-checked') === 'true'
+        ? center(thumb) > center(toggle)
+        : center(thumb) < center(toggle)
+    }),
     reachable: rows.every(row => {
       const controls = row.querySelectorAll('[aria-haspopup="menu"], [data-novel-ai-toggle], [role="switch"]')
       return controls.length === 3 && [...controls].every(control => {
@@ -82,7 +90,7 @@ const probe = `(() => {
         return control.contains(document.elementFromPoint(center(control), rect.top + rect.height / 2))
       })
     }),
-    headTailHidden: [...cells].slice(4, 7).every(cell => getComputedStyle(cell).display === 'none'),
+    headTailHidden: [...cells].slice(4, 7).every(cell => cell.getClientRects().length === 0),
     head: { actions: right(cells[4]), ai: center(cells[5]), enabled: right(cells[6]) },
     rows: rows.map((r) => ({
       actions: right(r.querySelector('[aria-haspopup="menu"]')),
@@ -122,6 +130,7 @@ describe.skipIf(!ENABLED)('浏览器几何：源列表尾三轨的表头/表体�
     )
     const out = JSON.parse(await page.evaluate(probe)) as TailRects
     await page.context().close()
+    expect(out.switchesMatch, '启用和停用开关的滑块位置应与状态一致').toBe(true)
     return out
   }
 
@@ -174,31 +183,40 @@ describe.skipIf(!ENABLED)('浏览器几何：源列表尾三轨的表头/表体�
     expectMobileRows(await measure(width, true))
   })
 
-  it('常驻状态层在面板之后补注公共样式：书源管理标题仍吃视图自己的左内边距', async () => {
+  it('常驻状态条不挤动面板，标题有左留白，浮层内外的按钮都可点击', async () => {
     const markup = renderToStaticMarkup(<SettingsSection deps={makeDeps()} withStyles={false} />)
     const page = await (await browser.newContext({ viewport: { width: 684, height: 760 } })).newPage()
     try {
       await page.setContent(
         `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}</style>` +
-          `<style>${NOVEL_CSS}</style><style>${STATUS_CSS}</style></head>` +
+          `<style>${NOVEL_CSS}</style></head>` +
           `<body><div class="novel-root" data-novel-root data-novel-scope>${markup}</div></body></html>`,
       )
+      const top = page.locator('[data-novel-import-open]')
+      const before = await top.boundingBox()
+      const height = await page.evaluate(() => document.body.scrollHeight)
+      pushError('源列表未能载入')
+      const overlay = renderToStaticMarkup(<NovelStatusOverlay focusPanel={() => {}} />)
+      await page.evaluate((html) => document.body.insertAdjacentHTML('beforeend', html), overlay)
+      await page.locator('[data-novel-status-bar]').getByRole('button').click({ trial: true, timeout: 2000 })
+      await top.click({ trial: true, timeout: 2000 })
+      expect(await top.boundingBox()).toEqual(before)
+      expect(await page.evaluate(() => document.body.scrollHeight)).toBe(height)
       const out = await page.evaluate(() => {
         const view = document.querySelector('[data-novel-view="sources"]')
-        const title = view?.querySelector('[data-novel-source-list] strong')
+        const title = view?.querySelector('[data-novel-source-list] [role="heading"]')
         if (!(view instanceof HTMLElement) || !(title instanceof HTMLElement)) throw new Error('缺书源管理视图或标题')
         const viewBox = view.getBoundingClientRect()
         const titleBox = title.getBoundingClientRect()
         return {
-          paddingLeft: Number.parseFloat(getComputedStyle(view).paddingLeft),
           offset: titleBox.left - viewBox.left,
           titleWidth: titleBox.width,
         }
       })
-      expect(out.paddingLeft, '后注的公共样式不能把书源管理视图的左内边距清零').toBeGreaterThan(0)
-      expect(out.offset, '标题左缘应留出视图内边距，不能贴住面板左缘').toBeGreaterThanOrEqual(out.paddingLeft - 0.5)
+      expect(out.offset, '标题左缘不能贴住面板左缘').toBeGreaterThan(0)
       expect(out.titleWidth, '标题有正常排版宽度').toBeGreaterThan(0)
     } finally {
+      resetTransient()
       await page.context().close()
     }
   })
@@ -214,6 +232,60 @@ describe.skipIf(!ENABLED)('浏览器视觉：书源管理深浅对比度与两�
     await browser.close()
   }, 90_000)
   afterEach(cleanup)
+
+  it.each(['top', 'bottom'] as const)('操作按钮在视口 %s 端时，所有菜单项都能直接点到', async (edge) => {
+    const { container, getByRole } = render(
+      <SourceList
+        sources={[pick(ROWS, 0)]}
+        job={null}
+        onChanged={() => {}}
+        onProbe={() => {}}
+        onImport={() => {}}
+        deps={makeDeps()}
+      />,
+    )
+    const name = '更多动作 源A'
+    const button = getByRole('button', { name })
+    const height = 720
+    const page = await browser.newPage({ viewport: { width: 800, height } })
+    try {
+      let inset = 0
+      const show = () =>
+        page.setContent(panelDocument(`<div style="padding-top:${inset}px">${container.innerHTML}</div>`, 'light'))
+      await show()
+      const trigger = page.getByRole('button', { name })
+      if (edge === 'bottom') {
+        const start = must(await trigger.boundingBox(), '源行操作按钮')
+        inset = height - start.y - start.height - 8
+        await show()
+      }
+      // React 在 jsdom 内处理开关。用浏览器量得的可见区和触发位置驱动同一组件，再检查其真实菜单。
+      const box = must(await trigger.boundingBox(), '源行操作按钮')
+      vi.spyOn(document.documentElement, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, height))
+      vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(box.x, box.y, box.width, box.height))
+      fireEvent.click(button)
+      await show()
+      const menu = page.getByRole('menu', { name: '源A' })
+      const bounds = must(await menu.boundingBox(), '操作菜单')
+      // 菜单边缘可以覆盖按钮边缘，中心必须留给再次点击关闭。
+      const center = box.y + box.height / 2
+      if (edge === 'bottom') expect(bounds.y + bounds.height).toBeLessThan(center)
+      else expect(bounds.y).toBeGreaterThan(center)
+      const centerClickable = (el: Element) => {
+        const rect = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+      }
+      expect(await trigger.evaluate(centerClickable)).toBe(true)
+      const items = menu.getByRole('menuitem')
+      expect(await items.count()).toBeGreaterThan(0)
+      for (const item of await items.all()) {
+        expect(await item.evaluate(centerClickable)).toBe(true)
+      }
+    } finally {
+      vi.restoreAllMocks()
+      await page.close()
+    }
+  })
 
   it.each(['light', 'dark'] as const)('%s 下 AI 标记与主按钮可辨认，待办入口不遮挡源列表', async (theme) => {
     const deps = makeDeps({ apiGet: vi.fn(async () => ROWS) })

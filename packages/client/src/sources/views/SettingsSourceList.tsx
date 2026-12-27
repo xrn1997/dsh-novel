@@ -1,5 +1,5 @@
 import { Icon } from '../../ui/icons.js'
-import { WindowedRows } from '../../app/WindowedRows.js'
+import { useKeepRowMounted, WindowedRows } from '../../app/WindowedRows.js'
 import type { ReactNode } from 'react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import {
@@ -271,7 +271,9 @@ export function SourceList({
       <div className="novel-list-head">
         <div className="novel-list-head-title">
           <div className="novel-source-heading">
-            <strong>{t('sources.list.title')}</strong>
+            <strong role="heading" aria-level={3}>
+              {t('sources.list.title')}
+            </strong>
             {inboxAction}
           </div>
           {/* 状态带：全库读数的**唯一**住址。0 也显示读数；**只在真有数据可报时在场**——加载中不报，
@@ -599,6 +601,7 @@ function SourceRow({
   const aiInactive = aiSearch && !enabled
   const saving = enabledCell.saving
   const savingAi = aiCell.saving
+  useKeepRowMounted(authOpen || permOpen || saving || savingAi || failed)
   /** 行内「验证/重验」：与待办箱、批量条同一条领域动作；提交后的编排归 `jobs.ts`，源列表随任务终态整体刷新。
    *  但 `review` 源**不走批量验证任务**：批量验证尊重复核退避门（服务端 `reviewDueOf`），未到点的 review 源
    *  会被整批跳过——这个按钮就变成死按钮。走显式单源探针（人工重试天然绕过退避门），落定后自己重取源列表。 */
@@ -626,6 +629,7 @@ function SourceRow({
       <div
         role="row"
         data-novel-source-row={s.id}
+        data-novel-source-error={failed || undefined}
         className={`novel-tr src${failed ? ' row-err' : ''}${enabled ? '' : ' off'}`}
       >
         <span role="rowheader" className="novel-td name" title={s.name}>
@@ -726,7 +730,7 @@ function SourceRow({
             data-busy={saving}
             onClick={() => enabledCell.toggle(!enabled)}
           >
-            <i />
+            <i data-novel-switch-thumb />
           </button>
         </span>
       </div>
