@@ -157,7 +157,8 @@ export function useReaderLifecycle(
     () =>
       new ReaderSession(
         {
-          fetchNavigation: (s, b) => deps.apiGet<BookNavigation>(queries.navigation({ sourceId: s, url: b })),
+          fetchNavigation: (s, b, refresh = false) =>
+            deps.apiGet<BookNavigation>(queries.navigation({ sourceId: s, url: b, refresh })),
           fetchChapter: (s, b, i, signal) =>
             deps.apiGet<ChapterContent>(queries.chapter({ sourceId: s, url: b, index: i }), signal),
           fetchShelf: () =>

@@ -18,7 +18,7 @@ import { addShelfSeat } from '../../shelf/shelf-model.js'
 import { TtsBar } from '../../tts/TtsBar.js'
 import { ttsErrorMessage } from '../../tts/tts-error.js'
 import { displayChapterTitle, isDarkPaper, paperInk, paperLiveInk, centerInScroller } from '../../app/util.js'
-import { ErrorBanner } from '../../ui/bits.js'
+import { EmptyState, ErrorBanner } from '../../ui/bits.js'
 import { BookStage } from './BookStage.js'
 import { usePdfPresentation } from './PdfPageView.js'
 import { PdfStage } from './PdfStage.js'
@@ -106,7 +106,7 @@ export function ReaderView({
         bookKey,
         title,
         // 目录总章数现读（场景只在「加入书架」那一刻取一次）：目录未到 = null
-        tocLength: () => session.state.toc?.length ?? null,
+        tocLength: () => session.state.toc?.length || null,
         navigate,
         addSeat: (input) => addShelfSeat(input, deps),
         pushOk: deps.pushOk,
@@ -375,8 +375,19 @@ export function ReaderView({
         darkController={prefs.darkController}
       />
     ) : null
+  const retry = (
+    <button type="button" className="novel-btn sm" onClick={() => session.retry()}>
+      {t('common.retry')}
+    </button>
+  )
   const moyuOverlays = isMoyu ? (
     <>
+      {(toc?.length === 0 || (toc === null && error !== null)) && (
+        <div className="novel-moyu-toast" role="alert">
+          {error?.message ?? t('reader.tocEmpty')}
+          {retry}
+        </div>
+      )}
       {exportState.running && !exportPanel && (
         <div className="novel-moyu-toast" role="status">
           {t('reader.export.runningBytes', { kb: exportState.kb })}
@@ -485,7 +496,7 @@ export function ReaderView({
       />
       {/* 错误重试要真的重拉：会话错误走 session.retry，导出错误才复位导出态。 */}
       {pdf.dialog}
-      {shownError !== null && (
+      {shownError !== null && !(isMoyu && toc === null) && (
         <ErrorBanner
           error={shownError}
           onRetry={() => {
@@ -537,8 +548,12 @@ export function ReaderView({
         </Dialog>
       )}
       {/* 阅读区：纸铺满这一层；翻页模式走 BookStage，滚动模式走连续正文列；0 宽 sticky 抽屉槽同行。 */}
-      <div className="novel-rdr-main">
-        {plan?.view === 'pdf' ? (
+      <div data-novel-paper className="novel-rdr-main">
+        {toc?.length === 0 && !isMoyu ? (
+          <div ref={bodyRef} className="novel-rdr-body" data-novel-reader-body>
+            <EmptyState title={t('reader.tocEmpty')} actions={retry} />
+          </div>
+        ) : plan?.view === 'pdf' ? (
           <PdfStage
             bookKey={bookKey}
             plan={plan}
@@ -593,6 +608,7 @@ export function ReaderView({
           <div
             ref={bodyRef}
             className="novel-rdr-body"
+            data-novel-reader-body
             data-novel-wrap-code={documentStyle?.wrapCode}
             style={
               {

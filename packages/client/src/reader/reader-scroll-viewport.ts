@@ -20,18 +20,14 @@ import {
 export interface ScrollViewportHost {
   readonly deps: ReaderSessionDeps
   readonly port: ReaderPort
-  chapters(): Array<ChapterContent | null>
+  readonly state: { chapters: Array<ChapterContent | null> }
   isMounted(index: number): boolean
-  currentPositionNow(): { chapterIndex: number; offsetRatio: number }
-  pendingJumpTarget(): JumpTarget | null
+  readonly currentPosition: { chapterIndex: number; offsetRatio: number }
+  readonly pendingJump: JumpTarget | null
   pendingRevealTarget(): PendingReveal | null
-  failedChapter(): number | null
+  canLoadEdge(index: number): boolean
   inflightChapter(): number | null
-  requestChapter(
-    index: number,
-    ratio?: number,
-    opts?: { keepViewport?: boolean; restore?: boolean; prefetch?: boolean },
-  ): void
+  requestChapter(index: number, edge?: 'next' | 'previous'): void
   commit(cause: 'restore' | 'jump' | 'cross' | 'scroll', chapterIndex: number, offsetRatio: number): void
   clearPendingJump(): void
   clearPendingReveal(): void
@@ -184,7 +180,7 @@ export class ReaderScrollViewport {
   /** 锚点刷新（存档恢复、布局变化、渲染后拍点与失败定位共用）。 */
   recalcAnchors(): void {
     this.anchorsNow = this.host.port.measureAnchors()
-    this.anchorsFrom = this.host.chapters()
+    this.anchorsFrom = this.host.state.chapters
   }
 
   /** 前插补偿：新章加在已载窗口上方，DOM 提交后按参考章位移补 scrollTop。 */
@@ -339,7 +335,7 @@ export class ReaderScrollViewport {
   /** 翻页 → 滚动：优先按同章段落锚点，否则按会话页内比例摆滚动容器；只摆视口，不写进度。 */
   scrollToSavedPosition(anchor?: { chapterIndex: number; paragraphIndex: number } | null): void {
     const host = this.host
-    const { chapterIndex, offsetRatio } = host.currentPositionNow()
+    const { chapterIndex, offsetRatio } = host.currentPosition
     if (!host.isMounted(chapterIndex)) return
     this.recalcAnchors()
     if (this.anchorsNow.length === 0) return
@@ -393,16 +389,16 @@ export class ReaderScrollViewport {
     const sentinel = port.sentinelOffset()
     if (sentinel === null) return
     const target = nextLoadTarget(sentinel, port.viewHeight(), {
-      chapters: this.host.chapters(),
+      chapters: this.host.state.chapters,
       loading: this.host.inflightChapter(),
-      from: this.host.currentPositionNow().chapterIndex,
+      from: this.host.currentPosition.chapterIndex,
     })
     if (
       target !== null &&
-      target !== this.host.failedChapter() &&
-      target <= this.host.currentPositionNow().chapterIndex + KEEP_AHEAD
+      this.host.canLoadEdge(target) &&
+      target <= this.host.currentPosition.chapterIndex + KEEP_AHEAD
     ) {
-      this.host.requestChapter(target)
+      this.host.requestChapter(target, 'next')
     }
   }
 
@@ -410,19 +406,19 @@ export class ReaderScrollViewport {
   checkBackfill(): void {
     if (!this.viewportUsableForBackfill()) return
     if (this.host.inflightChapter() !== null) return
-    if (this.host.pendingJumpTarget() !== null) return
+    if (this.host.pendingJump !== null) return
     if (this.backfillBudget <= 0) return
     // 锚点表只认「量它的那一版已载表」：表已换 = 新章块还没进 DOM。
-    if (this.anchorsFrom !== this.host.chapters()) return
+    if (this.anchorsFrom !== this.host.state.chapters) return
     const first = this.anchorsNow[0]
     if (first === undefined || first.index === 0) return
     if (first.height <= 0) return
     const prev = first.index - 1
-    if (this.host.isMounted(prev) || prev === this.host.failedChapter()) return
-    if (prev < this.host.currentPositionNow().chapterIndex - KEEP_BEHIND) return
+    if (this.host.isMounted(prev) || !this.host.canLoadEdge(prev)) return
+    if (prev < this.host.currentPosition.chapterIndex - KEEP_BEHIND) return
     if (this.host.port.scrollTop() - first.start > this.host.port.viewHeight() * BACKFILL_SCREENS) return
     this.backfillBudget -= 1
-    this.host.requestChapter(prev, 0, { keepViewport: true })
+    this.host.requestChapter(prev, 'previous')
   }
 
   private get viewportFeed(): ReaderViewportFeed {
@@ -435,13 +431,13 @@ export class ReaderScrollViewport {
     if (this.holdViewport) return
     this.checkPreload()
     let measured = false
-    if (opts?.layoutChanged === true || this.anchorsFrom !== this.host.chapters()) {
+    if (opts?.layoutChanged === true || this.anchorsFrom !== this.host.state.chapters) {
       this.recalcAnchors()
       measured = true
     }
     if (this.anchorsNow.length === 0) return
     this.viewportSeen = true
-    if (this.host.pendingJumpTarget() !== null || this.host.pendingRevealTarget() !== null) return
+    if (this.host.pendingJump !== null || this.host.pendingRevealTarget() !== null) return
     if (this.landing && this.atLanding()) {
       const { port } = this.host
       // 重排后目标可能越过顶条或屏底。用未截断的偏移判断，只摆视口，不产生进度。
@@ -456,12 +452,12 @@ export class ReaderScrollViewport {
     }
     this.landing = null
     let at = locateChapter(this.anchorsNow, this.contentTop())
-    if (at.chapterIndex !== this.host.currentPositionNow().chapterIndex && !measured) {
+    if (at.chapterIndex !== this.host.currentPosition.chapterIndex && !measured) {
       this.recalcAnchors()
       if (this.anchorsNow.length === 0) return
       at = locateChapter(this.anchorsNow, this.contentTop())
     }
-    const crossing = at.chapterIndex !== this.host.currentPositionNow().chapterIndex
+    const crossing = at.chapterIndex !== this.host.currentPosition.chapterIndex
     this.host.commit(crossing ? 'cross' : 'scroll', at.chapterIndex, at.offsetRatio)
     if (crossing) this.backfillBudget = BACKFILL_MAX_CHAPTERS
     this.checkBackfill()
@@ -469,7 +465,7 @@ export class ReaderScrollViewport {
 
   /** pendingJump 的目标已渲染 → 按真实位置定位并清零。**先挂载再测量**是硬次序。 */
   private settleJump(): void {
-    const jump = this.host.pendingJumpTarget()
+    const jump = this.host.pendingJump
     if (jump === null) return
     const port = this.host.port
     let off = port.targetOffset(jump.index, jump.anchorId)

@@ -112,11 +112,7 @@ export type { ImportOutcome, LoginOutcome } from './source-admin.js'
 
 export type { ExportOutcome, ExportPlan } from './export.js'
 
-/**
- * 阅读链路门面：HTTP API / agent 工具 / UI 三个面的**唯一**业务入口；规则求值经引擎，抓取经守门 fetcher，缓存/书架/注册表在其上编排。
- * 在线目录与正文管线归 `OnlineReading`，本地/在线分流与文字规约归 `BookContent`（本文件只委托跨面动词）；搜索/发现/书架/导入/登录/详情仍住这里（`ADR-0047`）。
- */
-
+/** HTTP 与助手工具共用的业务入口。按职责委托给各服务，并统一管理初始化和关停。 */
 export class ReadingService {
   /** 活配置读数面：所有可热改字段在使用时读当前值——装配期抄快照会让配置页的改动等到重启；dataDir 启动期定址。 */
   private readonly live: ResolvedConfig
@@ -337,7 +333,7 @@ export class ReadingService {
     return this.admin.saveLoginInfo(id, loginInfo)
   }
 
-  // ── 导入 / 探针 / 登录：实现在 source-admin.ts ──────────────────────────
+  // ── 导入 / 探针 / 登录 ──────────────────────────
 
   async importSource(raw: unknown): Promise<ImportOutcome[]> {
     return this.admin.importSource(raw)
@@ -681,8 +677,8 @@ export class ReadingService {
 
   /** 目录导航：`chapters` 是线性阅读序列（与 getToc 同一份），`items` 是展示用树。
    *  本地书读持久化导航，其他书按目录派生平面导航——派生单点是 wire 的 `planarNavigation`，门面只委托。 */
-  async getNavigation(sourceId: string, bookUrl: string, signal?: AbortSignal): Promise<BookNavigation> {
-    return withSourceRuntime(() => this.content.navigation(sourceId, bookUrl, signal))
+  async getNavigation(sourceId: string, bookUrl: string, opts?: ChapterReadOptions): Promise<BookNavigation> {
+    return withSourceRuntime(() => this.content.navigation(sourceId, bookUrl, opts))
   }
 
   // ── 正文 ─────────────────────────────────────────────────────────────

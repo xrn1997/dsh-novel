@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createElement } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { NovelView } from '../../../packages/client/src/app/views/NovelView.js'
-import { navigate, routeStore } from '../../../packages/client/src/app/store.js'
-import { planarNavigation, resourceUrl } from '@dsh-novel/shared/wire.js'
+import { navigate, prefsStore, routeStore, setPref } from '../../../packages/client/src/app/store.js'
+import { bodies, PARAMS, planarNavigation, resourceUrl } from '@dsh-novel/shared/wire.js'
 import type { BookNavigation, ChapterContent, ChapterEntry, ShelfEntry } from '@dsh-novel/shared/wire.js'
 
 /**
@@ -86,6 +86,43 @@ describe('面板级读链路（真实 api 层 + fetch 边界）', () => {
     await waitFor(() => expect(screen.getByText('斗罗')).toBeTruthy())
   })
 
+  it.each(['scroll', 'moyu'] as const)('%s 空目录保留阅读模式，重试刷新目录，不显示全书完或写入零章', async (mode) => {
+    const original = prefsStore.get()
+    setPref({ readingMode: mode, moyuReveal: 'instant' })
+    onTestFinished(() => setPref(original))
+    const book = { ...entry }
+    delete book.totalChapters
+    const refreshes: (string | null)[] = []
+    const writes: unknown[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(urlOf(input), 'https://reader.example')
+      if (url.pathname.endsWith('/shelf')) return ok([book])
+      if (init?.method === 'PUT') {
+        if (typeof init.body !== 'string') throw new Error('缺少书架写入内容')
+        writes.push(JSON.parse(init.body))
+        return ok(entry)
+      }
+      if (url.pathname.endsWith('/navigation')) {
+        const refresh = url.searchParams.get(PARAMS.refresh)
+        refreshes.push(refresh)
+        return ok(refresh === '1' ? navigation : { chapters: [], items: [] })
+      }
+      if (url.pathname.endsWith('/chapter')) return ok(content)
+      throw new Error(url.pathname)
+    })
+    navigate({ name: 'shelf' })
+    render(createElement(NovelView))
+    fireEvent.click(await screen.findByText('斗罗'))
+    const retry = await screen.findByRole('button', { name: '重试' })
+    if (mode === 'moyu') expect(screen.getByRole('dialog', { name: '斗罗 · 摸鱼模式' }).contains(retry)).toBe(true)
+    expect(screen.queryByText(/全书完|1 \/ 0/)).toBeNull()
+    expect(writes).toEqual([])
+    fireEvent.click(retry)
+    expect(await screen.findByText('正文一段')).toBeTruthy()
+    expect(refreshes).toEqual([null, '1'])
+    expect(writes).toEqual([bodies.shelfPatch({ totalChapters: 2 })])
+  })
+
   it('本地导入 → 自动进阅读器 → 正文可见（上传走真实 apiUpload）', async () => {
     const localBook = {
       ...entry,
@@ -117,8 +154,8 @@ describe('面板级读链路（真实 api 层 + fetch 边界）', () => {
 
     routeStore.set({ route: { name: 'shelf' } })
     render(createElement(NovelView))
-    await waitFor(() => expect(document.querySelector('.novel-file-hidden')).not.toBeNull())
-    fireEvent.change(document.querySelector('.novel-file-hidden') as HTMLInputElement, {
+    const input = await screen.findByLabelText('导入本地书籍', { selector: 'input[type=file]' })
+    fireEvent.change(input, {
       target: { files: [new File(['第一章\n正文'], '本地斗罗.txt', { type: 'text/plain' })] },
     })
 

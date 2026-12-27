@@ -63,10 +63,10 @@ export class BookContent {
   }
 
   /** 本地导航由副本索引提供，在线书按线性目录派生平面树。 */
-  async navigation(sourceId: string, bookUrl: string, signal?: AbortSignal): Promise<BookNavigation> {
-    signal?.throwIfAborted()
+  async navigation(sourceId: string, bookUrl: string, opts?: ChapterReadOptions): Promise<BookNavigation> {
+    opts?.signal?.throwIfAborted()
     if (this.isLocal(sourceId)) return this.requireLocal().getNavigation(bookUrl)
-    const chapters = await this.toc(sourceId, bookUrl, signal === undefined ? undefined : { signal })
+    const chapters = await this.toc(sourceId, bookUrl, opts)
     return { chapters, items: planarNavigation(chapters) }
   }
 

@@ -60,7 +60,10 @@ export class ReaderSession implements ScrollViewportHost {
   private position: ReaderRestoreTarget = { chapterIndex: 0, offsetRatio: 0 }
   /** 在架确认前和试读期间只保留最后一笔主动阅读位置。 */
   private trialPosition: ReaderRestoreTarget | null = null
-  private failedIndex: number | null = null
+  /** 未成功的滚动跳转只供显式重试，不能继续冻结旧视口或提前占用进度。 */
+  private failedLoad: { index: number; jump: JumpTarget | null } | null = null
+  /** 连续窗口两端可以分别失败。只暂停失败的一端，双端都失败时依次提供重试。 */
+  private readonly edgeErrors = new Map<number, NonNullable<ReaderSessionState['error']>>()
   /** 正文链接的返回栈（窗口内状态，绝不落盘）。 */
   private returnStack: VisibleNode[] = []
   /** 会话代际：open 与 dispose 各自 +1。 */
@@ -126,28 +129,17 @@ export class ReaderSession implements ScrollViewportHost {
 
   subscribe = (cb: () => void): (() => void) => this.store.subscribe(cb)
 
-  chapters(): Array<ChapterContent | null> {
-    return this.state.chapters
-  }
-
   isMounted(index: number): boolean {
-    return this.mounted(index)
-  }
-
-  currentPositionNow(): { chapterIndex: number; offsetRatio: number } {
-    return this.position
-  }
-
-  pendingJumpTarget(): JumpTarget | null {
-    return this.pendingJump
+    return this.mountedSet.has(index)
   }
 
   pendingRevealTarget(): PendingReveal | null {
     return this.paged ? null : this.pendingReveal
   }
 
-  failedChapter(): number | null {
-    return this.failedIndex
+  /** 静默预取失败仍可由滚动边界补试，前台已报错则保留该次重试，避免自动反复拉取。 */
+  canLoadEdge(index: number): boolean {
+    return this.state.error === null || (this.edgeErrors.size > 0 && !this.edgeErrors.has(index))
   }
 
   inflightChapter(): number | null {
@@ -171,18 +163,19 @@ export class ReaderSession implements ScrollViewportHost {
     this.publishDom()
   }
 
-  requestChapter(
-    index: number,
-    ratio = 0,
-    opts?: { keepViewport?: boolean; restore?: boolean; prefetch?: boolean },
-  ): void {
-    void this.load(index, ratio, opts)
+  requestChapter(index: number, edge?: 'next' | 'previous'): void {
+    void this.load(index, 0, { fromEdge: edge !== undefined, keepViewport: edge === 'previous' })
   }
 
   // ── 进入 / 加载 / 续作 ─────────────────────────────────────────────────────
 
   /** 进入一本书：目录 → 存档恢复；无存档/书架拉不到 → 从头。 */
-  async open(sourceId: string, bookKey: string, relocation: ReaderRestoreTarget | null = null): Promise<void> {
+  async open(
+    sourceId: string,
+    bookKey: string,
+    relocation: ReaderRestoreTarget | null = null,
+    refresh = false,
+  ): Promise<void> {
     const gen = ++this.generation
     // 未声明本地版式的读口也允许调用方在首次开书前就指定无滚动视口。
     const presetPaged = this.state.toc === null && this.paged
@@ -201,7 +194,8 @@ export class ReaderSession implements ScrollViewportHost {
     this.loadAbort?.abort()
     this.loadAbort = null
     this.pendingPrefetch = null
-    this.failedIndex = null
+    this.failedLoad = null
+    this.edgeErrors.clear()
     this.returnStack = []
     this.pendingJumpNow = null
     this.pendingReveal = null
@@ -209,7 +203,7 @@ export class ReaderSession implements ScrollViewportHost {
     this.save.cancel()
     this.publishDom(initialReaderState())
     try {
-      const nav = await this.deps.fetchNavigation(sourceId, bookKey)
+      const nav = await this.deps.fetchNavigation(sourceId, bookKey, refresh)
       if (gen !== this.generation) return
       const toc = nav.chapters
       const prefs = prefsStore.get()
@@ -236,7 +230,7 @@ export class ReaderSession implements ScrollViewportHost {
         const mine = shelf.find((b) => b.bookKey === bookKey)
         this.onShelfNow = mine === undefined ? 'off' : 'on'
         if (mine !== undefined) {
-          if (typeof mine.totalChapters !== 'number') this.deps.saveTotalChapters(toc.length)
+          if (toc.length > 0 && !mine.totalChapters) this.deps.saveTotalChapters(toc.length)
           if (!restore && hasProgress(mine.progress) && toc.length > 0) {
             restoreIndex = Math.min(Math.max(0, mine.progress.chapterIndex), toc.length - 1)
             restoreRatio = mine.progress.offsetRatio
@@ -262,7 +256,7 @@ export class ReaderSession implements ScrollViewportHost {
   async load(
     index: number,
     restoreRatio = 0,
-    opts?: { keepViewport?: boolean; restore?: boolean; prefetch?: boolean },
+    opts?: { keepViewport?: boolean; restore?: boolean; prefetch?: boolean; fromEdge?: boolean },
   ): Promise<void> {
     if (!this.inRange(index)) return
     const wantsPrefetch = opts?.prefetch === true
@@ -282,7 +276,8 @@ export class ReaderSession implements ScrollViewportHost {
     const followsTarget = wantsPrefetch || isTarget()
     const isBackground = (): boolean => followsTarget && !isTarget()
     this.inflight = index
-    this.preemptibleLoad = wantsPrefetch ? 'prefetch' : opts?.restore === true ? 'restore' : null
+    // 前后边界补载和翻页预取都让位给显式导航，但滚动只有一个连续窗口，补载失败必须上屏。
+    this.preemptibleLoad = wantsPrefetch || opts?.fromEdge ? 'prefetch' : opts?.restore === true ? 'restore' : null
     // 有存档 → 取得在途槽后才冻结视口读数，载入后走双帧落位。
     if (opts?.restore) this.viewport.markRestoring(!this.paged)
     this.store.set({ loadingIdx: index })
@@ -303,10 +298,12 @@ export class ReaderSession implements ScrollViewportHost {
           this.pendingJumpNow = null
         if (this.pendingReveal?.index === index) this.pendingReveal = null
       }
+      this.edgeErrors.delete(index)
       if (background) this.publishDom({ chapters: next })
       else {
-        this.failedIndex = null
-        this.publishDom({ chapters: next, error: null })
+        const remaining = this.edgeErrors.entries().next().value
+        this.failedLoad = remaining ? { index: remaining[0], jump: null } : null
+        this.publishDom({ chapters: next, error: remaining?.[1] ?? null })
       }
       this.pruneToViewport()
       if (opts?.restore === true && this.viewport.isRestoring()) {
@@ -317,19 +314,22 @@ export class ReaderSession implements ScrollViewportHost {
       failed = true
       if (opts?.restore === true) this.viewport.markRestoring(false)
       if (isBackground()) {
-        if (this.state.error === null) this.failedIndex = index
+        if (this.state.error === null) this.failedLoad = { index, jump: null }
         return
       }
-      this.failedIndex = index
-      const jump = this.pendingJumpNow
-      if (!this.paged && jump !== null && jump.index === index) this.pendingJumpNow = null
+      const jump = !this.paged && this.pendingJumpNow?.index === index ? this.pendingJumpNow : null
+      this.failedLoad = { index, jump }
+      if (jump) this.pendingJumpNow = null
       if (this.pendingReveal?.index === index) this.pendingReveal = null
       if (!this.paged && this.position.chapterIndex === index) {
         this.viewport.recalcAnchors()
         const at = this.viewport.locateTop()
         if (at !== null) this.commit('cross', at.chapterIndex, at.offsetRatio)
       }
-      this.store.set({ error: toErrorInfo(e, this.t) })
+      const error = toErrorInfo(e, this.t)
+      if ((opts?.fromEdge && !jump && !this.paged) || this.edgeErrors.has(index)) this.edgeErrors.set(index, error)
+      else this.edgeErrors.clear()
+      this.store.set({ error })
     } finally {
       if (gen === this.generation && loadToken === this.loadSeq) {
         this.inflight = null
@@ -337,7 +337,8 @@ export class ReaderSession implements ScrollViewportHost {
         if (this.loadAbort === ctrl) this.loadAbort = null
         this.store.set({ loadingIdx: null })
         this.settlePendingLoad(failed)
-        if (opts?.restore !== true && opts?.prefetch !== true && !this.paged) this.viewport.checkBackfill()
+        if (!this.paged && failed && wantsPrefetch && this.state.error === null) this.viewport.feedViewport(true)
+        else if (opts?.restore !== true && !wantsPrefetch && !this.paged) this.viewport.checkBackfill()
       }
     }
   }
@@ -347,26 +348,24 @@ export class ReaderSession implements ScrollViewportHost {
     const index =
       this.pendingJumpNow?.index ??
       (this.paged ? this.position.chapterIndex : failed ? this.pendingReveal?.index : null)
-    if (index != null && !this.mounted(index)) {
-      if (index === this.failedIndex) this.pendingPrefetch = null
+    if (index != null && !this.isMounted(index)) {
+      if (index === this.failedLoad?.index) this.pendingPrefetch = null
       else void this.load(index)
       return
     }
     const prefetch = this.pendingPrefetch
-    if (prefetch === null) return
     this.pendingPrefetch = null
-    if (this.inRange(prefetch) && !this.mounted(prefetch) && prefetch !== this.failedIndex) {
-      void this.load(prefetch, 0, { prefetch: true })
-    }
+    if (prefetch !== null) this.prefetchChapter(prefetch)
   }
 
   retry(): void {
-    const index = this.failedIndex
-    if (index === null) return void this.open(this.sourceId, this.bookKey)
+    if (this.failedLoad === null) return void this.open(this.sourceId, this.bookKey, null, true)
+    const { index, jump } = this.failedLoad
+    if (jump) return this.jumpTo(jump)
     // 存档章首次读取失败时尚未落位。沿用当前会话的比例，别让重试后的首帧把章首写回书架。
-    if (index === this.position.chapterIndex && !this.pendingJumpNow && !this.pendingReveal && !this.mounted(index)) {
+    if (index === this.position.chapterIndex && !this.pendingJumpNow && !this.pendingReveal && !this.isMounted(index)) {
       void this.load(index, this.position.offsetRatio, { restore: true })
-    } else void this.load(index)
+    } else void this.load(index, 0, { keepViewport: index < this.position.chapterIndex })
   }
 
   async joinShelf(addSeat: () => Promise<void>): Promise<boolean> {
@@ -411,7 +410,8 @@ export class ReaderSession implements ScrollViewportHost {
 
   prefetchChapter(index: number): void {
     if (this.viewport.isRestoring()) return
-    if (!this.inRange(index) || this.mounted(index) || index === this.failedIndex) return
+    if (!this.inRange(index) || this.isMounted(index) || index === this.failedLoad?.index || this.edgeErrors.has(index))
+      return
     if (this.inflight !== null) {
       this.pendingPrefetch = index
       return
@@ -434,7 +434,7 @@ export class ReaderSession implements ScrollViewportHost {
     if (reveal) {
       if (reveal.index !== this.position.chapterIndex) this.commit('restore', reveal.index, 0)
       this.modeAnchor = { index: reveal.index, paragraphIndex: reveal.paragraphIndex }
-      if (this.mounted(reveal.index)) this.pendingReveal = null
+      if (this.isMounted(reveal.index)) this.pendingReveal = null
     }
   }
 
@@ -538,16 +538,20 @@ export class ReaderSession implements ScrollViewportHost {
       write: opts.write,
       bottomInset: Math.max(0, opts.bottomInset ?? 0),
     }
-    if (ready && this.mounted(target.index) && !this.viewport.hasPendingScrollFixes()) {
+    if (ready && this.isMounted(target.index) && !this.viewport.hasPendingScrollFixes()) {
       this.viewport.settle(this.pendingReveal)
       return
     }
     if (opts.write && ready) this.commit('jump', target.index, 0)
     this.publishDom()
-    if (ready && !this.mounted(target.index)) void this.load(target.index)
+    if (ready && !this.isMounted(target.index)) void this.load(target.index)
   }
 
   cancelJump(): void {
+    if (this.failedLoad?.jump) {
+      this.failedLoad = null
+      this.store.set({ error: null })
+    }
     const hadJump = this.pendingJumpNow !== null
     this.pendingJumpNow = null
     this.pendingReveal = null
@@ -642,6 +646,7 @@ export class ReaderSession implements ScrollViewportHost {
   }
 
   private selectChapter(index: number): void {
+    this.edgeErrors.clear()
     // 主动定位一并撤回双帧落位权。同章仍可复用载入中的正文，异章由 load 抢占。
     this.viewport.markRestoring(false)
     if (this.preemptibleLoad === 'restore' && this.inflight === index) this.preemptibleLoad = null
@@ -649,8 +654,8 @@ export class ReaderSession implements ScrollViewportHost {
       this.inflight = null
       this.pendingPrefetch = null
     }
-    if (this.failedIndex === null) return
-    if (this.failedIndex === index) this.failedIndex = null
+    if (this.failedLoad === null) return
+    if (this.failedLoad.index === index || this.failedLoad.jump) this.failedLoad = null
     if (this.state.error !== null) this.store.set({ error: null })
   }
 
@@ -661,7 +666,7 @@ export class ReaderSession implements ScrollViewportHost {
     const pageTarget = this.state.layout?.plan.view === 'pdf' ? null : (target ?? null)
     const opening = this.inflight === RESTORE_SLOT
     this.selectChapter(index)
-    const loaded = this.mounted(index)
+    const loaded = this.isMounted(index)
     this.pendingJumpNow = pageTarget ?? (loaded ? null : { index, anchorId: null, offsetWithinNode: 0 })
     if (this.state.pageTarget || pageTarget) this.store.set({ pageTarget })
     if (opening || index !== this.position.chapterIndex) this.commit(write ? 'jump' : 'restore', index, 0)
@@ -681,7 +686,7 @@ export class ReaderSession implements ScrollViewportHost {
     this.selectChapter(target.index)
     this.setPendingJump(target)
     this.commit('jump', target.index, 0)
-    if (!this.mounted(target.index)) void this.load(target.index)
+    if (!this.isMounted(target.index)) void this.load(target.index)
   }
 
   private inRange(index: number): boolean {
@@ -711,10 +716,6 @@ export class ReaderSession implements ScrollViewportHost {
   private setPendingJump(target: JumpTarget): void {
     this.pendingJumpNow = target
     this.publishDom()
-  }
-
-  private mounted(index: number): boolean {
-    return this.mountedSet.has(index)
   }
 
   /** 章块变动和定位待办必须随同一份快照发布，视口按版本测量一次。 */

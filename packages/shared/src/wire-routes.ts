@@ -304,8 +304,8 @@ export const queries = {
   chapter: (p: SourceUrlParams & { index: number; refresh?: boolean }): string =>
     `${ROUTES.chapter.path}?${encodeQuery({ [PARAMS.sourceId]: p.sourceId, [PARAMS.url]: p.url, [PARAMS.index]: p.index, [PARAMS.refresh]: p.refresh === true ? '1' : undefined })}`,
   /** 目录导航树：与 toc 同一入参（sourceId+url）——本地书与在线书同一构造器 */
-  navigation: (p: SourceUrlParams): string =>
-    `${ROUTES.navigation.path}?${encodeQuery({ [PARAMS.sourceId]: p.sourceId, [PARAMS.url]: p.url })}`,
+  navigation: (p: SourceUrlParams & { refresh?: boolean }): string =>
+    `${ROUTES.navigation.path}?${encodeQuery({ [PARAMS.sourceId]: p.sourceId, [PARAMS.url]: p.url, [PARAMS.refresh]: p.refresh === true ? '1' : undefined })}`,
   exportBook: (p: SourceUrlParams & { title?: string; from?: number; to?: number }): string =>
     `${ROUTES.exportBook.path}?${encodeQuery({ [PARAMS.sourceId]: p.sourceId, [PARAMS.url]: p.url, [PARAMS.title]: p.title, [PARAMS.from]: p.from, [PARAMS.to]: p.to })}`,
   localImport: (p: { name: string }): string => `${ROUTES.localImport.path}?${encodeQuery({ [PARAMS.name]: p.name })}`,

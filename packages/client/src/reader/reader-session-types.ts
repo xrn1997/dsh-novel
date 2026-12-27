@@ -13,7 +13,7 @@ import type { BookNavigation, ChapterContent, ChapterEntry, NavigationItem, Shel
 /** 依赖束：网络面（测试注入假实现）+ 帧调度（视图 = rAF 双帧，测试 = 同步执行） */
 export interface ReaderSessionDeps {
   /** 线性章节用于进度与导出，展示树还可包含 EPUB 导航和文档内的小标题。 */
-  fetchNavigation(sourceId: string, bookKey: string): Promise<BookNavigation>
+  fetchNavigation(sourceId: string, bookKey: string, refresh?: boolean): Promise<BookNavigation>
   fetchChapter(sourceId: string, bookKey: string, index: number, signal?: AbortSignal): Promise<ChapterContent>
   fetchShelf(): Promise<ShelfBook[]>
   /** 进度落盘（会话负责防抖/强制策略；此处只管真发一次） */

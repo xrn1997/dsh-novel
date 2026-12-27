@@ -317,7 +317,9 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   navigation: async ({ url, res, service }) => {
     const { sourceId, url: bookUrl } = requireSourceUrl(url)
     // 目录树读面：chapters 线性 + items 展示树（EPUB 原生目录；其他书由 toc 派生平面导航）
-    await writeReading(res, (signal) => service.getNavigation(sourceId, bookUrl, signal))
+    await writeReading(res, (signal) =>
+      service.getNavigation(sourceId, bookUrl, { refresh: url.searchParams.get(PARAMS.refresh) === '1', signal }),
+    )
   },
   chapter: async ({ url, res, service }) => {
     const { sourceId, url: bookUrl } = requireSourceUrl(url)

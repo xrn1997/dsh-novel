@@ -1148,6 +1148,92 @@ describe('ReaderSession 跳章失败（位置回退 + 不自动重试）', () =>
 })
 
 describe('ReaderSession 错误清除与重试', () => {
+  it('两侧补载都失败时，重试成功后仍可重试另一侧', async () => {
+    const options = { failChapter: 0 }
+    const { session, port, fetched } = makeSession(options)
+    await session.open('src', 'https://s.com/book/1', { chapterIndex: 1, offsetRatio: 0 })
+    port.anchors = [{ index: 1, start: 0, height: 5000 }]
+    port.sentinel = null
+    session.feedViewport(true)
+    await tick()
+    options.failChapter = 2
+    port.top = 4000
+    port.sentinel = 1000
+    session.feedViewport(true)
+    await tick()
+    expect(session.state.error?.message).toContain('第 2 章拉取失败')
+    options.failChapter = -1
+    session.retry()
+    await tick()
+    expect(session.state.error?.message).toContain('第 0 章拉取失败')
+    session.retry()
+    await tick()
+    expect(fetched).toEqual([1, 0, 2, 2, 0])
+    expect(session.state.error).toBeNull()
+  })
+
+  it.each([0, 2])('滚动补载第 %i 章失败，不阻断另一侧，也不丢失原来的重试目标', async (failed) => {
+    const options = { failChapter: failed }
+    const { session, port, fetched } = makeSession(options)
+    await session.open('src', 'https://s.com/book/1', { chapterIndex: 1, offsetRatio: 0 })
+    port.anchors = [{ index: 1, start: 0, height: 5000 }]
+    port.sentinel = failed === 2 ? 1000 : null
+    port.top = failed === 2 ? 4000 : 0
+    session.feedViewport(true)
+    await tick()
+    expect(fetched).toEqual([1, failed])
+    port.top = failed === 2 ? 0 : 4000
+    port.sentinel = 5000 - port.top
+    session.feedViewport(true)
+    await tick()
+    expect(fetched).toEqual([1, failed, 2 - failed])
+    expect(session.state.error?.message).toContain(`第 ${failed} 章拉取失败`)
+    options.failChapter = -1
+    session.retry()
+    await tick()
+    expect(session.state.chapters[failed]).toEqual(text(failed))
+    expect(session.state.error).toBeNull()
+  })
+
+  it('滚动跨章跳转失败后重试，重新挂载目标章并定位原锚点', async () => {
+    const first = deferred<string>()
+    const chapters: Record<number, string | Promise<string>> = { 2: first.promise }
+    const { session, port, fetched, saves } = makeSession({ chapters })
+    await session.open('src', 'https://s.com/book/1')
+    port.anchors = [{ index: 0, start: 0, height: 3000 }]
+    session.requestJump(2, 'section')
+    first.reject(new Error('暂时离线'))
+    await tick()
+    expect(session.state.error?.message).toContain('暂时离线')
+    expect(session.state.currentChapter).toBe(0)
+    expect(session.pendingJump).toBeNull()
+
+    chapters[2] = '正文2'
+    session.retry()
+    await tick()
+    expect(fetched).toEqual([0, 2, 2])
+    expect(session.state.chapters[2]).toEqual(text(2))
+    port.anchors = [{ index: 2, start: 0, height: 3000 }]
+    port.targetOffs.set('section', 750)
+    session.afterRender()
+    expect(session.state.error).toBeNull()
+    expect(session.state.currentChapter).toBe(2)
+    expect(port.top).toBe(750)
+    expect(last(saves)).toEqual([2, 0.25])
+  })
+
+  it('失败后用户接管滚动，撤销旧跳转和对应的重试入口', async () => {
+    const { session, port } = makeSession({ failChapter: 2 })
+    await session.open('src', 'https://s.com/book/1')
+    port.anchors = [{ index: 0, start: 0, height: 3000 }]
+    session.requestJump(2, 'section')
+    await tick()
+    expect(session.state.error).not.toBeNull()
+    session.cancelJump()
+    expect(session.state.error).toBeNull()
+    expect(session.state.currentChapter).toBe(0)
+  })
+
   it('retry 重拉失败章：成功即清 error', async () => {
     const port = fakePort()
     let fails = 1
@@ -2296,6 +2382,41 @@ describe('ReaderSession 翻页模式（无滚动视口）', () => {
     expect(h.session.state.error).toBeNull()
   })
 
+  it.each(['前进', '回溯'])(
+    '翻页静默预取失败后切回滚动，%s到边界仅自动补试一次，仍失败则等用户重试',
+    async (direction) => {
+      const from = direction === '前进' ? 0 : 2
+      const options = { failChapter: 1 }
+      const { session, port, fetched } = makeSession(options)
+      session.setPaged(true)
+      await session.open('src', 'https://s.com/book/1')
+      if (from === 2) {
+        session.requestJump(from)
+        await tick()
+      }
+      fetched.length = 0
+      session.prefetchChapter(1)
+      await tick()
+      expect(session.state.error).toBeNull()
+      session.setPaged(false)
+      port.anchors = [{ index: from, start: 0, height: 1200 }]
+      port.sentinel = 1000
+      session.afterRender()
+      session.feedViewport(true)
+      await tick()
+      expect(session.state.error?.message).toContain('第 1 章拉取失败')
+      session.afterRender()
+      session.feedViewport(true)
+      await tick()
+      expect(fetched).toEqual([1, 1])
+      options.failChapter = -1
+      session.retry()
+      await tick()
+      expect(session.state.chapters[1]).toEqual(text(1))
+      expect(session.state.error).toBeNull()
+    },
+  )
+
   it('切回滚动后才完成的前页预取保留正文位置，不把上页当成新的在读章', async () => {
     const prev = deferred<string>()
     const h = makeSession({
@@ -2589,7 +2710,7 @@ describe('ReaderSession 翻页模式（无滚动视口）', () => {
 })
 
 describe('ReaderSession 预取抢占：慢源预取不挡显式跳章', () => {
-  it('后台预取卡住时显式跳到别的章立即起载，被抢占预取迟到的回包不覆盖现场', async () => {
+  it.each(['翻页', '滚动'])('%s预取卡住时显式跳到别的章立即起载，被抢占预取迟到的回包不覆盖现场', async (mode) => {
     const slow = deferred<ChapterContent>()
     const fetched: number[] = []
     let aborted = false
@@ -2615,7 +2736,13 @@ describe('ReaderSession 预取抢占：慢源预取不挡显式跳章', () => {
       port,
     )
     await session.open('src', 'https://s.com/book/1')
-    session.prefetchChapter(1) // 慢源后台预取在途
+    if (mode === '翻页') {
+      session.setPaged(true)
+      session.prefetchChapter(1)
+    } else {
+      port.sentinel = 1000
+      session.afterRender()
+    }
     expect(session.state.loadingIdx).toBe(1)
     session.requestJump(2) // 显式跳到别的章：抢占预取，不被慢源卡住
     await vi.waitFor(() => expect(session.state.chapters[2]).toEqual(text(2)))
