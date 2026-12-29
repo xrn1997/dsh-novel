@@ -68,6 +68,7 @@ function publishLease(current: MoyuDraftLease): void {
   const input = current.input.state.getSnapshot()
   const session = sessionOfBinding(current.port.sessions?.binding(current.sessionId))
   const planFace = readSessionFace(session, 'plan')
+  const preset = readSessionFace(session, 'agentPreset')?.getSnapshot()
   const modelFace = readSessionFace(session, 'modelSelection')
   const permissionFace = readSessionFace(session, 'permissions')
   moyuDraftStore.set({
@@ -83,6 +84,7 @@ function publishLease(current: MoyuDraftLease): void {
     lexicon: lexiconSourceOf(current.port, current.actx)?.getSnapshot() ?? new Map(),
     uploads: current.port.conversation?.fileUploads.getSnapshot() ?? {},
     planActive: planFace === null ? false : parsePlanActive(planFace.getSnapshot()),
+    sessionPreset: typeof preset === 'string' && preset !== '' ? preset : current.requestedPreset,
     sessionModel: modelFace === null ? null : parseSessionModel(modelFace.getSnapshot()),
     sessionPermission: permissionFace === null ? null : parseSessionPermission(permissionFace.getSnapshot()),
     message: null,
@@ -182,7 +184,7 @@ export async function bindMoyuDraft(
     return { ok: false, reason: 'unavailable' }
   }
   draftPort = port
-  moyuDraftStore.set({ ...initialSnapshot, status: 'connecting' })
+  moyuDraftStore.set({ ...initialSnapshot, status: 'connecting', sessionPreset: agentPreset ?? null })
   let sessionId: MoyuSessionId
   try {
     sessionId = await uiWorkspace.connectWorkspace(
@@ -257,6 +259,7 @@ export async function bindMoyuDraft(
   const sessionObj = sessionOfBinding(sessions.binding(sessionId))
   const extraFaces = [
     readSessionFace(sessionObj, 'plan'),
+    readSessionFace(sessionObj, 'agentPreset'),
     readSessionFace(sessionObj, 'modelSelection'),
     readSessionFace(sessionObj, 'permissions'),
   ].filter((face): face is MoyuProjectionFace => face !== null)
@@ -266,6 +269,7 @@ export async function bindMoyuDraft(
     workspaceId,
     ...(workspacePath === undefined ? {} : { workspacePath }),
     sessionId,
+    requestedPreset: agentPreset ?? null,
     reference,
     actx,
     input,
@@ -476,6 +480,8 @@ async function applyChoices(
       const result = await presets.select(current.sessionId, choices.agentPreset)
       if (!isCurrentLease(current)) return null
       if (!result.ok) return result.error.message
+      current.requestedPreset = choices.agentPreset
+      publishLease(current)
     } catch (cause) {
       return messageOf(cause)
     }

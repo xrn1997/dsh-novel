@@ -56,11 +56,43 @@ describe('摸鱼宿主服务窄口', () => {
       })
       return ctx
     }
-    expect(moyuHostPortOf(withForm(false)).developerTools?.isEnabled()).toBe(false)
-    expect(moyuHostPortOf(withForm(true)).developerTools?.isEnabled()).toBe(true)
+    expect(moyuHostPortOf(withForm(false)).modeSettings?.developerTools).toBe(false)
+    expect(moyuHostPortOf(withForm(true)).modeSettings?.developerTools).toBe(true)
     // 文档未载入（value 缺席）按开启处理，避免首帧把 PTC / 极简误藏。
-    expect(moyuHostPortOf(withForm(undefined)).developerTools?.isEnabled()).toBe(true)
-    expect(moyuHostPortOf(new Context()).developerTools).toBeUndefined()
+    expect(moyuHostPortOf(withForm(undefined)).modeSettings?.developerTools).toBe(true)
+    expect(moyuHostPortOf(new Context()).modeSettings).toBeUndefined()
+  })
+
+  it('会话模式的聊天开关只认就绪快照，设置变更通知随订阅卸载', () => {
+    const ctx = new Context()
+    let status = 'unavailable'
+    let chatEnabled = false
+    const listeners = new Map<string, () => void>()
+    ctx.reflect.provide('configForms', {
+      get: (id: string) => ({
+        getSnapshot: () =>
+          id === 'ui-agent-preset' ? { status, value: { chatEnabled } } : { status, value: { legacyEnabled: false } },
+        subscribe: (listener: () => void) => {
+          listeners.set(id, listener)
+          return () => listeners.delete(id)
+        },
+      }),
+    })
+    const settings = moyuHostPortOf(ctx).modeSettings
+    const changed = vi.fn()
+    const stop = settings?.subscribe?.(changed)
+    expect(settings?.chatEnabled).toBeUndefined()
+    expect(settings?.legacyEnabled).toBeUndefined()
+    status = 'ready'
+    expect(settings?.chatEnabled).toBe(false)
+    chatEnabled = true
+    listeners.get('ui-agent-preset')?.()
+    listeners.get('agent-preset-registry')?.()
+    expect(changed.mock.calls).toEqual([['view'], ['registry']])
+    expect(settings?.chatEnabled).toBe(true)
+    expect(settings?.legacyEnabled).toBe(false)
+    stop?.()
+    expect(listeners.size).toBe(0)
   })
 
   it('工作区选择落 localStorage，恢复读同一份', () => {
@@ -255,7 +287,7 @@ describe('摸鱼宿主服务窄口', () => {
     // 生产在 apply 时先挂端口快照（`client/index.tsx`）：服务退场的后果由生命周期订阅端口 store 判定，
     // 没有端口就没人重判 `moyuLeaseFacesReady`。
     const stopHost = attachMoyuHost(host.port)
-    const fiber = await root.plugin({
+    const fiber = await root.use({
       name: 'moyu-lease-probe',
       apply(ctx) {
         watchMoyuDraftLifecycle(ctx)

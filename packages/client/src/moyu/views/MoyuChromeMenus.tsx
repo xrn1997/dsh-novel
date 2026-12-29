@@ -13,7 +13,7 @@ import type { ListenStartOptions } from '../../tts/player.js'
 import type { ChapterEntry } from '@dsh-novel/shared/wire.js'
 import type { MoyuMenuKey } from '../stage-chrome.js'
 import type { MoyuLaunchCatalog, MoyuPermissionOption, MoyuPresetOption } from '../choices.js'
-import { isPresetOffered, permissionDescription, permissionText, presetText } from '../choices.js'
+import { isPermissionSelectable, permissionDescription, permissionText, presetText } from '../choices.js'
 import type { MoyuHostPort, MoyuWorkspaceOption, MoyuWorkspaceState } from '../host.js'
 import { openPluginList } from '../host.js'
 import { MOYU_README_NAME, chapterFileName } from '../stream.js'
@@ -126,8 +126,6 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
     setCtxMenu,
     renderCtx,
   } = props
-  /** 宿主「开发者工具」关闭时 PTC / 极简不可选；服务缺席按开启处理，不误伤。 */
-  const developerTools = hostPort?.developerTools?.isEnabled() ?? true
   /** 0.4+ 宿主允许多个工作区重名；同名项在菜单里附主目录路径以便区分，唯一标题保持单行紧凑展示。 */
   const duplicateWorkspaceTitles = new Set<string>()
   const seenWorkspaceTitles = new Set<string>()
@@ -375,39 +373,37 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
       </MoyuMenu>
 
       <MoyuMenu
-        open={menu === 'preset'}
+        open={menu === 'preset' && presetRow !== null}
         trigger={presetBtnRef.current}
         placement="above"
         ariaLabel={t('reader.moyu.launch.presetMenuAria')}
         onClose={() => setMenu(null)}
       >
-        {(launchCatalog.presets ?? [])
-          .filter((preset) => isPresetOffered(preset, developerTools))
-          .map((preset) => {
-            const text = presetText(preset, t)
-            const checked = presetRow?.id === preset.id
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                role="menuitemradio"
-                aria-checked={checked}
-                className="novel-moyu-menu-item"
-                onClick={() => {
-                  setMenu(null)
-                  setPresetChoice(preset.id)
-                }}
-              >
-                <span className="novel-moyu-menu-item-left novel-moyu-menu-item-stack">
-                  <span className="novel-moyu-menu-item-title">{text.name}</span>
-                  <span className="novel-moyu-menu-item-desc">
-                    {text.description ?? t('reader.moyu.launch.presetNoDescription')}
-                  </span>
+        {(launchCatalog.presets ?? []).map((preset) => {
+          const text = presetText(preset, t)
+          const checked = presetRow?.id === preset.id
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={checked}
+              className="novel-moyu-menu-item"
+              onClick={() => {
+                setMenu(null)
+                setPresetChoice(preset.id)
+              }}
+            >
+              <span className="novel-moyu-menu-item-left novel-moyu-menu-item-stack">
+                <span className="novel-moyu-menu-item-title">{text.name}</span>
+                <span className="novel-moyu-menu-item-desc">
+                  {text.description ?? t('reader.moyu.launch.presetNoDescription')}
                 </span>
-                {checked && <Icon name="check" />}
-              </button>
-            )
-          })}
+              </span>
+              {checked && <Icon name="check" />}
+            </button>
+          )
+        })}
       </MoyuMenu>
 
       <MoyuMenu
@@ -426,6 +422,7 @@ export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
               type="button"
               role="menuitemradio"
               aria-checked={checked}
+              disabled={!isPermissionSelectable(option)}
               className="novel-moyu-menu-item"
               title={description}
               onClick={() => pickPermission(option)}

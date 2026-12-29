@@ -3,12 +3,12 @@
  * （`remote.agentPresets` / `remote.permissionPresets` / `remote.models` / `remote.session`；旧宿主的模型目录
  * 仍在会话域的 `remote.session.modelCatalog`）的防御式读取、形状解析与显示名解析的唯一住处。
  *
- * 三份目录都按可缺席处理（旧代宿主 / 受限 Peer）：面缺席或读失败＝该控件隐藏；
+ * 三份目录都按可缺席处理（旧代宿主 / 受限 Peer）：面缺席或首读失败＝该控件隐藏，模式刷新失败保留上次名册；
  * 形状认不出也只降级这一格，不猜、不炸面板（与工作区枚举面同一口径）。发射时的
  * 应用顺序与失败语义住 `draft.ts` 的 `submitMoyuDraft`。
  */
 import type { Translate } from '../copy/index.js'
-import type { MoyuHostPort, MoyuRemoteOutcome } from './host.js'
+import type { MoyuHostPort, MoyuRemoteOutcome, MoyuSessionId } from './host.js'
 
 /** 一行 Agent 预设：内置预设不发布名称，显示名走文案词典。 */
 export interface MoyuPresetOption {
@@ -16,6 +16,9 @@ export interface MoyuPresetOption {
   name?: string
   description?: string
   isDefault: boolean
+  /** 新版会话模式名册已由宿主筛选，ptc 与 standard 的显示名也随之变化。 */
+  sessionMode?: true
+  legacy?: true
   /** 宿主名册里的组合失败原因：在场即不可选（宿主选择器会把它过滤掉）。 */
   broken?: string
 }
@@ -25,6 +28,7 @@ export interface MoyuPermissionOption {
   value: string
   name: string
   description?: string
+  requiresConfirmation?: true
 }
 
 export interface MoyuPermissionCatalog {
@@ -49,9 +53,14 @@ export interface MoyuModelCatalog {
   routes: readonly MoyuModelRoute[]
 }
 
-/** 三份目录的投影；null＝该面缺席、读取失败或形状认不出（对应控件隐藏）。 */
-export interface MoyuLaunchCatalog {
+interface MoyuModeRoster {
   presets: readonly MoyuPresetOption[] | null
+  /** 只用于回显现有会话。键是记录的 id，值是宿主提供的显示信息（可能指向后继模式）。 */
+  unavailable?: ReadonlyMap<string, MoyuPresetOption>
+}
+
+/** 三份目录的投影；null＝该面缺席、读取失败或形状认不出（对应控件隐藏）。 */
+export interface MoyuLaunchCatalog extends MoyuModeRoster {
   permissions: MoyuPermissionCatalog | null
   models: MoyuModelCatalog | null
 }
@@ -64,21 +73,31 @@ function recordOf(value: unknown): Record<string, unknown> | null {
     : null
 }
 
-/** `remote.agentPresets.list` 的值：`{ presets: [{ id, name?, description?, isDefault? }] }`。 */
+function parsePreset(entry: unknown, sessionMode: boolean): MoyuPresetOption | null {
+  const row = recordOf(entry)
+  if (row === null || typeof row.id !== 'string' || row.id === '') return null
+  return {
+    id: row.id,
+    ...(typeof row.name === 'string' && row.name !== '' ? { name: row.name } : {}),
+    ...(typeof row.description === 'string' ? { description: row.description } : {}),
+    isDefault: row.isDefault === true,
+    ...(sessionMode ? { sessionMode: true } : {}),
+    ...(typeof row.broken === 'string' && row.broken !== '' ? { broken: row.broken } : {}),
+  }
+}
+
+/** 这些标记随宿主名册到达。自定义组合还可能靠之后就绪的聊天设置识别新版。 */
 export function parsePresetRoster(value: unknown): MoyuPresetOption[] | null {
   const root = recordOf(value)
   if (root === null || !Array.isArray(root.presets)) return null
+  const sessionModes =
+    typeof root.legacyEnabled === 'boolean' || Array.isArray(root.legacyIds) || recordOf(root.unavailable) !== null
   const presets: MoyuPresetOption[] = []
   for (const entry of root.presets) {
-    const row = recordOf(entry)
-    if (row === null || typeof row.id !== 'string' || row.id === '') continue
-    presets.push({
-      id: row.id,
-      ...(typeof row.name === 'string' && row.name !== '' ? { name: row.name } : {}),
-      ...(typeof row.description === 'string' ? { description: row.description } : {}),
-      isDefault: row.isDefault === true,
-      ...(typeof row.broken === 'string' && row.broken !== '' ? { broken: row.broken } : {}),
-    })
+    const row = parsePreset(entry, sessionModes)
+    if (row === null) continue
+    if (Array.isArray(root.legacyIds) && root.legacyIds.includes(row.id)) row.legacy = true
+    presets.push(row)
   }
   return presets
 }
@@ -94,6 +113,7 @@ export function parsePermissionCatalog(value: unknown): MoyuPermissionCatalog | 
     options.push({
       value: row.value,
       name: row.name,
+      ...(row.requiresConfirmation === true ? { requiresConfirmation: true } : {}),
       ...(typeof row.description === 'string' ? { description: row.description } : {}),
     })
   }
@@ -165,13 +185,34 @@ async function readFace<T>(
   }
 }
 
+/** 会话日志暂未记下模式时，新宿主可直接报告当前 Agent 的组合。 */
+export function loadComposedPreset(port: MoyuHostPort, sessionId: MoyuSessionId): Promise<string | null> {
+  const presets = port.agentPresets
+  return readFace(presets?.composed?.bind(presets, sessionId), (value) =>
+    typeof value === 'string' && value !== '' ? value : null,
+  )
+}
+
+/** 模式设置热更只重取此名册，不刷新权限与模型。 */
+export function loadMoyuPresets(port: MoyuHostPort): Promise<MoyuModeRoster | null> {
+  const agentPresets = port.agentPresets
+  return readFace(agentPresets === undefined ? undefined : () => agentPresets.list(), (value) => {
+    const presets = parsePresetRoster(value)
+    if (presets === null) return null
+    const unavailable = new Map<string, MoyuPresetOption>()
+    for (const [id, entry] of Object.entries(recordOf(recordOf(value)?.unavailable) ?? {})) {
+      const row = parsePreset(entry, true)
+      if (row !== null) unavailable.set(id, row)
+    }
+    return { presets, unavailable }
+  })
+}
+
 /** 并发读三份目录；任一面缺席/失败只留 null（对应控件隐藏），不阻断其余两面。 */
 export async function loadMoyuLaunchCatalog(port: MoyuHostPort): Promise<MoyuLaunchCatalog> {
-  const agentPresets = port.agentPresets
   const permissionPresets = port.permissionPresets
   const modelsRemote = port.modelsRemote
   const legacyCatalog = port.sessionRemote?.modelCatalog?.bind(port.sessionRemote)
-  const presetsCall = agentPresets === undefined ? undefined : () => agentPresets.list()
   const permissionsCall = permissionPresets === undefined ? undefined : () => permissionPresets.catalog()
   // 目录的家随宿主代际：新宿主在 `remote.models`，旧宿主仍在会话域；两者取到一份即可。
   const modelsCall =
@@ -180,28 +221,37 @@ export async function loadMoyuLaunchCatalog(port: MoyuHostPort): Promise<MoyuLau
       : legacyCatalog === undefined
         ? undefined
         : () => legacyCatalog()
-  const [presets, permissions, models] = await Promise.all([
-    readFace(presetsCall, parsePresetRoster),
+  const [roster, permissions, models] = await Promise.all([
+    loadMoyuPresets(port),
     readFace(permissionsCall, parsePermissionCatalog),
     readFace(modelsCall, parseModelCatalog),
   ])
-  return { presets, permissions, models }
+  return { ...(roster ?? { presets: null }), permissions, models }
 }
 
 /* ── 显示名解析（宿主内置口径的投影）──────────────────────────────────────── */
 
 /** 内置预设的显示文案键：宿主内置预设不发名称，复制键按预设 id 定（与宿主同一张表）。 */
-const PRESET_COPY: Readonly<Record<string, { name: CopyKeyOf; description: CopyKeyOf }>> = {
+type PresetCopy = Readonly<Record<string, { name: CopyKeyOf; description: CopyKeyOf }>>
+const PRESET_COPY = {
   standard: { name: 'reader.moyu.launch.presetStandard', description: 'reader.moyu.launch.presetStandardDesc' },
   chat: { name: 'reader.moyu.launch.presetChat', description: 'reader.moyu.launch.presetChatDesc' },
   ptc: { name: 'reader.moyu.launch.presetPtc', description: 'reader.moyu.launch.presetPtcDesc' },
   minimal: { name: 'reader.moyu.launch.presetMinimal', description: 'reader.moyu.launch.presetMinimalDesc' },
   cordis: { name: 'reader.moyu.launch.presetCordis', description: 'reader.moyu.launch.presetCordisDesc' },
+} satisfies PresetCopy
+
+const MODE_COPY: PresetCopy = {
+  chat: PRESET_COPY.chat,
+  minimal: PRESET_COPY.minimal,
+  standard: { name: 'reader.moyu.launch.presetLegacy', description: 'reader.moyu.launch.presetLegacyDesc' },
+  ptc: { name: 'reader.moyu.launch.presetAgent', description: 'reader.moyu.launch.presetAgentDesc' },
 }
 
 /** 预设行的显示文案：内置（未发布名称）走词典，自发布名称/描述原样展示。 */
 export function presetText(preset: MoyuPresetOption, t: Translate): { name: string; description?: string } {
-  const copy = preset.name === undefined ? PRESET_COPY[preset.id] : undefined
+  const table: PresetCopy = preset.sessionMode ? MODE_COPY : PRESET_COPY
+  const copy = preset.name === undefined && Object.hasOwn(table, preset.id) ? table[preset.id] : undefined
   if (copy !== undefined) return { name: t(copy.name), description: t(copy.description) }
   return {
     name: preset.name ?? preset.id,
@@ -216,11 +266,19 @@ export function isPresetSelectable(preset: MoyuPresetOption): boolean {
 
 /** 宿主「开发者工具」关掉时隐藏的两档内置预设（PTC / 极简）；自定义同名预设仍展示。 */
 export function presetNeedsCodingTools(preset: MoyuPresetOption): boolean {
-  return preset.name === undefined && (preset.id === 'ptc' || preset.id === 'minimal')
+  return !preset.sessionMode && preset.name === undefined && (preset.id === 'ptc' || preset.id === 'minimal')
 }
 
 /** 一行预设是否向用户提供：菜单、chip 回退与发射选择共用这一条判据，别只在菜单滤。 */
-export function isPresetOffered(preset: MoyuPresetOption, developerTools: boolean): boolean {
+export function isPresetOffered(
+  preset: MoyuPresetOption,
+  developerTools: boolean,
+  chatEnabled = false,
+  legacyEnabled?: boolean,
+): boolean {
+  if (preset.legacy && legacyEnabled === false) return false
+  if (preset.sessionMode && preset.id === 'chat' && preset.name === undefined && !preset.isDefault && !chatEnabled)
+    return false
   return isPresetSelectable(preset) && (developerTools || !presetNeedsCodingTools(preset))
 }
 
@@ -235,6 +293,11 @@ const PERMISSION_LABEL: Readonly<Record<string, CopyKeyOf>> = {
 /** 需要显式风险确认的内置访问模式。 */
 export const MOYU_DANGEROUS_PERMISSIONS: readonly string[] = ['danger-full-access', 'auto']
 
+/** 缺少对应的风险提示时只能回显该权限，不能经普通选择路径开启。 */
+export function isPermissionSelectable(option: MoyuPermissionOption): boolean {
+  return !option.requiresConfirmation || MOYU_DANGEROUS_PERMISSIONS.includes(option.value)
+}
+
 /** 常规键名（kebab）→ 标题式展示名；宿主口径：非 kebab 的名称原样展示。 */
 export function titleCasePresetName(name: string): string {
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) return name
@@ -246,13 +309,15 @@ export function titleCasePresetName(name: string): string {
 
 /** 访问模式行的显示名：内置走词典，自定义按宿主规则标题化。 */
 export function permissionText(option: MoyuPermissionOption, t: Translate): string {
-  const key = PERMISSION_LABEL[option.value]
+  if (option.value === 'auto' && option.requiresConfirmation) return t('reader.moyu.launch.permAutoMode')
+  const key = Object.hasOwn(PERMISSION_LABEL, option.value) ? PERMISSION_LABEL[option.value] : undefined
   return key !== undefined ? t(key) : titleCasePresetName(option.name)
 }
 
 /** 访问模式行的说明：内置 `auto` 带说明，其余透传宿主描述。 */
 export function permissionDescription(option: MoyuPermissionOption, t: Translate): string | undefined {
-  return option.value === 'auto' ? t('reader.moyu.launch.permAutoDesc') : option.description
+  if (option.value !== 'auto') return option.description
+  return option.requiresConfirmation ? t('reader.moyu.launch.permAutoModeDesc') : t('reader.moyu.launch.permAutoDesc')
 }
 
 /** 目录里的缺省预设（可选行里 `isDefault` 优先，否则第一行）；空表或全不可选＝null。 */

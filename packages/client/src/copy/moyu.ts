@@ -269,9 +269,15 @@ export const MOYU_ZH = {
   // 发射台三控件：宿主新会话输入框的 Agent 预设 / 访问模式 / 模型（名称与描述随宿主内置口径）
   'reader.moyu.launch.presetAria': '选择新任务使用的 Agent 预设',
   'reader.moyu.launch.presetMenuAria': '选择 Agent 预设',
+  'reader.moyu.launch.chooseMode': '选择模式',
   'reader.moyu.launch.presetStandard': '标准模式',
   'reader.moyu.launch.presetStandardDesc':
     '处理代码、文件和资料，适合大多数任务。Agent 会按需使用检索、编辑和终端等工具。',
+  'reader.moyu.launch.presetAgent': '智能体模式',
+  'reader.moyu.launch.presetAgentDesc':
+    '编写代码、撰写文档或分析数据。开启自动电脑操作后，智能体也能使用你授权的应用。',
+  'reader.moyu.launch.presetLegacy': '传统模式',
+  'reader.moyu.launch.presetLegacyDesc': '智能体直接调用工具，适合依赖这种调用方式的任务。',
   'reader.moyu.launch.presetChat': '聊天模式',
   'reader.moyu.launch.presetChatDesc':
     '接近 DeepSeek 网页端的对话体验：按需联网搜索、阅读链接后作答。不读写文件，也不运行命令。',
@@ -290,6 +296,8 @@ export const MOYU_ZH = {
   'reader.moyu.launch.permWorkspaceWrite': '工作区内修改',
   'reader.moyu.launch.permFullAccess': '完全权限',
   'reader.moyu.launch.permAuto': '自动审查',
+  'reader.moyu.launch.permAutoMode': '自动',
+  'reader.moyu.launch.permAutoModeDesc': '以完全权限执行工具。需要审查时，DSH 会一起评估同一条回复中的所有调用。',
   'reader.moyu.launch.permAutoBadge': 'EXP',
   'reader.moyu.launch.permAutoDesc': '无沙箱运行；每次原生工具调用和 PTC 内层调用前由同一模型进行实验性审查。',
   'reader.moyu.launch.confirmFullTitle': '确认启用完全权限？',
@@ -298,6 +306,10 @@ export const MOYU_ZH = {
   'reader.moyu.launch.confirmFullAck': '我已了解风险，并愿意继续',
   'reader.moyu.launch.confirmFullEnable': '启用完全权限',
   'reader.moyu.launch.confirmAutoTitle': '确认启用自动审查（实验）？',
+  'reader.moyu.launch.confirmAutoModeTitle': '确认启用自动模式（实验）？',
+  'reader.moyu.launch.confirmAutoModeDesc':
+    '工具在沙箱外以完全权限运行。安全操作可能跳过审查。审查模型若拒绝一次调用，整条回复中的工具都不会执行。审查出错时，DSH 可能请你确认。即使审查通过，工具也可能单独要求确认。自动审查会额外消耗 token，也可能放行危险操作或拒绝正常操作。',
+  'reader.moyu.launch.confirmAutoModeEnable': '启用自动模式',
   'reader.moyu.launch.confirmAutoDesc':
     '自动审查不使用沙箱。每次原生工具调用和 PTC 内层调用前，都会由与当前 agent 相同的模型进行审查；审查拒绝的调用由你批准或拒绝。此功能仍属实验性，可能误放行或误拒绝，并会消耗额外 token。',
   'reader.moyu.launch.confirmAutoAck': '我已了解这些风险，并愿意继续',
@@ -319,6 +331,8 @@ export const MOYU_ZH = {
   'reader.moyu.launch.effortEmpty': '暂无可用档位',
   'reader.moyu.launch.err.permission': '宿主未提供 /permission 指令',
   'reader.moyu.launch.err.preset': '宿主 Agent 预设切换服务不可用',
+  'reader.moyu.launch.err.modeUnavailable': '暂时无法确认会话模式，请重新选择或稍后重试。',
+  'reader.moyu.launch.err.accessUnavailable': '所选访问模式暂不可用，请重新选择或稍后重试。',
   'reader.moyu.launch.err.model': '宿主模型选择服务不可用',
   'reader.moyu.err.uiWorkspace': '宿主工作区服务不可用',
   'reader.moyu.err.sessions': '宿主会话服务不可用',
@@ -599,9 +613,15 @@ export const MOYU_EN: Record<keyof typeof MOYU_ZH, string> = {
   'reader.moyu.moreViews.browsePlugins': 'Browse other plugins',
   'reader.moyu.launch.presetAria': 'Choose the Agent preset for the new task',
   'reader.moyu.launch.presetMenuAria': 'Choose an Agent preset',
+  'reader.moyu.launch.chooseMode': 'Choose mode',
   'reader.moyu.launch.presetStandard': 'Standard mode',
   'reader.moyu.launch.presetStandardDesc':
     'Work with code, files, and information. Suitable for most tasks, with search, editing, terminal commands, and other tools available as needed.',
+  'reader.moyu.launch.presetAgent': 'Agent Mode',
+  'reader.moyu.launch.presetAgentDesc':
+    'Write code and documents or analyze data. With Computer Use enabled, the agent can also use apps you authorize.',
+  'reader.moyu.launch.presetLegacy': 'Legacy mode',
+  'reader.moyu.launch.presetLegacyDesc': 'Use direct tool calls for tasks that depend on them.',
   'reader.moyu.launch.presetChat': 'Chat mode',
   'reader.moyu.launch.presetChatDesc':
     'A conversation close to DeepSeek Chat on the web. It searches the web and reads links as needed, and does not read or change files or run commands.',
@@ -621,6 +641,9 @@ export const MOYU_EN: Record<keyof typeof MOYU_ZH, string> = {
   'reader.moyu.launch.permWorkspaceWrite': 'Workspace Write',
   'reader.moyu.launch.permFullAccess': 'Full access',
   'reader.moyu.launch.permAuto': 'Auto review',
+  'reader.moyu.launch.permAutoMode': 'Auto',
+  'reader.moyu.launch.permAutoModeDesc':
+    'Tools run with full access. When review is needed, DSH checks all calls in a response together.',
   'reader.moyu.launch.permAutoBadge': 'EXP',
   'reader.moyu.launch.permAutoDesc':
     'Run without a sandbox after an experimental same-model review of every native tool call and PTC inner call.',
@@ -630,6 +653,10 @@ export const MOYU_EN: Record<keyof typeof MOYU_ZH, string> = {
   'reader.moyu.launch.confirmFullAck': 'I understand the risks and want to continue',
   'reader.moyu.launch.confirmFullEnable': 'Enable Full access',
   'reader.moyu.launch.confirmAutoTitle': 'Enable Auto review (experimental)?',
+  'reader.moyu.launch.confirmAutoModeTitle': 'Enable Auto mode (experimental)?',
+  'reader.moyu.launch.confirmAutoModeDesc':
+    'Tools run outside the sandbox with full access. Safe actions may skip review. If the reviewer denies one call, no tools in that response run. DSH may ask for confirmation if the review fails. Tools can still require separate approval after a successful review. Reviews use extra tokens and may allow unsafe actions or block legitimate ones.',
+  'reader.moyu.launch.confirmAutoModeEnable': 'Enable Auto mode',
   'reader.moyu.launch.confirmAutoDesc':
     'Auto review runs without a sandbox. Before every native tool call and PTC inner call, the same model as the current agent reviews whether to allow it; you approve or reject each call it denies. This feature is experimental, can falsely allow or deny actions, and uses additional tokens.',
   'reader.moyu.launch.confirmAutoAck': 'I understand these risks and want to continue',
@@ -651,6 +678,9 @@ export const MOYU_EN: Record<keyof typeof MOYU_ZH, string> = {
   'reader.moyu.launch.effortEmpty': 'No levels available',
   'reader.moyu.launch.err.permission': 'The host offers no /permission command',
   'reader.moyu.launch.err.preset': 'The host Agent preset switch service is unavailable',
+  'reader.moyu.launch.err.modeUnavailable': 'Could not confirm the session mode. Choose a mode or try again later.',
+  'reader.moyu.launch.err.accessUnavailable':
+    'The selected access mode is unavailable. Choose another mode or try again later.',
   'reader.moyu.launch.err.model': 'The host model selection service is unavailable',
   'reader.moyu.err.uiWorkspace': 'The host workspace service is unavailable',
   'reader.moyu.err.sessions': 'The host session service is unavailable',

@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { deferred } from '../../support/async.js'
 import * as moyuStream from '../../../packages/client/src/moyu/stream.js'
 import { MOYU_TICK_MS } from '../../../packages/client/src/moyu/stream.js'
 import type { ListenScope } from '../../../packages/client/src/tts/listen-scope.js'
@@ -19,6 +20,7 @@ import {
 import {
   attachMoyuHost,
   bindMoyuWorkspace,
+  patchMoyuHostPort,
   refreshMoyuWorkspaces,
   resetMoyuHostForTests,
 } from '../../../packages/client/src/moyu/host.js'
@@ -2895,6 +2897,270 @@ describe('MoyuStage 工作区会话草稿', () => {
     expect(host.launch.presetSelectCalls).toEqual([{ sessionId: 's-1', preset: 'chat' }])
   })
 
+  it('新版会话模式按可选名册展示，关闭代码工作视图仍可选智能体模式，提交沿用 ptc', async () => {
+    const { host } = setupLaunchHost()
+    host.sessions.setAgentPreset('s-1', 'standard')
+    host.launch.presetRoster = {
+      presets: [{ id: 'ptc' }, { id: 'chat' }, { id: 'standard', isDefault: true }],
+      legacyIds: ['standard', 'cordis'],
+      legacyEnabled: true,
+      unavailable: { minimal: { id: 'minimal' }, cordis: { id: 'standard' } },
+    }
+    host.port.modeSettings = { developerTools: false }
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    const picker = await screen.findByRole('button', { name: '选择新任务使用的 Agent 预设' })
+    expect(picker.textContent).toContain('传统模式')
+    fireEvent.click(picker)
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /智能体模式/ }))
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: '继续这项任务' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(host.launch.presetSelectCalls).toEqual([{ sessionId: 's-1', preset: 'ptc' }]))
+  })
+
+  it('会话模式仅有当前一项时隐藏选择器，聊天开关热更后清除已撤下的显式选择', async () => {
+    const { host } = setupLaunchHost()
+    host.sessions.setAgentPreset('s-1', 'ptc')
+    host.launch.presetRoster = {
+      presets: [{ id: 'ptc', isDefault: true }, { id: 'chat' }],
+      legacyEnabled: false,
+      legacyIds: ['standard', 'cordis'],
+    }
+    const listeners = new Set<() => void>()
+    let chatEnabled = true
+    host.port.modeSettings = {
+      get chatEnabled() {
+        return chatEnabled
+      },
+      subscribe: (listener) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    }
+    bindMoyuWorkspace('w-1')
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    const label = { name: '选择新任务使用的 Agent 预设' }
+    fireEvent.click(await screen.findByRole('button', label))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /聊天模式/ }))
+    const toggle = () => {
+      chatEnabled = !chatEnabled
+      for (const listener of listeners) listener()
+    }
+    fireEvent.click(screen.getByRole('button', label))
+    act(toggle)
+    await waitFor(() => expect(screen.queryByRole('button', label)).toBeNull())
+    act(toggle)
+    expect((await screen.findByRole('button', label)).textContent).toContain('智能体模式')
+    expect(screen.queryByRole('menuitemradio')).toBeNull()
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: '跟随宿主缺省' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(host.conversation.submits).toHaveLength(1))
+    expect(host.launch.presetSelectCalls).toEqual([])
+    view.unmount()
+    expect(listeners.size).toBe(0)
+  })
+
+  function setupSessionModes() {
+    const { host } = setupLaunchHost()
+    const listeners = new Set<() => void>()
+    const settings = {
+      chatEnabled: true,
+      legacyEnabled: true,
+      subscribe(listener: () => void) {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    }
+    host.port.modeSettings = settings
+    host.launch.presetRoster = {
+      presets: [{ id: 'ptc', isDefault: true }, { id: 'chat' }, { id: 'standard' }],
+      legacyIds: ['standard', 'cordis'],
+      legacyEnabled: true,
+      unavailable: { cordis: { id: 'standard' } },
+    }
+    host.workspaces.setItems([
+      { workspaceId: 'w-1', title: '工作区一' },
+      { workspaceId: 'w-2', title: '工作区二' },
+    ])
+    bindMoyuWorkspace('w-1')
+    const notify = () => {
+      for (const listener of listeners) listener()
+    }
+    const presets = host.port.agentPresets
+    if (presets === undefined) throw new Error('缺少模式目录')
+    return { host, presets, settings, notify, label: { name: '选择新任务使用的 Agent 预设' } }
+  }
+
+  it.each([
+    ['chat', /聊天模式/],
+    ['standard', /传统模式/],
+  ] as const)('切换工作区时已写入 %s，关闭后发送前同步空白会话的实际模式', async (id, name) => {
+    const { host, presets, settings, notify, label } = setupSessionModes()
+    setup({ prefs: { moyuReveal: 'instant' } })
+    fireEvent.click(await screen.findByRole('button', label))
+    fireEvent.click(screen.getByRole('menuitemradio', { name }))
+    fireEvent.click(screen.getByRole('button', { name: '工作区一' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '选择目标工作区「工作区二」' }))
+    await waitFor(() => expect(host.connectCalls[1]).toMatchObject({ sessionId: 's-2', agentPreset: id }))
+    await waitFor(() => expect(screen.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(false))
+    if (id === 'chat') settings.chatEnabled = false
+    else settings.legacyEnabled = false
+    // 刷新尚未返回，不能再把已撤下的模式投给宿主。
+    const gate = deferred<unknown>()
+    presets.list = async () => ({ ok: true, value: await gate.promise })
+    act(notify)
+    expect(screen.getByRole('button', label).textContent).toContain('智能体模式')
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: '按当前模式发出' } })
+    vi.spyOn(presets, 'select').mockResolvedValueOnce({ ok: false, error: { message: '暂时无法切换' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('暂时无法切换'))
+    expect(host.conversation.submits).toHaveLength(0)
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('按当前模式发出')
+    await act(async () => gate.resolve(host.launch.presetRoster))
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(host.conversation.submits).toHaveLength(1))
+    expect(host.launch.presetSelectCalls).toEqual([{ sessionId: 's-2', preset: 'ptc' }])
+  })
+
+  it('刷新名册失败时保留上次的聊天选择，不能悄悄改用智能体模式', async () => {
+    const { host, notify, label } = setupSessionModes()
+    host.sessions.setAgentPreset('s-1', 'ptc')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    fireEvent.click(await screen.findByRole('button', label))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /聊天模式/ }))
+    host.launch.failPresetList = true
+    await act(async () => notify())
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: '仅聊天' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(host.conversation.submits).toHaveLength(1))
+    expect(host.launch.presetSelectCalls).toEqual([{ sessionId: 's-1', preset: 'chat' }])
+  })
+
+  it('未记录模式时回显实际组合，切工作区后忽略旧响应，随后以会话投影为准', async () => {
+    const { host, presets, label } = setupSessionModes()
+    const previous = deferred<string>()
+    presets.composed = async (id) => ({ ok: true, value: id === 's-1' ? await previous.promise : 'chat' })
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await screen.findByRole('button', label)
+    fireEvent.click(screen.getByRole('button', { name: '工作区一' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '选择目标工作区「工作区二」' }))
+    await waitFor(() => expect(screen.getByRole('button', label).textContent).toContain('聊天模式'))
+    await act(async () => previous.resolve('standard'))
+    expect(screen.getByRole('button', label).textContent).toContain('聊天模式')
+    act(() => host.sessions.setAgentPreset('s-2', 'ptc'))
+    expect(screen.getByRole('button', label).textContent).toContain('智能体模式')
+  })
+
+  it('自定义宿主的聊天设置晚于名册就绪时立即采用新版可选集', async () => {
+    const { host, label } = setupSessionModes()
+    const listeners = new Set<(source: 'view') => void>()
+    const settings = {
+      chatEnabled: undefined as boolean | undefined,
+      subscribe(listener: (source: 'view') => void) {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    }
+    host.port.modeSettings = settings
+    host.launch.presetRoster = { presets: [{ id: 'ptc', isDefault: true }, { id: 'chat' }] }
+    host.sessions.setAgentPreset('s-1', 'ptc')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    await screen.findByRole('button', label)
+    settings.chatEnabled = false
+    act(() => {
+      for (const listener of listeners) listener('view')
+    })
+    expect(screen.queryByRole('button', label)).toBeNull()
+  })
+
+  it('临时缺少设置与权限目录不会抹掉明确选择的聊天、只读', async () => {
+    const { host, settings, label } = setupSessionModes()
+    host.sessions.setAgentPreset('s-1', 'ptc')
+    host.sessions.setPermissionProjection('s-1', 'danger-full-access')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    fireEvent.click(await screen.findByRole('button', label))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /聊天模式/ }))
+    fireEvent.click(screen.getByRole('button', { name: /访问模式，当前/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /仅可查看/ }))
+    host.launch.failPermissionCatalog = true
+    await act(async () => patchMoyuHostPort({ modeSettings: undefined }))
+    await act(async () => patchMoyuHostPort({ modeSettings: settings }))
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: '只读就好' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(host.conversation.submits).toHaveLength(1))
+    expect(host.launch.presetSelectCalls).toEqual([{ sessionId: 's-1', preset: 'chat' }])
+    expect(host.sessions.commandCalls).toEqual([{ sessionId: 's-1', line: '/permission read-only' }])
+  })
+
+  it('关闭当前传统默认模式时等待新默认值，不能把名册第一项当成明确选择', async () => {
+    const { host, presets, settings, notify, label } = setupSessionModes()
+    host.launch.presetRoster = {
+      presets: [{ id: 'ptc' }, { id: 'chat' }, { id: 'standard', isDefault: true }],
+      legacyIds: ['standard'],
+      legacyEnabled: true,
+    }
+    host.sessions.setAgentPreset('s-1', 'standard')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    fireEvent.click(await screen.findByRole('button', label))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /传统模式/ }))
+    const gate = deferred<unknown>()
+    presets.list = async () => ({ ok: true, value: await gate.promise })
+    settings.legacyEnabled = false
+    act(notify)
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: '等待默认值' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await act(async () =>
+      gate.resolve({ presets: [{ id: 'ptc' }, { id: 'chat', isDefault: true }], legacyEnabled: false }),
+    )
+    expect(host.conversation.submits).toHaveLength(0)
+    expect(screen.getByRole('button', label).textContent).toContain('聊天模式')
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(host.launch.presetSelectCalls).toEqual([{ sessionId: 's-1', preset: 'chat' }]))
+  })
+
+  it('组合查询失败时不把已有会话标成默认聊天，刷新后回显未列入名册的模式 id', async () => {
+    const { host, presets, label, notify } = setupSessionModes()
+    host.launch.presetRoster = { presets: [{ id: 'chat', isDefault: true }, { id: 'ptc' }], legacyEnabled: false }
+    presets.composed = async () => ({ ok: false, error: { message: '暂不可用' } })
+    setup({ prefs: { moyuReveal: 'instant' } })
+    const picker = await screen.findByRole('button', label)
+    expect(picker.textContent).not.toContain('聊天模式')
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: '确认后再发' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(screen.getByRole('status').textContent).toContain('无法确认会话模式')
+    expect(host.conversation.submits).toHaveLength(0)
+    presets.composed = async () => ({ ok: true, value: 'research' })
+    await act(async () => notify())
+    expect(picker.textContent).toContain('research')
+  })
+
+  it('复用隐藏模式的空白会话时回显实际模式，唯一可切换项仍可选且不把旧别名列入菜单', async () => {
+    const { host, settings, label } = setupSessionModes()
+    settings.chatEnabled = false
+    settings.legacyEnabled = false
+    host.launch.presetRoster = {
+      presets: [{ id: 'ptc', isDefault: true }, { id: 'chat' }],
+      legacyEnabled: false,
+      unavailable: { cordis: { id: 'standard' } },
+    }
+    host.sessions.setAgentPreset('s-1', 'cordis')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    const picker = await screen.findByRole('button', label)
+    expect(picker.textContent).toContain('传统模式')
+    fireEvent.click(picker)
+    expect(screen.getAllByRole('menuitemradio')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /智能体模式/ }))
+    expect(screen.queryByRole('button', label)).toBeNull()
+  })
+
   it('模式菜单跟宿主名册：滤掉 broken 行、开发者工具关闭时藏 PTC / 极简、无描述行给「暂无描述。」', async () => {
     const { host } = setupLaunchHost()
     host.launch.presetRoster = {
@@ -2907,7 +3173,7 @@ describe('MoyuStage 工作区会话草稿', () => {
         { id: 'custom', name: '我的模式' },
       ],
     }
-    host.port.developerTools = { isEnabled: () => false }
+    host.port.modeSettings = { developerTools: false }
     bindMoyuWorkspace('w-1')
     setup({ prefs: { moyuReveal: 'instant' } })
     await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
@@ -2951,7 +3217,7 @@ describe('MoyuStage 工作区会话草稿', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: /PTC 模式/ }))
     expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }).textContent).toContain('PTC 模式')
 
-    host.port.developerTools = { isEnabled: () => false }
+    host.port.modeSettings = { developerTools: false }
     const box = screen.getByRole<HTMLTextAreaElement>('textbox')
     fireEvent.change(box, { target: { value: '跑一趟' } })
     await waitFor(() =>
@@ -2980,7 +3246,7 @@ describe('MoyuStage 工作区会话草稿', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: /PTC 模式/ }))
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
 
-    host.port.developerTools = { isEnabled: () => false }
+    host.port.modeSettings = { developerTools: false }
     fireEvent.click(screen.getByRole('button', { name: '工作区一' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '选择目标工作区「工作区二」' }))
     await waitFor(() => expect(host.connectCalls).toHaveLength(2))
@@ -3069,6 +3335,80 @@ describe('MoyuStage 工作区会话草稿', () => {
         { sessionId: 's-1', provider: 'deepseek', model: 'v4', reasoningEffort: 'low' },
       ]),
     )
+  })
+
+  it.each(['custom', 'external'])('访问模式 %s 无法在插件内开启时仍可切换为只读', async (current) => {
+    const { host } = setupLaunchHost()
+    host.launch.permissionCatalog = {
+      options: [
+        { value: 'read-only', name: 'read-only' },
+        { value: 'external', name: 'external', requiresConfirmation: true },
+      ],
+      defaultPreset: 'read-only',
+    }
+    host.sessions.setPermissionProjection('s-1', current)
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    const picker = await screen.findByRole('button', { name: /访问模式，当前/ })
+    expect(picker.textContent).not.toContain('仅可查看')
+    fireEvent.click(picker)
+    expect(screen.getByRole<HTMLButtonElement>('menuitemradio', { name: /external/i }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /仅可查看/ }))
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: '只读' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() =>
+      expect(host.sessions.commandCalls).toEqual([{ sessionId: 's-1', line: '/permission read-only' }]),
+    )
+  })
+
+  it('只读目录退场时拒绝沿用原有完全权限，恢复后能用原稿重试', async () => {
+    const { host } = setupLaunchHost()
+    host.sessions.setPermissionProjection('s-1', 'danger-full-access')
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    fireEvent.click(await screen.findByRole('button', { name: /访问模式，当前/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /仅可查看/ }))
+    await act(async () => patchMoyuHostPort({ permissionPresets: undefined }))
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: '保留原稿' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(screen.getByRole('status').textContent).toContain('访问模式暂不可用')
+    expect(host.conversation.submits).toHaveLength(0)
+    await act(async () => patchMoyuHostPort({ permissionPresets: host.port.permissionPresets }))
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(host.conversation.submits[0]?.draft).toBe('保留原稿'))
+    expect(host.sessions.commandCalls).toEqual([{ sessionId: 's-1', line: '/permission read-only' }])
+  })
+
+  it('新版自动模式须确认风险，取消不改变访问模式，确认后只提交 auto', async () => {
+    const { host } = setupLaunchHost()
+    host.launch.permissionCatalog = {
+      options: [
+        { value: 'workspace-write', name: 'workspace-write' },
+        { value: 'auto', name: 'auto', requiresConfirmation: true },
+        { value: 'unrecognized', name: 'external', requiresConfirmation: true },
+      ],
+      defaultPreset: 'workspace-write',
+    }
+    bindMoyuWorkspace('w-1')
+    setup({ prefs: { moyuReveal: 'instant' } })
+    const picker = await screen.findByRole('button', { name: '访问模式，当前：工作区内修改' })
+    fireEvent.click(picker)
+    expect(screen.getByRole<HTMLButtonElement>('menuitemradio', { name: /external/i }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /自动/ }))
+    const dialog = within(screen.getByRole('dialog', { name: /自动模式/ }))
+    expect(dialog.getByRole<HTMLButtonElement>('button', { name: '启用自动模式' }).disabled).toBe(true)
+    fireEvent.click(dialog.getByRole('button', { name: '取消' }))
+    expect(host.sessions.commandCalls).toEqual([])
+    fireEvent.click(picker)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /自动/ }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: /自动模式/ })).getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: '启用自动模式' }))
+    const box = screen.getByRole('textbox')
+    fireEvent.change(box, { target: { value: '试用自动模式' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(host.sessions.commandCalls).toEqual([{ sessionId: 's-1', line: '/permission auto' }]))
   })
 
   it('危险访问模式先弹确认并要求勾选风险知悉：取消不落选择，勾选确认后才随发射送达', async () => {

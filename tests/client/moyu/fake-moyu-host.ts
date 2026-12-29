@@ -94,7 +94,7 @@ export class FakeSessions implements ISessions {
   private readonly scopeCache = new Map<string, AgentContext>()
   private readonly projectionData = new Map<
     string,
-    { plan?: unknown; modelSelection?: unknown; permissions?: unknown }
+    { plan?: unknown; modelSelection?: unknown; permissions?: unknown; agentPreset?: string }
   >()
   private readonly projectionListeners = new Map<string, Set<() => void>>()
 
@@ -108,6 +108,11 @@ export class FakeSessions implements ISessions {
     const prev = this.projectionData.get(sessionId) ?? {}
     this.projectionData.set(sessionId, { ...prev, plan: { active, pending } })
     this.notifyProjection(sessionId, 'plan')
+  }
+
+  setAgentPreset(sessionId: string, agentPreset: string): void {
+    this.projectionData.set(sessionId, { ...this.projectionData.get(sessionId), agentPreset })
+    this.notifyProjection(sessionId, 'agentPreset')
   }
 
   setModelProjection(
@@ -194,6 +199,7 @@ export class FakeSessions implements ISessions {
         if (name === 'plan') return entry?.plan
         if (name === 'modelSelection') return entry?.modelSelection
         if (name === 'permissions') return entry?.permissions
+        if (name === 'agentPreset') return entry?.agentPreset
         return undefined
       },
       subscribe: (listener: () => void) => {
@@ -741,6 +747,9 @@ export class FakeWorkspaces implements IWorkspaces {
     for (const listener of [...this.listeners]) listener()
   }
 
+  // 夹具中的工作区均在安装目录之外。
+  insideInstallationDirectory = async (): Promise<boolean> => false
+
   /** 工作区命令面（注册 / 改名 / 归档…）不归摸鱼舞台：触到即炸，不猜行为。 */
   create = (): never => notWired('workspaces.create')
   initializeDefault = (): never => notWired('workspaces.initializeDefault')
@@ -1031,6 +1040,7 @@ export function makeFakeMoyuHost(options: { launchFaces?: boolean } = {}): FakeM
           seq += 1
           const sessionId = host.reuseSessionId ?? `s-${seq}`
           sessions.knownSessionIds.add(sessionId)
+          if (options?.agentPreset !== undefined) sessions.setAgentPreset(sessionId, options.agentPreset)
           host.connectCalls.push({
             workspaceId: String(workspaceId),
             sessionId,
@@ -1064,6 +1074,7 @@ export function makeFakeMoyuHost(options: { launchFaces?: boolean } = {}): FakeM
           : { ok: true, value: launch.presetRoster },
       select: async (sessionId, preset) => {
         launch.presetSelectCalls.push({ sessionId: String(sessionId), preset })
+        sessions.setAgentPreset(String(sessionId), preset)
         return { ok: true, value: undefined }
       },
     }

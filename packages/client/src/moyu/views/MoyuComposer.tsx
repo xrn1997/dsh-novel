@@ -8,8 +8,7 @@ import { Dialog } from '../../ui/dialog.js'
 import { useIsomorphicLayoutEffect } from '../../app/use-isomorphic-layout-effect.js'
 import { useStore } from '../../app/store.js'
 import { MOYU_COMPOSER_MAX_HEIGHT } from '../geometry.js'
-import { loadMoyuLaunchCatalog } from '../choices.js'
-import type { MoyuLaunchCatalog, MoyuPermissionOption } from '../choices.js'
+import type { MoyuPermissionOption } from '../choices.js'
 import { moyuHostStore, moyuWorkspaceStore, refreshMoyuHostPort, refreshMoyuWorkspaces } from '../host.js'
 import { moyuDraftStore } from '../draft.js'
 import { moyuDraftSegments, moyuDraftTokens } from '../tokens.js'
@@ -53,12 +52,7 @@ export function useMoyuComposer(input: MoyuComposerInput) {
     return refreshMoyuWorkspaces(hostPort)
   }, [hostPort])
 
-  // 发射台三项宿主新会话参数（模式 / 访问模式 / 模型）：目录随端口读一次，选择只服务下一次发射。
-  const [launchCatalog, setLaunchCatalog] = useState<MoyuLaunchCatalog>({
-    presets: null,
-    permissions: null,
-    models: null,
-  })
+  // 访问模式与模型随端口读一次，会话模式还跟踪宿主设置；选择只服务下一次发射。
   const [presetChoice, setPresetChoice] = useState<string | null>(null)
   const [permissionChoice, setPermissionChoice] = useState<string | null>(null)
   const [modelChoice, setModelChoice] = useState<{ provider: string; model: string; reasoningEffort?: string } | null>(
@@ -66,16 +60,34 @@ export function useMoyuComposer(input: MoyuComposerInput) {
   )
   const [permissionConfirm, setPermissionConfirm] = useState<MoyuPermissionOption | null>(null)
   const [permissionAck, setPermissionAck] = useState(false)
+  const {
+    launchCatalog,
+    selectedPresetId,
+    presetRow,
+    permissionRow,
+    modelRow,
+    modelGroups,
+    effectiveEffort,
+    effortChoices,
+    effortLabel,
+    launchChoicesOf,
+    pickPermission,
+  } = useMoyuLaunch({
+    t,
+    hostPort,
+    presetChoice,
+    setPresetChoice,
+    permissionChoice,
+    modelChoice,
+    draftSnapshot,
+    setMenu,
+    setPermissionChoice,
+    setPermissionAck,
+    setPermissionConfirm,
+  })
   useEffect(() => {
-    if (hostPort === null) return
-    let alive = true
-    void loadMoyuLaunchCatalog(hostPort).then((catalog) => {
-      if (alive) setLaunchCatalog(catalog)
-    })
-    return () => {
-      alive = false
-    }
-  }, [hostPort])
+    if (presetRow === null) setMenu((menu) => (menu === 'preset' ? null : menu))
+  }, [presetRow, setMenu])
 
   /** 同步草稿清空时的高度复位（submitComposer 清空 draft 后还原 1 行高度）。 */
   useIsomorphicLayoutEffect(() => {
@@ -106,9 +118,7 @@ export function useMoyuComposer(input: MoyuComposerInput) {
     workspace,
     draftSnapshot,
     draft,
-    presetChoice,
-    launchCatalog,
-    developerTools: hostPort?.developerTools?.isEnabled() ?? true,
+    selectedPresetId,
     t,
     setMenu,
     setToast,
@@ -124,30 +134,6 @@ export function useMoyuComposer(input: MoyuComposerInput) {
     commandController,
     setMenu,
     inputRef,
-  })
-
-  const {
-    presetRow,
-    permissionRow,
-    modelRow,
-    modelGroups,
-    effectiveEffort,
-    effortChoices,
-    effortLabel,
-    launchChoicesOf,
-    pickPermission,
-  } = useMoyuLaunch({
-    t,
-    launchCatalog,
-    developerTools: hostPort?.developerTools?.isEnabled() ?? true,
-    presetChoice,
-    permissionChoice,
-    modelChoice,
-    draftSnapshot,
-    setMenu,
-    setPermissionChoice,
-    setPermissionAck,
-    setPermissionConfirm,
   })
 
   const { submitComposer } = useMoyuSubmit({
@@ -175,7 +161,6 @@ export function useMoyuComposer(input: MoyuComposerInput) {
     inputRef,
     fileInputRef,
     launchCatalog,
-    presetChoice,
     setPresetChoice,
     permissionChoice,
     setPermissionChoice,
@@ -383,27 +368,23 @@ export function MoyuPermissionDialog({
 }): ReactNode {
   const { permissionConfirm } = composer
   if (permissionConfirm === null) return null
+  const confirmation =
+    permissionConfirm.value !== 'auto'
+      ? 'confirmFull'
+      : permissionConfirm.requiresConfirmation
+        ? 'confirmAutoMode'
+        : 'confirmAuto'
+  const closeConfirmation = () => {
+    composer.setPermissionConfirm(null)
+    composer.setPermissionAck(false)
+  }
   return (
     <Dialog
-      title={
-        permissionConfirm.value === 'auto'
-          ? t('reader.moyu.launch.confirmAutoTitle')
-          : t('reader.moyu.launch.confirmFullTitle')
-      }
-      onClose={() => {
-        composer.setPermissionConfirm(null)
-        composer.setPermissionAck(false)
-      }}
+      title={t(`reader.moyu.launch.${confirmation}Title`)}
+      onClose={closeConfirmation}
       actions={
         <>
-          <button
-            type="button"
-            className="novel-btn"
-            onClick={() => {
-              composer.setPermissionConfirm(null)
-              composer.setPermissionAck(false)
-            }}
-          >
+          <button type="button" className="novel-btn" onClick={closeConfirmation}>
             {t('reader.moyu.launch.confirmCancel')}
           </button>
           <button
@@ -412,22 +393,15 @@ export function MoyuPermissionDialog({
             disabled={!composer.permissionAck}
             onClick={() => {
               composer.setPermissionChoice(permissionConfirm.value)
-              composer.setPermissionConfirm(null)
-              composer.setPermissionAck(false)
+              closeConfirmation()
             }}
           >
-            {permissionConfirm.value === 'auto'
-              ? t('reader.moyu.launch.confirmAutoEnable')
-              : t('reader.moyu.launch.confirmFullEnable')}
+            {t(`reader.moyu.launch.${confirmation}Enable`)}
           </button>
         </>
       }
     >
-      <p className="novel-moyu-confirm-note">
-        {permissionConfirm.value === 'auto'
-          ? t('reader.moyu.launch.confirmAutoDesc')
-          : t('reader.moyu.launch.confirmFullDesc')}
-      </p>
+      <p className="novel-moyu-confirm-note">{t(`reader.moyu.launch.${confirmation}Desc`)}</p>
       <label className="novel-moyu-confirm-ack">
         <input
           type="checkbox"

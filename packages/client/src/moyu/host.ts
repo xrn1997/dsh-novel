@@ -161,12 +161,7 @@ export interface MoyuHostPort {
   /** 工作区入口：隐藏连接空白会话与精确导航。 */
   uiWorkspace?: Pick<UiWorkspace, 'connectWorkspace' | 'openSession'> | undefined
   /** Agent 预设目录与空白会话预设切换。 */
-  agentPresets?:
-    | {
-        list(): Promise<MoyuRemoteOutcome<unknown>>
-        select(sessionId: MoyuSessionId, preset: string): Promise<MoyuRemoteOutcome<unknown>>
-      }
-    | undefined
+  agentPresets?: MoyuPresetFace | undefined
   /** 访问模式目录（发射台权限 chip 的数据源）。 */
   permissionPresets?: { catalog(): Promise<MoyuRemoteOutcome<unknown>> } | undefined
   /** 模型目录远端（发射台模型 chip 的数据源）：新宿主目录归 `remote.models`，旧宿主仍是会话域的 `modelCatalog`；模型选择始终归会话域。 */
@@ -189,8 +184,15 @@ export interface MoyuHostPort {
     | undefined
   /** 「浏览更多插件」的导航面（可选、可缺席；Discover tab 无公开动词）。 */
   pluginNavigation?: { openList(): void } | undefined
-  /** 宿主「开发者工具」偏好的只读窄面；缺席＝按开启处理（不误伤 PTC / 极简）。 */
-  developerTools?: { isEnabled(): boolean } | undefined
+  /** 旧宿主用开发者工具筛选模式，新宿主单独控制聊天模式与传统模式。 */
+  modeSettings?:
+    | {
+        readonly developerTools?: boolean
+        readonly chatEnabled?: boolean | undefined
+        readonly legacyEnabled?: boolean | undefined
+        subscribe?(listener: (source?: 'view' | 'registry') => void): () => void
+      }
+    | undefined
 }
 
 export type MoyuRemoteOutcome<T> =
@@ -199,6 +201,7 @@ export type MoyuRemoteOutcome<T> =
 
 interface MoyuPresetFace {
   list(): Promise<MoyuRemoteOutcome<unknown>>
+  composed?(sessionId: MoyuSessionId): Promise<MoyuRemoteOutcome<unknown>>
   select(sessionId: MoyuSessionId, preset: string): Promise<MoyuRemoteOutcome<unknown>>
 }
 
@@ -219,18 +222,45 @@ interface MoyuSessionRemoteFace {
   }): Promise<MoyuRemoteOutcome<unknown>>
 }
 
-/** 宿主设置服务的窄镜像：只读 `ui-settings.enabled`（「开发者工具」开关）。 */
-interface MoyuConfigFormsLike {
-  get?(entryId: string): { getSnapshot?: () => { value?: { enabled?: unknown } } | undefined } | undefined
+interface ModeForm {
+  getSnapshot?():
+    | { status?: string; value?: { enabled?: unknown; chatEnabled?: unknown; legacyEnabled?: unknown } }
+    | undefined
+  subscribe?(listener: () => void): () => void
 }
 
-/** 读「开发者工具」偏好：只有宿主明确关闭时才返回 false；文档未载入 / 形状不认都按开启处理。 */
-function developerToolsFaceOf(forms: unknown): MoyuHostPort['developerTools'] {
-  const form = (forms as MoyuConfigFormsLike | undefined)?.get?.('ui-settings')
-  const getSnapshot = form?.getSnapshot
-  const readSnapshot = typeof getSnapshot === 'function' ? getSnapshot.bind(form) : undefined
-  if (readSnapshot === undefined) return undefined
-  return { isEnabled: () => readSnapshot()?.value?.enabled !== false }
+/** 视图开关只在本地生效。传统模式关闭时先按上次名册的 legacyIds 撤下，再重读宿主可选集。 */
+function modeSettingsOf(forms: unknown): MoyuHostPort['modeSettings'] {
+  const service = forms as { get?(entryId: string): ModeForm | undefined } | undefined
+  if (typeof service?.get !== 'function') return undefined
+  const tools = service.get('ui-settings')
+  const chat = service.get('ui-agent-preset')
+  const registry = service.get('agent-preset-registry')
+  return {
+    get developerTools() {
+      return tools?.getSnapshot?.()?.value?.enabled !== false
+    },
+    get chatEnabled() {
+      const snapshot = chat?.getSnapshot?.()
+      return snapshot?.status === 'ready' ? snapshot.value?.chatEnabled === true : undefined
+    },
+    get legacyEnabled() {
+      const snapshot = registry?.getSnapshot?.()
+      return snapshot?.status === 'ready' && typeof snapshot.value?.legacyEnabled === 'boolean'
+        ? snapshot.value.legacyEnabled
+        : undefined
+    },
+    subscribe(listener) {
+      const disposers = [
+        tools?.subscribe?.(() => listener('view')),
+        chat?.subscribe?.(() => listener('view')),
+        registry?.subscribe?.(() => listener('registry')),
+      ]
+      return () => {
+        for (const off of disposers) off?.()
+      }
+    },
+  }
 }
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
@@ -271,7 +301,7 @@ export function moyuHostPortOf(ctx: Context): MoyuHostPort {
     commandUi: read('commandUi') as MoyuCommandUiPort | undefined,
     uiWorkspace: read('uiWorkspace') as Pick<UiWorkspace, 'connectWorkspace' | 'openSession'> | undefined,
     pluginNavigation: read('pluginNavigation') as { openList(): void } | undefined,
-    developerTools: developerToolsFaceOf(read('configForms')),
+    modeSettings: modeSettingsOf(read('configForms')),
   }
 }
 
@@ -351,10 +381,10 @@ export function watchMoyuHostServices(ctx: Context, reread: () => MoyuHostPort):
       }
     })
   }
-  // 「开发者工具」偏好来自 configForms：晚到 / 退场同样增量并进端口（不在 faces 里是因为端口键叫 developerTools）。
+  // 会话模式偏好来自 configForms，跟随设置服务晚到、卸载与替换。
   ctx.inject(['configForms'], () => {
-    patchMoyuHostPort({ developerTools: reread().developerTools })
-    return () => patchMoyuHostPort({ developerTools: undefined })
+    patchMoyuHostPort({ modeSettings: reread().modeSettings })
+    return () => patchMoyuHostPort({ modeSettings: undefined })
   })
 }
 
@@ -378,9 +408,7 @@ export function watchMoyuLaunchFaces(ctx: Context): void {
   injectAssociated(ctx, 'remote:agentPresets', (scope) => {
     const face = (scope as unknown as { remote?: { agentPresets?: MoyuPresetFace } }).remote?.agentPresets
     if (face === undefined) return
-    patchMoyuHostPort({
-      agentPresets: { list: () => face.list(), select: (sessionId, preset) => face.select(sessionId, preset) },
-    })
+    patchMoyuHostPort({ agentPresets: face })
     return () => patchMoyuHostPort({ agentPresets: undefined })
   })
   injectAssociated(ctx, 'remote:permissionPresets', (scope) => {

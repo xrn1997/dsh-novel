@@ -22,6 +22,7 @@ export interface MoyuDraftSnapshot {
   lexicon: MoyuLexicon
   uploads: DraftFileUploads
   planActive: boolean
+  sessionPreset: string | null
   sessionModel: { provider: string; model: string; reasoningEffort?: string } | null
   sessionPermission: string | null
   message: string | null
@@ -51,6 +52,8 @@ export interface MoyuDraftLease {
   /** 建立租约时工作区默认环境的主目录；0.4+ 宿主修改主目录时用于对齐干净空白会话。 */
   workspacePath?: string
   sessionId: MoyuSessionId
+  /** 请求建立空白会话或切换成功时记下的模式，仅在宿主没有投影时使用。 */
+  requestedPreset: string | null
   reference: SessionReference
   actx: AgentContext
   input: MoyuSessionInput
@@ -75,6 +78,7 @@ export const initialSnapshot: MoyuDraftSnapshot = {
   lexicon: new Map(),
   uploads: {},
   planActive: false,
+  sessionPreset: null,
   sessionModel: null,
   sessionPermission: null,
   message: null,

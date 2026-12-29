@@ -4,8 +4,6 @@ import type { AgentContext } from '@deepseek-ai/dsh-api-session-controller/clien
 import type { Translate } from '../../copy/index.js'
 import type { MoyuDraftSnapshot } from '../draft.js'
 import { bindMoyuDraft } from '../draft.js'
-import type { MoyuLaunchCatalog } from '../choices.js'
-import { isPresetOffered, presetById } from '../choices.js'
 import type { MoyuHostPort, MoyuWorkspaceOption, MoyuWorkspaceState } from '../host.js'
 import { bindMoyuWorkspace, moyuLeaseFacesReady } from '../host.js'
 import type { MoyuInputTriggerController, MoyuPopupController } from '../host.js'
@@ -36,25 +34,12 @@ export function useMoyuDraftBinding(input: {
   workspace: MoyuWorkspaceState
   draftSnapshot: MoyuDraftSnapshot
   draft: string
-  presetChoice: string | null
-  launchCatalog: MoyuLaunchCatalog
-  developerTools: boolean
+  selectedPresetId: string | undefined
   t: Translate
   setMenu: Dispatch<SetStateAction<MoyuMenuKey>>
   setToast: (message: string) => void
 }): MoyuDraftBinding {
-  const {
-    hostPort,
-    workspace,
-    draftSnapshot,
-    draft,
-    presetChoice,
-    launchCatalog,
-    developerTools,
-    t,
-    setMenu,
-    setToast,
-  } = input
+  const { hostPort, workspace, draftSnapshot, draft, selectedPresetId, t, setMenu, setToast } = input
   const entryReady = hostPort !== null && moyuLeaseFacesReady(hostPort) && workspace.available
   const boundWorkspace = entryReady
     ? (workspace.options.find((option) => option.workspaceId === workspace.boundId) ?? null)
@@ -67,16 +52,13 @@ export function useMoyuDraftBinding(input: {
     const upload = draftSnapshot.uploads[attachment.id]
     return upload?.status === 'uploading' || upload?.status === 'error'
   })
-  // 绑工作区送达的预设与发射同判据：不可提供（broken / 开发者工具关闭）的选择按宿主缺省，不送旧 id。
-  const chosen = presetById(launchCatalog, presetChoice)
-  const offeredChoice = chosen !== null && isPresetOffered(chosen, developerTools) ? presetChoice : null
-  const presetChoiceRef = useRef(offeredChoice)
-  presetChoiceRef.current = offeredChoice
+  const presetChoiceRef = useRef(selectedPresetId)
+  presetChoiceRef.current = selectedPresetId
   const boundWorkspaceId = boundWorkspace?.workspaceId
   const boundWorkspacePath = boundWorkspace?.path
   useEffect(() => {
     if (hostPort === null || boundWorkspaceId === undefined) return
-    void bindMoyuDraft(hostPort, boundWorkspaceId, presetChoiceRef.current ?? undefined, boundWorkspacePath)
+    void bindMoyuDraft(hostPort, boundWorkspaceId, presetChoiceRef.current, boundWorkspacePath)
   }, [hostPort, boundWorkspaceId, boundWorkspacePath])
   const draftActx = useMemo(() => {
     if (hostPort?.sessions === undefined || draftSnapshot.sessionId === null) return null

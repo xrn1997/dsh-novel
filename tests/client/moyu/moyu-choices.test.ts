@@ -7,6 +7,7 @@ import {
   effortChoicesOf,
   effortLabelOf,
   filterModelGroups,
+  isPermissionSelectable,
   isPresetOffered,
   isPresetSelectable,
   loadMoyuLaunchCatalog,
@@ -71,6 +72,18 @@ describe('摸鱼发射参数目录', () => {
     expect(parsePermissionCatalog({ options: [], defaultPreset: 'x' })?.options).toEqual([])
   })
 
+  it('宿主要求确认的访问模式只提供已有对应风险提示的选项', () => {
+    const catalog = parsePermissionCatalog({
+      options: [
+        { value: 'auto', name: 'auto', requiresConfirmation: true },
+        { value: 'external', name: 'external', requiresConfirmation: true },
+        { value: 'custom', name: 'custom' },
+      ],
+      defaultPreset: 'custom',
+    })
+    expect(catalog?.options.filter(isPermissionSelectable).map((option) => option.value)).toEqual(['auto', 'custom'])
+  })
+
   it('模型目录：按提供商分组展平路由，推理档取 defaultEffort；缺省路由可缺席', () => {
     const parsed = parseModelCatalog({
       default: { provider: 'p1', model: 'm1' },
@@ -127,6 +140,17 @@ describe('摸鱼发射参数目录', () => {
       name: '我的模式',
       description: '自述',
     })
+  })
+
+  it('新版仅按聊天设置隐藏内置的非默认聊天模式，不会隐藏默认项或同名自定义项', () => {
+    const modes = (entry: object) => parsePresetRoster({ presets: [entry], unavailable: {} }) ?? []
+    const visible = (entry: object) => modes(entry).filter((row) => isPresetOffered(row, false))
+    expect(visible({ id: 'chat' })).toHaveLength(0)
+    expect(visible({ id: 'chat', isDefault: true })).toHaveLength(1)
+    expect(visible({ id: 'chat', name: '访谈' })).toHaveLength(1)
+    expect(visible({ id: 'minimal' })).toHaveLength(1)
+    expect(visible({ id: 'ptc', broken: 'missing plugin' })).toHaveLength(0)
+    expect(visible({ id: 'cordis', name: '我的插件' }).map((row) => presetText(row, t).name)).toEqual(['我的插件'])
   })
 
   it('名册 broken 与开发者工具档：坏行不可选，PTC / 极简跟随宿主开关，自定义同名不受影响', () => {

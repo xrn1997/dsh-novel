@@ -1,6 +1,6 @@
 import type { RefObject } from 'react'
 import type { Translate } from '../../copy/index.js'
-import type { MoyuLaunchChoices } from '../host.js'
+import type { MoyuLaunchState } from './use-moyu-launch.js'
 import type { MoyuHostPort } from '../host.js'
 import { submitMoyuDraft } from '../draft.js'
 import type { MoyuMenuKey } from '../stage-chrome.js'
@@ -12,7 +12,7 @@ export function useMoyuSubmit(input: {
   launchingRef: RefObject<boolean>
   hasDraftContent: boolean
   boundWorkspace: { workspaceId: string } | null
-  launchChoicesOf: () => MoyuLaunchChoices | undefined
+  launchChoicesOf: MoyuLaunchState['launchChoicesOf']
   setMenu: (menu: MoyuMenuKey) => void
   setToast: (message: string) => void
   setPresetChoice: (value: null) => void
@@ -44,9 +44,14 @@ export function useMoyuSubmit(input: {
       setToast(t('reader.moyu.workspace.needChoose'))
       return
     }
+    const choices = launchChoicesOf()
+    if (choices !== undefined && 'error' in choices) {
+      setToast(choices.error)
+      return
+    }
     launchingRef.current = true
     setLaunching(true)
-    void submitMoyuDraft(hostPort, launchChoicesOf(), t)
+    void submitMoyuDraft(hostPort, choices, t)
       .then((outcome) => {
         if (outcome.kind === 'submitted' || outcome.kind === 'accepted') {
           setPresetChoice(null)
