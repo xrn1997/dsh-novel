@@ -1,6 +1,6 @@
 # dsh-novel
 
-[![npm version](https://img.shields.io/npm/v/@xrn1997/dsh-novel.svg)](https://www.npmjs.com/package/@xrn1997/dsh-novel) [![Tested with DSH 0.2.2-rc.1 … 0.4.0-rc.1](https://img.shields.io/badge/DSH-0.2.2--rc.1%20%E2%80%A6%200.4.0--rc.1-brightgreen)](#兼容性) [![CI](https://github.com/xrn1997/dsh-novel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xrn1997/dsh-novel/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![npm version](https://img.shields.io/npm/v/@xrn1997/dsh-novel.svg)](https://www.npmjs.com/package/@xrn1997/dsh-novel) [![Tested with DSH 0.2.2-rc.1 … 0.4.1-alpha.1](https://img.shields.io/badge/DSH-0.2.2--rc.1%20%E2%80%A6%200.4.1--alpha.1-brightgreen)](#兼容性) [![CI](https://github.com/xrn1997/dsh-novel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xrn1997/dsh-novel/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 **在 DeepSeek Harness（DSH）里读小说、看文档、听有声剧。** 导入本地文件就能读，也可以用自己的 [legado](https://github.com/gedoor/legado) 书源跨站搜书、对比更新。阅读和听书共用进度，切回书架也能继续听。
 
@@ -211,7 +211,7 @@ DSH 安装范围为 `>=0.2.2-rc.1 <0.5.0-0`。安装范围和实测记录分别�
 
 <details>
 <summary>已在真机验证的 DSH 版本</summary>
-<p>0.2.2-rc.1、0.2.2-rc.3、0.2.2-rc.5、0.2.3-alpha.4、0.3.0-rc.1、0.3.0-rc.2、0.3.0-rc.3、0.3.0-rc.4、0.3.0-rc.5、0.4.0-alpha.1、0.4.0-alpha.2、0.4.0-rc.1</p>
+<p>0.2.2-rc.1、0.2.2-rc.3、0.2.2-rc.5、0.2.3-alpha.4、0.3.0-rc.1、0.3.0-rc.2、0.3.0-rc.3、0.3.0-rc.4、0.3.0-rc.5、0.4.0-alpha.1、0.4.0-alpha.2、0.4.0-rc.1、0.4.0-rc.2、0.4.1-alpha.1</p>
 </details>
 
 ## 反馈与贡献

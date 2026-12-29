@@ -415,7 +415,7 @@ describe('mountAgentTools：唯一的 agent/created 观察与一次 agents.list(
     mountedTools.dispose()
   })
 
-  it('投递面注册硬失败上报 reportError；卸载先于安装完成也会把刚装好的那份当场收掉', async () => {
+  it('投递面注册硬失败上报 reportError', async () => {
     const live = liveConfig({ agentTools: 'always' })
     const host = fakeHost({ agents: [] })
     const reportError = vi.fn()
@@ -432,28 +432,41 @@ describe('mountAgentTools：唯一的 agent/created 观察与一次 agents.list(
     await vi.waitFor(() => expect(reportError).toHaveBeenCalledTimes(1))
     expect(host.registered).toHaveLength(0)
     mountedTools.dispose()
+  })
 
-    let release: (() => void) | undefined
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const host2 = fakeHost({ agents: [] })
-    const registry2 = fakeRegistry()
-    const late = mountAgentTools({
-      host: host2.host,
+  it.each([
+    ['registry', 'fiber'],
+    ['fallback', 'fiber'],
+    ['registry', 'effect'],
+    ['fallback', 'effect'],
+  ])('%s 在 %s 卸载后才完成动态导入，不再向宿主注册或误报故障', async (path, source) => {
+    const host = fakeHost({ agents: [] })
+    const registry = fakeRegistry()
+    const include = vi.spyOn(host.host.tools, 'include')
+    const reportError = vi.fn()
+    const gate = Promise.withResolvers<undefined>()
+    const unloading = new AbortController()
+    const mounted = mountAgentTools({
+      host: host.host,
+      signal: unloading.signal,
       service: {} as unknown as ReadingService,
       config: liveConfig({ agentTools: 'always' }).config,
       warn: vi.fn(),
+      reportError,
       loadRegistry: async () => {
-        await gate
-        return registry2.ctor
+        await gate.promise
+        return path === 'registry' ? registry.ctor : undefined
       },
     })
-    late.dispose()
-    release?.()
-    await vi.waitFor(() => expect(registry2.disposed).toEqual(names))
-    expect(host2.included).toHaveLength(0)
-    expect(host2.listenerCount('agent/created')).toBe(0)
+    if (source === 'fiber') unloading.abort()
+    else mounted.dispose()
+    gate.resolve(undefined)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(include).not.toHaveBeenCalled()
+    expect(host.registered).toHaveLength(0)
+    mounted.dispose()
+    expect(host.listenerCount('agent/created')).toBe(0)
+    expect(reportError).not.toHaveBeenCalled()
   })
 
   it('缺 skills 服务时按需档退化为常驻并留痕，不阻断工具注册', async () => {

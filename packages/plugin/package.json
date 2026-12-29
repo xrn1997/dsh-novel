@@ -84,7 +84,9 @@
       "0.3.0-rc.5": "compatible",
       "0.4.0-alpha.1": "compatible",
       "0.4.0-alpha.2": "compatible",
-      "0.4.0-rc.1": "compatible"
+      "0.4.0-rc.1": "compatible",
+      "0.4.0-rc.2": "compatible",
+      "0.4.1-alpha.1": "compatible"
     }
   },
   "scripts": {
@@ -100,17 +102,17 @@
     "iconv-lite": "^0.7.3"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.3.0",
-    "@deepseek-ai/dsh-api-session-controller": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-api-workspace-controller": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-commands": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-input-trigger": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-commands": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-conversation": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-workspace": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-text-to-speech": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
-    "@deepseek-ai/schemastery": "~3.21.0",
+    "@deepseek-ai/cordis": "~4.3.1-alpha.1",
+    "@deepseek-ai/dsh-api-session-controller": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-api-workspace-controller": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-commands": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-input-trigger": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-ui-commands": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-ui-conversation": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-ui-workspace": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-text-to-speech": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-tools": "0.4.1-alpha.1",
+    "@deepseek-ai/schemastery": "~3.21.1-alpha.1",
     "@dsh-novel/client": "workspace:*",
     "@dsh-novel/engine": "workspace:*",
     "@dsh-novel/server": "workspace:*",

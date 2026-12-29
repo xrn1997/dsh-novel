@@ -75,7 +75,7 @@ describe('包形态声明', () => {
     expect(asHost('0.2.2-rc.1'), '支持地板必须在窗口内').toBe(true)
     expect(asHost('0.1.7-rc.1'), '窗口外的旧线不许放行').toBe(false)
     // 天花板必须是下一条线的起点：`<0.5.0` 在 includePrerelease 语义下会放行 0.5.0-alpha.1
-    expect(asHost('0.4.0-rc.1'), '新代次必须在窗口内').toBe(true)
+    expect(asHost('0.4.1-alpha.1'), '新代次必须在窗口内').toBe(true)
     expect(asHost('0.5.0-alpha.1'), '天花板越过下一条线').toBe(false)
     // 范围会原样进市场清单卡的一行字段：不写成长串组合，这里留 256 的防御上界。
     expect(range.length).toBeLessThanOrEqual(256)
@@ -93,6 +93,12 @@ describe('包形态声明', () => {
       .reduce((a, b) => (cmpVer(b, a) > 0 ? b : a))
     // devDep 编译于比声称兼容的宿主更老的类型面 = 假绿
     expect(cmpVer(verTuple(dev), newest)).toBeGreaterThanOrEqual(0)
+    // tsc 也会从工作区根和源码包解析类型，只升发布包会漏掉实际参与编译的旧契约。
+    for (const file of ['package.json', 'packages/client/package.json', 'packages/server/package.json']) {
+      for (const [name, version] of Object.entries(recordAt(jsonOf(file), 'devDependencies'))) {
+        if (name.startsWith('@deepseek-ai/dsh-')) expect(version, `${file} 的 ${name} 与 dsh-tools 同号`).toBe(dev)
+      }
+    }
   })
   it('files 含挂载产物与包级文档', () => {
     const files = stringsAt(pkg, 'files')
@@ -292,6 +298,8 @@ describe('包形态声明', () => {
     expect(asHost('0.4.0-alpha.1')).toBe(true)
     expect(asHost('0.4.0-alpha.2')).toBe(true)
     expect(asHost('0.4.0-rc.1')).toBe(true)
+    expect(asHost('0.4.0-rc.2')).toBe(true)
+    expect(asHost('0.4.1-alpha.1')).toBe(true)
     expect(asHost('0.5.0-alpha.1')).toBe(false)
     const releases = recordAt(pkg, 'xrn1997', 'dshReleases')
     expect(Object.keys(releases).filter((version) => !asHost(version))).toEqual([])
@@ -381,9 +389,13 @@ describe('依赖边界：宿主语音服务的类型只借不依赖', () => {
       .sort()
     expect([...hostTypePackages].sort(), '宿主契约家族新增 devDep 时要同步补进 hostTypePackages').toEqual(family)
     const dshTools = textAt(pkg, 'devDependencies', '@deepseek-ai/dsh-tools')
+    const sources = [...sourceFiles('packages/client/src'), ...sourceFiles('packages/server/src')].map((file) => ({
+      file,
+      source: sourceOf(file),
+    }))
     for (const name of hostTypePackages) {
       const valueImport = valueImportOf(name)
-      const offenders = sourceFiles('packages/server/src').filter((file) => valueImport.test(sourceOf(file)))
+      const offenders = sources.filter(({ source }) => valueImport.test(source)).map(({ file }) => file)
       expect(offenders, `以下源文件把 ${name} 当运行时依赖引入了`).toEqual([])
       expect(recordAt(pkg, 'dependencies')[name]).toBeUndefined()
       expect(typeof dev[name]).toBe('string')

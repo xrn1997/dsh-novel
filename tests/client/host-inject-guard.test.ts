@@ -51,7 +51,7 @@ async function probeUnderTracker(
   })
   for (const [name, value] of Object.entries(provide ?? {})) root.reflect.provide(name, value)
   const out: ProbeResult = { error: null, value: undefined, injected }
-  root.plugin({
+  root.use({
     name: 'probe',
     inject: ['slots', 'layout'],
     apply(ctx) {
@@ -138,7 +138,7 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
     const sessions = { binding: () => undefined }
     const inputTriggers = { sessionOf: () => undefined }
     const commandUi = { popupFor: () => undefined }
-    root.plugin({
+    root.use({
       name: 'probe',
       inject: [],
       apply(ctx) {
@@ -175,7 +175,7 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
         /* 空动作 */
       },
     })
-    root.plugin({
+    root.use({
       name: 'probe',
       inject: ['slots', 'layout'],
       apply(ctx) {
@@ -255,7 +255,7 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
       setBundleEnabled: async () => ({ ok: false as const, error: { message: 'noop' } }),
     }
     // 宿主由独立兄弟插件 fiber 以冒号注册全部关联子服务（挂在 root 上会绕过兄弟隔离）。
-    root.plugin({
+    root.use({
       name: 'host-remote-provider',
       apply(ctx) {
         new FakeRemoteService(ctx)
@@ -269,7 +269,7 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
 
     // 正控：未声明 remote:agentPresets 注入的 fiber 经 remote 追踪代理取子属性必须抛。
     let uninjectedError: unknown = null
-    root.plugin({
+    root.use({
       name: 'uninjected-probe',
       inject: ['remote'],
       apply(ctx) {
@@ -281,7 +281,7 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
       },
     })
 
-    const fiber = root.plugin({
+    const fiber = root.use({
       name: 'novel-client-04',
       inject: ['slots', 'layout'],
       apply(ctx) {

@@ -37,6 +37,8 @@ export async function loadAgentToolRegistry(): Promise<AgentToolRegistryCtor | u
 
 /** 宿主 `ctx` 在投递面上用到的窄口（`ADR-0020`：只声明本仓用到的成员）。 */
 export interface AgentSurfaceHost {
+  /** 动态导入和既有会话日志读取结束后，本次挂载可能已卸载。 */
+  signal?: AbortSignal
   tools: {
     register(tool: ToolDefinition, options?: { when?: ToolWhen }): () => void
     /** 新宿主的分面包含口；缺席 = 旧宿主。 */
@@ -119,6 +121,8 @@ export async function installAgentToolSurface(
 ): Promise<AgentToolSurface> {
   const tools = host.tools
   const ctor = tools.include === undefined ? undefined : await load()
+  // 新宿主卸载期间 tools.include / register 都会拒绝注册，旧代回退也必须在同一处止步。
+  host.signal?.throwIfAborted()
   const registered = new Map<string, () => void>()
   const clear = () => {
     for (const off of registered.values()) off()
@@ -235,6 +239,7 @@ export async function installAgentToolSurface(
     if (hydrate !== undefined) {
       const existing = agentsNow()?.list() ?? []
       await Promise.all(existing.map((agent) => hydrateSafely(agent)))
+      host.signal?.throwIfAborted()
     }
     reapply()
   } catch (e) {

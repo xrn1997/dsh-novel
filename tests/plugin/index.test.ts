@@ -731,9 +731,11 @@ describe('Cordis 插件入口', () => {
       disposeAll()
     }
   })
-  it('ready 前 disposer：不建服务、不注册也不漏，不把卸载取消当真故障', async () => {
+  it.each(['effect', 'fiber'])('ready 前 %s 卸载：不建服务、不注册也不漏，不把卸载取消当真故障', async (source) => {
     const dir = await makeTempDir('novel-entry2-')
     const { ctx, calls, disposeAll } = fakeCtx()
+    const unloading = new AbortController()
+    if (source === 'fiber') ctx.fiber = { signal: unloading.signal }
     const create = vi.spyOn(ReadingService, 'create').mockRejectedValue(new Error('unexpected create'))
     const errors: unknown[][] = []
     const errorSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
@@ -741,7 +743,9 @@ describe('Cordis 插件入口', () => {
     })
     try {
       mount(ctx, { dataDir: dir })
-      disposeAll() // ready 未到就卸载（readSystemProxy / 创建期 IO 窗口）
+      // 新 Cordis 进入 UNLOADING 时同步中止旧信号，effect 清理可能还在等其他任务。
+      if (source === 'fiber') unloading.abort()
+      else disposeAll()
       await tick(300) // 等过 ready 窗口，确认之后也不会补注册
       expect(calls.filter((c) => c.kind === 'route')).toHaveLength(0)
       expect(calls.filter((c) => c.kind === 'tool')).toHaveLength(0)
@@ -1234,7 +1238,7 @@ describe('Cordis 插件入口', () => {
       guard: () => () => undefined,
     })
     // 宿主由独立兄弟插件 fiber 以冒号注册关联子服务（挂在 root 上会绕过兄弟隔离）。
-    root.plugin({
+    root.use({
       name: 'host-auth-provider',
       apply(ctx) {
         ctx.provide('connection:authentication', {
@@ -1245,7 +1249,7 @@ describe('Cordis 插件入口', () => {
         })
       },
     })
-    root.plugin({
+    root.use({
       name: 'host-connection-provider',
       inject: ['connection:authentication'],
       apply(ctx) {
@@ -1255,7 +1259,7 @@ describe('Cordis 插件入口', () => {
 
     // 正控：只注入 connection、未注入 connection:authentication 的 fiber 裸读 connection 调 admit 必抛。
     let bareError: unknown = null
-    root.plugin({
+    root.use({
       name: 'bare-connection-probe',
       inject: ['connection'],
       apply(ctx) {
@@ -1268,7 +1272,7 @@ describe('Cordis 插件入口', () => {
       },
     })
 
-    const fiber = root.plugin({ name, inject, apply }, { dataDir: dir })
+    const fiber = root.use({ name, inject, apply }, { dataDir: dir })
     let server: http.Server | null = null
     try {
       await waitFor(() => registeredRoutes.length > 0)

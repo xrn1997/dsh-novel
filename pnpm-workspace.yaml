@@ -7,14 +7,13 @@ minimumReleaseAgeExclude:
   # 宿主编译依赖已逐个锁定版本。这里若再逐版列出，升级漏改一处就会在冷却期内挡住安装和测试。
   # 仅豁免这组包。若改用范围版本，需重新评估这条例外。
   - "@deepseek-ai/dsh-*"
-  # 宿主编译所依的传递依赖：pnpm 按发布冷却闸自动追加，由 frozen lockfile 的
-  # supply-chain 校验兜底；满 24h 后可删。
-  - '@deepseek-ai/cordis@4.1.0 || 4.2.0 || 4.2.1 || 4.2.2-alpha.4 || 4.3.0'
-  - '@deepseek-ai/cosmokit@1.9.0 || 1.10.0 || 1.10.1 || 1.10.2-alpha.4 || 1.11.0'
-  - '@deepseek-ai/schemastery@3.19.0 || 3.20.0 || 3.20.1 || 3.20.2-alpha.4 || 3.21.0'
-  - '@deepseek-ai/cordis-plugin-group@1.2.0 || 1.2.1 || 1.2.2-alpha.4 || 1.3.0'
-  - '@deepseek-ai/cordis-plugin-include@1.2.0 || 1.2.1 || 1.2.2-alpha.4 || 1.3.0'
-  - '@deepseek-ai/cordis-plugin-loader@1.2.0 || 1.2.1 || 1.2.2-alpha.4 || 1.3.0'
+  # 只豁免本次宿主依赖中仍在发布冷却期的版本。
+  - '@deepseek-ai/cordis@4.3.1-alpha.1'
+  - '@deepseek-ai/cosmokit@1.11.1-alpha.1'
+  - '@deepseek-ai/schemastery@3.21.1-alpha.1'
+  - '@deepseek-ai/cordis-plugin-group@1.3.1-alpha.1'
+  - '@deepseek-ai/cordis-plugin-include@1.3.1-alpha.1'
+  - '@deepseek-ai/cordis-plugin-loader@1.3.1-alpha.1'
 
 # 传递依赖里的 undici / ws 收敛到修好 advisory 的那一版：
 #   · undici：dsh-xiaomi-tts（dev-only，只借契约类型）自带 7.30.0，cheerio 的 ^7.19 也落在 7.x，
@@ -23,7 +22,12 @@ minimumReleaseAgeExclude:
 # 这条只改解析、不改任何包声明的意图：8.x 的 undici（jsdom 31 带一份，dev-only）不与 7.x 合并。
 # `packages/server` 的 `undici` 声明升级时记得同步这里的值。
 overrides:
-  "@deepseek-ai/dsh-brand": "0.4.0-rc.1"
-  "@deepseek-ai/dsh-session": "0.4.0-rc.1"
+  "@deepseek-ai/dsh-brand": "0.4.1-alpha.1"
+  "@deepseek-ai/dsh-session": "0.4.1-alpha.1"
+  # pnpm 11 自动合并 peer 时把 ~1.3.1-alpha.1 收窄到 >=1.3.1，漏掉唯一可用的预发布版。
+  # 这里与宿主的 Cordis 插件同版，切回稳定版后移除。
+  "@deepseek-ai/cordis-plugin-loader": "1.3.1-alpha.1"
+  "@deepseek-ai/cordis-plugin-include": "1.3.1-alpha.1"
+  "@deepseek-ai/cordis-plugin-group": "1.3.1-alpha.1"
   "undici@>=7.0.0 <8.0.0": 7.30.5
   "ws@>=8.0.0 <8.23.0": 8.23.0

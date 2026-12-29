@@ -22,6 +22,8 @@ export interface MountAgentToolsHost {
 
 export interface MountAgentToolsDeps {
   host: MountAgentToolsHost
+  /** 本次宿主执行的寿命，早于 effect 清理结束。 */
+  signal?: AbortSignal
   service: ToolReadingService
   config: ResolvedConfig
   warn: (...args: unknown[]) => void
@@ -49,7 +51,8 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 export function mountAgentTools(deps: MountAgentToolsDeps): MountedAgentTools {
   const { host, service, config, warn } = deps
   const cleanups = new Set<() => void>()
-  let disposed = false
+  const lifetime = new AbortController()
+  const signal = deps.signal === undefined ? lifetime.signal : AbortSignal.any([deps.signal, lifetime.signal])
 
   // ── 单次 agents.list()：弱引用跟踪 + agent/created 增量维护，不留死 agent 强引用；get(id) 按用时现查。 ──
   const knownAgentRefs = new Set<WeakRef<Record<string, unknown>>>()
@@ -131,6 +134,7 @@ export function mountAgentTools(deps: MountAgentToolsDeps): MountedAgentTools {
     effect: (run, label) => host.effect(run, label),
   }
   const agentSurfaceHost: AgentSurfaceHost = {
+    signal,
     tools: host.tools,
     get: readGet,
     // 投递面的 agent/created 由本模块唯一监听（否则会与暴露面各订一份）。
@@ -150,7 +154,7 @@ export function mountAgentTools(deps: MountAgentToolsDeps): MountedAgentTools {
     }
     cleanups.add(tracked)
     scope.effect(() => {
-      if (disposed) return tracked
+      if (signal.aborted) return tracked
       off = run()
       return tracked
     }, label)
@@ -159,7 +163,7 @@ export function mountAgentTools(deps: MountAgentToolsDeps): MountedAgentTools {
     get: (name) => scope.get(name),
     inject: (depsList, callback) =>
       scope.inject(depsList, (children) => {
-        if (disposed) return
+        if (signal.aborted) return
         callback(reframe(children))
       }),
     on: (event, listener) => (event === 'agent/created' ? () => undefined : scope.on(event, listener)),
@@ -171,12 +175,12 @@ export function mountAgentTools(deps: MountAgentToolsDeps): MountedAgentTools {
   const pendingApply = new Set<Record<string, unknown>>()
   let dirtyBeforeSurface = false
   const applyAgent = (agent: Record<string, unknown>): void => {
-    if (disposed) return
+    if (signal.aborted) return
     if (surface !== null) surface.reapply({ agent })
     else pendingApply.add(agent)
   }
   const onChange = (change: ExposureChange = {}): void => {
-    if (disposed) return
+    if (signal.aborted) return
     if (surface !== null) {
       surface.reapply(change)
       return
@@ -224,7 +228,7 @@ export function mountAgentTools(deps: MountAgentToolsDeps): MountedAgentTools {
     warn,
   )
     .then((installed) => {
-      if (disposed) {
+      if (signal.aborted) {
         installed.dispose()
         return
       }
@@ -238,16 +242,17 @@ export function mountAgentTools(deps: MountAgentToolsDeps): MountedAgentTools {
       for (const agent of batch) surface.reapply({ agent })
     })
     .catch((error: unknown) => {
+      if (signal.aborted && error === signal.reason) return
       ;(deps.reportError ?? warn)('agent tool surface registration failed:', error)
     })
 
   return {
     onConfigChange(): void {
-      exposure.sync()
+      if (!signal.aborted) exposure.sync()
     },
     dispose(): void {
-      if (disposed) return
-      disposed = true
+      if (lifetime.signal.aborted) return
+      lifetime.abort()
       pendingApply.clear()
       offCreated()
       offPreExecute()

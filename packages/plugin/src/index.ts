@@ -57,6 +57,8 @@ interface ToolsRuntimeLike {
   guard(guard: (execution: ToolExecution) => string | undefined): () => void
 }
 interface NovelContext {
+  /** 旧版 Cordis 尚未提供逐次执行的信号。 */
+  fiber?: { signal?: AbortSignal }
   webServer: WebServerLike
   tools: ToolsRuntimeLike
 }
@@ -286,6 +288,12 @@ export function apply(ctx: Context, config?: NovelConfig): void {
   // 守卫放到宿主成员同步调用与 volatile 监听装好之后：apply 同步抛错时还没有 effect 可复位 applied，重试会被挡死。
   applied = true
 
+  // Cordis 进入 UNLOADING 就禁止新注册，effect 清理还可能在等待。只捕获本次执行的信号，
+  // 重启后不能借新一轮的存活状态挂回旧服务。没有 fiber.signal 的宿主仍由卸载 effect 取消。
+  const lifecycle = new AbortController()
+  const fiberSignal = c.fiber?.signal
+  const signal = fiberSignal === undefined ? lifecycle.signal : AbortSignal.any([fiberSignal, lifecycle.signal])
+
   /** 各注册共用的时序：等 ready、取消就收手、拆时调 disposer 并复位 applied。只有排在 ready 之后的注册才收进来；
    *  flush 与 rejection 守卫留在外面——它们靠「注册得早 ⇒ 拆得晚」的次序成立。 */
   const afterReady = (
@@ -295,7 +303,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
   ): void => {
     let dispose: (() => void) | null = null
     let cancelled = false
-    const isCancelled = (): boolean => cancelled
+    const isCancelled = (): boolean => cancelled || signal.aborted
     // 日志文案用去掉 `[dsh-novel] ` 前缀的短名：label 是 cordis 诊断元数据，前缀由日志缝缀一次。
     const logName = label.replace(/^dsh-novel: /, '')
     void ready
@@ -332,10 +340,6 @@ export function apply(ctx: Context, config?: NovelConfig): void {
     }
   }, 'dsh-novel: unhandledRejection guard')
 
-  // 卸载信号：创建期的异步步骤（readSystemProxy / ReadingService.create 的磁盘 I/O）也要能当场中止，
-  // 不留半初始化实例；create 成功后该信号仍绑定到 service，abort 同步触发 shutdown。
-  const lifecycle = new AbortController()
-
   // ready 失败收敛为 null、日志留痕，不炸整树；派生 then 链必须带 catch，否则往进程顶层丢 unhandled rejection。
   // LocalBooks 初始化失败同样收进这条 catch。
   const ready = (async () => {
@@ -344,7 +348,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
     // 显式配置覆盖它。优先级见 `resolveProxyUrl`。
     const fallbackProxy = resolveProxyUrl({ env: process.env, systemProxy: await readSystemProxy() })
     // 等系统代理期间已卸载：不建服务、不碰数据目录，也不按初始化故障留 error。
-    if (lifecycle.signal.aborted) return null
+    if (signal.aborted) return null
     const proxyUrl = (): string | null => {
       const explicit = resolved.proxyUrl?.trim()
       return explicit === undefined || explicit === ''
@@ -361,7 +365,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
       // 代理走独立的 proxyUrl 源而非 config.proxyUrl：只传 config 的直装调用方不该因此被接上网关。
       proxyUrl,
       // 创建期也能响应卸载：中止尚未完成的初始化，并在装配完成后同步触发收尾。
-      signal: lifecycle.signal,
+      signal,
       // 听书面：`ctx.get` 每次用时重查（社区服务可选、可能中途卸装——缺席即除名 / TTS_ENGINE_MISSING）。
       // 适配器类型只 type-only import（运行时零依赖）；合成服务与注册表由 create 用同一个 fetcher 装配。
       tts: { readService: ctx.get.bind(ctx) },
@@ -373,7 +377,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
     return { service }
   })().catch((e: unknown) => {
     // 卸载取消不是初始化故障（create 内部已收尾并释放交接占位）：静默收敛为 null。
-    if (lifecycle.signal.aborted && e === lifecycle.signal.reason) return null
+    if (signal.aborted && e === signal.reason) return null
     log.error('service init failed（路由/工具未挂载）:', e)
     return null
   })
@@ -473,6 +477,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
       }
       const mounted = mountAgentTools({
         host,
+        signal,
         service: r.service,
         config: resolved,
         warn: (...a) => log.warn(...a),
