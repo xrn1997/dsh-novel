@@ -130,7 +130,8 @@ describe('书源写入交接：同目录重启等在途写落盘并封闸', () =
   })
 
   it('书源落盘失败时卸载仍等齐改名迁移，同目录重开能读回听书偏好', async () => {
-    const dir = await makeTempDir()
+    // 图谱写入使用真实路径。Windows 临时目录可能含短文件名，先解析再按路径拦截 rename。
+    const dir = await fs.realpath(await makeTempDir())
     const svc = await ReadingService.create({ dir })
     const bookKey = 'book'
     const engine = 'http:test'
