@@ -57,9 +57,9 @@ async function probeArm(sources: readonly SourceEntry[], proxyUrl: string | null
       const item = queue.shift()
       if (item === undefined) return
       try {
-        const out = await svc.importOne(item.raw)
+        const out = await svc.sources.importOne(item.raw)
         // 导入不探针——重探统计口径：导入后显式探一次
-        const probe = out.sourceId === null ? null : (await svc.probe(out.sourceId)).result
+        const probe = out.sourceId === null ? null : (await svc.sources.probe(out.sourceId)).result
         if (probe?.ok === true) {
           verified++
         } else {

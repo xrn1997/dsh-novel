@@ -13,7 +13,7 @@ describe('凭据文件损坏的失败半径', () => {
     const svc = trackService(
       await ReadingService.create({ dir, fetchImpl: async () => new Response('', { status: 404 }) }),
     )
-    expect(svc.listPublicSources()).toEqual([])
+    expect(svc.sources.list()).toEqual([])
     expect(await fs.readFile(path.join(dir, 'secrets.json.bak'), 'utf8')).toBe(corrupt)
   })
 })

@@ -1,5 +1,9 @@
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { deferred, tick } from '../../../support/async.js'
 import { describe, expect, it, vi } from 'vitest'
-import { BookDerivedStateCoordinator } from '@dsh-novel/server/services/reading/book-derived-state.js'
+import { BookTtsState } from '@dsh-novel/server/services/tts/book-tts-state.js'
+import { BookNotOnShelfError } from '@dsh-novel/server/services/http/errors.js'
 import { identityOf } from '@dsh-novel/server/services/tts/book-identity.js'
 import { BookGraphStore, storageKeyOf } from '@dsh-novel/server/services/tts/graph/book-graph-store.js'
 import { Shelf } from '@dsh-novel/server/services/local/shelf.js'
@@ -13,12 +17,12 @@ function carryOf(chapter: number): ChapterCarryState {
   return { activeChapterIndex: chapter, inQuote: false, lastSpeakerId: null, pingPongPair: null }
 }
 
-async function make() {
+async function make(onDisk = false) {
   const root = await makeTempDir()
   const shelf = trackService(await Shelf.load(root))
   const graphStore = new BookGraphStore(root)
-  const planStore = new PlanStore()
-  const coordinator = trackService(new BookDerivedStateCoordinator({ shelf, planStore, graphStore }))
+  const planStore = new PlanStore(onDisk ? { dir: root } : {})
+  const coordinator = trackService(new BookTtsState({ shelf, planStore, graphStore }))
   const add = (bookKey: string, title = bookKey) => shelf.add({ bookKey, sourceId: '源', title, author: '林明川' })
   const remove = (...keys: string[]) => coordinator.onBooksRemoved(shelf.removeMany(keys), shelf.list())
   async function prepare(book: ShelfBook) {
@@ -34,6 +38,54 @@ async function make() {
 }
 
 describe('书架变动与听书派生状态', () => {
+  it('偏好写入期间原架位移除，拒绝旧回执并失效共享作品的旧计划', async () => {
+    const { coordinator, add, prepare, remove, graphStore, planStore } = await make()
+    const key = await prepare(add('原架位', '同一部书'))
+    add('另一架位', '同一部书')
+    const book = coordinator.bookOf('原架位')
+    const writing = coordinator.commitCastWrite(book, () =>
+      graphStore.updateCastingPrefs(key, { preferredMode: 'multi' }),
+    )
+    await remove('原架位')
+    await expect(writing).rejects.toThrow(BookNotOnShelfError)
+    expect((await graphStore.peekRecord(key))?.preferredMode).toBe('multi')
+    expect(planStore.get(key)).toBeNull()
+  })
+
+  it('收尾等待图谱落盘后追加的计划目录清理，避免旧任务删掉新实例的计划', async () => {
+    const { coordinator, add, prepare, planStore } = await make(true)
+    await prepare(add('架位'))
+    await coordinator.flush()
+    const removing = deferred<undefined>()
+    const release = deferred<undefined>()
+    const rm = fs.rm
+    const spy = vi.spyOn(fs, 'rm').mockImplementation(async (target, options) => {
+      if (path.dirname(String(target)) === planStore.rootDir) {
+        removing.resolve(undefined)
+        await release.promise
+      }
+      await rm(target, options)
+    })
+    try {
+      const writing = coordinator.saveCast(coordinator.bookOf('架位'), null, {
+        bookKey: '架位',
+        engine: 'http:test',
+        mode: 'multi',
+      })
+      const flushing = coordinator.flush()
+      await writing
+      await removing.promise
+      const early = await Promise.race([flushing.then(() => true), tick(50).then(() => false)])
+      release.resolve(undefined)
+      await flushing
+      expect(early).toBe(false)
+    } finally {
+      release.resolve(undefined)
+      spy.mockRestore()
+      await coordinator.flush()
+    }
+  })
+
   it('批量移除只清理已无架位引用的作品', async () => {
     const { add, prepare, remove, graphStore, planStore, coordinator } = await make()
     const gone = await prepare(add('独本'))

@@ -101,7 +101,7 @@ describe('EPUB 导入 → 阅读（真实 HTTP）', () => {
     if (content.kind !== 'rich') throw new Error('期望图文正文（rich）')
     expect(content.documentId).toBe('d0')
     expect(pick(content.nodes, 0)).toMatchObject({ kind: 'element', tag: 'h1' })
-    expect(await svc.getChapter(LOCAL_SOURCE_ID, book.bookKey, 0)).toBe(chapterContentToText(content))
+    expect(await svc.reading.chapter(LOCAL_SOURCE_ID, book.bookKey, 0)).toBe(chapterContentToText(content))
     // 章号越界 → 404（本地产物不存在），不是 500
     expect((await fetch(chapterUrl(book.bookKey, 99))).status).toBe(404)
   })
@@ -220,7 +220,7 @@ describe('EPUB 导入 → 阅读（真实 HTTP）', () => {
       openGate = resolve
     })
     const stream = new Readable({ read() {} })
-    const spy = vi.spyOn(svc, 'getLocalResource').mockImplementation(async () => {
+    const spy = vi.spyOn(svc.local, 'getResource').mockImplementation(async () => {
       entered() // 告诉用例：服务端已经进到这次 await 里了
       await held // 闸：断开就发生在这里面
       return { mediaType: 'image/png', bytes: 10, stream }

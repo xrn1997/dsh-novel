@@ -150,19 +150,19 @@ export async function runCase(c: CompatCase): Promise<CaseResult> {
     const svc = trackService(await ReadingService.create({ dir: tmp, fetchImpl: makeReplayFetch(c) }))
     try {
       // ① import（规范化入库后显式探针——导入不探针，验证归 probe 单点）
-      const outcome = (await svc.importSource(c.source))[0]
+      const outcome = (await svc.sources.importSource(c.source))[0]
       // 一次导入必回一条回执：回执缺席即这条 case 本身失效（走下面同一失败通道，不静默跳过）
       if (outcome === undefined) throw new Error('导入没有回执（importSource 返回空数组）')
       if (!outcome.ok) throw new Error(`规范化失败：${outcome.missing.map((m) => m.field).join(',')}`)
       const sourceId = must(outcome.sourceId, '导入回执没有 sourceId')
-      const probe = (await svc.probe(sourceId)).result
+      const probe = (await svc.sources.probe(sourceId)).result
       if (!probe.ok) {
         throw new Error(`探针失败：${probe.error?.code ?? '?'} ${probe.error?.message ?? ''}`)
       }
       steps.push({ face: 'import', ok: true })
 
       // ② search（首个非空组首条）
-      const groups = await svc.search(c.manifest.keyword)
+      const groups = await svc.search.search(c.manifest.keyword)
       const hit = groups.flatMap((g) => g.hits).find((h) => h.url !== null)
       if (hit === undefined || hit.url === null) {
         const gerr = groups.find((g) => g.error !== undefined)?.error
@@ -175,7 +175,7 @@ export async function runCase(c: CompatCase): Promise<CaseResult> {
       // 而库里大量源的 kind/lastChapter/intro 只在详情面；缺它时 fixture 保护不到那些规则。
       // 断言全是**声明即须到货**：详情书名只在源自己声明了详情面书名时才要求（纯 API 源没有详情面），
       // kind/wordCount 同理。这条闸与 capture 侧**同一份判据**（见那里），否则会采出回放不了的 fixture）
-      const detail = await svc.getDetail(sourceId, hit.url)
+      const detail = await svc.reading.detail(sourceId, hit.url)
       if (declaresDetail(c.source, 'name') && (detail.title === null || detail.title.trim() === '')) {
         throw new Error('详情书名为空（源声明了详情面书名规则）')
       }
@@ -190,13 +190,13 @@ export async function runCase(c: CompatCase): Promise<CaseResult> {
       steps.push({ face: 'detail', ok: true })
 
       // ④ toc（非空）
-      const toc = await svc.getToc(sourceId, hit.url)
+      const toc = await svc.reading.toc(sourceId, hit.url)
       if (toc.length === 0) throw new Error('目录为空')
       stats.tocChapters = toc.length
       steps.push({ face: 'toc', ok: true })
 
       // ⑤ chapter（首章非空文本）
-      const text = await svc.getChapter(sourceId, hit.url, 0)
+      const text = await svc.reading.chapter(sourceId, hit.url, 0)
       if (text.length === 0) throw new Error('首章正文为空')
       stats.chapterChars = text.length
       steps.push({ face: 'chapter', ok: true })

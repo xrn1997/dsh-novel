@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { Readable } from 'node:stream'
+import type { FileHandle } from 'node:fs/promises'
 import { assembleDramaAudio } from './drama-audio.js'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -172,21 +174,38 @@ export class DramaExporter {
   }
 
   /** 下载读口：只认最近两份完成品；未知键 → null（路由发头前落 404）。
-   *  磁盘完成品只交路径（不回读整份字节）：由路由层流式回包，避免大 WAV 整份进堆。 */
+   *  磁盘完成品在这里开句柄并交出可读流，磁盘路径不出模块；内存完成品包成流同形交付。 */
   async read(key: string): Promise<DramaAudioResource | null> {
-    const entry = this.results.get(key)
+    const entry = this.results.get(key.trim())
     if (entry === undefined) return null
     if (entry.file === undefined) {
-      return entry.bytes === undefined
-        ? null
-        : { bytes: entry.bytes, mediaType: entry.mediaType, fileName: entry.fileName }
+      if (entry.bytes === undefined) return null
+      return {
+        mediaType: entry.mediaType,
+        fileName: entry.fileName,
+        bytes: entry.bytes.length,
+        stream: Readable.from(entry.bytes),
+      }
     }
+    let handle: FileHandle
     try {
-      await fs.stat(entry.file)
+      handle = await fs.open(entry.file, 'r')
     } catch {
       return null
     }
-    return { file: entry.file, mediaType: entry.mediaType, fileName: entry.fileName }
+    let size: number
+    try {
+      size = (await handle.stat()).size
+    } catch {
+      await handle.close().catch(() => undefined)
+      return null
+    }
+    return {
+      mediaType: entry.mediaType,
+      fileName: entry.fileName,
+      bytes: size,
+      stream: handle.createReadStream(),
+    }
   }
 
   /** 等全部未收尾导出任务结束（含取消后立刻重开的前任任务；测试、`ReadingService.flush` 与关停路径）。 */

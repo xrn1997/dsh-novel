@@ -160,7 +160,11 @@ describe('GET /novel-api/export：范围导出的文件事实与边界', () => {
       try {
         const upstream = await reader.signal.promise
         const exporting = new AbortController()
-        const plan = svc.exportRange(sourceId, url, null, null, { title: '书', delayMs: 0, signal: exporting.signal })
+        const plan = svc.reading.exportRange(sourceId, url, null, null, {
+          title: '书',
+          delayMs: 0,
+          signal: exporting.signal,
+        })
         exporting.abort()
         await expect(plan).rejects.toMatchObject({ name: 'AbortError' })
         expect(upstream.aborted).toBe(false)

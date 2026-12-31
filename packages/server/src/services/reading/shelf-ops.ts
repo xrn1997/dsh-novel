@@ -3,12 +3,11 @@ import { LOCAL_SOURCE_ID } from '../local/localbooks.js'
 import type { LocalLifecycle } from '../local/local-lifecycle.js'
 import { shelfIndex, type Shelf } from '../local/shelf.js'
 import type { SourceRegistry } from '../sources/sources.js'
-import type { BookDerivedStateCoordinator } from './book-derived-state.js'
+import type { BookTtsState } from '../tts/book-tts-state.js'
 import { identityOf } from '../tts/book-identity.js'
 import { TTS_RATE, TTS_VOLUME } from '@dsh-novel/shared/wire.js'
 import type {
   BatchRemoved,
-  BookIdentity,
   ListenState,
   RemoveReceipt,
   ShelfBook,
@@ -17,16 +16,16 @@ import type {
 } from '@dsh-novel/shared/wire.js'
 
 /**
- * 书架写读面（`ReadingService` 的门面动词委托到这里）：字段判别、身份迁移、进度值域门与本地书删除顺序
+ * 书架域深模块（挂在组合运行时的 `shelf` 句柄上）：字段判别、身份迁移、进度值域门与本地书删除顺序
  * 都只在这一个模块里。`reading.ts` 只留编排与跨面子系统（搜索/阅读/听书）。
  *
- * 身份迁移的派生状态（计划失效 / 图谱换键 / carry 挪位）统一归 `BookDerivedStateCoordinator`。
+ * 身份迁移的派生状态（计划失效 / 图谱换键 / carry 挪位）统一归 `BookTtsState`。
  */
 export interface ShelfOpsDeps {
   shelf: Shelf
   registry: SourceRegistry
   localBooks: LocalLifecycle
-  derived: BookDerivedStateCoordinator
+  derived: Pick<BookTtsState, 'migrateIdentity'>
 }
 
 export class ShelfOps {
@@ -66,7 +65,7 @@ export class ShelfOps {
     // 书架就地改同一个对象：身份必须在写之前快照，写后再读已经是新值
     const oldIdentity = before === undefined ? null : identityOf(before.title, before.author ?? null)
     const added = this.deps.shelf.add({ ...meta, bookKey, sourceId, title: meta.title })
-    this.migrateTtsIdentity(oldIdentity, added)
+    this.deps.derived.migrateIdentity(oldIdentity, added)
     return added
   }
 
@@ -76,13 +75,8 @@ export class ShelfOps {
     const oldIdentity = before === undefined ? null : identityOf(before.title, before.author ?? null)
     const patched = this.deps.shelf.update(bookKey, patch)
     if (patched === null) throw new BookNotOnShelfError(bookKey)
-    this.migrateTtsIdentity(oldIdentity, patched)
+    this.deps.derived.migrateIdentity(oldIdentity, patched)
     return patched
-  }
-
-  /** 书名 / 作者变化 → 派生状态迁移统一委托协调器。 */
-  private migrateTtsIdentity(oldIdentity: BookIdentity | null, after: ShelfBook): void {
-    this.deps.derived.migrateIdentity(oldIdentity, after)
   }
 
   /** 存进度：不存在 → `BookNotOnShelfError`；值域门在这里（Infinity 会被 JSON 写成 null）。 */
@@ -131,5 +125,14 @@ export class ShelfOps {
   /** 批量删书：未知键静默跳过、返回实际删除数。 */
   async removeBooks(bookKeys: readonly string[]): Promise<BatchRemoved> {
     return this.deps.localBooks.removeBooks(bookKeys)
+  }
+
+  /** 收尾落盘与卸载封闸归书架存储；组合运行时只经本域句柄，不再直持底层 `Shelf`。 */
+  flush(): Promise<void> {
+    return this.deps.shelf.flush()
+  }
+
+  dispose(): Promise<void> {
+    return this.deps.shelf.dispose()
   }
 }

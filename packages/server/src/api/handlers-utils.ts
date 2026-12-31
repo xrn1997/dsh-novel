@@ -8,7 +8,8 @@ import { isTtsMode, NOVEL_API_PREFIX, PARAMS } from '@dsh-novel/shared/wire.js'
 import type { AuthSavedReceipt, RunLoginReceipt, TtsMode } from '@dsh-novel/shared/wire.js'
 import { log } from '../services/http/log.js'
 import { BookNotOnShelfError } from '../services/http/errors.js'
-import type { ReadingService } from '../services/reading/reading.js'
+import type { ShelfOps } from '../services/reading/shelf-ops.js'
+import type { SourcesDomain } from '../services/reading/sources-domain.js'
 import { ApiError, readJsonBody, writeOk } from './wire.js'
 
 /** 「书不在架上」文案单点（shelfPut 的更新形态共用这一句） */
@@ -111,7 +112,7 @@ export function pipeBinary(
 
 /** 按共享读口判定的动词调用门面，存在性与值域由门面校验。 */
 export async function shelfPut(
-  service: Pick<ReadingService, 'shelfAdd' | 'shelfPatch' | 'shelfSaveProgress' | 'shelfSaveListen'>,
+  service: Pick<ShelfOps, 'add' | 'patch' | 'saveProgress' | 'saveListen'>,
   bookKey: string,
   req: IncomingMessage,
   res: ServerResponse,
@@ -121,23 +122,21 @@ export async function shelfPut(
   const fields = readBodies.shelfPut(body)
   switch (fields.kind) {
     case 'add':
-      return writeOk(res, service.shelfAdd(bookKey, fields.meta))
+      return writeOk(res, service.add(bookKey, fields.meta))
     case 'patch':
       return writeOk(
         res,
-        shelfUpdate(() => service.shelfPatch(bookKey, fields.patch)),
+        shelfUpdate(() => service.patch(bookKey, fields.patch)),
       )
     case 'progress':
       return writeOk(
         res,
-        shelfUpdate(() =>
-          service.shelfSaveProgress(bookKey, fields.progress.chapterIndex, fields.progress.offsetRatio),
-        ),
+        shelfUpdate(() => service.saveProgress(bookKey, fields.progress.chapterIndex, fields.progress.offsetRatio)),
       )
     case 'listen':
       return writeOk(
         res,
-        shelfUpdate(() => service.shelfSaveListen(bookKey, fields.listen)),
+        shelfUpdate(() => service.saveListen(bookKey, fields.listen)),
       )
   }
 }
@@ -146,7 +145,7 @@ export async function shelfPut(
  *  否则 cookie / loginInfo 录入。body 形状分派先于存在性（未知源 + 垃圾 body 报 400），body 读取也先于存在性
  *  （未知源 + 超大 body 报 413）。 */
 export async function authRoute(
-  service: Pick<ReadingService, 'login' | 'runLoginAction' | 'saveAuth' | 'saveLoginInfo'>,
+  service: Pick<SourcesDomain, 'login' | 'runLoginAction' | 'saveAuth' | 'saveLoginInfo'>,
   id: string,
   req: IncomingMessage,
   res: ServerResponse,

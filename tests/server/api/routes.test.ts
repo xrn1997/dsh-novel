@@ -343,7 +343,7 @@ describe('负对照', () => {
     expect((await errorOf(d)).code).toBe('BadRequest')
   })
 
-  it('local / tts part 缺席（from() 不传对应部件）→ 503 Unavailable（判据归门面动词）', async () => {
+  it('local / tts 部件缺席时，合法请求返回 503，参数错误仍返回 400', async () => {
     const dir = await makeTempDir('novel-routes-nolocal-')
     const jar = new CookieJar()
     const bare = trackService(
@@ -356,6 +356,11 @@ describe('负对照', () => {
       }),
     )
     const { base: b2, close: c2 } = await startServer(bare)
+    const request = (route: string, method: string, body: unknown) =>
+      fetch(`${b2}${NOVEL_API_PREFIX}/${route}`, {
+        method,
+        ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      })
     try {
       for (const [route, method, body] of [
         [`${ROUTES.localImport.path}?name=a.txt`, 'POST', undefined],
@@ -372,14 +377,18 @@ describe('负对照', () => {
         [paramOps.ttsEnginePut.path('http:x'), 'PUT', { name: 'n', url: 'https://e/x' }],
         [paramOps.ttsEngineDelete.path('http:x'), 'DELETE', undefined],
       ] as const) {
-        const r = await fetch(`${b2}${NOVEL_API_PREFIX}/${route}`, {
-          method,
-          ...(body === undefined
-            ? {}
-            : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
-        })
+        const r = await request(route, method, body)
         expect(r.status, route).toBe(503)
         expect((await errorOf(r)).code, route).toBe('Unavailable')
+      }
+      for (const [route, method, body] of [
+        [ROUTES.ttsSynthesize.path, 'POST', { engineId: 'builtin:baidu', text: 'x', rate: 9 }],
+        [paramOps.ttsEnginePut.path('http:x'), 'PUT', {}],
+        [`${ROUTES.ttsEngines.path}/%E0%A4%A`, 'DELETE', undefined],
+      ] as const) {
+        const r = await request(route, method, body)
+        expect.soft(r.status, route).toBe(400)
+        expect.soft((await errorOf(r)).code, route).toBe('BadRequest')
       }
     } finally {
       await c2()

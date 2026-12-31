@@ -43,13 +43,13 @@ describe.skipIf(process.env.DSH_SEARCH_FILTER_AUDIT !== '1')('搜索相关性分
     let rejected = 0
     for (const item of sources) {
       try {
-        if (!(await svc.importOne(item.raw)).ok) rejected++
+        if (!(await svc.sources.importOne(item.raw)).ok) rejected++
       } catch {
         rejected++
       }
     }
 
-    const groups = await svc.search(KEYWORD) // 跑的是聚合搜索那唯一一条路
+    const groups = await svc.search.search(KEYWORD) // 跑的是聚合搜索那唯一一条路
     const rows = groups.map((g) => ({ g, p: partitionByRelevance(KEYWORD, g.hits) }))
     for (const { g, p } of rows) {
       expect(p.kept.length + p.suspect.length).toBe(g.hits.length) // 判据自洽：一条不丢

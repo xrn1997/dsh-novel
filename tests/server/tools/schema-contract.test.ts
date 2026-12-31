@@ -114,9 +114,9 @@ async function svc(): Promise<ReadingService> {
       },
     }),
   )
-  sourceId = must((await s.importOne(rawSource)).sourceId, '导入回执没有 sourceId')
-  await s.probe(sourceId)
-  await s.setAiSearch(sourceId, true)
+  sourceId = must((await s.sources.importOne(rawSource)).sourceId, '导入回执没有 sourceId')
+  await s.sources.probe(sourceId)
+  await s.sources.setAiSearch(sourceId, true)
   return s
 }
 
@@ -150,7 +150,7 @@ describe('工具 schema 契约（execute 输出 ≡ 声明 schema；schema ≡ w
   it('① 每个工具的 execute 输出都通过 harness 同款 schema 校验', async () => {
     const s = await svc()
     // 带 kind 入库：让 books/book 投影真的吐出该键（缺键投影会把 null 抹掉，声明了却没值 = 钉不住 schema）
-    s.shelfAdd('https://s.com/book/1/', { sourceId, title: '斗罗', kind: '玄幻', wordCount: '120万字' })
+    s.shelf.add('https://s.com/book/1/', { sourceId, title: '斗罗', kind: '玄幻', wordCount: '120万字' })
     const calls: Array<[string, unknown]> = [
       ['dshnovel_search', { keyword: '斗罗' }],
       ['dshnovel_read', { sourceId, bookKey: 'https://s.com/book/1/', chapterIndex: 0 }],

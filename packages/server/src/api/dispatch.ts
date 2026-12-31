@@ -1,9 +1,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { open } from 'node:fs/promises'
-import type { FileHandle } from 'node:fs/promises'
-import type { ReadingService } from '../services/reading/reading.js'
+import type { SourcesDomain } from '../services/reading/sources-domain.js'
+import type { ShelfOps } from '../services/reading/shelf-ops.js'
+import type { LocalLifecycle } from '../services/local/local-lifecycle.js'
+import type { ReadingDomain } from '../services/reading/reading-domain.js'
+import type { SearchDomain } from '../services/reading/search-domain.js'
+import type { TtsDomain } from '../services/tts/tts-domain.js'
 import { DEFAULT_EXPORT_DELAY_MS } from '../services/reading/export.js'
-import { log } from '../services/http/log.js'
 import { formatByteLimit } from '../services/cache/size.js'
 import { readValue, type ValueSource } from '../services/sources/value-source.js'
 import { ApiError, fenceAllowlist, fenceDenialOf, readCappedBody, readJsonBody, writeError, writeOk } from './wire.js'
@@ -135,11 +137,58 @@ function fenceDenialMessage(denial: FenceDenial, host: string | undefined): stri
   return '非受信来源：Origin / Referer 与本服务不同源'
 }
 
-/** HTTP 面不拥有服务生命周期，也不走工具专用搜索、直接导入或纯文字读口。 */
-type ApiService = Omit<
-  ReadingService,
-  'shutdown' | 'flush' | 'searchForAi' | 'importSource' | 'importOne' | 'readChapter' | 'getChapter'
->
+/** HTTP 面只按需接收所用域模块的窄接口；服务生命周期不归传输层。 */
+export interface ApiService {
+  sources: Pick<
+    SourcesDomain,
+    | 'list'
+    | 'startImportJob'
+    | 'jobStatus'
+    | 'cancelJob'
+    | 'startBatchProbeJob'
+    | 'setEnabledMany'
+    | 'setAiSearchMany'
+    | 'removeSources'
+    | 'probe'
+    | 'setEnabled'
+    | 'setAiSearch'
+    | 'setCapabilities'
+    | 'removeSource'
+    | 'saveAuth'
+    | 'saveLoginInfo'
+    | 'runLoginAction'
+    | 'login'
+    | 'importSource'
+  >
+  shelf: Pick<ShelfOps, 'list' | 'add' | 'patch' | 'saveProgress' | 'saveListen' | 'removeBooks' | 'removeBook'>
+  local: Pick<
+    LocalLifecycle,
+    | 'localImportMaxBytes'
+    | 'importBook'
+    | 'removeLocalBook'
+    | 'getOriginal'
+    | 'getSupplement'
+    | 'getResource'
+    | 'getImportWarnings'
+  >
+  reading: Pick<ReadingDomain, 'detail' | 'toc' | 'navigation' | 'chapterContent' | 'exportRange'>
+  search: Pick<
+    SearchDomain,
+    | 'search'
+    | 'plan'
+    | 'startJob'
+    | 'cancelJob'
+    | 'snapshot'
+    | 'subscribe'
+    | 'exploreSources'
+    | 'startExplore'
+    | 'loadMoreExplore'
+    | 'exploreSnapshot'
+    | 'cancelExplore'
+    | 'subscribeExplore'
+  >
+  tts: Pick<TtsDomain, 'speech' | 'synthesize' | 'books' | 'drama' | 'dramaCancel' | 'directorModels'>
+}
 
 /** `/novel-api` 前缀路由的内部分发；纯构造器，不依赖 Cordis（测试用真 http.Server 承载）。 */
 export function createApiHandler(service: ApiService, opts: ApiHandlerOptions = {}) {
@@ -183,61 +232,61 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   },
   sources: ({ res, service }) => {
     // 导入只走 sources/import 后台任务，本路由是 GET 列表（错方法由匹配器落 405）
-    writeOk(res, service.listPublicSources())
+    writeOk(res, service.sources.list())
   },
   sourcesImport: async ({ req, res, service }) => {
     // 全本多源导出是大包：读体上限必须显式放宽，缺省值会把最大的包拒在门外
     const body = await readJsonBody(req, 32 * 1024 * 1024)
-    writeOk(res, service.startImportJob(readBodies.import(body).files))
+    writeOk(res, service.sources.startImportJob(readBodies.import(body).files))
   },
   sourcesJobStatus: ({ res, service }) => {
     // 任务结束后结果保留到下一个任务开始——关设置/刷新页面后重挂载即可恢复展示
-    writeOk(res, { job: service.jobStatus() } satisfies JobEnvelope<JobState>)
+    writeOk(res, { job: service.sources.jobStatus() } satisfies JobEnvelope<JobState>)
   },
   sourcesJobCancel: async ({ req, res, service }) =>
-    writeOk(res, service.cancelSourceJob(readBodies.jobCancel(await readJsonBody(req)).jobId)),
+    writeOk(res, service.sources.cancelJob(readBodies.jobCancel(await readJsonBody(req)).jobId)),
   sourcesBatchProbe: async ({ req, res, service }) => {
     const body = await readJsonBody(req)
-    writeOk(res, service.startBatchProbeJob(readBodies.ids(body)))
+    writeOk(res, service.sources.startBatchProbeJob(readBodies.ids(body)))
   },
   sourcesBatchEnabled: async ({ req, res, service }) => {
     const body = await readJsonBody(req)
     const { ids, enabled } = readBodies.batchEnabled(body)
     // 未知 id 静默跳过、重复 id 幂等；一次 edit 一次合并落盘——配方知识归门面动词
-    const updated = await service.setEnabledMany(ids, enabled)
+    const updated = await service.sources.setEnabledMany(ids, enabled)
     writeOk(res, { updated } satisfies BatchUpdated)
   },
   sourcesBatchAiSearch: async ({ req, res, service }) => {
     const body = await readJsonBody(req)
     const { ids, aiSearch } = readBodies.batchAiSearch(body)
-    const updated = await service.setAiSearchMany(ids, aiSearch)
+    const updated = await service.sources.setAiSearchMany(ids, aiSearch)
     writeOk(res, { updated } satisfies BatchUpdated)
   },
   sourcesBatchDelete: async ({ req, res, service }) => {
     // 批量删除：门面动词（一次 edit 合并落盘），替代逐删逐写的 N 次全量重写
     const body = await readJsonBody(req)
-    const removed = await service.removeSources(readBodies.ids(body))
+    const removed = await service.sources.removeSources(readBodies.ids(body))
     writeOk(res, { removed } satisfies BatchRemoved)
   },
   search: async ({ url, res, service }) => {
     // 「关键词去空白后非空」两条入口同一把尺：body 侧 `readBodies.searchJob`，query 侧 `requireQuery`（措辞唯一家）。
     const keyword = requireQuery(url, PARAMS.keyword)
     const ids = url.searchParams.get(PARAMS.sourceIds)?.split(',').filter(Boolean)
-    writeOk(res, await service.search(keyword, ids === undefined ? undefined : { sourceIds: ids }))
+    writeOk(res, await service.search.search(keyword, ids === undefined ? undefined : { sourceIds: ids }))
   },
   // ── reading 面（query 驱动， GET）────────────────────────────────────
   searchPlan: ({ res, service }) => {
     // 搜索参与计划：参与集唯一主人在服务端——客户端分批/进度按此走
-    writeOk(res, service.searchPlan())
+    writeOk(res, service.search.plan())
   },
   searchJob: async ({ req, res, service }) => {
     // 提交即由 Node 半跑完并持有整轮结果——浏览器半只负责看，切界面不再作废在途搜索
     const body = await readJsonBody(req)
     const { keyword, sourceIds } = readBodies.searchJob(body)
-    writeOk(res, service.startSearchJob(keyword, sourceIds === undefined ? undefined : { sourceIds }))
+    writeOk(res, service.search.startJob(keyword, sourceIds === undefined ? undefined : { sourceIds }))
   },
   searchJobCancel: async ({ req, res, service }) =>
-    writeOk(res, service.cancelSearchJob(readBodies.jobCancel(await readJsonBody(req)).jobId)),
+    writeOk(res, service.search.cancelJob(readBodies.jobCancel(await readJsonBody(req)).jobId)),
   searchJobStream: ({ url, res, service }) => {
     // SSE 加速器：首帧 = 带 `since` 的基线快照，此后每次状态变化补一帧，终态关流；断线重连带已收到的游标重起。
     // 推送不 replay、显式 query 才是真相（since 语义与兜底由 dispatch-reading 测试钉住），客户端合并代码只有一份。
@@ -246,12 +295,12 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     let seenId: string | null = null
     openJobStream<SearchJobSnapshot>(
       res,
-      (notify) => service.subscribeSearchJob(notify),
+      (notify) => service.search.subscribe(notify),
       () => {
-        let job = service.searchJobSnapshot(cursor)
+        let job = service.search.snapshot(cursor)
         if (job !== null && seenId !== null && job.id !== seenId) {
           cursor = 0
-          job = service.searchJobSnapshot(0)
+          job = service.search.snapshot(0)
         }
         if (job !== null) {
           seenId = job.id
@@ -264,61 +313,61 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   searchJobStatus: ({ url, res, service }) => {
     const since = Number(url.searchParams.get(PARAMS.since) ?? '0')
     writeOk(res, {
-      job: service.searchJobSnapshot(Number.isInteger(since) && since > 0 ? since : 0),
+      job: service.search.snapshot(Number.isInteger(since) && since > 0 ? since : 0),
     } satisfies JobEnvelope<SearchJobSnapshot>)
   },
   // ── 书城发现面（按源列出的分类入口：清单 / 分类书单）──────────────────
   exploreKinds: ({ res, service }) => {
     // 清单本地派生（`deriveExploreSources`），零网络请求；只出标题、不出入口地址（两方言地址语义不同，不外泄到跨半契约）
-    writeOk(res, service.exploreSources())
+    writeOk(res, service.search.exploreSources())
   },
   exploreList: async ({ req, res, service }) => {
     // 分类轮次复用搜索的「提交 + 快照 + SSE」读面（先点名一个源、逛它自己的分类）；缺 body 字段 = 400，源不存在由门面抛错
     const body = await readJsonBody(req)
     const { sourceId, kind } = readBodies.exploreList(body)
-    writeOk(res, service.startExploreJob(sourceId, kind))
+    writeOk(res, service.search.startExplore(sourceId, kind))
   },
   exploreListMore: async ({ req, res, service }) => {
     // 续页带 `{jobId}` 指明续哪一轮（缺席 = 旧调用方续当前轮）；没得发（含换轮后的迟到续页）回 409
-    const r = service.loadMoreExploreJob(readBodies.exploreMore(await readJsonBody(req)).jobId)
+    const r = service.search.loadMoreExplore(readBodies.exploreMore(await readJsonBody(req)).jobId)
     if (r === null) throw new ApiError('没有更多了', 409, 'Conflict')
     writeOk(res, r)
   },
   exploreListStatus: ({ res, service }) => {
     // 全量快照（跨页累积住服务端，整帧替换才读得出「这一轮到此刻」）
-    writeOk(res, { job: service.exploreJobSnapshot() } satisfies JobEnvelope<ExploreSnapshot>)
+    writeOk(res, { job: service.search.exploreSnapshot() } satisfies JobEnvelope<ExploreSnapshot>)
   },
   exploreListStream: ({ res, service }) => {
     // 与 search 流同形：每帧同一份快照，终态关流；但发现面整帧替换、不认帧的 id，search 面才按 id 验身份。
     openJobStream<ExploreSnapshot>(
       res,
-      (notify) => service.subscribeExploreJob(notify),
+      (notify) => service.search.subscribeExplore(notify),
       () => {
-        const job = service.exploreJobSnapshot()
+        const job = service.search.exploreSnapshot()
         return { job, done: job !== null && job.phase !== 'running' }
       },
     )
   },
   exploreListCancel: async ({ req, res, service }) => {
     const { jobId, batch } = readBodies.exploreCancel(await readJsonBody(req)) // 只停这批：重试沿用同轮 id，旧停止不落到新批
-    writeOk(res, service.cancelExploreJob(jobId, batch))
+    writeOk(res, service.search.cancelExplore(jobId, batch))
   },
   book: async ({ url, res, service }) => {
     const { sourceId, url: bookUrl } = requireSourceUrl(url)
-    writeOk(res, await service.getDetail(sourceId, bookUrl))
+    writeOk(res, await service.reading.detail(sourceId, bookUrl))
   },
   toc: async ({ url, res, service }) => {
     const { sourceId, url: bookUrl } = requireSourceUrl(url)
     // 本地书分流归书内容读面：__local__ 不查注册表，路由层零 LOCAL 知识
     await writeReading(res, (signal) =>
-      service.getToc(sourceId, bookUrl, { refresh: url.searchParams.get(PARAMS.refresh) === '1', signal }),
+      service.reading.toc(sourceId, bookUrl, { refresh: url.searchParams.get(PARAMS.refresh) === '1', signal }),
     )
   },
   navigation: async ({ url, res, service }) => {
     const { sourceId, url: bookUrl } = requireSourceUrl(url)
     // 目录树读面：chapters 线性 + items 展示树（EPUB 原生目录；其他书由 toc 派生平面导航）
     await writeReading(res, (signal) =>
-      service.getNavigation(sourceId, bookUrl, { refresh: url.searchParams.get(PARAMS.refresh) === '1', signal }),
+      service.reading.navigation(sourceId, bookUrl, { refresh: url.searchParams.get(PARAMS.refresh) === '1', signal }),
     )
   },
   chapter: async ({ url, res, service }) => {
@@ -329,7 +378,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     }
     // 正文一律是 ChapterContent（文字支 / 图文支由来源与服务层决定，单一形态、不设形态协商）
     await writeReading(res, (signal) =>
-      service.getChapterContent(sourceId, bookUrl, Number(indexRaw), {
+      service.reading.chapterContent(sourceId, bookUrl, Number(indexRaw), {
         signal,
         refresh: url.searchParams.get(PARAMS.refresh) === '1',
       }),
@@ -337,12 +386,12 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   },
   // ── shelf 面 ────────────────────────────────────────────────────────
   shelf: ({ res, service }) => {
-    writeOk(res, service.shelfList())
+    writeOk(res, service.shelf.list())
   },
   shelfBatchDelete: async ({ req, res, service }) => {
     // 书架批量删除：一趟删一批；本地书副本 invariant 归门面 `removeBooks`，路由只做 body 校验与信封。
     const body = await readJsonBody(req)
-    writeOk(res, await service.removeBooks(readBodies.keys(body)))
+    writeOk(res, await service.shelf.removeBooks(readBodies.keys(body)))
   },
   // ── 章节范围导出（流式，from/to 缺席 = 全本）──────────────────────────
   exportBook: async ({ opts, res, service, url }) => {
@@ -362,7 +411,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     const delayMs = opts.exportDelayMs === undefined ? DEFAULT_EXPORT_DELAY_MS : readValue(opts.exportDelayMs)
     await withDisconnectAbort(res, async (signal) => {
       // 区间判据与「目录为空」归门面 `exportRange`；本层只翻 outcome 并做传输机械（toc 失败也在写头前抛，走 502 信封）。
-      const out = await service.exportRange(sourceId, bookUrl, from, to, { title, delayMs, signal })
+      const out = await service.reading.exportRange(sourceId, bookUrl, from, to, { title, delayMs, signal })
       const resGone = (): boolean => signal.aborted || res.writableEnded || res.destroyed
       if (resGone()) return
       if (out.kind === 'empty-toc') {
@@ -419,11 +468,11 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   local: async ({ res, service, url }) => {
     // id 在 query（测试钉死），不是路径段——路径段里出现 'id' 不匹配任何表项
     const id = requireQuery(url, PARAMS.id)
-    writeOk(res, await service.removeLocalBook(id))
+    writeOk(res, await service.local.removeLocalBook(id))
   },
   localImport: async ({ req, res, service, url }) => {
     const name = requireQuery(url, PARAMS.name)
-    const max = service.localImportMaxBytes
+    const max = service.local.localImportMaxBytes
     // 流读与上限归 `readCappedBody`；超限是配置边界，报错要点名可调项。
     const bytes = await readCappedBody(
       req,
@@ -431,27 +480,27 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
       (m) => `文件超过 ${formatByteLimit(m)} 上限：可在插件设置的「本地文件导入上限」（localImportMaxBytes）调大`,
     )
     // 格式分流、发布与自动上架由门面负责，回执使用 wire 的 LocalImportResponse。
-    writeOk(res, await service.localImport(bytes, name))
+    writeOk(res, await service.local.importBook(bytes, name))
   },
   localOriginal: async ({ res, service, url }) => {
     const id = requireQuery(url, PARAMS.id)
     if (url.searchParams.has(PARAMS.from) || url.searchParams.has(PARAMS.to)) {
       throw new ApiError('原文件仅支持整本下载', 400, 'BadRequest')
     }
-    const original = await service.getLocalOriginal(id)
+    const original = await service.local.getOriginal(id)
     pipeBinary(res, original, '本地书原文件')
   },
   localDocument: async ({ res, service, url }) => {
     const id = requireQuery(url, PARAMS.id)
     const documentId = requireQuery(url, PARAMS.documentId)
-    writeOk(res, await service.getLocalSupplement(id, documentId))
+    writeOk(res, await service.local.getSupplement(id, documentId))
   },
   localResource: async ({ res, service, url }) => {
     const id = requireQuery(url, PARAMS.id)
     const resourceId = requireQuery(url, PARAMS.resourceId)
     // 资源读口只认不透明 ID（查资源表 → 打开文件）：查不到/文件不在都在**发头之前**抛（404）
     await withDisconnectAbort(res, async (signal) => {
-      const resource = await service.getLocalResource(id, resourceId, signal)
+      const resource = await service.local.getResource(id, resourceId, signal)
       if (signal.aborted) resource.stream.destroy()
       else pipeBinary(res, resource, `本地资源（${resourceId}）`)
     })
@@ -459,12 +508,12 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
   localWarnings: async ({ res, service, url }) => {
     // 导入说明按需查看（不随每次取章重复携带）
     const id = requireQuery(url, PARAMS.id)
-    writeOk(res, await service.getLocalImportWarnings(id))
+    writeOk(res, await service.local.getImportWarnings(id))
   },
   // ── 听书面（引擎源 / 段合成 / 音频读口 / 引擎订阅）──────────────────────
   ttsSources: async ({ res, service }) => {
     // 引擎源清单 + 宿主服务健康；展示名只属于订阅数据，「为什么不在」由 hostSpeech 回答。
-    writeOk(res, await service.ttsSourcesView())
+    writeOk(res, await service.tts.speech.sourcesView())
   },
   ttsPlan: async ({ url, res, service }) => {
     // 章计划：query 形状是本层传输关注点；计划生成与档位钳位归门面 `ttsPlanChapter`。
@@ -478,7 +527,7 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     const mode = ttsModeOf(url.searchParams.get(PARAMS.mode))
     writeOk(
       res,
-      await service.ttsPlanChapter({
+      await service.tts.books.planChapter({
         bookKey,
         chapterIndex: Number(chapterRaw),
         engineId,
@@ -491,22 +540,25 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     // 选角视图：bookKey/engine 是 query；图谱读不依赖合成服务（直装缝没挂 tts 也能看）。
     const bookKey = requireQuery(url, PARAMS.bookKey)
     const engineId = requireQuery(url, PARAMS.engine)
-    writeOk(res, await service.ttsBookCast({ bookKey, engineId, lite: url.searchParams.get(PARAMS.lite) === '1' }))
+    writeOk(
+      res,
+      await service.tts.books.bookCast({ bookKey, engineId, lite: url.searchParams.get(PARAMS.lite) === '1' }),
+    )
   },
   ttsCastPut: async ({ req, res, service }) => {
     // 写口：旁白音色 / 模式 / 单条音色锁；写完回最新视图（graphRevision 已递增）。
     const body = await readJsonBody(req)
-    writeOk(res, await service.ttsSaveCast(readBodies.ttsCastPut(body)))
+    writeOk(res, await service.tts.books.saveCast(readBodies.ttsCastPut(body)))
   },
   ttsCastConstraint: async ({ req, res, service }) => {
     // 纠错账：add / remove 各一条；写后整本计划失效（下一次 /tts/plan 重放约束）。
     const body = await readJsonBody(req)
-    writeOk(res, await service.ttsSaveCastConstraint(readBodies.ttsCastConstraint(body)))
+    writeOk(res, await service.tts.books.saveCastConstraint(readBodies.ttsCastConstraint(body)))
   },
   ttsCastOrganize: async ({ req, res, service }) => {
     const body = await readJsonBody(req)
     const p = readBodies.ttsCastOrganize(body)
-    const result = await withDisconnectAbort(res, (signal) => service.ttsOrganizeCast(p, { signal }))
+    const result = await withDisconnectAbort(res, (signal) => service.tts.books.organizeCast(p, { signal }))
     if (result === undefined) return
     writeOk(res, result)
   },
@@ -515,89 +567,54 @@ const HANDLERS: { [K in RouteName]: (ctx: HandlerCtx) => void | Promise<void> } 
     const body = await readJsonBody(req)
     const p = readBodies.ttsSynthesize(body)
     // 断连即取消（跳段/停止/关页都不该让上游念完计费）；监听挂上后立刻补查已断连——读 body 期间可能已走（同 `pipeBinary`）。
-    const receipt = await withDisconnectAbort(res, (signal) => service.ttsSynthesize(p, { signal }))
+    const receipt = await withDisconnectAbort(res, (signal) => service.tts.synthesize(p, { signal }))
     if (receipt === undefined) return
     writeOk(res, receipt)
   },
   ttsEngines: ({ res, service }) => {
     // 引擎订阅清单（公共投影已剥凭据）——导出 JSON 由 client 用这份数据自组，没有后端导出路由
-    writeOk(res, service.ttsEngineList())
+    writeOk(res, service.tts.speech.listEngines())
   },
   ttsEnginesImport: async ({ req, res, service }) => {
     // 两条来路恰一（形状判据住 readBodies）；URL 支经门面同一个出站 fetcher 拉取
     const want = readBodies.ttsEnginesImport(await readJsonBody(req))
     writeOk(
       res,
-      'json' in want ? await service.ttsEngineImport(want.json) : await service.ttsEngineImportFromUrl(want.url),
+      'json' in want
+        ? await service.tts.speech.importEngines(want.json)
+        : await service.tts.speech.importEnginesFromUrl(want.url),
     )
   },
   ttsDirectorModels: async ({ res, service }) => {
     // 配置页下拉的读面：服务缺席也回合法目录（available:false），不当 404/空数组糊过去
-    writeOk(res, await service.directorModels())
+    writeOk(res, await service.tts.directorModels())
   },
   ttsAudio: async ({ res, service, url }) => {
     const key = requireQuery(url, PARAMS.key)
     // 未知/非法 key 在**发头之前**落 404（不是空音频，也不是二进制头）
-    const audio = await service.ttsOpenAudio(key)
+    const audio = await service.tts.speech.openAudio(key)
     if (audio === null) throw new ApiError('音频不存在或已过期', 404, 'NotFound')
     pipeBinary(res, audio, `合成音频（${key}）`)
   },
   ttsDramaExport: async ({ req, res, service }) => {
     // 整章导出是后台任务：本臂只交启动快照，进度走 ttsDramaExportStatus / 取消走 ttsDramaExportCancel。
     const body = await readJsonBody(req)
-    writeOk(res, await service.ttsDramaExportStart(readBodies.ttsDramaExport(body)))
+    writeOk(res, await service.tts.books.dramaStart(readBodies.ttsDramaExport(body)))
   },
   ttsDramaExportStatus: ({ res, service }) => {
     // 任务信封与搜索/发现同形：`{ job: view | null }`；null = 从未提交过，不是「失败」。
-    writeOk(res, { job: service.ttsDramaExportStatus() } satisfies JobEnvelope<TtsDramaExportView>)
+    writeOk(res, { job: service.tts.drama.status() } satisfies JobEnvelope<TtsDramaExportView>)
   },
   ttsDramaExportCancel: async ({ req, res, service }) => {
     const { jobId } = readBodies.dramaExportCancel(await readJsonBody(req)) // 带 jobId 只停那一份；缺席 = 旧调用方停当前那份
-    writeOk(res, service.ttsDramaExportCancel(jobId))
+    writeOk(res, service.tts.dramaCancel(jobId))
   },
   ttsDramaExportAudio: async ({ res, service, url }) => {
     const key = requireQuery(url, PARAMS.key)
     // 未知/过期键在发头前 404；完成品是附件下载，不套 `<audio>` 的缓存头。
-    const audio = await service.ttsDramaExportAudio(key)
+    const audio = await service.tts.drama.read(key)
     if (audio === null) throw new ApiError('导出音频不存在或已过期', 404, 'NotFound')
-    const headers = {
-      'content-type': audio.mediaType,
-      'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(audio.fileName)}`,
-      'x-content-type-options': 'nosniff',
-      'cache-control': 'private, no-store',
-    }
-    if (audio.bytes !== undefined) {
-      res.writeHead(200, { ...headers, 'content-length': String(audio.bytes.length) })
-      res.end(audio.bytes)
-      return
-    }
-    // 磁盘完成品流式回包：整份 WAV 不再读进堆内存。先占住文件句柄再发头：发头之后成品被新导出驱逐 / 删除，
-    // 已打开的 fd 仍能读完（不会把 200 响应截断）。
-    const file = audio.file
-    if (file === undefined) throw new ApiError('导出音频不存在或已过期', 404, 'NotFound')
-    let handle: FileHandle
-    try {
-      handle = await open(file, 'r')
-    } catch {
-      throw new ApiError('导出音频不存在或已过期', 404, 'NotFound')
-    }
-    let size: number
-    try {
-      size = (await handle.stat()).size
-    } catch {
-      await handle.close().catch(() => undefined)
-      throw new ApiError('导出音频不存在或已过期', 404, 'NotFound')
-    }
-    res.writeHead(200, { ...headers, 'content-length': String(size) })
-    const stream = handle.createReadStream()
-    res.on('close', () => stream.destroy())
-    if (res.destroyed) stream.destroy()
-    stream.on('error', (e: unknown) => {
-      log.error(`整章导出音频流出错（响应头已发，只能断连）：${key}`, e)
-      res.destroy()
-    })
-    res.on('error', () => stream.destroy())
-    stream.pipe(res)
+    pipeBinary(res, audio, `整章导出音频（${key}）`)
   },
 }
 
@@ -606,7 +623,7 @@ const PARAM_HANDLERS: { [K in ParamRouteName]: (ctx: HandlerCtx) => void | Promi
   sourceProbe: async ({ res, service, params }) => {
     // 门面交 outcome（wire 读数 + 已写回的 status）：HTTP 面把落定状态一并透出，
     // 客户端不再从 verdict 推第二遍（ADR-0146 的状态机唯一写口）。
-    const outcome = await service.probe(paramOf(params))
+    const outcome = await service.sources.probe(paramOf(params))
     writeOk(res, { ...outcome.result, status: outcome.status } satisfies SourceProbeReply)
   },
   sourceEnabled: async ({ req, res, service, params }) => {
@@ -614,43 +631,45 @@ const PARAM_HANDLERS: { [K in ParamRouteName]: (ctx: HandlerCtx) => void | Promi
     const body = await readJsonBody(req)
     const enabled = readBodies.enabled(body)
     // 未知 id 由门面抛 SourceNotFoundError，经 classify 投影成 404；路由不自带第二份判据。
-    await service.setEnabled(paramOf(params), enabled)
+    await service.sources.setEnabled(paramOf(params), enabled)
     writeOk(res, { enabled } satisfies EnabledReceipt)
   },
   sourceAiSearch: async ({ req, res, service, params }) => {
     // 单源 AI 搜索标记：只影响 AI 工具面的参与集（界面搜索仍看启停）
     const body = await readJsonBody(req)
     const aiSearch = readBodies.aiSearch(body)
-    await service.setAiSearch(paramOf(params), aiSearch)
+    await service.sources.setAiSearch(paramOf(params), aiSearch)
     writeOk(res, { aiSearch } satisfies AiSearchReceipt)
   },
   sourceAuth: async ({ req, res, service, params }) => {
-    await authRoute(service, paramOf(params), req, res)
+    await authRoute(service.sources, paramOf(params), req, res)
   },
   sourceCapabilities: async ({ req, res, service, params }) => {
     // 授权位只走这一条写口（普通编辑/导入带不动）：body 只收 net/cookie/webview，回执是改完的整表
     const body = await readJsonBody(req)
-    writeOk(res, await service.setCapabilities(paramOf(params), readBodies.sourceCapabilities(body)))
+    writeOk(res, await service.sources.setCapabilities(paramOf(params), readBodies.sourceCapabilities(body)))
   },
   sourceDelete: async ({ res, service, params }) => {
-    const removed = await service.removeSource(paramOf(params))
+    const removed = await service.sources.removeSource(paramOf(params))
     writeOk(res, { removed } satisfies RemoveReceipt)
   },
   shelfPut: async ({ req, res, service, params }) => {
-    await shelfPut(service, decodeSegKey(paramOf(params)), req, res)
+    await shelfPut(service.shelf, decodeSegKey(paramOf(params)), req, res)
   },
   shelfDelete: async ({ res, service, params }) => {
     // 本地书连带删文件（防孤儿 invariant）归门面 removeBook——路由只剩键解码与信封
-    writeOk(res, await service.removeBook(decodeSegKey(paramOf(params))))
+    writeOk(res, await service.shelf.removeBook(decodeSegKey(paramOf(params))))
   },
   ttsEnginePut: async ({ req, res, service, params }) => {
     // 引擎 id 含 `:`：构造器编码成段，这里解码（非法百分号 → 400，不归 500）
     const id = decodeSegKey(paramOf(params))
-    const body = await readJsonBody(req)
-    writeOk(res, await service.ttsEnginePut(id, readBodies.ttsEnginePut(body)))
+    const input = readBodies.ttsEnginePut(await readJsonBody(req))
+    writeOk(res, await service.tts.speech.putEngine(id, input))
   },
-  ttsEngineDelete: async ({ res, service, params }) =>
-    writeOk(res, await service.ttsEngineRemove(decodeSegKey(paramOf(params)))),
+  ttsEngineDelete: async ({ res, service, params }) => {
+    const id = decodeSegKey(paramOf(params))
+    writeOk(res, await service.tts.speech.removeEngine(id))
+  },
 }
 
 /** 匹配 → 查表：问匹配器（`routes.ts`）、查分发表、调 handler；405/404 信封落点也在这里。 */

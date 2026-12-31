@@ -206,7 +206,7 @@ describe('引擎订阅 CRUD', () => {
   })
 
   it('DELETE tts/engines/:id → removed 布尔（幂等）', async () => {
-    await svc.ttsEnginePut('http:alpha', { name: '订阅一', url: AUDIO_URL })
+    await svc.tts.speech.putEngine('http:alpha', { name: '订阅一', url: AUDIO_URL })
     const target = paramOps.ttsEngineDelete.at('http:alpha')
     expect((await valueOf<{ removed: boolean }>(await send(target.path, target.method))).removed).toBe(true)
     expect((await valueOf<{ removed: boolean }>(await send(target.path, target.method))).removed).toBe(false)

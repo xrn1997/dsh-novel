@@ -1,44 +1,3 @@
-import { type ResolvedConfig } from '../../config.js'
-import { detailFieldsOf, detailReadOf, hitsOfContexts } from '../bridge.js'
-import { chapterContentToText, PLAY_UNIT_MAX } from '@dsh-novel/shared/chapter-text.js'
-import { InvalidRequestError, SourceNotFoundError } from '../http/errors.js'
-import { log } from '../http/log.js'
-import { BookContent, type ChapterReadOptions } from './book-content.js'
-import { WebViewRuntime } from '../http/webview.js'
-import type { Fetcher } from '../http/fetcher.js'
-import { planExportRange, type ExportOutcome } from './export.js'
-import { SourceJobs } from '../local/import-job.js'
-import { SearchJobs } from '../sources/search-job.js'
-import type { ImportFile, JobState } from '../local/import-job.js'
-import type { LocalOriginal, LocalResource } from '../local/localbooks.js'
-import { LocalLifecycle } from '../local/local-lifecycle.js'
-import { SearchRunner } from './search-run.js'
-import type { ProbeOutcome } from '../sources/probe.js'
-import { fetchSearchPage } from '../sources/search-face.js'
-import { failureReceiptOf } from '../sources/failure.js'
-import type { SearchFaceResult } from '../sources/search-face.js'
-import { Shelf } from '../local/shelf.js'
-import { assembleRequest } from '../http/request.js'
-import type { SourceRequest } from '../sources/source-request.js'
-import { SourceRegistry } from '../sources/sources.js'
-import { withSourceRuntime } from '@dsh-novel/engine/source-runtime.js'
-import { SourceAdmin } from './source-admin.js'
-import type { ImportOutcome, LoginOutcome } from './source-admin.js'
-import { Explore } from './explore.js'
-import { ShelfOps } from './shelf-ops.js'
-import type { BookDerivedStateCoordinator } from './book-derived-state.js'
-import { directorModelsOf, importTtsEnginesFromUrl, requireEnginesOf, requireTtsParts } from '../tts/tts.js'
-import type { TtsParts } from '../tts/tts.js'
-import { type ChapterPlanRequest, TtsPlan } from './tts-plan.js'
-import { LOCAL_SOURCE_ID, searchGroupBaseOf, TTS_RATE } from '@dsh-novel/shared/wire.js'
-import type { AudioResource } from '../tts/tts-cache.js'
-import { PlanStore } from '../tts/plan-store.js'
-import { BookGraphStore } from '../tts/graph/book-graph-store.js'
-import { ChapterDirectorPlugin } from '../tts/director/director-plugin.js'
-import { DramaExporter } from '../tts/drama-export.js'
-import type { DramaAudioResource } from '../tts/drama-export.js'
-import type { NovelSource } from '../types.js'
-
 // ── 公开类型（冻结：HTTP 面 / 工具面 / UI 只准用这套；值形状住 wire.ts，此处 re-export 保旧路径）──
 export type {
   SearchHit,
@@ -51,110 +10,69 @@ export type {
 } from '@dsh-novel/shared/wire.js'
 /** 本地资源读口（含流/MIME 的 Node 内部形状）：api 层从本模块取用，不去 localbooks 抄第二处 */
 export type { LocalResource } from '../local/localbooks.js'
-import type {
-  BookDetail,
-  BookNavigation,
-  ChapterContent,
-  ExploreSources,
-  ExploreSnapshot,
-  TtsEngineImportReceipt,
-  RemoveReceipt,
-  ListenState,
-  LocalImportResponse,
-  LocalImportWarning,
-  SearchGroup,
-  SearchHit,
-  SearchPlan,
-  SearchJobSnapshot,
-  ChapterEntry,
-  ShelfBook,
-  ShelfEntry,
-  ShelfMetaPatch,
-  SourcePublic,
-  SourceCapabilities,
-  SourceCapabilityPatch,
-  SynthesisReceipt,
-  SynthesisRequest,
-  TtsEngineInput,
-  TtsEnginePublic,
-  TtsSourcesView,
-  TtsBookCastView,
-  TtsCastConstraintBody,
-  TtsCastOrganizeBody,
-  TtsCastOrganizeResult,
-  TtsCastPutBody,
-  TtsChapterPlan,
-  TtsDramaExportStartBody,
-  TtsDramaExportView,
-  BatchRemoved,
-  CancelReceipt,
-  JobStarted,
-  LoginActionReceipt,
-  DirectorModelCatalog,
-} from '@dsh-novel/shared/wire.js'
+import { log } from '../http/log.js'
+import type { Fetcher } from '../http/fetcher.js'
+import type { WebViewRuntime } from '../http/webview.js'
+import type { LocalLifecycle } from '../local/local-lifecycle.js'
+import type { TtsDomain } from '../tts/tts-domain.js'
+import type { SourcesDomain } from './sources-domain.js'
+import type { ShelfOps } from './shelf-ops.js'
+import type { ReadingDomain } from './reading-domain.js'
+import type { SearchDomain } from './search-domain.js'
 import {
   loadReadingParts,
   assembleReading,
-  requireParallelStep,
   enterReadingDir,
   registerDirHandover,
-  runReadingShutdown,
   settleDirHandover,
-  type ReadingServiceInternals,
+  type ReadingComposition,
+  type ReadingLifecycle,
   type ReadingServiceOptions,
   type ReadingServiceParts,
 } from './reading-assembly.js'
 export type { ReadingServiceOptions, ReadingServiceParts, ReadingTuning } from './reading-assembly.js'
-/** 听书面装配产物同住 `tts.ts`；这里只转出类型保住公开 import 路径。 */
-export type { TtsParts } from '../tts/tts.js'
-/** 导入/登录的 outcome 类型与实现同住 `source-admin.ts`；这里 re-export 保住公开 import 路径。 */
-export type { ImportOutcome, LoginOutcome } from './source-admin.js'
-
+/** 听书服务类型同住 `tts.ts`；这里只转出类型保住公开 import 路径。 */
+export type { TtsService } from '../tts/tts.js'
+/** 导入/登录的 outcome 类型与实现同住 `sources-domain.ts`；这里 re-export 保住公开 import 路径。 */
+export type { ImportOutcome, LoginOutcome } from './sources-domain.js'
 export type { ExportOutcome, ExportPlan } from './export.js'
 
-/** HTTP 与助手工具共用的业务入口。按职责委托给各服务，并统一管理初始化和关停。 */
+/** 卸载收尾单项的等待上限：浏览器关停 / 导演排任务卡死不能拖着整个卸载不返回。 */
+const SHUTDOWN_SETTLE_MS = 3_000
+
+async function settleWithin(task: Promise<unknown>, what: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      task,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${what}超时（${SHUTDOWN_SETTLE_MS}ms）`))
+        }, SHUTDOWN_SETTLE_MS)
+        timer.unref()
+      }),
+    ])
+  } catch (e) {
+    log.warn(`${what}失败（不影响其它落盘）：`, e)
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+/**
+ * 阅读组合运行时：暴露六个内聚域句柄（sources / shelf / local / reading / search / tts）
+ * 与统一生命周期闸门（flush / shutdown）。调用方只按需取用窄接口，不再穿过平铺转发壳。
+ */
 export class ReadingService {
-  /** 活配置读数面：所有可热改字段在使用时读当前值——装配期抄快照会让配置页的改动等到重启；dataDir 启动期定址。 */
-  private readonly live: ResolvedConfig
-  private readonly registry: SourceRegistry
-  private readonly shelf: Shelf
-  /** 基础 fetcher 只留给 dispose / sourceSession；脚本出站与抓取一律走 sourceRequest */
+  readonly sources: SourcesDomain
+  readonly shelf: ShelfOps
+  readonly local: LocalLifecycle
+  readonly reading: ReadingDomain
+  readonly search: SearchDomain
+  readonly tts: TtsDomain
+  private readonly lifecycle: ReadingLifecycle
   private readonly fetcher: Fetcher
-  /** 一次出站抓取的唯一装配点（动态头 → 限速 → webview/HTTP → loginCheck） */
-  private readonly sourceRequest: SourceRequest
-  /** 书源写侧动词（启停 / AI / 能力 / 删源 / 登录态落盘）：门面只委托，判据住 `source-admin.ts`。 */
-  private readonly admin: SourceAdmin
-  /** 书架写读面（字段判别 / 身份迁移 / 进度值域 / 本地书删除）：门面只委托，判据住 `shelf-ops.ts`。 */
-  private readonly shelfOps: ShelfOps
-  /** 书内容读面：目录 / 导航 / 正文的本地与在线分流与文字规约都在这条缝里 */
-  private readonly content: BookContent
-  private readonly jobs: SourceJobs
-  /** 聚合搜索的后台持有者（读任务，与写的 `jobs` 分槽——见 services/sources/search-job.ts 的理由） */
-  private readonly searchJobs: SearchJobs
-  /** 分类浏览的单一深模块（派生 / 抓取 / 快照缓存 / 在途轮次 / 门面动词）。 */
-  private readonly explore: Explore
-  /** 本地书生命周期（副本 ⇄ 架位的联合不变量）：门面构造期持有，外部三面拿不到 */
-  private readonly localBooks: LocalLifecycle
   private readonly webview: WebViewRuntime
-  /** 听书面部件（合成服务 + 引擎注册表）：`from()` 直装缝可缺席（缺席 = 全部听书动词 503）；`create()` 恒给。
-   *  缺席 ≠ 降级，两条半径各有各的闸（见 `from` 的 `tts` 参数）。 */
-  private readonly tts: TtsParts | null
-  /** 配置页模型目录读面（宿主 llm 缺席 = available:false）。 */
-  private readonly directorModelsReader: (() => Promise<DirectorModelCatalog>) | undefined
-  /** 章节计划 / 选角 / 整章导出：门面只委托，判据住 `tts-plan.ts`。 */
-  private readonly ttsPlan: TtsPlan
-  /** 章计划内存缓存（按书/章/文本/画像/图版本/模式六元祖键）；纠错失效动词会用到它。 */
-  private readonly planStore: PlanStore
-  /** 角色图谱（`tts-graph/`）：跨章实体历史、用户约束与分引擎音色锁。 */
-  private readonly graphStore: BookGraphStore
-  /** 可选章节导演：只在 `ttsPlanChapter` 里 fire-and-forget，起播路径不 await 它。 */
-  private readonly director: ChapterDirectorPlugin
-  /** 整章导出持有者（一次一份；插件取消路由 + 完成品下载表）。 */
-  private readonly dramaExporter: DramaExporter
-  /** 书籍身份的派生状态协调器：跨章 carry、图谱/计划迁移与清理、在途迁移账。 */
-  private readonly derived: BookDerivedStateCoordinator
-  /** 聚合搜索的编排缝（参与集 / 收窄 / 批循环）；`searchOne` 仍归门面，runner 只调用。 */
-  private readonly searchRunner: SearchRunner
   /** 同目录交接键（数据根规范路径）；`null` = 直装缝没给数据根，不参与交接。 */
   private readonly handoverKey: string | null
   /** 卸载收尾的幂等 promise：并发 / 重复调用拿同一份。 */
@@ -162,104 +80,17 @@ export class ReadingService {
   /** 创建期挂上的卸载信号摘除口：`shutdown()` 第一件事摘除，监听不活过实例。 */
   private detachAbortListener: (() => void) | null = null
 
-  private constructor(parts: ReadingServiceInternals) {
-    this.live = parts.live
-    this.derived = parts.derived
-    this.handoverKey = parts.storageDir
-    this.registry = parts.registry
-    this.shelf = parts.shelf
-    this.fetcher = parts.fetcher
-    this.sourceRequest = parts.sourceRequest
-    this.admin = new SourceAdmin({
-      registry: parts.registry,
-      sourceRequest: parts.sourceRequest,
-      live: parts.live,
-      prober: parts.prober,
-      forgetSourceSession: (key) => parts.fetcher.sourceSession?.forget?.(key),
-    })
-    this.content = parts.content
-    this.jobs = parts.jobs
-    this.searchJobs = parts.searchJobs
-    this.explore = parts.explore
-    this.localBooks = parts.localBooks
-    this.webview = parts.webview
-    this.tts = parts.tts
-    this.directorModelsReader = parts.directorModelsReader
-    this.ttsPlan = new TtsPlan({
-      live: parts.live,
-      shelf: parts.shelf,
-      graphStore: parts.graphStore,
-      planStore: parts.planStore,
-      tts: parts.tts,
-      director: parts.director,
-      dramaExporter: parts.dramaExporter,
-      assertCanStart: () => this.assertCanStart(),
-      derived: parts.derived,
-      getChapterContent: (sourceId, bookKey, chIndex, opts) => this.getChapterContent(sourceId, bookKey, chIndex, opts),
-    })
-    this.planStore = parts.planStore
-    this.graphStore = parts.graphStore
-    this.shelfOps = new ShelfOps({
-      shelf: parts.shelf,
-      registry: parts.registry,
-      localBooks: parts.localBooks,
-      derived: parts.derived,
-    })
-    this.director = parts.director
-    this.dramaExporter = parts.dramaExporter
-    this.searchRunner = new SearchRunner({
-      sources: () => this.registry.list(),
-      searchOne: (s, keyword, signal) => this.searchOne(s, keyword, signal),
-      parallelStep: () => requireParallelStep(this.live.searchParallel),
-    })
-  }
-
-  /** 本地书导入上限（传输层流式计数与本地书 domain 上限同一读数口——每次读活配置当前值） */
-  get localImportMaxBytes(): number {
-    return this.live.localImportMaxBytes
-  }
-
-  /** 卸载收尾（可 await、幂等）：编排归 `reading-assembly.ts` 的 `runReadingShutdown`；同数据根重建的新实例经 `create` 等这次交接完成。 */
-  shutdown(): Promise<void> {
-    this.detachAbortListener?.()
-    this.detachAbortListener = null
-    if (this.closing !== null) return this.closing
-    const key = this.handoverKey
-    // 先登记并拒绝新任务，再发取消信号。同步的取消监听器也可能重入门面。
-    const { promise, resolve, reject }: PromiseWithResolvers<void> = Promise.withResolvers()
-    const done = promise.finally(() => settleDirHandover(key, done))
-    this.closing = done
-    registerDirHandover(key, done)
-    void runReadingShutdown({
-      jobs: this.jobs,
-      searchJobs: this.searchJobs,
-      explore: this.explore,
-      dramaExporter: this.dramaExporter,
-      director: this.director,
-      derived: this.derived,
-      registry: this.registry,
-      fetcher: this.fetcher,
-      graphStore: this.graphStore,
-      planStore: this.planStore,
-      webview: this.webview,
-      disposeTts: () => this.tts?.service.dispose() ?? Promise.resolve(),
-      disposeLocal: () => this.localBooks.dispose(),
-      disposeShelf: () => this.shelf.dispose(),
-      disposeTtsEngines: () => this.tts?.engines.dispose() ?? Promise.resolve(),
-      flush: () => this.flush(),
-    }).then(resolve, reject)
-    return done
-  }
-
-  private assertCanStart(): void {
-    if (this.closing !== null) throw new Error('插件已卸载，无法启动任务')
-  }
-
-  /** 创建期绑定卸载信号：abort 时同步 `shutdown()`（它第一时间登记交接）；监听由 `shutdown()` 摘除。 */
-  private bindShutdownSignal(signal: AbortSignal): void {
-    const onAbort = (): void => void this.shutdown().catch((e: unknown) => log.error('卸载收尾失败：', e))
-    signal.addEventListener('abort', onAbort, { once: true })
-    this.detachAbortListener = () => signal.removeEventListener('abort', onAbort)
+  private constructor(composition: ReadingComposition) {
+    this.lifecycle = composition.lifecycle
+    this.sources = composition.sources
+    this.shelf = composition.shelf
+    this.local = composition.local
+    this.reading = composition.reading
+    this.search = composition.search
+    this.tts = composition.tts
+    this.fetcher = composition.fetcher
+    this.webview = composition.webview
+    this.handoverKey = composition.storageDir
   }
 
   static async create(opts: ReadingServiceOptions): Promise<ReadingService> {
@@ -271,7 +102,7 @@ export class ReadingService {
       if (signal?.aborted === true) await service.shutdown()
       signal?.throwIfAborted()
       if (signal !== undefined) service.bindShutdownSignal(signal)
-      await service.localBooks.backfillChapterCounts(signal)
+      await service.local.backfillChapterCounts(signal)
       signal?.throwIfAborted()
       return service
     } finally {
@@ -284,472 +115,67 @@ export class ReadingService {
     return new ReadingService(assembleReading(parts))
   }
 
-  // ── 写侧动词：变更知识归门面，HTTP 面不再手写 edit 配方 ────────────────────
-
-  /** 书源对外投影列表（凭据红线：raw/rules/auth 不出服务层——调用方不必知道 toPublic） */
-  listPublicSources(): SourcePublic[] {
-    return this.registry.list().map((s) => this.registry.toPublic(s))
-  }
-
-  /** 写侧动词的实现在 `source-admin.ts`（启停 / AI / 能力 / 删源 / 登录态落盘）；门面只委托。 */
-  async setEnabled(id: string, enabled: boolean): Promise<void> {
-    return this.admin.setEnabled(id, enabled)
-  }
-
-  async setEnabledMany(ids: string[], enabled: boolean): Promise<number> {
-    return this.admin.setEnabledMany(ids, enabled)
-  }
-
-  async setAiSearch(id: string, aiSearch: boolean): Promise<void> {
-    return this.admin.setAiSearch(id, aiSearch)
-  }
-
-  async setCapabilities(id: string, patch: SourceCapabilityPatch): Promise<SourceCapabilities> {
-    return this.admin.setCapabilities(id, patch)
-  }
-
-  async setAiSearchMany(ids: string[], aiSearch: boolean): Promise<number> {
-    return this.admin.setAiSearchMany(ids, aiSearch)
-  }
-
-  async removeSource(id: string): Promise<boolean> {
-    return this.admin.removeSource(id)
-  }
-
-  async removeSources(ids: string[]): Promise<number> {
-    return this.admin.removeSources(ids)
-  }
-
-  async saveAuth(
-    id: string,
-    cookies: Record<string, string>,
-    headers?: Record<string, string>,
-    loginInfo?: Record<string, string>,
-  ): Promise<void> {
-    return this.admin.saveAuth(id, cookies, headers, loginInfo)
-  }
-
-  async saveLoginInfo(id: string, loginInfo: Record<string, string>): Promise<void> {
-    return this.admin.saveLoginInfo(id, loginInfo)
-  }
-
-  // ── 导入 / 探针 / 登录 ──────────────────────────
-
-  async importSource(raw: unknown): Promise<ImportOutcome[]> {
-    return this.admin.importSource(raw)
-  }
-
-  async importOne(raw: unknown): Promise<ImportOutcome> {
-    return this.admin.importOne(raw)
-  }
-
-  async probe(id: string, opts?: { signal?: AbortSignal }): Promise<ProbeOutcome> {
-    this.assertCanStart()
-    return this.admin.probe(id, opts)
-  }
-
-  async runLoginAction(id: string, name: string): Promise<LoginActionReceipt> {
-    return this.admin.runLoginAction(id, name)
-  }
-
-  async login(id: string): Promise<LoginOutcome> {
-    return this.admin.login(id)
-  }
-
-  // ── 门面动词：部件收 private，dispatch/tools 只经动词 ──────────────────────
-
-  shelfList(): ShelfEntry[] {
-    return this.shelfOps.list()
-  }
-
-  shelfAdd(bookKey: string, meta: ShelfMetaPatch & { title: string }): ShelfBook {
-    return this.shelfOps.add(bookKey, meta)
-  }
-
-  shelfPatch(bookKey: string, patch: ShelfMetaPatch): ShelfBook {
-    return this.shelfOps.patch(bookKey, patch)
-  }
-
-  shelfSaveProgress(bookKey: string, chapterIndex: number, offsetRatio: number): ShelfBook {
-    return this.shelfOps.saveProgress(bookKey, chapterIndex, offsetRatio)
-  }
-
-  shelfSaveListen(bookKey: string, p: ListenState): ShelfBook {
-    return this.shelfOps.saveListen(bookKey, p)
-  }
-
-  async removeBook(bookKey: string): Promise<RemoveReceipt> {
-    return this.shelfOps.removeBook(bookKey)
-  }
-
-  async removeBooks(bookKeys: readonly string[]): Promise<BatchRemoved> {
-    return this.shelfOps.removeBooks(bookKeys)
-  }
-
-  // ── 任务动词 ──
-
-  /** 提交导入任务（运行中互斥由单任务槽裁决——JobRunningError 上抛，路由映射 409） */
-  startImportJob(files: ImportFile[]): JobStarted {
-    this.assertCanStart()
-    return this.jobs.startImport(files)
-  }
-
-  /** 提交批量验证任务 */
-  startBatchProbeJob(ids: string[]): JobStarted {
-    this.assertCanStart()
-    return this.jobs.startBatchProbe(ids)
-  }
-
-  /** 当前/最近任务态（结果保留到下一个任务开始） */
-  jobStatus(): JobState | null {
-    return this.jobs.status()
-  }
-
-  cancelSourceJob(jobId: string): CancelReceipt {
-    return { cancelled: this.jobs.cancelRound(jobId, '用户取消了任务') }
-  }
-  // ── 本地书动词 ──
-
-  /** 本地导入 + 自动上架：导入即落架与入架失败的回收归本地书生命周期，
-   *  门面只委托并回显 wire 的 `LocalImportResponse`。 */
-  async localImport(bytes: Buffer, name: string): Promise<LocalImportResponse> {
-    return this.localBooks.importBook(bytes, name)
-  }
-
-  /** 本地图文书的补充文档（脚注/附录）。 */
-  getLocalSupplement(bookKey: string, documentId: string): Promise<ChapterContent> {
-    return this.localBooks.getSupplement(bookKey, documentId)
-  }
-
-  getLocalOriginal(bookKey: string): Promise<LocalOriginal> {
-    return this.localBooks.getOriginal(bookKey)
-  }
-
-  /** 本地资源读口（流/MIME/字节数；磁盘路径不出服务层） */
-  getLocalResource(bookKey: string, resourceId: string, signal?: AbortSignal): Promise<LocalResource> {
-    return this.localBooks.getResource(bookKey, resourceId, signal)
-  }
-
-  /** 本地导入告警，供阅读器按需重看导入说明。 */
-  getLocalImportWarnings(bookKey: string): Promise<LocalImportWarning[]> {
-    return this.localBooks.getImportWarnings(bookKey)
-  }
-
-  /** 删本地书：文件 + 书架条目一并删（任一命中即 removed；与单删同一条「先副本、后架位」顺序） */
-  async removeLocalBook(id: string): Promise<RemoveReceipt> {
-    return this.localBooks.removeLocalBook(id)
-  }
-
-  // ── 章节计划 / 选角 / 整章导出：实现在 tts-plan.ts ─────────────────────
-
-  ttsPlanChapter(params: ChapterPlanRequest): Promise<TtsChapterPlan> {
-    return this.ttsPlan.planChapter(params)
-  }
-
-  ttsBookCast(p: { bookKey: string; engineId: string; lite?: boolean }): Promise<TtsBookCastView> {
-    return this.ttsPlan.bookCast(p)
-  }
-
-  ttsDramaExportStart(p: TtsDramaExportStartBody): Promise<TtsDramaExportView> {
-    return this.ttsPlan.dramaStart(p)
-  }
-
-  ttsDramaExportStatus(): TtsDramaExportView | null {
-    return this.ttsPlan.dramaStatus()
-  }
-
-  ttsDramaExportCancel(jobId?: string): CancelReceipt {
-    return this.ttsPlan.dramaCancel(jobId)
-  }
-
-  ttsDramaExportAudio(key: string): Promise<DramaAudioResource | null> {
-    return this.ttsPlan.dramaAudio(key)
-  }
-
-  ttsSaveCast(p: TtsCastPutBody): Promise<TtsBookCastView> {
-    return this.ttsPlan.saveCast(p)
-  }
-
-  ttsSaveCastConstraint(p: TtsCastConstraintBody): Promise<TtsBookCastView> {
-    return this.ttsPlan.saveCastConstraint(p)
-  }
-
-  ttsOrganizeCast(p: TtsCastOrganizeBody, opts?: { signal?: AbortSignal }): Promise<TtsCastOrganizeResult> {
-    return this.ttsPlan.organizeCast(p, opts)
-  }
-
-  // ── 听书面读口与管理：直接走 TtsParts / 引擎注册表（薄面不再经转发壳）──
-
-  ttsSourcesView(): Promise<TtsSourcesView> {
-    return requireTtsParts(this.tts).service.sourcesView()
-  }
-
-  /** 段合成：值域门住门面（一段 = 一个播放单元，语速必须落在播放档内），其余交 `TtsService`。 */
-  async ttsSynthesize(p: SynthesisRequest, opts?: { signal?: AbortSignal }): Promise<SynthesisReceipt> {
-    if (!Number.isFinite(p.rate) || p.rate < TTS_RATE.min || p.rate > TTS_RATE.max) {
-      throw new InvalidRequestError(`朗读语速需为 ${TTS_RATE.min}–${TTS_RATE.max} 之间的有限数`)
-    }
-    if (p.text.trim() === '') throw new InvalidRequestError('朗读文本不能为空')
-    if (Array.from(p.text).length > PLAY_UNIT_MAX) {
-      throw new InvalidRequestError(`朗读文本超过单段上限 ${PLAY_UNIT_MAX} 字（播放单元按段切分）`)
-    }
-    return requireTtsParts(this.tts).service.synthesize(p, opts)
-  }
-
-  ttsOpenAudio(key: string): Promise<AudioResource | null> {
-    return requireTtsParts(this.tts).service.openAudio(key)
-  }
-
-  ttsEngineList(): TtsEnginePublic[] {
-    return requireEnginesOf(this.tts).list()
-  }
-
-  directorModels(): Promise<DirectorModelCatalog> {
-    return directorModelsOf(this.directorModelsReader)
-  }
-
-  ttsEngineImport(json: string): Promise<TtsEngineImportReceipt> {
-    return requireEnginesOf(this.tts).importJson(json)
-  }
-
-  ttsEngineImportFromUrl(url: string): Promise<TtsEngineImportReceipt> {
-    return importTtsEnginesFromUrl(requireEnginesOf(this.tts), this.fetcher, url)
-  }
-
-  ttsEnginePut(id: string, input: TtsEngineInput): Promise<TtsEnginePublic> {
-    return requireEnginesOf(this.tts).put(id, input)
-  }
-
-  async ttsEngineRemove(id: string): Promise<RemoveReceipt> {
-    return { removed: await requireEnginesOf(this.tts).remove(id) }
-  }
-
-  /** 一次性收齐全部命中：编排（参与集 / 空 sourceIds 约定 / 批循环）归 `SearchRunner`。 */
-  search(keyword: string, opts?: { sourceIds?: string[]; signal?: AbortSignal }): Promise<SearchGroup[]> {
-    return this.searchRunner.run(keyword, opts)
-  }
-
-  /** AI 工具面的聚合搜索：只问 `aiParticipates` 的源；空 `sourceIds` = 零请求（`ADR-0097` 决定 3）。 */
-  searchForAi(
-    keyword: string,
-    opts?: { sourceIds?: string[]; signal?: AbortSignal },
-  ): Promise<{ eligible: number; groups: SearchGroup[] }> {
-    return this.searchRunner.searchForAi(keyword, opts)
-  }
-
-  /** 搜索参与计划：参与者 id 清单的投影归 `SearchRunner.plan`。 */
-  searchPlan(): SearchPlan {
-    return this.searchRunner.plan()
-  }
-
-  /** 提交后台搜索：参与集和运行体由 SearchRunner 一次确定。 */
-  startSearchJob(keyword: string, opts?: { sourceIds?: string[] }): JobStarted {
-    this.assertCanStart()
-    const job = this.searchRunner.prepareJob(keyword, opts?.sourceIds)
-    return this.searchJobs.start(keyword, job.total, job.run)
-  }
-
-  /** 停止本轮搜索：立即落终态并经 AbortSignal 中止在途请求，已搜出的命中留在读面，终态后不再计入新结果。
-   *  返回 false = 本轮早已收尾（不是错误）。 */
-  cancelSearchJob(jobId: string): CancelReceipt {
-    return { cancelled: this.searchJobs.cancelRound(jobId, '用户停止了搜索') }
-  }
-
-  /** 搜索任务读面：`since` = 客户端已收到的组数（完成序游标）；null = 无任务或已过保留期 */
-  searchJobSnapshot(since = 0): SearchJobSnapshot | null {
-    return this.searchJobs.snapshot(since)
-  }
-
-  /** 搜索任务的「变了」信号口（SSE 路由用它拉增量；信号不带数据，游标归每条连接）。返回退订口。 */
-  subscribeSearchJob(listener: () => void): () => void {
-    return this.searchJobs.signal.subscribe(listener)
-  }
-
-  // ── 分类浏览（书城）：实现在 explore.ts ──────────────────────────────────
-
-  /** 发现面的按源分类清单（本地派生，零网络请求） */
-  exploreSources(): ExploreSources {
-    return this.explore.sources()
-  }
-
-  startExploreJob(sourceId: string, kind: string): JobStarted {
-    this.assertCanStart()
-    return this.explore.start(sourceId, kind)
-  }
-
-  /** 续同一轮的下一页；带 `jobId` 时只续读面点名的那一轮（换轮后迟到的续页不推进新轮） */
-  loadMoreExploreJob(jobId?: string): JobStarted | null {
-    this.assertCanStart()
-    return this.explore.loadMore(jobId)
-  }
-
-  /** 分类轮次读面：**全量**快照（跨页累积住服务端持有者）；null = 从未提交过或已过保留期。 */
-  exploreJobSnapshot(): ExploreSnapshot | null {
-    return this.explore.snapshot()
-  }
-
-  /** 只停读面点名的那一批（`jobId + batch`）：立即落终态，已抓到的书单保留 */
-  cancelExploreJob(jobId: string, batch: number): CancelReceipt {
-    return this.explore.cancel(jobId, batch)
-  }
-
-  /** 分类轮次的「变了」信号口（SSE 路由用它拉全量帧；信号不带数据）。返回退订口。 */
-  subscribeExploreJob(listener: () => void): () => void {
-    return this.explore.subscribe(listener)
-  }
-
-  private searchOne(s: NovelSource, keyword: string, signal?: AbortSignal): Promise<SearchGroup> {
-    // 一次单源搜索 = 一个源操作：本次搜索里的所有 `@js` 共用一枚 worker（不再按 eval 起 worker）。
-    return withSourceRuntime(async () => {
-      // 源状态失败原因按需建键：SearchGroup 是跨半载荷，走 `packages/shared/src/wire.ts` 的「缺席即不建键」口径
-      const base = searchGroupBaseOf(s)
-      try {
-        // 请求语义全走搜索面（search-face.ts，与探针同一实现）：模板解析/组装/超时/解码/列表求值
-        const page = await fetchSearchPage(s, keyword, this.sourceRequest, {
-          timeoutMs: this.live.searchTimeoutMs,
-          jsTimeoutMs: this.live.jsTimeoutMs,
-          ...(signal === undefined ? {} : { signal }),
-        })
-        if (!page.ok) {
-          return { ...base, error: { code: 'RuleMissing', message: page.message } }
-        }
-        if (page.shape === 'info') {
-          // 整段响应就是详情页（搜索结果即详情页的形态）：按详情规则展开成**一条**书目
-          const hit = await this.infoHitOf(s, page)
-          return { ...base, hits: hit === null ? [] : [hit] }
-        }
-        const hits = await hitsOfContexts(s, 'search', page.subEval, page.contexts, page.landedUrl)
-        return { ...base, hits }
-      } catch (e) {
-        // 取消不是「这一源搜失败了」：不写进结果集——把被掐掉的一轮当成完整事实，比报错更坏
-        if (signal?.aborted === true) throw signal.reason ?? e
-        return { ...base, error: failureReceiptOf(e) }
-      }
-    })
-  }
-
-  /** 搜索面 info 形态的一条书目：字段走 bridge.detailFieldsOf，求值基准是落地地址，书地址用面算好的 bookUrl。
-   *  书名为空 → null：只有书名非空才收这一条，「0 命中」是**结果**不是失败。 */
-  private async infoHitOf(
-    s: NovelSource,
-    page: Extract<SearchFaceResult, { ok: true; shape: 'info' }>,
-  ): Promise<SearchHit | null> {
-    const f = await detailFieldsOf(s, page.subEval, page.body, page.landedUrl, { onEmptyInit: 'no-book' })
-    if (f === null || f.title === null || f.title.trim() === '') return null
-    return {
-      title: f.title,
-      author: f.author,
-      url: page.bookUrl,
-      coverUrl: f.coverUrl,
-      intro: f.intro,
-      lastChapterName: f.lastChapterName,
-      kind: f.kind,
-      wordCount: f.wordCount,
-    }
-  }
-
-  // ── 详情 ─────────────────────────────────────────────────────────────
-
-  async getDetail(sourceId: string, url: string): Promise<BookDetail> {
-    const s = this.requireSource(sourceId)
-    // `book` 变量：详情面规则常见 `book.bookUrl`/`book.origin` 引用，且跨规则可见——给这次 getDetail
-    // 一张共享 vars 表，init 的 `@put` 写进去，随后的字段规则与 tocUrl 模板才读得到（不跨门面共享）。
-    return withSourceRuntime(async () => {
-      const shelfBook = this.shelf.get(url)
-      const subEval = this.sourceRequest.evalFor(s).subEval({
-        vars: {},
-        book: { bookUrl: url, origin: s.baseUrl, ...(shelfBook === undefined ? {} : { shelfBook }) },
-      })
-      const page = await this.sourceRequest.fetchPage(s, assembleRequest(url, {}, s.baseUrl))
-      // 七字段与 tocUrl 共用**一次** init 求值：字段段是 bridge.detailFieldsFromContext，整次读取的单点是
-      // bridge.detailReadOf；搜索面 info 形态与探针仍走 detailFieldsOf——那条路不付 tocUrl 求值。
-      const read = await detailReadOf(s, subEval, page.body, url, page.url)
-      return { ...read.fields, tocUrl: read.tocUrl }
-    })
-  }
-
-  // ── 目录 ─────────────────────────────────────────────────────────────
-
-  /** 目录：本地与在线的分流归 `BookContent`（缓存优先、在途去重、翻页闸与错误语义都在那条缝里）。 */
-  async getToc(sourceId: string, bookUrl: string, opts?: ChapterReadOptions): Promise<ChapterEntry[]> {
-    return withSourceRuntime(() => this.content.toc(sourceId, bookUrl, opts))
-  }
-
-  /** 目录导航：`chapters` 是线性阅读序列（与 getToc 同一份），`items` 是展示用树。
-   *  本地书读持久化导航，其他书按目录派生平面导航——派生单点是 wire 的 `planarNavigation`，门面只委托。 */
-  async getNavigation(sourceId: string, bookUrl: string, opts?: ChapterReadOptions): Promise<BookNavigation> {
-    return withSourceRuntime(() => this.content.navigation(sourceId, bookUrl, opts))
-  }
-
-  // ── 正文 ─────────────────────────────────────────────────────────────
-
-  /** 章节正文（**文字面**）：经**唯一**投影 `chapterContentToText`（TXT 与在线文本同过一条行规约，幂等）。 */
-  async getChapter(sourceId: string, bookKey: string, chIndex: number, opts?: ChapterReadOptions): Promise<string> {
-    return chapterContentToText(await this.getChapterContent(sourceId, bookKey, chIndex, opts))
-  }
-
-  /** 章节正文（图文面）：图文树与文字章的分流及规约归 `BookContent`，文字面经 `chapterContentToText`。 */
-  getChapterContent(
-    sourceId: string,
-    bookKey: string,
-    chIndex: number,
-    opts?: ChapterReadOptions,
-  ): Promise<ChapterContent> {
-    return withSourceRuntime(() => this.content.chapterContent(sourceId, bookKey, chIndex, opts))
-  }
-
-  /** 一章的**文字面读**（`dshnovel_read` 的深动词）：目录取一次，章名与正文成对交回；编排归 `BookContent.readChapter`（`ADR-0047`）。 */
-  async readChapter(
-    sourceId: string,
-    bookKey: string,
-    chapterIndex: number,
-    signal?: AbortSignal,
-  ): Promise<{ name: string; text: string }> {
-    // 目录 + 正文一次操作：两段求值共用一枚 worker（嵌套的 getToc 会复用本帧）。
-    return withSourceRuntime(() => this.content.readChapter(sourceId, bookKey, chapterIndex, signal))
-  }
-
-  // ── 导出 ─────────────────────────────────────────────────────────────
-
-  async exportRange(
-    sourceId: string,
-    bookUrl: string,
-    from: number | null,
-    to: number | null,
-    opts: { title: string; delayMs: number; signal: AbortSignal },
-  ): Promise<ExportOutcome> {
-    const book = await this.content.textSnapshot(sourceId, bookUrl, opts.signal)
-    opts.signal.throwIfAborted()
-    // 流在本次调用返回后才消费，每章单独持有求值环境；章间节流时不占用 worker。
-    return planExportRange(
-      {
-        chapters: book.chapters,
-        read: (index, signal, heading) => withSourceRuntime(() => book.read(index, signal, heading)),
-      },
-      from,
-      to,
-      // 本地仅读副本，无需套用网络书源的抓取间隔。
-      sourceId === LOCAL_SOURCE_ID ? { ...opts, delayMs: 0 } : opts,
-    )
-  }
-
-  /** 收尾落盘：书架（防抖进度）+ 注册表（合并写）+ 听书引擎注册表 + 书图写链/社团划分等一并等齐。 */
+  /** 卸载收尾（可 await、幂等）：先同步置位共享闸并通知各域停止接单，再等在途收尾与落盘。 */
+  shutdown(): Promise<void> {
+    this.detachAbortListener?.()
+    this.detachAbortListener = null
+    if (this.closing !== null) return this.closing
+    const key = this.handoverKey
+    // 先登记并拒绝新任务，再发取消信号。同步的取消监听器也可能重入门面。
+    const { promise, resolve, reject }: PromiseWithResolvers<void> = Promise.withResolvers()
+    const done = promise.finally(() => settleDirHandover(key, done))
+    this.closing = done
+    registerDirHandover(key, done)
+    this.lifecycle.abort()
+    void this.runShutdown().then(resolve, reject)
+    return done
+  }
+
+  /** 收尾落盘：书架（防抖进度）+ 注册表（合并写）+ 听书状态 / 导出 / 引擎注册表一并等齐。 */
   async flush(): Promise<void> {
     this.fetcher.sourceSession?.flush?.()
-    await this.derived.flush()
+    // 任一路写失败都不能让卸载越过仍在迁移的图谱，或提前把目录交给新实例。
+    const results = await Promise.allSettled([this.shelf.flush(), this.sources.flushRegistry(), this.tts.flush()])
+    for (const result of results) if (result.status === 'rejected') throw result.reason
+  }
+
+  private async runShutdown(): Promise<void> {
+    this.sources.cancelJobs('插件已卸载')
+    this.search.cancelAll('插件已卸载')
+    // 先取消导出和在途合成，再释放出站链。收尾等待与其它资源一起带超时。
+    const ttsSettled = this.tts.beginShutdown()
+    const localSettled = this.local.dispose().catch((e: unknown) => log.error('卸载前本地书写入收尾失败：', e))
+    // 在途探针 / 导入走完当前一格并写回。运行器自己的 flush 失败不会在下一次 flush 重报。
+    await this.sources.drainJobs().catch((e: unknown) => {
+      log.error('卸载前落盘失败（书源任务收尾）：', e)
+    })
+    // 本地副本和架位是一笔写入，必须在书架最后一次 flush 与封闸之前一起收尾。
+    await localSettled
+    try {
+      await this.flush()
+    } catch (e) {
+      log.error('卸载前落盘失败：', e)
+    }
+    // 拒绝新编辑，等齐封闸前已入队的编辑与写入
+    await this.sources.disposeRegistry().catch((e: unknown) => {
+      log.error('卸载前书源封闸失败：', e)
+    })
+    await this.shelf.dispose().catch((e: unknown) => log.error('卸载前书架封闸失败：', e))
+    await this.tts.disposeStores().catch((e: unknown) => log.error('卸载前朗读引擎注册表封闸失败：', e))
+    this.fetcher.dispose?.()
+    this.fetcher.sourceSession?.flush?.()
+    // 收尾带超时上限地等：卸载不能被挂死的浏览器关停或导演收口无限拖住。
     await Promise.all([
-      this.shelf.flush(),
-      this.registry.flush(),
-      this.dramaExporter.flush(),
-      ...(this.tts === null ? [] : [this.tts.engines.flush()]),
+      settleWithin(this.tts.settle(), '卸载时等待章节导演收尾'),
+      settleWithin(this.webview.dispose(), '卸载时等待 WebView 释放'),
+      settleWithin(ttsSettled, '卸载时等待听书合成收尾'),
     ])
   }
 
-  // ── 内部 ─────────────────────────────────────────────────────────────
-
-  private requireSource(id: string): NovelSource {
-    const s = this.registry.get(id)
-    if (s === undefined) throw new SourceNotFoundError(id)
-    return s
+  /** 创建期绑定卸载信号：abort 时同步 `shutdown()`（它第一时间登记交接）；监听由 `shutdown()` 摘除。 */
+  private bindShutdownSignal(signal: AbortSignal): void {
+    const onAbort = (): void => void this.shutdown().catch((e: unknown) => log.error('卸载收尾失败：', e))
+    signal.addEventListener('abort', onAbort, { once: true })
+    this.detachAbortListener = () => signal.removeEventListener('abort', onAbort)
   }
 }

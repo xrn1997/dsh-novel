@@ -24,9 +24,9 @@ describe('ReadingService 活配置', () => {
         config: resolveConfig({ localImportMaxBytes: max }),
       }),
     )
-    expect(svc.localImportMaxBytes).toBe(1024)
+    expect(svc.local.localImportMaxBytes).toBe(1024)
     flip(max, 2048)
-    expect(svc.localImportMaxBytes).toBe(2048)
+    expect(svc.local.localImportMaxBytes).toBe(2048)
     await svc.shutdown()
   })
 
@@ -44,15 +44,15 @@ describe('ReadingService 活配置', () => {
           }),
       }),
     )
-    const first = await svc.ttsSynthesize({ engineId: 'builtin:baidu', text: '第一段', rate: 1 })
-    const second = await svc.ttsSynthesize({ engineId: 'builtin:baidu', text: '第二段', rate: 1 })
+    const first = await svc.tts.synthesize({ engineId: 'builtin:baidu', text: '第一段', rate: 1 })
+    const second = await svc.tts.synthesize({ engineId: 'builtin:baidu', text: '第二段', rate: 1 })
     // 超上限时先淘汰最旧的那条；刚写入、回执已经发出去的那条本轮不动（`ADR-0068`）
-    expect(await svc.ttsOpenAudio(first.key), '旧段被当前上限淘汰').toBeNull()
-    const kept = must(await svc.ttsOpenAudio(second.key), '刚写入段的读口')
+    expect(await svc.tts.speech.openAudio(first.key), '旧段被当前上限淘汰').toBeNull()
+    const kept = must(await svc.tts.speech.openAudio(second.key), '刚写入段的读口')
     kept.stream.destroy()
     flip(ttsCacheMaxBytes, 2 * 1024 * 1024)
-    const third = await svc.ttsSynthesize({ engineId: 'builtin:baidu', text: '第三段', rate: 1 })
-    const hit = must(await svc.ttsOpenAudio(third.key), '翻大上限后的第三段缓存')
+    const third = await svc.tts.synthesize({ engineId: 'builtin:baidu', text: '第三段', rate: 1 })
+    const hit = must(await svc.tts.speech.openAudio(third.key), '翻大上限后的第三段缓存')
     hit.stream.destroy()
     await svc.shutdown()
   })
@@ -95,10 +95,10 @@ describe('ReadingService 活配置：服务侧每轮现读', () => {
         fetchImpl: (() => new Promise(() => {})) as never,
       }),
     )
-    await svc.importOne(liveSource('超时源', 'https://live.example.com'))
-    expect(pick(await svc.search('斗罗'), 0).error?.message).toMatch(/请求超时 20ms/)
+    await svc.sources.importOne(liveSource('超时源', 'https://live.example.com'))
+    expect(pick(await svc.search.search('斗罗'), 0).error?.message).toMatch(/请求超时 20ms/)
     flip(timeoutMs, 60)
-    expect(pick(await svc.search('斗罗'), 0).error?.message).toMatch(/请求超时 60ms/)
+    expect(pick(await svc.search.search('斗罗'), 0).error?.message).toMatch(/请求超时 60ms/)
   })
 
   it('jsTimeoutMs：第二次搜索用翻过的新沙箱预算', async () => {
@@ -114,10 +114,10 @@ describe('ReadingService 活配置：服务侧每轮现读', () => {
           }),
       }),
     )
-    await svc.importOne(liveSource('JS源', 'https://live.example.com', busyJs(400, 'https://live.example.com')))
-    expect(pick(await svc.search('斗罗'), 0).error?.message).toMatch(/脚本超时（>60ms）/)
+    await svc.sources.importOne(liveSource('JS源', 'https://live.example.com', busyJs(400, 'https://live.example.com')))
+    expect(pick(await svc.search.search('斗罗'), 0).error?.message).toMatch(/脚本超时（>60ms）/)
     flip(jsTimeoutMs, 120)
-    expect(pick(await svc.search('斗罗'), 0).error?.message).toMatch(/脚本超时（>120ms）/)
+    expect(pick(await svc.search.search('斗罗'), 0).error?.message).toMatch(/脚本超时（>120ms）/)
   })
 
   it('searchParallel：新一轮的批步长按当前值走（上一轮的步长不带过来）', async () => {
@@ -142,13 +142,13 @@ describe('ReadingService 活配置：服务侧每轮现读', () => {
         },
       }),
     )
-    await svc.importOne(liveSource('甲源', 'https://a.example.com'))
-    await svc.importOne(liveSource('乙源', 'https://b.example.com'))
-    await svc.search('斗罗')
+    await svc.sources.importOne(liveSource('甲源', 'https://a.example.com'))
+    await svc.sources.importOne(liveSource('乙源', 'https://b.example.com'))
+    await svc.search.search('斗罗')
     expect(peak).toBe(1) // 步长 1：一条在途，等它回来才发下一条
     peak = 0
     flip(searchParallel, 2)
-    await svc.search('斗罗')
+    await svc.search.search('斗罗')
     expect(peak).toBe(2) // 步长翻成 2：同一批两条同时在途
   })
 
@@ -163,8 +163,8 @@ describe('ReadingService 活配置：服务侧每轮现读', () => {
           new Response('<html></html>', { headers: { 'content-type': 'text/html; charset=utf-8' } }),
       }),
     )
-    await svc.importOne(liveSource('甲源', 'https://a.example.com'))
+    await svc.sources.importOne(liveSource('甲源', 'https://a.example.com'))
     flip(searchParallel, 0)
-    await expect(svc.search('斗罗')).rejects.toThrow(/配置非法.*searchParallel/)
+    await expect(svc.search.search('斗罗')).rejects.toThrow(/配置非法.*searchParallel/)
   })
 })

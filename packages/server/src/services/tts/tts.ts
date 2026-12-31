@@ -1,14 +1,18 @@
-import { NARRATOR_ENTITY_ID } from '@dsh-novel/shared/wire.js'
+import { NARRATOR_ENTITY_ID, TTS_RATE } from '@dsh-novel/shared/wire.js'
 import type {
-  DirectorModelCatalog,
+  RemoveReceipt,
   SynthesisRequest,
   SynthesisReceipt,
+  TtsEngineImportReceipt,
+  TtsEngineInput,
+  TtsEnginePublic,
   TtsSourcesView,
 } from '@dsh-novel/shared/wire.js'
+import { PLAY_UNIT_MAX } from '@dsh-novel/shared/chapter-text.js'
 import type { FetchedPage, Fetcher } from '../http/fetcher.js'
 import { decodeBody } from '../http/fetcher.js'
 import { TRUSTED_EGRESS } from '../http/egress.js'
-import { TtsEnginesDegradedError, TtsNotMountedError, TtsSynthesisError, redactOutboundError } from '../http/errors.js'
+import { InvalidRequestError, TtsEnginesDegradedError, TtsSynthesisError, redactOutboundError } from '../http/errors.js'
 import { log } from '../http/log.js'
 import type { ValueSource } from '../sources/value-source.js'
 import { ttsCacheKey, type TtsAudioCache, type AudioResource } from './tts-cache.js'
@@ -77,6 +81,17 @@ function isDegradableSynthesisError(e: unknown): boolean {
   )
 }
 
+/** 合成值域与引擎可用性无关。即使语音服务缺席，非法请求也应先报参数错误。 */
+export function assertSynthesisRequest(p: SynthesisRequest): void {
+  if (!Number.isFinite(p.rate) || p.rate < TTS_RATE.min || p.rate > TTS_RATE.max) {
+    throw new InvalidRequestError(`朗读语速需为 ${TTS_RATE.min}–${TTS_RATE.max} 之间的有限数`)
+  }
+  if (p.text.trim() === '') throw new InvalidRequestError('朗读文本不能为空')
+  if (Array.from(p.text).length > PLAY_UNIT_MAX) {
+    throw new InvalidRequestError(`朗读文本超过单段上限 ${PLAY_UNIT_MAX} 字（播放单元按段切分）`)
+  }
+}
+
 /** 请求里有没有角色音色（分片请求才带非旁白 speakerId；旁白 / 整段请求不带）。 */
 function hasRoleVoice(p: SynthesisRequest): boolean {
   return p.speakerId !== undefined && p.speakerId !== NARRATOR_ENTITY_ID && p.voice !== undefined
@@ -129,11 +144,68 @@ export class TtsService {
     return this.registry.planningSource(engineId)
   }
 
+  /** 订阅动词的闸：判据只有注册表的 `degradedReason` 一处。 */
+  private requireEngines(): TtsEngineRegistry {
+    const reason = this.deps.engines.degradedReason
+    if (reason !== undefined) throw new TtsEnginesDegradedError(reason)
+    return this.deps.engines
+  }
+
+  /** 订阅引擎清单（公共投影已剥凭据）；注册表损坏时点明原因。 */
+  listEngines(): TtsEnginePublic[] {
+    return this.requireEngines().list()
+  }
+
+  importEngines(json: string): Promise<TtsEngineImportReceipt> {
+    return this.requireEngines().importJson(json)
+  }
+
+  /** 从 URL 拉取订阅 JSON 并导入朗读引擎（trusted 出站；错误里的落地地址先脱敏）。 */
+  async importEnginesFromUrl(url: string): Promise<TtsEngineImportReceipt> {
+    const engines = this.requireEngines()
+    let page: FetchedPage
+    try {
+      page = await this.deps.fetcher.fetchPage(url, {
+        maxBytes: TTS_SUBSCRIPTION_MAX_BYTES,
+        egress: TRUSTED_EGRESS,
+        timeoutMs: TTS_SUBSCRIPTION_TIMEOUT_MS,
+      })
+    } catch (e) {
+      throw redactOutboundError(e, url)
+    }
+    let text: string
+    try {
+      text = decodeBody(page)
+    } catch (e) {
+      // 解码失败原话嵌的是落地地址（重定向后的那一跳），同样可能带订阅 token
+      throw redactOutboundError(e, page.finalUrl)
+    }
+    return engines.importJson(text)
+  }
+
+  putEngine(id: string, input: TtsEngineInput): Promise<TtsEnginePublic> {
+    return this.requireEngines().put(id, input)
+  }
+
+  async removeEngine(id: string): Promise<RemoveReceipt> {
+    return { removed: await this.requireEngines().remove(id) }
+  }
+
+  flushEngines(): Promise<void> {
+    return this.deps.engines.flush()
+  }
+
+  disposeEngines(): Promise<void> {
+    return this.deps.engines.dispose()
+  }
+
   /**
-   * 合成一段：解析引擎 → 造计划 → 查缓存 → 命中即回执；未命中经 `coalescedProduce` 合并同键在途请求、出字节入缓存。失败只抛给调用方。
+   * 合成一段：值域门（语速 / 非空 / 单段上限）住服务入口，其余照旧：解析引擎 → 造计划 → 查缓存 → 命中即回执；
+   * 未命中经 `coalescedProduce` 合并同键在途请求、出字节入缓存。失败只抛给调用方。
    * `opts.signal` 每一跳之前先问一次（已取消就一个请求都不发），并经合并槽下传给 produce——跳段 / 停止 / 断连靠它掐掉没人等的在途合成。
    */
   async synthesize(p: SynthesisRequest, opts?: { signal?: AbortSignal }): Promise<SynthesisReceipt> {
+    assertSynthesisRequest(p)
     const stop = this.shutdown.signal
     checkAborted(stop)
     const signal = opts?.signal === undefined ? stop : AbortSignal.any([stop, opts.signal])
@@ -331,62 +403,8 @@ export class TtsService {
   }
 }
 
-/** 听书面装配产物：合成服务与引擎注册表成对交付。 */
-export interface TtsParts {
-  service: TtsService
-  engines: TtsEngineRegistry
-}
-
 /** 订阅文本的大小上限（5 MiB）：订阅是「应当很小」的读口，超大响应按失败处理而不是吃满内存。 */
 const TTS_SUBSCRIPTION_MAX_BYTES = 5 * 1024 * 1024
 
 /** 订阅导入是 trusted 出站：允许比源抓取的 15s 缺省更慢，但仍要有界。 */
 const TTS_SUBSCRIPTION_TIMEOUT_MS = 30_000
-
-/** 听书面缺席的落点：503 Unavailable，不影响阅读面。 */
-export function requireTtsParts(tts: TtsParts | null): TtsParts {
-  if (tts === null) throw new TtsNotMountedError()
-  return tts
-}
-
-/** 订阅动词的闸：判据只有注册表的 `degradedReason` 一处。 */
-export function requireEnginesOf(tts: TtsParts | null): TtsEngineRegistry {
-  const { engines } = requireTtsParts(tts)
-  const reason = engines.degradedReason
-  if (reason !== undefined) throw new TtsEnginesDegradedError(reason)
-  return engines
-}
-
-/** 配置页的模型目录读面：宿主 llm 缺席时给出不可用的稳定形状。 */
-export function directorModelsOf(
-  reader: (() => Promise<DirectorModelCatalog>) | undefined,
-): Promise<DirectorModelCatalog> {
-  if (reader === undefined) return Promise.resolve({ available: false, providers: [], failedProviders: 0 })
-  return reader()
-}
-
-/** 从 URL 拉取订阅 JSON 并导入朗读引擎（trusted 出站；错误里的落地地址先脱敏）。 */
-export async function importTtsEnginesFromUrl(
-  engines: TtsEngineRegistry,
-  fetcher: Fetcher,
-  url: string,
-): Promise<import('@dsh-novel/shared/wire.js').TtsEngineImportReceipt> {
-  let page: FetchedPage
-  try {
-    page = await fetcher.fetchPage(url, {
-      maxBytes: TTS_SUBSCRIPTION_MAX_BYTES,
-      egress: TRUSTED_EGRESS,
-      timeoutMs: TTS_SUBSCRIPTION_TIMEOUT_MS,
-    })
-  } catch (e) {
-    throw redactOutboundError(e, url)
-  }
-  let text: string
-  try {
-    text = decodeBody(page)
-  } catch (e) {
-    // 解码失败原话嵌的是落地地址（重定向后的那一跳），同样可能带订阅 token
-    throw redactOutboundError(e, page.finalUrl)
-  }
-  return await engines.importJson(text)
-}

@@ -31,7 +31,7 @@ async function setup(over: Record<string, unknown> = {}) {
       },
     }),
   )
-  const { sourceId } = await svc.importOne({
+  const { sourceId } = await svc.sources.importOne({
     bookSourceUrl: BASE,
     bookSourceName: '分页源',
     searchUrl: BASE + '/search?q={{key}}',
@@ -46,7 +46,7 @@ async function setup(over: Record<string, unknown> = {}) {
   })
   const id = must(sourceId, '书源已导入')
   const start = (ctrl: AbortController) =>
-    svc.exportRange(id, BOOK, null, null, { title: '书', delayMs: 0, signal: ctrl.signal })
+    svc.reading.exportRange(id, BOOK, null, null, { title: '书', delayMs: 0, signal: ctrl.signal })
   return { svc, id, start, calls, firstSignal: firstSignal.promise, release: () => release.resolve(undefined) }
 }
 
@@ -61,12 +61,12 @@ describe('导出首包前的目录取消', () => {
       await expect(plan).rejects.toMatchObject({ name: 'AbortError' })
       expect(upstream.aborted).toBe(true)
       // 旧请求仍未返回，新的阅读不能被它堵住。
-      const toc = await h.svc.getToc(h.id, BOOK)
+      const toc = await h.svc.reading.toc(h.id, BOOK)
       expect(toc.map((c) => c.name)).toEqual(['第一章', '第二章'])
     } finally {
       h.release()
     }
-    await h.svc.getToc(h.id, BOOK)
+    await h.svc.reading.toc(h.id, BOOK)
     expect(h.calls).toEqual([BOOK, BOOK, NEXT])
   })
 
@@ -75,7 +75,7 @@ describe('导出首包前的目录取消', () => {
     const ctrl = new AbortController()
     const plan = h.start(ctrl)
     const upstream = await h.firstSignal
-    const reader = h.svc.getToc(h.id, BOOK)
+    const reader = h.svc.reading.toc(h.id, BOOK)
     const settled = vi.fn<(outcome: unknown) => void>()
     const observed = plan.then(
       () => settled('plan'),
@@ -114,7 +114,7 @@ describe('导出首包前的目录取消', () => {
   it('可取消的正文请求先发，导出仍等目录时允许发起方退出和释放其脚本环境', async () => {
     const h = await setup({ ruleChapterName: '@js:"共享脚本"' })
     const chapter = new AbortController()
-    const request = h.svc.getChapter(h.id, BOOK, 0, { signal: chapter.signal })
+    const request = h.svc.reading.chapter(h.id, BOOK, 0, { signal: chapter.signal })
     const upstream = await h.firstSignal
     const exporting = h.start(new AbortController())
     chapter.abort()

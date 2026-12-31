@@ -462,7 +462,7 @@ async function makeSvc(
       cookieJar: jar,
     }),
   )
-  await svc.importOne(raw)
+  await svc.sources.importOne(raw)
   return { svc, id: pick(registry.list(), 0).id }
 }
 
@@ -500,19 +500,19 @@ describe('searchOne 的 info 形态命中（嗅探命中后按详情面组装一
         throw new Error(`意外请求 ${url}`)
       },
     )
-    const hit = pick(pick(await svc.search('书', { sourceIds: [id] }), 0).hits, 0)
+    const hit = pick(pick(await svc.search.search('书', { sourceIds: [id] }), 0).hits, 0)
     const bookUrl = must(hit.url, '书地址')
     expect(hit.coverUrl).toBe(`${BASE}/book/123/cover.jpg`)
-    expect(await svc.getDetail(id, bookUrl)).toMatchObject({
+    expect(await svc.reading.detail(id, bookUrl)).toMatchObject({
       coverUrl: hit.coverUrl,
       tocUrl: `${BASE}/book/123/toc.html`,
     })
-    expect(await svc.getToc(id, bookUrl)).toHaveLength(2)
+    expect(await svc.reading.toc(id, bookUrl)).toHaveLength(2)
   })
 
   it('一条命中：字段走 ruleDetail*（不是搜索条目规则），封面按落地地址绝对化', async () => {
     const { svc, id } = await makeSvc(PATTERN_SRC)
-    const groups = await svc.search('书', { sourceIds: [id] })
+    const groups = await svc.search.search('书', { sourceIds: [id] })
     const group = pick(groups, 0)
     expect(group.error).toBeUndefined()
     expect(group.hits).toHaveLength(1)
@@ -530,12 +530,12 @@ describe('searchOne 的 info 形态命中（嗅探命中后按详情面组装一
       searchUrl: `${BASE}/book/123/?q={{key}},{"method":"POST","body":"s=1"}`,
       bookUrlPattern: 'https://s\\.com/book/\\d+/\\?q=.+',
     })
-    const groups = await svc.search('书', { sourceIds: [id] })
+    const groups = await svc.search.search('书', { sourceIds: [id] })
     expect(pick(pick(groups, 0).hits, 0).url).toBe(`${BASE}/book/123/?q=%E4%B9%A6,{"method":"POST","body":"s=1"}`)
   })
   it('详情书名为空 → 0 命中（书名非空才收），不报错', async () => {
     const { svc, id } = await makeSvc({ ...PATTERN_SRC, ruleDetailName: '@css:#nosuch@text' })
-    const groups = await svc.search('书', { sourceIds: [id] })
+    const groups = await svc.search.search('书', { sourceIds: [id] })
     expect(pick(groups, 0).error).toBeUndefined()
     expect(pick(groups, 0).hits).toEqual([])
   })
@@ -543,7 +543,7 @@ describe('searchOne 的 info 形态命中（嗅探命中后按详情面组装一
     const { svc, id } = await makeSvc({ ...PATTERN_SRC, searchUrl: `${BASE}/search?q={{key}}` }, (u) =>
       /\/search/.test(u) ? htmlPage(DETAIL_BODY, `${BASE}/book/123/`) : null,
     )
-    const groups = await svc.search('书', { sourceIds: [id] })
+    const groups = await svc.search.search('书', { sourceIds: [id] })
     const group = pick(groups, 0)
     expect(group.hits).toHaveLength(1)
     expect(pick(group.hits, 0).title).toBe('剑来')
@@ -557,7 +557,7 @@ describe('searchOne 的 info 形态命中（嗅探命中后按详情面组装一
       ruleBookList: '@css:.nosuch',
       ruleDetailInit: '@css:#no-such-node@html',
     })
-    const groups = await svc.search('书', { sourceIds: [id] })
+    const groups = await svc.search.search('书', { sourceIds: [id] })
     expect(pick(groups, 0).error).toBeUndefined()
     expect(pick(groups, 0).hits).toEqual([])
   })

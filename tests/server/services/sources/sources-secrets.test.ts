@@ -6,7 +6,7 @@ import { CredentialStoreReadOnlyError, SecretVault } from '@dsh-novel/server/ser
 import type { SecretWriter } from '@dsh-novel/server/services/cache/vault.js'
 import { SourceRegistry } from '@dsh-novel/server/services/sources/sources.js'
 import { normalizeSource } from '@dsh-novel/server/services/sources/normalize.js'
-import { SourceAdmin } from '@dsh-novel/server/services/reading/source-admin.js'
+import { SourcesDomain } from '@dsh-novel/server/services/reading/sources-domain.js'
 import { SourceNotFoundError } from '@dsh-novel/server/services/http/errors.js'
 import type { SourceAuth } from '@dsh-novel/server/services/types.js'
 import { makeTempDir } from '../../../temp-dir.js'
@@ -93,11 +93,12 @@ function quarantineFileOf(dir: string): string {
   return quarantinePathOf(fileOf(dir, 'sources.json'))
 }
 
-function adminFor(registry: SourceRegistry, forgotten: string[] = []): SourceAdmin {
-  return new SourceAdmin({
+function adminFor(registry: SourceRegistry, forgotten: string[] = []): SourcesDomain {
+  return new SourcesDomain({
     registry,
     sourceRequest: {} as never,
     live: { searchTimeoutMs: 1, jsTimeoutMs: 1 },
+    signal: new AbortController().signal,
     forgetSourceSession: (key) => {
       forgotten.push(key)
     },

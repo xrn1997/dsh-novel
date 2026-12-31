@@ -330,7 +330,7 @@ async function auditOne(
   let maxHits = 0
   for (const kw of keywords) {
     try {
-      const groups = await svc.search(kw, { sourceIds: [src.id] })
+      const groups = await svc.search.search(kw, { sourceIds: [src.id] })
       const g = groups[0]
       if (g === undefined) continue
       if (g.error !== undefined) {
@@ -373,7 +373,7 @@ async function auditOne(
 
   let toc: Array<{ name: string; url: string }>
   try {
-    toc = await svc.getToc(src.id, hit.url)
+    toc = await svc.reading.toc(src.id, hit.url)
   } catch (e) {
     return { ...withBook, stage: 'toc', error: errInfo(e) }
   }
@@ -390,7 +390,7 @@ async function auditOne(
   const chapters: ChapterSample[] = []
   for (const idx of samples) {
     try {
-      const text = await svc.getChapter(src.id, hit.url, idx)
+      const text = await svc.reading.chapter(src.id, hit.url, idx)
       chapters.push({ index: idx, ok: true, length: text.length, preview: text.slice(0, 120).replace(/\n/g, '⏎') })
     } catch (e) {
       chapters.push({ index: idx, ok: false, error: errInfo(e) })

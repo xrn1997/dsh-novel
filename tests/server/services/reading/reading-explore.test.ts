@@ -32,24 +32,24 @@ async function oneSource(): Promise<{ svc: ReadingService; id: string }> {
       fetchImpl: async () => new Response(LIST_HTML, HTML),
     }),
   )
-  await svc.importOne(LEGADO)
-  return { svc, id: pick(svc.listPublicSources(), 0).id }
+  await svc.sources.importOne(LEGADO)
+  return { svc, id: pick(svc.sources.list(), 0).id }
 }
 
 describe('门面：按源提交分类轮次', () => {
   it('词表按源给出、只给标题不给地址', async () => {
     const { svc } = await oneSource()
-    expect(svc.exploreSources()).toMatchObject({
+    expect(svc.search.exploreSources()).toMatchObject({
       sources: [{ name: '站点甲', kinds: ['玄幻', '都市'] }],
     })
-    expect(JSON.stringify(svc.exploreSources())).not.toContain('/list/') // 入口地址不外泄
+    expect(JSON.stringify(svc.search.exploreSources())).not.toContain('/list/') // 入口地址不外泄
   })
 
   it('点不到入口的源/类一律抛错，不给一个空轮次（空轮次会被读成「这一类没有书」）', async () => {
     const { svc, id } = await oneSource()
-    expect(() => svc.startExploreJob('nope', '玄幻')).toThrow('该源没有可用的分类入口')
-    expect(() => svc.startExploreJob(id, '没有这一类')).toThrow('该源没有可用的分类入口')
-    expect(svc.exploreJobSnapshot()).toBeNull() // 抛错不留下任何一轮
+    expect(() => svc.search.startExplore('nope', '玄幻')).toThrow('该源没有可用的分类入口')
+    expect(() => svc.search.startExplore(id, '没有这一类')).toThrow('该源没有可用的分类入口')
+    expect(svc.search.exploreSnapshot()).toBeNull() // 抛错不留下任何一轮
   })
 
   // 参与判据（启用 ∧ 文本源 ∧ 有入口 ∧ 没关掉发现）的主人是 `participation.exploreParticipates`，
@@ -62,15 +62,17 @@ describe('门面：按源提交分类轮次', () => {
         fetchImpl: async () => new Response(LIST_HTML, HTML),
       }),
     )
-    const off = await svc.importOne({
+    const off = await svc.sources.importOne({
       ...LEGADO,
       bookSourceName: '站点关',
       bookSourceUrl: 'https://off.com',
       enabledExplore: false,
     })
-    await svc.importOne({ ...LEGADO, bookSourceName: '站点开', bookSourceUrl: 'https://on.com' })
-    expect(svc.exploreSources().sources.map((s) => s.name)).toEqual(['站点开'])
-    expect(() => svc.startExploreJob(must(off.sourceId, 'off 的 sourceId'), '玄幻')).toThrow('该源没有可用的分类入口')
+    await svc.sources.importOne({ ...LEGADO, bookSourceName: '站点开', bookSourceUrl: 'https://on.com' })
+    expect(svc.search.exploreSources().sources.map((s) => s.name)).toEqual(['站点开'])
+    expect(() => svc.search.startExplore(must(off.sourceId, 'off 的 sourceId'), '玄幻')).toThrow(
+      '该源没有可用的分类入口',
+    )
   })
 
   it('快照带源身份与整帧书单；换类换轮，同类再进命中进程内快照、零请求', async () => {
@@ -85,38 +87,38 @@ describe('门面：按源提交分类轮次', () => {
         },
       }),
     )
-    await svc.importOne(LEGADO)
-    const id = pick(svc.listPublicSources(), 0).id
-    svc.startExploreJob(id, '玄幻')
+    await svc.sources.importOne(LEGADO)
+    const id = pick(svc.sources.list(), 0).id
+    svc.search.startExplore(id, '玄幻')
     await settleExploreRound(svc)
-    expect(svc.exploreJobSnapshot()).toMatchObject({
+    expect(svc.search.exploreSnapshot()).toMatchObject({
       sourceId: id,
       sourceName: '站点甲',
       kind: '玄幻',
       page: 1,
       phase: 'done',
     })
-    const snap = must(svc.exploreJobSnapshot(), '分类轮次快照')
+    const snap = must(svc.search.exploreSnapshot(), '分类轮次快照')
     expect(snap.books.map((b) => b.name)).toEqual(['剑起长安'])
     expect(pick(snap.books, 0).bookUrl).toContain('/book/1')
-    svc.startExploreJob(id, '都市') // 换类 = 换轮，另一份缓存槽
+    svc.search.startExplore(id, '都市') // 换类 = 换轮，另一份缓存槽
     await settleExploreRound(svc)
     expect(fetches).toBe(2) // 每类各打一次；同类的第二次才是命中
-    svc.startExploreJob(id, '都市')
+    svc.search.startExplore(id, '都市')
     await settleExploreRound(svc)
     expect(fetches).toBe(2)
   })
 
   it('续页只在这一轮还能打时发；到底即 null，路由据此回 409', async () => {
     const { svc, id } = await oneSource()
-    svc.startExploreJob(id, '玄幻')
+    svc.search.startExplore(id, '玄幻')
     await settleExploreRound(svc)
     for (let i = 0; i < MAX_EXPLORE_PAGES; i++) {
-      svc.loadMoreExploreJob()
+      svc.search.loadMoreExplore()
       await settleExploreRound(svc)
     }
-    expect(must(svc.exploreJobSnapshot(), '分类轮次快照').hasMore).toBe(false)
-    expect(svc.loadMoreExploreJob()).toBeNull()
+    expect(must(svc.search.exploreSnapshot(), '分类轮次快照').hasMore).toBe(false)
+    expect(svc.search.loadMoreExplore()).toBeNull()
   })
 
   // 「点不到入口」在两个门面上是两种事实：提交时点名点不到要抛（用户主动点的，必须响亮），
@@ -124,13 +126,13 @@ describe('门面：按源提交分类轮次', () => {
   // 源被删除正是后者——报成前者等于拿注册表的变动算成用户的操作失误。
   it('轮次还在显示而源已被删除：续页返回 null 而不是抛错，且不动这一轮的读数', async () => {
     const { svc, id } = await oneSource()
-    svc.startExploreJob(id, '玄幻')
+    svc.search.startExplore(id, '玄幻')
     await settleExploreRound(svc)
-    expect(must(svc.exploreJobSnapshot(), '分类轮次快照').hasMore).toBe(true)
-    await svc.removeSource(id)
-    expect(svc.loadMoreExploreJob()).toBeNull()
-    expect(svc.exploreJobSnapshot()).toMatchObject({ phase: 'done', page: 1, cancelled: false })
-    expect(() => svc.startExploreJob(id, '玄幻')).toThrow('该源没有可用的分类入口') // 同一条判据，另一种后果
+    expect(must(svc.search.exploreSnapshot(), '分类轮次快照').hasMore).toBe(true)
+    await svc.sources.removeSource(id)
+    expect(svc.search.loadMoreExplore()).toBeNull()
+    expect(svc.search.exploreSnapshot()).toMatchObject({ phase: 'done', page: 1, cancelled: false })
+    expect(() => svc.search.startExplore(id, '玄幻')).toThrow('该源没有可用的分类入口') // 同一条判据，另一种后果
   })
 
   // 「下一次续页照旧会打它」这条承诺在门面上只有一个可读数：**请求地址**。页号由持有者交给运行器，
@@ -153,25 +155,25 @@ describe('门面：按源提交分类轮次', () => {
         },
       }),
     )
-    await svc.importOne(LEGADO)
-    const id = pick(svc.listPublicSources(), 0).id
-    svc.startExploreJob(id, '玄幻')
+    await svc.sources.importOne(LEGADO)
+    const id = pick(svc.sources.list(), 0).id
+    svc.search.startExplore(id, '玄幻')
     await settleExploreRound(svc)
 
     breakNext = true
-    svc.loadMoreExploreJob()
+    svc.search.loadMoreExplore()
     await settleExploreRound(svc)
-    const failed = must(svc.exploreJobSnapshot(), '分类轮次快照')
+    const failed = must(svc.search.exploreSnapshot(), '分类轮次快照')
     expect(failed.page).toBe(1) // 没到手的这一页不占号
     expect(failed.hasMore).toBe(true) // 也不算到底：还能再点一次
     expect(failed.error).toContain('这一页没回来')
     expect(failed.books.map((b) => b.name)).toEqual(['剑起长安'])
 
-    svc.loadMoreExploreJob()
+    svc.search.loadMoreExplore()
     await settleExploreRound(svc)
     expect(seen[1]).not.toBe(seen[0]) // 夹具里第 1、2 页确实是两个地址
     expect(seen[seen.length - 1]).toBe(seen[1]) // 重打的就是第 2 页那条
-    const retried = must(svc.exploreJobSnapshot(), '分类轮次快照')
+    const retried = must(svc.search.exploreSnapshot(), '分类轮次快照')
     expect(retried.page).toBe(2) // 成功后才占号
     expect(retried.error).toBeUndefined() // 那次失败被到手的这一页清掉
     expect(retried.books.map((b) => b.name)).toEqual(['剑起长安']) // 夹具每页给同一本书：去重后不翻倍
@@ -179,14 +181,14 @@ describe('门面：按源提交分类轮次', () => {
 
   it('换源提交即替换整轮：旧轮在途的结果不写进新一轮', async () => {
     const { svc, id } = await oneSource()
-    await svc.importOne({ ...LEGADO, bookSourceName: '站点乙', bookSourceUrl: 'https://t.com' })
+    await svc.sources.importOne({ ...LEGADO, bookSourceName: '站点乙', bookSourceUrl: 'https://t.com' })
     const id2 = must(
-      svc.listPublicSources().find((s) => s.name === '站点乙'),
+      svc.sources.list().find((s) => s.name === '站点乙'),
       'svc.listPublicSources() 里 find 命中的那一项',
     ).id
-    svc.startExploreJob(id, '玄幻')
-    svc.startExploreJob(id2, '都市')
-    expect(svc.exploreJobSnapshot()).toMatchObject({ sourceId: id2, kind: '都市' })
+    svc.search.startExplore(id, '玄幻')
+    svc.search.startExplore(id2, '都市')
+    expect(svc.search.exploreSnapshot()).toMatchObject({ sourceId: id2, kind: '都市' })
   })
 
   it('cancelExploreJob：只停指定的那一批，已到的书单保留；重复停止返回 false', async () => {
@@ -204,17 +206,17 @@ describe('门面：按源提交分类轮次', () => {
         },
       }),
     )
-    await svc.importOne(LEGADO)
-    const id = pick(svc.listPublicSources(), 0).id
-    const { jobId } = svc.startExploreJob(id, '玄幻')
+    await svc.sources.importOne(LEGADO)
+    const id = pick(svc.sources.list(), 0).id
+    const { jobId } = svc.search.startExplore(id, '玄幻')
     await new Promise((r) => setTimeout(r, 5))
-    const running = must(svc.exploreJobSnapshot(), '分类轮次快照')
+    const running = must(svc.search.exploreSnapshot(), '分类轮次快照')
     expect(running).toMatchObject({ id: jobId, phase: 'running', batch: 1 })
-    expect(svc.cancelExploreJob('another-round', running.batch)).toEqual({ cancelled: false })
-    expect(svc.cancelExploreJob(jobId, running.batch + 1)).toEqual({ cancelled: false }) // 批次号对不上：旧停止不停这一批
-    expect(svc.cancelExploreJob(jobId, running.batch)).toEqual({ cancelled: true })
-    expect(svc.exploreJobSnapshot()).toMatchObject({ id: jobId, cancelled: true, phase: 'failed' })
-    expect(svc.cancelExploreJob(jobId, running.batch)).toEqual({ cancelled: false })
+    expect(svc.search.cancelExplore('another-round', running.batch)).toEqual({ cancelled: false })
+    expect(svc.search.cancelExplore(jobId, running.batch + 1)).toEqual({ cancelled: false }) // 批次号对不上：旧停止不停这一批
+    expect(svc.search.cancelExplore(jobId, running.batch)).toEqual({ cancelled: true })
+    expect(svc.search.exploreSnapshot()).toMatchObject({ id: jobId, cancelled: true, phase: 'failed' })
+    expect(svc.search.cancelExplore(jobId, running.batch)).toEqual({ cancelled: false })
     release()
     await new Promise((r) => setTimeout(r, 5))
   })
@@ -227,28 +229,28 @@ describe('门面：按源提交分类轮次', () => {
         fetchImpl: async () => new Response(LIST_HTML, HTML),
       }),
     )
-    await svc.importOne(LEGADO)
-    await svc.importOne({ ...LEGADO, bookSourceName: '站点乙', bookSourceUrl: 'https://t.com' })
-    const [first, second] = svc.listPublicSources()
+    await svc.sources.importOne(LEGADO)
+    await svc.sources.importOne({ ...LEGADO, bookSourceName: '站点乙', bookSourceUrl: 'https://t.com' })
+    const [first, second] = svc.sources.list()
     const firstId = must(first, '第一源').id
     const secondId = must(second, '第二源').id
 
-    const roundA = svc.startExploreJob(firstId, '玄幻')
+    const roundA = svc.search.startExplore(firstId, '玄幻')
     await settleExploreRound(svc)
-    expect(must(svc.exploreJobSnapshot(), '轮次快照').hasMore).toBe(true)
+    expect(must(svc.search.exploreSnapshot(), '轮次快照').hasMore).toBe(true)
 
-    const roundB = svc.startExploreJob(secondId, '都市')
+    const roundB = svc.search.startExplore(secondId, '都市')
     await settleExploreRound(svc)
-    const snapB = must(svc.exploreJobSnapshot(), '轮次快照')
+    const snapB = must(svc.search.exploreSnapshot(), '轮次快照')
     expect(snapB.id).toBe(roundB.jobId)
     expect(snapB.hasMore).toBe(true)
     // 换轮后 A 的迟到续页（带 A 的 id）：当前读面已是另一轮 → 没得可加载，也不推进当前轮
-    expect(svc.loadMoreExploreJob(roundA.jobId)).toBeNull()
-    expect(svc.loadMoreExploreJob('no-such-round')).toBeNull()
-    expect(svc.exploreJobSnapshot()).toMatchObject({ id: roundB.jobId, page: 1, phase: 'done' })
+    expect(svc.search.loadMoreExplore(roundA.jobId)).toBeNull()
+    expect(svc.search.loadMoreExplore('no-such-round')).toBeNull()
+    expect(svc.search.exploreSnapshot()).toMatchObject({ id: roundB.jobId, page: 1, phase: 'done' })
     // 带着当前轮 id 续页才放行
-    expect(svc.loadMoreExploreJob(snapB.id)?.jobId).toBe(roundB.jobId)
+    expect(svc.search.loadMoreExplore(snapB.id)?.jobId).toBe(roundB.jobId)
     await settleExploreRound(svc)
-    expect(svc.exploreJobSnapshot()).toMatchObject({ id: roundB.jobId, page: 2 })
+    expect(svc.search.exploreSnapshot()).toMatchObject({ id: roundB.jobId, page: 2 })
   })
 })

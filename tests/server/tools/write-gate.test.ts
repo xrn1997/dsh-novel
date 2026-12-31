@@ -37,8 +37,9 @@ function setup(options: { visible?: (agent: unknown) => boolean; config?: LiveVa
   const live = liveConfig(options.config ?? { agentTools: 'always' })
   const visible = options.visible ?? (() => true)
   const gate = createAgentGate(live.config, visible)
-  const tools = buildTools({ removeBook, shelfList } as unknown as ReadingService, (target: ToolPolicyTarget) =>
-    gate.bind(target),
+  const tools = buildTools(
+    { shelf: { removeBook, list: shelfList } } as unknown as ReadingService,
+    (target: ToolPolicyTarget) => gate.bind(target),
   )
   const byName = (name: string) =>
     must(

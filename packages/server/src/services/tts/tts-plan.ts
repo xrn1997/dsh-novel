@@ -1,13 +1,12 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import type { ResolvedConfig } from '../../config.js'
-import { BookNotOnShelfError, InvalidRequestError, TtsSynthesisError } from '../http/errors.js'
+import { InvalidRequestError, TtsNotMountedError, TtsSynthesisError } from '../http/errors.js'
+import { assertCanStart } from '../reading/lifecycle.js'
 import { log } from '../http/log.js'
-import type { Shelf } from '../local/shelf.js'
 import { castGenderScoreOf, genderOfCastScore } from '@dsh-novel/shared/cast-gender.js'
 import { chapterContentToText, splitParagraphs } from '@dsh-novel/shared/chapter-text.js'
 import { NARRATOR_ENTITY_ID, isTtsMode, ttsModesForTier } from '@dsh-novel/shared/wire.js'
 import type {
-  CancelReceipt,
   ChapterContent,
   TtsBookCastView,
   TtsCastConstraintBody,
@@ -24,25 +23,23 @@ import type {
   TtsSourceProfile,
   TtsVoice,
 } from '@dsh-novel/shared/wire.js'
-import { planChapter } from '../tts/planner/chapter-planner.js'
-import { planFragmentOf } from '../tts/planner/types.js'
-import type { ChapterCarryState, EntityConstraint, EntityGender } from '../tts/planner/types.js'
-import { SlotCaster } from '../tts/casting/slot-caster.js'
-import { DramaExportBusyError, planDramaSegments } from '../tts/drama-export.js'
-import type { DramaAudioResource, DramaExportStart, DramaVoiceEntity } from '../tts/drama-export.js'
-import { buildPlanKey } from '../tts/plan-store.js'
-import type { PlanStore } from '../tts/plan-store.js'
-import { BookGraphStore, storageKeyOf } from '../tts/graph/book-graph-store.js'
-import type { BookDerivedStateCoordinator } from './book-derived-state.js'
-import type { BookGraphRecord } from '../tts/graph/book-graph-store.js'
-import { identityOf } from '../tts/book-identity.js'
-import { isAdmittedEntity } from '../tts/graph/entity-admission.js'
-import { canonicalKey, effectiveEntityOverrideLookup, excludedEntityIds } from '../tts/graph/entity-resolver.js'
-import type { ChapterDirectorPlugin, DirectorCatalog } from '../tts/director/director-plugin.js'
-import type { DirectorPromptEntity } from '../tts/director/prompt.js'
-import type { DirectorLlmRoute } from '../tts/director/llm-bridge.js'
-import { requireTtsParts, type TtsParts } from '../tts/tts.js'
-import type { DramaExporter } from '../tts/drama-export.js'
+import { planChapter } from './planner/chapter-planner.js'
+import { planFragmentOf } from './planner/types.js'
+import type { ChapterCarryState, EntityGender } from './planner/types.js'
+import { SlotCaster } from './casting/slot-caster.js'
+import { DramaExportBusyError, planDramaSegments } from './drama-export.js'
+import type { DramaExportStart, DramaVoiceEntity } from './drama-export.js'
+import { buildPlanKey } from './plan-store.js'
+import type { PlanStore } from './plan-store.js'
+import type { BookGraphStore, BookGraphRecord } from './graph/book-graph-store.js'
+import type { BookTtsState } from './book-tts-state.js'
+import { isAdmittedEntity } from './graph/entity-admission.js'
+import { effectiveEntityOverrideLookup, excludedEntityIds } from './graph/entity-resolver.js'
+import type { ChapterDirectorPlugin, DirectorCatalog } from './director/director-plugin.js'
+import type { DirectorPromptEntity } from './director/prompt.js'
+import type { DirectorLlmRoute } from './director/llm-bridge.js'
+import type { TtsService } from './tts.js'
+import type { DramaExporter } from './drama-export.js'
 function directorRouteOf(live: ResolvedConfig): DirectorLlmRoute | null {
   const provider = live.ttsDirectorProvider?.trim() ?? ''
   const model = live.ttsDirectorModel?.trim() ?? ''
@@ -64,9 +61,51 @@ function effectiveGenderScore(rawScore: number, overrideGender?: EntityGender): 
   return castGenderScoreOf(overrideGender) ?? rawScore
 }
 
-/** 用户性别切换的稳定约束 id：同一实体反复切换覆盖同一行，不把纠错账刷成流水。 */
-function userGenderConstraintId(entityId: string): string {
-  return `user:gender:${canonicalKey(entityId)}`
+type StoredEntity = BookGraphRecord['entities'][string]
+
+/** 演员表行的统一投影：排除、显式覆盖后的性别 / 年龄、音色锁与准入判定只算一次。
+ *  导演名册与选角视图都从这张表派生，不再各写一份重复的实体过滤与覆盖计算。 */
+interface CastRosterRow {
+  readonly entity: StoredEntity
+  readonly genderScore: number
+  readonly genderOverride: EntityGender | undefined
+  readonly ageHint: StoredEntity['ageHint']
+  readonly locked: boolean
+  readonly admitted: boolean
+}
+
+function castRosterOf(record: BookGraphRecord): CastRosterRow[] {
+  const lockedEntities = lockedEntityIdsOf(record)
+  const excluded = excludedEntityIds(record.constraints, lockedEntities, Object.keys(record.entities))
+  const overrideOf = effectiveEntityOverrideLookup(record.constraints, Object.keys(record.entities))
+  const rows: CastRosterRow[] = []
+  for (const entity of Object.values(record.entities)) {
+    if (excluded.has(entity.entityId)) continue
+    const override = overrideOf(entity.entityId)
+    const locks = entity.lockedVoicesByEngine
+    const locked = locks !== undefined && Object.keys(locks).length > 0
+    rows.push({
+      entity,
+      genderScore: effectiveGenderScore(entity.genderScore, override.gender),
+      genderOverride: override.gender,
+      ageHint: override.age ?? entity.ageHint,
+      locked,
+      admitted: isAdmittedEntity(
+        {
+          entityId: entity.entityId,
+          mentionCount: entity.mentionCount,
+          dialogueCount: entity.dialogueCount,
+          hasVoiceLock: locked,
+        },
+        record.constraints,
+      ),
+    })
+  }
+  return rows
+}
+
+function mentionOrder(a: CastRosterRow, b: CastRosterRow): number {
+  return b.entity.mentionCount - a.entity.mentionCount || a.entity.entityId.localeCompare(b.entity.entityId)
 }
 
 /** 角色图谱 → 导演 prompt 的名册（只四格；高频角色优先，上限与 prompt 层一致）。
@@ -74,41 +113,19 @@ function userGenderConstraintId(entityId: string): string {
  *  若按「已确认优先」排在 60 名开外，长书上它们会被整批裁掉——整理就只剩主表可看。 */
 function directorCatalogOf(graph: BookGraphRecord, opts?: { includeUnconfirmed?: boolean }): DirectorCatalog {
   const protectedEntityIds = lockedEntityIdsOf(graph)
-  const excluded = excludedEntityIds(graph.constraints, protectedEntityIds, Object.keys(graph.entities))
   const includeUnconfirmed = opts?.includeUnconfirmed === true
-  const byMention = (
-    a: { mentionCount: number; entityId: string },
-    b: { mentionCount: number; entityId: string },
-  ): number => b.mentionCount - a.mentionCount || a.entityId.localeCompare(b.entityId)
-  const admittedOf = (entity: { entityId: string; mentionCount: number; dialogueCount: number }): boolean =>
-    isAdmittedEntity(
-      {
-        entityId: entity.entityId,
-        mentionCount: entity.mentionCount,
-        dialogueCount: entity.dialogueCount,
-        hasVoiceLock: protectedEntityIds.has(entity.entityId),
-      },
-      graph.constraints,
-    )
-  const visible = Object.values(graph.entities).filter(
-    (entity) => entity.entityId !== NARRATOR_ENTITY_ID && !excluded.has(entity.entityId),
-  )
-  const admitted: typeof visible = []
-  const unconfirmed: typeof visible = []
-  for (const entity of visible) (admittedOf(entity) ? admitted : unconfirmed).push(entity)
-  admitted.sort(byMention)
-  unconfirmed.sort(byMention)
+  const visible = castRosterOf(graph).filter((row) => row.entity.entityId !== NARRATOR_ENTITY_ID)
+  const admitted = visible.filter((row) => row.admitted).sort(mentionOrder)
+  const unconfirmed = visible.filter((row) => !row.admitted).sort(mentionOrder)
   const picked = includeUnconfirmed ? [...unconfirmed.slice(0, ORGANIZE_CANDIDATE_QUOTA), ...admitted] : admitted
-  const overrideOf = effectiveEntityOverrideLookup(graph.constraints, Object.keys(graph.entities))
-  const candidates = picked.slice(0, 60).map((entity): DirectorPromptEntity => {
-    const score = effectiveGenderScore(entity.genderScore, overrideOf(entity.entityId).gender)
-    return {
-      speakerId: entity.entityId,
-      displayName: entity.displayName,
-      aliases: [...entity.aliases],
-      gender: genderOfCastScore(score),
-    }
-  })
+  const candidates = picked.slice(0, 60).map(
+    (row): DirectorPromptEntity => ({
+      speakerId: row.entity.entityId,
+      displayName: row.entity.displayName,
+      aliases: [...row.entity.aliases],
+      gender: genderOfCastScore(row.genderScore),
+    }),
+  )
   return { entities: candidates, constraints: graph.constraints, protectedEntityIds }
 }
 
@@ -153,14 +170,14 @@ export interface ChapterPlanRequest {
 
 export interface TtsPlanDeps {
   live: ResolvedConfig
-  shelf: Shelf
-  graphStore: BookGraphStore
-  planStore: PlanStore
-  tts: TtsParts | null
+  state: BookTtsState
+  graphStore: Pick<BookGraphStore, 'loadCasting' | 'loadOrCreate' | 'findTitleRewriteCandidates'>
+  planStore: Pick<PlanStore, 'load' | 'get' | 'set'>
+  tts: TtsService | null
   director: ChapterDirectorPlugin
   dramaExporter: DramaExporter
-  assertCanStart(): void
-  derived: BookDerivedStateCoordinator
+  /** 共享卸载信号：准备导出期间卸载后不再占用导出槽。 */
+  signal: AbortSignal
   getChapterContent: (
     sourceId: string,
     bookKey: string,
@@ -178,8 +195,9 @@ export class TtsPlan {
     this.deps = deps
   }
 
-  private requireTts(): TtsParts {
-    return requireTtsParts(this.deps.tts)
+  private requireTts(): TtsService {
+    if (this.deps.tts === null) throw new TtsNotMountedError()
+    return this.deps.tts
   }
 
   /** 服务缺席仍可查看人物和纠错；但这时**没有**可信的音色作用域——不拿裸 engineId 冒充（那头写下的记录
@@ -190,7 +208,7 @@ export class TtsPlan {
     voices: readonly TtsVoice[]
   }> {
     try {
-      if (this.deps.tts) return await this.deps.tts.service.planningSource(engineId)
+      if (this.deps.tts) return await this.deps.tts.planningSource(engineId)
     } catch (e) {
       if (!(e instanceof TtsSynthesisError) || !['TTS_ENGINE_MISSING', 'TTS_ENGINE_UNAVAILABLE'].includes(e.code))
         throw e
@@ -238,27 +256,25 @@ export class TtsPlan {
     const engineId = params.engineId.trim()
     if (engineId === '') throw new InvalidRequestError(`${label}需带非空 engineId`)
 
-    const { shelfBook, identity, check } = this.castTargetOf(bookKey)
+    const book = this.deps.state.bookOf(bookKey)
     const tts = this.requireTts()
-    const source = await tts.service.planningSource(engineId)
-    check()
-    const { profile, voices, scope } = source
-    const graph = await this.deps.graphStore.loadCasting(identity, bookKey, engineId, scope, voices)
-    check()
+    const source = book.checked(await tts.planningSource(engineId))
+    const { profile, voices, scope: voiceScope } = source
+    const graph = book.checked(
+      await this.deps.graphStore.loadCasting(book.identity, bookKey, engineId, voiceScope, voices),
+    )
     const requestedMode: TtsMode = params.mode ?? graph.preferredMode ?? 'expressive'
     if (!isTtsMode(requestedMode)) throw new InvalidRequestError('章计划的 mode 需为 single / multi / expressive')
     const mode = clampTtsMode(requestedMode, profile.tier)
     // 纯 VoiceDesign 的即时播放仍为 T0，只有整章导出借 T1 切角色块、按角色下发提示词。
     const designOnly = purpose === 'export' && profile.hasVoiceDesign && mode === 'single'
     const effectiveProfile = effectiveProfileOf(profile, designOnly ? 'multi' : mode)
-    const paragraphs = splitParagraphs(
-      chapterContentToText(await this.deps.getChapterContent(shelfBook.sourceId, bookKey, chapterIndex)),
-    )
-    check()
-    const narratorVoice = this.narratorOf(graph, scope, params.voice?.trim() ?? '', voices)
+    const content = book.checked(await this.deps.getChapterContent(book.shelfBook.sourceId, bookKey, chapterIndex))
+    const paragraphs = splitParagraphs(chapterContentToText(content))
+    const narratorVoice = this.narratorOf(graph, voiceScope, params.voice?.trim() ?? '', voices)
     const castChapter = (caster: SlotCaster, carry?: ChapterCarryState) => {
       const draft = planChapter({
-        bookIdentityKey: identity.key,
+        bookIdentityKey: book.identity.key,
         chapterIndex,
         paragraphs,
         profile: effectiveProfile,
@@ -267,7 +283,7 @@ export class TtsPlan {
         ...(carry === undefined ? {} : { carry }),
       })
       const cast = caster.cast({
-        engineId: scope,
+        engineId: voiceScope,
         narratorVoiceId: narratorVoice,
         availableVoices: designOnly ? [] : voices,
         entities: draft.entities,
@@ -290,7 +306,7 @@ export class TtsPlan {
       bookKey,
       chapterIndex,
       engineId,
-      identityKey: identity.key,
+      identityKey: book.identity.key,
       source,
       graph,
       mode,
@@ -298,14 +314,15 @@ export class TtsPlan {
       narratorVoice,
       designOnly,
       castChapter,
-      check,
+      book,
     }
   }
 
   /** 播放独占计划缓存、跨章滑窗、导演与章实体记账。命中计划时只补记滑窗，不重新选角。 */
   async planChapter(params: ChapterPlanRequest): Promise<TtsChapterPlan> {
-    const { bookKey, chapterIndex, identityKey, source, graph, mode, paragraphs, narratorVoice, castChapter, check } =
+    const { bookKey, chapterIndex, identityKey, source, graph, mode, paragraphs, narratorVoice, castChapter, book } =
       await this.prepareChapter(params, 'playback')
+    book.check()
     const { scope, voices, profile } = source
     const { storageKey } = graph
     const chapterTextHash = createHash('sha256').update(paragraphs.join('\u0000')).digest('hex').slice(0, 16)
@@ -334,8 +351,8 @@ export class TtsPlan {
     const castKey = JSON.stringify([storageKey, scope])
     const caster = this.castSlotCasterFor(castKey)
     // 并发首播可能同时读到磁盘缺席。生成前同步复查，避免替换已经交给后台导演的计划对象。
-    const cached = (await this.deps.planStore.load(planKey, storageKey)) ?? this.deps.planStore.get(planKey)
-    check()
+    const loaded = book.checked(await this.deps.planStore.load(planKey, storageKey))
+    const cached = loaded ?? this.deps.planStore.get(planKey)
     if (cached !== null) {
       // 指派和历史按作品共享，播放位置仍属于本次请求的架位。
       caster.observe(cached.fragments, chapterIndex)
@@ -343,12 +360,12 @@ export class TtsPlan {
     }
 
     // 跨章 carry：只接相邻章（上一章就是 chapterIndex - 1）；跳章 / 导出隔离一律冷启动
-    const previousCarry = this.deps.derived.carryOf(storageKey)
+    const previousCarry = this.deps.state.carryOf(storageKey)
     const carry =
       previousCarry !== undefined && previousCarry.activeChapterIndex === chapterIndex - 1 ? previousCarry : undefined
     const cast = castChapter(caster, carry)
     const { draft } = cast
-    this.deps.derived.setCarry(storageKey, draft.nextCarry)
+    this.deps.state.setCarry(storageKey, draft.nextCarry)
     const plan: TtsChapterPlan = {
       planKey,
       planVersion: 1,
@@ -386,25 +403,13 @@ export class TtsPlan {
     } catch (e) {
       log.warn(`章节导演排程失败（本章规则版照常播放）：${planKey}`, e)
     }
-    // 章实体入全局历史：失败只 warn（派生缓存坏了不该把这一次起播变成 500）。
-    // 同一份草稿的片段顺带并共现边——PageRank 定档读它，Louvain 聚类由 store 的后台步长触发。
-    const outcome = { changed: false }
-    try {
-      await this.deps.graphStore.recordChapterEntities(storageKey, draft.entities, [], draft.fragments, {
-        index: chapterIndex,
-        textHash: chapterTextHash,
-        onRecorded: (changed) => {
-          outcome.changed = changed
-        },
-      })
-    } catch (e) {
-      log.warn(`章实体写入角色图谱失败（本章照常播放）：${storageKey}`, e)
-    }
-    // 选角读全局提及数 / 定档：这次入图后，其它章已生成的计划依据的是旧历史。
-    // 只保留刚完成的这一份，其余按书失效——复听旧章才会按最新历史重排，而不是拿回
-    // 「无历史」时的指派（章实记录刻意不动 graphRevision，计划键看不到这层变化）。
-    check()
-    if (outcome.changed) this.deps.planStore.invalidateBook(storageKey, planKey)
+    await this.deps.state.recordChapter(book, {
+      index: chapterIndex,
+      textHash: chapterTextHash,
+      planKey,
+      entities: draft.entities,
+      fragments: draft.fragments,
+    })
     return plan
   }
 
@@ -419,13 +424,13 @@ export class TtsPlan {
 
   /** 启动整章导出：先按章计划排好分片（VoiceDesign 引擎用 T1 规划剖面切角色块），再交后台持有者。 */
   async dramaStart(p: TtsDramaExportStartBody): Promise<TtsDramaExportView> {
-    this.deps.assertCanStart()
+    assertCanStart(this.deps.signal)
     // 先判在跑：重复提交不该再花一次拉章 + 规划的代价才被告知「已有任务」。
     if (this.deps.dramaExporter.status()?.phase === 'running') {
       throw new InvalidRequestError(new DramaExportBusyError().message)
     }
     const prepared = await this.prepareDrama(p)
-    this.deps.assertCanStart() // 拉章和规划期间可能已卸载，不能再占用导出槽
+    assertCanStart(this.deps.signal) // 拉章和规划期间可能已卸载，不能再占用导出槽
     try {
       return this.deps.dramaExporter.start(prepared)
     } catch (e) {
@@ -435,31 +440,11 @@ export class TtsPlan {
     }
   }
 
-  /** 最近一次导出的快照；从未导出 → null（读面不造「空任务」）。 */
-  dramaStatus(): TtsDramaExportView | null {
-    return this.deps.dramaExporter.status()
-  }
-
-  /** 取消运行中的导出：带 `jobId` 只取消那一份（旧窗口的迟到取消不落到后来者）；缺席 = 取消当前那份（旧调用方兼容）。
-   *  在途合成经 AbortSignal 立即停，完成后不产下载键。 */
-  dramaCancel(jobId?: string): CancelReceipt {
-    return {
-      cancelled: jobId === undefined ? this.deps.dramaExporter.cancel() : this.deps.dramaExporter.cancelJob(jobId),
-    }
-  }
-
-  /** 完成品下载读口：未知/过期键 → null（路由在发头前落 404，不是空文件）。 */
-  async dramaAudio(key: string): Promise<DramaAudioResource | null> {
-    const trimmed = key.trim()
-    if (trimmed === '') return null
-    return this.deps.dramaExporter.read(trimmed)
-  }
-
   /** 导出独立选角，不读写播放滑窗、计划缓存或章节历史。 */
   private async prepareDrama(p: TtsDramaExportStartBody): Promise<DramaExportStart> {
-    const { bookKey, chapterIndex, engineId, graph, source, narratorVoice, designOnly, castChapter, check } =
+    const { bookKey, chapterIndex, engineId, graph, source, narratorVoice, designOnly, castChapter, book } =
       await this.prepareChapter(p, 'export')
-    check()
+    book.check()
     const { hasVoiceDesign } = source.profile
     const cast = castChapter(new SlotCaster())
     const entities: Record<string, DramaVoiceEntity> = {}
@@ -509,30 +494,15 @@ export class TtsPlan {
     const engineId = p.engine.trim()
     if (bookKey === '') throw new InvalidRequestError('选角写口需带非空 bookKey')
     if (engineId === '') throw new InvalidRequestError('选角写口需带非空 engineId')
-    const { identity, storageKey, check } = this.castTargetOf(bookKey)
-    const { scope, voices } = await this.castSource(engineId)
-    check()
+    const book = this.deps.state.bookOf(bookKey)
+    const { scope, voices } = book.checked(await this.castSource(engineId))
     // 宁炸不猜：没有目录就没有可信作用域，写下的旁白 / 角色锁永远读不回来。让用户先把这一源配好。
     // 但 `mode` 是**与引擎无关**的全局偏好：清单没取回、引擎刚被删时也得能存，不能跟着一起拒。
     const needsScope = p.narratorVoiceId !== undefined || p.voiceLock !== undefined
     if (scope === null && needsScope)
       throw new TtsSynthesisError('TTS_ENGINE_UNAVAILABLE', `朗读源未就绪，暂不能保存该源的角色音色：${engineId}`)
-    await this.deps.graphStore.loadCasting(identity, bookKey, engineId, scope, voices)
-    check()
-    // 旁白与角色锁共用同一个作用域：`voiceScope` 只跟着旁白一起写，避免存下指向另一目录的音色。
-    const narrator =
-      scope !== null && p.narratorVoiceId !== undefined ? { narratorVoiceId: p.narratorVoiceId, voiceScope: scope } : {}
-    if (p.narratorVoiceId !== undefined || p.mode !== undefined) {
-      await this.deps.graphStore.updateCastingPrefs(storageKey, {
-        ...narrator,
-        ...(p.mode === undefined ? {} : { preferredMode: p.mode }),
-      })
-    }
-    check()
-    if (p.voiceLock !== undefined && scope !== null)
-      await this.deps.graphStore.setEntityVoiceLock(storageKey, p.voiceLock.entityId, scope, p.voiceLock.voiceId)
-    check()
-    this.deps.planStore.invalidateBook(storageKey)
+    book.checked(await this.deps.graphStore.loadCasting(book.identity, bookKey, engineId, scope, voices))
+    await this.deps.state.saveCast(book, scope, p)
     return this.castViewOf(bookKey, engineId)
   }
 
@@ -545,24 +515,9 @@ export class TtsPlan {
     const engineId = p.engine.trim()
     if (bookKey === '') throw new InvalidRequestError('纠错写口需带非空 bookKey')
     if (engineId === '') throw new InvalidRequestError('纠错写口需带非空 engineId')
-    const { identity, storageKey, check } = this.castTargetOf(bookKey)
-    await this.deps.graphStore.loadOrCreate(identity, bookKey)
-    check()
-    if (p.action === 'remove') {
-      await this.deps.graphStore.removeConstraint(storageKey, p.constraintId)
-    } else {
-      const input = p.constraint
-      const constraint: EntityConstraint = {
-        id: p.constraintId ?? (input.kind === 'gender' ? userGenderConstraintId(input.a) : randomUUID()),
-        ...input,
-        source: 'user',
-        weight: Number.POSITIVE_INFINITY,
-        createdAt: Date.now(),
-      }
-      await this.deps.graphStore.appendConstraint(storageKey, constraint)
-    }
-    check()
-    this.deps.planStore.invalidateBook(storageKey)
+    const book = this.deps.state.bookOf(bookKey)
+    book.checked(await this.deps.graphStore.loadOrCreate(book.identity, bookKey))
+    await this.deps.state.saveConstraint(book, p)
     return this.castViewOf(bookKey, engineId)
   }
 
@@ -575,21 +530,20 @@ export class TtsPlan {
     const engineId = p.engine.trim()
     if (bookKey === '') throw new InvalidRequestError('AI 整理需带非空 bookKey')
     if (engineId === '') throw new InvalidRequestError('AI 整理需带非空 engineId')
-    const { shelfBook, identity, storageKey, check } = this.castTargetOf(bookKey)
+    const book = this.deps.state.bookOf(bookKey)
     const route = directorRouteOf(this.deps.live)
     if (route === null) {
       throw new InvalidRequestError('请先在设置 → 听书 → 章节导演里选择服务商与模型')
     }
-    const graph = await this.deps.graphStore.loadOrCreate(identity, bookKey)
-    check()
-    const targetChapter = p.chapterIndex ?? shelfBook.listen?.chapterIndex ?? shelfBook.progress.chapterIndex
+    const graph = book.checked(await this.deps.graphStore.loadOrCreate(book.identity, bookKey))
+    const targetChapter = p.chapterIndex ?? book.shelfBook.listen?.chapterIndex ?? book.shelfBook.progress.chapterIndex
     if (!Number.isInteger(targetChapter) || targetChapter < 0) {
       throw new InvalidRequestError('AI 整理的 chapterIndex 需为非负整数')
     }
 
     let paragraphs: string[] = []
     try {
-      const content = await this.deps.getChapterContent(shelfBook.sourceId, bookKey, targetChapter)
+      const content = book.checked(await this.deps.getChapterContent(book.shelfBook.sourceId, bookKey, targetChapter))
       paragraphs = splitParagraphs(chapterContentToText(content))
     } catch (e) {
       // 只吞「正文读不出」这一格：规划与写回的失败照常抛，别把别的错说成读正文失败
@@ -597,7 +551,7 @@ export class TtsPlan {
       log.warn(`AI 整理读取第 ${targetChapter} 章正文失败，仅整理现有名册：`, e)
     }
 
-    check()
+    book.check()
     let draftFragments: TtsPlanFragment[] = []
     let castSummary: TtsChapterPlan['castSummary'] = []
     if (paragraphs.length > 0) {
@@ -611,7 +565,7 @@ export class TtsPlan {
         profileFingerprint: 'organize',
       }
       const draft = planChapter({
-        bookIdentityKey: identity.key,
+        bookIdentityKey: book.identity.key,
         chapterIndex: targetChapter,
         paragraphs,
         profile: organizeProfile,
@@ -633,11 +587,11 @@ export class TtsPlan {
     }
 
     const plan: TtsChapterPlan = {
-      planKey: `organize:${storageKey}:${targetChapter}:${graph.graphRevision}`,
+      planKey: `organize:${book.storageKey}:${targetChapter}:${graph.graphRevision}`,
       planVersion: 1,
       bookKey,
-      identityKey: identity.key,
-      storageKey,
+      identityKey: book.identity.key,
+      storageKey: book.storageKey,
       chapterIndex: targetChapter,
       effectiveTier: 'T2',
       mode: 'expressive',
@@ -647,37 +601,23 @@ export class TtsPlan {
       generatedAt: Date.now(),
     }
 
-    const summary = await this.deps.director.organize({
-      check,
-      plan,
-      config: {
-        enabled: true,
-        route,
-        timeoutMs: this.deps.live.ttsDirectorTimeoutMs,
-        maxFragments: this.deps.live.ttsDirectorMaxFragments,
-      },
-      catalog,
-      ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
-    })
-
-    check()
-    this.deps.planStore.invalidateBook(storageKey)
+    const summary = await this.deps.state.commitCastWrite(book, () =>
+      this.deps.director.organize({
+        check: book.check,
+        plan,
+        config: {
+          enabled: true,
+          route,
+          timeoutMs: this.deps.live.ttsDirectorTimeoutMs,
+          maxFragments: this.deps.live.ttsDirectorMaxFragments,
+        },
+        catalog,
+        ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
+      }),
+    )
     return {
       view: await this.castViewOf(bookKey, engineId),
       summary,
-    }
-  }
-
-  /** 选角目标：书必须在架上（身份与 storageKey 都从架位元数据来）。 */
-  private castTargetOf(bookKey: string) {
-    const shelfBook = this.deps.shelf.get(bookKey)
-    if (shelfBook === undefined) throw new BookNotOnShelfError(bookKey)
-    const identity = identityOf(shelfBook.title, shelfBook.author ?? null)
-    return {
-      shelfBook,
-      identity,
-      storageKey: storageKeyOf(identity, bookKey),
-      check: this.deps.derived.guard(shelfBook),
     }
   }
 
@@ -685,11 +625,9 @@ export class TtsPlan {
   private async castViewOf(bookKey: string, engineId: string, opts?: { lite?: boolean }): Promise<TtsBookCastView> {
     if (bookKey === '') throw new InvalidRequestError('选角视图需带非空 bookKey')
     if (engineId === '') throw new InvalidRequestError('选角视图需带非空 engineId')
-    const { identity, storageKey, check } = this.castTargetOf(bookKey)
-    const { scope, profile, voices } = await this.castSource(engineId)
-    check()
-    const record = await this.deps.graphStore.loadCasting(identity, bookKey, engineId, scope, voices)
-    check()
+    const book = this.deps.state.bookOf(bookKey)
+    const { scope, profile, voices } = book.checked(await this.castSource(engineId))
+    const record = book.checked(await this.deps.graphStore.loadCasting(book.identity, bookKey, engineId, scope, voices))
     const mode =
       profile === null
         ? (record.preferredMode ?? 'expressive')
@@ -699,8 +637,8 @@ export class TtsPlan {
         ? (record.narratorVoicesByEngine?.[scope] ?? null)
         : null
     const base = {
-      identity,
-      storageKey,
+      identity: book.identity,
+      storageKey: book.storageKey,
       graphRevision: record.graphRevision,
       mode,
       ...(record.narratorVoicesByEngine ? { narratorScoped: true as const } : {}),
@@ -710,50 +648,36 @@ export class TtsPlan {
     if (opts?.lite === true) {
       return { ...base, entities: [], constraints: [], titleRewriteSuggestions: [] }
     }
-    const excluded = excludedEntityIds(record.constraints, lockedEntityIdsOf(record), Object.keys(record.entities))
-    const overrideOf = effectiveEntityOverrideLookup(record.constraints, Object.keys(record.entities))
     const rank = { main: 0, supporting: 1, extra: 2 } as const
-    const entities: TtsCastEntityView[] = Object.values(record.entities)
-      .filter((entity) => !excluded.has(entity.entityId))
+    const entities: TtsCastEntityView[] = castRosterOf(record)
       .sort(
         (a, b) =>
-          rank[a.roleTier] - rank[b.roleTier] ||
-          b.mentionCount - a.mentionCount ||
-          a.entityId.localeCompare(b.entityId),
+          rank[a.entity.roleTier] - rank[b.entity.roleTier] ||
+          b.entity.mentionCount - a.entity.mentionCount ||
+          a.entity.entityId.localeCompare(b.entity.entityId),
       )
-      .map((entity) => {
+      .map((row) => {
+        const { entity } = row
         const locks = entity.lockedVoicesByEngine
         const lock = scope !== null && locks !== undefined && Object.hasOwn(locks, scope) ? locks[scope] : undefined
         const otherEngineLock = scope !== null && Object.entries(locks ?? {}).some(([engine]) => engine !== scope)
-        const override = overrideOf(entity.entityId)
-        const genderScore = effectiveGenderScore(entity.genderScore, override.gender)
-        const ageHint = override.age ?? entity.ageHint
         return {
           entityId: entity.entityId,
           displayName: entity.displayName,
           aliases: [...entity.aliases],
           mentionCount: entity.mentionCount,
           dialogueCount: entity.dialogueCount,
-          genderScore,
-          genderOverride: override.gender ?? null,
-          ageHint,
+          genderScore: row.genderScore,
+          genderOverride: row.genderOverride ?? null,
+          ageHint: row.ageHint,
           roleTier: entity.roleTier,
           voiceId: lock ?? null,
           locked: lock !== undefined,
           lockMissingOnEngine: lock === undefined && otherEngineLock,
-          admitted: isAdmittedEntity(
-            {
-              entityId: entity.entityId,
-              mentionCount: entity.mentionCount,
-              dialogueCount: entity.dialogueCount,
-              hasVoiceLock: locks !== undefined && Object.keys(locks).length > 0,
-            },
-            record.constraints,
-          ),
+          admitted: row.admitted,
         }
       })
-    const titleRewriteSuggestions = await this.deps.graphStore.findTitleRewriteCandidates(identity)
-    check()
+    const titleRewriteSuggestions = book.checked(await this.deps.graphStore.findTitleRewriteCandidates(book.identity))
     const constraints: TtsCastConstraintView[] = record.constraints.map((constraint) => ({
       id: constraint.id,
       kind: constraint.kind,

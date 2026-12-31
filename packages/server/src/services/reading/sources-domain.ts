@@ -5,6 +5,9 @@ import type { SourceEdit, SourceRegistry } from '../sources/sources.js'
 import { SourceIntake } from '../sources/intake.js'
 import { SourceProber, probeSource } from '../sources/probe.js'
 import type { ProbeOutcome, ProbeResult } from '../sources/probe.js'
+import { SourceJobs } from '../local/import-job.js'
+import { assertCanStart } from './lifecycle.js'
+import type { ImportFile, JobState } from '../local/import-job.js'
 import { withSourceRuntime } from '@dsh-novel/engine/source-runtime.js'
 import { firstValue } from '../bridge.js'
 import { parseCookieString } from '@dsh-novel/shared/cookies.js'
@@ -12,24 +15,29 @@ import type { NovelSource, SourceAuth } from '../types.js'
 import type { NormalizeIssue } from '../sources/normalize.js'
 import type { SourceRequest } from '../sources/source-request.js'
 import type { ResolvedConfig } from '../../config.js'
-import type { LoginActionReceipt, SourceCapabilities, SourceCapabilityPatch } from '@dsh-novel/shared/wire.js'
+import type {
+  CancelReceipt,
+  JobStarted,
+  LoginActionReceipt,
+  SourceCapabilities,
+  SourceCapabilityPatch,
+  SourcePublic,
+} from '@dsh-novel/shared/wire.js'
 
 /**
- * 书源**写侧动词**（启停 / AI 标记 / 能力授权 / 删源 / 登录态落盘）：只做「改注册表 + 失败语义」，
- * 不碰搜索、阅读、TTS。`ReadingService` 保留同名门面方法并委托到这里，HTTP/tools 面的契约不变。
- *
- * 单独成文件是为了让 reading.ts 只留编排：这些动词的判据是「未知 id 抛 SourceNotFoundError / 批量幂等 /
- * 删源顺手清脚本会话」，与阅读面无关。会话键按脚本侧 `baseUrl` 认，不是 registry id。
+ * 书源域深模块：清单投影、写侧动词（启停 / AI 标记 / 能力授权 / 删源 / 登录态落盘）、
+ * 导入任务、探针与登录脚本收在同一句柄后。判据是「未知 id 抛 SourceNotFoundError / 批量幂等 /
+ * 删源顺手清脚本会话 / 卸载后拒绝新任务」——HTTP 与工具面只按需取用。
  */
-export interface SourceAdminDeps {
+export interface SourcesDomainDeps {
   registry: SourceRegistry
   sourceRequest: SourceRequest
   /** 探针与导入的预算读数（与搜索同源，避免同一源两处探针两个 verdict）。 */
   live: Pick<ResolvedConfig, 'searchTimeoutMs' | 'jsTimeoutMs'>
   /** 删源时清脚本侧会话（按 `baseUrl`）；缺省由装配方给 no-op。 */
   forgetSourceSession: (key: string) => void
-  /** 托管探针（与批量验证共用一份）；缺席时按本面预算建一枚自用实例（测试直装）。 */
-  prober?: SourceProber
+  /** 共享卸载信号：卸载后拒绝再提交新的后台任务与探针。 */
+  signal: AbortSignal
 }
 
 export interface ImportOutcome {
@@ -54,23 +62,67 @@ export type LoginOutcome =
 /** runLogin 两条自卫 Error 的私有类型（未声明 loginUrl / URL 形态进沙箱）：前置判别已吸收，正常路径到不了。 */
 class LoginScriptAbsentError extends Error {}
 
-export class SourceAdmin {
-  private readonly deps: SourceAdminDeps
+export class SourcesDomain {
+  private readonly deps: SourcesDomainDeps
   private readonly prober: SourceProber
+  private readonly jobs: SourceJobs
 
-  constructor(deps: SourceAdminDeps) {
+  constructor(deps: SourcesDomainDeps) {
     this.deps = deps
-    this.prober =
-      deps.prober ??
-      new SourceProber({
-        registry: deps.registry,
-        execute: (source, opts) =>
-          probeSource(source, deps.sourceRequest, {
-            timeoutMs: deps.live.searchTimeoutMs,
-            jsTimeoutMs: deps.live.jsTimeoutMs,
-            ...(opts.signal === undefined ? {} : { signal: opts.signal }),
-          }),
-      })
+    this.prober = new SourceProber({
+      registry: deps.registry,
+      execute: (source, opts) =>
+        probeSource(source, deps.sourceRequest, {
+          timeoutMs: deps.live.searchTimeoutMs,
+          jsTimeoutMs: deps.live.jsTimeoutMs,
+          ...(opts.signal === undefined ? {} : { signal: opts.signal }),
+        }),
+    })
+    this.jobs = new SourceJobs({ registry: deps.registry, prober: this.prober })
+  }
+
+  /** 书源对外投影列表（凭据红线：raw/rules/auth 不出服务层）。 */
+  list(): SourcePublic[] {
+    return this.deps.registry.list().map((s) => this.deps.registry.toPublic(s))
+  }
+
+  // ── 后台任务（导入 / 批量验证）────────────────────────────────────────
+
+  /** 提交导入任务（运行中互斥由单任务槽裁决——JobRunningError 上抛，路由映射 409）。 */
+  startImportJob(files: ImportFile[]): JobStarted {
+    assertCanStart(this.deps.signal)
+    return this.jobs.startImport(files)
+  }
+
+  /** 提交批量验证任务。 */
+  startBatchProbeJob(ids: string[]): JobStarted {
+    assertCanStart(this.deps.signal)
+    return this.jobs.startBatchProbe(ids)
+  }
+
+  /** 当前/最近任务态（结果保留到下一个任务开始）。 */
+  jobStatus(): JobState | null {
+    return this.jobs.status()
+  }
+
+  cancelJob(jobId: string): CancelReceipt {
+    return { cancelled: this.jobs.cancelRound(jobId, '用户取消了任务') }
+  }
+
+  cancelJobs(reason: string): void {
+    this.jobs.cancel(reason)
+  }
+
+  drainJobs(): Promise<void> {
+    return this.jobs.drain()
+  }
+
+  flushRegistry(): Promise<void> {
+    return this.deps.registry.flush()
+  }
+
+  disposeRegistry(): Promise<void> {
+    return this.deps.registry.dispose()
   }
 
   /** 单源启停：未知 id → 抛 SourceNotFoundError（路由面经 classify 拿 404，工具面不再预检）。 */
@@ -224,6 +276,7 @@ export class SourceAdmin {
 
   /** 探针已有源：托管入口（状态迁移 / 源操作帧 / 取消回退 / 写盘失败策略都归 SourceProber）。 */
   async probe(id: string, opts?: { signal?: AbortSignal }): Promise<ProbeOutcome> {
+    assertCanStart(this.deps.signal)
     const run = await this.prober.probe(id, {
       ...(opts?.signal === undefined ? {} : { signal: opts.signal }),
       // 写盘失败直接上抛给调用方，不往 writer 重复记账（避免后续 flush / shutdown 再抛同一笔错）。

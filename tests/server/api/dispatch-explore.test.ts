@@ -29,8 +29,8 @@ beforeEach(async () => {
       fetchImpl: async () => new Response(LIST_HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } }),
     }),
   )
-  await svc.importOne(NATIVE)
-  const imported = svc.listPublicSources()[0]
+  await svc.sources.importOne(NATIVE)
+  const imported = svc.sources.list()[0]
   // importOne 之后清单必有一条：取不到即夹具本身失效——响亮失败，不拿 ?. 蒙过去
   if (imported === undefined) throw new Error('importOne 之后书源清单为空')
   sourceId = imported.id
@@ -209,8 +209,8 @@ describe('书城续页：一批在途时再点 → 409（不是 500）', () => {
         },
       }),
     )
-    await s.importOne(NATIVE)
-    const imported = s.listPublicSources()[0]
+    await s.sources.importOne(NATIVE)
+    const imported = s.sources.list()[0]
     if (imported === undefined) throw new Error('importOne 之后书源清单为空')
     const id = imported.id
     const { base: b, close: c } = await startServer(s)
@@ -255,8 +255,8 @@ describe('书城停止：按批次受理，旧批次号的停止不落到重试�
         },
       }),
     )
-    await s.importOne(NATIVE)
-    const imported = s.listPublicSources()[0]
+    await s.sources.importOne(NATIVE)
+    const imported = s.sources.list()[0]
     if (imported === undefined) throw new Error('importOne 之后书源清单为空')
     const id = imported.id
     const { base: b, close: c } = await startServer(s)

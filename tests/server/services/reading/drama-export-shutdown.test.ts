@@ -2,9 +2,16 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { resolveConfig } from '@dsh-novel/server/config.js'
+import { BookNotOnShelfError } from '@dsh-novel/server/services/http/errors.js'
 import { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
-import { assembleReading, loadReadingParts } from '@dsh-novel/server/services/reading/reading-assembly.js'
-import { TtsPlan } from '@dsh-novel/server/services/reading/tts-plan.js'
+import { TtsPlan } from '@dsh-novel/server/services/tts/tts-plan.js'
+import { TtsService } from '@dsh-novel/server/services/tts/tts.js'
+import { TtsEngineRegistry } from '@dsh-novel/server/services/tts/tts-engines.js'
+import { TtsAudioCache } from '@dsh-novel/server/services/tts/tts-cache.js'
+import { ChapterDirectorPlugin } from '@dsh-novel/server/services/tts/director/director-plugin.js'
+import { BookTtsState } from '@dsh-novel/server/services/tts/book-tts-state.js'
+import { PlanStore } from '@dsh-novel/server/services/tts/plan-store.js'
+import { Shelf } from '@dsh-novel/server/services/local/shelf.js'
 import { DramaExporter, wavBytesOf } from '@dsh-novel/server/services/tts/drama-export.js'
 import { identityOf } from '@dsh-novel/server/services/tts/book-identity.js'
 import type { LegacySpeech } from '../../../support/fake-speech-service.js'
@@ -66,20 +73,21 @@ async function dramaFor(speech: () => Omit<LegacySpeech, 'synthesize'>, read: ()
       throw new Error('测试只处理导出分片')
     },
   }))
-  const parts = assembleReading(
-    await loadReadingParts(
-      {
-        dir,
-        fetchImpl,
-        tts: { readService },
-        config: resolveConfig({ ttsDirectorEnabled: true, ttsDirectorProvider: 'test', ttsDirectorModel: 'model' }),
-        directorLlm: () => ({ complete }),
-      },
-      dir,
-    ),
-  )
-  trackService(parts.shelf).add({ sourceId: 'source', bookKey: BOOK_URL, title: '试音' })
-  trackService(parts.planStore)
+  const live = resolveConfig({ ttsDirectorEnabled: true, ttsDirectorProvider: 'test', ttsDirectorModel: 'model' })
+  const shelf = trackService(await Shelf.load(dir))
+  shelf.add({ sourceId: 'source', bookKey: BOOK_URL, title: '试音' })
+  const engines = trackService(await TtsEngineRegistry.load(dir))
+  const tts = new TtsService({
+    cache: new TtsAudioCache(path.join(dir, 'cache', 'tts'), () => live.ttsCacheMaxBytes),
+    engines,
+    fetcher: {} as never,
+    jsTimeoutMs: () => live.jsTimeoutMs,
+    readService,
+  })
+  const planStore = new PlanStore()
+  const graphStore = new BookGraphStore(dir)
+  const state = trackService(new BookTtsState({ shelf, planStore, graphStore }))
+  const director = new ChapterDirectorPlugin({ planStore, graphStore, llm: () => ({ complete }) })
   const requests: SynthesisRequest[] = []
   const bytes = wavBytesOf({ channels: 1, sampleRate: 8000, bitsPerSample: 16, blockAlign: 2 }, Buffer.alloc(16))
   const dramaExporter = new DramaExporter({
@@ -92,10 +100,15 @@ async function dramaFor(speech: () => Omit<LegacySpeech, 'synthesize'>, read: ()
     loadAudio: async () => ({ bytes, mediaType: 'audio/wav' }),
   })
   const plans = new TtsPlan({
-    ...parts,
-    assertCanStart: () => undefined,
-    getChapterContent: async () => ({ kind: 'text', text: read() }),
+    live,
+    state,
+    graphStore,
+    planStore,
+    tts,
+    director,
     dramaExporter,
+    signal: new AbortController().signal,
+    getChapterContent: async () => ({ kind: 'text', text: read() }),
   })
   const params = { bookKey: BOOK_URL, engineId: CORDIS_TTS_ENGINE_ID, chapterIndex: 0 }
   const exportChapter = async (chapterIndex = params.chapterIndex) => {
@@ -104,10 +117,33 @@ async function dramaFor(speech: () => Omit<LegacySpeech, 'synthesize'>, read: ()
     expect(dramaExporter.status()?.phase).toBe('done')
     return requests.splice(0)
   }
-  return { plans, parts, params, exportChapter, complete }
+  return { plans, state, shelf, planStore, director, params, exportChapter, complete }
 }
 
 describe('整章导出与即时播放的选角', () => {
+  it('计划读盘返回时移除最后一个架位，旧任务不能重新留下章计划和跨章状态', async () => {
+    const { plans, state, shelf, planStore, params } = await dramaFor(
+      () => ({ ready: true, profile: voiceDesignProfile }),
+      () => '林远说道：“天亮了。”',
+    )
+    const { storageKey } = state.bookOf(params.bookKey)
+    const reading = deferred<undefined>()
+    const loaded = deferred<null>()
+    vi.spyOn(planStore, 'load').mockImplementationOnce(() => {
+      reading.resolve(undefined)
+      return loaded.promise
+    })
+    const planning = plans.planChapter(params)
+    await reading.promise
+    loaded.resolve(null)
+    // 缓存读数与删书先后在同一轮返回，删除必须覆盖旧任务产生的全部派生状态。
+    const removal = Promise.resolve().then(() => state.onBooksRemoved(shelf.removeMany([params.bookKey]), shelf.list()))
+    await expect(planning).rejects.toThrow(BookNotOnShelfError)
+    await removal
+    expect(planStore.size).toBe(0)
+    expect(state.carryOf(storageKey)).toBeUndefined()
+  })
+
   it('准备中切换供应商：本轮的旁白和角色都沿用首次目录，下次取新目录', async () => {
     let provider = 'a'
     let switchAfterRead = false
@@ -137,7 +173,7 @@ describe('整章导出与即时播放的选角', () => {
 
   it('播放中导出非相邻章：不重置跨章音色避让、不替换播放计划、不触发章节导演', async () => {
     let text = '林远说道：“天亮了。”'
-    const { plans, parts, params, exportChapter, complete } = await dramaFor(
+    const { plans, state, planStore, director, params, exportChapter, complete } = await dramaFor(
       () => ({
         ready: true,
         voices: ['旁白', '甲', '乙'].map((name) => ({ id: name, name, language: 'zh' })),
@@ -150,8 +186,8 @@ describe('整章导出与即时播放的选角', () => {
     text = '“你来了。”\n“嗯。”'
     await exportChapter(7)
     expect(complete).not.toHaveBeenCalled()
-    expect(parts.planStore.get(first.planKey)).toEqual(first)
-    expect(parts.derived.carryOf(must(first.storageKey, '首章存储键'))?.activeChapterIndex).toBe(0)
+    expect(planStore.get(first.planKey)).toEqual(first)
+    expect(state.carryOf(must(first.storageKey, '首章存储键'))?.activeChapterIndex).toBe(0)
     text = '苏晴说道：“明天见。”'
     const next = await plans.planChapter({ ...params, chapterIndex: 1, voice: '旁白' })
     const after = must(next.fragments.find((fragment) => fragment.kind === 'dialogue')?.voiceId, '第二章对白声')
@@ -159,7 +195,7 @@ describe('整章导出与即时播放的选角', () => {
     // 同一章即时播放时确有需要导演复核的对白。
     text = '“你来了。”\n“嗯。”'
     await plans.planChapter({ ...params, chapterIndex: 7, voice: '旁白' })
-    await parts.director.settle()
+    await director.settle()
     expect(complete).toHaveBeenCalledTimes(1)
   })
 
@@ -167,7 +203,7 @@ describe('整章导出与即时播放的选角', () => {
     const first = '林远说道：“天亮了。”'
     const second = '苏晴笑道：“明天见。”'
     let text = first
-    const { plans, parts, params, exportChapter } = await dramaFor(
+    const { plans, state, planStore, params, exportChapter } = await dramaFor(
       () => ({ ready: true, profile: voiceDesignProfile }),
       () => {
         const page = text
@@ -183,8 +219,8 @@ describe('整章导出与即时播放的选角', () => {
     }
     const cast = await plans.bookCast(params)
     expect(cast.chaptersRecorded).toBe(0)
-    expect(parts.planStore.size).toBe(0)
-    expect(parts.derived.carryOf(cast.storageKey)).toBeUndefined()
+    expect(planStore.size).toBe(0)
+    expect(state.carryOf(cast.storageKey)).toBeUndefined()
     const plan = await plans.planChapter(params)
     expect(plan.effectiveTier).toBe('T0')
     expect(plan.fragments.map((fragment) => fragment.text)).toEqual([second])
@@ -228,16 +264,16 @@ describe('ReadingService 生命周期 × 整章导出', () => {
         tts: { readService: legacyReadService(() => speech) },
       }),
     )
-    const imported = await svc.importOne({
+    const imported = await svc.sources.importOne({
       ...rawSource,
       searchUrl: `${BASE}/search?q={{key}}`,
       ruleBookList: '@css:.b',
       ruleBookName: 'tag.a@text',
       ruleBookUrl: 'tag.a@href',
     })
-    svc.shelfAdd(BOOK_URL, { sourceId: must(imported.sourceId, '导入源 id'), title: '卸载之书', author: '某作者' })
+    svc.shelf.add(BOOK_URL, { sourceId: must(imported.sourceId, '导入源 id'), title: '卸载之书', author: '某作者' })
 
-    const started = await svc.ttsDramaExportStart({
+    const started = await svc.tts.books.dramaStart({
       bookKey: BOOK_URL,
       chapterIndex: 0,
       engineId: CORDIS_TTS_ENGINE_ID,
@@ -249,7 +285,7 @@ describe('ReadingService 生命周期 × 整章导出', () => {
     }
     expect(synthCalls, '导出已进入合成阶段').toBeGreaterThan(0)
 
-    svc.startBatchProbeJob([must(imported.sourceId, '导入源 id')])
+    svc.sources.startBatchProbeJob([must(imported.sourceId, '导入源 id')])
     await probing.promise
     const closing = svc.shutdown()
     try {
@@ -258,7 +294,7 @@ describe('ReadingService 生命周期 × 整章导出', () => {
       release.resolve(undefined)
       await closing
     }
-    expect(svc.ttsDramaExportStatus()?.phase, '卸载后任务不许停在 running').toBe('cancelled')
+    expect(svc.tts.drama.status()?.phase, '卸载后任务不许停在 running').toBe('cancelled')
     expect(synthCalls).toBeGreaterThan(0)
   })
 
@@ -283,16 +319,16 @@ describe('ReadingService 生命周期 × 整章导出', () => {
         },
       }),
     )
-    const { sourceId } = await svc.importOne(rawSource)
-    svc.shelfAdd(BOOK_URL, { sourceId: must(sourceId, '导入源 id'), title: '卸载之书' })
+    const { sourceId } = await svc.sources.importOne(rawSource)
+    svc.shelf.add(BOOK_URL, { sourceId: must(sourceId, '导入源 id'), title: '卸载之书' })
     const params = { bookKey: BOOK_URL, chapterIndex: 0, engineId: CORDIS_TTS_ENGINE_ID }
-    const pending = svc.ttsDramaExportStart(params)
+    const pending = svc.tts.books.dramaStart(params)
     await reading.promise
     await svc.shutdown()
     release.resolve(undefined)
     await expect(pending).rejects.toThrow(/卸载/)
-    await expect(svc.ttsDramaExportStart(params)).rejects.toThrow(/卸载/)
-    expect(svc.ttsDramaExportStatus()).toBeNull()
+    await expect(svc.tts.books.dramaStart(params)).rejects.toThrow(/卸载/)
+    expect(svc.tts.drama.status()).toBeNull()
     expect(synthesize).not.toHaveBeenCalled()
   })
 
@@ -356,11 +392,11 @@ describe('ReadingService 生命周期 × 整章导出', () => {
         tts: { readService: legacyReadService(() => speech) },
       }),
     )
-    const imported = await svc.importOne(rawSource)
-    svc.shelfAdd(BOOK_URL, { sourceId: must(imported.sourceId, '导入源 id'), title: '导出迁移书', author: '某作者' })
+    const imported = await svc.sources.importOne(rawSource)
+    svc.shelf.add(BOOK_URL, { sourceId: must(imported.sourceId, '导入源 id'), title: '导出迁移书', author: '某作者' })
 
     try {
-      const started = await svc.ttsDramaExportStart({
+      const started = await svc.tts.books.dramaStart({
         bookKey: BOOK_URL,
         chapterIndex: 0,
         engineId: CORDIS_TTS_ENGINE_ID,

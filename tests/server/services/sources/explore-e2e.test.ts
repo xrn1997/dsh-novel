@@ -41,17 +41,17 @@ describe('书城发现面：离线全链路', () => {
         },
       }),
     )
-    await svc.importOne(raw)
+    await svc.sources.importOne(raw)
 
-    const listed = pick(svc.exploreSources().sources, 0)
-    const id = pick(svc.listPublicSources(), 0).id
+    const listed = pick(svc.search.exploreSources().sources, 0)
+    const id = pick(svc.sources.list(), 0).id
     expect(listed.id).toBe(id)
     // 分类标题从派生面自取（夹具自己声明的第一类）：硬编标题的话，夹具一改这条就假红
     const kind = pick(listed.kinds, 0)
 
-    svc.startExploreJob(id, kind)
+    svc.search.startExplore(id, kind)
     await settleExploreRound(svc)
-    const snap = must(svc.exploreJobSnapshot(), '分类轮次快照')
+    const snap = must(svc.search.exploreSnapshot(), '分类轮次快照')
     expect(snap.phase).toBe('done')
     expect(snap.sourceId).toBe(id)
     expect(snap.kind).toBe(kind)

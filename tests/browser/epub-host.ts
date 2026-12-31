@@ -696,7 +696,7 @@ export async function apiJson<T>(host: EpubHost, pathname: string, init?: Reques
 
 /** 把假书源装进注册表（真 importOne：探针会真打一次注入的 fetchImpl） */
 export async function installOnlineSource(host: EpubHost): Promise<string> {
-  const outcome = await host.service.importOne(ONLINE_SOURCE_RAW)
+  const outcome = await host.service.sources.importOne(ONLINE_SOURCE_RAW)
   if (!outcome.ok || outcome.sourceId === null) throw new Error(`假书源导入失败：${JSON.stringify(outcome)}`)
   return outcome.sourceId
 }

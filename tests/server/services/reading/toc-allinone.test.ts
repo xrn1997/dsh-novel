@@ -65,7 +65,7 @@ async function makeSvc(): Promise<{ svc: ReadingService; registry: SourceRegistr
       cookieJar: jar,
     }),
   )
-  await svc.importOne(RAW)
+  await svc.sources.importOne(RAW)
   return { svc, registry }
 }
 
@@ -76,7 +76,7 @@ describe('AllInOne 目录的 $n 字段映射', () => {
       registry.list().find((s) => s.name === '若夏型源'),
       'registry.list() 里 find 命中的那一项',
     )
-    const toc = await svc.getToc(src.id, BOOK_URL)
+    const toc = await svc.reading.toc(src.id, BOOK_URL)
     expect(toc).toEqual([
       { name: '第一章 初入江湖', url: 'https://a.heiyan.com/ajax/chapter/content/30394' },
       // 组 2（isvip）参与时原样拼进书名——源自己的规则如此，本仓按行组引用原样拼接，不加判断

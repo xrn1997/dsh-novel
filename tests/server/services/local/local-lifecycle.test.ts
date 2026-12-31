@@ -434,8 +434,8 @@ describe('删书最后引用：多源同书删 1 条留共享图谱，删最后 
   async function shelfWithTwoSources(svc: ReadingService): Promise<{ first: string; second: string }> {
     const first = 'https://a.example/book/1'
     const second = 'https://b.example/book/1'
-    svc.shelfAdd(first, { sourceId: 'source-a', title: '共享之书', author: '某作者' })
-    svc.shelfAdd(second, { sourceId: 'source-b', title: '共享之书', author: '某作者' })
+    svc.shelf.add(first, { sourceId: 'source-a', title: '共享之书', author: '某作者' })
+    svc.shelf.add(second, { sourceId: 'source-b', title: '共享之书', author: '某作者' })
     return { first, second }
   }
 
@@ -445,11 +445,11 @@ describe('删书最后引用：多源同书删 1 条留共享图谱，删最后 
     const { first, second } = await shelfWithTwoSources(svc)
     const seeded = await seedTtsStorage(dir, identityOf('共享之书', '某作者'), first)
 
-    expect(await svc.removeBook(first)).toEqual({ removed: true })
+    expect(await svc.shelf.removeBook(first)).toEqual({ removed: true })
     expect(await exists(seeded.graphFile), '另一来源还在架：共享图谱必须保留').toBe(true)
     expect(await exists(seeded.planFile), '计划缓存同根：也必须保留').toBe(true)
 
-    expect(await svc.removeBook(second)).toEqual({ removed: true })
+    expect(await svc.shelf.removeBook(second)).toEqual({ removed: true })
     expect(await exists(seeded.graphFile), '书架已无引用：图谱连删').toBe(false)
     expect(await exists(seeded.planDir), '书架已无引用：计划目录连删').toBe(false)
     await svc.flush()
@@ -461,9 +461,9 @@ describe('删书最后引用：多源同书删 1 条留共享图谱，删最后 
     const { first, second } = await shelfWithTwoSources(svc)
     const seeded = await seedTtsStorage(dir, identityOf('共享之书', '某作者'), first)
 
-    expect(await svc.removeBooks([first])).toEqual({ removed: 1 })
+    expect(await svc.shelf.removeBooks([first])).toEqual({ removed: 1 })
     expect(await exists(seeded.graphFile)).toBe(true)
-    expect(await svc.removeBooks([second])).toEqual({ removed: 1 })
+    expect(await svc.shelf.removeBooks([second])).toEqual({ removed: 1 })
     expect(await exists(seeded.graphFile)).toBe(false)
     expect(await exists(seeded.planDir)).toBe(false)
     await svc.flush()
@@ -473,10 +473,10 @@ describe('删书最后引用：多源同书删 1 条留共享图谱，删最后 
     const dir = await makeTempDir('novel-last-ref-')
     const svc = trackService(await ReadingService.create({ dir }))
     const localKey = 'local:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
-    svc.shelfAdd(localKey, { sourceId: LOCAL_SOURCE_ID, title: '共享之书', author: '某作者' })
+    svc.shelf.add(localKey, { sourceId: LOCAL_SOURCE_ID, title: '共享之书', author: '某作者' })
     const seeded = await seedTtsStorage(dir, identityOf('共享之书', '某作者'), localKey)
 
-    expect(await svc.removeLocalBook(localKey)).toEqual({ removed: true })
+    expect(await svc.local.removeLocalBook(localKey)).toEqual({ removed: true })
     expect(await exists(seeded.graphFile)).toBe(false)
     await svc.flush()
   })
@@ -486,8 +486,8 @@ describe('删书最后引用：多源同书删 1 条留共享图谱，删最后 
     const svc = trackService(await ReadingService.create({ dir }))
     const first = 'https://a.example/book/weak'
     const second = 'https://b.example/book/weak'
-    svc.shelfAdd(first, { sourceId: 'source-a', title: '无主之书', author: '佚名' })
-    svc.shelfAdd(second, { sourceId: 'source-b', title: '无主之书', author: '佚名' })
+    svc.shelf.add(first, { sourceId: 'source-a', title: '无主之书', author: '佚名' })
+    svc.shelf.add(second, { sourceId: 'source-b', title: '无主之书', author: '佚名' })
     const weak = identityOf('无主之书', '佚名')
     const firstKey = storageKeyOf(weak, first)
     const secondKey = storageKeyOf(weak, second)
@@ -496,7 +496,7 @@ describe('删书最后引用：多源同书删 1 条留共享图谱，删最后 
     const other = await seedTtsStorage(dir, weak, second)
     const secondFile = other.graphFile
 
-    expect(await svc.removeBook(first)).toEqual({ removed: true })
+    expect(await svc.shelf.removeBook(first)).toEqual({ removed: true })
     expect(await exists(seeded.graphFile)).toBe(false)
     expect(await exists(secondFile), '弱身份按 bookKey 建账：另一源的图不在半径里').toBe(true)
     await svc.flush()

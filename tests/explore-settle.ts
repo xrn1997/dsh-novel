@@ -8,7 +8,7 @@ import type { ReadingService } from '@dsh-novel/server/services/reading/reading.
  *
  *  圈数只此一处：两份同口径的等待各写一个数，迟早一边说等过、一边说没等够。 */
 export async function settleExploreRound(svc: ReadingService): Promise<void> {
-  for (let i = 0; i < 200 && svc.exploreJobSnapshot()?.phase === 'running'; i++) {
+  for (let i = 0; i < 200 && svc.search.exploreSnapshot()?.phase === 'running'; i++) {
     await new Promise((r) => setTimeout(r, 5))
   }
 }
@@ -23,7 +23,7 @@ export async function settleExploreRound(svc: ReadingService): Promise<void> {
  *  500 圈 × 5ms（2.5s）：搜索一轮并发打多源、慢源由用例按需放行，比 explore 单轮宽，
  *  所以这一头的预算更松。 */
 export async function settleSearchJob(svc: ReadingService): Promise<void> {
-  for (let i = 0; i < 500 && svc.searchJobSnapshot(0)?.phase === 'running'; i++) {
+  for (let i = 0; i < 500 && svc.search.snapshot(0)?.phase === 'running'; i++) {
     await new Promise((r) => setTimeout(r, 5))
   }
 }

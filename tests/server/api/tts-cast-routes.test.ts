@@ -67,7 +67,7 @@ describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账'
   const storageKey = storageKeyOf(identityOf('选角之书', '某作者'), bookKey)
 
   beforeEach(async () => {
-    svc.shelfAdd(bookKey, { sourceId: 'cast-source', title: '选角之书', author: '某作者' })
+    svc.shelf.add(bookKey, { sourceId: 'cast-source', title: '选角之书', author: '某作者' })
     const store = new BookGraphStore(dataDir)
     await store.loadOrCreate(identityOf('选角之书', '某作者'), bookKey)
     await store.recordChapterEntities(
@@ -157,7 +157,7 @@ describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账'
 
   it('新书在朗读源缺席（scope === null）时保存 mode，落盘图谱保留真实书名与作者', async () => {
     const freshBookKey = 'https://cast.example/book/fresh-mode-only'
-    svc.shelfAdd(freshBookKey, { sourceId: 'cast-source', title: '未建图之书', author: '某作者' })
+    svc.shelf.add(freshBookKey, { sourceId: 'cast-source', title: '未建图之书', author: '某作者' })
     const res = await fetch(base + NOVEL_API_PREFIX + '/' + ROUTES.ttsCastPut.path, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
@@ -447,7 +447,7 @@ describe('tts cast 路由：图谱视图 / 偏好与音色锁 / 用户纠错账'
   it('称谓派生等价类：视图对「王林师兄」标非角色时同时剔除「王林」，撤销后两行一起回来', async () => {
     const variantBook = 'https://cast.example/book/title-variant'
     const variantStorageKey = storageKeyOf(identityOf('修仙之书', '某作者'), variantBook)
-    svc.shelfAdd(variantBook, { sourceId: 'cast-source', title: '修仙之书', author: '某作者' })
+    svc.shelf.add(variantBook, { sourceId: 'cast-source', title: '修仙之书', author: '某作者' })
     const store = new BookGraphStore(dataDir)
     await store.loadOrCreate(identityOf('修仙之书', '某作者'), variantBook)
     await store.recordChapterEntities(

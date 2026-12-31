@@ -45,7 +45,7 @@ beforeAll(async () => {
       },
     }),
   )
-  await svc.importOne(rawSource)
+  await svc.sources.importOne(rawSource)
   ;({ base, close } = await startServer(svc, { exportDelayMs: 1 })) // 测试不睡
 })
 afterAll(async () => {

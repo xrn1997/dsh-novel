@@ -1,6 +1,7 @@
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import type { InferValue } from '@deepseek-ai/dsh-tools'
-import type { ReadingService } from '../services/reading/reading.js'
+import type { ShelfOps } from '../services/reading/shelf-ops.js'
+import type { SourcesDomain } from '../services/reading/sources-domain.js'
 import { SOURCE_STATUSES } from '@dsh-novel/shared/wire.js'
 import type { SourceStatus } from '@dsh-novel/shared/wire.js'
 import { project } from './project.js'
@@ -19,11 +20,8 @@ import { pickShelfItem, SHELF_ITEM_FIELDS } from './shelf-item.js'
 import type { ShelfItem } from './shelf-item.js'
 
 export type CheckAction = (args: Record<string, unknown>) => void
-export type ShelfToolService = Pick<ReadingService, 'shelfList' | 'shelfAdd' | 'shelfSaveProgress' | 'removeBook'>
-export type SourceToolService = Pick<
-  ReadingService,
-  'listPublicSources' | 'probe' | 'setEnabled' | 'setAiSearch' | 'removeSource'
->
+export type ShelfToolService = Pick<ShelfOps, 'list' | 'add' | 'saveProgress' | 'removeBook'>
+export type SourceToolService = Pick<SourcesDomain, 'list' | 'probe' | 'setEnabled' | 'setAiSearch' | 'removeSource'>
 type ActionTool = { tool: ReturnType<typeof defineTool>; checkAction: CheckAction }
 
 /** action 行是唯一清单：schema 的 enum 由行派生，按行声明的 `needs` 拦缺参；静默兜底会写出读不了的书（宁炸不猜）。 */
@@ -128,7 +126,7 @@ export function shelfTool(service: ShelfToolService): ActionTool {
       doc: '列书与进度（只读）',
       needs: [],
       execute: () => {
-        const books: ShelfItem[] = project(service.shelfList().map(pickShelfItem))
+        const books: ShelfItem[] = project(service.list().map(pickShelfItem))
         return { action: 'list' as const, books }
       },
       render: (v) => renderShelfList(v),
@@ -142,7 +140,7 @@ export function shelfTool(service: ShelfToolService): ActionTool {
         // 投影改变类型（可空→缺席），出参类型由调用方断言——tools/project.ts 口径
         const book: ShelfItem = project(
           pickShelfItem(
-            service.shelfAdd(needArg(args.bookKey, 'bookKey'), {
+            service.add(needArg(args.bookKey, 'bookKey'), {
               sourceId: needArg(args.sourceId, 'sourceId'),
               title: needArg(args.title, 'title'),
             }),
@@ -160,7 +158,7 @@ export function shelfTool(service: ShelfToolService): ActionTool {
         // 缺席在本动词是错误：门面抛 `BookNotOnShelfError`，本层原样上抛，不另造工具面文案。
         const book: ShelfItem = project(
           pickShelfItem(
-            service.shelfSaveProgress(
+            service.saveProgress(
               needArg(args.bookKey, 'bookKey'),
               needArg(args.chapterIndex, 'chapterIndex'),
               needArg(args.offsetRatio, 'offsetRatio'),
@@ -302,7 +300,7 @@ export function sourceTool(service: SourceToolService): ActionTool {
           status: SourceStatus
           statusDetail?: string
         }> = project(
-          service.listPublicSources().map((s) => ({
+          service.list().map((s) => ({
             sourceId: s.id,
             name: s.name,
             baseUrl: s.baseUrl,

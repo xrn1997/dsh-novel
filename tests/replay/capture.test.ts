@@ -27,29 +27,29 @@ describe.skipIf(process.env.COMPAT_CAPTURE !== '1')('compat 采集', () => {
       const { fetchImpl, pages } = recordFetch(globalThis.fetch)
       const dir = await makeTempDir('compat-cap-')
       const svc = trackService(await ReadingService.create({ dir, fetchImpl, proxyUrl }))
-      const outcome = (await svc.importSource(raw))[0]
+      const outcome = (await svc.sources.importSource(raw))[0]
       // 一次导入必回一条回执：回执缺席即采集本身失效——响亮失败，不静默跳过这个源
       if (outcome === undefined) throw new Error(`${caseName}: 导入没有回执（importSource 返回空数组）`)
       expect(outcome.ok, `${caseName}: 导入规范化失败——${outcome.missing.map((m) => m.field).join(',')}`).toBe(true)
       // 导入不探针——采集口径与回放一致：导入后显式探一次
       const sourceId = must(outcome.sourceId, `${caseName}: 导入回执没有 sourceId`)
-      const probe = (await svc.probe(sourceId)).result
+      const probe = (await svc.sources.probe(sourceId)).result
       expect(probe.ok, `${caseName}: 探针失败——${probe.error?.message}`).toBe(true)
-      const groups = await svc.search(KEYWORD)
+      const groups = await svc.search.search(KEYWORD)
       const hit = groups.flatMap((g) => g.hits).find((h) => h.url !== null)
       expect(hit, `${caseName}: 搜索零命中（关键词 ${KEYWORD}）`).toBeTruthy()
       const bookUrl = must(
         must(hit, `${caseName}: 搜索零命中（关键词 ${KEYWORD}）`).url,
         `${caseName}: 搜索命中没有地址`,
       )
-      const toc = await svc.getToc(sourceId, bookUrl)
+      const toc = await svc.reading.toc(sourceId, bookUrl)
       expect(toc.length, `${caseName}: 目录为空`).toBeGreaterThan(0)
-      const text = await svc.getChapter(sourceId, bookUrl, 0)
+      const text = await svc.reading.chapter(sourceId, bookUrl, 0)
       expect(text.length, `${caseName}: 首章正文为空`).toBeGreaterThan(0)
       // 详情面：与回放**同一份判据**（`declaresDetail`，声明即须到货）。采集侧不查这一面就会
       // 采出「采集绿、回放红」的 fixture：纯 API 源没有 ruleBookInfo，回放却按详情面的书名断言——
       // 采集必须把回放会断的每一条都先断一遍。
-      const detail = await svc.getDetail(sourceId, bookUrl)
+      const detail = await svc.reading.detail(sourceId, bookUrl)
       if (declaresDetail(raw, 'name')) {
         expect(detail.title?.trim(), `${caseName}: 详情书名为空（源声明了详情面书名规则）`).toBeTruthy()
       }

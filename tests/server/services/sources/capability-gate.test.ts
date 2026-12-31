@@ -137,7 +137,7 @@ describe.skipIf(process.env.DSH_CAPABILITY_GATE !== '1')('能力关门：默认�
     await svc.flush()
     const reborn = trackService(await ReadingService.create({ dir }))
     const reloaded = must(
-      reborn.listPublicSources().find((s) => s.id === sourceId),
+      reborn.sources.list().find((s) => s.id === sourceId),
       '重载后的源',
     )
     expect(reloaded.capabilities).toMatchObject({ net: 'private', webview: true })
@@ -153,7 +153,7 @@ describe.skipIf(process.env.DSH_CAPABILITY_GATE !== '1')('能力关门：默认�
     const again = trackService(await ReadingService.create({ dir }))
     expect(
       must(
-        again.listPublicSources().find((s) => s.id === sourceId),
+        again.sources.list().find((s) => s.id === sourceId),
         '再重载后的源',
       ).capabilities,
     ).toEqual(DEFAULT_CAPABILITIES)

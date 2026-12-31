@@ -233,14 +233,14 @@ describe.skipIf(!ENABLED)('浏览器端到端：搜索→阅读、目录跳章�
     const host = await startEpubHost()
     const s = await openPage(host, browser)
     try {
-      await host.service.importSource(
+      await host.service.sources.importSource(
         Array.from({ length: 100 }, (_, i) => ({
           ...ONLINE_SOURCE_RAW,
           bookSourceName: `${i < 90 ? '保留' : '其他'}书源${i}`,
           bookSourceUrl: `https://source-${i}.example`,
         })),
       )
-      const tail = host.service.listPublicSources().at(-1)
+      const tail = host.service.sources.list().at(-1)
       if (!tail) throw new Error('没有导入测试书源')
       const { page } = s
       await page.getByRole('button', { name: '书源管理' }).click()

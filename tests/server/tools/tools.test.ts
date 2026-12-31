@@ -135,9 +135,9 @@ async function svc(): Promise<ReadingService> {
       },
     }),
   )
-  sourceId = must((await s.importOne(rawSource)).sourceId, 'importOne 受理的 sourceId')
-  await s.probe(sourceId) // 导入不探针——搜索用例要 verified 态，显式探一次
-  await s.setAiSearch(sourceId, true) // AI 工具只搜已标记源：夹具显式标记，不靠导入缺省
+  sourceId = must((await s.sources.importOne(rawSource)).sourceId, 'importOne 受理的 sourceId')
+  await s.sources.probe(sourceId) // 导入不探针——搜索用例要 verified 态，显式探一次
+  await s.sources.setAiSearch(sourceId, true) // AI 工具只搜已标记源：夹具显式标记，不靠导入缺省
   return s
 }
 const run = async <T>(s: ReadingService, name: string, args: unknown): Promise<T> => {
@@ -219,7 +219,7 @@ describe('agent 工具六件套', () => {
         },
       }),
     )
-    const id = must((await s.importOne(rawSource)).sourceId, 'importOne 受理的 sourceId')
+    const id = must((await s.sources.importOne(rawSource)).sourceId, 'importOne 受理的 sourceId')
     // 导入缺省 aiSearch=false：源已启用，但 AI 工具不该碰它
     const none = await run<SearchOut>(s, 'dshnovel_search', { keyword: '斗罗' })
     expect(none).toMatchObject({ books: [], searched: 0, eligible: 0 })
@@ -228,7 +228,7 @@ describe('agent 工具六件套', () => {
     expect(say).toContain('本轮没有候选源')
     expect(say).toContain('还没标记 AI 搜索源')
     // 标记后只跑这一家；显式 sourceIds 也只能在 AI 集合内收窄
-    await s.setAiSearch(id, true)
+    await s.sources.setAiSearch(id, true)
     const marked = await run<SearchOut>(s, 'dshnovel_search', { keyword: '斗罗' })
     expect(marked).toMatchObject({ searched: 1, eligible: 1 })
     const narrowed = await run<SearchOut>(s, 'dshnovel_search', { keyword: '斗罗', sourceIds: [id] })
@@ -267,7 +267,7 @@ describe('agent 工具六件套', () => {
         },
       }),
     )
-    await s.importOne({
+    await s.sources.importOne({
       ...rawSource,
       bookSourceName: 'A',
       bookSourceUrl: 'https://a.com',
@@ -275,7 +275,7 @@ describe('agent 工具六件套', () => {
     })
     const idB = must(
       (
-        await s.importOne({
+        await s.sources.importOne({
           ...rawSource,
           bookSourceName: 'B',
           bookSourceUrl: 'https://b.com',
@@ -284,13 +284,13 @@ describe('agent 工具六件套', () => {
       ).sourceId,
       'importOne 受理的 sourceId',
     )
-    await s.importOne({
+    await s.sources.importOne({
       ...rawSource,
       bookSourceName: 'C',
       bookSourceUrl: 'https://c.com',
       searchUrl: 'https://c.com/searchC?q={{key}}',
     })
-    for (const src of s.searchPlan().sourceIds) await s.setAiSearch(src, true)
+    for (const src of s.search.plan().sourceIds) await s.sources.setAiSearch(src, true)
     const v = await run<SearchOut>(s, 'dshnovel_search', { keyword: '斗罗' })
     expect(v.books).toEqual([])
     // 界面上这一轮是「相关 0 · 共 1」外加折叠；工具面没有折叠，只能靠读数分开几回事——
@@ -326,8 +326,8 @@ describe('agent 工具六件套', () => {
           }),
       }),
     )
-    const id = must((await s.importOne(rawSource)).sourceId, 'importOne 受理的 sourceId')
-    await s.setAiSearch(id, true)
+    const id = must((await s.sources.importOne(rawSource)).sourceId, 'importOne 受理的 sourceId')
+    await s.sources.setAiSearch(id, true)
     const v = await run<SearchOut>(s, 'dshnovel_search', { keyword: '斗罗' })
     expect(v.books.length).toBe(SEARCH_BOOKS_CAP)
     // 两个数各指各的：共几本说全量、只返回前几本说返回量——调换了模型就会以为没丢东西
@@ -408,7 +408,7 @@ describe('agent 工具六件套', () => {
       name: `第${i}章`,
       url: `https://s.com/c/${i}`,
     }))
-    const stub = { getToc: async () => many } as unknown as ReadingService
+    const stub = { reading: { toc: async () => many } } as unknown as ReadingService
     const v = await run<TocOut>(stub, 'dshnovel_toc', { sourceId: 's', bookKey: 'k' })
     expect(v.total).toBe(TOC_CHAPTERS_CAP + 1) // total 是全书章数
     expect(v.chapters).toHaveLength(TOC_CHAPTERS_CAP) // 规范值本身有上限
@@ -598,7 +598,7 @@ describe('agent 工具六件套', () => {
         },
       }),
     )
-    const outcome = await s.importOne({
+    const outcome = await s.sources.importOne({
       name: 'N',
       url: 'https://n.com',
       searchUrl: '/so/{{keyword}}/{{page}}',
@@ -607,7 +607,7 @@ describe('agent 工具六件套', () => {
     })
     expect(outcome.ok).toBe(true)
     // 导入不探针——显式探一次验证 Native 分页语义：首页裁掉 /{{page}} 页码段
-    const { result: probe } = await s.probe(must(outcome.sourceId, 'importOne 受理的 sourceId'))
+    const { result: probe } = await s.sources.probe(must(outcome.sourceId, 'importOne 受理的 sourceId'))
     expect(probe.ok).toBe(true)
   })
 })
@@ -637,6 +637,6 @@ describe('工具面取消（exec.signal）', () => {
         cancelled,
       ),
     ).rejects.toThrow('用户取消了这一轮')
-    expect(s.shelfList().some((b) => b.bookKey === 'https://s.com/book/cancel')).toBe(false)
+    expect(s.shelf.list().some((b) => b.bookKey === 'https://s.com/book/cancel')).toBe(false)
   })
 })

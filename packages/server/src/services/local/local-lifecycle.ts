@@ -61,6 +61,8 @@ export interface LocalLifecycleParts {
   /** 副本库缺席（门面直装缝没给 `LocalBooks`）时给 null：本地书动词按既有错误语义落 `LocalNotMountedError` */
   copies: LocalLifecycleCopies | null
   shelf: LocalLifecycleShelf
+  /** 本地导入上限读数（活配置；缺席时读口显式抛错，不悄悄退到某个缺省值）。 */
+  importMaxBytes?: () => number
   /**
    * 删完架位后的连带清理（删书最后引用 → 清 `tts-graph` / `tts-plans`）。
    *
@@ -78,6 +80,12 @@ export class LocalLifecycle {
 
   constructor(parts: LocalLifecycleParts) {
     this.parts = parts
+  }
+
+  /** 本地导入上限（活配置当前值；传输层流式计数与副本域上限同一读数口）。 */
+  get localImportMaxBytes(): number {
+    if (this.parts.importMaxBytes === undefined) throw new Error('本地书导入上限读数未注入')
+    return this.parts.importMaxBytes()
   }
 
   /** 先封住写入口并停止解析，再等副本回收或架位变更结束，才能把同一目录交给下个实例。 */

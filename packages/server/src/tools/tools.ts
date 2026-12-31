@@ -1,5 +1,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { ReadingService } from '../services/reading/reading.js'
+import type { ReadingDomain } from '../services/reading/reading-domain.js'
+import type { SearchDomain } from '../services/reading/search-domain.js'
+import type { SourcesDomain } from '../services/reading/sources-domain.js'
 import { mergePartitioned } from '@dsh-novel/shared/merge-by-book.js'
 import { summarizeRound } from '@dsh-novel/shared/round-summary.js'
 import { project } from './project.js'
@@ -14,9 +16,12 @@ import {
 } from './action-tools.js'
 
 export type { CheckAction, ToolExec } from './action-tools.js'
-export type ToolReadingService = ShelfToolService &
-  SourceToolService &
-  Pick<ReadingService, 'searchForAi' | 'getToc' | 'readChapter' | 'importSource'>
+export type ToolReadingService = {
+  sources: SourceToolService & Pick<SourcesDomain, 'importSource'>
+  shelf: ShelfToolService
+  reading: Pick<ReadingDomain, 'toc' | 'readChapter'>
+  search: Pick<SearchDomain, 'searchForAi'>
+}
 /** defineTool 产物。 */
 export type ToolDefinition = ReturnType<typeof defineTool>
 
@@ -31,7 +36,7 @@ export interface ToolActivationLike {
 }
 export type ToolWhen = (context: ToolActivationLike) => boolean
 
-function searchTool(service: Pick<ReadingService, 'searchForAi'>): ToolDefinition {
+function searchTool(service: Pick<SearchDomain, 'searchForAi'>): ToolDefinition {
   return defineTool({
     name: 'dshnovel_search',
     description:
@@ -182,7 +187,7 @@ function searchTool(service: Pick<ReadingService, 'searchForAi'>): ToolDefinitio
   })
 }
 
-function readTool(service: Pick<ReadingService, 'readChapter'>): ToolDefinition {
+function readTool(service: Pick<ReadingDomain, 'readChapter'>): ToolDefinition {
   return defineTool({
     name: 'dshnovel_read',
     description:
@@ -222,7 +227,7 @@ function readTool(service: Pick<ReadingService, 'readChapter'>): ToolDefinition 
   })
 }
 
-function tocTool(service: Pick<ReadingService, 'getToc'>): ToolDefinition {
+function tocTool(service: Pick<ReadingDomain, 'toc'>): ToolDefinition {
   return defineTool({
     name: 'dshnovel_toc',
     description: `取目录：逐章返回章名、0 起 chapterIndex（read 靠它定位）与章 URL。sourceId/bookKey 来自 dshnovel_search。目录可能上千章：render 只显示前 ${TOC_RENDER_CAP} 章，规范值最多 ${TOC_CHAPTERS_CAP} 章（total 仍是全书章数，chapterIndex 可直接读任意章）。`,
@@ -260,7 +265,7 @@ function tocTool(service: Pick<ReadingService, 'getToc'>): ToolDefinition {
     execute: async (args: { sourceId: string; bookKey: string; refresh?: boolean }, exec) => {
       // `waitForToc` 已实现按等待者引用计数的取消：signal 可直传，单方取消不误伤同书共享的其它等待者。
       exec.signal.throwIfAborted()
-      const toc = await service.getToc(args.sourceId, args.bookKey, {
+      const toc = await service.toc(args.sourceId, args.bookKey, {
         ...(args.refresh === true ? { refresh: true } : {}),
         signal: exec.signal,
       })
@@ -271,7 +276,7 @@ function tocTool(service: Pick<ReadingService, 'getToc'>): ToolDefinition {
   })
 }
 
-function importTool(service: Pick<ReadingService, 'importSource'>): ToolDefinition {
+function importTool(service: Pick<SourcesDomain, 'importSource'>): ToolDefinition {
   return defineTool({
     name: 'dshnovel_import_source',
     description:
@@ -369,12 +374,12 @@ function importTool(service: Pick<ReadingService, 'importSource'>): ToolDefiniti
 /** 六个工具的顺序与策略在此组装。动作校验随书架和书源工具一起生成，避免再按名字分派。 */
 export function buildTools(service: ToolReadingService, policy?: ToolPolicySink): ToolDefinition[] {
   const definitions: Array<{ tool: ToolDefinition; checkAction?: CheckAction }> = [
-    { tool: searchTool(service) },
-    { tool: readTool(service) },
-    { tool: tocTool(service) },
-    shelfTool(service),
-    sourceTool(service),
-    { tool: importTool(service) },
+    { tool: searchTool(service.search) },
+    { tool: readTool(service.reading) },
+    { tool: tocTool(service.reading) },
+    shelfTool(service.shelf),
+    sourceTool(service.sources),
+    { tool: importTool(service.sources) },
   ]
   return definitions.map(({ tool, checkAction }) => {
     if (policy === undefined) return tool

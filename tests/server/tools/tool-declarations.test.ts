@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildTools } from '@dsh-novel/server/tools/tools.js'
-import type { ReadingService } from '@dsh-novel/server/services/reading/reading.js'
+import { buildTools, type ToolReadingService } from '@dsh-novel/server/tools/tools.js'
 import { must } from '../../support/fixture.js'
 
 /**
@@ -12,9 +11,9 @@ import { must } from '../../support/fixture.js'
  */
 
 const service = {
-  shelfList: () => [],
-  listPublicSources: () => [],
-} as unknown as ReadingService
+  sources: { list: () => [] },
+  shelf: { list: () => [] },
+} as unknown as ToolReadingService
 
 const tools = buildTools(service)
 const toolNamed = (name: string): ReturnType<typeof buildTools>[number] => {

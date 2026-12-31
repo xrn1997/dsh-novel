@@ -64,7 +64,7 @@ beforeEach(async () => {
     return null
   }
   ;({ base, dir, service } = await readingApi(htmlOf))
-  await service.importOne(rawSource)
+  await service.sources.importOne(rawSource)
 })
 
 describe('reading/shelf 面', () => {
@@ -195,7 +195,7 @@ describe('reading/shelf 面', () => {
     const max = Number.MAX_SAFE_INTEGER
     const progress = { chapterIndex: max, offsetRatio: 0.25 }
     const listen = { chapterIndex: max, paragraphIndex: max, engineId: null, voice: null, rate: 1, volume: 1 }
-    service.shelfAdd(key, { title: '界限', sourceId: 's1' })
+    service.shelf.add(key, { title: '界限', sourceId: 's1' })
     expect((await put({ progress })).status).toBe(200)
     expect((await put({ listen })).status).toBe(200)
     const overflow = max + 1
@@ -207,13 +207,13 @@ describe('reading/shelf 面', () => {
       expect((await put(body)).status, JSON.stringify(body)).toBe(400)
       const save = () =>
         body.listen
-          ? service.shelfSaveListen(key, body.listen)
-          : service.shelfSaveProgress(key, body.progress.chapterIndex, body.progress.offsetRatio)
+          ? service.shelf.saveListen(key, body.listen)
+          : service.shelf.saveProgress(key, body.progress.chapterIndex, body.progress.offsetRatio)
       expect(save).toThrow(InvalidRequestError)
     }
     await service.shutdown()
     const reopened = trackService(await ReadingService.create({ dir }))
-    expect(reopened.shelfList()).toMatchObject([{ bookKey: key, progress, listen }])
+    expect(reopened.shelf.list()).toMatchObject([{ bookKey: key, progress, listen }])
   })
   it('shelf PUT listen：落听书位置并回显，progress 一字不动（listen 写口只管细节轨）', async () => {
     const key = encodeURIComponent(`${BASE}/book/1/listen`)

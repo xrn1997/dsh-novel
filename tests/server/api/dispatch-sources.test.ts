@@ -168,7 +168,7 @@ describe('sources 面（后台任务版）', () => {
     expect(job.counts.ok).toBe(1)
   })
   it('POST /sources/:id/probe → ProbeResult 并落状态', async () => {
-    await svc.importOne(rawSource)
+    await svc.sources.importOne(rawSource)
     const list = await valueOf<SourcePublic[]>(await fetch(`${base}/novel-api/sources`))
     const r = await fetch(`${base}/novel-api/sources/${pick(list, 0).id}/probe`, { method: 'POST' })
     const probe = await valueOf<SourceProbeReply>(r)
@@ -192,7 +192,7 @@ describe('sources 面（后台任务版）', () => {
         })
       ).status,
     ).toBe(400)
-    const { sourceId } = await svc.importOne(rawSource)
+    const { sourceId } = await svc.sources.importOne(rawSource)
     const unprobed = [must(sourceId, '待验证书源')]
     const r = await fetch(`${base}/novel-api/sources/batch-probe`, {
       method: 'POST',
@@ -266,7 +266,7 @@ describe('sources 面（后台任务版）', () => {
     expect((await post(null)).status).toBe(400)
   })
   it('POST /sources/:id/enabled：置位翻转 + GET 可见 + persist；未知 id 404；非法 body 400', async () => {
-    await svc.importOne(rawSource)
+    await svc.sources.importOne(rawSource)
     const list = await valueOf<SourcePublic[]>(await fetch(`${base}/novel-api/sources`))
     const id = pick(list, 0).id
     const r = await fetch(`${base}/novel-api/sources/${id}/enabled`, {
@@ -312,7 +312,7 @@ describe('sources 面（后台任务版）', () => {
     ).toBe(400)
   })
   it('POST /sources/:id/ai-search：置位翻转 + GET 可见；未知 id 404；非法 body 400', async () => {
-    await svc.importOne(rawSource)
+    await svc.sources.importOne(rawSource)
     const list = await valueOf<SourcePublic[]>(await fetch(`${base}/novel-api/sources`))
     const id = pick(list, 0).id
     expect(pick(list, 0).aiSearch).toBe(false) // 导入缺省不加入 AI 搜索
@@ -452,8 +452,11 @@ describe('sources 面（后台任务版）', () => {
     expect(job.counts.ok).toBe(1)
   })
   it('POST /sources/batch-delete：多 id + 未知 id + 重复 id → 实删计数；空/非法 → 400', async () => {
-    const x = must((await svc.importOne(rawSource)).sourceId, '待删除书源一')
-    const y = must((await svc.importOne({ ...rawSource, bookSourceUrl: 'https://s2.com' })).sourceId, '待删除书源二')
+    const x = must((await svc.sources.importOne(rawSource)).sourceId, '待删除书源一')
+    const y = must(
+      (await svc.sources.importOne({ ...rawSource, bookSourceUrl: 'https://s2.com' })).sourceId,
+      '待删除书源二',
+    )
     const r = await fetch(`${base}/novel-api/sources/batch-delete`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -481,7 +484,7 @@ describe('sources 面（后台任务版）', () => {
     ).toBe(400)
   })
   it('POST /sources/:id/auth 录入形态 → hasAuth 位翻转，凭据不外泄', async () => {
-    await svc.importOne(rawSource)
+    await svc.sources.importOne(rawSource)
     const list = await valueOf<SourcePublic[]>(await fetch(`${base}/novel-api/sources`))
     const first = pick(list, 0)
     const r = await fetch(`${base}/novel-api/sources/${first.id}/auth`, {

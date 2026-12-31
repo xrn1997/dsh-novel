@@ -148,11 +148,11 @@ const fetchImpl = async (input: Parameters<typeof globalThis.fetch>[0]): Promise
 beforeAll(async () => {
   const dir = await makeTempDir('novel-tts-plan-api-')
   svc = trackService(await ReadingService.create({ dir, fetchImpl }))
-  const imported = await svc.importOne(rawSource)
+  const imported = await svc.sources.importOne(rawSource)
   sourceId = must(imported.sourceId, '导入源 id')
   bookKey = BOOK_URL
-  svc.shelfAdd(bookKey, { sourceId, title: '计划之书', author: '某作者' })
-  await svc.ttsEnginePut('http:plan', {
+  svc.shelf.add(bookKey, { sourceId, title: '计划之书', author: '某作者' })
+  await svc.tts.speech.putEngine('http:plan', {
     name: '计划引擎',
     url: 'http://plan.example/tts?t={{java.encodeURI(speakText)}}&v={{speakVoice}}',
     contentType: 'audio/mpeg',
@@ -170,7 +170,7 @@ afterAll(async () => {
 
 describe('ReadingService.ttsPlanChapter', () => {
   it('T1 引擎 + expressive 请求 → 钳到 multi；分片带确定性音色指派，PlanStore 命中不重生成', async () => {
-    const first = await svc.ttsPlanChapter({
+    const first = await svc.tts.books.planChapter({
       bookKey,
       chapterIndex: 0,
       engineId: 'http:plan',
@@ -193,7 +193,7 @@ describe('ReadingService.ttsPlanChapter', () => {
       '旁白音色不参与角色轮询',
     ).toBe(true)
 
-    const second = await svc.ttsPlanChapter({
+    const second = await svc.tts.books.planChapter({
       bookKey,
       chapterIndex: 0,
       engineId: 'http:plan',
@@ -205,7 +205,7 @@ describe('ReadingService.ttsPlanChapter', () => {
   })
 
   it('换旁白音色 → 计划键变（voice 参与键与旁白避让）', async () => {
-    const before = await svc.ttsPlanChapter({
+    const before = await svc.tts.books.planChapter({
       bookKey,
       chapterIndex: 0,
       engineId: 'http:plan',
@@ -213,7 +213,7 @@ describe('ReadingService.ttsPlanChapter', () => {
       mode: 'multi',
     })
     // 同一本书换一章（目录只有一章，越界会失败）——这里改用不同引擎的画像指纹验另一条键位
-    const otherProfile = await svc.ttsPlanChapter({
+    const otherProfile = await svc.tts.books.planChapter({
       bookKey,
       chapterIndex: 0,
       engineId: 'http:plan',
@@ -225,8 +225,8 @@ describe('ReadingService.ttsPlanChapter', () => {
   })
 
   it('本书保存的模式（/tts/cast PUT mode）成为后续计划默认档：客户端不传 mode 也照它切', async () => {
-    await svc.ttsSaveCast({ bookKey, engine: 'http:plan', mode: 'single' })
-    const plan = await svc.ttsPlanChapter({
+    await svc.tts.books.saveCast({ bookKey, engine: 'http:plan', mode: 'single' })
+    const plan = await svc.tts.books.planChapter({
       bookKey,
       chapterIndex: 0,
       engineId: 'http:plan',
@@ -239,12 +239,12 @@ describe('ReadingService.ttsPlanChapter', () => {
 
 describe('ReadingService.ttsPlanChapter：跨章 carry 接线', () => {
   it('顺序规划相邻章：章首无标签对白继承上一章说话人，并标 0.60 低置信', async () => {
-    const imported = await svc.importOne(rawSource2)
+    const imported = await svc.sources.importOne(rawSource2)
     const sourceId2 = must(imported.sourceId, '第二源 id')
     const key = `${BASE2}/book/2/`
-    svc.shelfAdd(key, { sourceId: sourceId2, title: '接续之书', author: '某作者' })
+    svc.shelf.add(key, { sourceId: sourceId2, title: '接续之书', author: '某作者' })
 
-    const first = await svc.ttsPlanChapter({
+    const first = await svc.tts.books.planChapter({
       bookKey: key,
       chapterIndex: 0,
       engineId: 'http:plan',
@@ -253,7 +253,7 @@ describe('ReadingService.ttsPlanChapter：跨章 carry 接线', () => {
     })
     expect(first.fragments.some((fragment) => fragment.kind === 'dialogue')).toBe(true)
 
-    const second = await svc.ttsPlanChapter({
+    const second = await svc.tts.books.planChapter({
       bookKey: key,
       chapterIndex: 1,
       engineId: 'http:plan',
@@ -269,12 +269,12 @@ describe('ReadingService.ttsPlanChapter：跨章 carry 接线', () => {
 
 describe('ReadingService.ttsPlanChapter：复听旧章不拿旧指派', () => {
   it('读下一章把实体写进全局历史后，旧章计划失效并按最新历史重算', async () => {
-    const imported = await svc.importOne(rawSource3)
+    const imported = await svc.sources.importOne(rawSource3)
     const sourceId3 = must(imported.sourceId, '第三源 id')
     const key = `${BASE3}/book/3/`
-    svc.shelfAdd(key, { sourceId: sourceId3, title: '复听之书', author: '某作者' })
+    svc.shelf.add(key, { sourceId: sourceId3, title: '复听之书', author: '某作者' })
 
-    const first = await svc.ttsPlanChapter({
+    const first = await svc.tts.books.planChapter({
       bookKey: key,
       chapterIndex: 0,
       engineId: 'http:plan',
@@ -282,14 +282,14 @@ describe('ReadingService.ttsPlanChapter：复听旧章不拿旧指派', () => {
       mode: 'multi',
     })
     await new Promise((resolve) => setTimeout(resolve, 2))
-    await svc.ttsPlanChapter({
+    await svc.tts.books.planChapter({
       bookKey: key,
       chapterIndex: 1,
       engineId: 'http:plan',
       voice: 'v1',
       mode: 'multi',
     })
-    const again = await svc.ttsPlanChapter({
+    const again = await svc.tts.books.planChapter({
       bookKey: key,
       chapterIndex: 0,
       engineId: 'http:plan',
@@ -304,11 +304,11 @@ describe('ReadingService.ttsPlanChapter：复听旧章不拿旧指派', () => {
 
 describe('ReadingService.shelfPatch：改名后的图谱迁移', () => {
   it('改书名后，旧身份上的人工纠错随新身份可读', async () => {
-    const imported = await svc.importOne(rawSource4)
+    const imported = await svc.sources.importOne(rawSource4)
     const sourceId4 = must(imported.sourceId, '第四源 id')
     const key = `${BASE4}/book/4/`
-    svc.shelfAdd(key, { sourceId: sourceId4, title: '旧名之书', author: '某作者' })
-    await svc.ttsSaveCastConstraint({
+    svc.shelf.add(key, { sourceId: sourceId4, title: '旧名之书', author: '某作者' })
+    await svc.tts.books.saveCastConstraint({
       bookKey: key,
       engine: 'http:plan',
       action: 'add',
@@ -316,31 +316,31 @@ describe('ReadingService.shelfPatch：改名后的图谱迁移', () => {
       constraint: { kind: 'alias', a: '苏晴', b: '苏晴儿' },
     })
 
-    svc.shelfPatch(key, { title: '新名之书' })
+    svc.shelf.patch(key, { title: '新名之书' })
     await svc.flush()
 
-    const view = await svc.ttsBookCast({ bookKey: key, engineId: 'http:plan' })
+    const view = await svc.tts.books.bookCast({ bookKey: key, engineId: 'http:plan' })
     expect(view.identity.title).toBe('新名之书')
     expect(view.constraints.map((constraint) => constraint.id)).toContain('c-rename')
   })
 
   it('改名后跨章 carry 一并换轨：新身份上的下一章仍继承上一章说话人，旧计划键不复用', async () => {
-    const imported = await svc.importOne(rawSource5)
+    const imported = await svc.sources.importOne(rawSource5)
     const sourceId5 = must(imported.sourceId, '第五源 id')
     const key = `${BASE5}/book/5/`
-    svc.shelfAdd(key, { sourceId: sourceId5, title: '迁移之书', author: '某作者' })
+    svc.shelf.add(key, { sourceId: sourceId5, title: '迁移之书', author: '某作者' })
 
-    const before = await svc.ttsPlanChapter({
+    const before = await svc.tts.books.planChapter({
       bookKey: key,
       chapterIndex: 0,
       engineId: 'http:plan',
       voice: 'v1',
       mode: 'multi',
     })
-    svc.shelfPatch(key, { title: '迁移之书·新' })
+    svc.shelf.patch(key, { title: '迁移之书·新' })
     await svc.flush()
 
-    const second = await svc.ttsPlanChapter({
+    const second = await svc.tts.books.planChapter({
       bookKey: key,
       chapterIndex: 1,
       engineId: 'http:plan',
@@ -351,7 +351,7 @@ describe('ReadingService.shelfPatch：改名后的图谱迁移', () => {
     expect(dialogue?.speakerName).toBe('陆仁')
     expect(dialogue?.confidence).toBeCloseTo(0.6, 2)
 
-    const after = await svc.ttsPlanChapter({
+    const after = await svc.tts.books.planChapter({
       bookKey: key,
       chapterIndex: 0,
       engineId: 'http:plan',
@@ -431,9 +431,9 @@ describe('T2 引擎 + 本书模式：计划按收窄后的有效档案出片', (
         tts: { readService: legacyReadService(() => speech) },
       }),
     )
-    const imported = await t2svc.importOne(rawSource)
+    const imported = await t2svc.sources.importOne(rawSource)
     t2bookKey = BOOK_URL
-    t2svc.shelfAdd(t2bookKey, {
+    t2svc.shelf.add(t2bookKey, {
       sourceId: must(imported.sourceId, 'T2 导入源 id'),
       title: '计划之书',
       author: '某作者',

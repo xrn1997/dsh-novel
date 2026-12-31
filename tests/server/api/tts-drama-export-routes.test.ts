@@ -99,8 +99,8 @@ beforeEach(async () => {
     tts: { readService: legacyReadService(() => speech) },
   })
   onTestFinished(() => svc.shutdown())
-  const imported = await svc.importOne(rawSource)
-  svc.shelfAdd(bookKey, { sourceId: must(imported.sourceId, '导入源 id'), title: '导出之书', author: '某作者' })
+  const imported = await svc.sources.importOne(rawSource)
+  svc.shelf.add(bookKey, { sourceId: must(imported.sourceId, '导入源 id'), title: '导出之书', author: '某作者' })
   const server = await startServer(svc)
   base = server.base
   onTestFinished(server.close)

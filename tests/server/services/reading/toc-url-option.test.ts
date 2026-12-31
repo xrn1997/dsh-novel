@@ -89,7 +89,7 @@ async function makeSvc(): Promise<{ svc: ReadingService; registry: SourceRegistr
       cookieJar: jar,
     }),
   )
-  await svc.importOne(RAW)
+  await svc.sources.importOne(RAW)
   return { svc, registry, calls }
 }
 
@@ -100,7 +100,7 @@ describe('tocUrl 带 ,{option} 后缀', () => {
       registry.list().find((s) => s.name === '悦读型源'),
       'registry.list() 里 find 命中的那一项',
     )
-    const toc = await svc.getToc(src.id, BOOK_URL)
+    const toc = await svc.reading.toc(src.id, BOOK_URL)
     const tocCall = calls.find((c) => c.url === TOC_ENDPOINT)
     expect(tocCall, `目录端点没被打到，实际调用: ${JSON.stringify(calls)}`).toBeDefined()
     expect(tocCall?.method).toBe('POST')
@@ -123,12 +123,12 @@ describe('tocUrl 带 ,{option} 后缀', () => {
         String.fromCharCode(123) + "'method':'POST','body':'id=9'" + String.fromCharCode(125),
       ].join(''),
     }
-    await svc.importOne(raw2)
+    await svc.sources.importOne(raw2)
     const src = must(
       registry.list().find((s) => s.name === '静态目录源'),
       'registry.list() 里 find 命中的那一项',
     )
-    const toc = await svc.getToc(src.id, BOOK_URL)
+    const toc = await svc.reading.toc(src.id, BOOK_URL)
     const hit = calls.find((c) => c.url === 'https://hareading.com/books/staticList')
     expect(hit, `静态目录端点没被打到，实际调用: ${JSON.stringify(calls)}`).toBeDefined()
     expect(hit?.method).toBe('POST')

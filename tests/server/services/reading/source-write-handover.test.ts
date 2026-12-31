@@ -57,16 +57,16 @@ describe('书源写入交接：同目录重启等在途写落盘并封闸', () =
       },
     })
     try {
-      const a = await old.importOne(rawOf('A', 'https://a.handover.example'))
+      const a = await old.sources.importOne(rawOf('A', 'https://a.handover.example'))
       const idA = must(a.sourceId, 'A 的 sourceId')
-      old.startBatchProbeJob([idA])
+      old.sources.startBatchProbeJob([idA])
       await probeHit.promise
       await old.flush()
-      expect(old.jobStatus()).toMatchObject({ phase: 'running', stopRequested: false, cancelled: false })
+      expect(old.sources.jobStatus()).toMatchObject({ phase: 'running', stopRequested: false, cancelled: false })
 
       // 组合根顺序：发起停用（不 await）+ 立刻重开同目录的新实例（create 应等旧实例交接完成）
       const closing = old.shutdown()
-      expect(old.jobStatus()?.stopRequested).toBe(true) // 停止已受理：运行卡据此说「正在停止」
+      expect(old.sources.jobStatus()?.stopRequested).toBe(true) // 停止已受理：运行卡据此说「正在停止」
       const nextPromise = NextService.create({ dir: nextDir })
       // 给未等待交接的实现读到旧清单的机会，不能在 create 的第一次 await 前就放行探针。
       await Promise.race([nextPromise, tick(100)])
@@ -74,10 +74,12 @@ describe('书源写入交接：同目录重启等在途写落盘并封闸', () =
       const next = await nextPromise
       await closing
       try {
-        expect(next.listPublicSources()).toMatchObject([{ name: 'A', status: 'verified' }])
+        expect(next.sources.list()).toMatchObject([{ name: 'A', status: 'verified' }])
         // 旧实例已封闸：任何迟到写（导入 / 单源探针 / 管理编辑走的都是 registry.edit）一律拒绝
-        await expect(old.importOne(rawOf('C', 'https://c.handover.example'))).rejects.toThrow(/写闸/)
-        await expect(next.importOne(rawOf('B', 'https://b.handover.example'))).resolves.toMatchObject({ ok: true })
+        await expect(old.sources.importOne(rawOf('C', 'https://c.handover.example'))).rejects.toThrow(/写闸/)
+        await expect(next.sources.importOne(rawOf('B', 'https://b.handover.example'))).resolves.toMatchObject({
+          ok: true,
+        })
         await next.flush()
         await old.shutdown() // 幂等：重复收尾拿同一份
       } finally {
@@ -106,21 +108,79 @@ describe('书源写入交接：同目录重启等在途写落盘并封闸', () =
     const dir = await makeTempDir('novel-after-close-')
     const fetchImpl = vi.fn(async () => new Response(SEARCH_HTML, HTML))
     const svc = await ReadingService.create({ dir, fetchImpl })
-    const { sourceId } = await svc.importOne(rawOf('A', 'https://late.example'))
+    const { sourceId } = await svc.sources.importOne(rawOf('A', 'https://late.example'))
     const id = must(sourceId, 'A 的 sourceId')
+    svc.shelf.add('test', { sourceId: id, title: '测试' })
     const closing = svc.shutdown()
     try {
-      expect(() => svc.startImportJob([])).toThrow(/卸载/)
-      expect(() => svc.startSearchJob('A')).toThrow(/卸载/)
-      expect(() => svc.startExploreJob(id, '玄幻')).toThrow(/卸载/)
-      expect(() => svc.loadMoreExploreJob()).toThrow(/卸载/)
+      expect(() => svc.sources.startImportJob([])).toThrow(/卸载/)
+      expect(() => svc.search.startJob('A')).toThrow(/卸载/)
+      expect(() => svc.search.startExplore(id, '玄幻')).toThrow(/卸载/)
+      expect(() => svc.search.loadMoreExplore()).toThrow(/卸载/)
     } finally {
       await closing
     }
-    expect(() => svc.startBatchProbeJob([id])).toThrow(/卸载/)
-    await expect(svc.probe(id)).rejects.toThrow(/卸载/)
-    expect(svc.jobStatus()).toBeNull()
+    expect(() => svc.sources.startBatchProbeJob([id])).toThrow(/卸载/)
+    await expect(svc.sources.probe(id)).rejects.toThrow(/卸载/)
+    await expect(svc.tts.books.saveCast({ bookKey: 'test', engine: 'http:test', mode: 'single' })).rejects.toThrow(
+      /卸载/,
+    )
+    expect(svc.sources.jobStatus()).toBeNull()
     expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('书源落盘失败时卸载仍等齐改名迁移，同目录重开能读回听书偏好', async () => {
+    const dir = await makeTempDir()
+    const svc = await ReadingService.create({ dir })
+    const bookKey = 'book'
+    const engine = 'http:test'
+    svc.shelf.add(bookKey, { sourceId: 'source', title: '原作', author: '林明川' })
+    await svc.tts.books.saveCast({ bookKey, engine, mode: 'single' })
+    await svc.flush()
+    const migrating = deferred<undefined>()
+    const release = deferred<undefined>()
+    const failed = deferred<undefined>()
+    const error = vi.fn()
+    setLogSink({ info: () => {}, warn: () => {}, error })
+    const rename = fs.rename
+    const spy = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      if (String(to) === path.join(dir, 'sources.json')) {
+        failed.resolve(undefined)
+        throw Object.assign(new Error('denied'), { code: 'EACCES' })
+      }
+      if (path.dirname(String(to)) === path.join(dir, 'tts-graph')) {
+        migrating.resolve(undefined)
+        await release.promise
+      }
+      return rename(from, to)
+    })
+    try {
+      svc.shelf.patch(bookKey, { title: '再版' })
+      await migrating.promise
+      svc.shelf.patch(bookKey, { title: '修订版' })
+      await svc.sources.importOne(rawOf('A', 'https://a-flush.example'))
+      const closing = svc.shutdown()
+      await failed.promise
+      const early = await Promise.race([closing.then(() => true), tick(80).then(() => false)])
+      release.resolve(undefined)
+      await closing
+      expect(early, '图谱写入尚未结束就完成了卸载').toBe(false)
+      expect(error.mock.calls.flat()).toContainEqual(expect.objectContaining({ code: 'EACCES' }))
+    } finally {
+      release.resolve(undefined)
+      spy.mockRestore()
+      setLogSink(console)
+      await svc.shutdown()
+    }
+    const reopened = await ReadingService.create({ dir })
+    try {
+      expect(await reopened.tts.books.bookCast({ bookKey, engineId: engine, lite: true })).toMatchObject({
+        identity: { title: '修订版' },
+        mode: 'single',
+      })
+    } finally {
+      await reopened.shutdown()
+    }
   })
 
   it.each(['空闲', '批量验证在途'])('%s：卸载时落盘失败经日志报告，并继续封闸', async (mode) => {
@@ -135,9 +195,9 @@ describe('书源写入交接：同目录重启等在途写落盘并封闸', () =
         return new Response(SEARCH_HTML, HTML)
       },
     })
-    const a = await svc.importOne(rawOf('A', 'https://a-log.handover.example'))
+    const a = await svc.sources.importOne(rawOf('A', 'https://a-log.handover.example'))
     if (mode === '批量验证在途') {
-      svc.startBatchProbeJob([must(a.sourceId, 'A 的 sourceId')])
+      svc.sources.startBatchProbeJob([must(a.sourceId, 'A 的 sourceId')])
       await hit.promise
       await svc.flush()
     }
@@ -163,7 +223,7 @@ describe('书源写入交接：同目录重启等在途写落盘并封闸', () =
       spy.mockRestore()
     }
     expect(seen.some((line) => line.includes('卸载前落盘失败') && line.includes('denied'))).toBe(true)
-    await expect(svc.importOne(rawOf('B', 'https://b-log.handover.example'))).rejects.toThrow(/写闸/)
+    await expect(svc.sources.importOne(rawOf('B', 'https://b-log.handover.example'))).rejects.toThrow(/写闸/)
   })
 })
 
@@ -228,7 +288,7 @@ describe('创建期取消（AbortSignal）：卸载发生在 create 完成前', 
       await expect(creating).rejects.toBe(reason)
       next = await nextPromise
       expect(nextDone).toBe(true)
-      expect(next.listPublicSources()).toEqual([])
+      expect(next.sources.list()).toEqual([])
     } finally {
       gate.resolve(undefined)
       spy.mockRestore()
@@ -243,7 +303,7 @@ describe('创建期取消（AbortSignal）：卸载发生在 create 完成前', 
     try {
       expect(getEventListeners(ctrl.signal, 'abort')).toHaveLength(1)
       ctrl.abort(new Error('插件已卸载'))
-      expect(() => svc.startImportJob([])).toThrow(/卸载/)
+      expect(() => svc.sources.startImportJob([])).toThrow(/卸载/)
     } finally {
       await svc.shutdown()
     }
