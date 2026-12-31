@@ -1,9 +1,8 @@
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { ResolvedConfig } from '../config.js'
 import { installAgentToolSurface } from './agent-surface.js'
-import type { AgentSurfaceHost, AgentToolRegistryCtor, AgentToolSurface } from './agent-surface.js'
-import { installExposure } from './exposure.js'
-import type { ExposureChange, ExposureHost, InstalledExposure } from './exposure.js'
+import type { AgentToolRegistryCtor, AgentToolSurface } from './agent-surface.js'
+import { createExposure, NOVEL_TOOL_SKILL } from './exposure.js'
 import { buildTools, type ToolReadingService } from './tools.js'
 import { agentToolsModeOf, createAgentGate } from './write-gate.js'
 
@@ -43,16 +42,40 @@ export interface MountedAgentTools {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+interface SkillsLike {
+  register(skill: typeof NOVEL_TOOL_SKILL): () => void
+}
+
 /**
- * 挂载 agent 工具面：**唯一**的 `agent/created` 观察者与**一次** `agents.list()` 扫描，
- * 把暴露面（`exposure`）、策略门（`write-gate`）与投递面（`agent-surface`）收口成
- * `{ onConfigChange, dispose }`。组合根不再用可空闭包在三个模块间互指，也不再重复订阅宿主事件。
+ * 挂载 agent 工具面：**唯一**的宿主缝主人——`agent/created` / `session/event` 观察、一次
+ * `agents.list()` 弱引用目录、可选的 `skills` 子 fiber 生命周期、策略门与两代投递面的接线都收口在
+ * 这里，对外只交 `{ onConfigChange, dispose }`。暴露判据（`exposure`）与投递面（`agent-surface`）
+ * 是纯内部模块，不再各自监听宿主事件或扫描 agent 目录。
  */
 export function mountAgentTools(deps: MountAgentToolsDeps): MountedAgentTools {
   const { host, service, config, warn } = deps
   const cleanups = new Set<() => void>()
   const lifetime = new AbortController()
   const signal = deps.signal === undefined ? lifetime.signal : AbortSignal.any([deps.signal, lifetime.signal])
+  const aborted = (): boolean => signal.aborted
+
+  const trackEffect = (scope: MountAgentToolsHost, run: () => () => void, label?: string): void => {
+    let done = false
+    let off: (() => void) | null = null
+    const tracked = (): void => {
+      if (done) return
+      done = true
+      cleanups.delete(tracked)
+      off?.()
+      off = null
+    }
+    cleanups.add(tracked)
+    scope.effect(() => {
+      if (signal.aborted) return tracked
+      off = run()
+      return tracked
+    }, label)
+  }
 
   // ── 单次 agents.list()：弱引用跟踪 + agent/created 增量维护，不留死 agent 强引用；get(id) 按用时现查。 ──
   const knownAgentRefs = new Set<WeakRef<Record<string, unknown>>>()
@@ -122,76 +145,131 @@ export function mountAgentTools(deps: MountAgentToolsDeps): MountedAgentTools {
       }
     },
   }
-  const readGet = (name: string): unknown => {
-    if (name === 'agents') return seedAgentsList() ? agentsFacade : undefined
-    return host.get(name)
-  }
-  const readHost: MountAgentToolsHost = {
-    tools: host.tools,
-    get: readGet,
-    inject: (depsList, callback) => host.inject(depsList, callback),
-    on: (event, listener) => host.on(event, listener),
-    effect: (run, label) => host.effect(run, label),
-  }
-  const agentSurfaceHost: AgentSurfaceHost = {
-    signal,
-    tools: host.tools,
-    get: readGet,
-    // 投递面的 agent/created 由本模块唯一监听（否则会与暴露面各订一份）。
-    on: () => () => undefined,
-  }
 
-  // ── 暴露面：唯一监听 session/event；agent/created 同样收口到本模块。 ──
-  const trackEffect = (scope: MountAgentToolsHost, run: () => () => void, label?: string): void => {
-    let done = false
-    let off: (() => void) | null = null
-    const tracked = (): void => {
-      if (done) return
-      done = true
-      cleanups.delete(tracked)
-      off?.()
-      off = null
-    }
-    cleanups.add(tracked)
-    scope.effect(() => {
-      if (signal.aborted) return tracked
-      off = run()
-      return tracked
-    }, label)
-  }
-  const reframe = (scope: MountAgentToolsHost): ExposureHost => ({
-    get: (name) => scope.get(name),
-    inject: (depsList, callback) =>
-      scope.inject(depsList, (children) => {
-        if (signal.aborted) return
-        callback(reframe(children))
-      }),
-    on: (event, listener) => (event === 'agent/created' ? () => undefined : scope.on(event, listener)),
-    effect: (run, label) => {
-      trackEffect(scope, run, label)
-    },
-  })
+  // ── 投递面的状态与重算：新宿主逐格写可见集，全局变化由这里同步权限并逐格复刷。 ──
   let surface: AgentToolSurface | null = null
-  const pendingApply = new Set<Record<string, unknown>>()
-  let dirtyBeforeSurface = false
   const applyAgent = (agent: Record<string, unknown>): void => {
     if (signal.aborted) return
-    if (surface !== null) surface.reapply({ agent })
-    else pendingApply.add(agent)
+    // 安装期间的会话也由同一份弱引用目录补刷。安装失败时不会残留另一份强引用。
+    noteAgent(agent)
+    surface?.applyAgent(agent)
   }
-  const onChange = (change: ExposureChange = {}): void => {
-    if (signal.aborted) return
-    if (surface !== null) {
-      surface.reapply(change)
-      return
+  const refreshAll = (): void => {
+    if (signal.aborted || surface === null) return
+    surface.syncPermitted()
+    for (const agent of agentsFacade.list()) surface.applyAgent(agent)
+  }
+  const resolveSessionAgent = (session: unknown): Record<string, unknown> | undefined => {
+    if (!isObject(session)) return undefined
+    const agent = agentsFacade.get(session.id)
+    return isObject(agent) ? agent : undefined
+  }
+
+  // ── 暴露面与 skill 在场：技能挂 / 摘跟着 `skills` 子 fiber 生命周期，档位热更只换活值读数。 ──
+  const mode = () => agentToolsModeOf(config)
+  let skills: SkillsLike | null = null
+  let skillDisposer: (() => void) | null = null
+  let skillDegraded = false
+  let missingSkillsWarned = false
+  const isSkillsLike = (value: unknown): value is SkillsLike => isObject(value) && typeof value.register === 'function'
+  const skillsOf = (scope: MountAgentToolsHost): SkillsLike | undefined => {
+    const service = scope.get('skills')
+    return isSkillsLike(service) ? service : undefined
+  }
+  const disposeSkill = (): void => {
+    skillDisposer?.()
+    skillDisposer = null
+    skillDegraded = false
+  }
+  const warnIfMissing = (): void => {
+    if (missingSkillsWarned || mode() !== 'on-demand' || host.get('skills') !== undefined) return
+    missingSkillsWarned = true
+    warn(
+      'agentTools=on-demand 需要宿主的 skills 服务（本 profile 没挂）：已授权的 dshnovel_ 工具按常驻暴露，档位未生效。' +
+        '要真正按需，请挂载 skills；要关掉，请把 AI 工具暴露设为「关闭」。',
+    )
+  }
+  const skillActive = (): boolean => skills !== null && skillDisposer !== null && !skillDegraded
+  const exposure = createExposure({ mode, skillActive, warn })
+  const hydrateAgent = async (agent: Record<string, unknown>): Promise<boolean> => {
+    try {
+      return await exposure.hydrate(agent)
+    } catch (error) {
+      warn('agent 会话日志水合失败（这一行按未加载处理）：', error)
+      return false
     }
-    if (isObject(change.agent)) pendingApply.add(change.agent)
-    else dirtyBeforeSurface = true
   }
-  const exposure: InstalledExposure = installExposure(reframe(readHost), () => agentToolsModeOf(config), warn, onChange)
-  const gate = createAgentGate(config, (agent) => exposure.visible(agent))
+  const hydrateExistingAgents = (): void => {
+    if (surface === null || !exposure.shouldHydrate()) return
+    for (const agent of agentsFacade.list()) {
+      void hydrateAgent(agent).then((changed) => {
+        if (changed) applyAgent(agent)
+      })
+    }
+  }
+  /** 按当前活值档位挂 / 摘内嵌 skill；服务在不在看 `inject` 的挂载状态，不逐 step 探服务。 */
+  const syncSkills = (): void => {
+    const current = mode()
+    try {
+      if (current !== 'on-demand') {
+        disposeSkill()
+      } else if (skills === null) {
+        warnIfMissing()
+      } else if (skillDisposer === null) {
+        try {
+          skillDisposer = skills.register(NOVEL_TOOL_SKILL)
+          skillDegraded = false
+        } catch (e) {
+          skillDegraded = true
+          warn('agentTools=on-demand 的 skill 注册失败：已授权的 dshnovel_ 工具按常驻暴露，档位未生效。', e)
+        }
+      }
+    } finally {
+      hydrateExistingAgents()
+      // 可见性是写时状态：通知必须落在档位与 skill 在场都定下来之后，新宿主的逐 agent
+      // 集合才读到最终答案（先通知会让 `skillDisposer === null` 的退化分支把工具全放出来）。
+      refreshAll()
+    }
+  }
+
+  host.inject(['skills'], (scope) => {
+    if (signal.aborted) return
+    const available = skillsOf(scope)
+    if (available === undefined) return
+    skills = available
+    skillDisposer = null
+    skillDegraded = false
+    syncSkills()
+    trackEffect(
+      scope,
+      () => () => {
+        // 正常路径下注册随子 fiber 一起收掉；这里再兜底调一次（effect disposer 幂等）。
+        disposeSkill()
+        skills = null
+        // 按需档在 `skills === null` 时退回常驻：可见性变了，逐 agent 集合必须跟着重算。
+        refreshAll()
+      },
+      'dsh-novel: skills mount',
+    )
+  })
+  // 服务不在时 `inject` 的回调不会跑：这里留一次「按需档退化成常驻」的痕（服务出现后会自动挂上）。
+  warnIfMissing()
+
+  // 会话日志是唯一事实源：用户 `/dshnovel-reading` 直调与 `skill` 工具调用都以日志事件为准；
+  // 内存只做从日志算出 / 当场观察到的缓存。
+  trackEffect(
+    host,
+    () =>
+      host.on('session/event', (session, event) => {
+        if (!exposure.observeSessionEvent(session, event)) return
+        const agent = resolveSessionAgent(session)
+        if (agent !== undefined) applyAgent(agent)
+      }),
+    'dsh-novel: skill load observation',
+  )
 
   // ── 策略门：pre-execute 校验 / 拒绝 / 询问，guard 在审批后单调复核。 ──
+  const gate = createAgentGate(config, (agent) => exposure.visible(agent))
   const offPreExecute = host.on('tools/pre-execute', (exec, next) =>
     gate.preExecute(exec as ToolExecution, next as () => Promise<PreToolDecision>),
   )
@@ -201,45 +279,35 @@ export function mountAgentTools(deps: MountAgentToolsDeps): MountedAgentTools {
 
   // ── 唯一的 agent/created 观察：先水合会话日志，再给这一行定可见集（宿主 serial 会等待）。 ──
   const hydrateThenApply = async (agent: Record<string, unknown>): Promise<void> => {
-    try {
-      await exposure.hydrate?.(agent)
-    } catch (error) {
-      warn('agent 会话日志水合失败（这一行按未加载处理）：', error)
-    }
+    await hydrateAgent(agent)
     applyAgent(agent)
   }
   const offCreated = host.on('agent/created', (payload) => {
     const agent = isObject(payload) && isObject(payload.agent) ? payload.agent : undefined
     if (agent === undefined) return
     noteAgent(agent)
-    if (exposure.hydrate === undefined) {
-      applyAgent(agent)
-      return
-    }
     return hydrateThenApply(agent)
   })
 
-  // ── 投递面：异步安装；卸载与安装赛跑时先收掉刚装好的那份，安装期间到达的新 agent / 变更一并补刷。 ──
-  void installAgentToolSurface(
-    agentSurfaceHost,
+  // ── 投递面：异步安装；卸载与安装赛跑时先收掉刚装好的那份，安装期间到达的 agent 一并补刷。 ──
+  void installAgentToolSurface({
+    tools: host.tools,
     definitions,
-    { ...exposure, permitted: gate.permitted },
-    deps.loadRegistry,
+    visible: (agent) => exposure.visible(agent),
+    permitted: gate.permitted,
+    signal,
+    ...(deps.loadRegistry === undefined ? {} : { load: deps.loadRegistry }),
     warn,
-  )
+  })
     .then((installed) => {
-      if (signal.aborted) {
+      if (aborted()) {
         installed.dispose()
         return
       }
+      // 立即接管注册与撤权。每个 agent 只等自己的日志，慢会话不阻塞其它行或卸载。
       surface = installed
-      const batch = [...pendingApply]
-      pendingApply.clear()
-      if (dirtyBeforeSurface) {
-        dirtyBeforeSurface = false
-        surface.reapply({})
-      }
-      for (const agent of batch) surface.reapply({ agent })
+      surface.syncPermitted()
+      for (const agent of agentsFacade.list()) void hydrateThenApply(agent)
     })
     .catch((error: unknown) => {
       if (signal.aborted && error === signal.reason) return
@@ -248,12 +316,11 @@ export function mountAgentTools(deps: MountAgentToolsDeps): MountedAgentTools {
 
   return {
     onConfigChange(): void {
-      if (!signal.aborted) exposure.sync()
+      if (!signal.aborted) syncSkills()
     },
     dispose(): void {
       if (lifetime.signal.aborted) return
       lifetime.abort()
-      pendingApply.clear()
       offCreated()
       offPreExecute()
       offGuard()
