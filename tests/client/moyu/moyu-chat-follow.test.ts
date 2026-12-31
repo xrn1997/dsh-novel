@@ -149,6 +149,28 @@ describe('MoyuChatDomain：揭示进度', () => {
     reopened.dispose()
   })
 
+  it.each([
+    { ticks: 5, complete: false },
+    { ticks: 20, complete: true },
+  ])('旧章已揭示 $ticks 拍后切到短章，新章单独从零开始记账', ({ ticks, complete }) => {
+    vi.useFakeTimers()
+    const input = { ...chatInput(), totalChars: 20 * MOYU_TICK_CHARS }
+    const chat = new MoyuChatDomain(input)
+    chat.syncReveal()
+    vi.advanceTimersByTime(ticks * MOYU_TICK_MS)
+    expect(chat.state.revealed).toBeGreaterThan(1)
+    expect(input.revealMemory.chapters.has(1)).toBe(complete)
+    chat.bind({ ...input, currentChapter: 2, totalChars: 1 })
+    chat.syncReveal()
+    expect(chat.state).toMatchObject({ streaming: true, revealed: 0 })
+    expect(input.revealMemory.chapters.has(2)).toBe(false)
+    vi.advanceTimersByTime(MOYU_TICK_MS)
+    expect(chat.state).toMatchObject({ streaming: false, revealed: 1 })
+    expect(input.revealMemory.chapters.has(2)).toBe(true)
+    expect(input.revealMemory.chapters.has(1)).toBe(complete)
+    chat.dispose()
+  })
+
   it('空章、切走的半章和卸载时未完成的章均不写成已读', () => {
     vi.useFakeTimers()
     const input = chatInput()

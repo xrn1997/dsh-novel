@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
+import { moyuMenuPlacementOf, moyuPointMenuPlacementOf } from '../../../packages/client/src/moyu/views/moyu-menu.js'
 import {
   moyuComposerInsetOf,
   moyuFollowScrollTopOf,
@@ -114,5 +115,47 @@ describe('吸底输入座的可视高度（moyuComposerInsetOf）', () => {
     Object.defineProperty(scroll, 'clientHeight', { configurable: true, value: 600 })
     vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(rect(0, 600))
     expect(moyuComposerInsetOf(scroll)).toBe(0)
+  })
+})
+
+describe('摸鱼菜单位置', () => {
+  const wide = { width: 1280, height: 900 }
+  const narrow = { width: 360, height: 700 }
+  const unmeasured = { width: 0, height: 0 }
+
+  it('自动对齐优先靠左，右侧越界时改靠右，窄屏选较宽一侧并限制宽度', () => {
+    const box = (left: number, right: number) => ({ left, right, top: 12, bottom: 40 })
+    expect(moyuMenuPlacementOf(box(200, 232), wide, 'below')).toEqual({ left: 200, top: 44, maxWidth: 360 })
+    expect(moyuMenuPlacementOf(box(1230, 1262), wide, 'below')).toEqual({ right: 18, top: 44, maxWidth: 360 })
+    expect(moyuMenuPlacementOf(box(100, 130), narrow, 'above')).toEqual({ left: 100, bottom: 692, maxWidth: 252 })
+    expect(moyuMenuPlacementOf(box(648, 676), wide, 'below', 'end')).toEqual({ right: 604, top: 44, maxWidth: 360 })
+    expect(moyuMenuPlacementOf(box(300, 330), narrow, 'below', 'end')).toEqual({ right: 30, top: 44, maxWidth: 322 })
+    expect(moyuMenuPlacementOf(box(40, 72), unmeasured, 'below')).toEqual({ left: 40, top: 44 })
+  })
+
+  it('状态坞菜单以触发钮为中心，两端均保留视口边距', () => {
+    const centered = (left: number, right: number) =>
+      moyuMenuPlacementOf({ left, right, top: 700, bottom: 722 }, wide, 'above', 'center', 300)
+    expect(centered(500, 560)).toEqual({ left: 380, maxWidth: 360, bottom: 204 })
+    expect(centered(12, 60).left).toBe(8)
+    expect(centered(1220, 1268).left).toBe(972)
+    expect(
+      moyuMenuPlacementOf(
+        { left: 12, right: 60, top: 700, bottom: 722 },
+        { width: 375, height: 700 },
+        'above',
+        'center',
+        308,
+      ).left,
+    ).toBe(8)
+  })
+
+  it('右键菜单贴右左移，贴底翻到上方，静态渲染沿用光标位置', () => {
+    const point = (x: number, y: number, viewport = { width: 800, height: 600 }) =>
+      moyuPointMenuPlacementOf({ x, y }, viewport, { width: 200, height: 150 })
+    expect(point(100, 100)).toEqual({ left: 100, top: 100 })
+    expect(point(780, 100)).toEqual({ left: 592, top: 100 })
+    expect(point(100, 560)).toEqual({ left: 100, top: 410 })
+    expect(point(40, 30, unmeasured)).toEqual({ left: 40, top: 30 })
   })
 })

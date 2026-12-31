@@ -12,11 +12,7 @@ import { DEFAULT_PREFS, prefsStore, setPref } from '../../../packages/client/src
 import { isNarrowMoyuStageOf } from '../../../packages/client/src/moyu/geometry.js'
 import type { Prefs } from '../../../packages/client/src/app/store.js'
 import { ls } from '../../../packages/client/src/app/util.js'
-import {
-  isMoyuRevealed,
-  moyuRevealMemoryOf,
-  resetMoyuRevealForTests,
-} from '../../../packages/client/src/moyu/reveal.js'
+import { resetMoyuRevealForTests } from '../../../packages/client/src/moyu/reveal.js'
 import {
   attachMoyuHost,
   bindMoyuWorkspace,
@@ -33,8 +29,6 @@ import { makeFakeMoyuHost } from './fake-moyu-host.js'
 import type { ReaderSceneState } from '../../../packages/client/src/reader/reader-scene.js'
 import type { ReaderSessionState } from '../../../packages/client/src/reader/reader-session.js'
 import { MoyuStage } from '../../../packages/client/src/moyu/views/MoyuStage.js'
-import { deriveMoyuEscState, EscStopSequence, escLayerOf } from '../../../packages/client/src/moyu/stage-chrome.js'
-import { moyuMenuPlacementOf, moyuPointMenuPlacementOf } from '../../../packages/client/src/moyu/views/moyu-menu.js'
 import type { MoyuStageProps } from '../../../packages/client/src/moyu/views/MoyuStage.js'
 import { createFollowController } from '../../../packages/client/src/tts/follow-controller.js'
 import type { ReaderFollowSurface } from '../../../packages/client/src/tts/follow-controller.js'
@@ -260,222 +254,6 @@ describe('MoyuStage', () => {
     }
   })
 
-  it('菜单落位：贴右时改挂右缘（文件坞收起后「⋯」在窗口右缘，左缘对齐会整块长出窗口）', () => {
-    // ⋯ 贴窗口右边（坞收起）：改挂右缘，整块仍在窗口内
-    const atRight = moyuMenuPlacementOf(
-      { left: 1230, right: 1262, top: 12, bottom: 40 },
-      { width: 1280, height: 900 },
-      'below',
-    )
-    expect(atRight.right).toBe(18)
-    expect(atRight.left).toBeUndefined()
-    expect(atRight.maxWidth).toBe(360)
-    expect(1280 - (atRight.right ?? 0) - (atRight.maxWidth ?? 0)).toBeGreaterThanOrEqual(8)
-    expect(atRight.top).toBe(44)
-
-    // 左半边左侧放得下最大菜单宽：仍按左缘对齐（不无谓换边）
-    const atLeft = moyuMenuPlacementOf(
-      { left: 200, right: 232, top: 12, bottom: 40 },
-      { width: 1280, height: 900 },
-      'below',
-    )
-    expect(atLeft.left).toBe(200)
-    expect(atLeft.right).toBeUndefined()
-    expect(atLeft.maxWidth).toBe(360)
-
-    // 调用方钉死 alignEnd（头栏「⋯」）：左侧余量够也照样贴锚点右缘、向左长
-    const pinned = moyuMenuPlacementOf(
-      { left: 648, right: 676, top: 12, bottom: 40 },
-      { width: 1280, height: 900 },
-      'below',
-      'end',
-    )
-    expect(pinned.right).toBe(604)
-    expect(pinned.left).toBeUndefined()
-    expect(pinned.maxWidth).toBe(360)
-    expect(pinned.top).toBe(44)
-
-    // 钉死 alignEnd 的窄屏：不越出窗口左缘，宽度夹进可用空间
-    const pinnedNarrow = moyuMenuPlacementOf(
-      { left: 300, right: 330, top: 12, bottom: 40 },
-      { width: 360, height: 700 },
-      'below',
-      'end',
-    )
-    expect(pinnedNarrow.right).toBe(30)
-    expect(pinnedNarrow.maxWidth).toBe(322)
-
-    // 窄屏两侧都放不下：挑较宽的一侧，并把宽度夹进该侧可用空间（不再溢出）
-    const narrow = moyuMenuPlacementOf(
-      { left: 100, right: 130, top: 12, bottom: 40 },
-      { width: 360, height: 700 },
-      'above',
-    )
-    expect(narrow.left).toBe(100)
-    expect(narrow.maxWidth).toBe(252)
-    expect((narrow.left ?? 0) + (narrow.maxWidth ?? 0)).toBeLessThanOrEqual(360 - 8)
-    expect(narrow.bottom).toBe(692)
-
-    // 居中对齐（状态坞四格弹层）：按触发钮中轴居中，并夹进视口左右边距
-    const centered = moyuMenuPlacementOf(
-      { left: 500, right: 560, top: 700, bottom: 722 },
-      { width: 1280, height: 900 },
-      'above',
-      'center',
-      300,
-    )
-    expect(centered.left).toBe(380)
-    expect(centered.maxWidth).toBe(360)
-    expect(centered.bottom).toBe(204)
-
-    const centeredLeftEdge = moyuMenuPlacementOf(
-      { left: 12, right: 60, top: 700, bottom: 722 },
-      { width: 375, height: 700 },
-      'above',
-      'center',
-      308,
-    )
-    expect(centeredLeftEdge.left).toBe(8)
-
-    // 没有窗口可量（静态渲染）：只按锚点左缘摆，不写夹宽
-    expect(moyuMenuPlacementOf({ left: 40, right: 72, top: 0, bottom: 20 }, { width: 0, height: 0 }, 'below')).toEqual({
-      left: 40,
-      top: 24,
-    })
-
-    // 右键菜单：光标处向下展开；贴右左移、贴底翻到光标上方
-    expect(
-      moyuPointMenuPlacementOf({ x: 100, y: 100 }, { width: 800, height: 600 }, { width: 200, height: 150 }),
-    ).toEqual({ left: 100, top: 100 })
-    expect(
-      moyuPointMenuPlacementOf({ x: 780, y: 100 }, { width: 800, height: 600 }, { width: 200, height: 150 }),
-    ).toEqual({ left: 592, top: 100 })
-    expect(
-      moyuPointMenuPlacementOf({ x: 100, y: 560 }, { width: 800, height: 600 }, { width: 200, height: 150 }),
-    ).toEqual({ left: 100, top: 410 })
-    expect(moyuPointMenuPlacementOf({ x: 40, y: 30 }, { width: 0, height: 0 }, { width: 200, height: 150 })).toEqual({
-      left: 40,
-      top: 30,
-    })
-  })
-
-  it('Esc 层序表与双击停止窗口是纯函数契约', () => {
-    expect(
-      escLayerOf({
-        menuOpen: true,
-        quickOpen: true,
-        detailOpen: true,
-        previewOpen: true,
-        searchOpen: true,
-        filter: 'x',
-      }),
-    ).toBe('menu')
-    expect(
-      escLayerOf({
-        menuOpen: false,
-        quickOpen: true,
-        detailOpen: true,
-        previewOpen: true,
-        searchOpen: true,
-        filter: 'x',
-      }),
-    ).toBe('quick-open')
-    expect(
-      escLayerOf({
-        menuOpen: false,
-        quickOpen: false,
-        detailOpen: true,
-        previewOpen: true,
-        searchOpen: true,
-        filter: 'x',
-      }),
-    ).toBe('detail')
-    expect(
-      escLayerOf({
-        menuOpen: false,
-        quickOpen: false,
-        detailOpen: false,
-        previewOpen: true,
-        searchOpen: true,
-        filter: 'x',
-      }),
-    ).toBe('preview')
-    expect(
-      escLayerOf({
-        menuOpen: false,
-        quickOpen: false,
-        detailOpen: false,
-        previewOpen: false,
-        searchOpen: true,
-        filter: 'x',
-      }),
-    ).toBe('search-clear')
-    expect(
-      escLayerOf({
-        menuOpen: false,
-        quickOpen: false,
-        detailOpen: false,
-        previewOpen: false,
-        searchOpen: true,
-        filter: '',
-      }),
-    ).toBe('search-close')
-    expect(
-      escLayerOf({
-        menuOpen: false,
-        quickOpen: false,
-        detailOpen: false,
-        previewOpen: false,
-        searchOpen: false,
-        filter: '',
-      }),
-    ).toBe('exit')
-    const layer = {
-      menu: null,
-      ctxOpen: false,
-      quickOpen: false,
-      detailSelected: null,
-      activeTab: 'chat' as const,
-      dockOpen: false,
-      activeDockTab: 'files',
-      searchOpen: false,
-      filter: '',
-    }
-    expect(deriveMoyuEscState({ ...layer, menu: 'more' }, false)).toMatchObject({ menuOpen: true })
-    expect(deriveMoyuEscState({ ...layer, ctxOpen: true }, false)).toMatchObject({ menuOpen: true })
-    expect(deriveMoyuEscState(layer, true), '宿主 composer 浮层也算 menu 层').toMatchObject({ menuOpen: true })
-    expect(deriveMoyuEscState({ ...layer, detailSelected: 'c1', activeTab: 'trajectory' }, false)).toMatchObject({
-      detailOpen: true,
-    })
-    expect(deriveMoyuEscState({ ...layer, detailSelected: 'c1', activeTab: 'chat' }, false)).toMatchObject({
-      detailOpen: false,
-    })
-    expect(deriveMoyuEscState({ ...layer, dockOpen: true, activeDockTab: 'readme' }, false)).toMatchObject({
-      previewOpen: true,
-    })
-    expect(deriveMoyuEscState({ ...layer, searchOpen: true, filter: 'x' }, false)).toMatchObject({
-      searchOpen: true,
-      filter: 'x',
-    })
-    const seq = new EscStopSequence()
-    expect(seq.press(1_000, true)).toBe(false)
-    expect(seq.press(1_240, true)).toBe(true)
-    expect(seq.press(3_000, true)).toBe(false)
-    expect(seq.press(3_100, false)).toBe(false)
-    expect(seq.press(3_120, true)).toBe(false)
-    expect(seq.press(3_200, true)).toBe(true)
-    seq.reset()
-    expect(seq.press(3_300, true)).toBe(false)
-    // 时钟起点就是 0 / 靠近 0（假定时器、页面刚加载）时，第一次按键不得被当成双击的第二次：
-    // 哨兵是 -Infinity 而不是 0，`0` 是合法的单调读数值。
-    const zero = new EscStopSequence()
-    expect(zero.press(0, true)).toBe(false)
-    expect(zero.press(120, true)).toBe(true)
-    const nearZero = new EscStopSequence()
-    expect(nearZero.press(0.5, true)).toBe(false)
-    expect(nearZero.press(600, true)).toBe(false)
-  })
-
   it('被会话窗口裁掉的章不再挂在正文流里，但它的投影仍供章节树「章名+正文」搜索使用', () => {
     const view = setup({ prefs: { moyuReveal: 'instant' }, defaultDockOpen: true })
     expect(screen.getByText('第一段正文。')).toBeTruthy()
@@ -592,29 +370,19 @@ describe('MoyuStage', () => {
     expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull()
   })
 
-  it('即时显示过的同章以流式重进时直接展示全文', () => {
+  it.each(['instant', 'stream'] as const)('以 %s 读完后重新进入，同章直接展示全文', (moyuReveal) => {
     vi.useFakeTimers()
-    const first = setup({ prefs: { moyuReveal: 'instant' } })
+    const first = setup({ prefs: { moyuReveal } })
+    if (moyuReveal === 'stream') {
+      expect(first.container.textContent).not.toContain('第一段正文')
+      act(() => {
+        vi.advanceTimersByTime(MOYU_TICK_MS * 200)
+      })
+    }
     expect(first.container.textContent).toContain('第一段正文')
     first.unmount()
     const second = setup({ prefs: { moyuReveal: 'stream' } })
     expect(second.container.textContent).toContain('第一段正文')
-  })
-
-  it('已揭示过的章再进摸鱼台不重放：首次等揭示、重进直接满篇', () => {
-    vi.useFakeTimers()
-    const first = setup({ prefs: { moyuReveal: 'stream' } })
-    expect(first.container.textContent).not.toContain('第一段正文')
-    act(() => {
-      vi.advanceTimersByTime(MOYU_TICK_MS * 200)
-    })
-    expect(first.container.textContent).toContain('第一段正文')
-    first.unmount()
-
-    const second = setup({ prefs: { moyuReveal: 'stream' } })
-    expect(second.container.textContent).toContain('第一段正文')
-    // 台账按书 × 章记：同一章不会因为是新挂载而从章首再流一遍
-    expect(isMoyuRevealed(moyuRevealMemoryOf('k1'), 0)).toBe(true)
   })
 
   it('正文只留当前章：从第 3 章跳去第 2 章不会出现「先 3 后 2」两轮', () => {
@@ -858,43 +626,32 @@ describe('MoyuStage', () => {
     expect(screen.getByText('本轮运行失败')).toBeTruthy()
   })
 
-  it('定位键：听书停在另一章时点击即跳到正在念的那一章', () => {
+  it('播放章不同也不自行跳章，点击定位才跟到正在念的章', () => {
     const view = setup({
       prefs: { moyuReveal: 'instant' },
       listenScope: { showing: true, active: true, chapterIndex: 1, paragraphIndex: 0 },
     })
-    // 章级播放同步归 reader-lifecycle；舞台只执行自己的定位动作。
     expect(view.requestJump).not.toHaveBeenCalled()
     openListenDock(view)
     fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' }))
     expect(view.requestJump).toHaveBeenCalledWith(1)
   })
 
-  it('用户跳章触发接管；定位键重新接回并跳到正在念的那一章', () => {
-    const four = ['第一段正文。', '第二章正文。', '第三章正文。', '第四章正文。']
-    const fourState = (over: Partial<ReturnType<typeof state>> = {}) =>
-      state({
-        toc: four.map((_, index) => ({ name: `第${index + 1}章`, url: `u${index + 1}` })),
-        chapters: four.map((text) => ({ kind: 'text', text })),
-        ...over,
-      })
+  it('手动翻章让位，播放继续推进后点击定位接回', () => {
     const view = setup({
       prefs: { moyuReveal: 'instant' },
-      readerState: fourState(),
       listenScope: { showing: true, active: true, chapterIndex: 0, paragraphIndex: 0 },
     })
     fireEvent.click(screen.getByRole('button', { name: '下一章' }))
-    expect(view.requestJump).toHaveBeenLastCalledWith(1)
+    expect(view.requestJump).toHaveBeenCalledWith(1)
+    expect(view.props.follow.yielded).toBe(true)
     view.requestJump.mockClear()
-
-    // 播放层继续推进到第 3 章：章级同步归 reader-lifecycle，舞台不自己再跳
-    view.rerender(<MoyuStage {...view.props} listen={{ ...view.props.listen, chapterIndex: 2, paragraphIndex: 0 }} />)
+    view.rerender(<MoyuStage {...view.props} listen={{ ...view.props.listen, chapterIndex: 2 }} />)
     expect(view.requestJump).not.toHaveBeenCalled()
-
-    // 显式定位 = 重新接上：跳到正在念的第 3 章
     openListenDock(view)
     fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' }))
     expect(view.requestJump).toHaveBeenLastCalledWith(2)
+    expect(view.props.follow.yielded).toBe(false)
   })
 
   it('听书跟段：段推进把正在念的段居中；读者滚走即让位，再推进不拉回；定位接回', () => {
@@ -2089,60 +1846,22 @@ describe('MoyuStage', () => {
     expect(sep.getAttribute('aria-valuenow')).toBe('300')
   })
 
-  it('揭示台账护栏：跳去更短章的那一帧不把新章记成已揭示', () => {
+  it('流式中跳去更短章，新章从头揭示，上一章的进度不遮住新正文', () => {
     vi.useFakeTimers()
-    const memory = moyuRevealMemoryOf('k1')
-    const readerChapters: (ChapterContent | null)[] = [
-      { kind: 'text', text: '长'.repeat(120) },
-      { kind: 'text', text: '短' },
-      null,
-    ]
-    try {
-      const view = setup({ prefs: { moyuReveal: 'stream' }, readerState: { chapters: readerChapters } })
-      // 第 1 章流式揭示完（120 字，每拍 6 字）
-      act(() => {
-        vi.advanceTimersByTime(MOYU_TICK_MS * 40)
-      })
-      expect(isMoyuRevealed(memory, 0)).toBe(true)
-      // 跳去只有 1 字的第 2 章：这一帧的 revealed 还是上一章的值，不许被记到新章头上
-      view.rerender(<MoyuStage {...view.props} state={state({ currentChapter: 1, chapters: readerChapters })} />)
-      expect(isMoyuRevealed(memory, 1)).toBe(false)
-      // 新章自己的流走完照常记账（护栏只拦跨章，不拦本章）
-      act(() => {
-        vi.advanceTimersByTime(MOYU_TICK_MS * 5)
-      })
-      expect(isMoyuRevealed(memory, 1)).toBe(true)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('流式中跳去更短章：新章从 0 起照常揭示（上一章的 revealed 不许判它「已流完」）', () => {
-    vi.useFakeTimers()
-    const memory = moyuRevealMemoryOf('k1')
-    const readerChapters: (ChapterContent | null)[] = [
+    const chapters: ChapterContent[] = [
       { kind: 'text', text: '长'.repeat(120) },
       { kind: 'text', text: '新章开头的那句话。' },
-      null,
     ]
-    try {
-      const view = setup({ prefs: { moyuReveal: 'stream' }, readerState: { chapters: readerChapters } })
-      // 第 1 章流到一半（5 拍 = 30/120 字）：此时 revealed 远小于旧章的 total
-      act(() => {
-        vi.advanceTimersByTime(MOYU_TICK_MS * 5)
-      })
-      expect(isMoyuRevealed(memory, 0)).toBe(false)
-      // 流式未完成就跳去更短的章：这一帧的 revealed 还是上一章的 30，比新章 total（9）大。
-      // 拿它判「流完了」会让新章停在 0 字、记账也不再发生（离开再回来才恢复）。
-      view.rerender(<MoyuStage {...view.props} state={state({ currentChapter: 1, chapters: readerChapters })} />)
-      act(() => {
-        vi.advanceTimersByTime(MOYU_TICK_MS * 5)
-      })
-      expect(view.container.textContent).toContain('新章开头')
-      expect(isMoyuRevealed(memory, 1)).toBe(true)
-    } finally {
-      vi.useRealTimers()
-    }
+    const view = setup({ prefs: { moyuReveal: 'stream' }, readerState: { chapters } })
+    act(() => {
+      vi.advanceTimersByTime(MOYU_TICK_MS * 5)
+    })
+    view.rerender(<MoyuStage {...view.props} state={state({ currentChapter: 1, chapters })} />)
+    expect(view.container.textContent).not.toContain('新章开头')
+    act(() => {
+      vi.advanceTimersByTime(MOYU_TICK_MS * 5)
+    })
+    expect(view.container.textContent).toContain('新章开头')
   })
 
   it('快速打开只在打开时量坞盒：揭示 tick 不强制布局，重开按新坞盒重新量', () => {
@@ -2443,6 +2162,11 @@ describe('MoyuStage 工作区会话草稿', () => {
     return { host, stop }
   }
 
+  function mountWorkspace() {
+    bindMoyuWorkspace('w-1')
+    return setup({ prefs: { moyuReveal: 'instant' } })
+  }
+
   it('选工作区只记住目标，进入舞台后懒建隐藏租约且不切屏', async () => {
     const { host } = setupHost()
     setup({ prefs: { moyuReveal: 'instant' } })
@@ -2481,8 +2205,7 @@ describe('MoyuStage 工作区会话草稿', () => {
     attachMoyuHost(host.port)
     refreshMoyuWorkspaces(host.port)
     host.workspaces.setItems([{ workspaceId: 'w-1', title: 'app', path: '/dir/a', defaultEnvironmentId: 'env-1' }])
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toEqual([{ workspaceId: 'w-1', sessionId: 's-1' }]))
 
     act(() => {
@@ -2492,42 +2215,28 @@ describe('MoyuStage 工作区会话草稿', () => {
     expect(host.sessions.releasedSessionIds).toContain('s-1')
   })
 
-  it('目标工作区从枚举面消失：隐藏租约被释放（不留无主的宿主引用）', async () => {
+  it.each(['', '写了一半的消息'])('目标工作区消失释放租约，草稿「%s」存在时可回到原会话', async (draft) => {
     const { host } = setupHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
     expect(host.sessions.releasedSessionIds).toEqual([])
-
-    act(() => {
-      host.workspaces.setItems([{ workspaceId: 'w-2', title: '工作区二' }])
-    })
+    if (draft) {
+      const box = screen.getByRole<HTMLTextAreaElement>('textbox')
+      fireEvent.change(box, { target: { value: draft } })
+      await waitFor(() => expect(box.value).toBe(draft))
+    }
+    act(() => host.workspaces.setItems([{ workspaceId: 'w-2', title: '工作区二' }]))
     await waitFor(() => expect(host.sessions.releasedSessionIds).toContain('s-1'))
-  })
-
-  it('目标工作区消失且已有草稿：释放租约但留下「打开宿主会话」的可恢复现场', async () => {
-    const { host } = setupHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
-    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
-    const box = screen.getByRole<HTMLTextAreaElement>('textbox')
-    fireEvent.change(box, { target: { value: '写了一半的消息' } })
-    await waitFor(() => expect(box.value).toBe('写了一半的消息'))
-
-    act(() => {
-      host.workspaces.setItems([{ workspaceId: 'w-2', title: '工作区二' }])
-    })
-    await waitFor(() => expect(host.sessions.releasedSessionIds).toContain('s-1'))
-    // 不静默丢稿：失效提示 + 宿主会话入口都在场（草稿不在本地自建的发件队列里）。
-    expect(screen.getByText(/目标工作区已失效/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: '打开宿主会话' }))
-    expect(host.openSessionCalls).toEqual(['s-1'])
+    if (draft) {
+      expect(screen.getByText(/目标工作区已失效/)).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: '打开宿主会话' }))
+      expect(host.openSessionCalls).toEqual(['s-1'])
+    }
   })
 
   it('附件入口失败要说话：宿主拒绝挂载时出失败提示', async () => {
     const { host } = setupHost()
-    bindMoyuWorkspace('w-1')
-    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    const view = mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
     host.conversation.throwOnAddAttachments = true
     const fileInput = view.container.querySelector<HTMLInputElement>('input[type="file"]')
@@ -2538,8 +2247,7 @@ describe('MoyuStage 工作区会话草稿', () => {
 
   it('有草稿发送：递交后精确导航到同一会话并清空输入', async () => {
     const { host } = setupHost()
-    bindMoyuWorkspace('w-1')
-    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    const view = mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
     expect(screen.queryByRole('button', { name: '打开宿主会话' })).toBeNull()
     const box = screen.getByRole<HTMLTextAreaElement>('textbox')
@@ -2555,8 +2263,7 @@ describe('MoyuStage 工作区会话草稿', () => {
 
   it('空草稿按 Enter：既不提交也不翻章', async () => {
     const { host } = setupHost()
-    bindMoyuWorkspace('w-1')
-    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    const view = mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
     const send = screen.getByRole<HTMLButtonElement>('button', { name: '在工作区启动新会话' })
     expect(send.disabled).toBe(true)
@@ -2585,8 +2292,7 @@ describe('MoyuStage 工作区会话草稿', () => {
 
   it('文件选择注册附件并显示 tray，附件-only 可发送', async () => {
     const { host } = setupHost()
-    bindMoyuWorkspace('w-1')
-    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    const view = mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
     const input = view.container.querySelector<HTMLInputElement>('input[type="file"]')
     if (input === null) throw new Error('missing file input')
@@ -2601,8 +2307,7 @@ describe('MoyuStage 工作区会话草稿', () => {
 
   it('粘贴与拖放文件走同一附件注册路径', async () => {
     const { host } = setupHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
     const box = screen.getByRole('textbox')
     const pasted = new File(['p'], 'pasted.txt', { type: 'text/plain' })
@@ -2624,8 +2329,7 @@ describe('MoyuStage 工作区会话草稿', () => {
 
   it('附件上传中禁用发送', async () => {
     const { host } = setupHost()
-    bindMoyuWorkspace('w-1')
-    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    const view = mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
     const input = view.container.querySelector<HTMLInputElement>('input[type="file"]')
     if (input === null) throw new Error('missing file input')
@@ -2644,8 +2348,7 @@ describe('MoyuStage 工作区会话草稿', () => {
     const stop = attachMoyuHost(host.port)
     refreshMoyuWorkspaces(host.port)
     host.workspaces.setItems([{ workspaceId: 'w-1', title: '工作区一' }])
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
     expect(screen.queryByRole('button', { name: '打开宿主会话' })).toBeNull()
 
@@ -2666,8 +2369,7 @@ describe('MoyuStage 工作区会话草稿', () => {
     const stop = attachMoyuHost(host.port)
     refreshMoyuWorkspaces(host.port)
     host.workspaces.setItems([{ workspaceId: 'w-1', title: '工作区一' }])
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(screen.getByText('宿主新会话已有草稿或附件，请先在宿主中处理')).toBeTruthy())
     expect(screen.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(true)
     // 冲突现场同样锁定工作区选择：换工作区会把「打开宿主会话」的入口留在旧会话上。
@@ -2679,41 +2381,29 @@ describe('MoyuStage 工作区会话草稿', () => {
 
   it('有内容时锁定工作区选择，避免跨工作区丢附件', async () => {
     const { host } = setupHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'keep me' } })
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '工作区一' }).disabled).toBe(true)
   })
 
-  it('宿主必需服务退场时释放隐藏租约并禁用输入', async () => {
+  it.each(['', '别丢我的稿'])('会话服务退场后释放租约，草稿「%s」存在时保留恢复入口', async (draft) => {
     const { host, stop } = setupHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
-    stop()
-    host.port.sessions = undefined
-    const stopDegraded = attachMoyuHost({ ...host.port, sessions: undefined })
-    await waitFor(() => expect(host.sessions.releasedSessionIds).toContain('s-1'))
-    expect(screen.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(true)
-    stopDegraded()
-  })
-
-  it('必需服务退场且已有草稿：留可恢复现场，不只留文本', async () => {
-    const { host, stop } = setupHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
-    await waitFor(() => expect(host.connectCalls).toHaveLength(1))
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: '别丢我的稿' } })
+    if (draft) fireEvent.change(screen.getByRole('textbox'), { target: { value: draft } })
     stop()
     const stopDegraded = attachMoyuHost({ ...host.port, sessions: undefined })
     try {
       await waitFor(() => expect(host.sessions.releasedSessionIds).toContain('s-1'))
-      // 草稿仍在输入面，且给出「服务已退场、可打开宿主会话」的现场（不是静默丢稿）
-      expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('别丢我的稿')
-      expect(screen.getByText(/宿主会话服务已退场/)).toBeTruthy()
-      fireEvent.click(screen.getByRole('button', { name: '打开宿主会话' }))
-      expect(host.openSessionCalls).toEqual(['s-1'])
+      const box = screen.getByRole<HTMLTextAreaElement>('textbox')
+      expect(box.disabled).toBe(true)
+      expect(box.value).toBe(draft)
+      if (draft) {
+        expect(screen.getByText(/宿主会话服务已退场/)).toBeTruthy()
+        fireEvent.click(screen.getByRole('button', { name: '打开宿主会话' }))
+        expect(host.openSessionCalls).toEqual(['s-1'])
+      }
     } finally {
       stopDegraded()
     }
@@ -2721,8 +2411,7 @@ describe('MoyuStage 工作区会话草稿', () => {
 
   it('accepted 现场遇必需服务退场再回来：保留现场，重绑不许覆盖', async () => {
     const { host, stop } = setupHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
     // 宿主收下消息但导航失败：accepted 现场只等用户点「打开宿主会话」。
     host.failNextOpenSession = new Error('导航失败')
@@ -2755,8 +2444,7 @@ describe('MoyuStage 工作区会话草稿', () => {
 
   it('附件重试不可用时给提示，不静默无反应', async () => {
     const { host } = setupHost()
-    bindMoyuWorkspace('w-1')
-    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    const view = mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
     const input = view.container.querySelector<HTMLInputElement>('input[type="file"]')
     if (input === null) throw new Error('missing file input')
@@ -2781,10 +2469,9 @@ describe('MoyuStage 工作区会话草稿', () => {
     return { host, stop }
   }
 
-  it('三枚发射 chip 现身并显示宿主缺省：模式 / 访问模式 / 模型', async () => {
+  it('三项发射参数从宿主缺省开始，发送后恢复缺省', async () => {
     const { host } = setupLaunchHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
     expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }).textContent).toContain('标准模式')
     expect(screen.getByRole('button', { name: '访问模式，当前：工作区内修改' }).textContent).toContain('工作区内修改')
@@ -2793,13 +2480,6 @@ describe('MoyuStage 工作区会话草稿', () => {
     expect(modelBtn.textContent).toContain('高')
     expect(modelBtn.textContent).not.toContain('·')
     expect(host.openSessionCalls).toEqual([])
-  })
-
-  it('选模式 / 访问模式 / 模型后发送：三项参数随发射送达，成功后回到宿主缺省', async () => {
-    const { host } = setupLaunchHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
-    await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
 
     fireEvent.click(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /PTC 模式/ }))
@@ -2832,8 +2512,7 @@ describe('MoyuStage 工作区会话草稿', () => {
 
   it('本代宿主新增的「聊天模式」按宿主文案出现在模式菜单，选中后随发射送达', async () => {
     const { host } = setupLaunchHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
 
     fireEvent.click(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }))
@@ -2864,8 +2543,7 @@ describe('MoyuStage 工作区会话草稿', () => {
       unavailable: { minimal: { id: 'minimal' }, cordis: { id: 'standard' } },
     }
     host.port.modeSettings = { developerTools: false }
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     const picker = await screen.findByRole('button', { name: '选择新任务使用的 Agent 预设' })
     expect(picker.textContent).toContain('传统模式')
     fireEvent.click(picker)
@@ -2896,8 +2574,7 @@ describe('MoyuStage 工作区会话草稿', () => {
         return () => listeners.delete(listener)
       },
     }
-    bindMoyuWorkspace('w-1')
-    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    const view = mountWorkspace()
     const label = { name: '选择新任务使用的 Agent 预设' }
     fireEvent.click(await screen.findByRole('button', label))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /聊天模式/ }))
@@ -3131,8 +2808,7 @@ describe('MoyuStage 工作区会话草稿', () => {
       ],
     }
     host.port.modeSettings = { developerTools: false }
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
 
     fireEvent.click(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }))
@@ -3148,8 +2824,7 @@ describe('MoyuStage 工作区会话草稿', () => {
     host.launch.presetRoster = {
       presets: [{ id: 'standard', isDefault: true, broken: 'composition failed' }],
     }
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(screen.getByRole<HTMLTextAreaElement>('textbox')).toBeTruthy())
     expect(screen.queryByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeNull()
   })
@@ -3159,16 +2834,14 @@ describe('MoyuStage 工作区会话草稿', () => {
     host.launch.presetRoster = {
       presets: [{ id: 'standard', isDefault: true, broken: 'composition failed' }, { id: 'chat' }],
     }
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
     expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }).textContent).toContain('聊天模式')
   })
 
   it('选中 PTC 后开发者工具关闭：chip 回退缺省，发射不再送达 PTC', async () => {
     const { host } = setupLaunchHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /PTC 模式/ }))
@@ -3196,8 +2869,7 @@ describe('MoyuStage 工作区会话草稿', () => {
       { workspaceId: 'w-1', title: '工作区一' },
       { workspaceId: 'w-2', title: '工作区二' },
     ])
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /PTC 模式/ }))
@@ -3213,8 +2885,7 @@ describe('MoyuStage 工作区会话草稿', () => {
 
   it('宿主 /model popup 成功后清除旧 chip 覆盖，发送前不再覆盖宿主选择', async () => {
     const { host } = setupLaunchHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(screen.getByRole('button', { name: /^当前模型：DeepSeek V4/ })).toBeTruthy())
     fireEvent.click(screen.getByRole('button', { name: /^当前模型：DeepSeek V4/ }))
     fireEvent.click(screen.getByRole('menuitem', { name: /模型/ }))
@@ -3240,8 +2911,7 @@ describe('MoyuStage 工作区会话草稿', () => {
 
   it('宿主命令 popup：输入框 ↑↓ 走本地显示行，回车把 baseIndex 交给宿主', async () => {
     const { host } = setupLaunchHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
     host.commandUi.seedPopup({
       open: true,
@@ -3270,8 +2940,7 @@ describe('MoyuStage 工作区会话草稿', () => {
 
   it('模型菜单带推理等级：二层下钻选「低」后 chip 显示强度，发射带 reasoningEffort', async () => {
     const { host } = setupLaunchHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(screen.getByRole('button', { name: /^当前模型：DeepSeek V4/ })).toBeTruthy())
 
     fireEvent.click(screen.getByRole('button', { name: /^当前模型：DeepSeek V4/ }))
@@ -3304,8 +2973,7 @@ describe('MoyuStage 工作区会话草稿', () => {
       defaultPreset: 'read-only',
     }
     host.sessions.setPermissionProjection('s-1', current)
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     const picker = await screen.findByRole('button', { name: /访问模式，当前/ })
     expect(picker.textContent).not.toContain('仅可查看')
     fireEvent.click(picker)
@@ -3322,8 +2990,7 @@ describe('MoyuStage 工作区会话草稿', () => {
   it('只读目录退场时拒绝沿用原有完全权限，恢复后能用原稿重试', async () => {
     const { host } = setupLaunchHost()
     host.sessions.setPermissionProjection('s-1', 'danger-full-access')
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     fireEvent.click(await screen.findByRole('button', { name: /访问模式，当前/ }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /仅可查看/ }))
     await act(async () => patchMoyuHostPort({ permissionPresets: undefined }))
@@ -3338,69 +3005,51 @@ describe('MoyuStage 工作区会话草稿', () => {
     expect(host.sessions.commandCalls).toEqual([{ sessionId: 's-1', line: '/permission read-only' }])
   })
 
-  it('新版自动模式须确认风险，取消不改变访问模式，确认后只提交 auto', async () => {
+  it.each([
+    { mode: 'auto', option: /自动/, title: /自动模式/, enable: '启用自动模式' },
+    { mode: 'danger-full-access', option: /完全权限/, title: /确认启用完全权限？/, enable: '启用完全权限' },
+  ])('确认风险后才发送 $mode，取消或再次打开均不会自动授权', async ({ mode, option, title, enable }) => {
     const { host } = setupLaunchHost()
-    host.launch.permissionCatalog = {
-      options: [
-        { value: 'workspace-write', name: 'workspace-write' },
-        { value: 'auto', name: 'auto', requiresConfirmation: true },
-        { value: 'unrecognized', name: 'external', requiresConfirmation: true },
-      ],
-      defaultPreset: 'workspace-write',
+    if (mode === 'auto') {
+      host.launch.permissionCatalog = {
+        options: [
+          { value: 'workspace-write', name: 'workspace-write' },
+          { value: 'auto', name: 'auto', requiresConfirmation: true },
+          { value: 'unrecognized', name: 'external', requiresConfirmation: true },
+        ],
+        defaultPreset: 'workspace-write',
+      }
     }
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
-    const picker = await screen.findByRole('button', { name: '访问模式，当前：工作区内修改' })
-    fireEvent.click(picker)
-    expect(screen.getByRole<HTMLButtonElement>('menuitemradio', { name: /external/i }).disabled).toBe(true)
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /自动/ }))
-    const dialog = within(screen.getByRole('dialog', { name: /自动模式/ }))
-    expect(dialog.getByRole<HTMLButtonElement>('button', { name: '启用自动模式' }).disabled).toBe(true)
+    mountWorkspace()
+    const picker = { name: '访问模式，当前：工作区内修改' }
+    fireEvent.click(await screen.findByRole('button', picker))
+    if (mode === 'auto')
+      expect(screen.getByRole<HTMLButtonElement>('menuitemradio', { name: /external/i }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: option }))
+    const dialog = within(screen.getByRole('dialog', { name: title }))
+    expect(dialog.getByRole<HTMLButtonElement>('button', { name: enable }).disabled).toBe(true)
+    fireEvent.click(dialog.getByRole('checkbox'))
     fireEvent.click(dialog.getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('dialog', { name: title })).toBeNull()
     expect(host.sessions.commandCalls).toEqual([])
-    fireEvent.click(picker)
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /自动/ }))
-    fireEvent.click(within(screen.getByRole('dialog', { name: /自动模式/ })).getByRole('checkbox'))
-    fireEvent.click(screen.getByRole('button', { name: '启用自动模式' }))
+
+    fireEvent.click(screen.getByRole('button', picker))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: option }))
+    const reopened = within(screen.getByRole('dialog', { name: title }))
+    const confirm = reopened.getByRole<HTMLButtonElement>('button', { name: enable })
+    expect(confirm.disabled).toBe(true)
+    fireEvent.click(reopened.getByRole('checkbox', { name: /我已了解(这些)?风险，并愿意继续/ }))
+    expect(confirm.disabled).toBe(false)
+    fireEvent.click(confirm)
     const box = screen.getByRole('textbox')
-    fireEvent.change(box, { target: { value: '试用自动模式' } })
+    fireEvent.change(box, { target: { value: '开始任务' } })
     fireEvent.keyDown(box, { key: 'Enter' })
-    await waitFor(() => expect(host.sessions.commandCalls).toEqual([{ sessionId: 's-1', line: '/permission auto' }]))
-  })
-
-  it('危险访问模式先弹确认并要求勾选风险知悉：取消不落选择，勾选确认后才随发射送达', async () => {
-    const { host } = setupLaunchHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
-    await waitFor(() => expect(screen.getByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeTruthy())
-
-    fireEvent.click(screen.getByRole('button', { name: '访问模式，当前：工作区内修改' }))
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /完全权限/ }))
-    expect(screen.getByRole('dialog', { name: '确认启用完全权限？' })).toBeTruthy()
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: '启用完全权限' }).disabled).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: '取消' }))
-    expect(screen.queryByRole('dialog', { name: '确认启用完全权限？' })).toBeNull()
-    expect(screen.getByRole('button', { name: '访问模式，当前：工作区内修改' })).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: '访问模式，当前：工作区内修改' }))
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /完全权限/ }))
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: '启用完全权限' }).disabled).toBe(true)
-    fireEvent.click(screen.getByRole('checkbox', { name: '我已了解风险，并愿意继续' }))
-    const enableBtn = screen.getByRole<HTMLButtonElement>('button', { name: '启用完全权限' })
-    expect(enableBtn.disabled).toBe(false)
-    fireEvent.click(enableBtn)
-    const box = screen.getByRole<HTMLTextAreaElement>('textbox')
-    fireEvent.change(box, { target: { value: '放开跑' } })
-    fireEvent.keyDown(box, { key: 'Enter' })
-    await waitFor(() =>
-      expect(host.sessions.commandCalls).toEqual([{ sessionId: 's-1', line: '/permission danger-full-access' }]),
-    )
+    await waitFor(() => expect(host.sessions.commandCalls).toEqual([{ sessionId: 's-1', line: '/permission ' + mode }]))
   })
 
   it('输入框键盘仲裁转发与焦点保持、计划模式 chip 与激活命令 token 正常工作', async () => {
     const { host } = setupLaunchHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     await waitFor(() => expect(host.connectCalls).toHaveLength(1))
 
     // 1) 从 + 选模型指令：+ 菜单应关闭但后续弹出的宿主 popup 保持打开
@@ -3454,8 +3103,7 @@ describe('MoyuStage 工作区会话草稿', () => {
 
   it('草稿中的命令与路径独立显示，输入框保留用户的原始文本', async () => {
     const { host } = setupHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     host.conversation.setLexicon(
       new Map([
         ['/', ['plan']],
@@ -3472,8 +3120,7 @@ describe('MoyuStage 工作区会话草稿', () => {
 
   it('三份目录缺席＝三枚 chip 隐藏，工作区行与输入卡照常', () => {
     const { host } = setupHost()
-    bindMoyuWorkspace('w-1')
-    setup({ prefs: { moyuReveal: 'instant' } })
+    mountWorkspace()
     expect(screen.getByRole('button', { name: '工作区一' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: '选择新任务使用的 Agent 预设' })).toBeNull()
     expect(screen.queryByRole('button', { name: /^访问模式/ })).toBeNull()

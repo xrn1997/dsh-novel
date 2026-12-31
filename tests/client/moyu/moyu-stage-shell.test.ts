@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest'
 import { ls } from '../../../packages/client/src/app/util.js'
+import { deriveMoyuEscState, EscStopSequence, escLayerOf } from '../../../packages/client/src/moyu/stage-chrome.js'
 import { MoyuStageShell } from '../../../packages/client/src/moyu/views/stage-shell.js'
 import type { MoyuStageEscInput } from '../../../packages/client/src/moyu/views/stage-shell.js'
 
@@ -34,6 +35,51 @@ function escInput(over: Partial<MoyuStageEscInput> = {}): MoyuStageEscInput {
 function make(now?: () => number) {
   return new MoyuStageShell(undefined, now === undefined ? {} : { now })
 }
+
+describe('摸鱼舞台 Esc 判定', () => {
+  it('多层同时打开时先关菜单，隐藏的预览和详情不消耗按键', () => {
+    const active = {
+      menu: null,
+      ctxOpen: false,
+      quickOpen: true,
+      detailSelected: 'c1',
+      activeTab: 'trajectory' as const,
+      dockOpen: true,
+      activeDockTab: 'readme',
+      searchOpen: true,
+      filter: 'x',
+    }
+    const layer = (patch: Partial<Parameters<typeof deriveMoyuEscState>[0]> = {}, composerOpen = false) =>
+      escLayerOf(deriveMoyuEscState({ ...active, ...patch }, composerOpen))
+    expect(layer({ menu: 'more' })).toBe('menu')
+    expect(layer({ ctxOpen: true })).toBe('menu')
+    expect(layer({}, true)).toBe('menu')
+    expect(layer()).toBe('quick-open')
+    const detail = { quickOpen: false }
+    expect(layer(detail)).toBe('detail')
+    const preview = { ...detail, activeTab: 'chat' as const }
+    expect(layer(preview)).toBe('preview')
+    const search = { ...preview, dockOpen: false }
+    expect(layer(search)).toBe('search-clear')
+    expect(layer({ ...search, filter: '' })).toBe('search-close')
+    expect(layer({ ...search, searchOpen: false })).toBe('exit')
+  })
+
+  it('双击窗口含 500ms 边界，计时从零起也须按两次，停止流式或重置都会清掉前一次', () => {
+    const seq = new EscStopSequence()
+    expect(seq.press(0, true)).toBe(false)
+    expect(seq.press(500, true)).toBe(true)
+    expect(seq.press(1001, true)).toBe(false)
+    expect(seq.press(1100, false)).toBe(false)
+    expect(seq.press(1120, true)).toBe(false)
+    expect(seq.press(1200, true)).toBe(true)
+    seq.reset()
+    expect(seq.press(1300, true)).toBe(false)
+    const nearZero = new EscStopSequence()
+    expect(nearZero.press(0.5, true)).toBe(false)
+    expect(nearZero.press(600, true)).toBe(false)
+  })
+})
 
 describe('MoyuStageShell：无头层序与联动', () => {
   it('Esc 逐层只收一层：菜单 → 快速打开 → 详情 → 预览 → 搜索清词 / 收框 → 退出', () => {
