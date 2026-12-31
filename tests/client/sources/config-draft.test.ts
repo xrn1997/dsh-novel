@@ -8,6 +8,7 @@ import {
 } from '../../../packages/client/src/sources/config-settings.js'
 import { zhTranslate } from '../../../packages/client/src/copy/index.js'
 import { fakeConfigForms, type FakeConfigFormsOptions } from '../fake-host.js'
+import { deferred, tick } from '../../support/async.js'
 
 /**
  * 设置草稿控制器（零 React / 零 DOM）：ADR-0192 的版本核验、权限冲突阻断、跨字段闸、
@@ -33,8 +34,6 @@ function setup(options: FakeConfigFormsOptions = {}) {
   controllers.push(controller)
   return { forms, surface, controller, dropped }
 }
-
-const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
 describe('ConfigDraftController 状态投影', () => {
   it('加载中 / 读失败 / 条目不可用分别落态，就绪时投影字段与覆盖标记', () => {
@@ -136,7 +135,7 @@ describe('ConfigDraftController 跨字段闸与版本冲突', () => {
     expect(forms.mutateCalls).toHaveLength(0)
     controller.edit('searchParallel', '9', 1)
     controller.overwrite(1)
-    await settle()
+    await tick()
     expect(forms.mutateCalls).toHaveLength(1)
     expect(forms.mutateCalls[0]).toEqual({
       ns: ENTRY_ID,
@@ -202,7 +201,7 @@ describe('ConfigDraftController 跨字段闸与版本冲突', () => {
     controller.edit('agentRead', 'allow', stale.revision)
     expect(controller.getSnapshot()).toMatchObject({ blocked: null, invalid: false })
     controller.save()
-    await settle()
+    await tick()
     expect(forms.mutateCalls).toEqual([
       {
         ns: ENTRY_ID,
@@ -255,7 +254,7 @@ describe('ConfigDraftController 恢复继承与不安全基线', () => {
     expect(preview.fields.searchParallel.text).toBe('3')
     expect(forms.mutateCalls).toHaveLength(0)
     controller.save()
-    await settle()
+    await tick()
     expect(forms.mutateCalls[0]?.ops).toEqual([{ op: 'unset', path: ['searchParallel'] }])
 
     const local = setup({ value: { proxyUrl: 'http://a' } })
@@ -263,7 +262,7 @@ describe('ConfigDraftController 恢复继承与不安全基线', () => {
     local.controller.reset('proxyUrl', 0)
     expect(local.controller.getSnapshot()).toMatchObject({ status: 'ready', dirty: false })
     local.controller.save()
-    await settle()
+    await tick()
     expect(local.forms.mutateCalls).toHaveLength(0)
   })
 
@@ -281,7 +280,7 @@ describe('ConfigDraftController 恢复继承与不安全基线', () => {
     expect(state.fields.agentTools.text).toBe('off')
     expect(state.fields.agentRead.text).toBe('deny')
     controller.save()
-    await settle()
+    await tick()
     expect(forms.mutateCalls[0]?.ops).toEqual([
       { op: 'set', path: ['agentRead'], value: 'deny' },
       { op: 'set', path: ['agentTools'], value: 'off' },
@@ -297,18 +296,48 @@ describe('ConfigDraftController 恢复继承与不安全基线', () => {
     controller.reset('agentTools', 0)
     expect(controller.getSnapshot()).toMatchObject({ status: 'ready', dirty: true })
     controller.save()
-    await settle()
+    await tick()
     expect(forms.mutateCalls[0]?.ops).toEqual([{ op: 'unset', path: ['agentTools'] }])
   })
 })
 
 describe('ConfigDraftController 保存与离页生命周期', () => {
+  it('一次保存合并全部修改，下一次保存沿用已回读的修订号', async () => {
+    const { controller, forms } = setup({ value: { searchParallel: 5, searchTimeoutMs: 15000 } })
+    controller.edit('searchParallel', '8', 0)
+    controller.edit('searchTimeoutMs', '20000', 0)
+    controller.save()
+    await tick()
+    expect(forms.mutateCalls).toEqual([
+      {
+        ns: ENTRY_ID,
+        revision: 0,
+        ops: [
+          { op: 'set', path: ['searchTimeoutMs'], value: 20000 },
+          { op: 'set', path: ['searchParallel'], value: 8 },
+        ],
+      },
+    ])
+    const saved = controller.getSnapshot()
+    if (saved.status !== 'ready') throw new Error('预期的就绪态')
+    expect(saved.revision).toBe(1)
+    controller.edit('searchParallel', '9', saved.revision)
+    controller.save()
+    await tick()
+    expect(forms.mutateCalls).toHaveLength(2)
+    expect(forms.mutateCalls[1]).toEqual({
+      ns: ENTRY_ID,
+      revision: 1,
+      ops: [{ op: 'set', path: ['searchParallel'], value: 9 }],
+    })
+  })
+
   it('同版本被拒记翻译后的失败文案，放弃修改清空草稿与失败', async () => {
     const { controller, forms } = setup({ value: { searchParallel: 5 }, mutateFailure: true })
     controller.edit('searchParallel', '8', 0)
     controller.save()
     expect(controller.getSnapshot()).toMatchObject({ status: 'ready', saving: true })
-    await settle()
+    await tick()
     expect(controller.getSnapshot()).toMatchObject({
       status: 'ready',
       saving: false,
@@ -320,47 +349,36 @@ describe('ConfigDraftController 保存与离页生命周期', () => {
     expect(forms.mutateCalls).toHaveLength(1)
   })
 
-  it('在途写入期间拒绝再次保存、编辑与放弃；抛出异常原文进失败位', async () => {
-    const forms = fakeConfigForms({ value: { searchParallel: 5 } })
-    const surface: SettingsSurface = { form: forms.get(ENTRY_ID), mirror: forms.describe() }
-    let resolveMutation: (accepted: boolean) => void = () => {}
-    const mutate = vi.fn(
-      () =>
-        new Promise<boolean>((resolve) => {
-          resolveMutation = resolve
-        }),
-    )
+  it('在途写入期间拒绝再次保存、编辑与放弃', async () => {
+    const { controller, surface } = setup({ value: { searchParallel: 5 } })
+    const pending = deferred<boolean>()
+    const mutate = vi.fn(() => pending.promise)
     surface.form.mutate = mutate
-    const controller = new ConfigDraftController({ surface, translate: () => zhTranslate })
-    controllers.push(controller)
-    controller.start()
     controller.edit('searchParallel', '8', 0)
     controller.save()
     expect(controller.getSnapshot()).toMatchObject({ status: 'ready', saving: true })
     controller.save()
     controller.edit('searchParallel', '9', 0)
     controller.discard()
-    expect(controller.getSnapshot()).toMatchObject({ status: 'ready', saving: true, dirty: true })
-    resolveMutation(true)
-    await settle()
+    expect(controller.getSnapshot()).toMatchObject({
+      status: 'ready',
+      saving: true,
+      dirty: true,
+      fields: { searchParallel: { text: '8' } },
+    })
+    pending.resolve(true)
+    await tick()
     expect(mutate).toHaveBeenCalledTimes(1)
     expect(controller.getSnapshot()).toMatchObject({ status: 'ready', saving: false, dirty: false })
+  })
 
-    const failing = fakeConfigForms({ value: { searchParallel: 5 } })
-    const failingSurface: SettingsSurface = { form: failing.get(ENTRY_ID), mirror: failing.describe() }
-    failingSurface.form.mutate = vi.fn(async () => {
-      throw new Error('写入队列已断开')
-    })
-    const failingController = new ConfigDraftController({
-      surface: failingSurface,
-      translate: () => zhTranslate,
-    })
-    controllers.push(failingController)
-    failingController.start()
-    failingController.edit('searchParallel', '8', 0)
-    failingController.save()
-    await settle()
-    expect(failingController.getSnapshot()).toMatchObject({
+  it('宿主抛出的异常原文进入失败提示并保留草稿', async () => {
+    const { controller, surface } = setup({ value: { searchParallel: 5 } })
+    surface.form.mutate = vi.fn().mockRejectedValue(new Error('写入队列已断开'))
+    controller.edit('searchParallel', '8', 0)
+    controller.save()
+    await tick()
+    expect(controller.getSnapshot()).toMatchObject({
       status: 'ready',
       saving: false,
       failure: '写入队列已断开',
@@ -384,34 +402,17 @@ describe('ConfigDraftController 保存与离页生命周期', () => {
     rejected.controller.save()
     rejected.controller.dispose()
     expect(rejected.dropped).toEqual([])
-    await settle()
+    await tick()
     expect(rejected.dropped).toEqual([1])
 
-    const acceptedForms = fakeConfigForms({ value: { searchParallel: 5 } })
-    const acceptedSurface: SettingsSurface = {
-      form: acceptedForms.get(ENTRY_ID),
-      mirror: acceptedForms.describe(),
-    }
-    let resolveAccepted: (accepted: boolean) => void = () => {}
-    acceptedSurface.form.mutate = vi.fn(
-      () =>
-        new Promise<boolean>((resolve) => {
-          resolveAccepted = resolve
-        }),
-    )
-    const acceptedDropped: number[] = []
-    const accepted = new ConfigDraftController({
-      surface: acceptedSurface,
-      translate: () => zhTranslate,
-      reportDropped: (count) => acceptedDropped.push(count),
-    })
-    controllers.push(accepted)
-    accepted.start()
-    accepted.edit('searchParallel', '8', 0)
-    accepted.save()
-    accepted.dispose()
-    resolveAccepted(true)
-    await settle()
-    expect(acceptedDropped).toEqual([])
+    const accepted = setup({ value: { searchParallel: 5 } })
+    const pending = deferred<boolean>()
+    accepted.surface.form.mutate = () => pending.promise
+    accepted.controller.edit('searchParallel', '8', 0)
+    accepted.controller.save()
+    accepted.controller.dispose()
+    pending.resolve(true)
+    await tick()
+    expect(accepted.dropped).toEqual([])
   })
 })

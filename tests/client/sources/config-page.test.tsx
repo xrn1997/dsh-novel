@@ -19,19 +19,7 @@ import type { Registration } from '../fake-host.js'
 import { fakeCtx, fakeHost, fakeConfigForms, fiberCleanupOf, type FakeConfigForms } from '../fake-host.js'
 import { must } from '../../support/fixture.js'
 
-/**
- * 面板设置页接入面：小说面板「设置」tab 里的「运行参数」表单。
- *
- * 钉两件事：
- *
- * **接线**——设置面经 `settings-surface` 可选交接；没有 `configForms` 时 tab 仍常驻、页内报不可用；
- * 有设置面时保存 = 一次 `mutate(ops, revision)`，恢复默认 = `unset`（撤用户层覆盖）。
- * 页面自己持有草稿与脏标记，写协议仍归宿主。
- *
- * **呈现**——行组件是本仓自绘的（每一行要带单位与人话换算），所以单位、人话回读、预设档、分区与
- * 「已覆盖」这几条都无人背书，必须在这里钉住：裸字节数（`209715200`）人眼读不出来，回读与预设档
- * 就是为了让它一眼读得出来。
- */
+/** 设置页验证表单接线、交互与可访问性，写入版本和冲突判定由 config-draft.test.ts 覆盖。 */
 
 afterEach(() => {
   cleanup()
@@ -86,10 +74,10 @@ function unit(container: HTMLElement, name: string) {
 function overridden(container: HTMLElement, name: string): boolean {
   return container.querySelector(`[data-novel-cfg-overridden="${name}"]`) !== null
 }
-/** 预设铺成一行分段按钮：直接点那一档（值仍是原始数，档位是人话量纲）。 */
-function pickPreset(view: { container: HTMLElement }, name: string, option: string): void {
-  const row = must(view.container.querySelector<HTMLElement>(`[data-novel-cfg-row="${name}"]`), `字段行 ${name}`)
-  fireEvent.click(within(row).getByRole('button', { name: option }))
+async function saveChanges(settings: FakeConfigForms) {
+  fireEvent.click(screen.getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
+  return must(settings.mutateCalls[0], '设置写入')
 }
 
 /** 切到某个分区：导航项按分区文案键锚。一次只放当前分区，字段不在这一屏就不可见。 */
@@ -200,14 +188,20 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     expect(unit(view.container, 'ttsDirectorMaxFragments')).toBe('片')
   })
 
-  it('读的是本插件的条目：表单和播放层共享条目，写入带同一个条目 id', async () => {
-    const settings = fakeConfigForms({ value: { searchParallel: 5 } })
-    await mountConfigPage(settings)
+  it('表单与播放层共享插件条目，草稿保存后才标为用户覆盖', async () => {
+    const { settings, view } = await mountConfigPage(fakeConfigForms({ value: { searchParallel: 5 } }))
     expect(settings.entries.filter((id) => id === 'dsh-novel')).toEqual(['dsh-novel'])
-    fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
-    expect(settings.mutateCalls[0]?.ns).toBe('dsh-novel')
+    const field = screen.getByLabelText<HTMLInputElement>('搜索并发源数')
+    expect(overridden(view.container, 'searchParallel')).toBe(false)
+    fireEvent.change(field, { target: { value: '8' } })
+    expect(overridden(view.container, 'searchParallel')).toBe(false)
+    expect(await saveChanges(settings)).toEqual({
+      ns: 'dsh-novel',
+      revision: 0,
+      ops: [{ op: 'set', path: ['searchParallel'], value: 8 }],
+    })
+    await waitFor(() => expect(overridden(view.container, 'searchParallel')).toBe(true))
+    expect(field.value).toBe('8')
   })
 
   it('裸字节数 / 毫秒都配人话回读：209715200 → 200 MB，15000 → 15 秒，300 → 300 毫秒', async () => {
@@ -232,9 +226,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     const select = screen.getByLabelText<HTMLSelectElement>('移出书架')
     expect([...select.options].map((option) => option.value)).toEqual(['deny', 'ask'])
     fireEvent.change(select, { target: { value: 'deny' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
-    expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'set', path: ['agentShelfRemove'], value: 'deny' }])
+    expect((await saveChanges(settings)).ops).toEqual([{ op: 'set', path: ['agentShelfRemove'], value: 'deny' }])
   })
 
   it('枚举位是下拉：三档、回显当前值、选完保存写 set', async () => {
@@ -248,42 +240,37 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
       '关闭',
     ])
     fireEvent.change(select, { target: { value: 'off' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
-    expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'set', path: ['agentTools'], value: 'off' }])
+    expect((await saveChanges(settings)).ops).toEqual([{ op: 'set', path: ['agentTools'], value: 'off' }])
   })
 
-  it('枚举位的宿主值不在候选里 / 还没设置：先把现状摆出来，不静默改成第一档', async () => {
-    const unsetView = await mountConfigPage(fakeConfigForms({ value: { agentTools: '' } }))
-    gotoSection(unsetView.view.container, 'config.group.agent')
-    const unset = screen.getByLabelText<HTMLSelectElement>('AI 工具暴露')
-    expect(unset.value).toBe('')
-    const placeholder = must(unset.options[0], '未设置占位项')
-    expect(placeholder.disabled, '占位项只用来显示现状，不可选').toBe(true)
-    expect(placeholder.textContent).toBe('（未设置）')
-    expect(unset.getAttribute('aria-invalid'), '没设置不是合法候选值：页面如实标红').toBe('true')
-    cleanup()
-    const unknownView = await mountConfigPage(fakeConfigForms({ value: { agentTools: 'legacy' } }))
-    gotoSection(unknownView.view.container, 'config.group.agent')
-    const unknown = screen.getByLabelText<HTMLSelectElement>('AI 工具暴露')
-    expect(unknown.value).toBe('legacy')
-    const current = must(unknown.options[0], '未知值占位项')
-    expect(current.disabled, '未知值也不是候选，不许用户再选它').toBe(true)
-    expect(current.textContent, '未知值原样显示，不伪装成「未设置」').toBe('legacy')
+  it.each([
+    ['', '（未设置）'],
+    ['legacy', 'legacy'],
+  ])('非候选枚举值 "%s" 只读回显，不静默选择第一档', async (value, label) => {
+    const { view } = await mountConfigPage(fakeConfigForms({ value: { agentTools: value } }))
+    gotoSection(view.container, 'config.group.agent')
+    const select = screen.getByLabelText<HTMLSelectElement>('AI 工具暴露')
+    expect(select.value).toBe(value)
+    const current = must(select.options[0], '非候选值占位项')
+    expect(current.disabled).toBe(true)
+    expect(current.textContent).toBe(label)
+    expect(select.getAttribute('aria-invalid')).toBe('true')
   })
 
-  it('点预设档写入整字节数，省掉手敲九位', async () => {
-    const { view, settings } = await mountConfigPage(fakeConfigForms({ value: { cacheMaxBytes: 209715200 } }))
-    gotoSection(view.container, 'config.group.storage')
-    pickPreset(view, 'cacheMaxBytes', '500 MB')
-    expect(screen.getByLabelText<HTMLInputElement>('磁盘缓存上限').value).toBe('524288000')
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
-    expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'set', path: ['cacheMaxBytes'], value: 524288000 }])
-    expect(settings.mutateCalls[0]?.revision).toBe(0)
+  it.each([
+    ['storage', 'cacheMaxBytes', '磁盘缓存上限', 209715200, '500 MB', 524288000],
+    ['tts', 'ttsDefaultRate', '默认语速', 1, '1.2', 1.2],
+    ['tts', 'ttsCacheMaxBytes', '朗读音频缓存上限', 134217728, '256 MB', 268435456],
+  ] as const)('%s 分区的 %s 预设回填原始数值并按数值提交', async (section, key, label, initial, option, expected) => {
+    const { view, settings } = await mountConfigPage(fakeConfigForms({ value: { [key]: initial } }))
+    gotoSection(view.container, `config.group.${section}`)
+    const row = must(view.container.querySelector<HTMLElement>(`[data-novel-cfg-row="${key}"]`), label)
+    fireEvent.click(within(row).getByRole('button', { name: option }))
+    expect(screen.getByLabelText<HTMLInputElement>(label).value).toBe(String(expected))
+    expect((await saveChanges(settings)).ops).toEqual([{ op: 'set', path: [key], value: expected }])
   })
 
-  it('启用章节导演但没选模型：保存被禁用并给出原因，一次 mutate 都不发', async () => {
+  it('启用章节导演后先提示缺少模型，选齐再一次提交三项', async () => {
     stubModelCatalog()
     const { view, settings } = await mountConfigPage(fakeConfigForms())
     gotoSection(view.container, 'config.group.ttsDirector')
@@ -303,13 +290,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     const save = screen.getByRole('button', { name: '保存' })
     expect(save.hasAttribute('disabled'), '没选模型时保存必须禁用').toBe(true)
     fireEvent.click(save)
-    expect(settings.mutateCalls, '禁用之外还要在写入前再判一次').toHaveLength(0)
-  })
-
-  it('选好服务商与模型后启用：一次 mutate 带齐三格', async () => {
-    stubModelCatalog()
-    const { view, settings } = await mountConfigPage(fakeConfigForms())
-    gotoSection(view.container, 'config.group.ttsDirector')
+    expect(settings.mutateCalls).toHaveLength(0)
 
     const provider = screen.getByLabelText<HTMLSelectElement>('模型服务商')
     await waitFor(() => expect(within(provider).getAllByRole('option').length).toBeGreaterThan(1))
@@ -318,24 +299,12 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     const model = await screen.findByLabelText<HTMLSelectElement>('模型')
     await waitFor(() => expect(within(model).getAllByRole('option').length).toBeGreaterThan(1))
     fireEvent.change(model, { target: { value: 'deepseek-reasoner' } })
-    fireEvent.click(screen.getByLabelText('启用章节导演'))
-
-    const save = screen.getByRole('button', { name: '保存' })
-    expect(save.hasAttribute('disabled'), '三格齐后不该阻塞').toBe(false)
-    fireEvent.click(save)
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
-    expect(settings.mutateCalls[0]?.ops).toEqual([
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存' }).disabled).toBe(false)
+    expect((await saveChanges(settings)).ops).toEqual([
       { op: 'set', path: ['ttsDirectorEnabled'], value: true },
       { op: 'set', path: ['ttsDirectorProvider'], value: 'deepseek' },
       { op: 'set', path: ['ttsDirectorModel'], value: 'deepseek-reasoner' },
     ])
-  })
-
-  it('未保存草稿与用户层覆盖分别标注', async () => {
-    const { view } = await mountConfigPage(fakeConfigForms({ value: { searchParallel: 5 } }))
-    expect(overridden(view.container, 'searchParallel')).toBe(false)
-    fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
-    expect(overridden(view.container, 'searchParallel')).toBe(false)
   })
 
   it('已覆盖字段先预览继承值，保存才发 unset', async () => {
@@ -350,37 +319,9 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     fireEvent.click(view.getByRole('button', { name: /恢复继承/ }))
     expect(settings.mutateCalls).toHaveLength(0)
     expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('3')
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
-    // 恢复默认走 unset 而非「把缺省值抄回去」：出厂值的主人始终是 schema，不是这一页。
-    expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'unset', path: ['searchParallel'] }])
+    expect((await saveChanges(settings)).ops).toEqual([{ op: 'unset', path: ['searchParallel'] }])
     await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('3'))
     expect(overridden(view.container, 'searchParallel')).toBe(false)
-  })
-
-  it('编辑并保存：mutate 收到 set 操作，成功后输入框回读新值', async () => {
-    const { settings } = await mountConfigPage(fakeConfigForms({ value: { searchParallel: 5 } }))
-    fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
-    expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'set', path: ['searchParallel'], value: 8 }])
-    expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('8')
-  })
-
-  it('多个脏字段合成一条原子写：一笔 mutate 带全部 set', async () => {
-    const { settings } = await mountConfigPage(
-      fakeConfigForms({
-        value: { searchParallel: 5, searchTimeoutMs: 15000 },
-      }),
-    )
-    fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
-    fireEvent.change(screen.getByLabelText('单源搜索超时'), { target: { value: '20000' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
-    expect(settings.mutateCalls[0]?.ops).toEqual([
-      { op: 'set', path: ['searchTimeoutMs'], value: 20000 },
-      { op: 'set', path: ['searchParallel'], value: 8 },
-    ])
   })
 
   it('只读部署：文案在、字段仍在但整体禁用、保存不可点', async () => {
@@ -398,19 +339,28 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     expect(screen.queryByRole('button', { name: '保存' })).toBeNull()
   })
 
-  it('宿主拒绝写入：报告失败，草稿保留供修改', async () => {
+  it.each([
+    { operation: '编辑', reset: false, expected: '0' },
+    { operation: '恢复继承', reset: true, expected: '3' },
+  ])('$operation 被拒后仍可看到草稿并放弃修改', async ({ reset, expected }) => {
     const { settings } = await mountConfigPage(
       fakeConfigForms({
         value: { searchParallel: 5 },
+        defaults: { searchParallel: 3 },
+        user: { searchParallel: 5 },
         mutateFailure: true,
       }),
     )
-    fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '0' } })
+    const field = screen.getByLabelText<HTMLInputElement>('搜索并发源数')
+    fireEvent.change(field, { target: { value: '0' } })
+    if (reset) fireEvent.click(screen.getByRole('button', { name: /恢复继承/ }))
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await screen.findByText(/保存没有成功/)
-    expect(screen.getByText(/保存没有成功/)).toBeTruthy()
-    expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('0')
-    expect(screen.getByRole('button', { name: '保存' })).toBeTruthy()
+    expect(field.value).toBe(expected)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存' }).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }))
+    expect(field.value).toBe('5')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存' }).disabled).toBe(true)
     expect(settings.mutateCalls).toHaveLength(1)
   })
 
@@ -418,18 +368,6 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     await mountConfigPage(fakeConfigForms({ describeFailure: 'settings provider not mounted' }))
     expect(screen.getByText('读取运行参数失败，设置服务暂时不可用。')).toBeTruthy()
     expect(screen.getByText('settings provider not mounted')).toBeTruthy()
-  })
-
-  it('连续保存：第二笔写带上一笔成功后的新修订号', async () => {
-    const { settings } = await mountConfigPage(fakeConfigForms({ value: { searchParallel: 5 } }))
-    fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
-    fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '9' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(2))
-    expect(settings.mutateCalls[0]?.revision).toBe(0)
-    expect(settings.mutateCalls[1]?.revision).toBe(1)
   })
 
   it('恢复工具档位先显示继承值，保存后才会开启', async () => {
@@ -443,9 +381,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     fireEvent.click(screen.getByRole('button', { name: /恢复继承/ }))
     expect(settings.mutateCalls).toHaveLength(0)
     expect(screen.getByLabelText<HTMLSelectElement>('AI 工具暴露').value).toBe('always')
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
-    expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'unset', path: ['agentTools'] }])
+    expect((await saveChanges(settings)).ops).toEqual([{ op: 'unset', path: ['agentTools'] }])
   })
 
   it('AI 工具关闭时权限下拉禁用并常显说明；把暴露档改开即可编辑', async () => {
@@ -482,6 +418,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     await screen.findByText(/重新选择 AI 工具权限/)
     expect(select.value).toBe('allow')
+    expect(screen.queryByRole('button', { name: '覆盖保存' })).toBeNull()
     expect(screen.getByText('请重新选择此项')).toBeTruthy()
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存' }).disabled).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: '放弃修改' }))
@@ -503,41 +440,21 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     fireEvent.keyDown(input, { key: 's', ctrlKey: true })
     expect(settings.mutateCalls).toHaveLength(0)
     fireEvent.click(screen.getByRole('button', { name: '覆盖保存' }))
-    await waitFor(() =>
-      expect(settings.mutateCalls).toEqual([
-        {
-          ns: 'dsh-novel',
-          ops: [{ op: 'set', path: ['searchParallel'], value: 8 }],
-          revision: 2,
-        },
-      ]),
-    )
-  })
-
-  it('恢复继承被拒后保留草稿，可放弃修改', async () => {
-    const settings = fakeConfigForms({
-      value: { searchParallel: 5 },
-      defaults: { searchParallel: 3 },
-      user: { searchParallel: 5 },
-      mutateFailure: true,
+    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
+    expect(settings.mutateCalls[0]).toMatchObject({
+      revision: 2,
+      ops: [{ op: 'set', path: ['searchParallel'], value: 8 }],
     })
-    await mountConfigPage(settings)
-    fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
-    fireEvent.click(screen.getByRole('button', { name: /恢复继承/ }))
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await screen.findByText(/保存没有成功/)
-    expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('3')
-    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }))
-    expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('5')
   })
 
-  it('只有本地草稿时，恢复继承只撤草稿、不触远程', async () => {
-    const settings = fakeConfigForms({ value: { searchParallel: 5 } })
-    await mountConfigPage(settings)
-    fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
-    fireEvent.click(screen.getByRole('button', { name: /恢复继承/ }))
+  it.each(['恢复继承', '放弃修改'])('未覆盖的字段点「%s」只撤草稿，不写宿主', async (name) => {
+    const { settings } = await mountConfigPage(fakeConfigForms({ value: { searchParallel: 5 } }))
+    const input = screen.getByLabelText<HTMLInputElement>('搜索并发源数')
+    fireEvent.change(input, { target: { value: '8' } })
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(name) }))
+    expect(input.value).toBe('5')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存' }).disabled).toBe(true)
     expect(settings.mutateCalls).toHaveLength(0)
-    expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('5')
   })
 
   it('文本位清空：发 unset 而不是写空串', async () => {
@@ -548,19 +465,7 @@ describe('面板设置页', { timeout: SLOW_PAGE }, () => {
     const { view } = await mountConfigPage(settings)
     gotoSection(view.container, 'config.group.network')
     fireEvent.change(screen.getByLabelText('出站代理'), { target: { value: '' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
-    expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'unset', path: ['proxyUrl'] }])
-  })
-
-  it('放弃修改：草稿清空，保存回到不可点', async () => {
-    const settings = fakeConfigForms({ value: { searchParallel: 5 } })
-    await mountConfigPage(settings)
-    fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
-    fireEvent.click(screen.getByRole('button', { name: '放弃修改' }))
-    expect(screen.getByLabelText<HTMLInputElement>('搜索并发源数').value).toBe('5')
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存' }).disabled).toBe(true)
-    expect(settings.mutateCalls).toHaveLength(0)
+    expect((await saveChanges(settings)).ops).toEqual([{ op: 'unset', path: ['proxyUrl'] }])
   })
 })
 
@@ -605,9 +510,7 @@ describe('配置页的小数位（语速 / 音量）', { timeout: SLOW_PAGE }, (
     fireEvent.change(input, { target: { value: '0.8' } })
     expect(input.getAttribute('aria-invalid')).toBeNull()
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '保存' }).disabled).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
-    expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'set', path: ['ttsDefaultRate'], value: 0.8 }])
+    expect((await saveChanges(settings)).ops).toEqual([{ op: 'set', path: ['ttsDefaultRate'], value: 0.8 }])
   })
 
   it('abc / 负数 / 多个小数点都拒绝：原地报错、草稿保留、保存不可点', async () => {
@@ -633,26 +536,6 @@ describe('配置页的小数位（语速 / 音量）', { timeout: SLOW_PAGE }, (
     gotoSection(view.container, 'config.group.tts')
     expect(readback(view.container, 'ttsDefaultRate')).toBe('1.2')
     expect(readback(view.container, 'ttsDefaultVolume')).toBe('1')
-  })
-
-  it('语速预设档写小数倍率', async () => {
-    const { view, settings } = await mountConfigPage(fakeConfigForms({ value: { ttsDefaultRate: 1 } }))
-    gotoSection(view.container, 'config.group.tts')
-    pickPreset(view, 'ttsDefaultRate', '1.2')
-    expect(screen.getByLabelText<HTMLInputElement>('默认语速').value).toBe('1.2')
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
-    expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'set', path: ['ttsDefaultRate'], value: 1.2 }])
-  })
-
-  it('朗读缓存上限的预设档也写整字节数', async () => {
-    const { view, settings } = await mountConfigPage(fakeConfigForms({ value: { ttsCacheMaxBytes: 134217728 } }))
-    gotoSection(view.container, 'config.group.tts')
-    pickPreset(view, 'ttsCacheMaxBytes', '256 MB')
-    expect(screen.getByLabelText<HTMLInputElement>('朗读音频缓存上限').value).toBe('268435456')
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
-    await waitFor(() => expect(settings.mutateCalls).toHaveLength(1))
-    expect(settings.mutateCalls[0]?.ops).toEqual([{ op: 'set', path: ['ttsCacheMaxBytes'], value: 268435456 }])
   })
 })
 
@@ -1036,9 +919,13 @@ describe('配置页的导航 / 搜索 / 仅看已改', { timeout: SLOW_PAGE }, (
     expect(screen.queryByRole('group', { name: '书源管理' })).toBeNull()
   })
 
-  it('仅看已改：只留脏字段，再点一次复原', async () => {
+  it('未保存修改同时更新导航标记和「仅看已改」筛选结果', async () => {
     const { view } = await mountConfigPage()
+    const nav = within(within(view.container).getByRole('navigation'))
+    expect(nav.queryByRole('img', { name: /已改/ })).toBeNull()
     fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
+    expect(nav.getByRole('button', { name: /搜索.*已改 1 项/ })).toBeTruthy()
+    expect(nav.getAllByRole('img', { name: /已改/ })).toHaveLength(1)
     const only = screen.getByRole('button', { name: '仅看已改' })
     fireEvent.click(only)
     expect(rowNames(view.container)).toEqual(['searchParallel'])
@@ -1046,15 +933,6 @@ describe('配置页的导航 / 搜索 / 仅看已改', { timeout: SLOW_PAGE }, (
     fireEvent.click(only)
     expect(only.getAttribute('aria-pressed')).toBe('false')
     expect(rowNames(view.container)).toEqual(['searchTimeoutMs', 'searchParallel'])
-  })
-
-  it('导航圆点报未保存：改动落在哪个分区一眼可见', async () => {
-    const { view } = await mountConfigPage()
-    const nav = within(within(view.container).getByRole('navigation'))
-    expect(nav.queryByRole('img', { name: /已改/ })).toBeNull()
-    fireEvent.change(screen.getByLabelText('搜索并发源数'), { target: { value: '8' } })
-    expect(nav.getByRole('button', { name: /搜索.*已改 1 项/ })).toBeTruthy()
-    expect(nav.getAllByRole('img', { name: /已改/ })).toHaveLength(1)
   })
 
   it('回车跳到第一条命中：切到它所属的那一页并聚焦那一格', async () => {
@@ -1257,11 +1135,5 @@ describe('配置页的快捷键与离开提示', { timeout: SLOW_PAGE }, () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }))
     view.unmount()
     await waitFor(() => expect(transientEntries()[0]?.label).toContain('未保存'))
-  })
-
-  it('没有脏字段离开：不留痕', async () => {
-    const { view } = await mountConfigPage()
-    view.unmount()
-    expect(transientEntries()).toHaveLength(0)
   })
 })
