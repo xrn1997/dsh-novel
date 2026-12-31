@@ -1,4 +1,5 @@
 import { AGENT_CAPABILITIES, AGENT_KEYS, type AgentCapability } from '../../packages/shared/src/config-names.js'
+import type { ConfigDraftReady, ConfigDraftStore } from '../../packages/client/src/sources/config-draft.js'
 
 const ok = { text: '5', overridden: false, invalid: false, dirty: false }
 /** 设置首屏样本，包括显式覆盖的本地导入上限。 */
@@ -25,4 +26,28 @@ export const fields = {
   ttsDirectorTimeoutMs: { text: '8000', overridden: false, invalid: false, dirty: false },
   ttsDirectorMaxFragments: { text: '40', overridden: false, invalid: false, dirty: false },
 }
-export const actions = { onEdit: () => {}, onReset: () => {}, onSave: () => {}, onDiscard: () => {} }
+/** 静态渲染（几何门）用的固定快照草稿：首屏就绪、无动作副作用，快照身份稳定可供 SSR 订阅。 */
+export function draftOf(overrides: Partial<ConfigDraftReady> = {}): ConfigDraftStore {
+  const state: ConfigDraftReady = {
+    status: 'ready',
+    revision: 0,
+    writable: true,
+    fields,
+    dirty: false,
+    invalid: false,
+    saving: false,
+    failure: null,
+    blocked: null,
+    needsOverwrite: false,
+    ...overrides,
+  }
+  return {
+    getSnapshot: () => state,
+    subscribe: () => () => {},
+    edit: () => {},
+    reset: () => {},
+    discard: () => {},
+    save: () => {},
+    overwrite: () => {},
+  }
+}

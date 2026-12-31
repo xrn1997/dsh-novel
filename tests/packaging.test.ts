@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import path from 'node:path'
 import * as semver from 'semver'
-import { ENTRY_ID } from '../packages/client/src/sources/config-page-types.js'
+import { ENTRY_ID } from '../packages/client/src/sources/config-settings.js'
 import { must } from './support/fixture.js'
 import { at, isRecord, jsonOf, recordAt, stringsAt, textAt } from './support/manifest.js'
 

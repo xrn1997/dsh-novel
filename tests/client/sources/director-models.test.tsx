@@ -2,9 +2,13 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { zhTranslate } from '../../../packages/client/src/copy/index.js'
-import type { FieldState } from '../../../packages/client/src/sources/config-draft.js'
+import type {
+  ConfigDraftReady,
+  ConfigDraftStore,
+  FieldState,
+} from '../../../packages/client/src/sources/config-draft.js'
 import { FIELD_NAMES, type FieldName } from '../../../packages/client/src/sources/config-fields.js'
-import { NovelConfigPageView } from '../../../packages/client/src/sources/config-page.js'
+import { NovelConfigPageView } from '../../../packages/client/src/sources/config-page-view.js'
 import {
   modelChoices,
   modelKnown,
@@ -36,31 +40,49 @@ function makeFields(overrides: Partial<Record<FieldName, Partial<FieldState>>> =
   return Object.fromEntries(entries) as Record<FieldName, FieldState>
 }
 
+function makeDraft(fields: Record<FieldName, FieldState>, edit: ConfigDraftStore['edit'] = vi.fn()): ConfigDraftStore {
+  const state: ConfigDraftReady = {
+    status: 'ready',
+    revision: 0,
+    writable: true,
+    fields,
+    dirty: false,
+    invalid: false,
+    saving: false,
+    failure: null,
+    blocked: null,
+    needsOverwrite: false,
+  }
+  return {
+    getSnapshot: () => state,
+    subscribe: () => () => {},
+    edit,
+    reset: () => {},
+    discard: () => {},
+    save: () => {},
+    overwrite: () => {},
+  }
+}
+
 function renderDirectorPage(
   opts: {
     initialSection?: 'config.group.search' | 'config.group.ttsDirector'
     provider?: string
     model?: string
-    onEdit?: (name: FieldName, text: string) => void
+    onEdit?: ConfigDraftStore['edit']
   } = {},
 ) {
   const onEdit = opts.onEdit ?? vi.fn()
   const utils = render(
     <NovelConfigPageView
       t={zhTranslate}
-      writable={true}
-      fields={makeFields({
-        ttsDirectorProvider: { text: opts.provider ?? '' },
-        ttsDirectorModel: { text: opts.model ?? '' },
-      })}
-      dirty={false}
-      invalid={false}
-      saving={false}
-      failure={null}
-      onEdit={onEdit}
-      onReset={vi.fn()}
-      onSave={vi.fn()}
-      onDiscard={vi.fn()}
+      draft={makeDraft(
+        makeFields({
+          ttsDirectorProvider: { text: opts.provider ?? '' },
+          ttsDirectorModel: { text: opts.model ?? '' },
+        }),
+        onEdit,
+      )}
       initialSection={opts.initialSection ?? 'config.group.ttsDirector'}
       withStyles={false}
     />,
@@ -197,19 +219,13 @@ describe('章节导演模型目录四种界面态', () => {
     rerender(
       <NovelConfigPageView
         t={zhTranslate}
-        writable={true}
-        fields={makeFields({
-          ttsDirectorProvider: { text: 'deepseek' },
-          ttsDirectorModel: { text: 'removed-m' },
-        })}
-        dirty={false}
-        invalid={false}
-        saving={false}
-        failure={null}
-        onEdit={onEdit}
-        onReset={vi.fn()}
-        onSave={vi.fn()}
-        onDiscard={vi.fn()}
+        draft={makeDraft(
+          makeFields({
+            ttsDirectorProvider: { text: 'deepseek' },
+            ttsDirectorModel: { text: 'removed-m' },
+          }),
+          onEdit,
+        )}
         initialSection="config.group.ttsDirector"
         withStyles={false}
       />,
@@ -217,7 +233,7 @@ describe('章节导演模型目录四种界面态', () => {
     expect(screen.getByText('当前模型不在该服务商的清单里了（仍保留已保存的选择）。')).toBeTruthy()
 
     fireEvent.change(provider, { target: { value: 'empty-p' } })
-    expect(onEdit).toHaveBeenCalledWith('ttsDirectorProvider', 'empty-p')
-    expect(onEdit).toHaveBeenCalledWith('ttsDirectorModel', '')
+    expect(onEdit).toHaveBeenCalledWith('ttsDirectorProvider', 'empty-p', 0)
+    expect(onEdit).toHaveBeenCalledWith('ttsDirectorModel', '', 0)
   })
 })

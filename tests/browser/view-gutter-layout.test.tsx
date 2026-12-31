@@ -12,9 +12,9 @@ import { panelShelf } from '../../packages/client/src/shelf/panel-shelf.js'
 import { SettingsSection } from '../../packages/client/src/sources/views/SettingsSection.js'
 import { NovelStyles } from '../../packages/client/src/styles.js'
 import { makeCoreDeps, makeDeps } from '../client/fake-deps.js'
-import { NovelConfigPageView } from '../../packages/client/src/sources/config-page.js'
+import { NovelConfigPageView } from '../../packages/client/src/sources/config-page-view.js'
 import { zhTranslate } from '../../packages/client/src/copy/index.js'
-import { actions, fields } from './config-fixture.js'
+import { draftOf } from './config-fixture.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
 import { launchBrowser } from './epub-host.js'
 
@@ -44,16 +44,7 @@ function settingsMarkup(width: number): string {
     <div className="novel-root" data-novel-root data-novel-scope style={{ width }}>
       <NovelStyles />
       <div className="novel-view" data-novel-view="settings">
-        <NovelConfigPageView
-          t={zhTranslate}
-          writable
-          fields={fields}
-          dirty={false}
-          invalid={false}
-          saving={false}
-          failure={null}
-          {...actions}
-        />
+        <NovelConfigPageView t={zhTranslate} draft={draftOf()} />
       </div>
     </div>,
   )

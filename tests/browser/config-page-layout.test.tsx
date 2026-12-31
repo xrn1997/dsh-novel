@@ -3,9 +3,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Browser } from 'playwright'
 import { AGENT_KEYS } from '../../packages/shared/src/config-names.js'
-import { actions, fields } from './config-fixture.js'
-import { NovelConfigPageView, watchSavebarPin } from '../../packages/client/src/sources/config-page.js'
-import { savebarInset } from '../../packages/client/src/sources/config-page-view.js'
+import { draftOf, fields } from './config-fixture.js'
+import {
+  NovelConfigPageView,
+  savebarInset,
+  watchSavebarPin,
+} from '../../packages/client/src/sources/config-page-view.js'
 import { zhTranslate, type CopyKey } from '../../packages/client/src/copy/index.js'
 import { must } from '../support/fixture.js'
 import { BROWSER_GATE_ENABLED } from '../support/browser-gate.js'
@@ -127,15 +130,9 @@ function markupOf(options: MeasureOptions): string {
   return renderToStaticMarkup(
     <NovelConfigPageView
       t={zhTranslate}
-      writable
-      fields={fields}
-      dirty={false}
-      invalid={false}
-      saving={false}
-      failure={null}
+      draft={draftOf()}
       {...(options.section === undefined ? {} : { initialSection: options.section })}
-      {...(options.manager === true ? { engineManager: <div data-testid="engine-manager" /> } : {})}
-      {...actions}
+      {...(options.manager === true ? { engineManager: () => <div data-testid="engine-manager" /> } : {})}
     />,
   )
 }
@@ -430,17 +427,13 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
       const markup = renderToStaticMarkup(
         <NovelConfigPageView
           t={zhTranslate}
-          writable
-          fields={{
-            ...fields,
-            ttsDirectorEnabled: { ...fields.ttsDirectorEnabled, text: enabled ? 'true' : 'false' },
-          }}
-          dirty={false}
-          invalid={false}
-          saving={false}
-          failure={null}
+          draft={draftOf({
+            fields: {
+              ...fields,
+              ttsDirectorEnabled: { ...fields.ttsDirectorEnabled, text: enabled ? 'true' : 'false' },
+            },
+          })}
           initialSection={'config.group.ttsDirector'}
-          {...actions}
         />,
       )
       const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
@@ -470,17 +463,7 @@ describe.skipIf(!ENABLED)('浏览器几何：设置页「运行参数」的导�
       <div data-novel data-novel-root data-novel-scope className="novel-root" style={{ height: '900px' }}>
         <div data-novel-main className="novel-main">
           <div className="novel-view" data-novel-view="settings">
-            <NovelConfigPageView
-              t={zhTranslate}
-              writable
-              fields={fields}
-              dirty={false}
-              invalid={false}
-              saving={false}
-              failure={null}
-              initialSection={'config.group.network'}
-              {...actions}
-            />
+            <NovelConfigPageView t={zhTranslate} draft={draftOf()} initialSection={'config.group.network'} />
           </div>
         </div>
       </div>,

@@ -1,5 +1,4 @@
-import { ENTRY_ID } from '../sources/config-page-types.js'
-import { isRecord, type ConfigForms, type SettingsSurface } from '../sources/config-settings.js'
+import { ENTRY_ID, isRecord, type ConfigForms, type SettingsSurface } from '../sources/config-settings.js'
 import { createStore, useStore } from './store.js'
 
 const store = createStore<{ surface: SettingsSurface | null }>({ surface: null })

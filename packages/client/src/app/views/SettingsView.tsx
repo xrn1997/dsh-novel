@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useCopy } from '../../copy/index.js'
-import { NovelConfigCard } from '../../sources/config-page.js'
+import { NovelConfigCard } from '../../sources/config-page-view.js'
 import { useSettingsSurface } from '../settings-surface.js'
 
 /**

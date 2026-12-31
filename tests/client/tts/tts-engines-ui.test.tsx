@@ -25,7 +25,8 @@ import { apiGet, apiSend } from '../../../packages/client/src/app/api.js'
 import { engineKindOf, engineLabelOf } from '../../../packages/client/src/tts/engine-rows.js'
 import { EngineManager } from '../../../packages/client/src/tts/EngineManager.js'
 import { AGENT_CAPABILITIES, AGENT_KEYS, type AgentCapability } from '../../../packages/shared/src/config-names.js'
-import { NovelConfigCard, NovelConfigPageView } from '../../../packages/client/src/sources/config-page.js'
+import { NovelConfigCard, NovelConfigPageView } from '../../../packages/client/src/sources/config-page-view.js'
+import type { ConfigDraftReady, ConfigDraftStore } from '../../../packages/client/src/sources/config-draft.js'
 import { zhTranslate } from '../../../packages/client/src/copy/index.js'
 import { must, pick } from '../../support/fixture.js'
 import { fakeConfigForms } from '../fake-host.js'
@@ -837,20 +838,38 @@ describe('配置卡挂载', () => {
     ) as Record<AgentCapability, typeof field>),
     agentTools: field,
   }
-  const actions = { onEdit: () => {}, onReset: () => {}, onSave: () => {}, onDiscard: () => {} }
-
-  it('引擎管理是导航上的一页：切过去才挂载槽里的节点', () => {
-    const props = {
-      t: zhTranslate,
+  const draftOf = (): ConfigDraftStore => {
+    const state: ConfigDraftReady = {
+      status: 'ready',
+      revision: 0,
       writable: true,
       fields,
       dirty: false,
       invalid: false,
       saving: false,
       failure: null,
-      ...actions,
+      blocked: null,
+      needsOverwrite: false,
     }
-    const withSlot = render(<NovelConfigPageView {...props} engineManager={<div data-testid="engine-manager" />} />)
+    return {
+      getSnapshot: () => state,
+      subscribe: () => () => {},
+      edit: () => {},
+      reset: () => {},
+      discard: () => {},
+      save: () => {},
+      overwrite: () => {},
+    }
+  }
+
+  it('引擎管理是导航上的一页：切过去才挂载槽里的节点', () => {
+    const withSlot = render(
+      <NovelConfigPageView
+        t={zhTranslate}
+        draft={draftOf()}
+        engineManager={() => <div data-testid="engine-manager" />}
+      />,
+    )
     // 不在这一页就不挂载（引擎清单是网络读面）：缺省落在第一个分区
     expect(withSlot.queryByTestId('engine-manager')).toBeNull()
     fireEvent.click(
@@ -863,23 +882,12 @@ describe('配置卡挂载', () => {
     expect(within(page).getByTestId('engine-manager')).toBeTruthy()
     withSlot.unmount()
 
-    const plain = render(<NovelConfigPageView {...props} />)
+    const plain = render(<NovelConfigPageView t={zhTranslate} draft={draftOf()} />)
     expect(plain.queryByTestId('engine-manager')).toBeNull()
   })
 
   it('槽里的节点不参与静态渲染的取数：静态渲染没有引擎标题', () => {
-    const plain = render(
-      <NovelConfigPageView
-        t={zhTranslate}
-        writable
-        fields={fields}
-        dirty={false}
-        invalid={false}
-        saving={false}
-        failure={null}
-        {...actions}
-      />,
-    )
+    const plain = render(<NovelConfigPageView t={zhTranslate} draft={draftOf()} />)
     expect(plain.queryByText('引擎管理')).toBeNull()
   })
 })

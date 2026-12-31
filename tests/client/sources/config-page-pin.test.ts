@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { watchSavebarPin } from '../../../packages/client/src/sources/config-page.js'
-import { savebarInset } from '../../../packages/client/src/sources/config-page-view.js'
+import { savebarInset, watchSavebarPin } from '../../../packages/client/src/sources/config-page-view.js'
 
 /**
  * 保存条吸底的量法：`watchSavebarPin` 只在保存条**被吸住**时量缝，把宿主滚动区底部的那段

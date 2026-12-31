@@ -1,9 +1,10 @@
 import { useShortcut, useShortcutHint } from '../ui/shortcuts.js'
 import { Icon } from '../ui/icons.js'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { dirtyCountOf, useConfigDraft, type FieldState } from './config-draft.js'
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { ConfigDraftController, dirtyCountOf, type ConfigDraftReady, type ConfigDraftStore } from './config-draft.js'
 import { FIELDS, type FieldName } from './config-fields.js'
 import type { SettingsSurface } from './config-settings.js'
+import { pushError } from '../app/transient.js'
 import { useConfigIndex, CONFIG_PAGES, type ConfigPage } from './config-index.js'
 import { AGENT_SECTIONS, TTS_DIRECTOR_GROUP, type NavSectionKey } from './config-groups.js'
 import {
@@ -153,67 +154,36 @@ function GroupHead({ groupKey }: { groupKey: NavSectionKey }): ReactNode {
   )
 }
 
-/** 设置表单只负责草稿，保存时一次提交所有 set 和 unset。 */
-function NovelConfigCardBody({
-  surface,
-  withStyles = true,
-}: {
-  surface: SettingsSurface
-  withStyles?: boolean
-}): ReactNode {
-  const t = useCopy()
-  const state = useConfigDraft(surface, t)
-
-  if (state.status === 'loading') {
-    return (
-      <section data-novel-scope className="novel-cfg">
-        {withStyles ? <NovelStyles /> : null}
-        <p className="novel-cfg-note" role="status">
-          {t('common.loading')}
-        </p>
-      </section>
-    )
-  }
-  if (state.status === 'unavailable') return <Unavailable reason={state.reason} withStyles={withStyles} />
-
-  return (
-    <NovelConfigPageView
-      t={t}
-      writable={state.writable}
-      fields={state.fields}
-      dirty={state.dirty}
-      invalid={state.invalid}
-      saving={state.saving}
-      failure={state.failure}
-      blocked={state.blocked}
-      onEdit={state.edit}
-      onReset={state.reset}
-      onSave={state.save}
-      onOverwrite={state.overwrite}
-      onDiscard={state.discard}
-      engineManager={<EngineManager writable={state.writable} showTitle={false} />}
-      {...(withStyles ? {} : { withStyles: false })}
-    />
+/** 设置页的宿主接线：把设置面接到零 React 草稿控制器，视图自己订阅控制器状态。 */
+function useConfigDraft(surface: SettingsSurface, t: Translate): ConfigDraftController {
+  const translateRef = useRef(t)
+  translateRef.current = t
+  const controller = useMemo(
+    () =>
+      new ConfigDraftController({
+        surface,
+        translate: () => translateRef.current,
+        reportDropped: (count) => {
+          pushError(translateRef.current('config.droppedOnLeave', { n: count }))
+        },
+      }),
+    [surface],
   )
+  useEffect(() => {
+    controller.start()
+    return () => {
+      controller.dispose()
+    }
+  }, [controller])
+  return controller
 }
 
 export interface ConfigPageViewProps {
   t: Translate
-  writable: boolean
-  fields: Record<FieldName, FieldState>
-  dirty: boolean
-  invalid: boolean
-  saving: boolean
-  failure: string | null
-  /** 跨字段阻塞（启用章节导演但没选模型）：保存条常显原因，保存按钮同时禁用。 */
-  blocked?: CopyKey | null
-  onEdit: (name: FieldName, text: string) => void
-  onReset: (name: FieldName) => void
-  onSave: () => void
-  onOverwrite?: (() => void) | undefined
-  onDiscard: () => void
-  /** 听书组的对象数据管理区（引擎清单）。静态渲染（几何门）不传：那一层不取数。 */
-  engineManager?: ReactNode
+  /** 草稿控制器：视图直接订阅它（生产是宿主 configForms 的适配器，静态渲染是固定快照假件）。 */
+  draft: ConfigDraftStore
+  /** 听书组的对象数据管理区（引擎清单）。按 writable 构造，静态渲染（几何门）不传：那一层不取数。 */
+  engineManager?: ((writable: boolean) => ReactNode) | undefined
   /** 静态渲染 / 几何门的导航种子：生产不传，落在第一个分区。 */
   initialSection?: CopyKey
   /** 样式层是否自带：面板根（`NovelView`）已注入时传 false，避免同一棵树里两份 NOVEL_CSS。 */
@@ -289,24 +259,23 @@ export function watchSavebarPin(bar: HTMLElement, card: HTMLElement): () => void
  * 搜索是跨页的临时视图：搜索词非空时右侧按页列出全部命中项、导航改报命中数；回车跳到第一条命中
  * （切到它所属的那一页、滚动并聚焦那一行）。
  */
-export function NovelConfigPageView({
+function ConfigPageReady({
   t,
-  writable,
-  fields,
-  dirty,
-  invalid,
-  saving,
-  failure,
-  blocked,
-  onEdit,
-  onReset,
-  onSave,
-  onOverwrite,
-  onDiscard,
+  draft,
+  state,
   engineManager,
   initialSection,
   withStyles = true,
-}: ConfigPageViewProps): ReactNode {
+}: {
+  t: Translate
+  draft: ConfigDraftStore
+  state: ConfigDraftReady
+  engineManager?: ((writable: boolean) => ReactNode) | undefined
+  initialSection?: CopyKey | undefined
+  withStyles?: boolean
+}): ReactNode {
+  const { writable, fields, dirty, invalid, saving, failure, blocked } = state
+  const overwrite = state.needsOverwrite ? () => draft.overwrite(state.revision) : undefined
   const disabled = !writable || saving
   const agentToolsActive = fields.agentTools.text === 'always' || fields.agentTools.text === 'on-demand'
   const index = useConfigIndex({
@@ -317,7 +286,7 @@ export function NovelConfigPageView({
   const { cardRef, filterRef, page } = index
   const root = useRef<HTMLElement>(null)
   useShortcut('focusFilter', root, () => filterRef.current?.focus())
-  useShortcut('saveSettings', root, onSave)
+  useShortcut('saveSettings', root, draft.save)
   const filterKey = useShortcutHint('focusFilter')
   const saveKey = useShortcutHint('saveSettings')
   const savebarRef = useRef<HTMLDivElement | null>(null)
@@ -395,16 +364,16 @@ export function NovelConfigPageView({
         field={fields[name]}
         disabled={disabled || rowDisabled}
         onEdit={(text) => {
-          onEdit(name, text)
-          // 换服务商时，旧模型若不在新服务商的目录里就一并清掉：落盘一对不存在的组合比空着更难查。
+          draft.edit(name, text, state.revision)
+          // 换服务商时，旧模型若不在新服务器的目录里就一并清掉：落盘一对不存在的组合比空着更难查。
           if (
             name === 'ttsDirectorProvider' &&
             (text === '' || !modelsOf(catalog.catalog, text).some((choice) => choice.value === modelText))
           ) {
-            onEdit('ttsDirectorModel', '')
+            draft.edit('ttsDirectorModel', '', state.revision)
           }
         }}
-        onReset={() => onReset(name)}
+        onReset={() => draft.reset(name, state.revision)}
         {...(select === undefined ? {} : { select })}
       />
     )
@@ -440,164 +409,162 @@ export function NovelConfigPageView({
   }
 
   return (
-    <CopyProvider value={t}>
-      <section ref={root} data-novel-scope className="novel-cfg">
-        {/* 本页可以单飞（测试 / 独立挂载），也可能住进 NovelView（它已在根上注入）：按 withStyles 让位。 */}
-        {withStyles ? <NovelStyles /> : null}
-        <header className="novel-cfg-head">
-          <div className="novel-cfg-title">
-            <h3>{t('config.title')}</h3>
-            <p>{t('config.subtitle')}</p>
-          </div>
-          <div className="novel-cfg-tools">
-            <div className="novel-cfg-filter">
-              <Icon name="search" className="novel-cfg-search" />
-              <input
-                ref={filterRef}
-                aria-keyshortcuts={filterKey?.aria}
-                className="novel-cfg-searchinput"
-                value={index.query}
-                // 占位符不是可访问名：枚举位（select）同样是 combobox，按名字区分这两个框。
-                aria-label={t('config.filter.aria')}
-                placeholder={t('config.filter.placeholder')}
-                onChange={(event) => {
-                  index.search(event.target.value)
-                }}
-                onKeyDown={index.onFilterKey}
-              />
-              {index.query === '' ? (
-                filterKey && <kbd className="novel-cfg-kbd">{filterKey.text}</kbd>
-              ) : (
-                <button
-                  type="button"
-                  className="novel-cfg-clear"
-                  aria-label={t('config.filter.clear')}
-                  onClick={index.clearSearch}
-                >
-                  <Icon name="close" size={12} />
-                </button>
-              )}
-            </div>
-            {index.searching ? (
-              <span className="novel-cfg-hits">
-                {plural(
-                  t,
-                  index.navItems.reduce((sum, item) => sum + item.hits, 0),
-                  'config.filter.hits.one',
-                  'config.filter.hits.other',
-                )}
-              </span>
-            ) : null}
-            <button
-              type="button"
-              className={`novel-cfg-only${index.onlyChanged ? ' on' : ''}`}
-              aria-pressed={index.onlyChanged}
-              onClick={index.toggleOnlyChanged}
-            >
-              {t('config.filter.onlyChanged')}
-            </button>
-          </div>
-        </header>
-        {writable ? null : <p className="novel-cfg-note">{t('config.readOnly')}</p>}
-        <div data-novel-cfg-card className="novel-cfg-card" ref={cardRef}>
-          <nav className="novel-cfg-nav" aria-label={t('config.nav.aria')}>
-            {index.navItems.map((item) => {
-              const active = !index.searching && item.key === index.section
-              const hasGroupSep =
-                item.parent === undefined && index.navItems.some((candidate) => candidate.parent === item.key)
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  data-novel-cfg-nav={item.key}
-                  className={`novel-cfg-navitem${item.parent === undefined ? '' : ' is-child'}${hasGroupSep ? ' has-group-sep' : ''}${active ? ' on' : ''}`}
-                  aria-current={active ? 'true' : undefined}
-                  onClick={() => {
-                    index.selectSection(item.key)
-                  }}
-                >
-                  <NavIcon section={item.key} />
-                  <span className="novel-cfg-navname">{item.label}</span>
-                  <span className="novel-cfg-navmeta">
-                    {item.changed > 0 ? (
-                      <span
-                        className="novel-cfg-navdot"
-                        role="img"
-                        aria-label={plural(t, item.changed, 'config.filter.changed.one', 'config.filter.changed.other')}
-                      />
-                    ) : null}
-                    {item.manager === true ? null : (
-                      <span className="novel-cfg-navcount">{index.searching ? item.hits : item.count}</span>
-                    )}
-                  </span>
-                </button>
-              )
-            })}
-          </nav>
-          <div data-novel-cfg-main className="novel-cfg-main">
-            {index.searching ? (
-              // 搜索：跨页列命中项（按页分组），子页里的命中行也直接摊开（藏起来等于把结果又藏一遍）。
-              CONFIG_PAGES.map((candidate) => {
-                const shown = candidate.names.filter(index.visibleOf)
-                if (shown.length === 0) return null
-                return (
-                  <section key={candidate.key} className="novel-cfg-group" data-novel-cfg-group={candidate.key}>
-                    <GroupHead groupKey={candidate.key} />
-                    {pageRows(candidate)}
-                  </section>
-                )
-              })
-            ) : page === undefined ? null : (
-              <section className="novel-cfg-group" data-novel-cfg-group={page.key}>
-                <GroupHead groupKey={page.key} />
-                {/* 对象数据管理区（引擎清单）：切到这一页才挂载，不进这一屏就一笔网络读都不发。 */}
-                {page.manager === true ? engineManager : pageRows(page)}
-              </section>
-            )}
-            {index.anyVisible || page?.manager === true ? null : (
-              <p className="novel-cfg-note novel-cfg-empty">{t('config.filter.noMatch')}</p>
-            )}
-          </div>
-          <div data-novel-cfg-savebar className={`novel-cfg-savebar${changed > 0 ? ' is-dirty' : ''}`} ref={savebarRef}>
-            <span className="novel-cfg-savedot" aria-hidden="true" />
-            <span className={`novel-cfg-savedirty${changed > 0 ? ' on' : ''}`}>
-              {changed > 0
-                ? plural(t, changed, 'config.filter.changed.one', 'config.filter.changed.other')
-                : t('config.filter.noChanges')}
-            </span>
-            {failure && (
-              <span className="novel-cfg-blocked" role="alert">
-                {t('config.saveFailed')} <span className="novel-cfg-mono">{failure}</span>
-              </span>
-            )}
-            {onOverwrite && !blocked && (
-              <span className="novel-cfg-blocked" role="alert">
-                {t('config.conflict')}
-              </span>
-            )}
-            {blocked === null || blocked === undefined ? null : (
-              <span className="novel-cfg-blocked" role="alert">
-                {t(blocked)}
-              </span>
-            )}
-            <span className="novel-cfg-grow" />
-            {saveKey && !onOverwrite && <kbd className="novel-cfg-kbd">{saveKey.text}</kbd>}
-            <button
-              type="button"
-              className="novel-btn primary"
-              disabled={disabled || !dirty || invalid}
-              onClick={onOverwrite ?? onSave}
-              aria-keyshortcuts={onOverwrite ? undefined : saveKey?.aria}
-            >
-              {saving ? t('config.saving') : t(onOverwrite ? 'config.overwrite' : 'config.save')}
-            </button>
-            <button type="button" className="novel-btn" disabled={saving || !dirty} onClick={onDiscard}>
-              {t('config.discard')}
-            </button>
-          </div>
+    <section ref={root} data-novel-scope className="novel-cfg">
+      {/* 本页可以单飞（测试 / 独立挂载），也可能住进 NovelView（它已在根上注入）：按 withStyles 让位。 */}
+      {withStyles ? <NovelStyles /> : null}
+      <header className="novel-cfg-head">
+        <div className="novel-cfg-title">
+          <h3>{t('config.title')}</h3>
+          <p>{t('config.subtitle')}</p>
         </div>
-      </section>
-    </CopyProvider>
+        <div className="novel-cfg-tools">
+          <div className="novel-cfg-filter">
+            <Icon name="search" className="novel-cfg-search" />
+            <input
+              ref={filterRef}
+              aria-keyshortcuts={filterKey?.aria}
+              className="novel-cfg-searchinput"
+              value={index.query}
+              // 占位符不是可访问名：枚举位（select）同样是 combobox，按名字区分这两个框。
+              aria-label={t('config.filter.aria')}
+              placeholder={t('config.filter.placeholder')}
+              onChange={(event) => {
+                index.search(event.target.value)
+              }}
+              onKeyDown={index.onFilterKey}
+            />
+            {index.query === '' ? (
+              filterKey && <kbd className="novel-cfg-kbd">{filterKey.text}</kbd>
+            ) : (
+              <button
+                type="button"
+                className="novel-cfg-clear"
+                aria-label={t('config.filter.clear')}
+                onClick={index.clearSearch}
+              >
+                <Icon name="close" size={12} />
+              </button>
+            )}
+          </div>
+          {index.searching ? (
+            <span className="novel-cfg-hits">
+              {plural(
+                t,
+                index.navItems.reduce((sum, item) => sum + item.hits, 0),
+                'config.filter.hits.one',
+                'config.filter.hits.other',
+              )}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className={`novel-cfg-only${index.onlyChanged ? ' on' : ''}`}
+            aria-pressed={index.onlyChanged}
+            onClick={index.toggleOnlyChanged}
+          >
+            {t('config.filter.onlyChanged')}
+          </button>
+        </div>
+      </header>
+      {writable ? null : <p className="novel-cfg-note">{t('config.readOnly')}</p>}
+      <div data-novel-cfg-card className="novel-cfg-card" ref={cardRef}>
+        <nav className="novel-cfg-nav" aria-label={t('config.nav.aria')}>
+          {index.navItems.map((item) => {
+            const active = !index.searching && item.key === index.section
+            const hasGroupSep =
+              item.parent === undefined && index.navItems.some((candidate) => candidate.parent === item.key)
+            return (
+              <button
+                key={item.key}
+                type="button"
+                data-novel-cfg-nav={item.key}
+                className={`novel-cfg-navitem${item.parent === undefined ? '' : ' is-child'}${hasGroupSep ? ' has-group-sep' : ''}${active ? ' on' : ''}`}
+                aria-current={active ? 'true' : undefined}
+                onClick={() => {
+                  index.selectSection(item.key)
+                }}
+              >
+                <NavIcon section={item.key} />
+                <span className="novel-cfg-navname">{item.label}</span>
+                <span className="novel-cfg-navmeta">
+                  {item.changed > 0 ? (
+                    <span
+                      className="novel-cfg-navdot"
+                      role="img"
+                      aria-label={plural(t, item.changed, 'config.filter.changed.one', 'config.filter.changed.other')}
+                    />
+                  ) : null}
+                  {item.manager === true ? null : (
+                    <span className="novel-cfg-navcount">{index.searching ? item.hits : item.count}</span>
+                  )}
+                </span>
+              </button>
+            )
+          })}
+        </nav>
+        <div data-novel-cfg-main className="novel-cfg-main">
+          {index.searching ? (
+            // 搜索：跨页列命中项（按页分组），子页里的命中行也直接摊开（藏起来等于把结果又藏一遍）。
+            CONFIG_PAGES.map((candidate) => {
+              const shown = candidate.names.filter(index.visibleOf)
+              if (shown.length === 0) return null
+              return (
+                <section key={candidate.key} className="novel-cfg-group" data-novel-cfg-group={candidate.key}>
+                  <GroupHead groupKey={candidate.key} />
+                  {pageRows(candidate)}
+                </section>
+              )
+            })
+          ) : page === undefined ? null : (
+            <section className="novel-cfg-group" data-novel-cfg-group={page.key}>
+              <GroupHead groupKey={page.key} />
+              {/* 对象数据管理区（引擎清单）：切到这一页才挂载，不进这一屏就一笔网络读都不发。 */}
+              {page.manager === true ? engineManager?.(writable) : pageRows(page)}
+            </section>
+          )}
+          {index.anyVisible || page?.manager === true ? null : (
+            <p className="novel-cfg-note novel-cfg-empty">{t('config.filter.noMatch')}</p>
+          )}
+        </div>
+        <div data-novel-cfg-savebar className={`novel-cfg-savebar${changed > 0 ? ' is-dirty' : ''}`} ref={savebarRef}>
+          <span className="novel-cfg-savedot" aria-hidden="true" />
+          <span className={`novel-cfg-savedirty${changed > 0 ? ' on' : ''}`}>
+            {changed > 0
+              ? plural(t, changed, 'config.filter.changed.one', 'config.filter.changed.other')
+              : t('config.filter.noChanges')}
+          </span>
+          {failure && (
+            <span className="novel-cfg-blocked" role="alert">
+              {t('config.saveFailed')} <span className="novel-cfg-mono">{failure}</span>
+            </span>
+          )}
+          {overwrite && !blocked && (
+            <span className="novel-cfg-blocked" role="alert">
+              {t('config.conflict')}
+            </span>
+          )}
+          {blocked === null ? null : (
+            <span className="novel-cfg-blocked" role="alert">
+              {t(blocked)}
+            </span>
+          )}
+          <span className="novel-cfg-grow" />
+          {saveKey && !overwrite && <kbd className="novel-cfg-kbd">{saveKey.text}</kbd>}
+          <button
+            type="button"
+            className="novel-btn primary"
+            disabled={disabled || !dirty || invalid}
+            onClick={overwrite ?? draft.save}
+            aria-keyshortcuts={overwrite ? undefined : saveKey?.aria}
+          >
+            {saving ? t('config.saving') : t(overwrite ? 'config.overwrite' : 'config.save')}
+          </button>
+          <button type="button" className="novel-btn" disabled={saving || !dirty} onClick={draft.discard}>
+            {t('config.discard')}
+          </button>
+        </div>
+      </div>
+    </section>
   )
 }
 
@@ -610,9 +577,52 @@ export function NovelConfigCard({
   surface: SettingsSurface
   withStyles?: boolean
 }): ReactNode {
+  const draft = useConfigDraft(surface, t)
   return (
-    <CopyProvider value={t}>
-      <NovelConfigCardBody surface={surface} withStyles={withStyles} />
+    <NovelConfigPageView
+      t={t}
+      draft={draft}
+      engineManager={(writable) => <EngineManager writable={writable} showTitle={false} />}
+      withStyles={withStyles}
+    />
+  )
+}
+
+function ConfigPageBody({
+  t,
+  draft,
+  engineManager,
+  initialSection,
+  withStyles = true,
+}: ConfigPageViewProps): ReactNode {
+  const state = useSyncExternalStore(draft.subscribe, draft.getSnapshot, draft.getSnapshot)
+  if (state.status === 'loading') {
+    return (
+      <section data-novel-scope className="novel-cfg">
+        {withStyles ? <NovelStyles /> : null}
+        <p className="novel-cfg-note" role="status">
+          {t('common.loading')}
+        </p>
+      </section>
+    )
+  }
+  if (state.status === 'unavailable') return <Unavailable reason={state.reason} withStyles={withStyles} />
+  return (
+    <ConfigPageReady
+      t={t}
+      draft={draft}
+      state={state}
+      engineManager={engineManager}
+      initialSection={initialSection}
+      withStyles={withStyles}
+    />
+  )
+}
+
+export function NovelConfigPageView(props: ConfigPageViewProps): ReactNode {
+  return (
+    <CopyProvider value={props.t}>
+      <ConfigPageBody {...props} />
     </CopyProvider>
   )
 }

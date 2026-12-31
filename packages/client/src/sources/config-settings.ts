@@ -1,3 +1,6 @@
+/** Loader 行 id（`cordis.patch.yml` 的 `id`），也是设置面命名空间的键。 */
+export const ENTRY_ID = 'dsh-novel'
+
 /** 与宿主设置面同一条 wire 语义的窄镜像（`ADR-0020`）：只声明配置页用到的成员。
  *  写协议与值域仍归宿主 schema；这里只给表单面一个可替换的类型缝。 */
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }

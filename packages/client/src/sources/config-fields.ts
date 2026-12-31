@@ -250,7 +250,7 @@ type Parsed = { ok: true; op: SettingsPathOp } | { ok: false }
 /**
  * 将字段文本转为写入操作。整数须为非负安全整数，小数须为非负有限数，数字框留空时阻止保存。
  * 文本清空时用 `unset` 恢复继承，避免空串覆盖上层配置。数值范围和代理地址格式由宿主 schema 校验。
- * 共享表单的 `mutate` 只返回是否接受写入，`useConfigDraft` 按版本区分冲突与同版本拒绝（ADR-0192）。
+ * 共享表单的 `mutate` 只返回是否接受写入，`ConfigDraftController` 按版本区分冲突与同版本拒绝（ADR-0192）。
  */
 export function parseField(spec: FieldSpec, text: string): Parsed {
   const trimmed = text.trim()
