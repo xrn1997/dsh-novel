@@ -3,15 +3,19 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComponentProps, ReactElement } from 'react'
 import { DEFAULT_PREFS, normalizeMeasure, prefsStore, setPref } from '../../../packages/client/src/app/store.js'
+import * as stageDom from '../../../packages/client/src/reader/paged-stage-dom.js'
 import { BookStage } from '../../../packages/client/src/reader/views/BookStage.js'
 import { PrefsPanel } from '../../../packages/client/src/reader/views/PrefsPanel.js'
-import { must } from '../../support/fixture.js'
+import { FakeResizeObserver } from './reader-fakes.js'
+import { last, must, pick } from '../../support/fixture.js'
 import type { ChapterContent } from '@dsh-novel/shared/wire.js'
 
 const SAMPLE_CHAPTER: ChapterContent = {
   kind: 'text',
   text: '第一段正文。\n第二段正文。\n第三段正文。',
 }
+
+type ReportPosition = ComponentProps<typeof BookStage>['session']['reportPosition']
 
 /** 舞台的基线 props：用例只覆写与行为有关的差异项，避免每条重复二十行。 */
 type StageOptions = Partial<
@@ -29,7 +33,7 @@ type StageOptions = Partial<
   initialRatio?: number
   takeModeAnchor?: (index: number) => number | null
   onChangeChapter?: (index: number) => void
-  onReportRatio?: (ratio: number) => void
+  reportPosition?: ReportPosition
 }
 
 function stage({
@@ -42,7 +46,7 @@ function stage({
   initialRatio = 0,
   takeModeAnchor = () => null,
   onChangeChapter = () => {},
-  onReportRatio = () => {},
+  reportPosition = () => {},
   ...over
 }: StageOptions = {}): ReactElement {
   const toc = Array.from({ length: totalChapters }, (_, i) => ({ name: `第${i + 1}章`, url: String(i) }))
@@ -60,7 +64,7 @@ function stage({
       session={{
         currentPosition: { chapterIndex, offsetRatio: initialRatio },
         requestJump: onChangeChapter,
-        reportPosition: (_, ratio) => onReportRatio(ratio),
+        reportPosition,
         takeModeAnchorFor: takeModeAnchor,
         pageTargetPlaced: () => {},
       }}
@@ -212,10 +216,26 @@ describe('PrefsPanel reading mode & page animation', () => {
   })
 })
 
+// 落页、重排保锚和比例边界由 paged-stage-controller.test.ts 验证。这里保留真实渲染、按键与会话回报。
+function multiPageTrack(): void {
+  const createGeometry = stageDom.createDomStageGeometry
+  vi.spyOn(stageDom, 'createDomStageGeometry').mockImplementation((track) => ({
+    ...createGeometry(track),
+    trackWidth: () => 5000,
+    liveParagraphLeft: (index) => (index === 2 ? 2600 : null),
+  }))
+}
+
+function firstVisiblePage(container: HTMLElement): number {
+  const label = must(container.querySelector('[data-novel-page-num]'), '页码').textContent
+  return Number(label.match(/\d+/)?.[0])
+}
+
 describe('BookStage interactions and animation modes', () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   it('翻页动画中不复制正文，动画结束后可以向前跨章', () => {
@@ -246,152 +266,55 @@ describe('BookStage interactions and animation modes', () => {
     expect(onChangeChapter).not.toHaveBeenCalled()
   })
 
-  it('跨章回翻落末页后补报末页比例：存档不能留在上一章章首', async () => {
-    // jsdom 没有排版：用 scrollWidth 假装多栏轨道足够长，让本章有多屏可翻。
-    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-      return this.hasAttribute('data-novel-book-track') ? 5000 : 0
+  it('正文和存档一起到达时恢复页码，键盘连续翻页按当前章回报进度', async () => {
+    multiPageTrack()
+    const reportPosition = vi.fn<ReportPosition>()
+    const view = render(stage({ content: null, reportPosition }))
+    view.rerender(stage({ initialRatio: 0.75, reportPosition }))
+    await waitFor(() => expect(firstVisiblePage(view.container)).toBeGreaterThan(1))
+    const start = firstVisiblePage(view.container)
+    expect(reportPosition).not.toHaveBeenCalled()
+
+    act(() => {
+      fireEvent.keyDown(document, { key: 'ArrowLeft' })
+      fireEvent.keyDown(document, { key: 'ArrowLeft' })
     })
-    try {
-      const onChangeChapter = vi.fn()
-      const onReportRatio = vi.fn()
-      const common = { onChangeChapter, onReportRatio }
-      const view = render(stage({ ...common, chapterIndex: 1 }))
-      await waitFor(() =>
-        expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
-      )
-
-      fireEvent.click(view.getByLabelText('上一页'))
-      expect(onChangeChapter).toHaveBeenCalledWith(0)
-      expect(onReportRatio).not.toHaveBeenCalled() // 跨章请求本身还不能写比例
-
-      view.rerender(stage({ ...common, chapterIndex: 0 }))
-      await waitFor(() => expect(onReportRatio).toHaveBeenCalled())
-      const landed = onReportRatio.mock.calls.at(-1)?.[0] as number
-      expect(landed).toBeGreaterThan(0) // 末页不是章首
-      expect(landed).toBeLessThan(1)
-    } finally {
-      scrollWidth.mockRestore()
-    }
+    expect(firstVisiblePage(view.container)).toBeLessThan(start)
+    expect(reportPosition).toHaveBeenCalledTimes(2)
+    expect(reportPosition).toHaveBeenLastCalledWith(0, expect.any(Number))
+    expect(last(reportPosition.mock.calls)[1]).toBeLessThan(pick(reportPosition.mock.calls, 0)[1])
   })
 
-  it('冷开恢复：正文到达时同一章的存档比例生效，不落回第一页', async () => {
-    // 会话 open 先取书架存档再载正文：舞台已按 initialRatio=0 挂载，比例随正文一起到而章号不变。
-    // ratioRef 需在未测量前随 initialRatio 同步，否则异步到达的存档比例会被挂载初值 0 盖掉。
-    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-      return this.hasAttribute('data-novel-book-track') ? 5000 : 0
-    })
-    try {
-      const common = { totalChapters: 2 }
-      const view = render(stage({ ...common, content: null, initialRatio: 0 }))
-      view.rerender(stage({ ...common, content: SAMPLE_CHAPTER, initialRatio: 0.75 }))
-      await waitFor(() =>
-        expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
-      )
-
-      const num = view.container.querySelector('[data-novel-page-num]')?.textContent ?? ''
-      const match = /第 (\d+)(?:–\d+)? \/ (\d+) 页/.exec(num)
-      expect(match).not.toBeNull()
-      const from = Number(match?.[1])
-      const totalColumns = Number(match?.[2])
-      const totalSpreads = Math.ceil(totalColumns / 2)
-      expect(from).toBe(Math.floor(0.75 * totalSpreads) * 2 + 1)
-      expect(from).toBeGreaterThan(1)
-    } finally {
-      scrollWidth.mockRestore()
+  it('窗口缩放后按舞台实测宽度在单页和双页间切换', () => {
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    const view = render(stage())
+    const root = must(view.container.querySelector<HTMLElement>('[data-novel-book-stage]'), '翻页舞台')
+    const rect = vi.spyOn(root, 'getBoundingClientRect')
+    const resize = (width: number) => {
+      rect.mockReturnValue(new DOMRect(0, 0, width, 600))
+      act(() => FakeResizeObserver.fire?.())
     }
+    resize(700)
+    expect(root.dataset.pageLayout).toBe('single')
+    resize(1200)
+    expect(root.dataset.pageLayout).toBe('spread')
   })
 
-  it('窄屏（舞台宽 < 860px 可用宽）自动切为单页布局', () => {
-    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      if (this.hasAttribute('data-novel-book-stage')) {
-        return { width: 700, height: 600, left: 0, right: 700, top: 0, bottom: 600, x: 0, y: 0, toJSON: () => ({}) }
-      }
-      return { width: 0, height: 0, left: 0, right: 0, top: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) }
-    })
-    try {
-      const view = render(stage({ totalChapters: 2 }))
-      expect(view.container.querySelector('[data-novel-book-stage]')?.getAttribute('data-page-layout')).toBe('single')
-    } finally {
-      rectSpy.mockRestore()
-    }
-  })
-
-  it('跨章回翻未到货时跳往别章，残留的末页意图不污染新章落位', async () => {
-    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-      return this.hasAttribute('data-novel-book-track') ? 5000 : 0
-    })
-    try {
-      const onChangeChapter = vi.fn()
-      const common = { totalChapters: 4, onChangeChapter }
-      const view = render(stage({ ...common, chapterIndex: 1, content: SAMPLE_CHAPTER }))
-      await waitFor(() =>
-        expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
-      )
-
-      // 点上一页意图去第 0 章末页，但第 0 章加载失败未到达（content=null），随后外部跳去第 2 章
-      fireEvent.click(view.getByLabelText('上一页'))
-      expect(onChangeChapter).toHaveBeenCalledWith(0)
-      view.rerender(stage({ ...common, chapterIndex: 0, content: null }))
-      view.rerender(stage({ ...common, chapterIndex: 2, content: SAMPLE_CHAPTER }))
-
-      await waitFor(() =>
-        expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
-      )
-      const num = view.container.querySelector('[data-novel-page-num]')?.textContent ?? ''
-      expect(num).toContain('第 1')
-    } finally {
-      scrollWidth.mockRestore()
-    }
-  })
-
-  it('听书跟读跨章对齐到高亮段后，补报该页比例给会话', async () => {
-    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-      return this.hasAttribute('data-novel-book-track') ? 5000 : 0
-    })
-    const rectSpy = vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
-      if (this.matches('[data-pidx][aria-current="true"]')) {
-        return [
-          {
-            left: 2000,
-            right: 2200,
-            top: 0,
-            bottom: 20,
-            width: 200,
-            height: 20,
-            x: 2000,
-            y: 0,
-            toJSON: () => ({}),
-          } as DOMRect,
-        ] as unknown as DOMRectList
-      }
-      return [] as unknown as DOMRectList
-    })
-    try {
-      const onReportRatio = vi.fn()
-      // 先让第一章跟读落页，随后真正跨章。切换排版也会首次挂载，不能据此认作跨章。
-      const view = render(stage({ totalChapters: 2, listenParagraph: 2, listenFollowing: true, onReportRatio }))
-      await act(async () => {
-        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-      })
-      expect(onReportRatio).not.toHaveBeenCalled()
-      view.rerender(
-        stage({
-          chapterIndex: 1,
-          totalChapters: 2,
-          listenParagraph: 2,
-          listenFollowing: true,
-          onReportRatio,
-        }),
-      )
-      await waitFor(() => expect(onReportRatio).toHaveBeenCalled())
-      expect(onReportRatio.mock.calls.at(-1)?.[0]).toBeGreaterThan(0)
-      expect(view.container.querySelector('[data-novel-page-num]')?.textContent).not.toContain('第 1–')
-    } finally {
-      scrollWidth.mockRestore()
-      rectSpy.mockRestore()
-    }
+  it('听书跟随消费模式锚，换章后把高亮段的落页进度报给新章', async () => {
+    multiPageTrack()
+    const reportPosition = vi.fn<ReportPosition>()
+    const takeModeAnchor = vi.fn(() => 1)
+    const common = { listenParagraph: 2, listenFollowing: true, reportPosition, takeModeAnchor }
+    const view = render(stage(common))
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
+    )
+    expect(takeModeAnchor).toHaveBeenCalledExactlyOnceWith(0)
+    expect(reportPosition).not.toHaveBeenCalled()
+    view.rerender(stage({ ...common, chapterIndex: 1 }))
+    await waitFor(() => expect(reportPosition).toHaveBeenCalledWith(1, expect.any(Number)))
+    expect(last(reportPosition.mock.calls)[1]).toBeGreaterThan(0)
+    expect(firstVisiblePage(view.container)).toBeGreaterThan(1)
   })
 
   it('目录已就绪但章正文失败（loading=false, content=null）时不显示「目录加载中…」', () => {
@@ -399,181 +322,34 @@ describe('BookStage interactions and animation modes', () => {
     expect(view.container.textContent).not.toContain('目录加载中')
   })
 
-  it('同批连续两次键盘翻页依赖 spreadIndexRef 连续推进两屏', async () => {
-    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-      return this.hasAttribute('data-novel-book-track') ? 5000 : 0
-    })
-    try {
-      const view = render(stage({ totalChapters: 2 }))
-      await waitFor(() =>
-        expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
-      )
-      act(() => {
-        fireEvent.keyDown(document, { key: 'ArrowRight' })
-        fireEvent.keyDown(document, { key: 'ArrowRight' })
-      })
-      expect(view.container.querySelector('[data-novel-page-num]')?.textContent).toContain('第 5–6')
-    } finally {
-      scrollWidth.mockRestore()
-    }
-  })
+  it('点击页脚图标只翻一次；翻页、重排和换章都清除旧浮钮，仅点击触发接管', async () => {
+    multiPageTrack()
+    const onViewportShift = vi.fn()
+    const onUserIntent = vi.fn()
+    const common = { onUserIntent, onViewportShift }
+    const view = render(stage(common))
+    await waitFor(() =>
+      expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
+    )
+    const shell = must(view.container.querySelector<HTMLElement>('[data-novel-book-shell]'), 'book shell')
+    vi.spyOn(shell, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 600))
+    const svg = must(view.getByLabelText('下一页').querySelector('svg'), 'next icon')
+    const before = firstVisiblePage(view.container)
+    onViewportShift.mockClear()
+    fireEvent.click(svg, { clientX: 900 })
+    expect(firstVisiblePage(view.container)).toBeGreaterThan(before)
+    expect(onViewportShift).toHaveBeenCalled()
+    expect(onUserIntent).toHaveBeenCalledTimes(1)
 
-  it('同章调字号重排：保持当前屏首段锚点所在页，不因比例向下取整向回漂移', async () => {
-    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-      return this.hasAttribute('data-novel-book-track') ? 8000 : 0
-    })
-    // p1 位于横坐标 2600px（在 18px 下处于第 2 屏、在 22px 下依然处于第 2 屏之后的新位置）
-    let p1Left = 2600
-    const rectSpy = vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
-      const pid = this.getAttribute('data-pidx')
-      if (pid === '0') {
-        return [
-          {
-            left: 0,
-            right: 200,
-            top: 0,
-            bottom: 20,
-            width: 200,
-            height: 20,
-            x: 0,
-            y: 0,
-            toJSON: () => ({}),
-          } as DOMRect,
-        ] as unknown as DOMRectList
-      }
-      if (pid === '1') {
-        return [
-          {
-            left: p1Left,
-            right: p1Left + 200,
-            top: 0,
-            bottom: 20,
-            width: 200,
-            height: 20,
-            x: p1Left,
-            y: 0,
-            toJSON: () => ({}),
-          } as DOMRect,
-        ] as unknown as DOMRectList
-      }
-      return [] as unknown as DOMRectList
-    })
-    let pendingModeAnchor: number | null = 1
-    const takeModeAnchor = vi.fn(() => {
-      const value = pendingModeAnchor
-      pendingModeAnchor = null
-      return value
-    })
-    try {
-      const common = { totalChapters: 2, takeModeAnchor }
-      const view = render(stage({ ...common, fontSize: 18 }))
-      await waitFor(() =>
-        expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
-      )
-      expect(takeModeAnchor).toHaveBeenCalledTimes(1)
-      expect(view.container.querySelector('[data-novel-page-num]')?.textContent).toContain('第 5–6')
-
-      // 增大字号后第 1 段向右顺延到 3800px，依然对齐到该段所在屏而不是退回更前页
-      p1Left = 3800
-      view.rerender(stage({ ...common, fontSize: 22 }))
-      await waitFor(() =>
-        expect(view.container.querySelector('[data-novel-page-num]')?.textContent).toContain('第 7–8'),
-      )
-    } finally {
-      scrollWidth.mockRestore()
-      rectSpy.mockRestore()
-    }
-  })
-
-  it('听书跟随开启时挂载仍只消费一次 modeAnchor，避免污染后续跳章', async () => {
-    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-      return this.hasAttribute('data-novel-book-track') ? 5000 : 0
-    })
-    const takeModeAnchor = vi.fn(() => 1)
-    try {
-      const view = render(
-        stage({
-          totalChapters: 2,
-          takeModeAnchor,
-          listenParagraph: 0,
-          listenFollowing: true,
-        }),
-      )
-      await waitFor(() =>
-        expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
-      )
-      expect(takeModeAnchor).toHaveBeenCalledTimes(1)
-    } finally {
-      scrollWidth.mockRestore()
-    }
-  })
-
-  it('翻页 / 重排 / 换章触发 onViewportShift 清掉旧浮钮，且不冒充用户接管', async () => {
-    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-      return this.hasAttribute('data-novel-book-track') ? 5000 : 0
-    })
-    try {
-      const onViewportShift = vi.fn()
-      const onUserIntent = vi.fn()
-      const common = { onUserIntent, onViewportShift }
-      const view = render(stage({ ...common, chapterIndex: 0 }))
-      await waitFor(() =>
-        expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
-      )
-      onViewportShift.mockClear()
-      onUserIntent.mockClear()
-
-      fireEvent.click(view.getByLabelText('下一页'))
-      expect(onViewportShift, '翻页即清').toHaveBeenCalled()
-      expect(onUserIntent).toHaveBeenCalledTimes(1)
-
-      onViewportShift.mockClear()
-      onUserIntent.mockClear()
-      view.rerender(stage({ ...common, chapterIndex: 0, fontSize: 22 }))
-      await waitFor(() => expect(onViewportShift, '同章重排即清').toHaveBeenCalled())
-      expect(onUserIntent, '重排不是用户接管').not.toHaveBeenCalled()
-
-      onViewportShift.mockClear()
-      view.rerender(stage({ ...common, chapterIndex: 1, fontSize: 22 }))
-      expect(onViewportShift, '换章即清').toHaveBeenCalled()
-      expect(onUserIntent).not.toHaveBeenCalled()
-    } finally {
-      scrollWidth.mockRestore()
-    }
-  })
-
-  it('点页脚翻页按钮里的 svg 只翻一页：SVG 事件目标仍算交互件，不落进书页点击区', async () => {
-    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-      return this.hasAttribute('data-novel-book-track') ? 5000 : 0
-    })
-    try {
-      const onUserIntent = vi.fn()
-      const view = render(stage({ totalChapters: 1, onUserIntent }))
-      await waitFor(() =>
-        expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
-      )
-      const shell = must(view.container.querySelector<HTMLElement>('[data-novel-book-shell]'), 'book shell')
-      vi.spyOn(shell, 'getBoundingClientRect').mockReturnValue({
-        left: 0,
-        top: 0,
-        right: 1000,
-        bottom: 600,
-        width: 1000,
-        height: 600,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      })
-      const before = view.container.querySelector('[data-novel-page-num]')?.textContent
-      onUserIntent.mockClear()
-
-      const svg = must(view.getByLabelText('下一页').querySelector('svg'), 'next icon')
-      fireEvent.click(svg, { clientX: 900 })
-      expect(onUserIntent, '只翻一页，不因 svg 目标再触发书页点击').toHaveBeenCalledTimes(1)
-      expect(view.container.querySelector('[data-novel-page-num]')?.textContent).not.toBe(before)
-    } finally {
-      scrollWidth.mockRestore()
-    }
+    onViewportShift.mockClear()
+    onUserIntent.mockClear()
+    view.rerender(stage({ ...common, fontSize: 22 }))
+    await waitFor(() => expect(onViewportShift).toHaveBeenCalled())
+    expect(onUserIntent).not.toHaveBeenCalled()
+    onViewportShift.mockClear()
+    view.rerender(stage({ ...common, chapterIndex: 1, fontSize: 22 }))
+    expect(onViewportShift).toHaveBeenCalled()
+    expect(onUserIntent).not.toHaveBeenCalled()
   })
 })
 
