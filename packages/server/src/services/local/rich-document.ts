@@ -15,7 +15,7 @@ import type {
   ReadingTarget,
 } from '@dsh-novel/shared/wire.js'
 import type { RichChapter, RichMeta, RichSpan } from './local-meta.js'
-import type { MarkupJob, MarkupReply } from './documents.js'
+import type { MarkupJob, MarkupReply } from './document-workers.js'
 
 type ElementNode = Extract<ContentNode, { kind: 'element' }>
 type Heading = NonNullable<RichChapter['headings']>[number]

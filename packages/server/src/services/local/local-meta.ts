@@ -71,7 +71,8 @@ export type PdfSpan = z.infer<typeof pdfSpan>
 export type RichSpan = z.infer<typeof richSpan>
 export type RichChapter = z.infer<typeof richChapter>
 export type RichMeta = z.infer<typeof richMeta>
-export type StoredDocumentMeta = RichMeta | z.infer<typeof pdfMeta>
+export type PdfMeta = z.infer<typeof pdfMeta>
+export type StoredDocumentMeta = RichMeta | PdfMeta
 export type DocumentFormat = StoredDocumentMeta['format']
 
 function validIndex(meta: StoredDocumentMeta): boolean {
@@ -143,8 +144,11 @@ export interface StoredEpubMetaV2 {
   warnings?: LocalImportWarning[]
 }
 
-/** 当前内存形状：TXT 与存储形状同形（还没有需要归一的旧读面字段）。 */
-export type LocalTextMeta = StoredTextMeta
+/** 当前内存形状：TXT 读时补齐 format 与告警列；落盘形状仍是不带这两格的 `StoredTextMeta`。 */
+export interface LocalTextMeta extends StoredTextMeta {
+  format: 'txt'
+  warnings: LocalImportWarning[]
+}
 
 /** 当前内存形状：EPUB。告警只有一列——两种落盘形状在解码时归一到这里，读面不再各判一次。 */
 export interface LocalEpubMeta {
@@ -162,11 +166,6 @@ export interface LocalEpubMeta {
 }
 
 export type LocalMeta = LocalTextMeta | LocalEpubMeta | StoredDocumentMeta
-
-/** 只有旧 TXT 没有格式字段。 */
-export function isEpubMeta(meta: LocalMeta): meta is LocalEpubMeta {
-  return 'format' in meta && meta.format === 'epub'
-}
 
 /** 未知版本：版本号或 format 不认识。与「书不存在」分列——这不是 404，是读到了不认识的存储形状。 */
 export class LocalMetaVersionError extends Error {
@@ -252,6 +251,7 @@ function textMetaOf(stored: Record<string, unknown>, bookKey: string): LocalText
     throw new LocalMetaFormatError(`本地书 TXT 元数据缺必填格: ${bookKey}`)
   }
   return {
+    format: 'txt',
     title: stored.title,
     originalName: stored.originalName,
     importedAt: stored.importedAt,
@@ -259,6 +259,7 @@ function textMetaOf(stored: Record<string, unknown>, bookKey: string): LocalText
     // 旧版相邻标题会写出 start = end + 1，按原读法还原为空章。
     chapters: chapters.data.map((span) => (span.start > span.end ? { ...span, start: span.end } : span)),
     length,
+    warnings: [],
   }
 }
 

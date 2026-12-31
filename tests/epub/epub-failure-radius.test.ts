@@ -38,7 +38,7 @@ const BOOK_REJECTIONS: readonly { file: string; sites: number }[] = [
   { file: 'packages/epub/src/package-opf.ts', sites: 10 },
   { file: 'packages/epub/src/xml.ts', sites: 1 },
   // ADR-0193 只允许包结构缺失和无法生成可读索引中止导入。单页、单条元数据失败不能走这里。
-  { file: 'packages/server/src/services/local/documents.ts', sites: 2 },
+  { file: 'packages/server/src/services/local/document-workers.ts', sites: 2 },
   { file: 'packages/server/src/services/local/pdf.ts', sites: 1 },
 ]
 

@@ -1,44 +1,9 @@
-import { promises as fs } from 'node:fs'
-import path from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { DEFAULT_EPUB_LIMITS, type EpubArchive, type EpubArchiveReader } from '@dsh-novel/epub/archive.js'
 import { importEpubArchive, type EpubImportData } from '@dsh-novel/epub/import.js'
 import { rejectBook } from '@dsh-novel/epub/errors.js'
-import { z } from 'zod'
-import { contentTag } from '@dsh-novel/epub/documents.js'
-import {
-  LOCAL_BOOK_EXTENSIONS,
-  type ChapterContent,
-  type ContentNode,
-  type ContentTag,
-} from '@dsh-novel/shared/wire.js'
-import {
-  DOCUMENT_META_VERSION,
-  MAX_DOCUMENT_BYTES,
-  MAX_DOCUMENT_CHAPTERS,
-  type DocumentFormat,
-  MAX_RICH_CHAPTER_BYTES,
-  type RichSpan,
-  type RichMeta,
-  type PdfSpan,
-  type StoredDocumentMeta,
-} from './local-meta.js'
+import { MAX_DOCUMENT_BYTES, MAX_DOCUMENT_CHAPTERS, MAX_RICH_CHAPTER_BYTES, type RichMeta } from './local-meta.js'
 import { JobRunningError } from '../jobs/job-holder.js'
-import { PdfPages } from './pdf.js'
-
-const TEXT = 'content.utf8'
-const RICH = 'content.jsonl'
-const DOCX_MAIN = 'word/document.xml'
-const DOCX_TYPES = '[Content_Types].xml'
-
-export function originalDocument(format: DocumentFormat): string {
-  return `original${LOCAL_BOOK_EXTENSIONS[format][0]}`
-}
-
-/** EPUB 和 DOCX 都使用 ZIP。只有包标识参与分流，不从正文试错，混合容器保留原有 EPUB 判据。 */
-export function isDocxArchive(archive: EpubArchive): boolean {
-  return !archive.has('META-INF/container.xml') && (archive.has(DOCX_MAIN) || archive.has(DOCX_TYPES))
-}
 
 type MarkupInput =
   | { format: 'html' | 'markdown'; file: string; xhtml: boolean }
@@ -55,13 +20,19 @@ export type MarkupJob = MarkupInput & {
   depth: number
   nodes: number
 }
-type DocumentIndex = Pick<RichMeta, 'author' | 'chapters' | 'warnings' | 'resources' | 'supplements'> & {
+export type DocumentIndex = Pick<RichMeta, 'author' | 'chapters' | 'warnings' | 'resources' | 'supplements'> & {
   title: string | null
 }
 export type MarkupReply = { data: DocumentIndex; encoding: string | null } | { error: string }
 export type EpubJob = { format: 'epub'; entries: EpubArchive['entries']; output: string }
 export type EpubPartRequest = { part: string; cap: number | undefined }
-type ParseReply = MarkupReply | { epub: EpubImportData }
+export type ParseReply = MarkupReply | { epub: EpubImportData }
+export type MarkupSource =
+  | { format: 'html' | 'markdown'; file: string; xhtml: boolean }
+  | { format: 'docx'; archive: EpubArchive }
+
+const DOCX_MAIN = 'word/document.xml'
+const DOCX_TYPES = '[Content_Types].xml'
 
 async function readDocx(archive: EpubArchive): Promise<MarkupInput> {
   if (!archive.has(DOCX_MAIN) || !archive.has(DOCX_TYPES)) rejectBook('DOCX 缺少正文或内容类型声明')
@@ -110,14 +81,13 @@ async function epubInput(archive: EpubArchive): Promise<{ reader: EpubArchiveRea
   return { reader, worker: marks > maxMarks }
 }
 
-/** 生成物按章索引。正文不经消息通道回传，也不参与旧 TXT 的整书解码缓存。 */
-export class LocalDocuments {
-  private readonly pdf = new PdfPages()
+/** 文档导入的工作线程调度与归档预算。EPUB 与图文共用同一组工作线程上限与关闭状态。 */
+export class DocumentWorkers {
   private readonly parsing = new Set<Worker>()
   private closed = false
 
   /** 调度只选执行位置。两边共用同一套 EPUB 导入规则。 */
-  async epub(archive: EpubArchive, output: string): Promise<EpubImportData> {
+  async importEpub(archive: EpubArchive, output: string): Promise<EpubImportData> {
     const { reader, worker } = await epubInput(archive)
     if (!worker) return importEpubArchive(reader, output)
     const result = await this.parse({ format: 'epub', entries: archive.entries, output }, reader)
@@ -125,93 +95,27 @@ export class LocalDocuments {
     return result.epub
   }
 
-  async publish(
-    source: Exclude<DocumentFormat, 'docx'> | EpubArchive,
-    bytes: Buffer,
-    dir: string,
-    name: string,
-    fallback: string,
-  ): Promise<StoredDocumentMeta> {
-    const format = typeof source === 'string' ? source : 'docx'
-    const file = path.join(dir, originalDocument(format))
-    await fs.writeFile(file, bytes)
-    const base = {
-      schemaVersion: DOCUMENT_META_VERSION,
-      originalName: name,
-      importedAt: Date.now(),
-    } as const
-    if (source === 'pdf') {
-      const data = await this.pdf.index(file, path.join(dir, TEXT))
-      return { ...base, ...data, format: 'pdf', title: data.title ?? fallback, encoding: null }
-    }
-    // 保留源文件的 XML 语法信息，落盘格式和文件名仍与既有 HTML 副本兼容。
-    const input =
-      typeof source === 'string'
-        ? { format: source, file, xhtml: source === 'html' && name.toLowerCase().endsWith('.xhtml') }
-        : await readDocx(source)
+  async importMarkup(source: MarkupSource, output: string): Promise<{ data: DocumentIndex; encoding: string | null }> {
+    const input: MarkupInput = source.format === 'docx' ? await readDocx(source.archive) : source
     const result = await this.parse(
       {
         ...input,
-        output: path.join(dir, RICH),
+        output,
         maxBytes: MAX_DOCUMENT_BYTES,
         maxChapterBytes: MAX_RICH_CHAPTER_BYTES,
         maxChapters: MAX_DOCUMENT_CHAPTERS,
         depth: DEFAULT_EPUB_LIMITS.xmlDepth,
         nodes: DEFAULT_EPUB_LIMITS.xmlNodes,
       },
-      typeof source === 'string' ? null : source,
+      source.format === 'docx' ? source.archive : null,
     )
     if (!('data' in result)) throw new Error('图文导入线程未返回文档索引')
-    return {
-      ...base,
-      ...result.data,
-      format: input.format,
-      title: result.data.title ?? fallback,
-      encoding: result.encoding,
-    }
-  }
-
-  async chapter(dir: string, span: PdfSpan | RichSpan, index: number): Promise<ChapterContent> {
-    if ('page' in span) {
-      const text = await readSpan(path.join(dir, TEXT), span)
-      return { kind: 'text', text, pdfPage: { ...span.page, resourceId: `page-${index}` } }
-    }
-    return this.rich(dir, span)
-  }
-
-  async rich(dir: string, span: RichSpan): Promise<ChapterContent> {
-    const raw: unknown = JSON.parse(await readSpan(path.join(dir, RICH), span))
-    const data = richContent.safeParse(raw)
-    if (
-      !data.success ||
-      data.data.documentId !== span.documentId ||
-      data.data.titleInBody !== ('titleInBody' in span ? span.titleInBody : undefined)
-    ) {
-      throw new Error('本地书图文正文损坏或错位')
-    }
-    const { documentId, nodes, titleInBody } = data.data
-    return { kind: 'rich', documentId, nodes, ...(titleInBody ? { titleInBody } : {}) }
-  }
-
-  /** 资源标识只用于索引已登记的页，绝不拼作文件路径。 */
-  async image(dir: string, meta: StoredDocumentMeta, resourceId: string, signal?: AbortSignal): Promise<Buffer | null> {
-    const id = /^page-(0|[1-9]\d*)$/.exec(resourceId)
-    if (!id || meta.format !== 'pdf') return null
-    const index = Number(id[1])
-    if (!meta.chapters[index]?.page) return null
-    const file = path.join(dir, originalDocument('pdf'))
-    try {
-      await fs.access(file)
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
-      throw e
-    }
-    return this.pdf.render(file, index, signal)
+    return { data: result.data, encoding: result.encoding }
   }
 
   async dispose(): Promise<void> {
     this.closed = true
-    await Promise.all([this.pdf.dispose(), ...Array.from(this.parsing, (worker) => worker.terminate())])
+    await Promise.all(Array.from(this.parsing, (worker) => worker.terminate()))
   }
 
   private async parse(
@@ -289,65 +193,3 @@ export class LocalDocuments {
     return result
   }
 }
-
-async function readSpan(pathname: string, span: { start: number; end: number }): Promise<string> {
-  const file = await fs.open(pathname, 'r')
-  try {
-    const bytes = Buffer.allocUnsafe(span.end - span.start)
-    let offset = 0
-    while (offset < bytes.length) {
-      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, span.start + offset)
-      if (!bytesRead) throw new Error('本地文档正文已截断')
-      offset += bytesRead
-    }
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  } finally {
-    await file.close()
-  }
-}
-
-// 读出时也守住标签、属性和目标形状。磁盘损坏不能把任意标签和原始地址交给浏览器。
-const id = z.string().regex(/^[na]\d+$/)
-const target = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('chapter'), index: z.int().nonnegative(), anchorId: id.nullable() }),
-  z.object({ kind: z.literal('supplement'), documentId: z.string().regex(/^d\d+$/), anchorId: id.nullable() }),
-])
-const node: z.ZodType<ContentNode> = z.lazy(() =>
-  z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('text'), text: z.string() }),
-    z.object({
-      kind: z.literal('element'),
-      id,
-      children: z.array(node),
-      tag: z.custom<ContentTag>((tag) => typeof tag === 'string' && contentTag(tag) === tag),
-      open: z.literal(true).exactOptional(),
-      rowSpan: z.int().positive().nullable(),
-      colSpan: z.int().positive().nullable(),
-      start: z.int().nullable(),
-      value: z.int().nullable(),
-    }),
-    z.object({
-      kind: z.literal('image'),
-      id,
-      resourceId: z.string().regex(/^r\d+$/),
-      alt: z.string(),
-      width: z.int().positive(),
-      height: z.int().positive(),
-    }),
-    z.object({
-      kind: z.literal('link'),
-      id,
-      role: z.enum(['normal', 'noteref', 'backlink']),
-      target,
-      children: z.array(node),
-    }),
-    z.object({ kind: z.literal('break'), id }),
-    z.object({ kind: z.literal('rule'), id }),
-  ]),
-)
-const richContent = z.object({
-  kind: z.literal('rich'),
-  documentId: z.string(),
-  nodes: z.array(node),
-  titleInBody: z.literal(true).optional(),
-})

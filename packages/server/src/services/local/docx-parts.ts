@@ -3,7 +3,7 @@ import { decodeEpubXml, xmlBudget } from '@dsh-novel/epub/xml.js'
 import { EpubHrefError } from '@dsh-novel/epub/errors.js'
 import { resolveEpubHref } from '@dsh-novel/epub/package-href.js'
 import type { RichDocument } from './rich-document.js'
-import type { MarkupJob } from './documents.js'
+import type { MarkupJob } from './document-workers.js'
 
 export type DocxJob = Extract<MarkupJob, { format: 'docx' }>
 export type ReadPart = (part: string, media?: boolean) => Promise<Uint8Array | null>

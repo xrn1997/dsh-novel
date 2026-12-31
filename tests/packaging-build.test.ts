@@ -7,7 +7,7 @@ import { Worker } from 'node:worker_threads'
 import { once } from 'node:events'
 import { chapterContentToText } from '@dsh-novel/shared/chapter-text.js'
 import type { ChapterContent } from '@dsh-novel/shared/wire.js'
-import type { MarkupJob } from '@dsh-novel/server/services/local/documents.js'
+import type { MarkupJob } from '@dsh-novel/server/services/local/document-workers.js'
 import { samplePdf } from './fixtures/local-documents.js'
 import { makeTempDir } from './temp-dir.js'
 

@@ -8,7 +8,7 @@ import { strToU8, unzipSync, zipSync } from 'fflate'
 import { chapterContentToText } from '@dsh-novel/shared/chapter-text.js'
 import type { ChapterContent } from '@dsh-novel/shared/wire.js'
 import { openEpubArchive } from '@dsh-novel/epub/archive.js'
-import { LocalDocuments } from '@dsh-novel/server/services/local/documents.js'
+import { DocumentWorkers } from '@dsh-novel/server/services/local/document-workers.js'
 import { EpubImportError } from '@dsh-novel/epub/errors.js'
 import type { EpubChapterRef, EpubDocumentRef, EpubResourceRef } from '@dsh-novel/epub/import.js'
 import type { FindingEntry } from '@dsh-novel/epub/findings.js'
@@ -505,9 +505,9 @@ describe('EPUB 发布、重启读取与资源读口', () => {
     parts['OEBPS/ch1.xhtml'] = chapter('山'.repeat(36_000))
     parts['OEBPS/draft.xhtml'] = chapter('林'.repeat(53_000))
     const archive = await openEpubArchive(Buffer.from(zipSync(parts, { level: 0 })), { totalBytes: 256 * 1024 })
-    const local = new LocalDocuments()
+    const local = new DocumentWorkers()
     try {
-      const book = await local.epub(archive, await makeTempDir('novel-epub-budget-'))
+      const book = await local.importEpub(archive, await makeTempDir('novel-epub-budget-'))
       expect(book.chapters).toHaveLength(1)
     } finally {
       archive.close()

@@ -119,7 +119,7 @@ packages/client/src/
 架位按 `bookKey` 区分（在线为命中 URL，本地为副本 id）。`BookNavigation.local` 随目录给出内容类型和 PDF 文字覆盖。`ReaderSession` 先定版式再恢复进度。`reading-layout.ts` 按架位记版式，按格式记文档偏好。各版式共用 Node 半的阅读进度，切换、缩放与恢复只定位。
 
 **本地书导入**
-`LocalBooks` 先认 PDF 签名和 ZIP 魔数，ZIP 预检后按包内结构区分 EPUB 与 DOCX。Markdown、HTML 按扩展名识别，普通文本走 TXT，坏容器不回退。TXT 按字符偏移读正文，EPUB 按章读文档树。`LocalDocuments` 在工作线程按 UTF-8 字节偏移建立正文索引。PDF 每页一章，按需渲染原页，听书取文字层。Markdown、HTML 和 DOCX 按章存图文树，小标题只扩展目录。听书、摸鱼、TXT 导出与助手共用 `chapter-text.ts` 的文字投影。损失经 `GET /local/warnings` 留痕。
+`LocalBooks` 先认 PDF 签名和 ZIP 魔数，ZIP 预检后按包内结构区分 EPUB 与 DOCX。Markdown、HTML 按扩展名识别，普通文本走 TXT，坏容器不回退。四种格式各住一个适配器：TXT 按字符偏移读正文，EPUB 按章读文档树，PDF 每页一章、按需渲染原页并取文字层，Markdown、HTML 和 DOCX 按章存图文树、小标题只扩展目录。`LocalBooks` 负责读时元数据归一、发布提交与回滚、缓存、安全资源读口与单一分发表；文档解析在工作线程按 UTF-8 字节偏移建立正文索引。听书、摸鱼、TXT 导出与助手共用 `chapter-text.ts` 的文字投影。损失经 `GET /local/warnings` 留痕。
 
 **听书**
 起播参数按来源链读时求值（链序 = 优先级），逐格失败半径；合成按缓存键命中即回执、同键在途合并、取消位沿合并槽下传。朗读源按真实能力位分 T0 / T1 / T2。演员表与跨源图谱按书籍身份共用，可选章节导演只做默认关闭的后台复核。

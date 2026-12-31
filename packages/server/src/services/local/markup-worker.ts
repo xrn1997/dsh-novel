@@ -23,7 +23,7 @@ import { RichDocument } from '@dsh-novel/server/services/local/rich-document.js'
 import { parseDocx } from '@dsh-novel/server/services/local/docx.js'
 import { assertReadableDecodedText, decodeLocalText } from '@dsh-novel/server/services/local/text-import.js'
 import type { ContentNode } from '@dsh-novel/shared/wire.js'
-import type { DocxPartRequest, EpubJob, EpubPartRequest, MarkupJob, MarkupReply } from './documents.js'
+import type { DocxPartRequest, EpubJob, EpubPartRequest, MarkupJob, MarkupReply } from './document-workers.js'
 
 const OMIT = new Set([
   'head',

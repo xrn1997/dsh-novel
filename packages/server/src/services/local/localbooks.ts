@@ -1,46 +1,37 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import iconv from 'iconv-lite'
-import {
-  LocalImportError,
-  TEXT_IMPORT_WORKER_MIN_BYTES,
-  assertReadableDecodedText,
-  decodeLocalText,
-  splitChapters,
-  splitTextInWorker,
-} from './text-import.js'
-export { LocalImportError, decodeLocalText, splitChapters } from './text-import.js'
 import { Readable } from 'node:stream'
-import {
-  LOCAL_BOOK_EXTENSIONS,
-  LOCAL_SOURCE_ID,
-  pdfTextLayer,
-  planarNavigation,
-  resourceUrl,
-} from '@dsh-novel/shared/wire.js'
+import iconv from 'iconv-lite'
+import { LOCAL_BOOK_EXTENSIONS, LOCAL_SOURCE_ID } from '@dsh-novel/shared/wire.js'
 import type {
   BookNavigation,
   ChapterContent,
   ChapterEntry,
-  LocalImportWarning,
   LocalBookFormat,
-  NavigationItem,
-  ShelfBook,
+  LocalImportWarning,
 } from '@dsh-novel/shared/wire.js'
-import { openEpubArchive } from '@dsh-novel/epub/archive.js'
-import { decodeEpubDocument, type EpubImportData } from '@dsh-novel/epub/import.js'
-import { warningListOf } from '@dsh-novel/epub/findings.js'
-import { LocalDocuments, isDocxArchive, originalDocument } from './documents.js'
-import { decodeLocalMeta, isEpubMeta, LOCAL_META_SCHEMA_VERSION } from './local-meta.js'
-import type {
-  LocalEpubMeta,
-  LocalMeta,
-  LocalTextMeta,
-  StoredDocumentMeta,
-  StoredEpubMetaV2,
-  StoredTextMeta,
-} from './local-meta.js'
+import { openEpubArchive, type EpubArchive } from '@dsh-novel/epub/archive.js'
+import { decodeLocalText, LocalImportError } from './text-import.js'
+export { LocalImportError, decodeLocalText, splitChapters } from './text-import.js'
+import { decodeLocalMeta } from './local-meta.js'
+import type { LocalMeta, LocalTextMeta } from './local-meta.js'
+import { LocalArtifactNotFoundError, LocalFileTooLargeError } from './local-errors.js'
+export { LocalArtifactNotFoundError, LocalFileTooLargeError } from './local-errors.js'
+import {
+  adapterOf,
+  type LocalBookAccess,
+  type LocalBookMeta,
+  type LocalFormatAdapter,
+  type LocalFormatTable,
+  type LocalPublishContext,
+} from './format-adapter.js'
+export type { LocalBookMeta } from './format-adapter.js'
+import { DocumentWorkers } from './document-workers.js'
+import { EpubFormat } from './format-epub.js'
+import { PdfFormat } from './format-pdf.js'
+import { RichFormat } from './format-rich.js'
+import { TxtFormat } from './format-txt.js'
 import { lruInsert, lruTouch } from '@dsh-novel/shared/lru.js'
 import { formatByteLimit } from '../cache/size.js'
 import { readJson, writeJsonAtomic, isAtomicTemp, backupPathOf } from '../cache/storage.js'
@@ -57,27 +48,6 @@ export const BOOK_KEY_RE = /^local:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 export function isLocalBookKey(bookKey: string): boolean {
   return BOOK_KEY_RE.test(bookKey)
 }
-
-/** 本地书文件超限——类目 local-too-large（413 PayloadTooLarge 由分类表投影，与空文件的 400 分列） */
-export class LocalFileTooLargeError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = new.target.name
-  }
-}
-
-/** 本地产物不存在（元数据 / 章号 / 文档 / 资源查不到）——类目 not-found（404）。与导入失败分列：
- *  读一个不存在的东西不是「这次的输入不成立」。 */
-export class LocalArtifactNotFoundError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = new.target.name
-  }
-}
-
-/** 导入结果里可进书架的书目字段（字段名与 wire 的 ShelfBook 同源，不另立字段表）。
- *  EPUB 有作者/封面，TXT 全缺席；总章数不进这里——它由门面从 `chapterCount` 统一投影。 */
-export type LocalBookMeta = Pick<ShelfBook, 'author' | 'coverUrl'>
 
 /** 本地导入结果（服务层据此入架并投影成 wire 的 LocalImportResponse） */
 export interface LocalImportResult {
@@ -103,40 +73,29 @@ export interface LocalResource {
 
 export type LocalOriginal = LocalResource & { fileName: string }
 
-/** 上传名只供下载时显示。保留匹配的扩展名（如 .htm），伪装过的容器按实际格式改正。 */
-function originalName(name: string, format: LocalBookFormat): string {
-  const { name: stem, ext } = path.win32.parse(name)
-  const extensions = LOCAL_BOOK_EXTENSIONS[format]
-  const suffix = extensions.some((e) => e === ext.toLowerCase()) ? ext : extensions[0]
-  const base = stem
-    .replace(/[\p{Cc}\p{Cf}<>:"|?*]/gu, '_')
-    .trim()
-    .slice(0, 180)
-    .toWellFormed()
-  return (base || 'book') + suffix
-}
-
 /** 本地导入上限（缺省 50MB）。**这个数是唯一主人**：传输层、门面回退与 `src/config.ts` 的 schema `.default()` 全走它——
  *  流读时按它计数，解析层再判一次，两边不一致会出现「读进来了却拒不解析」的错觉。 */
 export const DEFAULT_MAX_IMPORT_BYTES = 50 * 1024 * 1024
 
 /** 同时顾及几本本地书：正文全文与元数据两张表各按这个数收（读一本时另一本留着不至于重解）。 */
 const MAX_CACHED_BOOKS = 3
-/** EPUB 原文在书目录里的名字（重解析路径保留上传字节） */
-const ORIGINAL_EPUB = 'original.epub'
 /** 构建期目录后缀：`local/<uuid>.importing/` 建成后一次 rename 成 `local/<uuid>/` */
 const STAGING_SUFFIX = '.importing'
 
 /**
- * 本地书库负责格式分流、发布、读取与清理。容器优先于扩展名，容器解析失败不能当 TXT 入架。
- * TXT 沿用无版本的偏移表，其他格式先在 UUID 临时目录生成产物，再改名并原子写顶层元数据。
- * 顶层元数据是发布完成标记，入架由 LocalLifecycle 处理。任一步失败只清理本次 UUID。
+ * 本地书库是唯一测试面/深模块：只管容器嗅探、读时元数据归一、原子发布与回滚、LRU 缓存、
+ * 安全 fd 资源读口与单一格式分发表；各格式的索引与读取语义住各自适配器。
+ * 容器优先于扩展名，容器解析失败不能当 TXT 入架。TXT 沿用无版本的偏移表，其他格式先在 UUID
+ * 临时目录生成产物，再改名并原子写顶层元数据。顶层元数据是发布完成标记，入架由 LocalLifecycle 处理。
+ * 任一步失败只清理本次 UUID。
  */
 export class LocalBooks {
   private readonly localDir: string
-  private readonly documents = new LocalDocuments()
   /** 导入上限（活值）：每次 import 读一次快照——大小判定与报错文案必须是同一个值。 */
   private readonly maxImportBytes: ValueSource<number>
+  private readonly workers: DocumentWorkers
+  private readonly pdf: PdfFormat
+  private readonly formats: LocalFormatTable
   /** bookKey → 解码全文；Map 迭代序 = LRU 序（get 时 delete+set 提升）。**只装 TXT**：
    *  EPUB 正文按文档按需读 JSON，不把整本塞进这个 LRU（那是两份缓存与两套失效口径）。 */
   private readonly textCache = new Map<string, string>()
@@ -152,6 +111,17 @@ export class LocalBooks {
   private constructor(dir: string, maxImportBytes: ValueSource<number>) {
     this.localDir = path.join(dir, 'local')
     this.maxImportBytes = maxImportBytes
+    this.workers = new DocumentWorkers()
+    this.pdf = new PdfFormat()
+    const rich = new RichFormat(this.workers)
+    this.formats = {
+      txt: new TxtFormat(),
+      epub: new EpubFormat(this.workers),
+      pdf: this.pdf,
+      markdown: rich,
+      html: rich,
+      docx: rich,
+    }
   }
 
   static async create(dir: string, opts?: { maxImportBytes?: ValueSource<number> }): Promise<LocalBooks> {
@@ -160,127 +130,69 @@ export class LocalBooks {
     return lb
   }
 
-  /** 导入上限与分流是所有格式共用的入口。 */
+  /** 导入上限与容器分流是所有格式共用的入口。 */
   async import(buf: Buffer, name: string): Promise<LocalImportResult> {
     const maxImportBytes = readValue(this.maxImportBytes)
     if (buf.length === 0) throw new LocalImportError('文件为空')
     if (buf.length > maxImportBytes) {
       throw new LocalFileTooLargeError(`文件超过 ${formatByteLimit(maxImportBytes)} 上限`)
     }
-    const format = detectFormat(buf, name)
-    return format === 'txt' ? this.publishText(buf, name) : this.publishDirectory(buf, name, format)
+    const { format, archive } = await detectFormat(buf, name)
+    const id = randomUUID()
+    const ctx: LocalPublishContext = {
+      id,
+      bookKey: `local:${id}`,
+      format,
+      buf,
+      name,
+      title: titleFromName(name),
+      staging: this.stagingDirOf(id),
+      txtFile: this.fileOf(id, 'txt'),
+      metaFile: this.fileOf(id, 'json'),
+      archive,
+    }
+    try {
+      return await this.publish(ctx, adapterOf(this.formats, format))
+    } catch (e) {
+      await this.discard(id)
+      throw e
+    } finally {
+      archive?.close()
+    }
   }
 
   async dispose(): Promise<void> {
-    await this.documents.dispose()
+    await Promise.all([this.workers.dispose(), this.pdf.dispose()])
   }
 
-  /** TXT：布局与元数据形态与既有**完全一致**（`<uuid>.txt` + 无 schemaVersion 的 `<uuid>.json`）——旧偏移表、旧进度、旧读取路径一字不改。 */
-  private async publishText(buf: Buffer, name: string): Promise<LocalImportResult> {
-    const id = randomUUID()
-    const title = titleFromName(name)
-    try {
-      await fs.writeFile(this.fileOf(id, 'txt'), buf) // 原文落盘（重解码路径保留）
-      // 大文件把解码/校验/切章放进 worker：主线程只付一次写原文与 worker 启动，100MB 级导入不产生 >50ms 长任务。
-      const { encoding, chapterCount } =
-        buf.length >= TEXT_IMPORT_WORKER_MIN_BYTES
-          ? await splitTextInWorker({
-              file: this.fileOf(id, 'txt'),
-              jsonPath: this.fileOf(id, 'json'),
-              title,
-              originalName: name,
-              importedAt: Date.now(),
-            })
-          : await this.writeSmallTextMeta(id, buf, name, title)
-      return {
-        bookKey: `local:${id}`,
-        title,
-        chapterCount,
-        format: 'txt',
-        encoding,
-        warnings: [],
-        book: {},
-      }
-    } catch (e) {
-      await this.discard(id)
-      throw e
+  /** 目录型格式先写入 staging，成功后改名并原子写顶层元数据；TXT 自写两件落盘文件。 */
+  private async publish<M extends LocalMeta>(
+    ctx: LocalPublishContext,
+    adapter: LocalFormatAdapter<M>,
+  ): Promise<LocalImportResult> {
+    if (adapter.layout === 'directory') await fs.mkdir(ctx.staging, { recursive: true })
+    const outcome = await adapter.publish(ctx)
+    if (adapter.layout === 'directory') {
+      if (outcome.stored === null) throw new Error('目录型格式未返回元数据')
+      await fs.rename(ctx.staging, this.bookDirOf(ctx.id))
+      await writeJsonAtomic(ctx.metaFile, outcome.stored)
     }
-  }
-
-  /** 小 TXT 的同步解码与元数据落盘：返回的两格与 worker 路径同形，结果与清理只住 `publishText`。 */
-  private async writeSmallTextMeta(
-    id: string,
-    buf: Buffer,
-    name: string,
-    title: string,
-  ): Promise<{ encoding: string; chapterCount: number }> {
-    const { text, encoding } = decodeLocalText(buf, iconv)
-    // 判据放在切章之前：切不开也要先把「这不是文本」说出口，别让整本二进制白切一遍再入架
-    assertReadableDecodedText(text)
-    const chapters = splitChapters(text)
-    const meta: StoredTextMeta = {
-      title,
-      originalName: name,
-      importedAt: Date.now(),
-      encoding,
-      chapters,
-      length: text.length,
-    }
-    await writeJsonAtomic(this.fileOf(id, 'json'), meta)
-    return { encoding, chapterCount: chapters.length }
-  }
-
-  /** 各解析器只写 staging。整本原文和派生索引全部就绪后才发布，失败由同一出口回收。 */
-  private async publishDirectory(buf: Buffer, name: string, format: DirectoryInput): Promise<LocalImportResult> {
-    const id = randomUUID()
-    const bookKey = `local:${id}`
-    const staging = this.stagingDirOf(id)
-    try {
-      await fs.mkdir(staging, { recursive: true })
-      const { meta, book } = await this.prepareDirectory(buf, name, format, staging, bookKey)
-      await fs.rename(staging, this.bookDirOf(id))
-      await writeJsonAtomic(this.fileOf(id, 'json'), meta)
-      // PDF、Markdown、HTML 和 DOCX 的索引可直接用于阅读。发布成功后缓存，首次开书时省去重读目录。
-      if (meta.format !== 'epub') lruInsert(this.metaCache, bookKey, meta, MAX_CACHED_BOOKS)
-      return {
-        bookKey,
-        title: meta.title,
-        chapterCount: meta.chapters.length,
-        format: meta.format,
-        encoding: meta.format === 'epub' ? null : meta.encoding,
-        warnings: meta.warnings?.map((w) => ({ ...w })) ?? [],
-        book,
-      }
-    } catch (e) {
-      await this.discard(id)
-      throw e
-    }
-  }
-
-  private async prepareDirectory(
-    buf: Buffer,
-    name: string,
-    format: DirectoryInput,
-    staging: string,
-    bookKey: string,
-  ): Promise<{ meta: StoredEpubMetaV2 | StoredDocumentMeta; book: LocalBookMeta }> {
-    const source = format === 'zip' ? await openEpubArchive(buf) : format
-    try {
-      if (typeof source !== 'string' && !isDocxArchive(source)) {
-        const data = await this.documents.epub(source, staging)
-        await fs.writeFile(path.join(staging, ORIGINAL_EPUB), buf)
-        return { meta: metaOfImport(data, name), book: bookMetaOf(data, bookKey) }
-      }
-      const meta = await this.documents.publish(source, buf, staging, name, titleFromName(name))
-      return { meta, book: meta.author === null ? {} : { author: meta.author } }
-    } finally {
-      if (typeof source !== 'string') source.close()
+    if (outcome.cached !== null) lruInsert(this.metaCache, ctx.bookKey, outcome.cached, MAX_CACHED_BOOKS)
+    return {
+      bookKey: ctx.bookKey,
+      title: outcome.title,
+      chapterCount: outcome.chapterCount,
+      format: ctx.format,
+      encoding: outcome.encoding,
+      warnings: outcome.warnings.map((w) => ({ ...w })),
+      book: outcome.book,
     }
   }
 
   /** 线性阅读序列。EPUB 按 spine 的章序列、名字取文档标题。 */
   async getToc(bookKey: string): Promise<ChapterEntry[]> {
-    return this.tocOf(await this.metaOf(bookKey), bookKey)
+    const meta = await this.metaOf(bookKey)
+    return adapterOf(this.formats, meta.format).toc(meta, bookKey)
   }
 
   /** 各格式都以 meta.chapters 记阅读序列。只取长度时无需构建整套目录条目。 */
@@ -291,44 +203,15 @@ export class LocalBooks {
   /** 仅从已解码的副本索引派生阅读能力。PDF 零长度区间仍占物理页，不为了统计覆盖率打开原件。 */
   async getNavigation(bookKey: string): Promise<BookNavigation> {
     const meta = await this.metaOf(bookKey)
-    const chapters = this.tocOf(meta, bookKey)
-    if (isEpubMeta(meta)) return { chapters, items: meta.navigation, local: { format: 'epub', content: 'rich' } }
-    const items = planarNavigation(chapters)
-    if (!('format' in meta)) return { chapters, items, local: { format: 'txt', content: 'text' } }
-    if (meta.format === 'pdf') {
-      return { chapters, items, local: { format: 'pdf', content: 'pages', textLayer: pdfTextLayer(chapters) } }
-    }
-    for (const [index, chapter] of meta.chapters.entries()) {
-      const root = items[index]
-      if (!root || !chapter.headings) continue
-      const stack: { level: number; item: NavigationItem }[] = []
-      for (const heading of chapter.headings) {
-        while (stack.length && (stack.at(-1)?.level ?? 0) >= heading.level) stack.pop()
-        const item: NavigationItem = {
-          id: heading.id,
-          label: heading.label,
-          target: { kind: 'chapter', index, anchorId: heading.id },
-          children: [],
-        }
-        const parent = stack.at(-1)?.item ?? root
-        parent.children.push(item)
-        stack.push({ level: heading.level, item })
-      }
-    }
-    return { chapters, items, local: { format: meta.format, content: 'rich' } }
+    const adapter = adapterOf(this.formats, meta.format)
+    return adapter.navigation(meta, adapter.toc(meta, bookKey))
   }
 
   /** TXT 从解码缓存切片，EPUB 按章读文档树，PDF、Markdown、HTML 和 DOCX 按索引读取正文的字节区间。 */
   async getChapterContent(bookKey: string, index: number): Promise<ChapterContent> {
     const meta = await this.metaOf(bookKey)
     try {
-      if (!('format' in meta)) return { kind: 'text', text: await this.textChapter(bookKey, index, meta) }
-      if (isEpubMeta(meta)) return await this.readDocument(bookKey, meta, chapterAt(meta.chapters, index).documentId)
-      return await this.documents.chapter(
-        this.bookDirOf(this.idOf(bookKey)),
-        chapterAt<StoredDocumentMeta['chapters'][number]>(meta.chapters, index),
-        index,
-      )
+      return await adapterOf(this.formats, meta.format).chapter(meta, index, this.accessOf(bookKey))
     } catch (cause) {
       // 索引已经读到，正文却不在。保留底层原因，避免在界面上直接暴露存储路径。
       if (typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'ENOENT') {
@@ -341,30 +224,20 @@ export class LocalBooks {
   /** 补充文档（脚注/附录）：按文档 ID 读规范化 JSON——正文流之外的东西不计章号 */
   async getSupplement(bookKey: string, documentId: string): Promise<ChapterContent> {
     const meta = await this.metaOf(bookKey)
-    if (isEpubMeta(meta)) return this.readDocument(bookKey, meta, documentId)
-    if ('supplements' in meta && Object.hasOwn(meta.supplements, documentId)) {
-      const doc = meta.supplements[documentId]
-      if (doc) return this.documents.rich(this.bookDirOf(this.idOf(bookKey)), doc)
-    }
-    throw new LocalArtifactNotFoundError(`本地书里没有这份文档: ${documentId}`)
+    return adapterOf(this.formats, meta.format).supplement(meta, documentId, this.accessOf(bookKey))
   }
 
   /** 导入告警（导入说明可重看）：旧 TXT 没有告警 */
   async getImportWarnings(bookKey: string): Promise<LocalImportWarning[]> {
     const meta = await this.metaOf(bookKey)
-    return 'warnings' in meta ? meta.warnings.map((w) => ({ ...w })) : []
+    return meta.warnings.map((w) => ({ ...w }))
   }
 
   /** 原件只能从已发布的副本读，路径只由 UUID 和导入时识别的格式确定。 */
   async getOriginal(bookKey: string): Promise<LocalOriginal> {
     const meta = await this.metaOf(bookKey)
-    const id = this.idOf(bookKey)
-    const format = 'format' in meta ? meta.format : 'txt'
-    const file =
-      format === 'txt'
-        ? this.fileOf(id, 'txt')
-        : path.join(this.bookDirOf(id), format === 'epub' ? ORIGINAL_EPUB : originalDocument(format))
-    const fileName = originalName(meta.originalName, format)
+    const file = adapterOf(this.formats, meta.format).originalPath(meta, this.accessOf(bookKey))
+    const fileName = originalName(meta.originalName, meta.format)
     const resource = await this.openResource(file, 'application/octet-stream', '原文件')
     return { ...resource, fileName }
   }
@@ -374,17 +247,14 @@ export class LocalBooks {
   async getResource(bookKey: string, resourceId: string, signal?: AbortSignal): Promise<LocalResource> {
     signal?.throwIfAborted()
     const meta = await this.metaOf(bookKey)
-    if (!('resources' in meta)) {
-      if ('format' in meta) {
-        const image = await this.documents.image(this.bookDirOf(this.idOf(bookKey)), meta, resourceId, signal)
-        if (image) return { mediaType: 'image/png', bytes: image.length, stream: Readable.from([image]) }
-      }
-      throw new LocalArtifactNotFoundError(`本地书没有这份资源: ${resourceId}`)
+    const adapter = adapterOf(this.formats, meta.format)
+    const source =
+      adapter.resource === undefined ? null : await adapter.resource(meta, resourceId, this.accessOf(bookKey), signal)
+    if (source === null) throw new LocalArtifactNotFoundError(`本地书没有这份资源: ${resourceId}`)
+    if (source.kind === 'file') {
+      return this.openResource(this.artifactPath(bookKey, source.file), source.mediaType, resourceId)
     }
-    // 表是 JSON.parse 的普通对象：必须只认**自有键**——继承成员会让 `ref.file` 取到 undefined，`path.resolve` 抛 TypeError（500）而不是 404
-    const ref = Object.hasOwn(meta.resources, resourceId) ? meta.resources[resourceId] : undefined
-    if (ref === undefined) throw new LocalArtifactNotFoundError(`本地书没有这份资源: ${resourceId}`)
-    return this.openResource(this.artifactPath(bookKey, ref.file), ref.mediaType, resourceId)
+    return { mediaType: source.mediaType, bytes: source.bytes.length, stream: Readable.from([source.bytes]) }
   }
 
   private async openResource(file: string, mediaType: string, resourceId: string): Promise<LocalResource> {
@@ -434,38 +304,17 @@ export class LocalBooks {
 
   // ── 内部：读取 ────────────────────────────────────────────────────────
 
-  private tocOf(meta: LocalMeta, bookKey: string): ChapterEntry[] {
-    if ('format' in meta && meta.format === 'pdf') {
-      return meta.chapters.map((page, i) => ({
-        name: page.name,
-        url: `${bookKey}#${i}`,
-        pdfHasText: page.end > page.start,
-      }))
+  private accessOf(bookKey: string): LocalBookAccess {
+    return {
+      id: this.idOf(bookKey),
+      localDir: this.localDir,
+      artifactPath: (relFile) => this.artifactPath(bookKey, relFile),
+      text: (meta) => this.decodedTextOf(bookKey, meta),
     }
-    if (isEpubMeta(meta)) return meta.chapters.map((c, i) => ({ name: c.label, url: `${bookKey}#${i}` }))
-    // TXT 的真实章名占据首行，只有无标题文本或第一章前的引言从偏移 0 开始。
-    return meta.chapters.map((c, i): ChapterEntry => {
-      const generated = 'documentId' in c ? c.generatedName : c.start === 0
-      return { name: c.name, url: `${bookKey}#${i}`, ...(generated ? { generatedName: true } : {}) }
-    })
   }
 
-  /** 派生产物读取：坏形状（不是图文树 / documentId 与文档表对不上）即报错，不拿错内容冒充成功 */
-  private async readDocument(bookKey: string, meta: LocalEpubMeta, documentId: string): Promise<ChapterContent> {
-    // 同 getResource：只认自有键，构造出的 id（constructor/__proto__/toString）落 404 而不是 500
-    const doc = Object.hasOwn(meta.documents, documentId) ? meta.documents[documentId] : undefined
-    if (doc === undefined) throw new LocalArtifactNotFoundError(`本地书里没有这份文档: ${documentId}`)
-    const content = await decodeEpubDocument(await fs.readFile(this.artifactPath(bookKey, doc.file), 'utf8'), doc.id)
-    if (content.kind !== 'rich' || content.documentId !== doc.id) {
-      // **显式选 500**：查不到文档是 404，而「元数据说产物在、内容却对不上号」是服务端存储坏了——报 404 会把自损伪装成「没这份文档」
-      throw new Error(`本地书产物损坏或错位: ${doc.file}`)
-    }
-    return content
-  }
-
-  /** TXT 章切片（既有实现原样搬进来）：解码全文 LRU（3 本）+ 字符偏移夹紧 */
-  private async textChapter(bookKey: string, index: number, meta: LocalTextMeta): Promise<string> {
-    const span = chapterAt(meta.chapters, index)
+  /** TXT 解码全文 LRU（3 本）+ 并发合并 + 删书代际守卫。 */
+  private async decodedTextOf(bookKey: string, meta: LocalTextMeta): Promise<string> {
     let text = lruTouch(this.textCache, bookKey)
     if (text === undefined) {
       const inflight = this.textInflight.get(bookKey)
@@ -491,10 +340,7 @@ export class LocalBooks {
         text = await p
       }
     }
-    // 退化 span（相邻标题行 / 文末孤标题）可能 start > end——夹紧边界，保证只切出 '' 而非负长度
-    const start = Math.max(0, Math.min(span.start, text.length))
-    const end = Math.max(start, Math.min(span.end, text.length))
-    return text.slice(start, end).trim()
+    return text
   }
 
   // ── 内部：路径与清理 ───────────────────────────────────────────────────
@@ -585,48 +431,39 @@ function titleFromName(name: string): string {
   return titleOf(name.replace(/\.[^./\\]+$/, ''))
 }
 
-/** 导入索引 → 持久化元数据：只补书身份与时间戳，元素形状原样落盘（形状主人是导入层）；返回类型即**存储形状**的声明点。 */
-function metaOfImport(data: EpubImportData, name: string): StoredEpubMetaV2 {
-  return {
-    schemaVersion: LOCAL_META_SCHEMA_VERSION,
-    format: 'epub',
-    title: data.title ?? titleFromName(name),
-    author: data.author,
-    originalName: name,
-    importedAt: Date.now(),
-    chapters: [...data.chapters],
-    documents: { ...data.documents },
-    resources: { ...data.resources },
-    navigation: [...data.items],
-    findings: [...data.findings],
-    // 旧版本读面只认这一项：降级运行时仍能显示导入说明；读面优先 findings，不会两本账各说一套
-    warnings: warningListOf(data.findings),
-  }
+/** 上传名只供下载时显示。保留匹配的扩展名（如 .htm），伪装过的容器按实际格式改正。 */
+function originalName(name: string, format: LocalBookFormat): string {
+  const { name: stem, ext } = path.win32.parse(name)
+  const extensions = LOCAL_BOOK_EXTENSIONS[format]
+  const suffix = extensions.some((e) => e === ext.toLowerCase()) ? ext : extensions[0]
+  const base = stem
+    .replace(/[\p{Cc}\p{Cf}<>:"|?*]/gu, '_')
+    .trim()
+    .slice(0, 180)
+    .toWellFormed()
+  return (base || 'book') + suffix
 }
 
-/** 导入索引 → 书架书目字段：**复用既有 SHELF_META 字段**（作者/封面），不新增本地格式字段；总章数由门面从 `chapterCount` 投影。
- *  封面 URL 走 `wire.resourceUrl`（唯一构造器，与客户端插图的 src 同一份）——各拼一次会在改动时分叉。 */
-function bookMetaOf(data: EpubImportData, bookKey: string): LocalBookMeta {
-  return {
-    ...(data.author === null ? {} : { author: data.author }),
-    ...(data.coverResourceId === null ? {} : { coverUrl: resourceUrl(bookKey, data.coverResourceId) }),
-  }
+interface DetectedFormat {
+  format: LocalBookFormat
+  archive: EpubArchive | null
 }
 
-type DirectoryInput = 'zip' | 'pdf' | 'html' | 'markdown'
-
-function chapterAt<T>(chapters: readonly T[], index: number): T {
-  const chapter = chapters[index]
-  if (chapter === undefined)
-    throw new LocalArtifactNotFoundError(`本地书没有第 ${index} 章（共 ${chapters.length} 章）`)
-  return chapter
+/** EPUB 和 DOCX 都使用 ZIP。只有包标识参与分流，不从正文试错，混合容器保留原有 EPUB 判据。 */
+function isDocxArchive(archive: EpubArchive): boolean {
+  return (
+    !archive.has('META-INF/container.xml') && (archive.has('word/document.xml') || archive.has('[Content_Types].xml'))
+  )
 }
 
 /** ZIP 共用一轮归档安全检查。先认容器再看文件名，损坏的二进制书不可走宽松的 GBK 兜底。
  * 文本之间没有可靠魔数，只在用户选择的扩展名下解释 Markdown 和 HTML，保留 TXT 字面内容。 */
-function detectFormat(buf: Buffer, name: string): DirectoryInput | 'txt' {
-  if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return 'pdf'
-  if (buf.length >= 4 && buf.readUInt32BE(0) === 0x504b0304) return 'zip'
+async function detectFormat(buf: Buffer, name: string): Promise<DetectedFormat> {
+  if (buf.subarray(0, 5).toString('latin1') === '%PDF-') return { format: 'pdf', archive: null }
+  if (buf.length >= 4 && buf.readUInt32BE(0) === 0x504b0304) {
+    const archive = await openEpubArchive(buf)
+    return { format: isDocxArchive(archive) ? 'docx' : 'epub', archive }
+  }
   const unsupported =
     buf.subarray(60, 68).toString('latin1') === 'BOOKMOBI'
       ? 'MOBI / PDB'
@@ -637,11 +474,11 @@ function detectFormat(buf: Buffer, name: string): DirectoryInput | 'txt' {
   const lower = name.toLowerCase()
   for (const format of ['epub', 'docx', 'pdf', 'markdown', 'html'] as const) {
     if (!LOCAL_BOOK_EXTENSIONS[format].some((ext) => lower.endsWith(ext))) continue
-    if (format === 'html' || format === 'markdown') return format
+    if (format === 'html' || format === 'markdown') return { format, archive: null }
     const expected = format === 'pdf' ? 'PDF' : 'ZIP'
     throw new LocalImportError(
       `文件名声明是 ${format.toUpperCase()}（.${format}），但内容不是 ${expected} 容器，请检查文件是否损坏。若本是纯文本，请改回 .txt`,
     )
   }
-  return 'txt'
+  return { format: 'txt', archive: null }
 }
