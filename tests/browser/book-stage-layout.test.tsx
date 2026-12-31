@@ -76,27 +76,39 @@ function markup(withTts = false, width = 1200, height = 800, fontSize = 18, meas
         <div className="novel-rdr-bar" style={{ minHeight: 48, flex: 'none' }} />
         <div className="novel-rdr-main" style={{ display: 'flex', flex: '1 1 0', minHeight: 0 }}>
           <BookStage
-            chapterIndex={0}
-            totalChapters={2}
-            chapterName="第一章"
-            content={TEXT}
-            loading={false}
             bookKey="book-geometry"
-            fontSize={fontSize}
-            lineHeight={1.8}
-            measure={measure}
-            animation="none"
-            initialRatio={0}
+            state={{
+              currentChapter: 0,
+              toc: [
+                { name: '第一章', url: '1' },
+                { name: '第二章', url: '2' },
+              ],
+              chapters: [TEXT],
+              loadingIdx: null,
+              error: null,
+            }}
+            prefs={{
+              fontSize,
+              lineHeight: 1.8,
+              measure,
+              pageColumns: 'auto',
+              pageAnimation: 'none',
+              paperColor: '#ffffff',
+            }}
+            session={{
+              currentPosition: { chapterIndex: 0, offsetRatio: 0 },
+              requestJump: () => {},
+              reportPosition: () => {},
+              pageTargetPlaced: () => {},
+              takeModeAnchorFor: () => null,
+            }}
+            anchors={{ chapterRefs: { current: [] }, bodyRef: { current: null }, stageProbeRef: { current: null } }}
             initialStageSize={stageSize}
             listenParagraph={null}
             listenFollowing={false}
             keyboardBlocked={false}
             onNavigate={() => {}}
-            onChangeChapter={() => {}}
-            onReportRatio={() => {}}
             onUserIntent={() => {}}
-            chapterRefs={{ current: [] }}
-            bodyRef={{ current: null }}
           />
         </div>
         {withTts && (

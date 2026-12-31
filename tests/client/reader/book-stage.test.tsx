@@ -14,29 +14,62 @@ const SAMPLE_CHAPTER: ChapterContent = {
 }
 
 /** 舞台的基线 props：用例只覆写与行为有关的差异项，避免每条重复二十行。 */
-function stage(over: Partial<ComponentProps<typeof BookStage>> = {}): ReactElement {
+type StageOptions = Partial<
+  Pick<
+    ComponentProps<typeof BookStage>,
+    'listenParagraph' | 'listenFollowing' | 'keyboardBlocked' | 'onUserIntent' | 'onViewportShift'
+  >
+> & {
+  chapterIndex?: number
+  totalChapters?: number
+  content?: ChapterContent | null
+  fontSize?: number
+  measure?: number
+  animation?: ComponentProps<typeof BookStage>['prefs']['pageAnimation']
+  initialRatio?: number
+  takeModeAnchor?: (index: number) => number | null
+  onChangeChapter?: (index: number) => void
+  onReportRatio?: (ratio: number) => void
+}
+
+function stage({
+  chapterIndex = 0,
+  totalChapters = 3,
+  content = SAMPLE_CHAPTER,
+  fontSize = 18,
+  measure = 680,
+  animation = 'none',
+  initialRatio = 0,
+  takeModeAnchor = () => null,
+  onChangeChapter = () => {},
+  onReportRatio = () => {},
+  ...over
+}: StageOptions = {}): ReactElement {
+  const toc = Array.from({ length: totalChapters }, (_, i) => ({ name: `第${i + 1}章`, url: String(i) }))
   return (
     <BookStage
-      chapterIndex={0}
-      totalChapters={3}
-      chapterName="第一章"
-      content={SAMPLE_CHAPTER}
-      loading={false}
       bookKey="book-1"
-      fontSize={18}
-      lineHeight={1.8}
-      measure={680}
-      animation="none"
-      initialRatio={0}
+      state={{
+        currentChapter: chapterIndex,
+        toc,
+        chapters: toc.map((_, i) => (i === chapterIndex ? content : null)),
+        loadingIdx: null,
+        error: null,
+      }}
+      prefs={{ ...DEFAULT_PREFS, fontSize, measure, pageAnimation: animation }}
+      session={{
+        currentPosition: { chapterIndex, offsetRatio: initialRatio },
+        requestJump: onChangeChapter,
+        reportPosition: (_, ratio) => onReportRatio(ratio),
+        takeModeAnchorFor: takeModeAnchor,
+        pageTargetPlaced: () => {},
+      }}
+      anchors={{ chapterRefs: { current: [] }, bodyRef: { current: null }, stageProbeRef: { current: null } }}
       listenParagraph={null}
       listenFollowing={false}
       keyboardBlocked={false}
       onNavigate={() => {}}
-      onChangeChapter={() => {}}
-      onReportRatio={() => {}}
       onUserIntent={() => {}}
-      chapterRefs={{ current: [] }}
-      bodyRef={{ current: null }}
       {...over}
     />
   )
@@ -190,9 +223,7 @@ describe('BookStage interactions and animation modes', () => {
     try {
       const onChangeChapter = vi.fn()
       const onUserIntent = vi.fn()
-      const view = render(
-        stage({ chapterIndex: 1, chapterName: '第二章', animation: 'flip', onChangeChapter, onUserIntent }),
-      )
+      const view = render(stage({ chapterIndex: 1, animation: 'flip', onChangeChapter, onUserIntent }))
       fireEvent.click(view.getByLabelText('下一页'))
       expect(onUserIntent).toHaveBeenCalledTimes(1)
       expect(onChangeChapter).toHaveBeenCalledWith(2)
@@ -223,28 +254,8 @@ describe('BookStage interactions and animation modes', () => {
     try {
       const onChangeChapter = vi.fn()
       const onReportRatio = vi.fn()
-      const common = {
-        totalChapters: 3,
-        content: SAMPLE_CHAPTER,
-        loading: false,
-        bookKey: 'book-1',
-        fontSize: 18,
-        lineHeight: 1.8,
-        measure: 680,
-        animation: 'none' as const,
-        initialRatio: 0,
-        listenParagraph: null,
-        listenFollowing: false,
-        keyboardBlocked: false,
-        onNavigate: () => {},
-        onReportRatio,
-        onUserIntent: () => {},
-        chapterRefs: { current: [] as Array<HTMLDivElement | null> },
-        bodyRef: { current: null as HTMLDivElement | null },
-      }
-      const view = render(
-        <BookStage {...common} chapterIndex={1} chapterName="第二章" onChangeChapter={onChangeChapter} />,
-      )
+      const common = { onChangeChapter, onReportRatio }
+      const view = render(stage({ ...common, chapterIndex: 1 }))
       await waitFor(() =>
         expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
       )
@@ -253,7 +264,7 @@ describe('BookStage interactions and animation modes', () => {
       expect(onChangeChapter).toHaveBeenCalledWith(0)
       expect(onReportRatio).not.toHaveBeenCalled() // 跨章请求本身还不能写比例
 
-      view.rerender(<BookStage {...common} chapterIndex={0} chapterName="第一章" onChangeChapter={onChangeChapter} />)
+      view.rerender(stage({ ...common, chapterIndex: 0 }))
       await waitFor(() => expect(onReportRatio).toHaveBeenCalled())
       const landed = onReportRatio.mock.calls.at(-1)?.[0] as number
       expect(landed).toBeGreaterThan(0) // 末页不是章首
@@ -270,28 +281,9 @@ describe('BookStage interactions and animation modes', () => {
       return this.hasAttribute('data-novel-book-track') ? 5000 : 0
     })
     try {
-      const common = {
-        chapterIndex: 0,
-        totalChapters: 2,
-        chapterName: '第一章',
-        loading: false,
-        bookKey: 'book-1',
-        fontSize: 18,
-        lineHeight: 1.8,
-        measure: 680,
-        animation: 'none' as const,
-        listenParagraph: null,
-        listenFollowing: false,
-        keyboardBlocked: false,
-        onNavigate: () => {},
-        onChangeChapter: () => {},
-        onReportRatio: () => {},
-        onUserIntent: () => {},
-        chapterRefs: { current: [] as Array<HTMLDivElement | null> },
-        bodyRef: { current: null as HTMLDivElement | null },
-      }
-      const view = render(<BookStage {...common} content={null} initialRatio={0} />)
-      view.rerender(<BookStage {...common} content={SAMPLE_CHAPTER} initialRatio={0.75} />)
+      const common = { totalChapters: 2 }
+      const view = render(stage({ ...common, content: null, initialRatio: 0 }))
+      view.rerender(stage({ ...common, content: SAMPLE_CHAPTER, initialRatio: 0.75 }))
       await waitFor(() =>
         expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
       )
@@ -332,26 +324,8 @@ describe('BookStage interactions and animation modes', () => {
     })
     try {
       const onChangeChapter = vi.fn()
-      const common = {
-        totalChapters: 4,
-        loading: false,
-        bookKey: 'book-1',
-        fontSize: 18,
-        lineHeight: 1.8,
-        measure: 680,
-        animation: 'none' as const,
-        initialRatio: 0,
-        listenParagraph: null,
-        listenFollowing: false,
-        keyboardBlocked: false,
-        onNavigate: () => {},
-        onChangeChapter,
-        onReportRatio: () => {},
-        onUserIntent: () => {},
-        chapterRefs: { current: [] as Array<HTMLDivElement | null> },
-        bodyRef: { current: null as HTMLDivElement | null },
-      }
-      const view = render(<BookStage {...common} chapterIndex={1} chapterName="第二章" content={SAMPLE_CHAPTER} />)
+      const common = { totalChapters: 4, onChangeChapter }
+      const view = render(stage({ ...common, chapterIndex: 1, content: SAMPLE_CHAPTER }))
       await waitFor(() =>
         expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
       )
@@ -359,8 +333,8 @@ describe('BookStage interactions and animation modes', () => {
       // 点上一页意图去第 0 章末页，但第 0 章加载失败未到达（content=null），随后外部跳去第 2 章
       fireEvent.click(view.getByLabelText('上一页'))
       expect(onChangeChapter).toHaveBeenCalledWith(0)
-      view.rerender(<BookStage {...common} chapterIndex={0} chapterName="第一章" content={null} />)
-      view.rerender(<BookStage {...common} chapterIndex={2} chapterName="第三章" content={SAMPLE_CHAPTER} />)
+      view.rerender(stage({ ...common, chapterIndex: 0, content: null }))
+      view.rerender(stage({ ...common, chapterIndex: 2, content: SAMPLE_CHAPTER }))
 
       await waitFor(() =>
         expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
@@ -405,7 +379,6 @@ describe('BookStage interactions and animation modes', () => {
       view.rerender(
         stage({
           chapterIndex: 1,
-          chapterName: '第二章',
           totalChapters: 2,
           listenParagraph: 2,
           listenFollowing: true,
@@ -492,29 +465,8 @@ describe('BookStage interactions and animation modes', () => {
       return value
     })
     try {
-      const common = {
-        chapterIndex: 0,
-        totalChapters: 2,
-        chapterName: '第一章',
-        content: SAMPLE_CHAPTER,
-        loading: false,
-        bookKey: 'book-1',
-        lineHeight: 1.8,
-        measure: 680,
-        animation: 'none' as const,
-        initialRatio: 0,
-        takeModeAnchor,
-        listenParagraph: null,
-        listenFollowing: false,
-        keyboardBlocked: false,
-        onNavigate: () => {},
-        onChangeChapter: () => {},
-        onReportRatio: () => {},
-        onUserIntent: () => {},
-        chapterRefs: { current: [] as Array<HTMLDivElement | null> },
-        bodyRef: { current: null as HTMLDivElement | null },
-      }
-      const view = render(<BookStage {...common} fontSize={18} />)
+      const common = { totalChapters: 2, takeModeAnchor }
+      const view = render(stage({ ...common, fontSize: 18 }))
       await waitFor(() =>
         expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
       )
@@ -523,7 +475,7 @@ describe('BookStage interactions and animation modes', () => {
 
       // 增大字号后第 1 段向右顺延到 3800px，依然对齐到该段所在屏而不是退回更前页
       p1Left = 3800
-      view.rerender(<BookStage {...common} fontSize={22} />)
+      view.rerender(stage({ ...common, fontSize: 22 }))
       await waitFor(() =>
         expect(view.container.querySelector('[data-novel-page-num]')?.textContent).toContain('第 7–8'),
       )
@@ -563,28 +515,8 @@ describe('BookStage interactions and animation modes', () => {
     try {
       const onViewportShift = vi.fn()
       const onUserIntent = vi.fn()
-      const common = {
-        totalChapters: 3,
-        content: SAMPLE_CHAPTER,
-        loading: false,
-        bookKey: 'book-1',
-        fontSize: 18,
-        lineHeight: 1.8,
-        measure: 680,
-        animation: 'none' as const,
-        initialRatio: 0,
-        listenParagraph: null,
-        listenFollowing: false,
-        keyboardBlocked: false,
-        onNavigate: () => {},
-        onChangeChapter: () => {},
-        onReportRatio: () => {},
-        onUserIntent,
-        onViewportShift,
-        chapterRefs: { current: [] as Array<HTMLDivElement | null> },
-        bodyRef: { current: null as HTMLDivElement | null },
-      }
-      const view = render(<BookStage {...common} chapterIndex={0} chapterName="第一章" />)
+      const common = { onUserIntent, onViewportShift }
+      const view = render(stage({ ...common, chapterIndex: 0 }))
       await waitFor(() =>
         expect(view.container.querySelector('[data-novel-book-track][aria-busy="false"]')).not.toBeNull(),
       )
@@ -597,12 +529,12 @@ describe('BookStage interactions and animation modes', () => {
 
       onViewportShift.mockClear()
       onUserIntent.mockClear()
-      view.rerender(<BookStage {...common} chapterIndex={0} chapterName="第一章" fontSize={22} />)
+      view.rerender(stage({ ...common, chapterIndex: 0, fontSize: 22 }))
       await waitFor(() => expect(onViewportShift, '同章重排即清').toHaveBeenCalled())
       expect(onUserIntent, '重排不是用户接管').not.toHaveBeenCalled()
 
       onViewportShift.mockClear()
-      view.rerender(<BookStage {...common} chapterIndex={1} chapterName="第二章" fontSize={22} />)
+      view.rerender(stage({ ...common, chapterIndex: 1, fontSize: 22 }))
       expect(onViewportShift, '换章即清').toHaveBeenCalled()
       expect(onUserIntent).not.toHaveBeenCalled()
     } finally {

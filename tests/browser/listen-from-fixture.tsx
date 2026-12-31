@@ -74,27 +74,35 @@ function Paper({ variant, fontSize = 18, narrow, withTtsBar }: FixtureConfig) {
         <div data-fixture-paper className="novel-rdr-main">
           {paged ? (
             <BookStage
-              chapterIndex={0}
-              totalChapters={1}
-              chapterName="第一章"
-              content={{ kind: 'text', text: longParagraph }}
-              loading={false}
               bookKey="k1"
-              fontSize={fontSize}
-              lineHeight={1.8}
-              measure={680}
-              columnMode={narrow ? 'single' : 'double'}
-              animation="none"
-              initialRatio={0}
+              state={{
+                currentChapter: 0,
+                toc: [{ name: '第一章', url: '1' }],
+                chapters: [{ kind: 'text', text: longParagraph }],
+                loadingIdx: null,
+                error: null,
+              }}
+              prefs={{
+                fontSize,
+                lineHeight: 1.8,
+                measure: 680,
+                pageColumns: narrow ? 'single' : 'double',
+                pageAnimation: 'none',
+                paperColor: '#ffffff',
+              }}
+              session={{
+                currentPosition: { chapterIndex: 0, offsetRatio: 0 },
+                requestJump: () => {},
+                reportPosition: () => {},
+                pageTargetPlaced: () => {},
+                takeModeAnchorFor: () => null,
+              }}
+              anchors={{ chapterRefs: chapters, bodyRef: body, stageProbeRef: { current: null } }}
               listenParagraph={null}
               listenFollowing={false}
               keyboardBlocked={false}
               onNavigate={nothing}
-              onChangeChapter={nothing}
-              onReportRatio={nothing}
               onUserIntent={nothing}
-              chapterRefs={chapters}
-              bodyRef={body}
             />
           ) : (
             <div

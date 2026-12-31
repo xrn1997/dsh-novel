@@ -17,7 +17,7 @@ import { nextChapterIndex } from '../reader-load.js'
 import { addShelfSeat } from '../../shelf/shelf-model.js'
 import { TtsBar } from '../../tts/TtsBar.js'
 import { ttsErrorMessage } from '../../tts/tts-error.js'
-import { displayChapterTitle, isDarkPaper, paperInk, paperLiveInk, centerInScroller } from '../../app/util.js'
+import { displayChapterTitle, paperInk, paperLiveInk, centerInScroller } from '../../app/util.js'
 import { EmptyState, ErrorBanner } from '../../ui/bits.js'
 import { BookStage } from './BookStage.js'
 import { usePdfPresentation } from './PdfPageView.js'
@@ -89,7 +89,6 @@ export function ReaderView({
     bottomInset: followBottomInset,
   } = tts
   const { yielded: followYielded, takeOver: takeOverReading, moyuPort } = follow
-  const currentChapterContent = chapters[currentChapter] ?? null
   const pdf = usePdfPresentation(bookKey, actions, () => {
     scene.close()
     session.configureLayout({ choice: actions.original ? 'novel' : 'pdf' })
@@ -280,26 +279,6 @@ export function ReaderView({
   useEffect(() => {
     afterRender(afterBeat)
   })
-
-  const onPagedChangeChapter = useCallback(
-    (nextChapter: number): void => {
-      session.requestJump(nextChapter)
-    },
-    [session],
-  )
-
-  const onPagedReportRatio = useCallback(
-    (ratio: number): void => {
-      session.reportPosition(currentChapter, ratio)
-    },
-    [session, currentChapter],
-  )
-
-  /** 翻页舞台的取口：章号对不上就不消费，留给滚动恢复 / 下一次模式切换。 */
-  const takeModeAnchorFor = useCallback(
-    (chapterIndex: number): number | null => session.takeModeAnchorFor(chapterIndex),
-    [session],
-  )
 
   const shownError = error ?? (isMoyu ? null : exportState.error)
   /** 纸与墨：条底、控件、进度槽、跟读高亮都由这几个值槽派生（规则住样式层，行内只给值）。
@@ -565,41 +544,21 @@ export function ReaderView({
           />
         ) : isPaged ? (
           <BookStage
-            chapterIndex={currentChapter}
-            totalChapters={toc?.length ?? 0}
-            chapterName={displayChapterTitle(toc?.[currentChapter]?.name, currentChapter, t)}
-            content={currentChapterContent}
-            pdf={pdf.view}
-            loading={loadingIdx !== null}
-            failed={error !== null}
-            tocReady={toc !== null}
             bookKey={bookKey}
-            fontSize={prefs.fontSize}
-            lineHeight={prefs.lineHeight}
-            measure={prefs.measure}
-            columnMode={prefs.pageColumns}
-            animation={prefs.pageAnimation}
-            initialRatio={
-              session.currentPosition.chapterIndex === currentChapter ? session.currentPosition.offsetRatio : 0
-            }
-            takeModeAnchor={takeModeAnchorFor}
-            pageTarget={st.pageTarget ?? null}
-            onTargetPlaced={session.pageTargetPlaced}
+            state={st}
+            session={session}
+            prefs={prefs}
+            anchors={anchors}
+            pdf={pdf.view}
             listenParagraph={listen.chapterIndex === currentChapter ? listen.paragraphIndex : null}
             listenFollowing={listen.showing && !followYielded}
             locateTick={pagedLocateTick}
-            paperDark={isDarkPaper(prefs.paperColor)}
             keyboardBlocked={
               pdf.expanded || sceneState.surface !== null || sceneState.askShelf || (listen.showing && ttsSettingsOpen)
             }
             onNavigate={onBodyNavigate}
-            onChangeChapter={onPagedChangeChapter}
-            onReportRatio={onPagedReportRatio}
             onUserIntent={handleUserIntent}
             onViewportShift={listenFrom.clear}
-            chapterRefs={chapterRefs}
-            bodyRef={bodyRef}
-            probePositionRef={stageProbeRef}
           />
         ) : isMoyu ? null : (
           /* 正文层：字号/行距/栏宽由 prefs 行内固定——永不接宿主 token；字色走 --novel-paper-ink */
