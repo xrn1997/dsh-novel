@@ -32,16 +32,12 @@ import {
 import { makeFakeMoyuHost } from './fake-moyu-host.js'
 import type { ReaderSceneState } from '../../../packages/client/src/reader/reader-scene.js'
 import type { ReaderSessionState } from '../../../packages/client/src/reader/reader-session.js'
-import {
-  deriveMoyuEscState,
-  EscStopSequence,
-  MoyuStage,
-  escLayerOf,
-} from '../../../packages/client/src/moyu/views/MoyuStage.js'
+import { MoyuStage } from '../../../packages/client/src/moyu/views/MoyuStage.js'
+import { deriveMoyuEscState, EscStopSequence, escLayerOf } from '../../../packages/client/src/moyu/stage-chrome.js'
 import { moyuMenuPlacementOf, moyuPointMenuPlacementOf } from '../../../packages/client/src/moyu/views/moyu-menu.js'
 import type { MoyuStageProps } from '../../../packages/client/src/moyu/views/MoyuStage.js'
 import { createFollowController } from '../../../packages/client/src/tts/follow-controller.js'
-import type { MoyuFollowPort } from '../../../packages/client/src/tts/follow-controller.js'
+import type { ReaderFollowSurface } from '../../../packages/client/src/tts/follow-controller.js'
 import type { ChapterContent } from '@dsh-novel/shared/wire.js'
 import { must, pick } from '../../support/fixture.js'
 import { rect } from '../scroll-stub.js'
@@ -88,7 +84,7 @@ function setup(
     listenScope?: Partial<ListenScope>
     overlays?: ReactNode
     defaultDockOpen?: boolean
-    follow?: MoyuFollowPort
+    follow?: ReaderFollowSurface
   } = {},
 ) {
   // 窄口背后的真控制器（此文件只测舞台的 actuation）：不手写让位/同步替身，避免替身与真实现漂移。
@@ -97,13 +93,12 @@ function setup(
     reveal: () => {},
     cancel: () => {},
   })
-  const follow: MoyuFollowPort = over.follow ?? {
+  const follow: ReaderFollowSurface = over.follow ?? {
     get yielded() {
       return followController.getSnapshot()
     },
     takeOver: followController.takeOver,
     resume: followController.resume,
-    syncPlayback: (live) => followController.syncPlayback(live),
   }
   const requestJump = vi.fn()
   const retry = vi.fn()
@@ -597,6 +592,15 @@ describe('MoyuStage', () => {
     expect(screen.queryByRole('button', { name: '回到底部' })).toBeNull()
   })
 
+  it('即时显示过的同章以流式重进时直接展示全文', () => {
+    vi.useFakeTimers()
+    const first = setup({ prefs: { moyuReveal: 'instant' } })
+    expect(first.container.textContent).toContain('第一段正文')
+    first.unmount()
+    const second = setup({ prefs: { moyuReveal: 'stream' } })
+    expect(second.container.textContent).toContain('第一段正文')
+  })
+
   it('已揭示过的章再进摸鱼台不重放：首次等揭示、重进直接满篇', () => {
     vi.useFakeTimers()
     const first = setup({ prefs: { moyuReveal: 'stream' } })
@@ -854,19 +858,19 @@ describe('MoyuStage', () => {
     expect(screen.getByText('本轮运行失败')).toBeTruthy()
   })
 
-  it('进入摸鱼台时听书已在另一章：首次观察即同步章节，定位键也能纠正', () => {
+  it('定位键：听书停在另一章时点击即跳到正在念的那一章', () => {
     const view = setup({
       prefs: { moyuReveal: 'instant' },
       listenScope: { showing: true, active: true, chapterIndex: 1, paragraphIndex: 0 },
     })
-    expect(view.requestJump).toHaveBeenCalledWith(1)
-    view.requestJump.mockClear()
+    // 章级播放同步归 reader-lifecycle；舞台只执行自己的定位动作。
+    expect(view.requestJump).not.toHaveBeenCalled()
     openListenDock(view)
     fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' }))
     expect(view.requestJump).toHaveBeenCalledWith(1)
   })
 
-  it('听书推进时跟章；用户跳章后让位，播放继续推进也不把视口拉回', () => {
+  it('用户跳章触发接管；定位键重新接回并跳到正在念的那一章', () => {
     const four = ['第一段正文。', '第二章正文。', '第三章正文。', '第四章正文。']
     const fourState = (over: Partial<ReturnType<typeof state>> = {}) =>
       state({
@@ -879,82 +883,18 @@ describe('MoyuStage', () => {
       readerState: fourState(),
       listenScope: { showing: true, active: true, chapterIndex: 0, paragraphIndex: 0 },
     })
-    expect(view.requestJump).not.toHaveBeenCalled()
-
-    // 自然推进 0 -> 1：跟到下一章
-    view.rerender(<MoyuStage {...view.props} listen={{ ...view.props.listen, chapterIndex: 1, paragraphIndex: 0 }} />)
-    expect(view.requestJump).toHaveBeenCalledWith(1)
-    view.requestJump.mockClear()
-
-    // 会话把当前章推到 1；用户按「下一章」去第 2 章 = reader took over
-    view.rerender(
-      <MoyuStage
-        {...view.props}
-        state={fourState({ currentChapter: 1 })}
-        listen={{ ...view.props.listen, chapterIndex: 1, paragraphIndex: 0 }}
-      />,
-    )
     fireEvent.click(screen.getByRole('button', { name: '下一章' }))
-    expect(view.requestJump).toHaveBeenLastCalledWith(2)
+    expect(view.requestJump).toHaveBeenLastCalledWith(1)
     view.requestJump.mockClear()
 
-    // 播放继续自然推进到第 2、3 章：用户已接管，视口不再被拉回播放章
-    view.rerender(
-      <MoyuStage
-        {...view.props}
-        state={fourState({ currentChapter: 2 })}
-        listen={{ ...view.props.listen, chapterIndex: 1, paragraphIndex: 0 }}
-      />,
-    )
-    expect(view.requestJump).not.toHaveBeenCalled()
-    view.rerender(
-      <MoyuStage
-        {...view.props}
-        state={fourState({ currentChapter: 2 })}
-        listen={{ ...view.props.listen, chapterIndex: 2, paragraphIndex: 0 }}
-      />,
-    )
-    expect(view.requestJump).not.toHaveBeenCalled()
-    view.rerender(
-      <MoyuStage
-        {...view.props}
-        state={fourState({ currentChapter: 2 })}
-        listen={{ ...view.props.listen, chapterIndex: 3, paragraphIndex: 0 }}
-      />,
-    )
+    // 播放层继续推进到第 3 章：章级同步归 reader-lifecycle，舞台不自己再跳
+    view.rerender(<MoyuStage {...view.props} listen={{ ...view.props.listen, chapterIndex: 2, paragraphIndex: 0 }} />)
     expect(view.requestJump).not.toHaveBeenCalled()
 
-    // 显式定位 = 重新接上：跳到正在念的第 4 章
+    // 显式定位 = 重新接上：跳到正在念的第 3 章
     openListenDock(view)
     fireEvent.click(screen.getByRole('button', { name: '定位到正在念的段' }))
-    expect(view.requestJump).toHaveBeenLastCalledWith(3)
-  })
-
-  it('显式 seek 接回跟随时同一拍跳章：不读渲染期的 yielded 快照', () => {
-    const controller = createFollowController({ bookKey: 'k1', reveal: () => {}, cancel: () => {} })
-    controller.takeOver()
-    // 渲染期快照停在「已让位」：resume() 后它不会立刻变（生产里要等下一次 React 渲染）。
-    const stale: MoyuFollowPort = {
-      yielded: true,
-      takeOver: controller.takeOver,
-      resume: controller.resume,
-      syncPlayback: (live) => controller.syncPlayback(live),
-    }
-    const three = ['第一段正文。', '第二章正文。', '第三章正文。', '第四章正文。']
-    const view = setup({
-      prefs: { moyuReveal: 'instant' },
-      readerState: {
-        toc: three.map((_, index) => ({ name: `第${index + 1}章`, url: `u${index + 1}` })),
-        chapters: three.map((text) => ({ kind: 'text', text })),
-      },
-      listenScope: { showing: true, active: true, chapterIndex: 0, paragraphIndex: 0 },
-      follow: stale,
-    })
-    expect(view.requestJump).not.toHaveBeenCalled()
-
-    // 显式跳到第 3 章（0 → 2 是跨章显式 seek）：同一拍接回跟随并跳章，不能因旧 yielded 快照丢跳。
-    view.rerender(<MoyuStage {...view.props} listen={{ ...view.props.listen, chapterIndex: 2, paragraphIndex: 0 }} />)
-    expect(view.requestJump).toHaveBeenCalledWith(2)
+    expect(view.requestJump).toHaveBeenLastCalledWith(2)
   })
 
   it('听书跟段：段推进把正在念的段居中；读者滚走即让位，再推进不拉回；定位接回', () => {
@@ -1881,6 +1821,20 @@ describe('MoyuStage', () => {
     expect(view.onListen).toHaveBeenCalledWith({ rate: 1.25 })
   })
 
+  it('同一舞台换书时关闭听书设置，不把待机语速、定时和起播章交给下一本书', () => {
+    const view = setup({ prefs: { moyuReveal: 'instant' } })
+    openListenDock(view)
+    fireEvent.click(screen.getByRole('button', { name: /语速/ }))
+    fireEvent.click(screen.getByRole('button', { name: /定时/ }))
+    fireEvent.click(screen.getByRole('button', { name: '听书设置' }))
+    fireEvent.change(screen.getByLabelText('起播章'), { target: { value: '1' } })
+    view.rerender(<MoyuStage {...view.props} bookKey="k2" title="新书" />)
+    expect(screen.queryByLabelText('起播章')).toBeNull()
+    if (!screen.queryByRole('dialog', { name: '语音朗读' })) openListenDock(view)
+    fireEvent.click(screen.getByRole('button', { name: '开始朗读' }))
+    expect(view.onListen).toHaveBeenCalledWith(undefined)
+  })
+
   it('开启朗读前即可预配语速、定时、起播定位与设置，不触碰他书在播会话并在起播时带出', () => {
     // 另一本书 other-book 正在播放，调当前书的待机配置绝不能污染他书会话
     ttsPlayer.set({
@@ -2230,6 +2184,9 @@ describe('MoyuStage', () => {
 
       // 坞变宽后重开：按新坞盒重摆（最宽 560、贴坞居中）
       fireEvent.keyDown(screen.getByRole('textbox', { name: '按文件名搜索' }), { key: 'Escape' })
+      const closed = calls
+      fireEvent.resize(window)
+      expect(calls, '面板关闭后窗口缩放不再触发坞盒测量').toBe(closed)
       dock.getBoundingClientRect = () => {
         calls += 1
         return new DOMRect(700, 0, 620, 800)

@@ -88,7 +88,7 @@ export function ReaderView({
     locate: locateListen,
     bottomInset: followBottomInset,
   } = tts
-  const { yielded: followYielded, takeOver: takeOverReading, moyuPort } = follow
+  const { yielded: followYielded, takeOver: takeOverReading } = follow
   const pdf = usePdfPresentation(bookKey, actions, () => {
     scene.close()
     session.configureLayout({ choice: actions.original ? 'novel' : 'pdf' })
@@ -420,7 +420,7 @@ export function ReaderView({
           apiGet={deps.apiGet}
           overlays={moyuOverlays}
           probePositionRef={stageProbeRef}
-          follow={moyuPort}
+          follow={follow}
         />
       )}
       {/* 偏好/导出面板遮罩：挂 reader 根容器盖满阅读区；遮罩在不在场读阅读场景的 `mask` 投影。 */}

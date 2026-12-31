@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest'
-import { MoyuStageController } from '../../../packages/client/src/moyu/views/moyu-stage-controller.js'
-import type { MoyuStageEscInput } from '../../../packages/client/src/moyu/views/moyu-stage-controller.js'
+import { ls } from '../../../packages/client/src/app/util.js'
+import { MoyuStageShell } from '../../../packages/client/src/moyu/views/stage-shell.js'
+import type { MoyuStageEscInput } from '../../../packages/client/src/moyu/views/stage-shell.js'
 
 /**
  * 舞台控制器（无 DOM）：Esc 层序、预览 tab 与坞收起联动在进程内验证——
@@ -31,27 +32,27 @@ function escInput(over: Partial<MoyuStageEscInput> = {}): MoyuStageEscInput {
 }
 
 function make(now?: () => number) {
-  return new MoyuStageController(undefined, now === undefined ? {} : { now })
+  return new MoyuStageShell(undefined, now === undefined ? {} : { now })
 }
 
-describe('MoyuStageController：无头层序与联动', () => {
+describe('MoyuStageShell：无头层序与联动', () => {
   it('Esc 逐层只收一层：菜单 → 快速打开 → 详情 → 预览 → 搜索清词 / 收框 → 退出', () => {
     const controller = make()
     const input = escInput()
-    controller.setMenu('add')
+    controller.openMenu('add')
     controller.handleStageEsc(input)
     expect(controller.state.menu).toBeNull()
     expect(input.dismissOverlays).toHaveBeenCalledTimes(1)
     expect(input.onClose).not.toHaveBeenCalled()
 
-    controller.setDockOpen(true)
-    controller.setQuickOpen(true)
+    controller.openDock()
+    controller.openQuickOpen()
     controller.handleStageEsc(input)
     expect(controller.state.quickOpen).toBe(false)
     expect(input.focusDockTabOrTree).toHaveBeenCalledTimes(1)
 
-    controller.setActiveTab('trajectory')
-    controller.setTrajSelected('turn-1')
+    controller.selectViewTab('trajectory')
+    controller.selectTrajectoryDetail('turn-1')
     controller.handleStageEsc(input)
     expect(controller.state.trajSelected).toBeNull()
 
@@ -59,8 +60,8 @@ describe('MoyuStageController：无头层序与联动', () => {
     controller.handleStageEsc(input)
     expect(controller.state.activeDockTab).toBe('files')
 
-    controller.setSearchOpen(true)
-    controller.setFilter('关键字')
+    controller.toggleFileSearch()
+    controller.setFileFilter('关键字')
     controller.handleStageEsc(input)
     expect(controller.state.filter).toBe('')
     controller.handleStageEsc(input)
@@ -87,7 +88,7 @@ describe('MoyuStageController：无头层序与联动', () => {
   it('浮层或模态在场时 Esc 不分层（交给宿主 dialog 契约）', () => {
     const controller = make()
     const input = escInput()
-    controller.setMenu('add')
+    controller.openMenu('add')
     input.sceneState = { ...input.sceneState, askShelf: true }
     controller.handleStageEsc(input)
     expect(controller.state.menu).toBe('add')
@@ -96,10 +97,10 @@ describe('MoyuStageController：无头层序与联动', () => {
 
   it('坞收起清掉瞬态菜单；打开预览 tab 自动展开坞并收起快速打开', () => {
     const controller = make()
-    controller.setDockOpen(true)
-    controller.setQuickOpen(true)
-    controller.setCtxMenu({ x: 10, y: 20, target: { kind: 'readme' } })
-    controller.setDockOpen(false)
+    controller.openDock()
+    controller.openQuickOpen()
+    controller.openCtxMenu({ x: 10, y: 20, target: { kind: 'readme' } })
+    controller.closeDock()
     expect(controller.state).toMatchObject({ dockOpen: false, quickOpen: false, ctxMenu: null })
 
     controller.openPreviewTab({ kind: 'readme' })
@@ -116,15 +117,58 @@ describe('MoyuStageController：无头层序与联动', () => {
     const onNotify = vi.fn()
     controller.subscribe(onNotify)
 
-    controller.setShowToBottom(false)
-    controller.setDockOpen(false)
-    controller.setListenPanelOpen(false)
-    controller.setReadingPos((prev) => prev)
+    controller.dismissNotice('missing')
+    controller.closeDock()
+    controller.closeListenPanel()
+    controller.selectDockTab('files')
+    controller.setFileFilter('')
     expect(onNotify).not.toHaveBeenCalled()
 
-    controller.setShowToBottom(true)
+    controller.showToast('提示')
     expect(onNotify).toHaveBeenCalledTimes(1)
-    controller.setShowToBottom(true)
-    expect(onNotify).toHaveBeenCalledTimes(1)
+    controller.showToast('提示')
+    controller.clearToast()
+    expect(onNotify).toHaveBeenCalledTimes(3)
+  })
+
+  it('已读记录换书清空折叠现场、同书并进；通知可增删', () => {
+    const controller = make()
+    controller.toggleTurnFolded(1)
+    controller.visitChapter('k1', 0, true)
+    controller.visitChapter('k1', 2, true)
+    expect([...controller.state.visited]).toEqual([0, 2])
+    expect(controller.state.foldedTurns.has(1)).toBe(true)
+
+    controller.setChapterSearch('第一章')
+    controller.selectChapterActive(2)
+    controller.visitChapter('k2', 0, false)
+    expect(controller.state.visited.size).toBe(0)
+    expect(controller.state.chapterFilter).toBe('')
+    expect(controller.state.chapterActive).toBe(0)
+    controller.visitChapter('k2', 0, true)
+    expect([...controller.state.visited]).toEqual([0])
+    expect(controller.state.foldedTurns.size).toBe(0)
+
+    controller.addNotice({ id: 'n1', text: '第一行' })
+    controller.addNotice({ id: 'n2', text: '第二行' })
+    controller.dismissNotice('n1')
+    expect(controller.state.notices).toEqual([{ id: 'n2', text: '第二行' }])
+  })
+
+  it('坞宽落盘钳制在舞台宽界内；拖拽只改预览，松手落一次盘', () => {
+    const controller = make()
+    controller.setStageRect({ left: 0, top: 0, width: 1000, height: 700 })
+    controller.commitDockWidth(5000)
+    expect(controller.state.savedDockWidth).toBe(600)
+    expect(ls.getItem('novel.moyu.dockWidth')).toBe('600')
+
+    controller.beginDockResize(500, 400)
+    controller.previewDockResize(470)
+    expect(controller.state.dragDockWidth).toBe(430)
+    expect(controller.state.savedDockWidth).toBe(600)
+    controller.finishDockResize()
+    expect(controller.state.savedDockWidth).toBe(430)
+    expect(controller.state.dragDockWidth).toBeNull()
+    expect(ls.getItem('novel.moyu.dockWidth')).toBe('430')
   })
 })

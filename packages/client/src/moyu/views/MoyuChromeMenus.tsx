@@ -1,131 +1,111 @@
 import { Icon } from '../../ui/icons.js'
 /** 舞台右缘的通用弹层：更多 / 视图 / 工作区 / 预设 / 访问模式 / 搜索范围 / 加号 / 文件「更多」/ 右键菜单。
- *  从 `MoyuStage.tsx` 原样搬出的 `<MoyuMenu>` 子树，只搬家不改行为：`MoyuMenu` 的
- *  open / trigger / onClose 与每条菜单项的 `setMenu(null)` 时序都保持原样。
- *  状态、trigger refs 与 `ctxMenuItems` 仍住舞台——后者读大量舞台状态，故以 `renderCtx` 传入。 */
-import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react'
-import type { Translate } from '../../copy/index.js'
-import type { Prefs } from '../../app/store.js'
-import type { ReaderScene } from '../../reader/reader-scene.js'
-import type { PageActions } from '../../reader/reading-layout.js'
-import type { ListenScope } from '../../tts/listen-scope.js'
-import type { ListenStartOptions } from '../../tts/player.js'
-import type { ChapterEntry } from '@dsh-novel/shared/wire.js'
-import type { MoyuMenuKey } from '../stage-chrome.js'
-import type { MoyuLaunchCatalog, MoyuPermissionOption, MoyuPresetOption } from '../choices.js'
+ *  状态与触发器 ref 走外壳/输入域上下文切片，菜单只订阅自己渲染的字段。 */
+import type { ReactNode } from 'react'
+import { useCopy } from '../../copy/index.js'
+import { setPref } from '../../app/store.js'
 import { isPermissionSelectable, permissionDescription, permissionText, presetText } from '../choices.js'
-import type { MoyuHostPort, MoyuWorkspaceOption, MoyuWorkspaceState } from '../host.js'
 import { openPluginList } from '../host.js'
 import { MOYU_README_NAME, chapterFileName } from '../stream.js'
+import type { MoyuMenuKey } from '../stage-chrome.js'
+import { ctxMenuItemsOf } from './moyu-preview-view.js'
+import { previewTabPathOf as previewTabPathOfOf } from './moyu-preview-view.js'
 import type { MoyuCtxMenu, MoyuCtxTarget } from './types.js'
 import { PermissionModeIcon, PinwheelIcon, SlidersIcon } from './moyu-icons.js'
 import { MoyuMenu } from './moyu-menu.js'
-import type { PreviewTarget } from './types.js'
+import { useComposerSlice, useMoyuRuntime, useShellSlice } from './stage-context.js'
+import { moyuDraftAudioOverrides } from './stage-shell-view.js'
+import type { ListenStartOptions } from '../../tts/player.js'
 
-/** 菜单的 props 面：字段名沿用舞台上原来的变量名，调用点按同一个字面量构造。 */
-export interface MoyuChromeMenusProps {
-  actions: PageActions
-  /** 文案取词口（舞台传 `useCopy()` 的结果，菜单不自己取词）。 */
-  t: Translate
-  menu: MoyuMenuKey
-  setMenu: Dispatch<SetStateAction<MoyuMenuKey>>
-  /** 收起舞台本身（「关闭」菜单项）。 */
-  onClose: () => void
-  /** 只读场景动词：`prefs` 菜单项开偏好浮层。 */
-  scene: Pick<ReaderScene, 'toggle'>
-  onOpenExport: () => void
-  importNotesCount: number
-  /** 本次听书范围（更多菜单那一行只读 `showing`）。 */
-  listen: ListenScope
-  onListen: (options?: ListenStartOptions) => void
-  /** 从阅读位置起播（舞台持有起播参数与面板复位）。 */
-  startMoyuListen: (ignoreDraftTarget?: boolean) => void
-  prefs: Prefs
-  setPref: (patch: Partial<Prefs>) => void
-  setActiveTab: Dispatch<SetStateAction<'chat' | 'trajectory'>>
-  hostPort: MoyuHostPort | null
-  workspace: MoyuWorkspaceState
-  selectWorkspace: (option: MoyuWorkspaceOption) => void
-  moreBtnRef: RefObject<HTMLButtonElement | null>
-  viewsBtnRef: RefObject<HTMLButtonElement | null>
-  workspaceBtnRef: RefObject<HTMLButtonElement | null>
-  presetBtnRef: RefObject<HTMLButtonElement | null>
-  permissionBtnRef: RefObject<HTMLButtonElement | null>
-  searchSettingsBtnRef: RefObject<HTMLButtonElement | null>
-  addTabBtnRef: RefObject<HTMLButtonElement | null>
-  filesMoreBtnRef: RefObject<HTMLButtonElement | null>
-  launchCatalog: MoyuLaunchCatalog
-  presetRow: MoyuPresetOption | null
-  setPresetChoice: Dispatch<SetStateAction<string | null>>
-  permissionRow: MoyuPermissionOption | null
-  pickPermission: (option: MoyuPermissionOption) => void
-  searchSettingsOpen: boolean
-  setSearchSettingsOpen: Dispatch<SetStateAction<boolean>>
-  searchScope: 'name' | 'nameBody'
-  setSearchScope: Dispatch<SetStateAction<'name' | 'nameBody'>>
-  setQuickOpen: Dispatch<SetStateAction<boolean>>
-  openPreviewTab: (target: PreviewTarget) => void
-  currentChapter: number
-  toc: ChapterEntry[] | null
-  chaptersOpen: boolean
-  setChaptersOpen: Dispatch<SetStateAction<boolean>>
-  copyPath: (path: string) => void
-  title: string
-  ctxMenu: MoyuCtxMenu | null
-  setCtxMenu: (menu: MoyuCtxMenu | null) => void
-  /** 右键菜单的内容仍由舞台按目标现算（读预览 tab、目录、布景名册等大量状态）。 */
-  renderCtx: (target: MoyuCtxTarget) => ReactNode
-}
+/** 只渲染：状态 / 命令来自舞台上下文；`MoyuMenu` 关闭时自己回 `null`，挂载语义与原实现一致。 */
+export function MoyuChromeMenus(): ReactNode {
+  const runtime = useMoyuRuntime()
+  const { props, shell, refs, reader, composer, chat } = runtime
+  const t = useCopy()
+  const menu = useShellSlice((s) => s.menu)
+  const searchSettingsOpen = useShellSlice((s) => s.searchSettingsOpen)
+  const searchScope = useShellSlice((s) => s.searchScope)
+  const chaptersOpen = useShellSlice((s) => s.chaptersOpen)
+  const ctxMenu = useShellSlice((s) => s.ctxMenu)
+  const previewTabs = useShellSlice((s) => s.previewTabs)
+  const listenDraft = useShellSlice((s) => s.listenDraft)
+  const hostPort = useComposerSlice((s) => s.hostPort)
+  const workspace = useComposerSlice((s) => s.workspace)
+  const launchCatalog = useComposerSlice((s) => s.launchCatalog)
+  const presetRow = useComposerSlice((s) => s.presetRow)
+  const permissionRow = useComposerSlice((s) => s.permissionRow)
 
-/** 只渲染：所有 state 与回调都由舞台持有；`MoyuMenu` 关闭时自己回 `null`，挂载语义与原实现一致。 */
-export function MoyuChromeMenus(props: MoyuChromeMenusProps): ReactNode {
-  const {
-    t,
-    menu,
-    setMenu,
-    onClose,
-    scene,
-    onOpenExport,
-    actions,
-    importNotesCount,
-    listen,
-    onListen,
-    startMoyuListen,
-    prefs,
-    setPref,
-    setActiveTab,
-    hostPort,
-    workspace,
-    selectWorkspace,
-    moreBtnRef,
-    viewsBtnRef,
-    workspaceBtnRef,
-    presetBtnRef,
-    permissionBtnRef,
-    searchSettingsBtnRef,
-    addTabBtnRef,
-    filesMoreBtnRef,
-    launchCatalog,
-    presetRow,
-    setPresetChoice,
-    permissionRow,
-    pickPermission,
-    searchSettingsOpen,
-    setSearchSettingsOpen,
-    searchScope,
-    setSearchScope,
-    setQuickOpen,
-    openPreviewTab,
-    currentChapter,
-    toc,
-    chaptersOpen,
-    setChaptersOpen,
-    copyPath,
-    title,
-    ctxMenu,
-    setCtxMenu,
-    renderCtx,
-  } = props
+  const onClose = props.onClose
+  const scene = reader.scene
+  const onOpenExport = props.onOpenExport
+  const actions = reader.actions
+  const importNotesCount = reader.importNotesCount
+  const listen = reader.listen
+  const onListen = props.onListen
+  const prefs = props.prefs
+  const title = reader.title
+  const toc = reader.state.toc
+  const currentChapter = reader.state.currentChapter
+  const setMenu = (next: MoyuMenuKey): void => {
+    if (next === null) shell.closeMenu()
+    else shell.openMenu(next)
+  }
+  const setActiveTab = (tab: 'chat' | 'trajectory'): void => shell.selectViewTab(tab)
+  const selectWorkspace = composer.selectWorkspace.bind(composer)
+  const setPresetChoice = (id: string | null): void => composer.selectPreset(id)
+  const pickPermission = composer.pickPermission.bind(composer)
+  const setSearchSettingsOpen = (open: boolean): void => {
+    if (!open) shell.closeSearchSettings()
+  }
+  const setSearchScope = (scope: 'name' | 'nameBody'): void => shell.changeSearchScope(scope)
+  const setQuickOpen = (open: boolean): void => {
+    if (open) shell.openQuickOpen()
+    else shell.closeQuickOpen()
+  }
+  const openPreviewTab = (target: Parameters<typeof shell.openPreviewTab>[0]): void => shell.openPreviewTab(target)
+  const setChaptersOpen = (fn: (open: boolean) => boolean): void => {
+    const current = shell.state.chaptersOpen
+    if (fn(current) !== current) shell.toggleChaptersOpen()
+  }
+  const copyPath = (path: string): void => composer.copyPath(path)
+  const setCtxMenu = (menuValue: MoyuCtxMenu | null): void => {
+    if (menuValue === null) shell.closeCtxMenu()
+    else shell.openCtxMenu(menuValue)
+  }
+  const startMoyuListen = (ignoreDraftTarget = false): void => {
+    const opts: ListenStartOptions = { ...moyuDraftAudioOverrides(listenDraft) }
+    void ignoreDraftTarget
+    shell.closeListenPanel()
+    onListen(Object.keys(opts).length > 0 ? opts : undefined)
+  }
+  const previewTabPathOf = (tab: Parameters<typeof previewTabPathOfOf>[0]): string => previewTabPathOfOf(tab, toc)
+  const renderCtx = (target: MoyuCtxTarget): ReactNode =>
+    ctxMenuItemsOf({
+      target,
+      setCtxMenu: (value: null) => setCtxMenu(value),
+      t,
+      previewTabs,
+      closePreviewTab: (id: string) => shell.closePreviewTab(id),
+      closeOtherPreviewTabs: (id: string) => shell.closeOtherPreviewTabs(id),
+      copyPath,
+      previewTabPathOf,
+      toc,
+      jump: (index: number) => {
+        chat.jump(index)
+      },
+      openPreviewTab,
+      openInReader: chat.openInReader,
+    })
+
+  const moreBtnRef = refs.moreBtn
+  const viewsBtnRef = refs.viewsBtn
+  const workspaceBtnRef = refs.workspaceBtn
+  const presetBtnRef = refs.presetBtn
+  const permissionBtnRef = refs.permissionBtn
+  const searchSettingsBtnRef = refs.searchSettingsBtn
+  const addTabBtnRef = refs.addTabBtn
+  const filesMoreBtnRef = refs.filesMoreBtn
+
   /** 0.4+ 宿主允许多个工作区重名；同名项在菜单里附主目录路径以便区分，唯一标题保持单行紧凑展示。 */
   const duplicateWorkspaceTitles = new Set<string>()
   const seenWorkspaceTitles = new Set<string>()

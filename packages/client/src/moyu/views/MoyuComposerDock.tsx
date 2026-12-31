@@ -1,78 +1,71 @@
 import { Icon } from '../../ui/icons.js'
-import type { Dispatch, RefObject, SetStateAction } from 'react'
-import type { Translate } from '../../copy/index.js'
-import type { ListenScope } from '../../tts/listen-scope.js'
-import type { TtsPlayerState } from '../../tts/listen-session-types.js'
-import type { MoyuMenuKey } from '../stage-chrome.js'
+import { useCopy } from '../../copy/index.js'
+import { useStore } from '../../app/store.js'
+import { ttsPlayer } from '../../tts/player.js'
+import { listenFaceOf, miniSegmentLabel, rateLabel, segmentLabel } from '../../tts/listen-readout.js'
+import { useChatSlice, useMoyuRuntime, useShellSlice } from './stage-context.js'
+import { useMoyuDockMetrics } from './stage-shell-view.js'
 import { MoyuTooltip } from './moyu-tooltip.js'
 import { BookProgressRing, formatTok } from './moyu-parts.js'
 import { AudiobookPlayingIcon, DatabaseIcon, GaugeIcon } from './moyu-icons.js'
-
-export interface MoyuComposerDockProps {
-  t: Translate
-  menu: MoyuMenuKey
-  setMenu: Dispatch<SetStateAction<MoyuMenuKey>>
-  setChapterFilter: (value: string) => void
-  chapterBtnRef: RefObject<HTMLButtonElement | null>
-  chapterDetailBtnRef: RefObject<HTMLButtonElement | null>
-  readingStatsBtnRef: RefObject<HTMLButtonElement | null>
-  listenBtnRef: RefObject<HTMLButtonElement | null>
-  chapterProgressAria: string
-  chapterProgressLabel: string
-  remainingAria: string
-  hasChapterText: boolean
-  remainingMinutes: number | null
-  chapterChars: number
-  bookProgress: number
-  bookChars: number | null
-  bookProgressAria: string
-  bookProgressLabel: string
-  listen: ListenScope
-  tts: TtsPlayerState
-  listenAria: string
-  listenHalted: number | null
-  listenLiveSegments: boolean
-  listenRate: string
-  miniSegmentLabel: (st: TtsPlayerState, t: Translate) => string
-  setListenPanelOpen: (open: boolean) => void
-}
+import type { ReactNode } from 'react'
 
 /** 状态坞只展示章节进度、剩余、全书和听书。揭示速度由动画设定，不能推算阅读速度或模型用量。
- *  听书单独占一格，避免同一按钮既打开统计又控制播放。 */
-export function MoyuComposerDock(props: MoyuComposerDockProps) {
+ *  听书单独占一格，避免同一按钮既打开统计又控制播放；只订阅自己渲染的读数切片。 */
+export function MoyuComposerDock(): ReactNode {
+  const runtime = useMoyuRuntime()
+  const { shell, refs, reader } = runtime
+  const t = useCopy()
+  const menu = useShellSlice((s) => s.menu)
+  const revealed = useChatSlice((s) => s.revealed)
+  const streaming = useChatSlice((s) => s.streaming)
+  const readingPos = useChatSlice((s) => s.readingPos)
+  const chapterTail = useChatSlice((s) => s.chapterTail)
+  const tts = useStore(ttsPlayer)
+  const listen = reader.listen
+  const currentChapter = reader.state.currentChapter
   const {
-    t,
-    menu,
-    setMenu,
-    setChapterFilter,
-    chapterBtnRef,
-    chapterDetailBtnRef,
-    readingStatsBtnRef,
-    listenBtnRef,
-    chapterProgressAria,
-    chapterProgressLabel,
-    remainingAria,
     hasChapterText,
     remainingMinutes,
     chapterChars,
+    chapterProgressAria,
+    chapterProgressLabel,
+    remainingAria,
     bookProgress,
     bookChars,
     bookProgressAria,
     bookProgressLabel,
-    listen,
-    tts,
-    listenAria,
-    listenHalted,
-    listenLiveSegments,
-    listenRate,
-    miniSegmentLabel,
-    setListenPanelOpen,
-  } = props
+  } = useMoyuDockMetrics({
+    t,
+    revealed,
+    totalChars: reader.totalChars,
+    toc: reader.state.toc,
+    currentChapter,
+    currentContent: reader.currentContent,
+    currentProjection: reader.currentProjection,
+    readingPos,
+    chapterTail,
+    streaming,
+    turnProjections: reader.turnProjections,
+  })
+  const listenFace = listenFaceOf(tts)
+  const listenRate = rateLabel(tts, t)
+  const listenLiveSegments = listen.showing && listenFace.hasSegments
+  const listenHalted = listen.showing ? listenFace.failedHint : null
+  const listenAria =
+    listenHalted === null
+      ? listenLiveSegments
+        ? t('reader.moyu.dock.listenActiveAria', { segment: segmentLabel(tts, t) })
+        : t('reader.moyu.dock.listenAria')
+      : t('reader.moyu.dock.listenHaltedAria', {
+          segment: listenLiveSegments ? segmentLabel(tts, t) : t('tts.emptyChapter'),
+          n: listenHalted,
+        })
   return (
     <div className="novel-moyu-composer-dock">
       <MoyuTooltip label={chapterProgressAria} side="top" delayMs={200} disabled={menu === 'chapterList'}>
         <button
-          ref={chapterBtnRef}
+          ref={refs.chapterBtn}
           type="button"
           className="novel-moyu-stat-pill is-btn"
           data-composer-stat="chapter"
@@ -81,10 +74,10 @@ export function MoyuComposerDock(props: MoyuComposerDockProps) {
           aria-label={chapterProgressAria}
           onClick={() => {
             if (menu === 'chapterList') {
-              setMenu(null)
-              setChapterFilter('')
+              shell.closeMenu()
+              shell.setChapterSearch('')
             } else {
-              setMenu('chapterList')
+              shell.openMenu('chapterList')
             }
           }}
         >
@@ -94,14 +87,14 @@ export function MoyuComposerDock(props: MoyuComposerDockProps) {
       </MoyuTooltip>
       <MoyuTooltip label={remainingAria} side="top" delayMs={200} disabled={menu === 'chapterDetail'}>
         <button
-          ref={chapterDetailBtnRef}
+          ref={refs.chapterDetailBtn}
           type="button"
           className="novel-moyu-stat-pill is-btn"
           data-composer-stat="chapter-remaining"
           aria-haspopup="dialog"
           aria-expanded={menu === 'chapterDetail'}
           aria-label={remainingAria}
-          onClick={() => setMenu((value) => (value === 'chapterDetail' ? null : 'chapterDetail'))}
+          onClick={() => shell.toggleMenu('chapterDetail')}
         >
           <DatabaseIcon />
           <span className="novel-moyu-stat-label">
@@ -125,14 +118,14 @@ export function MoyuComposerDock(props: MoyuComposerDockProps) {
       </MoyuTooltip>
       <MoyuTooltip label={bookProgressAria} side="top" delayMs={200} disabled={menu === 'readingStats'}>
         <button
-          ref={readingStatsBtnRef}
+          ref={refs.readingStatsBtn}
           type="button"
           className="novel-moyu-stat-pill is-btn"
           data-composer-stat="progress"
           aria-haspopup="dialog"
           aria-expanded={menu === 'readingStats'}
           aria-label={bookProgressAria}
-          onClick={() => setMenu((value) => (value === 'readingStats' ? null : 'readingStats'))}
+          onClick={() => shell.toggleMenu('readingStats')}
         >
           <BookProgressRing pct={bookProgress} />
           <span className="novel-moyu-stat-label">{bookProgressLabel}</span>
@@ -150,7 +143,7 @@ export function MoyuComposerDock(props: MoyuComposerDockProps) {
       </MoyuTooltip>
       <MoyuTooltip label={listenAria} side="top" delayMs={200} disabled={menu === 'listen'}>
         <button
-          ref={listenBtnRef}
+          ref={refs.listenBtn}
           type="button"
           className={`novel-moyu-stat-pill is-btn novel-moyu-dock-listen${listen.showing ? ' is-live' : ''}`}
           data-composer-stat="listen"
@@ -159,10 +152,10 @@ export function MoyuComposerDock(props: MoyuComposerDockProps) {
           aria-label={listenAria}
           onClick={() => {
             if (menu === 'listen') {
-              setMenu(null)
-              setListenPanelOpen(false)
+              shell.closeMenu()
+              shell.closeListenPanel()
             } else {
-              setMenu('listen')
+              shell.openMenu('listen')
             }
           }}
         >

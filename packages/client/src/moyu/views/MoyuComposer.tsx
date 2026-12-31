@@ -1,95 +1,73 @@
+import { Icon } from '../../ui/icons.js'
+import { useCopy } from '../../copy/index.js'
 import { firstLineOf } from '@dsh-novel/shared/message.js'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
-import type { ChapterEntry } from '@dsh-novel/shared/wire.js'
 import { displayChapterTitle } from '../../app/util.js'
-import type { Translate } from '../../copy/index.js'
 import { Dialog } from '../../ui/dialog.js'
 import { useIsomorphicLayoutEffect } from '../../app/use-isomorphic-layout-effect.js'
-import { useStore } from '../../app/store.js'
 import { MOYU_COMPOSER_MAX_HEIGHT } from '../geometry.js'
-import type { MoyuPermissionOption } from '../choices.js'
-import { moyuHostStore, moyuWorkspaceStore, refreshMoyuHostPort, refreshMoyuWorkspaces } from '../host.js'
-import { moyuDraftStore } from '../draft.js'
+import { permissionText, presetText } from '../choices.js'
+import { exitMoyuPlanMode, setMoyuDraftText, openMoyuDraftSession } from '../draft.js'
 import { moyuDraftSegments, moyuDraftTokens } from '../tokens.js'
+import { clipboardSpanToDetect } from '../input.js'
 import type { MoyuMenuKey } from '../stage-chrome.js'
-import type { MoyuStageModel } from './MoyuStage.js'
-import { useMoyuDraftBinding } from './use-moyu-draft-binding.js'
-import { useMoyuLaunch } from './use-moyu-launch.js'
-import { useMoyuSubmit } from './use-moyu-submit.js'
-import { useMoyuComposerActions } from './use-moyu-composer-actions.js'
-import { MoyuComposerSeat } from './MoyuComposerSeat.js'
+import { useComposerSlice, useMoyuRuntime, useShellSlice } from './stage-context.js'
 
-export interface MoyuComposerInput {
-  t: Translate
-  title: string
-  toc: ChapterEntry[] | null
-  currentChapter: number
-  setMenu: Dispatch<SetStateAction<MoyuMenuKey>>
-  setToast: Dispatch<SetStateAction<string | null>>
-  setLaunching: (value: boolean) => void
-}
+import { MoyuDraftAttachments } from './MoyuDraftAttachments.js'
+import { MoyuComposerInput } from './MoyuComposerInput.js'
+import { MoyuComposerDock } from './MoyuComposerDock.js'
+import { MoyuCommandMenu } from './moyu-command-menu.js'
+import { MoyuModelSelect } from './moyu-model-select.js'
+import { MoyuTooltip } from './moyu-tooltip.js'
+import {
+  PlusIcon,
+  SendIcon,
+  PresetIcon,
+  PermissionModeIcon,
+  PlanOutlineIcon,
+  CloseCircleIcon,
+  BookQuoteIcon,
+} from './moyu-icons.js'
 
-/** 摸鱼舞台的输入域：工作区绑定、草稿、发射台三项选择与提交都住这里，舞台只接回成品。 */
-export function useMoyuComposer(input: MoyuComposerInput) {
-  const { t, title, toc, currentChapter, setMenu, setToast, setLaunching } = input
-  const draftSnapshot = useStore(moyuDraftStore)
+/** 输入座（吸收原 70-prop `MoyuComposerSeat` 中转）：只订阅输入域/外壳自己渲染的切片，
+ *  发射、权限确认、附件与提交都走 `MoyuComposerSession` 语义命令。 */
+export function MoyuComposer({ isOverlay }: { isOverlay: boolean }): ReactNode {
+  const runtime = useMoyuRuntime()
+  const { shell, refs, reader, composer } = runtime
+  const t = useCopy()
+  const menu = useShellSlice((s) => s.menu)
+  const composing = useShellSlice((s) => s.composing)
+  const notices = useShellSlice((s) => s.notices)
+  const draftSnapshot = useComposerSlice((s) => s.draftSnapshot)
   const draft = draftSnapshot.draft
-  const inputRef = useRef<HTMLTextAreaElement | null>(null)
-  const fileInputRef = useRef<HTMLInputElement | null>(null)
-  const launchingRef = useRef(false)
+  const entryReady = useComposerSlice((s) => s.entryReady)
+  const boundWorkspace = useComposerSlice((s) => s.boundWorkspace)
+  const composerReady = useComposerSlice((s) => s.composerReady)
+  const hasDraftContent = useComposerSlice((s) => s.hasDraftContent)
+  const draftLocked = useComposerSlice((s) => s.draftLocked)
+  const uploadsPending = useComposerSlice((s) => s.uploadsPending)
+  const draftActx = useComposerSlice((s) => s.draftActx)
+  const commandController = useComposerSlice((s) => s.commandController)
+  const popupController = useComposerSlice((s) => s.popupController)
+  const popupNav = useComposerSlice((s) => s.popupNav)
+  const launching = useComposerSlice((s) => s.launching)
+  const launchCatalog = useComposerSlice((s) => s.launchCatalog)
+  const presetRow = useComposerSlice((s) => s.presetRow)
+  const permissionRow = useComposerSlice((s) => s.permissionRow)
+  const modelRow = useComposerSlice((s) => s.modelRow)
+  const modelGroups = useComposerSlice((s) => s.modelGroups)
+  const effectiveEffort = useComposerSlice((s) => s.effectiveEffort)
+  const effortChoices = useComposerSlice((s) => s.effortChoices)
+  const effortLabel = useComposerSlice((s) => s.effortLabel)
 
-  // 工作区会话草稿的服务层：宿主公开面缺席＝选择行隐藏、输入不可用，不炸面板。
-  const hostPort = useStore(moyuHostStore).port
-  const workspace = useStore(moyuWorkspaceStore)
-  useEffect(() => {
-    // 端口是 apply 时点的快照，宿主客户端服务常在其后才注册：进舞台先重取一次
-    // （此后端口对象换代，下面的工作区订阅与发射目录随 `hostPort` 依赖跟进）。
-    refreshMoyuHostPort()
-  }, [])
-  useEffect(() => {
-    if (hostPort === null) return
-    return refreshMoyuWorkspaces(hostPort)
-  }, [hostPort])
+  const mirrorRef = useRef<HTMLDivElement | null>(null)
+  const inputRef = composer.inputRef
+  const fileInputRef = composer.fileInputRef
+  const currentChapter = reader.state.currentChapter
+  const rawChapterName = reader.state.toc?.[currentChapter]?.name ?? ''
+  const currentChapterLabel = displayChapterTitle(rawChapterName, currentChapter, t)
 
-  // 访问模式与模型随端口读一次，会话模式还跟踪宿主设置；选择只服务下一次发射。
-  const [presetChoice, setPresetChoice] = useState<string | null>(null)
-  const [permissionChoice, setPermissionChoice] = useState<string | null>(null)
-  const [modelChoice, setModelChoice] = useState<{ provider: string; model: string; reasoningEffort?: string } | null>(
-    null,
-  )
-  const [permissionConfirm, setPermissionConfirm] = useState<MoyuPermissionOption | null>(null)
-  const [permissionAck, setPermissionAck] = useState(false)
-  const {
-    launchCatalog,
-    selectedPresetId,
-    presetRow,
-    permissionRow,
-    modelRow,
-    modelGroups,
-    effectiveEffort,
-    effortChoices,
-    effortLabel,
-    launchChoicesOf,
-    pickPermission,
-  } = useMoyuLaunch({
-    t,
-    hostPort,
-    presetChoice,
-    setPresetChoice,
-    permissionChoice,
-    modelChoice,
-    draftSnapshot,
-    setMenu,
-    setPermissionChoice,
-    setPermissionAck,
-    setPermissionConfirm,
-  })
-  useEffect(() => {
-    if (presetRow === null) setMenu((menu) => (menu === 'preset' ? null : menu))
-  }, [presetRow, setMenu])
-
-  /** 同步草稿清空时的高度复位（submitComposer 清空 draft 后还原 1 行高度）。 */
   useIsomorphicLayoutEffect(() => {
     const el = inputRef.current
     if (el === null) return
@@ -99,274 +77,399 @@ export function useMoyuComposer(input: MoyuComposerInput) {
     }
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, MOYU_COMPOSER_MAX_HEIGHT)}px`
-  }, [draft])
+  }, [draft, inputRef])
 
-  const {
-    entryReady,
-    boundWorkspace,
-    composerReady,
-    hasDraftContent,
-    draftLocked,
-    uploadsPending,
-    draftActx,
-    commandController,
-    popupController,
-    popupNav,
-    selectWorkspace,
-  } = useMoyuDraftBinding({
-    hostPort,
-    workspace,
-    draftSnapshot,
-    draft,
-    selectedPresetId,
-    t,
-    setMenu,
-    setToast,
-  })
-
-  const { copyPath, addDraftFiles, insertCurrentChapterRef } = useMoyuComposerActions({
-    t,
-    title,
-    setToast,
-    toc,
-    currentChapter,
-    draft,
-    commandController,
-    setMenu,
-    inputRef,
-  })
-
-  const { submitComposer } = useMoyuSubmit({
-    hostPort,
-    composerReady,
-    launchingRef,
-    hasDraftContent,
-    boundWorkspace,
-    launchChoicesOf,
-    setMenu,
-    setToast,
-    setPresetChoice,
-    setPermissionChoice,
-    setModelChoice,
-    setLaunching,
-    t,
-  })
-
-  return {
-    hostPort,
-    workspace,
-    selectWorkspace,
-    draftSnapshot,
-    draft,
-    inputRef,
-    fileInputRef,
-    launchCatalog,
-    setPresetChoice,
-    permissionChoice,
-    setPermissionChoice,
-    modelChoice,
-    setModelChoice,
-    permissionConfirm,
-    setPermissionConfirm,
-    permissionAck,
-    setPermissionAck,
-    entryReady,
-    boundWorkspace,
-    composerReady,
-    hasDraftContent,
-    draftLocked,
-    uploadsPending,
-    draftActx,
-    commandController,
-    popupController,
-    popupNav,
-    presetRow,
-    permissionRow,
-    modelRow,
-    modelGroups,
-    effectiveEffort,
-    effortChoices,
-    effortLabel,
-    pickPermission,
-    submitComposer,
-    copyPath,
-    addDraftFiles,
-    insertCurrentChapterRef,
-    hasOverlay: (): boolean =>
-      commandController?.menu.getSnapshot().open === true || popupController?.state.getSnapshot().open === true,
-    dismissOverlays: (): void => {
-      if (popupController?.state.getSnapshot().open) popupController.dismiss({ focusComposer: true })
-      else commandController?.dismiss()
-    },
-  }
-}
-
-export type MoyuComposerModel = ReturnType<typeof useMoyuComposer>
-
-/** 输入座的垂直聚合：草稿派生读数 / 镜面滚动回补与座位渲染全在这一格，舞台只给模型。 */
-export function MoyuComposer({ isOverlay, stage }: { isOverlay: boolean; stage: MoyuStageModel }): ReactNode {
-  const { t } = stage.reader
-  const composer = stage.composer
-  const overlay = stage.overlay
-  const mirrorRef = useRef<HTMLDivElement | null>(null)
-
-  const sendButtonLabel = overlay.launching ? t('reader.moyu.composer.sending') : t('reader.moyu.composer.send')
-  const conflictSessionId = composer.draftSnapshot.status === 'conflict' ? composer.draftSnapshot.sessionId : null
+  const sendButtonLabel = launching ? t('reader.moyu.composer.sending') : t('reader.moyu.composer.send')
+  const conflictSessionId = draftSnapshot.status === 'conflict' ? draftSnapshot.sessionId : null
   const recoverySessionId =
-    composer.draftSnapshot.status === 'conflict' || composer.draftSnapshot.status === 'accepted'
-      ? composer.draftSnapshot.sessionId
-      : null
-  const sendDisabled =
-    !composer.composerReady || overlay.launching || !composer.hasDraftContent || composer.uploadsPending
-  const composerPlaceholder = !stage.reader.entryReady
+    draftSnapshot.status === 'conflict' || draftSnapshot.status === 'accepted' ? draftSnapshot.sessionId : null
+  const sendDisabled = !composerReady || launching || !hasDraftContent || uploadsPending
+  const composerPlaceholder = !entryReady
     ? t('reader.moyu.composer.unavailable')
-    : composer.draftSnapshot.status === 'connecting'
+    : draftSnapshot.status === 'connecting'
       ? t('reader.moyu.draft.connecting')
-      : composer.draftSnapshot.status === 'conflict'
+      : draftSnapshot.status === 'conflict'
         ? t('reader.moyu.draft.conflict')
-        : composer.draftSnapshot.status === 'accepted'
-          ? firstLineOf(composer.draftSnapshot.message ?? t('reader.moyu.draft.retained'))
-          : composer.draftSnapshot.status === 'error'
-            ? firstLineOf(composer.draftSnapshot.message ?? t('reader.moyu.draft.unavailable'))
-            : composer.boundWorkspace !== null
-              ? t('reader.moyu.composer.placeholderWorkspace', { title: composer.boundWorkspace.title })
+        : draftSnapshot.status === 'accepted'
+          ? firstLineOf(draftSnapshot.message ?? t('reader.moyu.draft.retained'))
+          : draftSnapshot.status === 'error'
+            ? firstLineOf(draftSnapshot.message ?? t('reader.moyu.draft.unavailable'))
+            : boundWorkspace !== null
+              ? t('reader.moyu.composer.placeholderWorkspace', { title: boundWorkspace.title })
               : t('reader.moyu.composer.placeholderChoose')
 
-  const rawChapterName = stage.reader.toc?.[stage.dock.currentChapter]?.name ?? ''
-  const currentChapterLabel = displayChapterTitle(rawChapterName, stage.dock.currentChapter, t)
-
-  /* 草稿上的 token（宿主口径）：领头的激活命令是一枚 chip，`/名称`、`@路径` 是文本引用。
-     textarea 染不了分段，像素交给镜面层；这里只算区间与切段。扫描是每帧要跑的纯函数，
-     但 70ms 的揭示 tick 也会重渲染这台舞台，按四份输入记忆化。 */
-  const claimToken = composer.draftSnapshot.claim?.token ?? ''
+  const claimToken = draftSnapshot.claim?.token ?? ''
   const draftSegments = useMemo(
     () =>
       moyuDraftSegments(
-        composer.draft,
-        moyuDraftTokens(composer.draft, {
-          commandToken: composer.draftSnapshot.claim?.token,
-          occurrences: composer.draftSnapshot.occurrences,
-          lexicon: composer.draftSnapshot.lexicon,
+        draft,
+        moyuDraftTokens(draft, {
+          commandToken: draftSnapshot.claim?.token,
+          occurrences: draftSnapshot.occurrences,
+          lexicon: draftSnapshot.lexicon,
         }),
       ),
-    [
-      composer.draft,
-      composer.draftSnapshot.claim?.token,
-      composer.draftSnapshot.occurrences,
-      composer.draftSnapshot.lexicon,
-    ],
+    [draft, draftSnapshot.claim?.token, draftSnapshot.occurrences, draftSnapshot.lexicon],
   )
-  /* 宿主 claimActive 的同一判据（InputBar.tsx）：参数还空着时把命令自己的提示画在 token 后面，
-     有字就收起。文案只取机器自带的那份 `claim.hint`——宿主还会按命令名查一张翻译表，
-     那是宿主 locale 自己的资产，本插件不复制。 */
   const claimActive =
-    (composer.draftSnapshot.phase === 'claimed' || composer.draftSnapshot.phase === 'submitting') &&
-    composer.draftSnapshot.claim !== undefined &&
-    composer.draft.startsWith(claimToken)
+    (draftSnapshot.phase === 'claimed' || draftSnapshot.phase === 'submitting') &&
+    draftSnapshot.claim !== undefined &&
+    draft.startsWith(claimToken)
   const claimHint =
-    claimActive &&
-    composer.draftSnapshot.claim?.hint !== undefined &&
-    composer.draft.slice(claimToken.length).trim() === ''
-      ? composer.draftSnapshot.claim.hint
+    claimActive && draftSnapshot.claim?.hint !== undefined && draft.slice(claimToken.length).trim() === ''
+      ? draftSnapshot.claim.hint
       : null
 
   /* 组合期间镜面层被撤下（`mirrorRef` 为空），重挂后把 textarea 的滚动位置补回去——
      否则长草稿在输入法结束的瞬间会短暂错位。 */
   useEffect(() => {
     const mirror = mirrorRef.current
-    const box = composer.inputRef.current
+    const box = inputRef.current
     if (mirror === null || box === null) return
     mirror.scrollTop = box.scrollTop
-  }, [overlay.composing, composer.draft, composer.inputRef])
+  }, [composing, draft, inputRef])
+
+  const setToast = (message: string): void => shell.showToast(message)
+  const addDraftFiles = (files: readonly File[]): void => composer.addFiles(files)
+  const submitComposer = (): void => {
+    void composer.submit()
+  }
+  const insertCurrentChapterRef = (): void => {
+    composer.insertCurrentChapterRef()
+  }
+  const setComposing = (value: boolean): void => shell.markComposing(value)
+  const setModelChoice = (selection: { provider: string; model: string; reasoningEffort?: string } | null): void => {
+    composer.selectModel(selection)
+  }
+  const setPermissionChoice = (value: string | null): void => {
+    void value
+    composer.clearPermissionSelection()
+  }
+  const setMenu: Dispatch<SetStateAction<MoyuMenuKey>> = (next) => {
+    const value = typeof next === 'function' ? next(shell.state.menu) : next
+    if (value === null) shell.closeMenu()
+    else shell.openMenu(value)
+  }
+  const workspaceBtnRef = refs.workspaceBtn
+  const presetBtnRef = refs.presetBtn
+  const permissionBtnRef = refs.permissionBtn
+  const commandBtnRef = refs.commandBtn
 
   return (
-    <MoyuComposerSeat
-      isOverlay={isOverlay}
-      addDraftFiles={composer.addDraftFiles}
-      bookChars={stage.reader.bookChars}
-      bookProgress={stage.reader.bookProgress}
-      bookProgressAria={stage.reader.bookProgressAria}
-      bookProgressLabel={stage.reader.bookProgressLabel}
-      boundWorkspace={composer.boundWorkspace}
-      chapterBtnRef={overlay.chapterBtnRef}
-      chapterChars={stage.dock.chapterChars}
-      chapterDetailBtnRef={overlay.chapterDetailBtnRef}
-      chapterProgressAria={stage.dock.chapterProgressAria}
-      chapterProgressLabel={stage.dock.chapterProgressLabel}
-      claimHint={claimHint}
-      commandBtnRef={overlay.commandBtnRef}
-      commandController={composer.commandController}
-      composerPlaceholder={composerPlaceholder}
-      composerReady={composer.composerReady}
-      composing={overlay.composing}
-      conflictSessionId={conflictSessionId}
-      currentChapterLabel={currentChapterLabel}
-      draft={composer.draft}
-      draftActx={composer.draftActx}
-      draftLocked={composer.draftLocked}
-      draftSegments={draftSegments}
-      draftSnapshot={composer.draftSnapshot}
-      effectiveEffort={composer.effectiveEffort}
-      effortChoices={composer.effortChoices}
-      effortLabel={composer.effortLabel}
-      entryReady={composer.entryReady}
-      fileInputRef={composer.fileInputRef}
-      hasChapterText={stage.dock.hasChapterText}
-      inputRef={composer.inputRef}
-      insertCurrentChapterRef={composer.insertCurrentChapterRef}
-      launchCatalog={composer.launchCatalog}
-      launching={overlay.launching}
-      listen={stage.audio.listen}
-      listenAria={stage.audio.listenAria}
-      listenBtnRef={overlay.listenBtnRef}
-      listenHalted={stage.audio.listenHalted}
-      listenLiveSegments={stage.audio.listenLiveSegments}
-      listenRate={stage.audio.listenRate}
-      menu={overlay.menu}
-      mirrorRef={mirrorRef}
-      modelGroups={composer.modelGroups}
-      modelRow={composer.modelRow}
-      notices={overlay.notices}
-      permissionBtnRef={overlay.permissionBtnRef}
-      permissionRow={composer.permissionRow}
-      popupController={composer.popupController}
-      popupNav={composer.popupNav}
-      presetBtnRef={overlay.presetBtnRef}
-      presetRow={composer.presetRow}
-      readingStatsBtnRef={overlay.readingStatsBtnRef}
-      recoverySessionId={recoverySessionId}
-      remainingAria={stage.reader.remainingAria}
-      remainingMinutes={stage.reader.remainingMinutes}
-      sendButtonLabel={sendButtonLabel}
-      sendDisabled={sendDisabled}
-      setChapterFilter={overlay.setChapterFilter}
-      setComposing={overlay.setComposing}
-      setListenPanelOpen={overlay.setListenPanelOpen}
-      setMenu={overlay.setMenu}
-      setModelChoice={composer.setModelChoice}
-      setNotices={overlay.setNotices}
-      setPermissionChoice={composer.setPermissionChoice}
-      setToast={overlay.setToast}
-      submitComposer={composer.submitComposer}
-      t={t}
-      tts={stage.audio.tts}
-      workspaceBtnRef={overlay.workspaceBtnRef}
-    />
+    <div
+      data-novel-moyu-seat
+      className={isOverlay ? 'novel-moyu-composer-seat is-overlay' : 'novel-moyu-composer-seat'}
+    >
+      <div className="novel-moyu-composer-stack">
+        <div className="novel-moyu-composer-root">
+          {notices.map((notice) => (
+            <div key={notice.id} className="novel-moyu-notice-row" role="status">
+              {notice.text}
+              <button
+                type="button"
+                className="novel-moyu-mini-btn"
+                aria-label={t('common.close')}
+                onClick={() => shell.dismissNotice(notice.id)}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+          ))}
+          {entryReady && (
+            <div className="novel-moyu-workspace-row">
+              <MoyuTooltip label={t('reader.moyu.workspace.menuAria')} side="top">
+                <button
+                  ref={workspaceBtnRef}
+                  type="button"
+                  className={`novel-moyu-select novel-moyu-workspace-btn${boundWorkspace !== null ? ' is-bound' : ''}`}
+                  aria-haspopup="menu"
+                  aria-expanded={menu === 'workspace'}
+                  disabled={draftLocked || launching}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => shell.toggleMenu('workspace')}
+                >
+                  <span className="novel-moyu-select-icon" aria-hidden="true">
+                    <Icon name={boundWorkspace !== null ? 'folderOpen' : 'folderClosed'} />
+                  </span>
+                  <span className="novel-moyu-select-label">
+                    {boundWorkspace?.title ?? t('reader.moyu.workspace.choose')}
+                  </span>
+                  <span className="novel-moyu-select-chevron" aria-hidden="true">
+                    <Icon name="down" />
+                  </span>
+                </button>
+              </MoyuTooltip>
+              {presetRow !== null && (
+                <MoyuTooltip label={t('reader.moyu.launch.presetAria')} side="top">
+                  <button
+                    ref={presetBtnRef}
+                    type="button"
+                    className="novel-moyu-select novel-moyu-launch-select"
+                    aria-haspopup="menu"
+                    aria-expanded={menu === 'preset'}
+                    aria-label={t('reader.moyu.launch.presetAria')}
+                    disabled={launching}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => shell.toggleMenu('preset')}
+                  >
+                    <span className="novel-moyu-select-icon" aria-hidden="true">
+                      <PresetIcon />
+                    </span>
+                    <span className="novel-moyu-select-label">{presetText(presetRow, t).name}</span>
+                    <span className="novel-moyu-select-chevron" aria-hidden="true">
+                      <Icon name="down" />
+                    </span>
+                  </button>
+                </MoyuTooltip>
+              )}
+            </div>
+          )}
+          <div className="novel-moyu-composer-anchor">
+            <div
+              className="novel-moyu-composer-card"
+              data-novel-moyu-composer
+              onDragOver={(event) => {
+                if (event.dataTransfer.types.includes('Files')) event.preventDefault()
+              }}
+              onDrop={(event) => {
+                const files = [...event.dataTransfer.files]
+                if (files.length === 0) return
+                event.preventDefault()
+                addDraftFiles(files)
+              }}
+              onMouseDown={(event) => {
+                const target = event.target
+                if (target instanceof Element && target.closest('button, a, input, textarea, [role="button"]') !== null)
+                  return
+                inputRef.current?.focus()
+              }}
+            >
+              <div className="novel-moyu-composer-scroll">
+                <MoyuDraftAttachments draftSnapshot={draftSnapshot} t={t} setToast={setToast} />
+                <MoyuComposerInput
+                  t={t}
+                  draft={draft}
+                  composing={composing}
+                  setComposing={setComposing}
+                  draftSegments={draftSegments}
+                  claimHint={claimHint}
+                  mirrorRef={mirrorRef}
+                  inputRef={inputRef}
+                  placeholder={composerPlaceholder}
+                  disabled={!composerReady || launching}
+                  showPlaceholder={
+                    draft === '' && draftSnapshot.attachments.length === 0 && draftSnapshot.claim === undefined
+                  }
+                  menu={menu}
+                  setMenu={setMenu}
+                  setDraftText={setMoyuDraftText}
+                  setToast={setToast}
+                  addDraftFiles={addDraftFiles}
+                  submitComposer={submitComposer}
+                  commandController={commandController}
+                  popupController={popupController}
+                  popupNav={popupNav}
+                  onModelPicked={() => composer.clearModelSelection()}
+                  onPermissionPicked={() => composer.clearPermissionSelection()}
+                />
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                hidden
+                disabled={!composerReady || launching}
+                onChange={(event) => {
+                  const files = [...(event.target.files ?? [])]
+                  event.target.value = ''
+                  if (files.length > 0) addDraftFiles(files)
+                }}
+              />
+              {recoverySessionId !== null && (
+                <div className={conflictSessionId !== null ? 'novel-moyu-draft-conflict' : 'novel-moyu-draft-recovery'}>
+                  <span>
+                    {conflictSessionId !== null
+                      ? t('reader.moyu.draft.conflict')
+                      : firstLineOf(draftSnapshot.message ?? t('reader.moyu.draft.retained'))}
+                  </span>
+                  <button type="button" className="novel-moyu-draft-open-host" onClick={() => openMoyuDraftSession(t)}>
+                    {t('reader.moyu.draft.openHost')}
+                  </button>
+                </div>
+              )}
+              <div className="novel-moyu-composer-row">
+                <div className="novel-moyu-composer-tools">
+                  <MoyuTooltip label={t('reader.moyu.composer.add')} side="top">
+                    <button
+                      ref={commandBtnRef}
+                      type="button"
+                      className="novel-moyu-composer-add"
+                      aria-label={t('reader.moyu.composer.add')}
+                      aria-haspopup="menu"
+                      aria-expanded={menu === 'add'}
+                      disabled={!composerReady || launching}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        if (menu === 'add') {
+                          commandController?.dismiss()
+                          setMenu(null)
+                          return
+                        }
+                        if (commandController !== null && draftActx !== null) {
+                          const rawStart = inputRef.current?.selectionStart ?? draft.length
+                          const rawEnd = inputRef.current?.selectionEnd ?? rawStart
+                          const detectSpan = clipboardSpanToDetect(
+                            { start: rawStart, end: rawEnd },
+                            draftSnapshot.draft,
+                            draftSnapshot.occurrences,
+                            draftSnapshot.claim?.token,
+                          ) ?? {
+                            start: draftSnapshot.draft.length,
+                            end: draftSnapshot.draft.length,
+                          }
+                          const position = draftSnapshot.draft.slice(0, rawStart).trim() === '' ? 'leading' : 'inline'
+                          commandController.toggleSource('command', {
+                            trigger: '/',
+                            query: '',
+                            quoted: false,
+                            position,
+                            span: { ...detectSpan, draftRev: draftSnapshot.draftRev },
+                          })
+                        }
+                        setMenu('add')
+                        inputRef.current?.focus()
+                      }}
+                    >
+                      <PlusIcon />
+                    </button>
+                  </MoyuTooltip>
+                  {entryReady && permissionRow !== null && (
+                    <MoyuTooltip
+                      label={t('reader.moyu.launch.permissionAria', { name: permissionText(permissionRow, t) })}
+                      side="top"
+                    >
+                      <button
+                        ref={permissionBtnRef}
+                        type="button"
+                        className="novel-moyu-select novel-moyu-launch-select"
+                        aria-haspopup="menu"
+                        aria-expanded={menu === 'permission'}
+                        aria-label={t('reader.moyu.launch.permissionAria', { name: permissionText(permissionRow, t) })}
+                        disabled={launching}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => shell.toggleMenu('permission')}
+                      >
+                        <span className="novel-moyu-select-icon" aria-hidden="true">
+                          <PermissionModeIcon value={permissionRow.value} />
+                        </span>
+                        <span className="novel-moyu-select-label">{permissionText(permissionRow, t)}</span>
+                        <span className="novel-moyu-select-chevron" aria-hidden="true">
+                          <Icon name="down" />
+                        </span>
+                      </button>
+                    </MoyuTooltip>
+                  )}
+                  {entryReady && draftSnapshot.planActive && (
+                    <button
+                      type="button"
+                      className="novel-moyu-plan-chip"
+                      aria-label={t('reader.moyu.plan.exitAria')}
+                      title={t('reader.moyu.plan.exitAria')}
+                      disabled={launching}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        void exitMoyuPlanMode(t).then((err) => {
+                          if (err !== null) setToast(err)
+                        })
+                      }}
+                    >
+                      <span className="novel-moyu-plan-chip-icon" aria-hidden="true">
+                        <span className="is-rest">
+                          <PlanOutlineIcon />
+                        </span>
+                        <span className="is-hover">
+                          <CloseCircleIcon />
+                        </span>
+                      </span>
+                      <span>{t('reader.moyu.plan.label')}</span>
+                    </button>
+                  )}
+                </div>
+                <div className="novel-moyu-composer-trailing">
+                  {entryReady && launchCatalog.models !== null && (
+                    <MoyuModelSelect
+                      open={menu === 'model'}
+                      onOpenChange={(next) => {
+                        if (next) shell.openMenu('model')
+                        else shell.closeMenu()
+                      }}
+                      disabled={launching}
+                      groups={modelGroups}
+                      current={modelRow}
+                      effectiveEffort={effectiveEffort}
+                      effortChoices={effortChoices}
+                      effortLabel={effortLabel}
+                      onSelect={(selection) => setModelChoice(selection)}
+                    />
+                  )}
+                  <MoyuTooltip label={sendButtonLabel} side="top">
+                    <button
+                      type="button"
+                      className="novel-moyu-send"
+                      aria-label={sendButtonLabel}
+                      disabled={sendDisabled}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={submitComposer}
+                    >
+                      <SendIcon />
+                    </button>
+                  </MoyuTooltip>
+                </div>
+              </div>
+            </div>
+            <MoyuCommandMenu
+              open={menu === 'add'}
+              triggerRef={commandBtnRef}
+              controller={commandController}
+              popup={popupController}
+              onClose={() => shell.closeMenu()}
+              onPickFiles={() => fileInputRef.current?.click()}
+              onPopupSettled={(command) => {
+                if (command === 'model') composer.clearModelSelection()
+                if (command === 'permission') setPermissionChoice(null)
+              }}
+              novel={
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="novel-moyu-menu-item novel-moyu-cmd-row"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={insertCurrentChapterRef}
+                >
+                  <span className="novel-moyu-menu-item-left">
+                    <span className="novel-moyu-cmd-icon" aria-hidden="true">
+                      <BookQuoteIcon />
+                    </span>
+                    <span className="novel-moyu-cmd-title">{t('reader.moyu.addmenu.insertBookRef')}</span>
+                  </span>
+                  <span className="novel-moyu-cmd-desc">{currentChapterLabel}</span>
+                </button>
+              }
+            />
+          </div>
+          <MoyuComposerDock />
+        </div>
+      </div>
+    </div>
   )
 }
 
 /** 危险访问模式确认：与宿主权限 chip 同款闸门，勾选确认后才落选择。 */
-export function MoyuPermissionDialog({
-  composer,
-  t,
-}: {
-  composer: Pick<
-    MoyuComposerModel,
-    'permissionConfirm' | 'permissionAck' | 'setPermissionConfirm' | 'setPermissionAck' | 'setPermissionChoice'
-  >
-  t: Translate
-}): ReactNode {
-  const { permissionConfirm } = composer
+export function MoyuPermissionDialog(): ReactNode {
+  const { composer } = useMoyuRuntime()
+  const t = useCopy()
+  const permissionConfirm = useComposerSlice((s) => s.permissionConfirm)
+  const permissionAck = useComposerSlice((s) => s.permissionAck)
   if (permissionConfirm === null) return null
   const confirmation =
     permissionConfirm.value !== 'auto'
@@ -374,9 +477,8 @@ export function MoyuPermissionDialog({
       : permissionConfirm.requiresConfirmation
         ? 'confirmAutoMode'
         : 'confirmAuto'
-  const closeConfirmation = () => {
-    composer.setPermissionConfirm(null)
-    composer.setPermissionAck(false)
+  const closeConfirmation = (): void => {
+    composer.cancelPermission()
   }
   return (
     <Dialog
@@ -390,10 +492,9 @@ export function MoyuPermissionDialog({
           <button
             type="button"
             className="novel-btn primary"
-            disabled={!composer.permissionAck}
+            disabled={!permissionAck}
             onClick={() => {
-              composer.setPermissionChoice(permissionConfirm.value)
-              closeConfirmation()
+              composer.confirmPermission()
             }}
           >
             {t(`reader.moyu.launch.${confirmation}Enable`)}
@@ -405,8 +506,8 @@ export function MoyuPermissionDialog({
       <label className="novel-moyu-confirm-ack">
         <input
           type="checkbox"
-          checked={composer.permissionAck}
-          onChange={(event) => composer.setPermissionAck(event.target.checked)}
+          checked={permissionAck}
+          onChange={(event) => composer.markPermissionAcknowledged(event.target.checked)}
         />
         <span>
           {permissionConfirm.value === 'auto'

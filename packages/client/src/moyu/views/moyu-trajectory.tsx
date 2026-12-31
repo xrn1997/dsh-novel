@@ -2,7 +2,7 @@ import { Icon } from '../../ui/icons.js'
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useCopy } from '../../copy/index.js'
-import { toggleInSet } from './moyu-stage-layout.js'
+import { toggleInSet } from './stage-shell.js'
 
 /* ── 轨迹三段式（宿主 TrajectoryView 口径）：
    1. 32px 工具栏（时长开关 + ⊞/⊟ 轮次 / 调用 + 右置 164px 搜索）
@@ -148,8 +148,8 @@ export function MoyuTrajectory(props: MoyuTrajectoryProps): ReactNode {
     setFoldedCalls(allCallsCollapsed ? new Set() : new Set(turns.map((turn) => turn.chapterIndex)))
   }
 
-  const toggleTurn = (chapterIndex: number): void => toggleInSet(setFoldedTurns, chapterIndex)
-  const toggleTurnCalls = (chapterIndex: number): void => toggleInSet(setFoldedCalls, chapterIndex)
+  const toggleTurn = (chapterIndex: number): void => setFoldedTurns((prev) => toggleInSet(prev, chapterIndex))
+  const toggleTurnCalls = (chapterIndex: number): void => setFoldedCalls((prev) => toggleInSet(prev, chapterIndex))
 
   const { bars, turnBoundaries, eventRows } = useMemo(() => {
     const flat: Array<{ turn: MoyuTrajectoryTurn; event: MoyuTrajectoryEvent; weight: number; searchMatch: boolean }> =

@@ -4,6 +4,7 @@
  * 策略可在一张假表上单测。从视图搬出来：原先散在四个 ref、几段 effect 与一个拍点回调里，
  * 次序契约只活在注释；这里只保留「什么时候 reveal、用哪个 target、要不要写位置」三件事。
  */
+import { createStore } from 'zustand/vanilla'
 import type { ReaderRevealTarget } from '../reader/reader-session.js'
 import { listenScopeOf } from './listen-scope.js'
 
@@ -28,12 +29,12 @@ export interface FollowStep {
   paragraphIndex: number
 }
 
-/** 摸鱼舞台的跟读窄口（`ADR-0128`）：视图只执行动作，让位状态与章级同步都归 controller。 */
-export interface MoyuFollowPort {
+/** 三种阅读模式共用的跟读窄口（`ADR-0128`）：视图只执行动作，让位状态归 controller；
+ *  章级播放同步（`syncPlayback`）的唯一调用方是 `reader-lifecycle`，不在这里逐级透传。 */
+export interface ReaderFollowSurface {
   readonly yielded: boolean
   readonly takeOver: () => void
   readonly resume: () => void
-  readonly syncPlayback: (live: FollowSyncInput | null) => FollowSyncDecision
 }
 
 /**
@@ -107,14 +108,8 @@ export interface FollowController {
 }
 
 export function createFollowController(deps: FollowControllerDeps): FollowController {
-  let following = true
-  /** 让位状态一变就通知订阅者（React 侧 `useSyncExternalStore` 读它决定渲染与 effect 门）。 */
-  const listeners = new Set<() => void>()
-  const setFollowing = (next: boolean): void => {
-    if (following === next) return
-    following = next
-    for (const listener of [...listeners]) listener()
-  }
+  // 三种模式同读这一个让位状态。显式定位后的同一拍即可拿到最新值。
+  const yielded = createStore<boolean>(() => false)
   let relocation: ReaderRevealTarget | null = null
   /** 最近一次落位过的段：同一段不重复落；`null` = 下一次落位算起播/定位的显式顶对齐。 */
   let placed: ReaderRevealTarget | null = null
@@ -131,7 +126,7 @@ export function createFollowController(deps: FollowControllerDeps): FollowContro
         placed = null
         return
       }
-      if (!following) return
+      if (yielded.getState()) return
       const pending = relocation
       relocation = null
       if (pending !== null) {
@@ -152,7 +147,7 @@ export function createFollowController(deps: FollowControllerDeps): FollowContro
 
     onLocate(live, bottomInset) {
       if (!usable(live)) return
-      setFollowing(true)
+      yielded.setState(false)
       relocation = null
       const target = { index: live.chapterIndex, paragraphIndex: live.paragraphIndex }
       placed = target
@@ -160,37 +155,29 @@ export function createFollowController(deps: FollowControllerDeps): FollowContro
     },
 
     takeOver() {
-      setFollowing(false)
+      yielded.setState(true)
       relocation = null
       placed = null
       deps.cancel()
     },
 
     resume() {
-      setFollowing(true)
+      yielded.setState(false)
       relocation = null
       placed = null
     },
 
-    getSnapshot() {
-      return !following
-    },
-
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
+    getSnapshot: yielded.getState,
+    subscribe: yielded.subscribe,
 
     onRelocation(target) {
       relocation = target
-      setFollowing(true)
+      yielded.setState(false)
       placed = null
     },
 
     onSessionChange(active) {
-      setFollowing(true)
+      yielded.setState(false)
       placed = null
       chapterBaseline = null
       if (!active) relocation = null
@@ -208,9 +195,9 @@ export function createFollowController(deps: FollowControllerDeps): FollowContro
       if (prev !== null) {
         explicit = classifyFollow(prev, next) === 'explicit'
         // 显式 seek / 跳段 / 跳章是「重新接上」：清掉让位；自然推进不清。
-        if (explicit) setFollowing(true)
+        if (explicit) yielded.setState(false)
       }
-      const follow = following
+      const follow = !yielded.getState()
       let jumpTo: number | null = null
       if (follow && typeof live.currentChapter === 'number' && live.chapterIndex !== live.currentChapter) {
         const count = live.chapterCount

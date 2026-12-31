@@ -1,86 +1,59 @@
 /** 舞台底缘的三张章节 / 统计弹层：章节目录、本章详情、全书统计。
- *  从 `MoyuStage.tsx` 原样搬出的 `<MoyuMenu>` 子树，只搬家不改行为：目录的 ↑↓ / 回车键盘
- *  处理、过滤与「完整目录」跳转，详情与统计的逐格条件都保持原样。状态与 refs 仍住舞台。 */
-import type { Dispatch, ReactNode, RefObject, SetStateAction } from 'react'
-import type { Translate } from '../../copy/index.js'
-import type { ChapterContent, ChapterEntry } from '@dsh-novel/shared/wire.js'
-import type { MoyuMenuKey } from '../stage-chrome.js'
+ *  保留原 DOM 语义与键盘口径；状态、读数与跳章命令全部从舞台上下文 / 切片取。 */
+import { useRef } from 'react'
+import type { ReactNode } from 'react'
+import { useCopy } from '../../copy/index.js'
+import { useIsomorphicLayoutEffect } from '../../app/use-isomorphic-layout-effect.js'
+import { displayChapterTitle } from '../../app/util.js'
+import { useChapterIndex } from './moyu-chapter-index.js'
+import { useChatSlice, useMoyuRuntime, useShellSlice } from './stage-context.js'
+import { useMoyuDockMetrics } from './stage-shell-view.js'
 import type { MoyuTurnProjection } from './MoyuBody.js'
-import { MoyuMenu } from './moyu-menu.js'
 import { formatTok, highlightName } from './moyu-parts.js'
+import { MoyuMenu } from './moyu-menu.js'
 
-/** 菜单的 props 面：字段名沿用舞台上原来的变量名，调用点按同一个字面量构造。 */
-export interface MoyuChapterMenusProps {
-  /** 文案取词口（舞台传 `useCopy()` 的结果，菜单不自己取词）。 */
-  t: Translate
-  menu: MoyuMenuKey
-  setMenu: Dispatch<SetStateAction<MoyuMenuKey>>
-  chapterBtnRef: RefObject<HTMLButtonElement | null>
-  chapterDetailBtnRef: RefObject<HTMLButtonElement | null>
-  readingStatsBtnRef: RefObject<HTMLButtonElement | null>
-  chapterFilter: string
-  setChapterFilter: Dispatch<SetStateAction<string>>
-  /** 目录弹层的一页（舞台按当前章窗口或过滤结果算好）。 */
-  chapterOptions: readonly { index: number; name: string }[]
-  chapterActiveSafe: number
-  setChapterActive: Dispatch<SetStateAction<number>>
-  moveChapterActive: (delta: number) => void
-  jump: (index: number) => void
-  chapterProgressLabel: string
-  toc: ChapterEntry[] | null
-  chapterListRef: RefObject<HTMLDivElement | null>
-  currentChapter: number
-  totalChapters: number
-  dockOpen: boolean
-  setDockOpen: Dispatch<SetStateAction<boolean>>
-  setActiveDockTab: Dispatch<SetStateAction<string>>
-  currentChapterLabel: string
-  hasChapterText: boolean
-  chapterFraction: number
-  currentContent: ChapterContent | null
-  chapterChars: number
-  chapterMinutes: number | null
-  currentProjection: MoyuTurnProjection
-  readingSlot: number
-  remainingMinutes: number | null
-  bookProgressDetail: string
-  bookProgress: number
-  bookChars: number | null
-  leftChars: number | null
-  averageChapterChars: number | null
-}
+const EMPTY_VISITED = new Set<number>()
+const EMPTY_FILTER = ''
+const EMPTY_CHAPTER_FILTER = ''
+const EMPTY_PROJECTIONS: MoyuTurnProjection[] = []
 
-/** 只渲染：所有 state 与回调都由舞台持有；`MoyuMenu` 关闭时自己回 `null`，挂载语义与原实现一致。 */
-export function MoyuChapterMenus(props: MoyuChapterMenusProps): ReactNode {
-  const {
-    t,
-    menu,
-    setMenu,
-    chapterBtnRef,
-    chapterDetailBtnRef,
-    readingStatsBtnRef,
-    chapterFilter,
-    setChapterFilter,
-    chapterOptions,
-    chapterActiveSafe,
-    setChapterActive,
-    moveChapterActive,
-    jump,
-    chapterProgressLabel,
+export function MoyuChapterMenus(): ReactNode {
+  const runtime = useMoyuRuntime()
+  const { shell, refs, reader, chat } = runtime
+  const t = useCopy()
+  const menu = useShellSlice((s) => s.menu)
+  const chapterFilter = useShellSlice((s) => s.chapterFilter)
+  const chapterActive = useShellSlice((s) => s.chapterActive)
+  const dockOpen = useShellSlice((s) => s.dockOpen)
+  const revealed = useChatSlice((s) => s.revealed)
+  const streaming = useChatSlice((s) => s.streaming)
+  const readingPos = useChatSlice((s) => s.readingPos)
+  const chapterTail = useChatSlice((s) => s.chapterTail)
+
+  const { toc, state, currentProjection, turnProjections } = reader
+  void turnProjections
+  const currentChapter = state.currentChapter
+  const currentContent = reader.currentContent
+  const currentChapterLabel = displayChapterTitle(toc?.[currentChapter]?.name ?? '', currentChapter, t)
+
+  const { chapterOptions } = useChapterIndex({
     toc,
-    chapterListRef,
+    t,
     currentChapter,
+    visited: EMPTY_VISITED,
+    filter: EMPTY_FILTER,
+    hideVisited: false,
+    searchScope: 'name',
+    turnProjections: EMPTY_PROJECTIONS,
+    chapterFilter,
+  })
+
+  const {
     totalChapters,
-    dockOpen,
-    setDockOpen,
-    setActiveDockTab,
-    currentChapterLabel,
     hasChapterText,
     chapterFraction,
-    currentContent,
     chapterChars,
     chapterMinutes,
-    currentProjection,
     readingSlot,
     remainingMinutes,
     bookProgressDetail,
@@ -88,21 +61,73 @@ export function MoyuChapterMenus(props: MoyuChapterMenusProps): ReactNode {
     bookChars,
     leftChars,
     averageChapterChars,
-  } = props
+    chapterProgressLabel,
+  } = useMoyuDockMetrics({
+    t,
+    revealed,
+    totalChars: reader.totalChars,
+    toc,
+    currentChapter,
+    currentContent,
+    currentProjection,
+    readingPos,
+    chapterTail,
+    streaming,
+    turnProjections,
+  })
+
+  const chapterActiveSafe = Math.min(chapterActive, Math.max(0, chapterOptions.length - 1))
+  const optionsRef = useRef(chapterOptions)
+  optionsRef.current = chapterOptions
+  const currentChapterRef = useRef(currentChapter)
+  currentChapterRef.current = currentChapter
+
+  const moveChapterActive = (delta: number): void => {
+    const options = optionsRef.current
+    if (options.length === 0) return
+    const active = Math.min(chapterActive, Math.max(0, options.length - 1))
+    const next = Math.min(options.length - 1, Math.max(0, active + delta))
+    shell.selectChapterActive(next)
+    const list = refs.chapterList.current
+    const row = list?.children[next]
+    if (!(row instanceof HTMLElement)) return
+    if (list?.contains(document.activeElement) === true) row.focus()
+    if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' })
+  }
+
+  useIsomorphicLayoutEffect(() => {
+    if (menu !== 'chapterList') return
+    const at = optionsRef.current.findIndex((entry) => entry.index === currentChapterRef.current)
+    shell.selectChapterActive(at >= 0 ? at : 0)
+    const frame = window.requestAnimationFrame(() => {
+      const list = refs.chapterList.current
+      const row = list?.querySelector<HTMLElement>('.novel-moyu-dock-item.is-current') ?? null
+      if (list !== null && row !== null) {
+        const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop
+        list.scrollTop = Math.max(0, top - list.clientHeight / 2 + row.offsetHeight / 2)
+      }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [menu, refs, shell])
+
+  const jump = (index: number): void => {
+    chat.jump(index)
+  }
+  const closeChapterMenu = (): void => {
+    shell.closeMenu()
+    shell.setChapterSearch(EMPTY_CHAPTER_FILTER)
+  }
 
   return (
     <>
       <MoyuMenu
         open={menu === 'chapterList'}
-        trigger={chapterBtnRef.current}
+        trigger={refs.chapterBtn.current}
         placement="above"
         align="center"
         role="dialog"
         ariaLabel={t('reader.moyu.dock.chapterMenu')}
-        onClose={() => {
-          setMenu(null)
-          setChapterFilter('')
-        }}
+        onClose={closeChapterMenu}
       >
         <div
           className="novel-moyu-dock-panel novel-moyu-dock-chapters"
@@ -123,8 +148,7 @@ export function MoyuChapterMenus(props: MoyuChapterMenusProps): ReactNode {
             const picked = row === null ? chapterOptions[chapterActiveSafe] : chapterOptions[Number(row.dataset.slot)]
             if (picked === undefined) return
             event.preventDefault()
-            setMenu(null)
-            setChapterFilter('')
+            closeChapterMenu()
             jump(picked.index)
           }}
         >
@@ -140,12 +164,12 @@ export function MoyuChapterMenus(props: MoyuChapterMenusProps): ReactNode {
             placeholder={t('reader.moyu.dock.chapterSearch')}
             aria-label={t('reader.moyu.dock.chapterSearch')}
             onChange={(event) => {
-              setChapterFilter(event.target.value)
-              setChapterActive(0)
+              shell.setChapterSearch(event.target.value)
+              shell.selectChapterActive(0)
             }}
           />
           <div
-            ref={chapterListRef}
+            ref={refs.chapterList}
             className="novel-moyu-dock-list"
             role="listbox"
             aria-label={t('reader.moyu.dock.chapterMenu')}
@@ -169,11 +193,10 @@ export function MoyuChapterMenus(props: MoyuChapterMenusProps): ReactNode {
                   ]
                     .filter(Boolean)
                     .join(' ')}
-                  onFocus={() => setChapterActive(index)}
-                  onMouseEnter={() => setChapterActive(index)}
+                  onFocus={() => shell.selectChapterActive(index)}
+                  onMouseEnter={() => shell.selectChapterActive(index)}
                   onClick={() => {
-                    setMenu(null)
-                    setChapterFilter('')
+                    closeChapterMenu()
                     jump(entry.index)
                   }}
                 >
@@ -190,10 +213,9 @@ export function MoyuChapterMenus(props: MoyuChapterMenusProps): ReactNode {
                 type="button"
                 className="novel-moyu-dock-foot-link"
                 onClick={() => {
-                  setMenu(null)
-                  setChapterFilter('')
-                  setDockOpen(true)
-                  setActiveDockTab('files')
+                  closeChapterMenu()
+                  shell.openDock()
+                  shell.selectDockTab('files')
                 }}
               >
                 {t('reader.moyu.dock.openFiles')}
@@ -205,12 +227,12 @@ export function MoyuChapterMenus(props: MoyuChapterMenusProps): ReactNode {
 
       <MoyuMenu
         open={menu === 'chapterDetail'}
-        trigger={chapterDetailBtnRef.current}
+        trigger={refs.chapterDetailBtn.current}
         placement="above"
         align="center"
         role="dialog"
         ariaLabel={t('reader.moyu.dock.chapterDetail')}
-        onClose={() => setMenu(null)}
+        onClose={() => shell.closeMenu()}
       >
         <div className="novel-moyu-dock-panel">
           <div className="novel-moyu-dock-panel-head">
@@ -263,12 +285,12 @@ export function MoyuChapterMenus(props: MoyuChapterMenusProps): ReactNode {
 
       <MoyuMenu
         open={menu === 'readingStats'}
-        trigger={readingStatsBtnRef.current}
+        trigger={refs.readingStatsBtn.current}
         placement="above"
         align="center"
         role="dialog"
         ariaLabel={t('reader.moyu.dock.stats')}
-        onClose={() => setMenu(null)}
+        onClose={() => shell.closeMenu()}
       >
         <div className="novel-moyu-dock-panel">
           <div className="novel-moyu-dock-panel-head">

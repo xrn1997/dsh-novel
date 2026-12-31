@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { createElement } from 'react'
 import type { MoyuListenDraft } from '../../../packages/client/src/moyu/views/MoyuListenMenu.js'
-import { useMoyuListenReadout } from '../../../packages/client/src/moyu/views/use-moyu-listen-readout.js'
+import { useMoyuListenReadout } from '../../../packages/client/src/moyu/views/stage-shell-view.js'
 import { shelfEntry } from '../../support/shelf-fixture.js'
 import { ROUTES, TTS_RATE } from '@dsh-novel/shared/wire.js'
 import type {

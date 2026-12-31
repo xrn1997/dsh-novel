@@ -1,12 +1,11 @@
 import { Icon } from '../../ui/icons.js'
 /** 听书弹层（舞台底缘的 `<MoyuMenu open={menu === 'listen'}>`）：待机控制卡、设置卡与演员表。
- *  自持播放层（`ttsPlayer` / `listenFace`）与控制器的弹层现场；舞台只交听书范围与读数成品，
- *  不再把 40 余个扁平回调与读数逐项传进来。 */
-import type { ReactNode, RefObject } from 'react'
+ *  自持播放层（`ttsPlayer` / `listenFace`）与读数成品；弹层状态走外壳切片与语义命令。 */
+import { useMemo } from 'react'
+import type { ReactNode } from 'react'
 import { useCopy } from '../../copy/index.js'
-import type { ListenScope } from '../../tts/listen-scope.js'
-import type { PageActions } from '../../reader/reading-layout.js'
-import type { ListenReadout } from './use-moyu-listen-readout.js'
+import { useStore } from '../../app/store.js'
+import { isScannedPdfPage } from '@dsh-novel/shared/chapter-text.js'
 import { listenFaceOf, segmentLabel, timerChoiceLabel } from '../../tts/listen-readout.js'
 import { useTimerReadout } from '../../tts/use-timer-readout.js'
 import type { TimerChoice } from '../../tts/TtsSettings.js'
@@ -32,10 +31,14 @@ import {
   stopListening,
   ttsPlayer,
 } from '../../tts/player.js'
-import { useStore } from '../../app/store.js'
-import type { MoyuStageController } from './moyu-stage-controller.js'
+import { useTtsSources } from '../../tts/use-tts-sources.js'
+import { ttsErrorMessage } from '../../tts/tts-error.js'
+import { panelShelf } from '../../shelf/panel-shelf.js'
+import type { MoyuMenuKey } from '../stage-chrome.js'
 import { GaugeIcon } from './moyu-icons.js'
 import { MoyuMenu } from './moyu-menu.js'
+import { useMoyuRuntime, useShellSlice } from './stage-context.js'
+import { useMoyuListenReadout } from './stage-shell-view.js'
 
 /** 待机卡草稿：播放参数与起播定位（与 `resolveListenPrefs` 的入参同形）。
  *  舞台持有它，听书弹层按它画待机读数并就地改。 */
@@ -49,42 +52,52 @@ export interface MoyuListenDraft {
   startChapter?: number
 }
 
-/** 菜单的 props 面：只保留舞台独有的会话 / 读数与 DOM 锚点，其余从播放层与控制器自取。 */
-export interface MoyuListenMenuProps {
-  actions: PageActions
-  startIsScan: boolean
-  controller: MoyuStageController
-  listen: ListenScope
-  readout: ListenReadout
-  bookKey: string
-  currentChapter: number
-  listenBtnRef: RefObject<HTMLButtonElement | null>
-  listenSettingsBtnRef: RefObject<HTMLButtonElement | null>
-  reportTtsError: (cause: unknown) => void
-  onStartFromReading: () => void
-  locateLiveParagraph: () => void
-}
-
-/** 听书弹层视图：自持播放层与控制器弹层状态；`MoyuMenu` 关闭时回 `null`。 */
-export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
-  const {
-    actions,
-    controller,
-    listen,
-    readout,
-    bookKey,
-    currentChapter,
-    listenBtnRef,
-    listenSettingsBtnRef,
-    reportTtsError,
-    onStartFromReading,
-    locateLiveParagraph,
-  } = props
+/** 听书弹层视图：自持播放层与读数，状态走外壳切片；`MoyuMenu` 关闭时回 `null`。 */
+export function MoyuListenMenu(): ReactNode {
+  const runtime = useMoyuRuntime()
+  const { props, shell, refs, reader, chat } = runtime
+  const { listen, state, bookKey } = reader
   const t = useCopy()
   const tts = useStore(ttsPlayer)
   const listenFace = listenFaceOf(tts)
-  const { menu, listenPanelOpen, listenSettingsView } = useStore(controller.store)
-  const { setMenu, setListenPanelOpen, setListenSettingsView, setListenDraft } = controller
+  const menu = useShellSlice((s) => s.menu)
+  const listenPanelOpen = useShellSlice((s) => s.listenPanelOpen)
+  const listenSettingsView = useShellSlice((s) => s.listenSettingsView)
+  const listenDraft = useShellSlice((s) => s.listenDraft)
+  const currentChapter = state.currentChapter
+  const toc = state.toc
+  const shelfBooks = useStore(panelShelf).books
+  const savedListen = useMemo(
+    () => shelfBooks?.find((entry) => entry.bookKey === bookKey)?.listen ?? null,
+    [shelfBooks, bookKey],
+  )
+  const reportTtsError = (cause: unknown): void => {
+    props.onTtsError(cause)
+    shell.showToast(ttsErrorMessage(t, cause))
+  }
+  const listenSources = useTtsSources(listenPanelOpen, props.apiGet, (message: string) =>
+    props.onTtsError(new Error(message)),
+  )
+  const setListenDraft = (update: (prev: MoyuListenDraft) => MoyuListenDraft): void => {
+    shell.patchListenDraft(update)
+  }
+  const readout = useMoyuListenReadout({
+    t,
+    listen,
+    tts,
+    listenFace,
+    toc,
+    currentChapter,
+    listenDraft,
+    setListenDraft,
+    savedListen,
+    listenSources,
+    onListen: props.onListen,
+    setListenPanelOpen: (open) => {
+      if (open) shell.openListenPanel()
+      else shell.closeListenPanel()
+    },
+  })
   const {
     displayedRate,
     displayedTimerChoice,
@@ -100,12 +113,23 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
     draftRate,
     draftTimerChoice,
     startMoyuListen,
-    listenSources,
   } = readout
+  const actions = reader.actions
+  const startIsScan = isScannedPdfPage(state.chapters[idleSettingsBinding.chapterIndex])
   const canStart =
     idleSettingsBinding.chapterIndex === currentChapter
       ? actions.canListen
-      : !actions.pending && !actions.imageOnly && !props.startIsScan
+      : !actions.pending && !actions.imageOnly && !startIsScan
+  const locateLiveParagraph = chat.locateLiveParagraph
+  const setListenSettingsView = (view: 'settings' | 'cast'): void => shell.selectListenSettingsView(view)
+  const setMenu = (next: MoyuMenuKey): void => {
+    if (next === null) shell.closeMenu()
+    else shell.openMenu(next)
+  }
+  const setListenPanelOpen = (open: boolean): void => {
+    if (open) shell.openListenPanel()
+    else shell.closeListenPanel()
+  }
 
   // 定时读数自己每秒滴答：只在弹层组件内重渲染，不把整座舞台根部带着 1Hz 重绘。
   const timerReadout = useTimerReadout(tts, t)
@@ -116,7 +140,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
     <>
       <MoyuMenu
         open={menu === 'listen'}
-        trigger={listenBtnRef.current}
+        trigger={refs.listenBtn.current}
         placement="above"
         align="center"
         role="dialog"
@@ -135,7 +159,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
         <div
           className={`novel-moyu-listen${listenPanelOpen ? ` is-settings${listenSettingsView === 'cast' ? ' is-cast' : ''}` : ''}`}
         >
-          {!listen.showing && !canStart && (actions.imageOnly || props.startIsScan) && (
+          {!listen.showing && !canStart && (actions.imageOnly || startIsScan) && (
             <div role="status">{t(actions.imageOnly ? 'reader.pdf.noTextBook' : 'reader.pdf.noTextListen')}</div>
           )}
           {listenPanelOpen ? (
@@ -156,7 +180,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
             >
               {listenSettingsView === 'cast' ? (
                 <TtsCastDrawer
-                  bookKey={bookKey}
+                  bookKey={reader.bookKey}
                   engineId={displayedEngineId}
                   tier={engineTierOf(listenSources, displayedEngineId)}
                   voices={matchedSource?.voices ?? []}
@@ -182,7 +206,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                   <TtsSettingsRows
                     sources={listenSources}
                     surface="bar"
-                    bookKey={bookKey}
+                    bookKey={reader.bookKey}
                     onOpenCast={() => {
                       setListenSettingsView('cast')
                     }}
@@ -197,7 +221,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                             className="novel-chip"
                             disabled={!actions.canListen}
                             title={actions.scan ? t('reader.pdf.noTextListen') : undefined}
-                            onClick={onStartFromReading}
+                            onClick={props.onStartFromReading}
                           >
                             {t('tts.fromReading')}
                           </button>
@@ -251,7 +275,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                   </div>
                   {listen.showing && (
                     <TtsDramaExport
-                      bookKey={bookKey}
+                      bookKey={reader.bookKey}
                       chapterIndex={tts.chapterIndex}
                       engineId={tts.engineId}
                       mode={tts.activeMode}
@@ -444,7 +468,7 @@ export function MoyuListenMenu(props: MoyuListenMenuProps): ReactNode {
                   </span>
                 </button>
                 <button
-                  ref={listenSettingsBtnRef}
+                  ref={refs.listenSettingsBtn}
                   type="button"
                   className="novel-moyu-listen-btn novel-moyu-listen-tile"
                   aria-label={t('tts.settings')}

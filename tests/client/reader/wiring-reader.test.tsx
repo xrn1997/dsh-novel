@@ -299,6 +299,98 @@ describe('ReaderView 接线（ReaderDeps 注入 + 范围导出流经 export-run�
     }
   })
 
+  it('摸鱼模式：进入时听书已在另一章，自动跟到正在念的那一章', async () => {
+    const chapters: ChapterEntry[] = [
+      { name: '第一章', url: 'u1' },
+      { name: '第二章', url: 'u2' },
+      { name: '第三章', url: 'u3' },
+    ]
+    const deps = readerDeps({
+      apiGet: readerRouteGetMock({
+        chapters: () => chapters,
+        chapter: (i) => ({ kind: 'text', text: `第${i + 1}章正文` }),
+        shelf: () => [],
+      }),
+    })
+    setPref({ readingMode: 'moyu', moyuReveal: 'instant' })
+    ttsPlayer.set({
+      active: true,
+      bookKey: 'k1',
+      sourceId: 's1',
+      chapterIndex: 1,
+      paragraphIndex: 0,
+      paragraphCount: 3,
+      playing: true,
+      rate: 1,
+      paragraphText: '第2章正文',
+    })
+    try {
+      const { container } = render(reader(deps))
+      await waitFor(() => expect(container.querySelector('[data-novel-moyu]')).not.toBeNull())
+      // 范围投影 → lifecycle 章级同步 effect → 会话 requestJump → 渲染第 2 章。
+      await waitFor(() => expect(container.textContent).toContain('第2章正文'), { timeout: 3000 })
+    } finally {
+      resetTtsPlayerForTests()
+      setPref({ readingMode: 'scroll', pageAnimation: 'flip' })
+    }
+  })
+
+  it('摸鱼模式：用户接管后不跟章，显式 seek 同一拍接回并跳章', async () => {
+    const chapters: ChapterEntry[] = [
+      { name: '第一章', url: 'u1' },
+      { name: '第二章', url: 'u2' },
+      { name: '第三章', url: 'u3' },
+      { name: '第四章', url: 'u4' },
+    ]
+    const deps = readerDeps({
+      apiGet: readerRouteGetMock({
+        chapters: () => chapters,
+        chapter: (i) => ({ kind: 'text', text: `第${i + 1}章正文` }),
+        shelf: () => [],
+      }),
+    })
+    setPref({ readingMode: 'moyu', moyuReveal: 'instant' })
+    try {
+      const { container } = render(reader(deps))
+      await waitFor(() => expect(container.querySelector('[data-novel-moyu]')).not.toBeNull())
+      await waitFor(() => expect(container.textContent).toContain('第1章正文'))
+      act(() => {
+        ttsPlayer.set({
+          active: true,
+          bookKey: 'k1',
+          sourceId: 's1',
+          chapterIndex: 0,
+          paragraphIndex: 0,
+          paragraphCount: 3,
+          playing: true,
+          rate: 1,
+          paragraphText: '第1章正文',
+        })
+      })
+      const stream = container.querySelector<HTMLElement>('[data-novel-moyu-scroll]')
+      if (stream === null) throw new Error('missing Moyu stream')
+      // 读者在正文上滚轮 = 接管视口：之后播放自然推进（0 → 1）不再拉回。
+      fireEvent.wheel(stream)
+      act(() => {
+        ttsPlayer.set({ chapterIndex: 1, paragraphIndex: 0, paragraphText: '第2章正文' })
+      })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30))
+      })
+      expect(container.textContent).toContain('第1章正文')
+      expect(container.textContent).not.toContain('第2章正文')
+
+      // 显式 seek（1 → 3）：同一拍接回跟随并跳到播放章，不依赖渲染期的 yielded 快照。
+      act(() => {
+        ttsPlayer.set({ chapterIndex: 3, paragraphIndex: 0, paragraphText: '第4章正文' })
+      })
+      await waitFor(() => expect(container.textContent).toContain('第4章正文'), { timeout: 3000 })
+    } finally {
+      resetTtsPlayerForTests()
+      setPref({ readingMode: 'scroll', pageAnimation: 'flip' })
+    }
+  })
+
   it('摸鱼工作区会话草稿接线：选工作区只定目标，输入消息 Enter 后递交并打开同一会话', async () => {
     const chapters: ChapterEntry[] = [
       { name: '第一章', url: 'u1' },

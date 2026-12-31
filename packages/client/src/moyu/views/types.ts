@@ -11,6 +11,12 @@ import type { MoyuProjectFileId } from '../project-files.js'
  * 视图形状只有一个入口，加字段不再先猜它归哪一份。
  */
 
+/** 摸鱼舞台的通知行（`role=status`）；Toast 单独由舞台 store 管理。 */
+export interface MoyuNotice {
+  id: string
+  text: string
+}
+
 /** 快速打开名册里的一行：README、布景文件或某一章。 */
 export interface QuickEntry {
   key: string

@@ -1,49 +1,26 @@
 import { Icon } from '../../ui/icons.js'
-import type { Dispatch, SetStateAction } from 'react'
-import type { RefObject } from 'react'
-import type { Translate } from '../../copy/index.js'
-import type { MoyuMenuKey } from '../stage-chrome.js'
+import { useCopy } from '../../copy/index.js'
+import { useMoyuRuntime, useShellSlice } from './stage-context.js'
 import { MoyuTooltip } from './moyu-tooltip.js'
 import { PanelIcon } from './moyu-icons.js'
 import { TabLabel } from './moyu-parts.js'
+import type { ReactNode } from 'react'
 
-export interface MoyuStageHeaderProps {
-  t: Translate
-  title: string
-  onExitToShelf: () => void
-  menu: MoyuMenuKey
-  setMenu: Dispatch<SetStateAction<MoyuMenuKey>>
-  moreBtnRef: RefObject<HTMLButtonElement | null>
-  dockOpen: boolean
-  setDockOpen: (open: boolean) => void
-  activeTab: 'chat' | 'trajectory'
-  setActiveTab: (tab: 'chat' | 'trajectory') => void
-  viewsBtnRef: RefObject<HTMLButtonElement | null>
-}
-
-/** 舞台 header：面包屑、更多菜单、侧栏入口与 chat/trajectory 视图切换。 */
-export function MoyuStageHeader(props: MoyuStageHeaderProps) {
-  const {
-    t,
-    title,
-    onExitToShelf,
-    menu,
-    setMenu,
-    moreBtnRef,
-    dockOpen,
-    setDockOpen,
-    activeTab,
-    setActiveTab,
-    viewsBtnRef,
-  } = props
+/** 舞台 header：面包屑、更多菜单、侧栏入口与 chat/trajectory 视图切换；只订阅自己渲染的切片。 */
+export function MoyuStageHeader(): ReactNode {
+  const { shell, refs, reader } = useMoyuRuntime()
+  const t = useCopy()
+  const menu = useShellSlice((s) => s.menu)
+  const dockOpen = useShellSlice((s) => s.dockOpen)
+  const activeTab = useShellSlice((s) => s.activeTab)
   return (
     <header className="novel-moyu-header">
       <div className="novel-moyu-header-leading" />
       <div className="novel-moyu-title-row">
         <div className="novel-moyu-title-cluster">
           <nav className="novel-moyu-crumbs" aria-label={t('reader.moyu.sessionHierarchy')}>
-            <button type="button" className="novel-moyu-crumb" onClick={() => onExitToShelf()}>
-              {title}
+            <button type="button" className="novel-moyu-crumb" onClick={() => reader.scene.exitToShelf()}>
+              {reader.title}
             </button>
             <span className="novel-moyu-crumb-sep" aria-hidden="true">
               /
@@ -55,13 +32,13 @@ export function MoyuStageHeader(props: MoyuStageHeaderProps) {
           <div className="novel-moyu-menu-wrap">
             <MoyuTooltip label={t('reader.moyu.more')}>
               <button
-                ref={moreBtnRef}
+                ref={refs.moreBtn}
                 type="button"
                 className="novel-moyu-icon-btn"
                 aria-label={t('reader.moyu.more')}
                 aria-haspopup="menu"
                 aria-expanded={menu === 'more'}
-                onClick={() => setMenu((value) => (value === 'more' ? null : 'more'))}
+                onClick={() => shell.toggleMenu('more')}
               >
                 <Icon name="more" />
               </button>
@@ -75,7 +52,7 @@ export function MoyuStageHeader(props: MoyuStageHeaderProps) {
                 type="button"
                 className="novel-moyu-icon-btn"
                 aria-label={t('reader.moyu.openSidebarAria')}
-                onClick={() => setDockOpen(true)}
+                onClick={() => shell.openDock()}
               >
                 <PanelIcon mirrored />
               </button>
@@ -90,7 +67,7 @@ export function MoyuStageHeader(props: MoyuStageHeaderProps) {
             role="tab"
             aria-selected={activeTab === 'chat'}
             className={`novel-moyu-tab${activeTab === 'chat' ? ' is-on' : ''}`}
-            onClick={() => setActiveTab('chat')}
+            onClick={() => shell.selectViewTab('chat')}
           >
             <TabLabel label={t('reader.moyu.chatTab')} />
           </button>
@@ -99,7 +76,7 @@ export function MoyuStageHeader(props: MoyuStageHeaderProps) {
             role="tab"
             aria-selected={activeTab === 'trajectory'}
             className={`novel-moyu-tab${activeTab === 'trajectory' ? ' is-on' : ''}`}
-            onClick={() => setActiveTab('trajectory')}
+            onClick={() => shell.selectViewTab('trajectory')}
           >
             <TabLabel label={t('reader.moyu.trajectoryTab')} />
           </button>
@@ -107,13 +84,13 @@ export function MoyuStageHeader(props: MoyuStageHeaderProps) {
         <div className="novel-moyu-menu-wrap">
           <MoyuTooltip label={t('reader.moyu.moreViews')}>
             <button
-              ref={viewsBtnRef}
+              ref={refs.viewsBtn}
               type="button"
               className="novel-moyu-tabs-more"
               aria-label={t('reader.moyu.moreViews')}
               aria-haspopup="menu"
               aria-expanded={menu === 'views'}
-              onClick={() => setMenu((value) => (value === 'views' ? null : 'views'))}
+              onClick={() => shell.toggleMenu('views')}
             >
               <Icon name="more" />
             </button>

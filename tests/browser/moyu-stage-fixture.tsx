@@ -112,7 +112,6 @@ export function mount({
           yielded: false,
           takeOver: () => {},
           resume: () => {},
-          syncPlayback: () => ({ follow: false, explicit: false, jumpTo: null }),
         }}
         scene={scene}
         sceneState={sceneState}

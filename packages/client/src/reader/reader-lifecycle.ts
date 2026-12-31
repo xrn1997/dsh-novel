@@ -16,7 +16,7 @@ import { startFromReadingPosition, ttsPlayer, takeReaderRelocation } from '../tt
 import { toggleListenPlayback } from '../tts/listen-actions.js'
 import { enterReader } from '../tts/reader-presence.js'
 import { createFollowController } from '../tts/follow-controller.js'
-import type { FollowController, MoyuFollowPort } from '../tts/follow-controller.js'
+import type { FollowController, ReaderFollowSurface } from '../tts/follow-controller.js'
 import { readingProbeNow, setReadingProbe } from './reading-probe.js'
 import type { ReadingProbe } from './reading-probe.js'
 import { useListenScope } from '../tts/use-listen-scope.js'
@@ -41,13 +41,6 @@ export interface ReaderAnchors {
   barRef: RefObject<HTMLDivElement | null>
   ttsBarRef: RefObject<HTMLDivElement | null>
   stageProbeRef: RefObject<ReadingProbe | null>
-}
-
-/** 跟读面：让位状态与动作用同一个窄口暴露，视图不拿整个控制器。 */
-export interface ReaderFollowSurface {
-  yielded: boolean
-  takeOver: () => void
-  moyuPort: MoyuFollowPort
 }
 
 /** 听书控制面：起播 / 定位 / 面板状态。 */
@@ -210,12 +203,11 @@ export function useReaderLifecycle(
   }, [follow])
   /** 让位状态：三种阅读方式共用 `follow-controller` 的同一枚状态机，视图只订阅它（渲染与 effect 门都读它）。 */
   const followYielded = useSyncExternalStore(follow.subscribe, follow.getSnapshot, () => false)
-  const moyuFollow = useMemo<MoyuFollowPort>(
+  const followSurface = useMemo<ReaderFollowSurface>(
     () => ({
       yielded: followYielded,
       takeOver: follow.takeOver,
       resume: follow.resume,
-      syncPlayback: (live) => follow.syncPlayback(live),
     }),
     [followYielded, follow],
   )
@@ -402,13 +394,15 @@ export function useReaderLifecycle(
     if (currentChapter > 0) session.prefetchChapter(currentChapter - 1)
   }, [sessionPaged, toc, currentChapter, currentChapterContent, session])
 
-  /** 翻页模式听书章级同步：显式 seek 接回跟随并校准；跟随中与播放章不同则切章。
-   *  摸鱼模式由 `MoyuChat` 独占 `follow.syncPlayback`，此处不清空共享基线；
+  /** 非滚动阅读版式（翻页 / PDF / 摸鱼）听书章级同步的唯一入口：显式 seek 接回跟随并校准；
+   *  跟随中与播放章不同则切章。滚动模式由 binding + `onPlayback` 接管。
    *  依赖不含 `followYielded`，避免异步重起播前 `resume()` 触发一次按旧播放章的瞬时回跳。 */
   useEffect(() => {
-    if (isMoyu || waitingForShelf) return
-    if ((!isPaged && !isPdf) || !listen.showing) {
+    if (waitingForShelf) return
+    if ((!isPaged && !isPdf && !isMoyu) || !listen.showing) {
       follow.syncPlayback(null)
+      // 摸鱼舞台在未听书时重开默认跟随（与原舞台内 effect 的接回口径一致）
+      if (isMoyu) follow.resume()
       return
     }
     const live = ttsPlayer.get()
@@ -418,9 +412,10 @@ export function useReaderLifecycle(
       chapterIndex: live.chapterIndex,
       paragraphIndex: live.paragraphIndex,
       currentChapter,
-      chapterCount: toc?.length ?? null,
+      // 摸鱼不按目录上限收窄（沿用既有章节同步口径）；翻页 / PDF 照旧以目录总章数为界。
+      ...(isMoyu ? {} : { chapterCount: toc?.length ?? null }),
     })
-    if (decision.explicit) setPagedLocateTick((n) => n + 1)
+    if (!isMoyu && decision.explicit) setPagedLocateTick((n) => n + 1)
     if (decision.jumpTo !== null) session.requestJump(decision.jumpTo)
   }, [
     isMoyu,
@@ -492,7 +487,7 @@ export function useReaderLifecycle(
     state: st,
     actions,
     listen,
-    follow: { yielded: followYielded, takeOver: takeOverReading, moyuPort: moyuFollow },
+    follow: followSurface,
     anchors: {
       bodyRef,
       sentinelRef,
