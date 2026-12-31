@@ -1,28 +1,21 @@
 import type { Store } from '../app/store.js'
-import type { BranchCapabilities, BranchMode } from './output-contract.js'
-import { readingProbeNow } from '../reader/reading-probe.js'
+import type { ListenPlatform, TtsPlayerState } from './listen-session-types.js'
 import { modeOf } from './listen-session-types.js'
-import type {
-  PlayerRun,
-  StartFromReadingPositionInput,
-  StartListeningInput,
-  TtsPlayerState,
-} from './listen-session-types.js'
+import type { StartFromReadingPositionInput, StartListeningInput } from './listen-session-types.js'
 import type { TtsDefaults } from './tts-defaults.js'
-
-/** 起播面从会话借到的读面与动作。 */
-export interface StartPeer {
-  readonly state: Store<TtsPlayerState>
-  capabilitiesOf(mode: BranchMode): BranchCapabilities
-  startSessionOutcome(p: StartListeningInput, inheritVoice?: boolean): Promise<PlayerRun | null>
-}
+import { readingProbeNow } from '../reader/reading-probe.js'
+import { branchOf } from './listen-session-utils.js'
 
 /** 听书缺省生效值变化时的空闲投影（活跃时不打断播放）：engineId 变化换 mode 与能力面。 */
-export function applyIdleDefaults(peer: StartPeer, d: TtsDefaults): void {
-  if (peer.state.get().active) return
+export function applyIdleDefaults(
+  state: Store<TtsPlayerState>,
+  platform: Pick<ListenPlatform, 'branches'>,
+  d: TtsDefaults,
+): void {
+  if (state.get().active) return
   const mode = modeOf(d.engineId)
-  const capabilities = peer.capabilitiesOf(mode)
-  peer.state.set({
+  const capabilities = branchOf(platform, mode).capabilities
+  state.set({
     engineId: d.engineId,
     rate: d.rate,
     volume: d.volume,
@@ -32,20 +25,14 @@ export function applyIdleDefaults(peer: StartPeer, d: TtsDefaults): void {
   })
 }
 
-/** 在**当前这本书**的会话里换到阅读位置起播：位置解析与起播管线都归 `startFromReadingPosition`。 */
-export async function playFromReadingPosition(peer: StartPeer): Promise<void> {
-  const st = peer.state.get()
-  if (st.bookKey === null || st.sourceId === null) return
-  await startFromReadingPosition(peer, {
-    sourceId: st.sourceId,
-    bookKey: st.bookKey,
-    title: st.title,
-  })
+/** 「从阅读位置起播」的解析结果：交给会话同一条起播管线。 */
+export interface ReadingStart {
+  input: StartListeningInput
+  inheritVoice: boolean
 }
 
-/** 「从阅读位置起播」的唯一解析链：显式目标 → 实时探针 → 当前章 → 书架 progress；解析结果交给同一条取数管线。 */
-export async function startFromReadingPosition(peer: StartPeer, p: StartFromReadingPositionInput): Promise<void> {
-  const st = peer.state.get()
+/** 「从阅读位置起播」的唯一解析链：显式目标 → 实时探针 → 当前章 → 书架 progress。 */
+export function resolveReadingStart(st: TtsPlayerState, p: StartFromReadingPositionInput): ReadingStart {
   const activeSame = st.active && st.bookKey === p.bookKey && st.sourceId === p.sourceId
   const timerChoice = p.timerChoice !== undefined ? p.timerChoice : activeSame ? st.timerChoice : null
   const timerEndAt = p.timerChoice !== undefined ? null : activeSame ? st.timerEndAt : null
@@ -60,7 +47,7 @@ export async function startFromReadingPosition(peer: StartPeer, p: StartFromRead
       }
     }
   }
-  const base: StartListeningInput = {
+  const input: StartListeningInput = {
     sourceId: p.sourceId,
     bookKey: p.bookKey,
     title: p.title,
@@ -84,5 +71,5 @@ export async function startFromReadingPosition(peer: StartPeer, p: StartFromRead
           fallbackToShelfParagraph: true,
         }),
   }
-  await peer.startSessionOutcome(base, activeSame && base.engineId === st.engineId && p.voice === undefined)
+  return { input, inheritVoice: activeSame && input.engineId === st.engineId && p.voice === undefined }
 }

@@ -1,7 +1,6 @@
-import type { Store } from '../app/store.js'
-import type { SynthesisRequest, TtsPlanFragment } from '@dsh-novel/shared/wire.js'
-import type { BranchMode, PlaybackBranch } from './output-contract.js'
-import { raceAbort } from './listen-session-utils.js'
+import type { TtsPlanFragment } from '@dsh-novel/shared/wire.js'
+import type { ActiveRun, ListenRuntime } from './active-run.js'
+import type { BranchMode } from './output-contract.js'
 import {
   PREFETCH_CONCURRENCY,
   PREFETCH_LAST_PARAGRAPHS,
@@ -10,30 +9,12 @@ import {
   PREFETCH_MIN_CHARS,
   modeOf,
 } from './listen-session-types.js'
-import type {
-  InFlightReceipt,
-  ListenPlatform,
-  NextChapterPrefetch,
-  PlayerRun,
-  ReceiptEntry,
-  ReceiptKey,
-  TtsPlayerState,
-} from './listen-session-types.js'
-
-/** 预取控制器需要从会话借到的读数与动作（会话构造时交一次，不每次调用拼包）。 */
-export interface PrefetchSession {
-  readonly platform: ListenPlatform
-  readonly state: Store<TtsPlayerState>
-  currentRun(): PlayerRun | null
-  isChapterLoading(): boolean
-  branchOf(mode: BranchMode): PlaybackBranch
-  paramsKeyOf(st: TtsPlayerState): string
-  synthesisRequest(text: string, fragment?: TtsPlanFragment, state?: TtsPlayerState): SynthesisRequest
-}
+import type { InFlightReceipt, NextChapterPrefetch, ReceiptEntry, ReceiptKey } from './listen-session-types.js'
+import { branchOf, paramsKeyOf, raceAbort, synthesisRequestOf } from './listen-session-utils.js'
 
 /**
  * 一次听书运行的预取现场与句柄：回执缓存、在途槽、下一章预取交接、取消位都归它。
- * 判据（同章自适应窗口 / 下一章交接 / 预载槽）只住这里；会话不再散着拿 `PlayerRun` 的六格手改。
+ * 判据（同章自适应窗口 / 下一章交接 / 预载槽）只住这里；会话不再散着拿运行现场的六格手改。
  */
 export class PrefetchController {
   /** 回执缓存（含分片 `fragment:<i>` 负键）。 */
@@ -50,10 +31,10 @@ export class PrefetchController {
   abort = new AbortController()
   /** 当前段自己的取消位：跳段 / 章内滑杆只作废没人再听的那一发。 */
   segAbort = new AbortController()
-  private readonly session: PrefetchSession
+  private readonly runtime: ListenRuntime
 
-  constructor(session: PrefetchSession) {
-    this.session = session
+  constructor(runtime: ListenRuntime) {
+    this.runtime = runtime
   }
 
   /** 章内回跳会重排播放图，但片号对应的合成回执仍可跨图复用。 */
@@ -68,7 +49,6 @@ export class PrefetchController {
    * 防抖窗内改了语速、重启尚未落地时，新片仍按旧基准合成，由图的相对倍率一次性补到目标档（避免双层相乘）。
    */
   async receiptFor(
-    _run: PlayerRun,
     index: ReceiptKey,
     text: string,
     signal: AbortSignal,
@@ -77,10 +57,10 @@ export class PrefetchController {
     fragment?: TtsPlanFragment,
     rateAnchor?: number,
   ): Promise<ReceiptEntry> {
-    const live = this.session.state.get()
+    const live = this.runtime.state.get()
     const st =
       rateAnchor !== undefined && rateAnchor > 0 && live.rate !== rateAnchor ? { ...live, rate: rateAnchor } : live
-    const paramsKey = this.session.paramsKeyOf(st)
+    const paramsKey = paramsKeyOf(st)
     const cached = this.receipts.get(index)
     if (cached !== undefined && cached.paramsKey === paramsKey) return cached
     const existing = this.inFlight.get(index)
@@ -95,26 +75,24 @@ export class PrefetchController {
       signal,
       promise: Promise.resolve({ paramsKey, key: '', playbackRate: 1 }),
     }
-    const promise = this.session.platform
-      .synthesize(this.session.synthesisRequest(text, fragment, st), { signal })
-      .then(
-        (receipt) => {
-          if (this.inFlight.get(index) === inFlightEntry) this.inFlight.delete(index)
-          const entry: ReceiptEntry = {
-            paramsKey,
-            key: receipt.key,
-            playbackRate: receipt.playbackRate,
-            ...(receipt.degraded === undefined ? {} : { degraded: receipt.degraded }),
-          }
-          // 预取 fire-and-forget：请求在途时可能已跳章，旧章段号不能写进新章 receipts。
-          if (stillValid()) this.receipts.set(index, entry)
-          return entry
-        },
-        (err: unknown) => {
-          if (this.inFlight.get(index) === inFlightEntry) this.inFlight.delete(index)
-          throw err instanceof Error ? err : new Error(String(err))
-        },
-      )
+    const promise = this.runtime.platform.synthesize(synthesisRequestOf(st, text, fragment), { signal }).then(
+      (receipt) => {
+        if (this.inFlight.get(index) === inFlightEntry) this.inFlight.delete(index)
+        const entry: ReceiptEntry = {
+          paramsKey,
+          key: receipt.key,
+          playbackRate: receipt.playbackRate,
+          ...(receipt.degraded === undefined ? {} : { degraded: receipt.degraded }),
+        }
+        // 预取 fire-and-forget：请求在途时可能已跳章，旧章段号不能写进新章 receipts。
+        if (stillValid()) this.receipts.set(index, entry)
+        return entry
+      },
+      (err: unknown) => {
+        if (this.inFlight.get(index) === inFlightEntry) this.inFlight.delete(index)
+        throw err instanceof Error ? err : new Error(String(err))
+      },
+    )
     inFlightEntry.promise = promise
     void promise.catch(() => undefined)
     this.inFlight.set(index, inFlightEntry)
@@ -151,7 +129,7 @@ export class PrefetchController {
     this.receipts.clear()
     this.prefetched.clear()
     this.prefetchFailedAt.clear()
-    this.session.branchOf(mode).dropPreload()
+    branchOf(this.runtime.platform, mode).dropPreload()
   }
 
   /** 换章：把目标章的正文 / 回执 / 在途槽从预取现场接手过来（单元一致时）。 */
@@ -165,7 +143,7 @@ export class PrefetchController {
     const kept = this.receipts.get(index)
     // 若章末已把目标段挂进预载槽就留着直接换槽；目标不是已就绪那一段时才作废预载槽。
     if (kept === undefined || kept.paramsKey !== paramsKey) {
-      this.session.branchOf(mode).dropPreload()
+      branchOf(this.runtime.platform, mode).dropPreload()
     }
   }
 
@@ -175,35 +153,35 @@ export class PrefetchController {
     this.inFlight.clear()
     this.prefetched.clear()
     this.prefetchFailedAt.clear()
-    this.session.branchOf(mode).dropPreload()
+    branchOf(this.runtime.platform, mode).dropPreload()
   }
 
-  around(run: PlayerRun): void {
+  around(run: ActiveRun): void {
     // 分片模式的低水位合成由图自己管（并发 2 / 15s 缓冲），会话不再叠一层逐段预取。
     if (run.planState.fragments !== null) return
     this.syncNextAudioPreload(run)
     this.pump(run)
-    const st = this.session.state.get()
+    const st = this.runtime.state.get()
     if (st.paragraphIndex >= st.paragraphCount - PREFETCH_LAST_PARAGRAPHS) {
       this.prefetchNextChapter(run)
     }
   }
 
   /** 分片模式进入章尾窗口时 fire-and-forget 预热下一章计划（含服务端后台导演），换章即刻命中成品。 */
-  nextChapterPlan(run: PlayerRun): void {
+  nextChapterPlan(run: ActiveRun): void {
     const fragments = run.planState.fragments
-    if (fragments === null || this.session.platform.fetchPlan === undefined) return
-    if (this.session.platform.defaults().prefetchParagraphs <= 0) return
-    const st = this.session.state.get()
-    if (this.session.platform.engineTierOf?.(st.engineId) === 'T0') return
-    if (this.session.branchOf(modeOf(st.engineId)).fragments === undefined) return
+    if (fragments === null || this.runtime.platform.fetchPlan === undefined) return
+    if (this.runtime.platform.defaults().prefetchParagraphs <= 0) return
+    const st = this.runtime.state.get()
+    if (this.runtime.platform.engineTierOf?.(st.engineId) === 'T0') return
+    if (branchOf(this.runtime.platform, modeOf(st.engineId)).fragments === undefined) return
     const nextChapter = st.chapterIndex + 1
     if (nextChapter >= run.chapters.length || run.planState.nextPlanPrefetched === nextChapter) return
     const nearParagraphTail = st.paragraphCount > 0 && st.paragraphIndex >= st.paragraphCount - PREFETCH_LAST_PARAGRAPHS
     const nearFragmentTail = run.fragmentIndex >= Math.max(0, fragments.length - 6)
     if (!nearParagraphTail && !nearFragmentTail) return
     run.planState.nextPlanPrefetched = nextChapter
-    void this.session.platform
+    void this.runtime.platform
       .fetchPlan({
         sourceId: run.sourceId,
         bookKey: run.bookKey,
@@ -215,25 +193,25 @@ export class PrefetchController {
   }
 
   /** 预取在途守卫：run 换了、loadSeq 作废了、章挪了、参数变了，在途结果一律丢弃。 */
-  stillHereGuard(run: PlayerRun, paramsKey: string): () => boolean {
+  stillHereGuard(run: ActiveRun, paramsKey: string): () => boolean {
     const token = run.loadSeq
-    const chapter = this.session.state.get().chapterIndex
+    const chapter = this.runtime.state.get().chapterIndex
     return (): boolean =>
-      this.session.currentRun() === run &&
+      run.isCurrent() &&
       run.loadSeq === token &&
-      this.session.state.get().chapterIndex === chapter &&
-      this.session.paramsKeyOf(this.session.state.get()) === paramsKey
+      this.runtime.state.get().chapterIndex === chapter &&
+      paramsKeyOf(this.runtime.state.get()) === paramsKey
   }
 
   /** 把「紧邻下一段」（同章下段，或章末时的下章首段）的已就绪回执挂入出声预载槽。 */
-  private syncNextAudioPreload(run: PlayerRun): void {
+  private syncNextAudioPreload(run: ActiveRun): void {
     // 本段还在等回执换槽或章正文载入中时不碰预载槽，避免把即将启用的待播槽顶掉。
-    if (run.synthToken !== null || this.session.isChapterLoading()) return
-    const st = this.session.state.get()
+    if (run.isSynthInFlight() || run.isChapterLoading()) return
+    const st = this.runtime.state.get()
     if (st.paragraphCount === 0) return
-    const branch = this.session.branchOf(st.mode)
+    const branch = branchOf(this.runtime.platform, st.mode)
     if (!branch.capabilities.prefetch) return
-    const paramsKey = this.session.paramsKeyOf(st)
+    const paramsKey = paramsKeyOf(st)
     if (st.paragraphIndex + 1 < st.paragraphCount) {
       const next = this.receipts.get(st.paragraphIndex + 1)
       if (next !== undefined && next.paramsKey === paramsKey) branch.preload(next.key)
@@ -260,13 +238,13 @@ export class PrefetchController {
   }
 
   /** 按升序填满同章预取并发槽：常规段看后 2 段，短句对话延至最多 4 段且受并发上限节制。 */
-  private pump(run: PlayerRun): void {
+  private pump(run: ActiveRun): void {
     if (run.planState.fragments !== null) return
-    const st = this.session.state.get()
-    const branch = this.session.branchOf(st.mode)
+    const st = this.runtime.state.get()
+    const branch = branchOf(this.runtime.platform, st.mode)
     // 分支没有预取面：在途的预取链到此为止（直出不出字节，合成请求会拿浏览器引擎 id 打空）。
     if (!branch.capabilities.prefetch) return
-    const paramsKey = this.session.paramsKeyOf(st)
+    const paramsKey = paramsKeyOf(st)
     for (const index of prefetchTargets(run.units, st.paragraphIndex)) {
       if (this.activePrefetchCount() >= PREFETCH_CONCURRENCY) break
       const cached = this.receipts.get(index)
@@ -287,42 +265,44 @@ export class PrefetchController {
     }
   }
 
-  private startPrefetchParagraph(run: PlayerRun, index: number, text: string, paramsKey: string): void {
+  private startPrefetchParagraph(run: ActiveRun, index: number, text: string, paramsKey: string): void {
     this.prefetched.add(index)
     const stillHere = this.stillHereGuard(run, paramsKey)
     const signal = this.abort.signal
-    const promise = this.receiptFor(run, index, text, signal, 'run', stillHere)
+    const promise = this.receiptFor(index, text, signal, 'run', stillHere)
     this.watchPrefetch(run, index, promise, stillHere)
   }
 
-  private watchPrefetch(run: PlayerRun, index: number, promise: Promise<ReceiptEntry>, stillHere: () => boolean): void {
+  private watchPrefetch(run: ActiveRun, index: number, promise: Promise<ReceiptEntry>, stillHere: () => boolean): void {
     void promise
       .then(
         () => {
-          if (!stillHere() || !this.session.branchOf(this.session.state.get().mode).capabilities.prefetch) return
+          if (!stillHere() || !branchOf(this.runtime.platform, this.runtime.state.get().mode).capabilities.prefetch)
+            return
           this.prefetchFailedAt.delete(index)
           this.syncNextAudioPreload(run)
         },
         () => {
           if (!stillHere()) return
           this.prefetched.delete(index)
-          this.prefetchFailedAt.set(index, this.session.state.get().paragraphIndex)
+          this.prefetchFailedAt.set(index, this.runtime.state.get().paragraphIndex)
         },
       )
       .finally(() => {
-        if (!stillHere() || !this.session.branchOf(this.session.state.get().mode).capabilities.prefetch) return
+        if (!stillHere() || !branchOf(this.runtime.platform, this.runtime.state.get().mode).capabilities.prefetch)
+          return
         this.pump(run)
       })
       .catch(() => undefined)
   }
 
   /** 下一章开头 N 段：持独立取消位，跨入该章时把正文、已就绪回执与在途合成原样交接给新章。 */
-  private prefetchNextChapter(run: PlayerRun): void {
+  private prefetchNextChapter(run: ActiveRun): void {
     // 分片模式的下一章预热归后续章节；播放层只保证本章低水位排期。
     if (run.planState.fragments !== null) return
-    const st = this.session.state.get()
-    if (!this.session.branchOf(st.mode).capabilities.prefetch) return
-    const count = this.session.platform.defaults().prefetchParagraphs
+    const st = this.runtime.state.get()
+    if (!branchOf(this.runtime.platform, st.mode).capabilities.prefetch) return
+    const count = this.runtime.platform.defaults().prefetchParagraphs
     // 0 = 不预取下一章：已经发起的那一份也要当场作废，配置改成 0 不该等下一次换章才生效。
     if (count <= 0) {
       this.cancelNextChapter()
@@ -330,7 +310,7 @@ export class PrefetchController {
     }
     const target = st.chapterIndex + 1
     if (target >= run.chapters.length) return
-    const paramsKey = this.session.paramsKeyOf(st)
+    const paramsKey = paramsKeyOf(st)
     const active = this.nextChapter
     // 旧档发出的预取按那一发走完（调小非 0 档不追回），档位在出发时读到什么就按什么。
     if (
@@ -356,25 +336,25 @@ export class PrefetchController {
     // 交接位由 `moveChapter` 在异步边界外置位：用函数读，避免 TS 按首次守卫把 `handedOver` 窄化成恒假。
     const isHandedOver = (): boolean => nextCh.handedOver
     const stillOwning = (): boolean =>
-      this.session.currentRun() === run &&
+      run.isCurrent() &&
       this.nextChapter === nextCh &&
       !isHandedOver() &&
-      this.session.state.get().chapterIndex === target - 1 &&
-      this.session.paramsKeyOf(this.session.state.get()) === paramsKey &&
+      this.runtime.state.get().chapterIndex === target - 1 &&
+      paramsKeyOf(this.runtime.state.get()) === paramsKey &&
       !nextCh.abort.signal.aborted &&
-      this.session.branchOf(this.session.state.get().mode).capabilities.prefetch
+      branchOf(this.runtime.platform, this.runtime.state.get().mode).capabilities.prefetch
     const stillHandedOver = (): boolean =>
-      this.session.currentRun() === run &&
+      run.isCurrent() &&
       isHandedOver() &&
-      this.session.state.get().chapterIndex === target &&
-      this.session.paramsKeyOf(this.session.state.get()) === paramsKey &&
+      this.runtime.state.get().chapterIndex === target &&
+      paramsKeyOf(this.runtime.state.get()) === paramsKey &&
       !nextCh.abort.signal.aborted &&
-      this.session.branchOf(this.session.state.get().mode).capabilities.prefetch
+      branchOf(this.runtime.platform, this.runtime.state.get().mode).capabilities.prefetch
     const stillLive = (): boolean => stillOwning() || stillHandedOver()
     void (async (): Promise<void> => {
       let units: string[]
       try {
-        units = await this.session.platform.fetchUnits(run.sourceId, run.bookKey, target)
+        units = await this.runtime.platform.fetchUnits(run.sourceId, run.bookKey, target)
       } catch {
         if (this.nextChapter === nextCh) this.nextChapter = null
         return
@@ -394,30 +374,32 @@ export class PrefetchController {
           signal,
           promise: Promise.resolve({ paramsKey, key: '', playbackRate: 1 }),
         }
-        const promise = this.session.platform.synthesize(this.session.synthesisRequest(text), { signal }).then(
-          (receipt) => {
-            if (nextCh.inFlight.get(i) === inFlightEntry) nextCh.inFlight.delete(i)
-            const entry: ReceiptEntry = {
-              paramsKey,
-              key: receipt.key,
-              playbackRate: receipt.playbackRate,
-              ...(receipt.degraded === undefined ? {} : { degraded: receipt.degraded }),
-            }
-            if (stillLive()) {
-              nextCh.receipts.set(i, entry)
-              this.syncNextAudioPreload(run)
-            }
-            return entry
-          },
-          (err: unknown) => {
-            if (nextCh.inFlight.get(i) === inFlightEntry) nextCh.inFlight.delete(i)
-            if (stillLive()) {
-              nextCh.prefetched.delete(i)
-              if (isHandedOver()) this.prefetchFailedAt.set(i, this.session.state.get().paragraphIndex)
-            }
-            throw err instanceof Error ? err : new Error(String(err))
-          },
-        )
+        const promise = this.runtime.platform
+          .synthesize(synthesisRequestOf(this.runtime.state.get(), text), { signal })
+          .then(
+            (receipt) => {
+              if (nextCh.inFlight.get(i) === inFlightEntry) nextCh.inFlight.delete(i)
+              const entry: ReceiptEntry = {
+                paramsKey,
+                key: receipt.key,
+                playbackRate: receipt.playbackRate,
+                ...(receipt.degraded === undefined ? {} : { degraded: receipt.degraded }),
+              }
+              if (stillLive()) {
+                nextCh.receipts.set(i, entry)
+                this.syncNextAudioPreload(run)
+              }
+              return entry
+            },
+            (err: unknown) => {
+              if (nextCh.inFlight.get(i) === inFlightEntry) nextCh.inFlight.delete(i)
+              if (stillLive()) {
+                nextCh.prefetched.delete(i)
+                if (isHandedOver()) this.prefetchFailedAt.set(i, this.runtime.state.get().paragraphIndex)
+              }
+              throw err instanceof Error ? err : new Error(String(err))
+            },
+          )
         inFlightEntry.promise = promise
         void promise.catch(() => undefined)
         nextCh.inFlight.set(i, inFlightEntry)

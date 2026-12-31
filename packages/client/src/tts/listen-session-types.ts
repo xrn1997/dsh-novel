@@ -16,8 +16,6 @@ import type { BranchCapabilities, ListenBranches } from './output-contract.js'
 import type { ReaderRevealTarget } from '../reader/reader-session.js'
 import { capabilitiesOfMode } from './playback-branches.js'
 import type { TtsDefaults } from './tts-defaults.js'
-import type { ChapterPlanState } from './chapter-plan-state.js'
-import type { PrefetchController } from './listen-prefetch.js'
 
 /**
  * 听书会话的公开形状、平台注入缝与初始状态：只放类型 / 常量 / 纯换算，不放实例行为。
@@ -403,45 +401,6 @@ export interface NextChapterPrefetch {
 }
 
 export type TimerState = { kind: 'at'; at: number; cancel: () => void } | { kind: 'chapter' }
-
-/** 一次听书会话的瞬时现场：换书/停止即整体作废（store 里的读数是另一份，互不回写）。 */
-export interface PlayerRun {
-  sourceId: string
-  bookKey: string
-  title: string
-  chapters: ChapterEntry[]
-  units: string[]
-  /** 回执缓存 / 在途槽 / 下一章预取交接 / 取消位全归它。 */
-  prefetch: PrefetchController
-  /** 章计划 / 片单 / 请求代际 / 导演复查位全归它。 */
-  planState: ChapterPlanState
-  /** 已因「回执在、字节读不出」重合成过一次的段号（每段一次） */
-  retried: Set<number>
-  /** 分片模式下当前活片序号（段落高亮由 fragment.paragraphIndex 驱动）。 */
-  fragmentIndex: number
-  /** 每片最近一次降级原因（片号 → reason）：合成是预取式的，黄标必须等该片真开口才上屏。 */
-  degradedByFragment: Map<number, string>
-  /** 分片模式暂停过：resume 走图的原地续播，否则重起当前片。 */
-  fragmentPaused: boolean
-  /** 分片起播时用户的目标语速倍率：拖动语速滑杆防抖期间，对活图按 `next / fragmentRateBase` 做相对缩放。 */
-  fragmentRateBase: number
-  /** 章节载入代际：迟到的正文只服务它出发时的那一趟 */
-  loadSeq: number
-  /** 播放代际：pause/参数变更/跳段都会抬它，迟到的合成结果据此丢弃 */
-  playSeq: number
-  timer: TimerState | null
-  /** 字节型：当前段合成请求的 playSeq 身份（无在途 = null）；只认 `loading` 会把章正文加载误当成合成在途。 */
-  synthToken: number | null
-}
-
-/** 一次章计划请求的出身票：回包必须与它（会话 / 章 / 引擎 / 旁白 / 代际）对得上才允许写片单与读数。 */
-export interface PlanRequest {
-  run: PlayerRun
-  chapterIndex: number
-  engineId: string
-  voice: string | null
-  token: number
-}
 
 /** 「回阅读器」的交接现场（一次性、按书键）：取走即空，两键不匹配既不消费也不应用。 */
 export interface PendingRelocation {
