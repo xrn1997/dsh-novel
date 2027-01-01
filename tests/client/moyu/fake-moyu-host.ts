@@ -6,7 +6,7 @@ import type {
   SessionReference,
   SessionRetainOptions,
 } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { IWorkspaces, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { IWorkspaces, WorkspaceSnapshot, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { MenuState } from '@deepseek-ai/dsh-client-input-trigger/client'
 import type { PopupState } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type {
@@ -678,19 +678,20 @@ export class FakeWorkspaces implements IWorkspaces {
   failSnapshot = false
   failSubscribe = false
 
-  readonly list = {
+  readonly list: IWorkspaces['list'] = {
     getSnapshot: () => {
       if (this.failSnapshot) throw new Error('workspace snapshot failed')
-      return this.override !== null
-        ? this.override
-        : {
-            items: this.items,
-            archivedSessionIds: [],
-            pinnedSessionIds: [],
-            state: this.phase === 'ready' ? 'idle' : 'loading',
-            phase: this.phase,
-            error: null,
-          }
+      if (this.override !== null) return this.override as WorkspaceSnapshot
+      return {
+        items: this.items,
+        archivedSessionIds: [],
+        pinnedSessionIds: [],
+        deletingSessionIds: [],
+        capabilities: { sessionDelete: false },
+        state: this.phase === 'ready' ? 'idle' : 'loading',
+        phase: this.phase,
+        error: null,
+      }
     },
     subscribe: (listener: () => void) => {
       if (this.failSubscribe) throw new Error('workspace subscribe failed')
@@ -699,7 +700,7 @@ export class FakeWorkspaces implements IWorkspaces {
         this.listeners.delete(listener)
       }
     },
-  } as unknown as IWorkspaces['list']
+  }
 
   /** 4.0 宿主把工作区目录拆成 environments 后新增的两条可观察源。 */
   readonly environments = {
@@ -759,6 +760,7 @@ export class FakeWorkspaces implements IWorkspaces {
   delete = (): never => notWired('workspaces.delete')
   insertBefore = (): never => notWired('workspaces.insertBefore')
   archiveSession = (): never => notWired('workspaces.archiveSession')
+  deleteSession = (): never => notWired('workspaces.deleteSession')
   unarchiveSession = (): never => notWired('workspaces.unarchiveSession')
   archiveAllSessions = (): never => notWired('workspaces.archiveAllSessions')
   pinSession = (): never => notWired('workspaces.pinSession')

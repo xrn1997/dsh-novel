@@ -17,6 +17,8 @@ import { defineConfig } from 'tsdown'
  *  这个方向错了，纯度门就从守卫变成共犯：它证明的从来不是「宿主表长这样」，而是「我们只 require 这些」。 */
 const PLATFORM_MODULES = ['react', 'react/jsx-runtime']
 const isRequested = (s: string): boolean => PLATFORM_MODULES.includes(s)
+// 仅用于 client.d.ts。内联 Cordis 会重新声明 Context 的 unique symbol，宿主传入的 ctx 将无法赋值。
+const isClientTypePeer = (s: string): boolean => isRequested(s) || s === '@deepseek-ai/cordis'
 /**
  * `.css?inline` → 导出样式表原文的 JS 模块。
  *
@@ -187,8 +189,8 @@ export default defineConfig([
     clean: false,
     deps: {
       onlyBundle: false as const,
-      neverBundle: (s: string) => s === 'react' || s === 'react/jsx-runtime',
-      alwaysBundle: (s: string) => s !== 'react' && s !== 'react/jsx-runtime',
+      neverBundle: isClientTypePeer,
+      alwaysBundle: (s: string) => !isClientTypePeer(s),
     },
     inputOptions: {
       platform: 'browser',

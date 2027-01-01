@@ -4,12 +4,12 @@
  *
  * 根因形态：cordis 的服务跟踪器对**属性访问**执行注入门禁——插件 fiber 的 `inject` 未声明的服务，
  * `ctx.<name>` 直接抛「cannot get property "…" without inject」（@deepseek-ai/cordis 的
- * ReflectService.handler.get）；合法的可选读法是 `ctx.get(name)`（走服务表、无注入要求）。
+ * ServiceRegistry.handler.get）；合法的可选读法是 `ctx.get(name)`（走服务表、无注入要求）。
  * 曾有一处 `moyuHostPortOf` 属性访问 `ctx.remote`，在 apply 期炸掉整个 client fiber，宿主回收
  * 已注册的侧栏槽位——入口随之消失。本文件用**真 cordis Context** 复刻跟踪器语义（fake ctx 是普通
  * 对象，永远抓不到这类越权），钉住两条：服务层零抛、apply 注册走完。
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { apply } from '../../packages/client/src/index.js'
 import { speechHost } from '../../packages/client/src/tts/SpeechPlugins.js'
@@ -35,7 +35,7 @@ async function probeUnderTracker(
 ): Promise<ProbeResult> {
   const root = new Context()
   const injected: string[] = []
-  root.reflect.provide('slots', {
+  root.provide('slots', {
     inject: (name: string, fn: () => () => void) => {
       injected.push(name)
       return fn()
@@ -44,14 +44,14 @@ async function probeUnderTracker(
       /* 空注册 */
     },
   })
-  root.reflect.provide('layout', {
+  root.provide('layout', {
     selectPanel: () => {
       /* 空动作 */
     },
   })
-  for (const [name, value] of Object.entries(provide ?? {})) root.reflect.provide(name, value)
+  for (const [name, value] of Object.entries(provide ?? {})) root.provide(name, value)
   const out: ProbeResult = { error: null, value: undefined, injected }
-  root.use({
+  await root.use({
     name: 'probe',
     inject: ['slots', 'layout'],
     apply(ctx) {
@@ -62,7 +62,6 @@ async function probeUnderTracker(
       }
     },
   })
-  await new Promise((resolve) => setTimeout(resolve, 20))
   return out
 }
 
@@ -138,7 +137,7 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
     const sessions = { binding: () => undefined }
     const inputTriggers = { sessionOf: () => undefined }
     const commandUi = { popupFor: () => undefined }
-    root.use({
+    await root.use({
       name: 'probe',
       inject: [],
       apply(ctx) {
@@ -147,35 +146,35 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
         watchMoyuHostServices(ctx, reread)
       },
     })
-    await new Promise((resolve) => setTimeout(resolve, 20))
     expect(moyuHostStore.get().port?.sessions).toBeUndefined()
     expect(moyuHostStore.get().port?.inputTriggers).toBeUndefined()
     expect(moyuHostStore.get().port?.commandUi).toBeUndefined()
-    root.reflect.provide('sessions', sessions)
-    root.reflect.provide('inputTriggers', inputTriggers)
-    root.reflect.provide('commandUi', commandUi)
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(moyuHostStore.get().port?.sessions).toBe(sessions)
-    expect(moyuHostStore.get().port?.inputTriggers).toBe(inputTriggers)
-    expect(moyuHostStore.get().port?.commandUi).toBe(commandUi)
+    root.provide('sessions', sessions)
+    root.provide('inputTriggers', inputTriggers)
+    root.provide('commandUi', commandUi)
+    await vi.waitFor(() => {
+      expect(moyuHostStore.get().port?.sessions).toBe(sessions)
+      expect(moyuHostStore.get().port?.inputTriggers).toBe(inputTriggers)
+      expect(moyuHostStore.get().port?.commandUi).toBe(commandUi)
+    })
     resetMoyuHostForTests()
   })
 
   it('发射目录分面注入：remote 命名空间就绪后并入端口，缺席不抛（真 cordis 跟踪器）', async () => {
     resetMoyuHostForTests()
     const root = new Context()
-    root.reflect.provide('slots', {
+    root.provide('slots', {
       inject: (_name: string, fn: () => () => void) => fn(),
       register: () => () => {
         /* 空注册 */
       },
     })
-    root.reflect.provide('layout', {
+    root.provide('layout', {
       selectPanel: () => {
         /* 空动作 */
       },
     })
-    root.use({
+    await root.use({
       name: 'probe',
       inject: ['slots', 'layout'],
       apply(ctx) {
@@ -183,7 +182,6 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
         watchMoyuLaunchFaces(ctx)
       },
     })
-    await new Promise((resolve) => setTimeout(resolve, 20))
     expect(moyuHostStore.get().port?.agentPresets).toBeUndefined()
 
     const presetsFace = {
@@ -197,21 +195,22 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
       modelCatalog: async () => ({ ok: true as const, value: { groups: [] } }),
       selectModel: async () => ({ ok: true as const, value: undefined }),
     }
-    root.reflect.provide('remote', {
+    root.provide('remote', {
       agentPresets: presetsFace,
       permissionPresets: permissionFace,
       models: modelsFace,
       session: sessionFace,
     })
-    root.reflect.provide('remote.agentPresets', presetsFace)
-    root.reflect.provide('remote.permissionPresets', permissionFace)
-    root.reflect.provide('remote.models', modelsFace)
-    root.reflect.provide('remote.session', sessionFace)
-    await new Promise((resolve) => setTimeout(resolve, 60))
-    expect(moyuHostStore.get().port?.agentPresets).toBeDefined()
-    expect(moyuHostStore.get().port?.permissionPresets).toBeDefined()
-    expect(moyuHostStore.get().port?.modelsRemote).toBeDefined()
-    expect(moyuHostStore.get().port?.sessionRemote).toBeDefined()
+    root.provide('remote.agentPresets', presetsFace)
+    root.provide('remote.permissionPresets', permissionFace)
+    root.provide('remote.models', modelsFace)
+    root.provide('remote.session', sessionFace)
+    await vi.waitFor(() => {
+      expect(moyuHostStore.get().port?.agentPresets).toBeDefined()
+      expect(moyuHostStore.get().port?.permissionPresets).toBeDefined()
+      expect(moyuHostStore.get().port?.modelsRemote).toBeDefined()
+      expect(moyuHostStore.get().port?.sessionRemote).toBeDefined()
+    })
     // 旧宿主的目录口应一起桥过来，且调用仍能落到原服务上
     expect(await moyuHostStore.get().port?.sessionRemote?.modelCatalog?.(), '旧宿主的目录口应一起桥过来').toEqual({
       ok: true,
@@ -229,13 +228,13 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
       }
     }
     const root = new Context()
-    root.reflect.provide('slots', {
+    root.provide('slots', {
       inject: (_name: string, fn: () => () => void) => fn(),
       register: () => () => {
         /* 空注册 */
       },
     })
-    root.reflect.provide('layout', {
+    root.provide('layout', {
       selectPanel: () => {
         /* 空动作 */
       },
@@ -255,7 +254,7 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
       setBundleEnabled: async () => ({ ok: false as const, error: { message: 'noop' } }),
     }
     // 宿主由独立兄弟插件 fiber 以冒号注册全部关联子服务（挂在 root 上会绕过兄弟隔离）。
-    root.use({
+    await root.use({
       name: 'host-remote-provider',
       apply(ctx) {
         new FakeRemoteService(ctx)
@@ -269,7 +268,7 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
 
     // 正控：未声明 remote:agentPresets 注入的 fiber 经 remote 追踪代理取子属性必须抛。
     let uninjectedError: unknown = null
-    root.use({
+    await root.use({
       name: 'uninjected-probe',
       inject: ['remote'],
       apply(ctx) {
@@ -288,7 +287,7 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
         apply(ctx)
       },
     })
-    await new Promise((resolve) => setTimeout(resolve, 60))
+    await fiber
     expect(uninjectedError).toBeInstanceOf(Error)
     expect(String(uninjectedError)).toContain('remote:agentPresets')
     expect(moyuHostStore.get().port?.agentPresets).toBeDefined()
@@ -297,7 +296,8 @@ describe('宿主服务注入纪律（真 cordis 跟踪器）', () => {
     expect(moyuHostStore.get().port?.sessionRemote).toBeDefined()
     expect(speechHost.get().manager).toBe(pluginManagerFace)
     await fiber.dispose()
-    speechHost.set({ manager: undefined, navigation: undefined })
+    expect(speechHost.get().manager).toBeUndefined()
+    expect(moyuHostStore.get().port).toBeNull()
     resetMoyuHostForTests()
   })
 

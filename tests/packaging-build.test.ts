@@ -5,6 +5,7 @@ import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { once } from 'node:events'
+import ts from 'typescript'
 import { chapterContentToText } from '@dsh-novel/shared/chapter-text.js'
 import type { ChapterContent } from '@dsh-novel/shared/wire.js'
 import type { MarkupJob } from '@dsh-novel/server/services/local/document-workers.js'
@@ -152,6 +153,35 @@ describe.skipIf(!hasLib)('构建产物（先跑 pnpm build 或 pnpm test:pack）
     const dts = readFileSync(`${LIB}/index.d.ts`, 'utf8')
     expect(dts).toContain('apply')
     expect(dts).toContain('Config')
+  })
+  it('发布包的两个 apply 都接受宿主的 Cordis Context 并拒绝空对象', () => {
+    // 在包内用包名自引用，让 TypeScript 通过 exports 找到构建后的声明。
+    const consumer = resolve('packages/plugin/consumer.ts')
+    const source = `
+      import type { Context } from '@deepseek-ai/cordis'
+      import { apply as server } from '@xrn1997/dsh-novel'
+      import { apply as client } from '@xrn1997/dsh-novel/client'
+      declare const ctx: Context
+      server(ctx)
+      client(ctx)
+      // @ts-expect-error 服务端的 Context 引用断开时，skipLibCheck 会让空对象也通过
+      server({})
+      // @ts-expect-error 客户端也必须保留 Context 约束
+      client({})
+    `
+    const options = {
+      module: ts.ModuleKind.Preserve,
+      target: ts.ScriptTarget.ES2024,
+      strict: true,
+      skipLibCheck: true,
+      noEmit: true,
+      types: [],
+    }
+    const host = ts.createCompilerHost(options)
+    const read = host.readFile.bind(host)
+    host.readFile = (file) => (resolve(file) === consumer ? source : read(file))
+    const program = ts.createProgram([consumer], options, host)
+    expect(ts.formatDiagnostics(ts.getPreEmitDiagnostics(program), host)).toBe('')
   })
   it('发布清单里的 lib 条目与构建产物逐项相等', () => {
     // `files` 精确到产物后，「构建多出一个文件却没进清单」不会再被默认门抓到：默认门只钉几条必在项，

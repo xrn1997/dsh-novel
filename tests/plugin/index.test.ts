@@ -48,7 +48,7 @@ interface FakeCtx {
   fiber: object
   /** 缺成员的两条腿按可缺席建模：tests 里要故意拔掉它们验「响亮失败且不锁死 applied」 */
   logger?: ((name: string) => FakeLogger) | undefined
-  on?: ((event: string, listener: (...args: unknown[]) => void) => () => boolean) | undefined
+  on?: ((event: string, listener: (...args: unknown[]) => void) => () => void) | undefined
   get?: ((name: string) => unknown) | undefined
   /** cordis 公开的依赖注入生命周期：服务在时加载回调，服务换掉 / 卸装时卸载并重跑。 */
   inject: (deps: readonly string[], callback: (scope: unknown) => void) => unknown
@@ -153,13 +153,12 @@ function fakeCtx(
             return dispose
           },
         }
-  const onEvent = (event: string, listener: (...args: unknown[]) => void): (() => boolean) => {
+  const onEvent = (event: string, listener: (...args: unknown[]) => void): (() => void) => {
     const entry = { event, listener }
     handlers.push(entry)
     return () => {
       const i = handlers.indexOf(entry)
       if (i !== -1) handlers.splice(i, 1)
-      return true
     }
   }
   /** 宿主注入面：按名给出假服务。`connection.authentication` 与 `connection` 同生同灭——真宿主里它
@@ -1205,7 +1204,7 @@ describe('Cordis 插件入口', () => {
     }
   })
 
-  it('/novel-api 在真实 Cordis 下通过 connection:authentication 校验身份', async () => {
+  it('/novel-api 在真实 Cordis 重启后只保留新路由，仍通过 connection:authentication 校验身份', async () => {
     const dir = await makeTempDir('novel-entry-identity-cordis04-')
     const registeredRoutes: FakeRoute[] = []
     class FakeHostConnection extends Service {
@@ -1224,7 +1223,7 @@ describe('Cordis 插件入口', () => {
       }
     }
     const root = new Context()
-    root.reflect.provide('webServer', {
+    root.provide('webServer', {
       register: (route: FakeRoute) => {
         registeredRoutes.push(route)
         return () => {
@@ -1233,12 +1232,12 @@ describe('Cordis 插件入口', () => {
         }
       },
     })
-    root.reflect.provide('tools', {
+    root.provide('tools', {
       register: () => () => undefined,
       guard: () => () => undefined,
     })
     // 宿主由独立兄弟插件 fiber 以冒号注册关联子服务（挂在 root 上会绕过兄弟隔离）。
-    root.use({
+    await root.use({
       name: 'host-auth-provider',
       apply(ctx) {
         ctx.provide('connection:authentication', {
@@ -1249,7 +1248,7 @@ describe('Cordis 插件入口', () => {
         })
       },
     })
-    root.use({
+    await root.use({
       name: 'host-connection-provider',
       inject: ['connection:authentication'],
       apply(ctx) {
@@ -1259,7 +1258,7 @@ describe('Cordis 插件入口', () => {
 
     // 正控：只注入 connection、未注入 connection:authentication 的 fiber 裸读 connection 调 admit 必抛。
     let bareError: unknown = null
-    root.use({
+    await root.use({
       name: 'bare-connection-probe',
       inject: ['connection'],
       apply(ctx) {
@@ -1275,10 +1274,20 @@ describe('Cordis 插件入口', () => {
     const fiber = root.use({ name, inject, apply }, { dataDir: dir })
     let server: http.Server | null = null
     try {
+      await fiber
       await waitFor(() => registeredRoutes.length > 0)
       expect(bareError).toBeInstanceOf(Error)
       expect(String(bareError)).toContain('connection:authentication')
+      const previous = registeredRoutes[0]
+      const signal = fiber.signal
+      const restarting = fiber.restart()
+      expect(signal.aborted).toBe(true)
+      await restarting
+      expect(fiber.signal.aborted).toBe(false)
+      await waitFor(() => registeredRoutes.length > 0)
+      expect(registeredRoutes).toHaveLength(1)
       const route = must(registeredRoutes[0], '/novel-api 路由注册')
+      expect(route).not.toBe(previous)
       const srv = http.createServer((req, res) => {
         void Promise.resolve(route.handler(req, res)).catch(() => {
           /* handler 内部已兜底 */
@@ -1300,6 +1309,7 @@ describe('Cordis 插件入口', () => {
         })
       }
       await fiber.dispose()
+      expect(registeredRoutes).toHaveLength(0)
     }
   })
 })

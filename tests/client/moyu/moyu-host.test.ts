@@ -49,7 +49,7 @@ describe('摸鱼宿主服务窄口', () => {
   it('开发者工具偏好：读宿主 ui-settings，只在明确关闭时返回 false；设置服务缺席＝不误伤', () => {
     const withForm = (enabled: unknown): Context => {
       const ctx = new Context()
-      ctx.reflect.provide('configForms', {
+      ctx.provide('configForms', {
         get: (entryId: string) => ({
           getSnapshot: () => (entryId === 'ui-settings' ? { value: { enabled } } : {}),
         }),
@@ -68,7 +68,7 @@ describe('摸鱼宿主服务窄口', () => {
     let status = 'unavailable'
     let chatEnabled = false
     const listeners = new Map<string, () => void>()
-    ctx.reflect.provide('configForms', {
+    ctx.provide('configForms', {
       get: (id: string) => ({
         getSnapshot: () =>
           id === 'ui-agent-preset' ? { status, value: { chatEnabled } } : { status, value: { legacyEnabled: false } },
@@ -283,20 +283,19 @@ describe('摸鱼宿主服务窄口', () => {
     await bindMoyuDraft(host.port, 'w-1')
     expect(setMoyuDraftText('keep me')).toBe(true)
     const root = new Context()
-    const removeConversation = root.reflect.provide('conversation', { placeholder: true })
+    const removeConversation = root[Context.services].provide('conversation', { placeholder: true })
     // 生产在 apply 时先挂端口快照（`client/index.tsx`）：服务退场的后果由生命周期订阅端口 store 判定，
     // 没有端口就没人重判 `moyuLeaseFacesReady`。
     const stopHost = attachMoyuHost(host.port)
-    const fiber = await root.use({
+    const fiber = root.use({
       name: 'moyu-lease-probe',
       apply(ctx) {
         watchMoyuDraftLifecycle(ctx)
         watchMoyuHostServices(ctx, () => host.port)
       },
     })
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await fiber
     await removeConversation()
-    await new Promise((resolve) => setTimeout(resolve, 20))
     expect(host.sessions.releasedSessionIds).toContain('s-1')
     expect(moyuDraftStore.get()).toMatchObject({
       status: 'accepted',

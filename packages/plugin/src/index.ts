@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { Context } from '@deepseek-ai/cordis'
+import type { Context, Disposable } from '@deepseek-ai/cordis'
 import { injectAssociated } from '@dsh-novel/shared/host-services.js'
 import { createApiHandler } from '@dsh-novel/server/api/dispatch.js'
 import { ApiError, writeError } from '@dsh-novel/server/api/wire.js'
@@ -252,7 +252,7 @@ export function apply(ctx: Context, config?: NovelConfig): void {
   let proxyFor: (() => string | null) | null = null
   // 载荷照 unknown 收：事件面形状不由本仓钉死，按窄镜像硬吃会把观测变成运行期 throw。
   const events = ctx as unknown as {
-    on(event: 'loader/volatile-update', listener: (payload: unknown) => void): () => boolean
+    on(event: 'loader/volatile-update', listener: (payload: unknown) => void): Disposable<void>
   }
   ctx.effect(() => {
     const off = events.on('loader/volatile-update', (payload) => {
